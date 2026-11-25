@@ -1,0 +1,1035 @@
+package io.github.lswlc33.zeehowebnext
+
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Contacts
+import io.github.suqi8.coui.kmp.icon.extended.Home
+import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
+import io.github.suqi8.coui.kmp.preference.MarkWithDividerPreference
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.preference.ButtonPreference
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
+import io.github.suqi8.coui.kmp.theme.ThemeController
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import io.github.suqi8.coui.kmp.icon.extended.Location
+import io.github.suqi8.coui.kmp.icon.extended.Timer
+import io.github.suqi8.coui.kmp.icon.extended.Tune
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import io.github.suqi8.coui.kmp.theme.ThemeColorSpec
+import io.github.suqi8.coui.kmp.theme.ThemePaletteStyle
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import io.github.suqi8.coui.kmp.icon.extended.All
+import io.github.suqi8.coui.kmp.basic.Button
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import io.github.suqi8.coui.kmp.icon.extended.Lock
+import io.github.suqi8.coui.kmp.icon.extended.Email
+import androidx.compose.runtime.snapshotFlow
+import io.github.suqi8.coui.kmp.icon.extended.Layers
+import androidx.compose.animation.togetherWith
+
+@Composable
+fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDarkChanged: (Boolean) -> Unit) {
+    val state by repository.state.collectAsState()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // 「我的」页要显示骑行分析；它不在默认刷新批次里，切到该页且有车时单独拉一次。
+    LaunchedEffect(tab, state.selectedVin, state.currentAccountId) {
+        if (tab == 2 && state.vehicle != null && !state.demo) {
+            // 我的页需要骑行分析与账号档案；两者都不在默认刷新批次里，进页时按当前帧补拉。
+            // month_dot / vin 由 repository 自动补全，这里不自己拼。
+            runCatching { repository.call("analyse") }
+            runCatching { repository.call("account_uid_like") }
+            runCatching { repository.call("integral_total") }
+            // 智能服务到期信息来自 service_recharge，也不在默认刷新批次里。
+            runCatching { repository.call("service_recharge") }
+        }
+    }
+    var route by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(backgroundRequest) { if (backgroundRequest > 0) route = "background" }
+    val context = LocalContext.current
+    val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
+    var dark by remember { mutableStateOf(preferences.getBoolean("dark", false)) }
+    // 主题真正生效：mode 走 ColorSchemeMode（跟随系统/浅色/深色），accent 用 keyColor 派生整族主题色。
+    var themeMode by remember { mutableStateOf(preferences.getString("theme_mode", "system").orEmpty()) }
+    var accentKey by remember { mutableStateOf(preferences.getString("accent", "blue").orEmpty()) }
+    // 设置可能由迁移事务写入；监听持久层让迁移后的主题立即生效。
+    DisposableEffect(preferences) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            when (key) {
+                "theme_mode" -> themeMode = prefs.getString("theme_mode", "system").orEmpty()
+                "accent" -> accentKey = prefs.getString("accent", "blue").orEmpty()
+                "dark" -> dark = prefs.getBoolean("dark", false)
+            }
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val accentArgb = accentColor(accentKey).toArgb()
+    val controller = remember(themeMode, accentArgb) {
+        ThemeController(
+            colorSchemeMode = when (themeMode) {
+                "light" -> ColorSchemeMode.Light
+                "dark" -> ColorSchemeMode.Dark
+                else -> ColorSchemeMode.System
+            },
+            keyColor = Color(accentArgb),
+            colorSpec = ThemeColorSpec.Spec2021,
+            paletteStyle = ThemePaletteStyle.TonalSpot,
+        )
+    }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    BackHandler(route.isNotEmpty()) { route = "" }
+    LaunchedEffect(repository) { repository.initialize() }
+    LaunchedEffect(repository, state.currentAccountId, state.selectedVin) {
+        // 前台自动刷新（用户指定：30 秒、静默、成功后再更新界面、不置灰当前页）：
+        //  · 只在 App 处于前台时跑；后台不刷（省电，回来后下一轮会自然补上）。
+        //  · silent = true：不切加载态、失败不弹错；整轮取数完成后一次性替换快照，
+        //    所以用户看不到半更新的界面。
+        //  · 子页面的自动刷新挂在同一个 updatedAt 上（见各页的 LaunchedEffect），
+        //    离开子页时那个效果随组合销毁自动暂停。
+        if (state.account != null) while (true) {
+            delay(30_000)
+            if (AppState.foreground) runCatching { repository.refresh(silent = true) }
+        }
+    }
+    LaunchedEffect(state.error) { if (state.error.isNotBlank()) snackbar.showSnackbar(state.error) }
+    // 字体：按系统字体名（mipro → miui → misans）解析 MiSans，零 APK 体积；
+    // 非 HyperOS 机型自动回退系统默认字体（不打包字体文件，也不违反 MiSans 许可）。
+    COUITheme(controller = controller, textStyles = CouiFonts.textStyles()) {
+        // 全局特性：平滑圆角（COUI 17 squircle）、材质效果与模糊，三者在组合根一次性打开。
+        // LocalCouiBlurEnabled 控制页面 backdrop/对话框毛玻璃；LocalCOUIMaterialEffectEnabled
+        // 控制按钮/浮动栏的材质层；LocalSquircleEnabled 让圆角走超椭圆而非普通圆弧。
+        CompositionLocalProvider(
+            LocalCouiBlurEnabled provides true,
+            io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides true,
+            io.github.suqi8.coui.kmp.squircle.LocalSquircleEnabled provides true,
+        ) {
+        val isDark = COUITheme.colorScheme.isDark
+        DisposableEffect(isDark) { onDarkChanged(isDark); onDispose {} }
+        // 沉浸式底栏：底栏不再作为 Scaffold 的 bottomBar（那会给内容留一条实心占位），
+        // 改成叠在内容之上的悬浮胶囊，页面列表滚到它下面透出内容（与原网页 .tabbar 一致）。
+        Scaffold(snackbarHost = { SnackbarHost(state = snackbar) }) { padding ->
+            val modifier = Modifier.fillMaxSize()
+            // 二级页走 NavDisplay：新页面滑入、返回滑出，不再是硬切闪现。
+            // 返回栈只有两级（根 + 当前二级页），所以用一个两级栈就能把
+            // 「进入 / 返回」两种方向都交给 NavDisplay 的转场处理。
+            val navStack = remember { androidx.compose.runtime.mutableStateListOf<androidx.navigation3.runtime.NavKey>(CouiRoute("")) }
+            LaunchedEffect(route) {
+                val top = (navStack.lastOrNull() as? CouiRoute)?.id
+                if (top == route) return@LaunchedEffect
+                val index = navStack.indexOfFirst { it is CouiRoute && it.id == route }
+                if (index >= 0) {
+                    while (navStack.size > index + 1) navStack.removeAt(navStack.lastIndex)
+                } else {
+                    navStack.add(CouiRoute(route))
+                }
+            }
+            val routeContent: @Composable (String) -> Unit = { id ->
+            when {
+                // 「登录与账号」整页已移除：这里只剩「添加账号」（token / 手机号 两个页签）。
+                id == "accounts" -> CouiAddAccountPage(repository, onBack = { route = "" }, modifier = modifier,
+                    onCapture = { route = "capture" })
+                // 原版点「停车位置」打开的是全屏大地图（#/map），不是列表页；这里保持同一落点。
+                id == "big_map" -> CouiBigMapPage(state, repository, onBack = { route = "" }, modifier = modifier)
+                id == "location" -> CouiLocationPage(state, onBack = { route = "" }, modifier = modifier)
+                id == "audio_market" -> CouiAudioMarketPage(repository, { route = "" }, modifier)
+                id == "audio" -> CouiMediaFeaturePage(id, repository, { route = "" }, modifier, onOpenMarket = { route = "audio_market" })
+                id == "cast" -> CouiMediaFeaturePage(id, repository, { route = "" }, modifier)
+                id in setOf("background", "widgets") -> CouiSystemPage(id, repository, { route = "" }, modifier)
+                id == "wallpapers" -> CouiWallpaperPage(repository, { route = "" }, modifier)
+                // 车辆立绘 / 3D 模型（原版 app/vehicle-style.js）：数据全来自 vehicle_home，
+                // 只读不写，所以直接把当前 state 传进去，不额外拉接口。
+                id == "vehicle_model" -> CouiVehicleModelPage(state, { route = "" }, modifier)
+                id in setOf("logs", "cache", "automation") -> CouiUtilityPage(id, repository, { route = "" }, modifier)
+                id == "tasks" -> CouiTasksPage(repository, { route = "" }, modifier, onOpen = { route = it })
+                // 抓取登录信息（旧网页 auth.js 的 capturepage 弹层）：原生 VPN 抓包页。
+                id == "capture" -> CouiCapturePage(repository, { route = "" }, modifier)
+                id == "catalog" -> {
+                    // 工具目录接 COUI 顶栏搜索：标题不移动，进搜索后内容淡出、结果淡入。
+                    var searching by rememberSaveable { mutableStateOf(false) }
+                    var query by rememberSaveable { mutableStateOf("") }
+                    val searchState = rememberTopAppBarSearchState(active = searching)
+                    CouiPageScaffold(
+                        title = stringResource(R.string.coui_settings),
+                        modifier = modifier,
+                        onBack = { route = "" },
+                        topBarSearchState = searchState,
+                        topBarBottomContent = {
+                            TopAppBarSearchBar(
+                                query = query,
+                                onQueryChange = { query = it },
+                                expanded = searching,
+                                onExpandedChange = { searching = it; if (!it) query = "" },
+                                cancelText = stringResource(R.string.coui_cancel),
+                                label = stringResource(R.string.cf_search_hint),
+                            )
+                        },
+                    ) { page ->
+                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                            if (searchState.isContentVisible) {
+                                CouiSettingsContent(state, { route = it }, Modifier.padding(page.contentPadding).topAppBarSearchContent(searchState))
+                            }
+                            if (searchState.isResultsVisible) {
+                                CouiSettingsResults(state, query, { route = it }, Modifier.padding(page.contentPadding).topAppBarSearchResults(searchState))
+                            }
+                        }
+                    }
+                }
+                id == "settings" -> CouiVehicleSettingsPage(repository, { route = "" }, modifier, onOpen = { route = it },
+                    themeMode = themeMode, accentKey = accentKey,
+                    onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
+                    onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
+                id in setOf("battery", "battery_history") -> CouiBatteryPage(repository, { route = "" }, modifier)
+                id in setOf("charge", "ride", "tire") -> CouiHistoryPage(id, repository, { route = "" }, modifier)
+                // COUI 的恢复入口直接承接旧版账号、设置与历史迁移。
+                id == "recovery" -> CouiMigrationPage(repository, { route = "" }, modifier)
+                id.isNotEmpty() -> CouiFeaturePage(id, repository, { route = "" }, modifier)
+                // 三页放进横向 Pager：左右滑动即可切换（原版 U.bindHorizontalPages 的行为），
+                // 点底栏时通过 animateScrollToPage 同步过去，两种操作共用同一个 pagerState。
+                else -> {
+                    val pagerState = rememberPagerState(initialPage = tab) { 3 }
+                    // 程序动画的目标页。动画期间 settledPage 会短暂报出中间页，
+                    // 若直接把 settledPage 回写 tab，会反向触发动画、两边互相拉锯，
+                    // 页面就卡在两页之间（实测就是这么卡住的）。
+                    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+                    // 底栏点击 → 平滑滚到目标页。
+                    LaunchedEffect(tab) {
+                        if (pagerState.currentPage != tab) {
+                            programmaticTarget = tab
+                            try { pagerState.animateScrollToPage(tab) }
+                            finally { programmaticTarget = null }
+                        }
+                    }
+                    // 只有「非程序动画」的滚动结束才回写 tab（即用户横滑）。
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.settledPage }.collect { settled ->
+                            if (programmaticTarget == null && settled != tab) tab = settled
+                        }
+                    }
+                    androidx.compose.foundation.pager.HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        key = { it },
+                    ) { page ->
+                        when (page) {
+                            0 -> CouiHomePage(state, repository, { route = it }, Modifier.fillMaxSize(),
+                                onDemoChanged = { enabled -> scope.launch { repository.demoMode(enabled) } },
+                                onDarkChanged = { dark = it; preferences.edit().putBoolean("dark", it).apply() },
+                                themeMode = themeMode,
+                                accentKey = accentKey,
+                                onThemeModeChanged = {
+                                    themeMode = it
+                                    preferences.edit().putString("theme_mode", it).apply()
+                                },
+                                onAccentChanged = {
+                                    accentKey = it
+                                    preferences.edit().putString("accent", it).apply()
+                                })
+                            1 -> CouiVehicleSettingsPage(repository, onBack = null, modifier = Modifier.fillMaxSize(), onOpen = { route = it },
+                                themeMode = themeMode, accentKey = accentKey,
+                                onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
+                                onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
+                            else -> CouiProfileContent(state, repository, { route = it }, dark, {
+                                dark = it
+                                preferences.edit().putBoolean("dark", it).apply()
+                            }, onDemoChange = { enabled -> scope.launch { repository.demoMode(enabled) } },
+                                modifier = Modifier.fillMaxSize(),
+                                onSelectAccount = { id -> scope.launch { runCatching {
+                                    repository.selectAccount(id,
+                                        followVehicle = preferences.getString("acc_mode", "separate") != "aggregate")
+                                } } },
+                                themeMode = themeMode, accentKey = accentKey,
+                                onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
+                                onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
+                        }
+                    }
+                }
+            }
+            }
+            val navProvider = androidx.navigation3.runtime.entryProvider<androidx.navigation3.runtime.NavKey> {
+                entry<CouiRoute> { key -> routeContent(key.id) }
+            }
+            val navEntries = androidx.navigation3.runtime.rememberDecoratedNavEntries(
+                backStack = navStack,
+                entryDecorators = listOf(
+                    androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator(),
+                ),
+                entryProvider = navProvider,
+            )
+            androidx.navigation3.ui.NavDisplay(
+                entries = navEntries,
+                onBack = { route = "" },
+                modifier = Modifier.fillMaxSize(),
+                // 转场必须显式给：不给就只有默认淡入，看着像"闪一下"。
+                // 进入：右侧滑入 + 旧页轻微左移淡出；返回：反方向滑出。
+                transitionSpec = {
+                    (androidx.compose.animation.slideInHorizontally(
+                        animationSpec = androidx.compose.animation.core.tween(280),
+                    ) { it / 6 } + androidx.compose.animation.fadeIn(
+                        androidx.compose.animation.core.tween(220),
+                    )) togetherWith (androidx.compose.animation.fadeOut(
+                        androidx.compose.animation.core.tween(180),
+                    ) + androidx.compose.animation.slideOutHorizontally(
+                        animationSpec = androidx.compose.animation.core.tween(280),
+                    ) { -it / 12 })
+                },
+                popTransitionSpec = {
+                    (androidx.compose.animation.slideInHorizontally(
+                        animationSpec = androidx.compose.animation.core.tween(260),
+                    ) { -it / 6 } + androidx.compose.animation.fadeIn(
+                        androidx.compose.animation.core.tween(200),
+                    )) togetherWith (androidx.compose.animation.fadeOut(
+                        androidx.compose.animation.core.tween(180),
+                    ) + androidx.compose.animation.slideOutHorizontally(
+                        animationSpec = androidx.compose.animation.core.tween(260),
+                    ) { it / 8 })
+                },
+            )
+            // 悬浮底栏叠在内容之上：页面滚到底时内容从胶囊下方透出（原网页 .tabbar 就是这样定位的）。
+            // 只有三 Tab 主界面才显示，二级页面靠左上返回。
+            if (route.isEmpty()) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
+                ) {
+                    FloatingNavigationBar {
+                        FloatingNavigationBarItem(tab == 0, { tab = 0 }, COUIIcons.Home, stringResource(R.string.coui_home))
+                        FloatingNavigationBarItem(tab == 1, { tab = 1 }, COUIIcons.Settings, stringResource(R.string.coui_settings))
+                        FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(R.string.coui_me))
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+private fun CouiProfileContent(state: CouiState, repository: CouiRepository, onOpen: (String) -> Unit, dark: Boolean, onDarkChange: (Boolean) -> Unit, onDemoChange: (Boolean) -> Unit, modifier: Modifier = Modifier, onSelectAccount: (String) -> Unit = {},
+    themeMode: String = "system",
+    accentKey: String = "blue",
+    onThemeModeChanged: (String) -> Unit = {},
+    onAccentChanged: (String) -> Unit = {},
+) {
+    val account = state.account
+    val context = LocalContext.current
+    // 后台三张卡片的真实状态（用户反馈：之前三个状态球恒为「未开启/待检查」）。
+    // updatedAt 也进 key：从系统页关掉后台同步再回来，本页不会重组，必须靠一次刷新重新读盘，
+    // 否则 chip 会一直停在旧值（用户说的「永远不变」）。
+    // 组合期不能做 binder IPC / prefs 解析：这几项都会问系统（JobScheduler、AppWidgetManager、
+    // NotificationManager）或读盘，而且 updatedAt 每 30 秒变一次，静默刷新会周期性卡帧。
+    // 改成 LaunchedEffect + IO 读回状态。
+    var autoOn by remember(state.accounts.size, state.currentAccountId) { mutableStateOf(false) }
+    var notifyOn by remember(state.accounts.size, state.currentAccountId) { mutableStateOf(false) }
+    LaunchedEffect(state.accounts.size, state.currentAccountId, state.updatedAt) {
+        val (auto, notify) = withContext(Dispatchers.IO) {
+            runCatching { NativeStore.autoEnabled(context) }.getOrDefault(false) to
+                runCatching { NativeStore.notifyGroupIds().any { NativeStore.notifyOn(context, it) } }.getOrDefault(false)
+        }
+        autoOn = auto
+        notifyOn = notify
+    }
+    // 后台保护那一行以前是写死的「待检查」，现在读三个真实事实：
+    // 后台同步开关（NativeStore，与系统页同一个键）、轮询服务是否在跑、周期任务是否已排程。
+    var guard by remember(state.accounts.size, state.currentAccountId) { mutableStateOf(GuardState(false, false, false)) }
+    LaunchedEffect(state.accounts.size, state.currentAccountId, state.updatedAt) {
+        guard = withContext(Dispatchers.IO) {
+            runCatching {
+                GuardState(
+                    enabled = NativeStore.backgroundEnabled(context),
+                    running = MonitorService.isRunning(),
+                    scheduled = MonitorScheduler.isScheduled(context),
+                )
+            }.getOrDefault(GuardState(false, false, false))
+        }
+    }
+    val showAppSettingsState = remember { mutableStateOf(false) }
+    // 手势独立于业务请求，慢接口不再无限锁住页面滚动。
+    var profileBusy by remember { mutableStateOf(false) }
+    var profileRefreshToken by remember { mutableIntStateOf(0) }
+    LaunchedEffect(profileRefreshToken) {
+        if (profileRefreshToken == 0) return@LaunchedEffect
+        profileBusy = true
+        try {
+            runCatching { repository.refresh() }
+            runCatching { repository.call("analyse") }
+            runCatching { repository.call("account_uid_like") }
+            runCatching { repository.call("integral_total") }
+            runCatching { repository.call("service_recharge") }
+        } finally { profileBusy = false }
+    }
+    val (profilePulling, onProfileRefresh) = rememberCouiPullRefresh(profileBusy) { profileRefreshToken++ }
+    // 统计格明细：直接在当前「我的」页弹底部面板，不走路由（用户反馈：不要跳新页面再弹）。
+    var socialKind by remember { mutableStateOf<String?>(null) }
+    val home = state.obj("vehicle_home")
+    val analyse = state.obj("analyse")
+    val integral = state.obj("integral_total")
+    val user = state.obj("user_info")
+    // 顶栏右侧：用户要求只保留三颗（消息通知 / 主题 / APP 设置），消息仍然有未读才出现。
+    val topBar = rememberCouiCommonTopBarState()
+    CouiPage(title = stringResource(R.string.coui_me), modifier = modifier,
+        refreshing = profilePulling,
+        onRefresh = onProfileRefresh,
+        actions = { CouiCommonTopBarActions(state = state, bar = topBar) },
+        overlays = {
+        CouiCommonTopBarSheets(
+            state = state,
+            repository = repository,
+            bar = topBar,
+            themeMode = themeMode,
+            accentKey = accentKey,
+            onThemeModeChanged = onThemeModeChanged,
+            onAccentChanged = onAccentChanged,
+            onOpen = onOpen,
+        )
+        // 用户要求：APP 设置走底部面板，不再跳整页（与顶部齿轮里的面板一致）。
+        // 与「爱车」页齿轮打开的是同一个组件（用户要求统一）。
+        CouiAppSettingsSheet(
+            show = showAppSettingsState.value,
+            state = state,
+            repository = repository,
+            onDismiss = { showAppSettingsState.value = false },
+            onOpen = onOpen,
+        )
+        // 统计格明细：在本页直接弹，不跳路由。
+        socialKind?.let { kind ->
+            CouiSocialSheet(
+                repository = repository,
+                kind = kind,
+                onDismiss = { socialKind = null },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }) {
+        if (state.demo) item(key = "me_demo") {
+            TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp))
+        }
+        item("app_update") { CouiUpdateCard() }
+        // ---- 用户属性卡（按实际页面 1:1）----
+        // 结构：金色「智能服务」胶囊 + 到期天数 / 头像 + SVIP 昵称 + 签名 + 「任务」按钮 /
+        //       3×2 统计格（积分·签到·碳贡献 / 发帖·关注·粉丝）/ 右下角皇冠水印。
+        if (account != null) item("user_card") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // 金色服务条
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .background(Color(0xFFE8C25A)).padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(COUIIcons.All, null, Modifier.size(14.dp), tint = Color(0xFF3B2E00))
+                            Text(stringResource(R.string.me_service), style = COUITheme.textStyles.bodyS,
+                                color = Color(0xFF3B2E00))
+                        }
+                        Spacer(Modifier.weight(1f))
+                        // 到期天数与日期取 service_recharge 的真实字段；取不到就如实显示「—」，
+                        // 不再写死「剩 622 天 · 2028-08-04」这种样例值。
+                        val service = state.obj("service_recharge")
+                        // service_recharge 实测字段：serviceRechargeVehicleList[].rechargeEndDate
+                        // 与 lastUseDate（剩余天数，服务端已算好）。取不到就显示「状态未知」。
+                        val serviceVehicle = service.optJSONArray("serviceRechargeVehicleList")?.couiObjects()
+                            ?.firstOrNull { it.optString("vinNo") == state.selectedVin }
+                            ?: service.optJSONArray("serviceRechargeVehicleList")?.couiObjects()?.firstOrNull()
+                        val endDate = serviceVehicle?.couiText("rechargeEndDate", "rechargeEndTime", fallback = "")
+                            ?.take(10).orEmpty()
+                        val daysLeft = historyNumber(serviceVehicle?.opt("lastUseDate"))?.toInt() ?: daysBetween(endDate)
+                        Text(
+                            text = if (endDate.isBlank()) stringResource(R.string.me_service_none)
+                            else stringResource(R.string.me_service_expiry, daysLeft, endDate),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    }
+                    // 账号档案：user_info（setting/other，原版 M.user 的来源）是本人档案的主来源，
+                    // account_uid_like 的 ps0004_01_004_VO 只当兜底（头像/昵称/签名/发帖数都在前者）。
+                    val statReply = state.obj("account_uid_like")
+                    // optJSONObject 在 Kotlin 里是平台类型（可能为 null），显式补一个空对象兜底，
+                    // 避免「接口还没回来」时这里直接 NPE。
+                    val statProfile = statReply.optJSONObject("ps0004_01_004_VO") ?: org.json.JSONObject()
+                    // 档案来源优先级：user_info（本人档案）→ 点赞接口里的资料 VO → 空对象。
+                    // 三者都按「本人」取，缺哪个用哪个，绝不拿别人的档案兜底。
+                    val social = user.takeIf { it.length() > 0 }
+                        ?: statReply.optJSONObject("ps0004_01_002_VO")
+                        ?: statProfile
+                    // 头像 + 昵称 + 签名 + 任务按钮
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // 用户反馈头像不展示：真实头像字段是 avatar（OSS 图）。之前只读 account_uid_like
+                        // 档案，而那个 VO 里可能没有 avatar —— 先读 user_info，再退回档案 VO。
+                        val avatarUrl = social.couiText("avatar", fallback = "").ifBlank {
+                            statProfile.couiText("avatar", fallback = "")
+                        }
+                        ProfileAvatar(url = avatarUrl)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            // 昵称 / 签名同样先 user_info 再档案 VO。
+                            val nick = social.couiText("nickName", "memoName", fallback = "").trim()
+                                .ifBlank { statProfile.couiText("nickName", fallback = "").trim() }
+                                .ifBlank { state.account?.let { it.name.ifBlank { it.userid } } ?: stringResource(R.string.me_current_account) }
+                            Text(stringResource(R.string.me_svip_name, nick), style = COUITheme.textStyles.headlineS, maxLines = 1)
+                            val signature = social.couiText("signature", fallback = "").trim()
+                                .ifBlank { statProfile.couiText("signature", fallback = "").trim() }
+                            if (signature.isNotBlank()) Text(signature, style = COUITheme.textStyles.bodyS,
+                                color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+                        }
+                        // 任务按钮用小号次要按钮（原版 .btn.tonal.small）：
+                        // 之前用默认 Button，尺寸跟整行一样高、把昵称挤成一列（用户反馈太长）。
+                        SmallSecondaryButton(
+                            text = stringResource(R.string.me_tasks),
+                            onClick = { onOpen("tasks") },
+                        )
+                    }
+                    // 统计格 3×2
+                    // 六格全部取真实响应：积分=integral_total.integralTotal，
+                    // 签到=signin_count，碳贡献=vehicle_home.green，发帖/关注/粉丝=user_info。
+                    // 缺字段显示「—」，不拿样例数冒充。
+                    val stats = listOf(
+                        ProfileStatCell(stringResource(R.string.coui_points),
+                            social.couiText("score", fallback = "").ifBlank {
+                                integral.couiText("integralTotal", "availableIntegralTotal", fallback = "—")
+                            }, "", "integral"),
+                        ProfileStatCell(stringResource(R.string.coui_sign_days),
+                            state.obj("signin_count").couiText("signCount", "count", fallback = "—"),
+                            stringResource(R.string.coui_unit_day), "signin"),
+                        ProfileStatCell(stringResource(R.string.coui_green),
+                            home.couiText("greenContribution", "green", fallback = "—"),
+                            stringResource(R.string.coui_unit_kg), "green"),
+                        ProfileStatCell(stringResource(R.string.me_posts),
+                            // 发帖数在 user_info.postsNum；account_uid_like 的档案 VO 里没有这个字段，
+                            // 之前读 statProfile 所以「发帖」恒为「—」。
+                            social.couiText("postsNum", "postCount", fallback = "—").let { value ->
+                                if (value == "—") statProfile.couiText("postsNum", "postCount", fallback = "—") else value
+                            }, "", "posts"),
+                        ProfileStatCell(stringResource(R.string.me_follows),
+                            social.couiText("followCount", "followersNum", "attentionNum", fallback = "—").let { value ->
+                                if (value == "—") statProfile.couiText("followersNum", "followCount", fallback = "—") else value
+                            }, "", "follows"),
+                        ProfileStatCell(stringResource(R.string.me_fans),
+                            social.couiText("fansCount", "fansNum", "fans", fallback = "—").let { value ->
+                                if (value == "—") statProfile.couiText("fansNum", "fansCount", fallback = "—") else value
+                            }, "", "fans"),
+                    )
+                    // 原版统计格整格可点（`.stat-tap` → socialDetail）：点开就是该格的明细。
+                    // 明细组（kind）直接绑在每一格上、按输出顺序写死；绝不按显示文案反查——
+                    // 文案走 stringResource，英文 locale 下是 "Points / Sign-ins …"，
+                    // 用中文字面量匹配会让六格全部落到详情组（social_profile）。
+                    stats.chunked(3).forEach { rowStats ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rowStats.forEach { cell ->
+                                Column(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                                        .clickable { socialKind = cell.kind }
+                                        .padding(vertical = 2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(cell.label, style = COUITheme.textStyles.bodyS,
+                                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                                    Row(verticalAlignment = Alignment.Bottom) {
+                                        Text(cell.value, style = COUITheme.textStyles.headlineM, maxLines = 1)
+                                        if (cell.unit.isNotBlank()) Text(cell.unit, style = COUITheme.textStyles.bodyS,
+                                            color = COUITheme.colorScheme.labelSecondary,
+                                            modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // ---- 骑行分析卡 ----
+        item("ride_analyse") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.coui_ride_analyse), style = COUITheme.textStyles.headlineS)
+                            Text(analyse.couiText("month", fallback = "").ifBlank {
+                                java.time.YearMonth.now().toString()
+                            }, style = COUITheme.textStyles.bodyS,
+                                color = COUITheme.colorScheme.labelSecondary)
+                        }
+                        // 卡头右侧入口：原版是 .btn.text.sm —— 小号次要按钮，不是普通文字链。
+                        SmallSecondaryButton(
+                            text = stringResource(R.string.coui_ride_records),
+                            onClick = { onOpen("ride") },
+                        )
+                    }
+                    // analyse 的真实字段：rideMileage / ridingTimeUnitMinute / maxSpeed / accelerationTimes。
+                    // 缺字段显示「—」，绝不拿样例数冒充真实数据。
+                    val rideMinutes = analyse.optDouble("ridingTimeUnitMinute", analyse.optDouble("ridingTime", 0.0))
+                    val baseCells = listOf(
+                            Triple(stringResource(R.string.coui_month_mileage), analyse.couiText("rideMileage", fallback = "—"), "km"),
+                            Triple(stringResource(R.string.coui_ride_minutes), if (rideMinutes > 0) homeDuration(rideMinutes) else "—", ""),
+                            Triple(stringResource(R.string.coui_max_speed), analyse.couiText("maxSpeed", fallback = "—"), "km/h"),
+                            Triple(stringResource(R.string.coui_accel), analyse.couiText("accelerationTimes", fallback = "—"), stringResource(R.string.coui_unit_times)),
+                        )
+                    // 用户要求：最后两个参数（急减速 / 超速）有值时展示 3×2，没有就保持 2×2。
+                    // 「有值」按真实读数判：缺字段、空串、0 次都算没有（0 次不是值得占一格的统计）。
+                    @Composable fun extraCell(key: String, title: Int): Triple<String, String, String>? {
+                        val raw = analyse.opt(key)
+                        val number = historyNumber(raw) ?: return null
+                        if (number <= 0) return null
+                        return Triple(stringResource(title), couiHistoryNumber(number, 0), stringResource(R.string.coui_unit_times))
+                    }
+                    val extraCells = listOfNotNull(
+                        extraCell("brakesTimes", R.string.coui_brakes),
+                        extraCell("extremeSpeedNumber", R.string.coui_overspeed),
+                    )
+                    val cells = baseCells + extraCells
+                    val columns = if (extraCells.isNotEmpty()) 3 else 2
+                    cells.chunked(columns).forEach { rowCells ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rowCells.forEach { (label, value, unit) ->
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(label, style = COUITheme.textStyles.bodyS,
+                                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                                    Row(verticalAlignment = Alignment.Bottom) {
+                                        Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                                            color = COUITheme.colorScheme.labelSecondary,
+                                            modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // ---- 电池信息卡 ----
+        item("battery_card") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.me_battery_info), style = COUITheme.textStyles.headlineS)
+                        }
+                        SmallSecondaryButton(
+                            text = stringResource(R.string.me_view_detail),
+                            onClick = { onOpen("battery_history") },
+                        )
+                    }
+                    // 与旧版 healthPair 一致：只展示本机历史反解容量与手填整包规格的成对结果。
+                    CouiBatteryHealthPair(repository, state)
+                }
+            }
+        }
+        // ---- 后台任务卡（原版 bgCard）----
+        // 卡头 副标题「后台保护 · 每日任务 · 消息通知」+ 三个入口行，每行右端状态 chip。
+        // ---- 车辆属性卡（原版 carCard：车型 / VIN / 云盒版本 / 激活日期）----
+        // 原版「我的」页没有快捷入口网格、也没有演示/深色/版本开关卡：那些入口本来就在
+        // 「APP 设置」面板里（顶栏齿轮）。这里按原版顺序只留信息卡。
+        state.vehicle?.let { vehicle ->
+            val firmware = home.optJSONArray("iotProperties")?.couiObjects().orEmpty()
+            fun fw(key: String) = firmware.firstOrNull { it.optString("identify") == key }?.optString("value").orEmpty()
+            item("vehicle_props") {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // 用户要求：三个大卡片（车辆属性 / 后台任务 / 登录与账号）的标题不带图标，
+                        // 图标只保留在子选项行上。
+                        // 不能加 weight：外层是纵向 Column，LazyColumn 无界高度下会被压成 0 高。
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.me_vehicle_props), style = COUITheme.textStyles.headlineS)
+                            Text(
+                                text = vehicle.name.ifBlank { vehicle.vin },
+                                style = COUITheme.textStyles.bodyS,
+                                color = COUITheme.colorScheme.labelSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        // 用户要求：车辆属性卡只保留下面 4 项（电量/控制器/仪表/OTA 版本那组已移除）。
+                        // 车型 / VIN / 云盒版本 / 激活日期：字段来源与车辆属性页一致
+                        //（typeName/type 来自 vehicle_home，云盒读 iotProperties 的 TBOX_Firmware）。
+                        BgEntryRow(
+                            icon = COUIIcons.Tune,
+                            title = stringResource(R.string.coui_model),
+                            summary = home.couiText("vehicleType", "type", "typeName", fallback = "—"),
+                            chip = null,
+                            onClick = { onOpen("vehicle_props") },
+                        )
+                        BgEntryRow(
+                            icon = COUIIcons.Contacts,
+                            title = stringResource(R.string.coui_vin),
+                            summary = vehicle.vin,
+                            chip = null,
+                            onClick = { onOpen("vehicle_props") },
+                        )
+                        BgEntryRow(
+                            icon = COUIIcons.Layers,
+                            title = stringResource(R.string.coui_cloud_box),
+                            summary = fw("TBOX_Firmware").ifBlank { "—" },
+                            chip = null,
+                            onClick = { onOpen("vehicle_props") },
+                        )
+                        BgEntryRow(
+                            icon = COUIIcons.Timer,
+                            title = stringResource(R.string.coui_activate_date),
+                            summary = home.couiText("activationDate", fallback = "—"),
+                            chip = null,
+                            onClick = { onOpen("vehicle_props") },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 用户要求：移除「车辆工具与记录」卡（电池/胎压/充电/骑行入口太旧，全部去掉）。
+        item("background_card") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // 用户要求：大卡片标题不带图标（图标只留在子选项行）。
+                    // 不能加 weight：外层是纵向 Column，LazyColumn 无界高度下会被压成 0 高。
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.me_bg_title), style = COUITheme.textStyles.headlineS)
+                        Text(stringResource(R.string.me_bg_sub), style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary)
+                    }
+                    // 三个入口行（原版 bgEntryRow）：标题 + 说明 + 右端彩色状态。
+                    BgEntryRow(
+                        icon = COUIIcons.Lock,
+                        title = stringResource(R.string.me_bg_guard),
+                        summary = stringResource(R.string.me_bg_guard_hint),
+                        chip = bgGuardChip(state, guard),
+                        chipTone = bgGuardTone(state, guard),
+                        onClick = { onOpen("background") },
+                    )
+                    BgEntryRow(
+                        icon = COUIIcons.Timer,
+                        title = stringResource(R.string.me_bg_tasks),
+                        summary = stringResource(R.string.me_bg_tasks_hint),
+                        chip = if (autoOn) stringResource(R.string.me_bg_chip_on) else stringResource(R.string.me_bg_chip_off),
+                        chipTone = if (autoOn) BgChipTone.Ok else BgChipTone.Off,
+                        onClick = { onOpen("automation") },
+                    )
+                    BgEntryRow(
+                        icon = COUIIcons.Email,
+                        title = stringResource(R.string.me_bg_notify),
+                        summary = stringResource(R.string.me_bg_notify_hint),
+                        chip = if (notifyOn) stringResource(R.string.me_bg_chip_on) else stringResource(R.string.me_bg_chip_off),
+                        chipTone = if (notifyOn) BgChipTone.Ok else BgChipTone.Off,
+                        onClick = { onOpen("background") },
+                    )
+                }
+            }
+        }
+        // ---- 登录与账号卡（原版 devCard）----
+        item("login_card") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // 用户要求：大卡片标题不带图标（图标只留在子选项行）。
+                    // 不能加 weight：外层是纵向 Column，LazyColumn 无界高度下会被压成 0 高。
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.me_login_title), style = COUITheme.textStyles.headlineS)
+                        Text(
+                            text = stringResource(
+                                R.string.me_login_sub,
+                                state.accounts.size,
+                                // 显示名用用户名/昵称，不显示「测试账号」这类内部备注或账号 ID。
+                                state.account?.let { homeAccountLabel(it, state) }
+                                    ?: stringResource(R.string.home_settings_none),
+                            ),
+                            style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary,
+                        )
+                    }
+                    // token / 账号 ID 两行（原版 U.kv）
+                    // 「登录与账号」整页已移除：这两行改为打开 APP 设置面板（账号列表/选中/详情都在那里）。
+                    BgEntryRow(
+                        icon = COUIIcons.Lock,
+                        title = "token",
+                        summary = state.account?.let { maskToken(it.token) } ?: stringResource(R.string.me_token_missing),
+                        chip = null,
+                        onClick = { showAppSettingsState.value = true },
+                    )
+                    // 用户要求不显示账号 ID：这一行改成账号名（用户名）。
+                    BgEntryRow(
+                        icon = COUIIcons.Contacts,
+                        title = stringResource(R.string.home_settings_account_name),
+                        summary = state.account?.let { homeAccountLabel(it, state, state.accounts.indexOfFirst { a -> a.id == it.id }) }
+                            ?: stringResource(R.string.home_settings_pending),
+                        chip = null,
+                        onClick = { showAppSettingsState.value = true },
+                    )
+                    Button(
+                        // 用户要求：APP 设置改成底部面板，不再跳整页。
+                        onClick = { showAppSettingsState.value = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        minHeight = 44.dp,
+                        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
+                            color = COUITheme.colorScheme.secondaryButton,
+                            contentColor = COUITheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text(stringResource(R.string.me_open_settings), style = COUITheme.textStyles.bodyM) }
+                    Button(
+                        onClick = { onOpen("cache") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minHeight = 44.dp,
+                        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
+                            color = COUITheme.colorScheme.secondaryButton,
+                            contentColor = COUITheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text(stringResource(R.string.me_cache_manager), style = COUITheme.textStyles.bodyM) }
+                    // 原版 devCard 的第三颗按钮是「应用日志」（rawlist）。
+                    Button(
+                        onClick = { onOpen("logs") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minHeight = 44.dp,
+                        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
+                            color = COUITheme.colorScheme.secondaryButton,
+                            contentColor = COUITheme.colorScheme.labelPrimary,
+                        ),
+                    ) { Text(stringResource(R.string.me_app_logs), style = COUITheme.textStyles.bodyM) }
+                }
+            }
+        }
+    }
+}
+
+/** 「我的」页底部的 APP 设置面板：账号勾选 + 添加 + 车辆显示/线路/地图 + 欢迎与恢复，全部底部面板。 */
+
+/**
+ * 「我的」页头像：真实头像 URL 画圆形；加载失败 / 无 URL 时退回联系人图标占位。
+ *
+ * 复用首页那套 [HomeVehicleImageCache]（HTTPS 校验、3MiB 上限、按需降采样、WebP 兜底、
+ * 失败节流），不在这里再写一份网络代码——两份实现一定会漂（头像链路之前就没有 WebP 兜底）。
+ * 无 URL 时直接画占位图标，不去发请求。
+ */
+@Composable
+private fun ProfileAvatar(url: String, modifier: Modifier = Modifier) {
+    // 用 peek 拿缓存命中，避免每次进页面头像先闪一下占位图标。
+    var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
+    LaunchedEffect(url) {
+        if (url.isBlank() || bitmap != null) return@LaunchedEffect
+        bitmap = HomeVehicleImageCache.load(url)
+    }
+    Box(
+        modifier = modifier.size(64.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .background(COUITheme.colorScheme.container8),
+        contentAlignment = Alignment.Center,
+    ) {
+        val image = bitmap
+        if (image != null) {
+            androidx.compose.foundation.Image(
+                bitmap = image.asImageBitmap(), contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(64.dp).clip(androidx.compose.foundation.shape.CircleShape),
+            )
+        } else {
+            Icon(COUIIcons.Contacts, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelSecondary)
+        }
+    }
+}
+
+/** 「我的」页的三格指标行：原网页 .grid3 的等价物。
+ *
+ * 为什么不用 CardButtonPreferenceGroup：那个组件的标题写死单行 + 省略号，
+ * 「积分 / 1234」这种两行内容会被截成「积分…」，正是复刻时实测到的问题。
+ * 这里按 COUI 卡片内的排版自己做：等宽三列、标题用小号次要色、数值单独一行。
+ */
+@Composable
+private fun ProfileStatRow(
+    first: Pair<String, String>,
+    second: Pair<String, String>,
+    third: Pair<String, String>,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.foundation.layout.Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(first, second, third).forEach { (title, value) ->
+            androidx.compose.foundation.layout.Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            ) {
+                Text(value, style = COUITheme.textStyles.headlineS, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(title, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+            }
+        }
+    }
+}
+
+
+/** 主题色预设的 ARGB 值；根层 ThemeController 用它派生整族颜色（keyColor）。 */
+internal fun accentColor(key: String): Color = when (key) {
+    "cyan" -> Color(0xFF06B6D4)
+    "teal" -> Color(0xFF14B8A6)
+    "green" -> Color(0xFF22C55E)
+    "lime" -> Color(0xFF84CC16)
+    "yellow" -> Color(0xFFEAB308)
+    "orange" -> Color(0xFFF97316)
+    "red" -> Color(0xFFEF4444)
+    "pink" -> Color(0xFFEC4899)
+    "purple" -> Color(0xFF8B5CF6)
+    else -> Color(0xFF3B82F6)
+}
+
+
+/**
+ * 卡头右侧的小号次要按钮（原版 `.btn.text.sm`）。
+ *
+ * COUI 的 Button 没有 text/sm 预设，这里用小 minWidth/minHeight + secondary 配色收敛到
+ * 「次要、小尺寸」的视觉，避免卡头出现一颗和正文同级的实心主色大按钮。
+ */
+@Composable
+internal fun SmallSecondaryButton(text: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        minWidth = 0.dp,
+        minHeight = 32.dp,
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
+            color = COUITheme.colorScheme.secondaryButton,
+            contentColor = COUITheme.colorScheme.labelPrimary,
+        ),
+    ) { Text(text, style = COUITheme.textStyles.bodyS) }
+}
+
+
+/** 入口行：左图标 + 标题/说明 + 右端状态 chip（原版 bgEntryRow / U.kv 的等价物）。 */
+@Composable
+private fun BgEntryRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    summary: String?,
+    chip: String?,
+    onClick: () -> Unit,
+    chipTone: BgChipTone = BgChipTone.Off,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = COUITheme.textStyles.bodyM, maxLines = 1)
+            if (!summary.isNullOrBlank()) {
+                Text(summary, style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+            }
+        }
+        if (!chip.isNullOrBlank()) {
+            // 用户要求：状态指示器用彩色表达具体状态——正常走主题色、需处理走红色、关闭走灰。
+            // 之前一律灰底灰字，三个 chip 长得完全一样，等于没显示状态。
+            val warn = Color(0xFFE05B5B)
+            val container = when (chipTone) {
+                BgChipTone.Ok -> COUITheme.colorScheme.primary.copy(alpha = 0.16f)
+                BgChipTone.Warn -> warn.copy(alpha = 0.16f)
+                BgChipTone.Off -> COUITheme.colorScheme.divider.copy(alpha = 0.45f)
+            }
+            val content = when (chipTone) {
+                BgChipTone.Ok -> COUITheme.colorScheme.primary
+                BgChipTone.Warn -> warn
+                BgChipTone.Off -> COUITheme.colorScheme.labelSecondary
+            }
+            Text(
+                text = chip,
+                style = COUITheme.textStyles.bodyXS,
+                color = content,
+                modifier = Modifier.clip(RoundedCornerShape(50))
+                    .background(container)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+/** 后台任务三个状态 chip 的语义色。 */
+private enum class BgChipTone { Ok, Warn, Off }
+
+/** 后台保护三件套的真实快照：开关 / 轮询服务是否在跑 / 周期任务是否已排程。 */
+private data class GuardState(val enabled: Boolean, val running: Boolean, val scheduled: Boolean)
+
+/** 后台保护状态 chip：按真实情况给 未开启 / 已开启 / 未运行。
+ *
+ * 之前这里写死「待检查」，不管点开没打开都一样，三行 chip 看着全是假的。
+ * 判定顺序：开关关着 → 未开启；开关开着且服务在跑（或至少已排程）→ 已开启；
+ * 开关开着但服务没跑起来 → 未运行（这是真正需要用户去点开系统设置处理的态）。
+ * 没登录/没选车时不出 chip —— 那种情况下状态没有意义。
+ */
+@Composable
+private fun bgGuardChip(state: CouiState, guard: GuardState): String? = when {
+    state.demo || state.account == null || state.vehicle == null -> null
+    !guard.enabled -> stringResource(R.string.me_bg_chip_off)
+    guard.running || guard.scheduled -> stringResource(R.string.me_bg_chip_on)
+    else -> stringResource(R.string.cs_stopped)
+}
+
+/** 与 [bgGuardChip] 同判据的语义色：已开启=主题色、未运行=红（要去处理）、未开启=灰。 */
+@Composable
+private fun bgGuardTone(state: CouiState, guard: GuardState): BgChipTone = when {
+    state.demo || state.account == null || state.vehicle == null -> BgChipTone.Off
+    !guard.enabled -> BgChipTone.Off
+    guard.running || guard.scheduled -> BgChipTone.Ok
+    else -> BgChipTone.Warn
+}
+
+
+/** 从服务到期日期算剩余天数；无法解析返回 0（界面只在有日期时调用）。 */
+private fun daysBetween(endDate: String): Int {
+    val patterns = listOf("yyyy-MM-dd", "yyyy.MM.dd", "yyyy-MM-dd HH:mm:ss", "yyyy/MM/dd")
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            java.time.LocalDate.parse(endDate.take(pattern.replace("'", "").length + 2).trim(),
+                java.time.format.DateTimeFormatter.ofPattern(if (pattern.length > 10) pattern.substring(0, 10) else pattern))
+        }.getOrNull() ?: continue
+        return java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), parsed).toInt().coerceAtLeast(0)
+    }
+    return 0
+}
+/**
+ * 统计格一格的完整数据：显示文案（label/value/unit）与它的明细组 kind。
+ *
+ * 为什么把 kind 和文案绑在一起：明细组原先靠 `statTarget(label)` 用中文文案反查，
+ * 而 label 走 stringResource,英文 locale 下是 "Points"/"Sign-ins"…，反查全部落到
+ * 兜底的详情组。现在 kind 是显式字段，和 locale 无关。
+ */
+private data class ProfileStatCell(val label: String, val value: String, val unit: String, val kind: String)

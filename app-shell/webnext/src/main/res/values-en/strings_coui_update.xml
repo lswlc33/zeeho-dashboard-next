@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cuu_title">Check for updates</string>
+    <string name="cuu_current">Installed version</string>
+    <string name="cuu_check">Check now</string>
+    <string name="cuu_checking">Checking…</string>
+    <string name="cuu_idle">Checks Android releases of 几何面板</string>
+    <string name="cuu_latest">You are up to date</string>
+    <string name="cuu_available">Version %1$s is available</string>
+    <string name="cuu_failed">Could not check. Try again later.</string>
+    <string name="cuu_notes">Release notes</string>
+    <string name="cuu_download">Download and install</string>
+    <string name="cuu_copy">Copy download link</string>
+    <string name="cuu_source">Update source</string>
+    <string name="cuu_github">GitHub / Mirrors</string>
+    <string name="cuu_cf">CF</string>
+    <string name="cuu_source_hint">Switching cancels the previous check. Choose a download source before downloading.</string>
+    <string name="cuu_busy">Download in progress</string>
+    <string name="cuu_version">%1$s (%2$d)</string>
+    <string name="cuu_first_install">Welcome to 几何面板</string>
+    <string name="cuu_no_notes">No release notes provided</string>
+</resources>

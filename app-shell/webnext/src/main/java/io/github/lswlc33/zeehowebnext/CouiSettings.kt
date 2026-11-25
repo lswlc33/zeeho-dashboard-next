@@ -1,0 +1,99 @@
+package io.github.lswlc33.zeehowebnext
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.EmptyState
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+
+/** 主界面提供 Scaffold；此处只发出内容，不创建第二套导航栏。 */
+@Composable
+fun CouiSettingsContent(
+    state: CouiState,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+        PreferenceCategory(title = stringResource(R.string.cf_group_account))
+        Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            CardListGroup {
+                item {
+                    ArrowPreference(
+                        title = state.account?.name?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.cf_profile),
+                        summary = if (state.account == null) stringResource(R.string.cf_need_account)
+                            else stringResource(R.string.cf_account_ready),
+                        onClick = { onOpen("accounts") },
+                    )
+                }
+                item {
+                    BasicComponent(
+                        title = state.vehicle?.name?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.cf_selected_vehicle),
+                        summary = state.vehicle?.vin ?: stringResource(R.string.cf_need_vehicle),
+                    )
+                }
+            }
+        }
+        CouiFeatureCatalog.entries.groupBy { it.group }.forEach { (group, entries) ->
+            PreferenceCategory(title = stringResource(group))
+            Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    entries.forEach { feature ->
+                        item(key = feature.id) {
+                            ArrowPreference(
+                                title = stringResource(feature.title),
+                                summary = stringResource(feature.summary),
+                                onClick = { onOpen(feature.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 顶栏搜索命中后的平铺结果：按标题/摘要包含查询词过滤，不分组。 */
+@Composable
+fun CouiSettingsResults(
+    state: CouiState,
+    query: String,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val keyword = query.trim()
+    val hits = CouiFeatureCatalog.entries.filter { feature ->
+        keyword.isEmpty() || stringResource(feature.title).contains(keyword, ignoreCase = true) ||
+            stringResource(feature.summary).contains(keyword, ignoreCase = true)
+    }
+    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+        if (hits.isEmpty()) {
+            EmptyState(title = stringResource(R.string.coui_search_empty), modifier = Modifier.fillMaxWidth().padding(top = 32.dp))
+        } else {
+            Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    hits.forEach { feature ->
+                        item(key = feature.id) {
+                            ArrowPreference(
+                                title = stringResource(feature.title),
+                                summary = stringResource(feature.summary),
+                                onClick = { onOpen(feature.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

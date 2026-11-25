@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English strings for the "My" page detail sheets (CouiSocialSheet), added 2026-11-24.
+     Shared keys (cp_loading / cp_row_count / coui_cancel / coui_unit_day, ...) live in the other strings_coui_*.xml files. -->
+<resources>
+    <string name="cp_post_delete">Delete this post</string>
+    <string name="cp_post_delete_title">Delete post</string>
+    <string name="cp_post_delete_body">This cannot be undone: %1$s</string>
+    <string name="cp_post_delete_confirm">Delete</string>
+    <string name="cp_post_deleted">Deleted; the server may take a moment to drop it from the community</string>
+    <string name="cp_post_delete_failed">Delete failed: %1$s</string>
+    <string name="cp_post_image">Post image</string>
+    <string name="cp_posts_hint">Tap an image to enlarge. Deleting asks once more and cannot be undone.</string>
+
+    <string name="cp_mutual_follow">Mutual</string>
+    <string name="cp_followed">Following</string>
+    <string name="cp_official">Official</string>
+    <string name="cp_follow_time">Followed on %1$s</string>
+    <string name="cp_person_memo">Note: %1$s</string>
+
+    <string name="cp_load_more_people">Load more</string>
+    <string name="cp_more_failed">Could not load more: %1$s</string>
+    <string name="cp_end_of_list">That is everything</string>
+
+    <string name="cp_integral_gained">Total +%1$d points</string>
+
+    <string name="cp_signin_month">This month</string>
+    <string name="cp_signin_signed_days">Signed</string>
+    <string name="cp_signin_gift_days">With box</string>
+    <string name="cp_signin_extra_days">%1$d to make up · %2$d missed</string>
+    <string name="cp_signin_month_points">Points</string>
+    <string name="cp_signin_legend">Legend</string>
+    <string name="cp_legend_signed">Signed</string>
+    <string name="cp_legend_gift">Has box</string>
+    <string name="cp_legend_supplement">Make up</string>
+    <string name="cp_legend_missed">Missed</string>
+    <string name="cp_legend_unknown">Future/unknown</string>
+</resources>

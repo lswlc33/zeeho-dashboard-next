@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vm_title">Vehicle art / 3D model</string>
+    <string name="vm_subtitle">Art and 3D model · panel only</string>
+    <string name="vm_official">Official vehicle info</string>
+    <string name="vm_type_unknown">Unknown model</string>
+    <string name="vm_style_title">Style</string>
+    <string name="vm_style_3d">3D model</string>
+    <string name="vm_style_pic">Static art</string>
+    <string name="vm_source_title">Source</string>
+    <string name="vm_source_api">API image</string>
+    <string name="vm_source_back">Background image</string>
+    <string name="vm_source_theme">Theme image</string>
+    <string name="vm_loading">Loading 3D model…</string>
+    <string name="vm_image_loading">Loading image…</string>
+    <string name="vm_ready">3D model ready · drag to rotate</string>
+    <string name="vm_unavailable">3D model unavailable: %1$s</string>
+    <string name="vm_reason_no_url">the API returned no vehiclePic3dUrl (no 3D model for this vehicle)</string>
+    <string name="vm_reason_bad_url">the URL is not glb / gltf</string>
+    <string name="vm_reason_webview">the system WebView is unavailable</string>
+    <string name="vm_reason_renderer">model-viewer failed to load</string>
+    <string name="vm_reason_model">the model failed to load</string>
+    <string name="vm_reason_timeout">neither loaded nor errored within 30 s (slow network, or the WebView silently dropped the module script)</string>
+    <string name="vm_reason_detail">%1$s (%2$s)</string>
+    <string name="vm_retry">Retry</string>
+    <string name="vm_support">Supported</string>
+    <string name="vm_missing">Not provided</string>
+    <string name="vm_no_vehicle">No vehicle info</string>
+    <string name="vm_no_vehicle_hint">Load a vehicle to set its art and 3D model.</string>
+    <string name="vm_no_image">Image not provided or failed to load</string>
+    <string name="vm_url_3d">3D model URL</string>
+    <string name="vm_note">Style choices apply to this panel only and never rewrite the vehicle firmware; repository presets and local custom assets are stored on this device per vehicle and never uploaded.</string>
+    <string name="vm_repo_title">Model repository</string><string name="vm_repo_loading">Loading repository list…</string><string name="vm_repo_failed">Repository unreachable: %1$s</string><string name="vm_repo_empty">The repository list is empty</string><string name="vm_repo_current">In use</string><string name="vm_repo_none">Vehicle from the API (no preset)</string><string name="vm_repo_hint">The list comes from the public model repository (same one the web version uses); the official source is tried first, then mirrors.</string><string name="vm_repo_unavailable">Could not load the model repository list; check the network and retry</string>
+    <string name="vm_repo_probing">Probing repository asset URLs…</string><string name="vm_repo_in_use">Using repository model: %1$s</string>
+    <string name="vm_custom_title">Local custom asset</string><string name="vm_custom_pick">Choose a local file</string><string name="vm_custom_none">No custom asset yet; using the API or repository resource</string><string name="vm_custom_clear">Remove custom asset</string><string name="vm_custom_invalid">This file cannot be used as a vehicle asset (3D needs a standard GLB; images must be PNG/JPG/WebP and within the size limit)</string><string name="vm_custom_hint_3d">Saved per vehicle, on this device only; 3D assets must be a GLB container, up to 60 MB, never uploaded anywhere.</string><string name="vm_custom_hint_pic">Saved per vehicle, on this device only; images must be PNG / JPG / WebP, up to 8 MB, never uploaded anywhere.</string>
+    <string name="vm_official_type">Vehicle model</string>
+    <string name="vm_missing_bad_url">Not provided (URL unusable)</string>
+    <string name="vm_copy_info">Copy info</string>
+    <string name="vm_feedback">Send feedback</string>
+    <string name="vm_copied">Vehicle info copied</string>
+    <string name="vm_copy_failed">Copy failed: the clipboard is unavailable</string>
+    <string name="vm_feedback_failed">No app can open the survey</string>
+    <string name="vm_copy_hint">Copy the vehicle type and asset URLs, then report them through the survey yourself.</string>
+    <string name="vm_source_official">Official</string>
+    <string name="vm_source_repo">Repository</string>
+    <string name="vm_source_custom">Custom</string>
+    <string name="vm_style_using_official">Using the official vehicle art</string>
+    <string name="vm_style_using_official_3d">Using the official 3D model · drag to rotate</string>
+    <string name="vm_style_using_repo">Using repository asset: %1$s</string>
+    <string name="vm_style_using_custom">Using local asset: %1$s</string>
+    <string name="vm_style_no_asset">Neither the API nor this device has a usable asset</string>
+    <string name="vm_style_fallback_no_3d">The API provides no 3D model, so static art is used instead</string>
+    <string name="vm_style_fallback_custom">The local file is gone; fell back to the official asset. Please choose the file again</string>
+    <string name="vm_style_fallback_preset">The repository asset URL no longer works; fell back to the official asset. Please pick again</string>
+    <string name="vm_style_save_failed">The style choice could not be saved, so this change did not apply</string>
+    <string name="vm_custom_repick">Choose another file</string>
+    <string name="vm_custom_saving">Saving file…</string>
+    <string name="vm_custom_pick_failed">This file was not saved</string>
+    <string name="vm_repo_probe_failed">None of the candidate URLs for this asset respond; pick another one or retry later</string>
+    <string name="vm_repo_bg_note">Repo assets may have a white background, which looks different from the official transparent art in dark mode.</string>
+</resources>

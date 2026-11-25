@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 壁纸市场（车友共享方案）。协议与文案口径见 dashboard/public/js/app/media.js 的 openMarket。 -->
+    <string name="mk_title">壁纸市场</string>
+    <string name="mk_entry_hint">浏览车友共享的仪表壁纸方案</string>
+    <string name="mk_filter_hot">热门</string>
+    <string name="mk_filter_latest">最新</string>
+    <string name="mk_filter_animals">动物</string>
+    <string name="mk_filter_cars">汽车</string>
+    <string name="mk_filter_motorcycles">摩托</string>
+    <string name="mk_filter_anime">二次元</string>
+    <string name="mk_filter_scenery">风景</string>
+    <string name="mk_filter_technology">科技</string>
+    <string name="mk_filter_abstract">抽象</string>
+    <string name="mk_filter_other">其他</string>
+    <string name="mk_filter_favorites">我的收藏</string>
+    <string name="mk_loading">正在读取壁纸…</string>
+    <string name="mk_refresh">刷新</string>
+    <string name="mk_empty_shared">还没有共享壁纸，去新建壁纸并发布第一套吧</string>
+    <string name="mk_empty_category">这个分类还没有壁纸，稍后再来看看吧</string>
+    <string name="mk_empty_favorites">还没有收藏，点击壁纸旁的爱心收藏喜欢的作品吧</string>
+    <string name="mk_load_more">加载更多</string>
+    <string name="mk_loading_more">正在加载…</string>
+    <string name="mk_need_login">请先登录并补全极核号，才可使用壁纸市场</string>
+    <string name="mk_demo_readonly">演示账号仅展示脱敏示例；壁纸市场不可用。</string>
+    <string name="mk_base_invalid">壁纸市场地址无效</string>
+    <string name="mk_stat_downloads">下载 %1$s</string>
+    <string name="mk_stat_favorites">收藏 %1$s</string>
+    <string name="mk_stat_dislikes">差评 %1$s</string>
+    <string name="mk_favorite">收藏</string>
+    <string name="mk_unfavorite">取消收藏</string>
+    <string name="mk_dislike">差评</string>
+    <string name="mk_undislike">取消差评</string>
+    <string name="mk_favorite_failed">收藏同步失败：%1$s</string>
+    <string name="mk_count_ten_k">万</string>
+    <string name="mk_count_hundred_m">亿</string>
+    <string name="mk_detail_loading">正在加载详情…</string>
+    <string name="mk_detail_missing">壁纸已删除或不存在</string>
+    <string name="mk_author">作者：%1$s</string>
+    <string name="mk_anonymous">未署名车友</string>
+    <string name="mk_comments_title">车友评论</string>
+    <string name="mk_comments_hint">交流灵感，友善发言</string>
+    <string name="mk_comments_loading">正在加载评论…</string>
+    <string name="mk_comments_empty">还没有评论，来分享第一条使用感受吧</string>
+    <string name="mk_comments_failed">评论加载失败：%1$s</string>
+    <string name="mk_comment_more">加载更多评论</string>
+    <string name="mk_comment_replies_more">加载更多回复</string>
+    <string name="mk_comment_reply">回复</string>
+    <string name="mk_comment_reply_to">回复 @%1$s</string>
+    <string name="mk_comment_write">写评论</string>
+    <string name="mk_comment_placeholder">聊聊使用感受，或给作者一点建议…</string>
+    <string name="mk_comment_count">%1$d / 500</string>
+    <string name="mk_comment_send">发表评论</string>
+    <string name="mk_comment_too_long">评论需为 1–500 字</string>
+    <string name="mk_comment_failed">评论发送失败，内容已保留：%1$s</string>
+    <string name="mk_comment_sent">评论已发表</string>
+    <string name="mk_save_plan">保存方案</string>
+    <string name="mk_apply_to_car">应用到车机</string>
+    <string name="mk_save_confirm_title">确认保存方案</string>
+    <string name="mk_save_confirm_body">将从市场下载「%1$s」，并上传到当前车辆属主账号。上传只发送一次；网络结果未知时不能自动重试，请先刷新「我的壁纸」确认。</string>
+    <string name="mk_apply_confirm_title">确认保存并应用</string>
+    <string name="mk_apply_confirm_body">将从市场下载「%1$s」，上传到当前车辆属主账号后应用到车机。上传只发送一次；网络结果未知时不能自动重试，请先刷新「我的壁纸」确认。</string>
+    <string name="mk_downloading">正在下载方案…</string>
+    <string name="mk_uploading">正在上传到 ZEEHO 官方…</string>
+    <string name="mk_apply_submitting">正在提交应用请求…</string>
+    <string name="mk_saved">已保存方案</string>
+    <string name="mk_saved_audit">方案已保存；官方审核通过后才能应用</string>
+    <string name="mk_audit_rejected">官方审核未通过：%1$s</string>
+    <string name="mk_audit_unknown">方案已保存，审核状态未确认；通过后才能在「我的壁纸」应用</string>
+    <string name="mk_need_audit">该方案尚未通过官方审核，暂不能应用</string>
+    <string name="mk_need_vehicle">请先选择已验证车辆，再保存方案</string>
+    <string name="mk_shared_car">当前车辆是别人分享给我的，没有云端保存权限；暂不支持应用市场方案。</string>
+    <string name="mk_upload_unknown">上传结果未知。请刷新「我的壁纸」确认，不能重复上传。</string>
+    <string name="mk_upload_failed">上传失败：%1$s</string>
+    <string name="mk_apply_accepted">服务器已接受应用请求；正在读取车机进度</string>
+    <string name="mk_progress">车机应用进度：%1$d%%</string>
+    <string name="mk_progress_success">应用成功</string>
+    <string name="mk_progress_failed">车机报告失败</string>
+    <string name="mk_progress_timeout">暂未取得最终结果，请稍后刷新</string>
+    <string name="mk_progress_unknown">结果未知</string>
+    <string name="mk_stale">账号、属主或车辆已切换；已丢弃旧操作结果</string>
+    <string name="mk_plan_invalid">方案文件缺失或格式无效，无法保存</string>
+    <string name="mk_plan_mismatch">方案原图尺寸与清单不一致，无法合成</string>
+    <string name="mk_menu_preview">预览</string>
+    <string name="mk_menu_apply">应用</string>
+    <string name="mk_image_failed">预览加载失败</string>
+    <string name="mk_close">关闭</string>
+    <string name="mk_cancel">取消</string>
+    <string name="mk_confirm">确认</string>
+    <string name="mk_err_session">市场会话已过期，请重新打开市场</string>
+    <string name="mk_err_busy">操作太频繁，请稍后再试</string>
+    <string name="mk_err_server">壁纸市场暂时不可用，请稍后再试</string>
+    <string name="mk_err_request">壁纸市场请求失败，请稍后再试</string>
+    <string name="mk_err_network">网络不可用，请检查网络后重试</string>
+    <string name="am_title">音效市场</string><string name="am_all">全部</string><string name="am_count">共 %1$d 个声音</string><string name="am_page">第 %1$d 页</string><string name="am_prev">上一页</string><string name="am_next">下一页</string><string name="am_preview">试听</string><string name="am_stop">停止</string><string name="am_use">使用</string><string name="am_unnamed">未命名声音</string><string name="am_empty">没有匹配的声音，换个分类或关键词试试</string><string name="am_unavailable">音效市场暂时不可用</string><string name="am_unavailable_hint">下架名单未取到，为安全起见暂不展示目录（避免已下架条目重新公开）</string><string name="am_play_failed">无法播放这个声音</string><string name="am_url_rejected">声音地址不是安全的 HTTPS 直链，已拒绝</string><string name="am_use_blocked">使用需下载后上传到车机；音频上传的 multipart 字段仍待抓包校准，暂不发送</string>
+    <string name="am_entry_hint">浏览车友分享的铃声与音效</string>
+    <string name="mk_admin_delete">删除这张壁纸（超管）</string><string name="mk_admin_only">当前账号不是这张壁纸市场的超管</string><string name="mk_admin_deleted">已删除，列表正在刷新</string><string name="mk_admin_delete_failed">删除失败：%1$s</string>
+    <string name="am_use_confirm_title">使用这个音效</string><string name="am_use_confirm_body">将把「%1$s」下载并上传到当前车辆。同一文件只会提交一次，确认继续？</string><string name="am_use_need_vehicle">请先选择并验证车辆</string><string name="am_use_ok">已上传到车机</string><string name="am_use_unknown">上传结果未知，请刷新车辆音效列表确认后再决定是否重试</string><string name="am_use_failed">上传失败：%1$s</string><string name="am_use_download_failed">下载这个音效失败，未发送上传</string>
+    <string name="am_use_too_large">这个音效超过 200KB 上传上限，需要先转码压缩；当前版本还没有音频转码能力，未发送上传</string>
+    <string name="mk_author_failed">作者信息加载失败：%1$s</string><string name="mk_author_title">作者主页</string><string name="mk_author_followers">关注者</string><string name="mk_author_likes">获赞</string><string name="mk_follow">关注</string><string name="mk_followed">已关注</string><string name="mk_unfollow">取消关注</string><string name="mk_unfollowed">已取消关注</string><string name="mk_replies">回复提醒</string><string name="mk_replies_empty">还没有人回复你</string><string name="mk_replies_unread">%1$d 条未读</string>
+    <string name="am_use_compress_failed">这个音效超过 200KB，本机也压不下来（可能是不支持的音频编码），未发送上传</string>
+    <string name="mk_author_published">发布的作品</string><string name="mk_author_liked">收藏的作品</string><string name="mk_author_loading">正在加载作品…</string><string name="mk_author_works_failed">作品列表加载失败：%1$s</string><string name="mk_author_no_published">这位作者还没有发布作品</string><string name="mk_author_no_liked">这位作者还没有收藏作品</string><string name="mk_anonymous_work">未命名作品</string><string name="mk_author_work_meta">下载 %1$d · 收藏 %2$d</string>
+</resources>

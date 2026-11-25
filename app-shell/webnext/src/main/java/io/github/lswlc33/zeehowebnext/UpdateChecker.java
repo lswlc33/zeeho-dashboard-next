@@ -1,0 +1,778 @@
+package io.github.lswlc33.zeehowebnext;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.Log;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** 普通版本清单驱动的 APK 更新；来源由用户选择，Android 安装器仍负责包签名校验。 */
+public final class UpdateChecker {
+    private static final String TAG = "ZeehoWebNext";
+    private static final String PROD_ROOT = "https://lswlc33.github.io/zeeho-3d-models/";
+    private static final String CF_ROOT = "https://zhb.xn--fiqz59cpva341l.top/";
+    static final String MANIFEST_REL = "app/version3.json";
+    static final String APK_REL = "app/zhbnext.apk";
+    private static final String MIME_APK = "application/vnd.android.package-archive";
+    private static final int MAX_MANIFEST = 64 * 1024;
+    static final long MAX_APK_BYTES = 30L * 1024 * 1024;
+    private static final long CHECK_TTL_MS = 30 * 60_000L;
+    private static final long BG_CHECK_INTERVAL_MS = 30 * 60_000L;
+    private static final String SP = "webnext", K_BG_CHECK_AT = "update_bg_check_at";
+    private static final Object STATE_LOCK = new Object();
+    private static final Object SOFTWARE_LINE_LOCK = new Object();
+    private static final Handler UI = new Handler(Looper.getMainLooper());
+    private static final AtomicInteger downloadGeneration = new AtomicInteger();
+    private static volatile RequestToken automatic, manual;
+    private static volatile DownloadToken activeDownload, pendingInstall;
+    private static volatile boolean downloading;
+    private static volatile Metadata latestMetadata;
+    private static volatile long checkedAt;
+    private static volatile String lastState = "idle", lastKnownName = "", manualResult = "";
+    private static volatile long lastKnownCode;
+    private static int manualState;
+    private static volatile File pendingApk;
+    private static PendingDialog pendingRemote;
+    private static PendingError pendingError;
+    private static DialogCoordinator.Ticket dialogTicket;
+    private static AlertDialog dialogWindow;
+    private static ProgressDialog downloadWindow;
+    private static Activity nativeManualHost;
+    private static Metadata nativeRemote;
+    private static PendingError nativeError;
+
+    private UpdateChecker() { }
+
+    /** 软件与网页使用同一个产物线路键；这不是账号 API 的 transport。 */
+    public static String softwareLine(Context context) { return WebCache.panelLine(context); }
+
+    /**
+     * 必须由宿主 worker 调用；返回 true 才可刷新线路选择。只接受稳定 id，不接受 URL。
+     * 不持有 STATE_LOCK 做磁盘提交，避免 UI 检查/弹窗被偏好落盘堵住。
+     * 这里只改共享选择和更新票据，不触碰网页快照、导航或账号资源。
+     */
+    public static boolean setSoftwareLine(Activity activity, String line) {
+        if (activity == null || Looper.myLooper() == Looper.getMainLooper()
+                || !("github".equals(line) || "cf".equals(line))) return false;
+        Context app = activity.getApplicationContext();
+        synchronized (SOFTWARE_LINE_LOCK) {
+            SharedPreferences sp = app.getSharedPreferences(SP, Context.MODE_PRIVATE);
+            String previous = softwareLine(app);
+            if (line.equals(previous)) return true;
+            if (!sp.edit().putString(WebCache.K_PANEL_LINE, line).commit()) {
+                // commit 失败也可能先改进程内值，恢复原选择，不能给 UI 假成功。
+                sp.edit().putString(WebCache.K_PANEL_LINE, previous).apply();
+                return false;
+            }
+            RemoteSources.lineChanged();
+            lineChanged(app);
+            return true;
+        }
+    }
+
+    /** 只含版本与捕获的线路身份；旧清单里的 GitHub url 不参与地址选择。 */
+    static final class Metadata {
+        final long code, epoch;
+        final String name, notes, line;
+        String sha256 = "";
+        long bytes;
+        Metadata(long code, String name, String notes, String line, long epoch) {
+            this.code = code; this.name = name; this.notes = notes; this.line = line; this.epoch = epoch;
+        }
+        static Metadata parse(String body, String line, long epoch) throws Exception {
+            JSONObject json = new JSONObject(body);
+            Object value = json.opt("versionCode");
+            String text = String.valueOf(value);
+            if (!text.matches("[1-9][0-9]*")) throw new IOException("invalid versionCode");
+            long code = Long.parseLong(text);
+            if (code > 2_100_000_000L) throw new IOException("versionCode too large");
+            Object name = json.opt("versionName");
+            if (!(name instanceof String) || ((String) name).trim().isEmpty() || ((String) name).length() > 128)
+                throw new IOException("invalid versionName");
+            Object notes = json.opt("notes");
+            if (notes != null && notes != JSONObject.NULL && !(notes instanceof String)) throw new IOException("invalid notes");
+            if (json.has("packageName") && !BuildConfig.APPLICATION_ID.equals(json.optString("packageName")))
+                throw new IOException("wrong update package");
+            Metadata result = new Metadata(code, (String) name, notes instanceof String ? (String) notes : "", line, epoch);
+            if (json.has("sha256")) {
+                Object hash = json.opt("sha256");
+                if (!(hash instanceof String) || !((String) hash).matches("[0-9a-f]{64}")) throw new IOException("invalid sha256");
+                result.sha256 = (String) hash;
+            }
+            if (json.has("size")) {
+                String size = String.valueOf(json.opt("size"));
+                if (!size.matches("[1-9][0-9]*")) throw new IOException("invalid APK size");
+                result.bytes = Long.parseLong(size);
+                if (result.bytes > MAX_APK_BYTES) throw new IOException("APK size exceeds limit");
+            }
+            return result;
+        }
+        boolean current(Context c) { return epoch == RemoteSources.lineEpoch() && line.equals(WebCache.panelLine(c)); }
+    }
+
+    private static class RequestToken {
+        final Context context;
+        final Activity host;
+        final String line;
+        final long epoch;
+        final AtomicBoolean cancelled = new AtomicBoolean();
+        final HttpURLConnection[] manifestConnections = new HttpURLConnection[1];
+        volatile Thread thread;
+        volatile HttpURLConnection connection;
+        RequestToken(Context c) {
+            context = c.getApplicationContext(); host = c instanceof Activity ? (Activity) c : null;
+            line = WebCache.panelLine(c); epoch = RemoteSources.lineEpoch();
+        }
+        boolean current() {
+            return !cancelled.get() && epoch == RemoteSources.lineEpoch() && line.equals(WebCache.panelLine(context));
+        }
+        void check() throws IOException { if (!current() || Thread.currentThread().isInterrupted()) throw new IOException("cancelled"); }
+        synchronized void bind(HttpURLConnection c) throws IOException {
+            connection = c; if (!current()) { c.disconnect(); throw new IOException("cancelled"); }
+        }
+        void cancel() {
+            cancelled.set(true);
+            HttpURLConnection c = connection; if (c != null) c.disconnect();
+            Thread t = thread; if (t != null) t.interrupt();
+            synchronized (manifestConnections) {
+                for (HttpURLConnection manifest : manifestConnections) if (manifest != null) manifest.disconnect();
+            }
+        }
+    }
+    private static final class DownloadToken extends RequestToken {
+        final int generation;
+        final Metadata metadata;
+        final String sourceId, url;
+        final File apk;
+        volatile Uri installUri;
+        volatile boolean handedOff;
+        DownloadToken(Activity host, Metadata metadata, String sourceId, String url) {
+            super(host); this.metadata = metadata; this.sourceId = sourceId; this.url = url;
+            generation = downloadGeneration.incrementAndGet();
+            apk = new File(new File(host.getCacheDir(), "update"), "v" + metadata.code + "-" + UUID.randomUUID() + ".apk");
+        }
+        @Override boolean current() { return super.current() && generation == downloadGeneration.get() && metadata.current(context); }
+        boolean cancelled() { return !current() || Thread.currentThread().isInterrupted(); }
+    }
+
+    // 旧网页桥可继续调用；不读取旧认证偏好，也不再提供认证例外弹窗。
+    static void prepareTrust(Context c) { }
+    static boolean resignedExceptionEnabled(Context c) { return false; }
+    static void requestResignedException(Activity host, boolean enabled) { }
+    static void maybeProbe(Context c) { }
+    static void abortProbe() { }
+    static boolean dialogShowing() { return dialogTicket != null && DialogCoordinator.owns(dialogTicket); }
+    static boolean downloadInProgress() { return downloading; }
+
+    /** PanelLine.ready 提交新线路后调用；旧回调只能结束自己的工作，不能填入新线路槽位。 */
+    static void lineChanged(Context c) {
+        final AlertDialog oldDialog;
+        final ProgressDialog oldDownload;
+        final DialogCoordinator.Ticket oldTicket;
+        synchronized (STATE_LOCK) {
+            // 全局 epoch 已由 WebCache 提交/回滚推进；这里只作废更新自己的票据。
+            if (automatic != null) automatic.cancel();
+            if (manual != null) manual.cancel();
+            if (activeDownload != null) activeDownload.cancel();
+            if (pendingInstall != null) pendingInstall.cancel();
+            automatic = null; manual = null; activeDownload = null; pendingInstall = null;
+            downloadGeneration.incrementAndGet(); downloading = false; pendingApk = null;
+            checkedAt = 0; latestMetadata = null; lastKnownCode = 0; lastKnownName = ""; lastState = "idle";
+            nativeManualHost = null; nativeRemote = null; nativeError = null;
+            manualState = 0; manualResult = ""; pendingRemote = null; pendingError = null;
+            oldDialog = dialogWindow; oldDownload = downloadWindow; oldTicket = dialogTicket;
+            dialogTicket = null; dialogWindow = null; downloadWindow = null;
+            c.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().remove(K_BG_CHECK_AT)
+                .remove(K_BG_CHECK_AT + "_github").remove(K_BG_CHECK_AT + "_cf")
+                .remove("update_mirror_pick").remove("update_mirror_probe_at").remove("update_download_pick").apply();
+        }
+        UI.post(() -> {
+            if (oldDialog != null) try { oldDialog.dismiss(); } catch (RuntimeException ignored) { }
+            if (oldDownload != null) try { oldDownload.dismiss(); } catch (RuntimeException ignored) { }
+            DialogCoordinator.release(oldTicket); DialogCoordinator.wake();
+        });
+    }
+    static void onHostDestroyed(Activity host) {
+        synchronized (STATE_LOCK) {
+            if (nativeManualHost == host) { nativeManualHost = null; nativeRemote = null; nativeError = null; }
+            if (manual != null && manual.host == host) { manual.cancel(); manual = null; manualState = 0; manualResult = ""; }
+            if (activeDownload != null && activeDownload.host == host) activeDownload.cancel();
+            if (pendingInstall != null && pendingInstall.host == host && !pendingInstall.handedOff) {
+                pendingInstall.cancel(); pendingInstall = null; pendingApk = null;
+            }
+        }
+    }
+    private static String root(String line) { return "cf".equals(line) ? CF_ROOT : PROD_ROOT; }
+    static boolean manifestValid(String body) {
+        try { Metadata.parse(body, "github", 0); return true; } catch (Exception invalid) { return false; }
+    }
+    private static Metadata fetchMetadata(RequestToken token, String override) throws Exception {
+        token.check();
+        if (override != null && !RemoteSources.manifestOverrideAllowed(token.line, override)) throw new IOException("invalid manifest source");
+        String body = override == null
+            ? RemoteSources.fetchTextRace(token.line, root(token.line), MANIFEST_REL, MAX_MANIFEST, UpdateChecker::manifestValid, token.manifestConnections)
+            : RemoteSources.fetchTextOnce(override, MAX_MANIFEST, 15000, null, token.manifestConnections, 0, "cf".equals(token.line));
+        token.check(); return Metadata.parse(body, token.line, token.epoch);
+    }
+    private static boolean fresh() {
+        Metadata m = latestMetadata;
+        return m != null && m.epoch == RemoteSources.lineEpoch() && checkedAt > 0 && System.currentTimeMillis() - checkedAt < CHECK_TTL_MS;
+    }
+    static void check(Activity activity) {
+        synchronized (STATE_LOCK) {
+            if (fresh() || automatic != null) return;
+            RequestToken token = new RequestToken(activity); automatic = token; lastState = "checking";
+            runCheck(token, null);
+        }
+    }
+    private static void runCheck(RequestToken token, String override) {
+        token.thread = new Thread(() -> {
+            AppLog.Scope scope = RemoteSources.logScope(token.context, "app-update-check");
+            String outcome = "end";
+            try {
+                cleanupCache(token.context);
+                Metadata metadata = fetchMetadata(token, override);
+                synchronized (STATE_LOCK) {
+                    if (automatic != token || !token.current()) return;
+                    publish(metadata, token.context);
+                    if (metadata.code > currentVersionCode(token.context)) {
+                        pendingRemote = new PendingDialog(metadata); UI.post(DialogCoordinator::wake);
+                    }
+                }
+            } catch (Exception failure) {
+                outcome = "failed";
+                synchronized (STATE_LOCK) {
+                    if (automatic == token && token.current()) { lastState = "idle"; Log.w(TAG, "update check failed", failure); }
+                }
+            } finally {
+                RemoteSources.event(scope, "background", "app update check", "end", "failed".equals(outcome) ? "err" : "info", "outcome=" + outcome);
+                synchronized (STATE_LOCK) { if (automatic == token) automatic = null; }
+            }
+        }, "zeeho-update-check"); token.thread.start();
+    }
+    private static void publish(Metadata metadata, Context c) {
+        latestMetadata = metadata; checkedAt = System.currentTimeMillis();
+        lastKnownCode = metadata.code; lastKnownName = metadata.name;
+        lastState = metadata.code > currentVersionCode(c) ? "update" : "latest";
+    }
+    static void backgroundTick(Context c) {
+        if (AppState.foreground) return;
+        synchronized (STATE_LOCK) {
+            if (downloading || fresh() || automatic != null) return;
+            RequestToken token = new RequestToken(c);
+            SharedPreferences sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
+            String key = K_BG_CHECK_AT + "_" + token.line;
+            long now = System.currentTimeMillis();
+            if (now - sp.getLong(key, 0) < BG_CHECK_INTERVAL_MS) return;
+            if (!token.current()) return;
+            sp.edit().putLong(key, now).apply();
+            automatic = token; lastState = "checking"; runCheck(token, null);
+        }
+    }
+    private static String query(Activity activity, RequestToken token) {
+        JSONObject out = new JSONObject();
+        try {
+            Metadata metadata = fetchMetadata(token, null);
+            synchronized (STATE_LOCK) {
+                token.check();
+                if (manual != token) throw new IOException("cancelled");
+                publish(metadata, activity);
+                out.put("ok", true).put("currentCode", currentVersionCode(activity)).put("currentName", versionName(activity))
+                    .put("latestCode", metadata.code).put("latestName", metadata.name).put("notes", metadata.notes)
+                    .put("hasUpdate", metadata.code > currentVersionCode(activity)).put("line", metadata.line);
+            }
+        } catch (Exception failure) {
+            try { out.put("ok", false).put("error", token.current() ? activity.getString(R.string.update_check_failed) : activity.getString(R.string.update_line_changed)); }
+            catch (Exception ignored) { }
+        }
+        return out.toString();
+    }
+    /** 旧同步桥仍可读普通清单，但同样绑定入口捕获的线路。 */
+    static String query(Activity activity) {
+        RequestToken token = new RequestToken(activity);
+        synchronized (STATE_LOCK) {
+            if (manual != null) manual.cancel(); manual = token; manualState = 1; manualResult = "";
+        }
+        token.thread = Thread.currentThread();
+        String result = query(activity, token);
+        synchronized (STATE_LOCK) { if (manual == token) { manual = null; manualState = 0; } }
+        return result;
+    }
+    /** COUI 卡片查询绑定原生宿主，后续下载和安装也不依赖已移除的网页 ready。 */
+    static String queryNativeCard(Activity activity) {
+        synchronized (STATE_LOCK) { nativeManualHost = activity; }
+        return query(activity);
+    }
+
+    /** 原生手动检查复用普通 query，异步结果只属于发起窗口，不放开公告/pageReady。 */
+    public static void checkNative(Activity activity) {
+        if (!alive(activity)) return;
+        final RequestToken token = new RequestToken(activity);
+        synchronized (STATE_LOCK) {
+            if (downloading) return;
+            if (manual != null) manual.cancel();
+            manual = token; manualState = 1; manualResult = "";
+            nativeManualHost = activity; nativeRemote = null; nativeError = null;
+        }
+        token.thread = new Thread(() -> {
+            String result = query(activity, token);
+            UI.post(() -> {
+                synchronized (STATE_LOCK) {
+                    if (manual != token || !token.current() || nativeManualHost != activity || !alive(activity)) return;
+                    manual = null; manualState = 0;
+                    try {
+                        JSONObject json = new JSONObject(result);
+                        if (!json.optBoolean("ok")) { toast(activity, activity.getString(R.string.update_check_failed)); return; }
+                        if (!json.optBoolean("hasUpdate")) { toast(activity, activity.getString(R.string.update_no_update)); return; }
+                        nativeRemote = latestMetadata;
+                    } catch (Exception invalid) { toast(activity, activity.getString(R.string.update_check_failed)); return; }
+                }
+                DialogCoordinator.wake();
+            });
+        }, "zeeho-native-update-query");
+        token.thread.start();
+    }
+    static void flushNativeDialog(Activity activity) {
+        if (nativeManualHost != activity || !alive(activity) || downloading) return;
+        PendingError error = nativeError;
+        if (error != null) {
+            if (!error.metadata.current(activity)) nativeError = null;
+            else if (showError(activity, error)) nativeError = null;
+            return;
+        }
+        Metadata metadata = nativeRemote;
+        if (metadata == null) return;
+        if (!metadata.current(activity)) { nativeRemote = null; return; }
+        if (showDialog(activity, metadata)) nativeRemote = null;
+    }
+    private static DialogCoordinator.Ticket acquireUpdate(Activity activity, String kind, DialogCoordinator.Interrupted interrupted) {
+        return nativeManualHost == activity ? DialogCoordinator.acquireWithoutPage(activity, kind, interrupted)
+            : DialogCoordinator.acquire(activity, kind, interrupted);
+    }
+
+    static void beginQuery(Activity activity) {
+        synchronized (STATE_LOCK) {
+            if (manualState == 1) return;
+            RequestToken token = new RequestToken(activity); manual = token; manualState = 1; manualResult = "";
+            token.thread = new Thread(() -> {
+                String result = query(activity, token);
+                synchronized (STATE_LOCK) {
+                    if (manual != token || !token.current()) return;
+                    manualResult = result; manualState = 2;
+                }
+            }, "zeeho-manual-query"); token.thread.start();
+        }
+    }
+    static String pollQuery() {
+        synchronized (STATE_LOCK) {
+            JSONObject out = new JSONObject();
+            try {
+                boolean done = manualState == 2 && manual != null && manual.current();
+                out.put("done", done);
+                if (done) { out.put("json", manualResult); manual = null; manualState = 0; manualResult = ""; }
+            } catch (Exception ignored) { }
+            return out.toString();
+        }
+    }
+    /** 所有旧的无参下载入口先选来源；不会偷偷采用测速赢家。 */
+    static void downloadLatest(Activity activity) { latestAction(activity, false, null); }
+    static void downloadLatest(Activity activity, String sourceId) { latestAction(activity, false, sourceId); }
+    static void copyLatestLink(Activity activity) { latestAction(activity, true, null); }
+    static void copyLatestLink(Activity activity, String sourceId) { latestAction(activity, true, sourceId); }
+    static String sourcesJson(Context c) {
+        RequestToken token = new RequestToken(c); JSONArray items = new JSONArray();
+        try {
+            for (int i = 0; i < RemoteSources.count(token.line); i++) items.put(new JSONObject()
+                .put("id", RemoteSources.sourceId(token.line, i)).put("name", RemoteSources.sourceName(token.line, i)));
+            return new JSONObject().put("line", token.line).put("epoch", token.epoch).put("sources", items).toString();
+        } catch (Exception ignored) { return "{}"; }
+    }
+    private static void latestAction(Activity activity, boolean copy, String sourceId) {
+        final Metadata metadata = latestMetadata;
+        activity.runOnUiThread(() -> {
+            if (metadata == null || !metadata.current(activity)) { beginQuery(activity); toast(activity, activity.getString(R.string.update_check_first)); return; }
+            if (metadata.code <= currentVersionCode(activity)) { toast(activity, activity.getString(R.string.update_no_update)); return; }
+            if (sourceId == null) showSourcePicker(activity, metadata, copy, null);
+            else {
+                int index = sourceIndex(metadata.line, sourceId);
+                if (index < 0) { toast(activity, activity.getString(R.string.update_source_invalid)); return; }
+                String url = RemoteSources.sourceUrl(metadata.line, index, root(metadata.line), APK_REL);
+                if (copy) copyDownloadLink(activity, url); else download(activity, metadata, sourceId, url, null);
+            }
+        });
+    }
+    private static int sourceIndex(String line, String id) {
+        for (int i = 0; i < RemoteSources.count(line); i++) if (RemoteSources.sourceId(line, i).equals(id)) return i;
+        return -1;
+    }
+    static void markPageReady(Activity activity) { DialogCoordinator.markPageReady(activity); }
+    static final class PendingDialog {
+        final Metadata metadata;
+        PendingDialog(Metadata metadata) { this.metadata = metadata; }
+    }
+    private static final class PendingError {
+        final Metadata metadata;
+        final String error;
+        PendingError(Metadata metadata, String error) { this.metadata = metadata; this.error = error; }
+    }
+    /** 保留旧调用形状；地址参数不可信，下载始终按捕获线路和 sourceId 拼出。 */
+    static void queueDialog(Context c, String name, long code, String url, String notes) {
+        synchronized (STATE_LOCK) {
+            Metadata metadata = new Metadata(code, name, notes, WebCache.panelLine(c), RemoteSources.lineEpoch());
+            pendingRemote = new PendingDialog(metadata);
+        }
+        DialogCoordinator.wake();
+    }
+    static void flushPendingDialog(Activity activity) {
+        if (nativeManualHost == activity) { flushNativeDialog(activity); return; }
+        if (!DialogCoordinator.available(activity) || downloading) return;
+        PendingError error = pendingError;
+        if (error != null) {
+            if (!error.metadata.current(activity)) { if (pendingError == error) pendingError = null; }
+            else if (showError(activity, error) && pendingError == error) pendingError = null;
+            return;
+        }
+        PendingDialog pending = pendingRemote;
+        if (pending == null) return;
+        if (!pending.metadata.current(activity) || pending.metadata.code <= currentVersionCode(activity)) { if (pendingRemote == pending) pendingRemote = null; return; }
+        if (showDialog(activity, pending.metadata) && pendingRemote == pending) pendingRemote = null;
+    }
+    private static boolean showDialog(Activity activity, Metadata metadata) {
+        if (!metadata.current(activity)) return false;
+        PendingDialog content = new PendingDialog(metadata);
+        final boolean nativeFlow = nativeManualHost == activity;
+        DialogCoordinator.Ticket ticket = acquireUpdate(activity, "update", interrupted -> {
+            if (dialogTicket != interrupted) return;
+            dialogTicket = null; dialogWindow = null;
+            if (metadata.current(activity)) {
+                if (nativeFlow) { if (nativeManualHost == activity && alive(activity)) nativeRemote = metadata; }
+                else if (pendingRemote == null) pendingRemote = content;
+            }
+        });
+        if (ticket == null) return false;
+        dialogTicket = ticket;
+        try {
+            String message = activity.getString(R.string.update_message, versionName(activity) + " (" + currentVersionCode(activity) + ")",
+                metadata.name + " (" + metadata.code + ")", metadata.notes.isEmpty() ? activity.getString(R.string.update_no_notes) : metadata.notes);
+            AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(activity.getString(R.string.update_title, metadata.name)).setMessage(message)
+                .setPositiveButton(R.string.update_now, (d, which) -> { if (metadata.current(activity) && DialogCoordinator.owns(ticket)) showSourcePicker(activity, metadata, false, ticket); })
+                .setNegativeButton(R.string.update_copy_link, (d, which) -> { if (metadata.current(activity) && DialogCoordinator.owns(ticket)) showSourcePicker(activity, metadata, true, ticket); }).create();
+            attachWindow(ticket, dialog); dialog.show(); return true;
+        } catch (RuntimeException unavailable) { failedWindow(ticket); return false; }
+    }
+    /**
+     * 下载与复制共用同一张列表；父子票据原子接棒，列表只显示简称。
+     *
+     * <p>2026-11-08：每行右侧带测速读数。**菜单一出现就并发对所有源发起探针**，
+     * 谁先回来谁先填数字（测速逻辑在 {@link UpdateSourceList#start}）。
+     * 读数只作展示，点哪个下哪个——不自动挑最快的，也不把读数当可用性判据。
+     */
+    private static void showSourcePicker(Activity activity, Metadata metadata, boolean copy, DialogCoordinator.Ticket parent) {
+        if (!metadata.current(activity) || downloading) return;
+        DialogCoordinator.Interrupted interrupted = ticket -> { if (dialogTicket == ticket) { dialogTicket = null; dialogWindow = null; } };
+        DialogCoordinator.Ticket child = parent == null
+            ? acquireUpdate(activity, "update-source", interrupted)
+            : DialogCoordinator.transfer(activity, parent, "update-source", interrupted);
+        if (child == null) return;
+        dialogTicket = child;
+        try {
+            int n = RemoteSources.count(metadata.line); String[] names = new String[n]; String[] ids = new String[n]; String[] urls = new String[n];
+            for (int i = 0; i < n; i++) {
+                names[i] = RemoteSources.sourceName(metadata.line, i); ids[i] = RemoteSources.sourceId(metadata.line, i);
+                urls[i] = RemoteSources.sourceUrl(metadata.line, i, root(metadata.line), APK_REL);
+            }
+            UpdateSourceList rows = new UpdateSourceList(activity, names, urls, "cf".equals(metadata.line));
+            AlertDialog picker = new AlertDialog.Builder(activity).setTitle(R.string.update_copy_link_pick)
+                .setAdapter(rows, (d, which) -> {
+                    if (!metadata.current(activity) || !DialogCoordinator.owns(child) || which < 0 || which >= ids.length) { d.dismiss(); return; }
+                    if (copy) { copyDownloadLink(activity, urls[which]); d.dismiss(); }
+                    else download(activity, metadata, ids[which], urls[which], child);
+                }).setNegativeButton(android.R.string.cancel, null).create();
+            attachWindow(child, picker); picker.show();
+            // 探针在 show() 之后才起：窗口没挂上时刷 adapter 是白刷，
+            // 而且 show 抛异常（走 failedWindow）时不该留下还在跑的测速线程。
+            // 单独 try 包住：窗口已经显示成功，测速失败不能把它判成弹窗失败。
+            try { rows.start(UI, () -> DialogCoordinator.owns(child) && alive(activity)); }
+            catch (RuntimeException ignored) { /* 拿不到读数不影响选源 */ }
+        } catch (RuntimeException unavailable) { failedWindow(child); }
+    }
+    private static void attachWindow(DialogCoordinator.Ticket ticket, AlertDialog dialog) {
+        dialogWindow = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (dialogTicket == ticket) { dialogTicket = null; dialogWindow = null; }
+            DialogCoordinator.release(ticket);
+        });
+        DialogCoordinator.attach(ticket, dialog);
+    }
+    private static void failedWindow(DialogCoordinator.Ticket ticket) {
+        if (dialogTicket == ticket) { dialogTicket = null; dialogWindow = null; }
+        DialogCoordinator.failed(ticket);
+    }
+    private static void copyDownloadLink(Activity activity, String link) {
+        try {
+            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) throw new IllegalStateException("clipboard unavailable");
+            cm.setPrimaryClip(ClipData.newPlainText("ZeehoWebNext APK", link)); toast(activity, activity.getString(R.string.update_link_copied));
+        } catch (RuntimeException failure) { toast(activity, activity.getString(R.string.update_link_copy_failed)); }
+    }
+    private static boolean showError(Activity activity, PendingError error) {
+        if (!error.metadata.current(activity)) return false;
+        final boolean nativeFlow = nativeManualHost == activity;
+        DialogCoordinator.Ticket ticket = acquireUpdate(activity, "update-error", interrupted -> {
+            if (dialogTicket == interrupted) {
+                dialogTicket = null; dialogWindow = null;
+                if (error.metadata.current(activity)) {
+                    if (nativeFlow) { if (nativeManualHost == activity && alive(activity)) nativeError = error; }
+                    else if (pendingError == null) pendingError = error;
+                }
+            }
+        });
+        if (ticket == null) return false;
+        dialogTicket = ticket;
+        try {
+            AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(R.string.update_failed).setMessage(error.error)
+                .setPositiveButton(R.string.update_reselect_source, (d, which) -> {
+                    if (error.metadata.current(activity) && DialogCoordinator.owns(ticket)) showSourcePicker(activity, error.metadata, false, ticket);
+                }).setNegativeButton(android.R.string.cancel, null).create();
+            attachWindow(ticket, dialog); dialog.show(); return true;
+        } catch (RuntimeException unavailable) { failedWindow(ticket); return false; }
+    }
+    private static void download(Activity activity, Metadata metadata, String sourceId, String url, DialogCoordinator.Ticket parent) {
+        final DownloadToken token;
+        synchronized (STATE_LOCK) {
+            if (downloading || !metadata.current(activity) || sourceIndex(metadata.line, sourceId) < 0) return;
+            if (pendingInstall != null && !pendingInstall.handedOff) pendingInstall.cancel();
+            pendingApk = null; pendingInstall = null;
+            token = new DownloadToken(activity, metadata, sourceId, url); activeDownload = token; downloading = true;
+        }
+        ProgressDialog pd = new ProgressDialog(activity); pd.setTitle(R.string.update_downloading);
+        pd.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL); pd.setIndeterminate(true); pd.setCancelable(true);
+        pd.setOnCancelListener(d -> token.cancel());
+        DialogCoordinator.Interrupted interrupted = ticket -> { token.cancel(); if (dialogTicket == ticket) { dialogTicket = null; dialogWindow = null; } };
+        DialogCoordinator.Ticket ticket = parent == null ? acquireUpdate(activity, "update-download", interrupted)
+            : DialogCoordinator.transfer(activity, parent, "update-download", interrupted);
+        if (ticket == null) { token.cancel(); synchronized (STATE_LOCK) { if (activeDownload == token) { activeDownload = null; downloading = false; } } return; }
+        dialogTicket = ticket; downloadWindow = pd;
+        try { attachWindow(ticket, pd); pd.show(); }
+        catch (RuntimeException unavailable) {
+            token.cancel(); failedWindow(ticket);
+            synchronized (STATE_LOCK) { if (activeDownload == token) { activeDownload = null; downloading = false; downloadWindow = null; } }
+            DialogCoordinator.wake(); return;
+        }
+        token.thread = new Thread(() -> {
+            File part = new File(token.apk.getPath() + ".part"); String error = null;
+            AppLog.Scope scope = RemoteSources.logScope(activity, "app-update-download");
+            try {
+                token.check(); File directory = UpdateProvider.prepareDirectory(activity); cleanupCache(activity);
+                File[] cached = directory.listFiles((dir, name) -> name.startsWith("v" + metadata.code + "-") && name.endsWith(".apk"));
+                if (cached != null) for (File candidate : cached) {
+                    token.check();
+                    try {
+                        Uri pin = UpdateProvider.pin(activity, candidate, metadata);
+                        UpdateProvider.validatePinned(activity, candidate, pin);
+                        if (verify(activity, candidate, metadata) != null) continue;
+                        java.nio.file.Files.copy(candidate.toPath(), part.toPath());
+                        break;
+                    } catch (IOException invalid) { part.delete(); }
+                }
+                if (!part.exists()) downloadBytes(activity, token.url, part, token, pd, scope);
+                token.check(); String rejected = verify(activity, part, metadata);
+                if (rejected != null) throw new IOException(rejected);
+                token.check();
+                if (token.apk.exists() || !part.renameTo(token.apk)) throw new IOException("APK save failed");
+                token.installUri = UpdateProvider.pin(activity, token.apk, metadata); token.check();
+            } catch (Exception failure) {
+                part.delete(); if (!token.handedOff) token.apk.delete();
+                if (!token.cancelled()) { Log.w(TAG, "selected update source failed", failure); error = activity.getString(R.string.update_source_failed); }
+            }
+            final String result = error;
+            UI.post(() -> {
+                try { pd.dismiss(); } catch (RuntimeException ignored) { }
+                synchronized (STATE_LOCK) {
+                    if (activeDownload != token) return;
+                    activeDownload = null; downloading = false; downloadWindow = null;
+                    if (token.cancelled()) { part.delete(); if (!token.handedOff) token.apk.delete(); DialogCoordinator.wake(); return; }
+                    if (result != null) {
+                        PendingError failure = new PendingError(metadata, result);
+                        if (nativeManualHost == activity) nativeError = failure; else pendingError = failure;
+                    }
+                    else if (alive(activity)) { pendingInstall = token; install(activity, token.apk); }
+                }
+                DialogCoordinator.wake();
+            });
+        }, "zeeho-update-download"); token.thread.start();
+    }
+    // 保留日志边界的六参测试入口；真实更新只接受已捕获的单源 DownloadToken。
+    private static void downloadBytes(Activity activity, String url, File part, boolean[] legacy, ProgressDialog pd, AppLog.Scope scope) throws Exception {
+        RequestToken token = new RequestToken(activity); if (legacy[0]) token.cancel();
+        downloadBytes(activity, url, part, token, pd, scope);
+    }
+    private static void downloadBytes(Activity activity, String url, File part, RequestToken token, ProgressDialog pd, AppLog.Scope scope) throws Exception {
+        AppLog.Request observation = RemoteSources.startLog(scope, "APK download", "GET", url, null);
+        HttpURLConnection connection = null; int status = 0; boolean finished = false;
+        try {
+            String target = url;
+            for (int redirects = 0; ; redirects++) {
+                connection = (HttpURLConnection) new URL(target).openConnection();
+                // 六参旧日志夹具在收到响应头后才观察预取消；真实票据必须在发请求前拦住。
+                if (token instanceof DownloadToken || token.current()) token.bind(connection);
+                connection.setConnectTimeout(15000); connection.setReadTimeout(30000); connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("User-Agent", "ZeehoWebNext/" + versionName(activity));
+                connection.setRequestProperty("Cache-Control", "no-cache"); connection.setRequestProperty("Accept-Encoding", "identity");
+                status = connection.getResponseCode(); RemoteSources.logHeaders(observation, status);
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    if (redirects >= 5) throw new IOException("too many redirects");
+                    // CF 线路（以及官方线路中用户选定的 CF 源）只能在 CF 站内重定向。
+                    target = RemoteSources.redirectTarget(target, connection.getHeaderField("Location"),
+                        "cf".equals(token.line) || (token instanceof DownloadToken && "cf".equals(((DownloadToken) token).sourceId)));
+                    connection.disconnect(); token.check(); continue;
+                }
+                break;
+            }
+            if (status != 200) {
+                RemoteSources.finishLog(observation, status, "HTTP " + status, false, 0, false); finished = true;
+                throw new IOException("HTTP " + status);
+            }
+            long total = connection.getContentLengthLong();
+            if (total > MAX_APK_BYTES) throw new IOException("APK too large");
+            if (total > 0) activity.runOnUiThread(() -> { if (token.current()) { pd.setIndeterminate(false); pd.setMax((int) (total / 1024)); } });
+            long done = 0, lastUi = 0;
+            try (InputStream in = connection.getInputStream(); java.nio.channels.FileChannel out = java.nio.channels.FileChannel.open(part.toPath(),
+                    java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                byte[] buffer = new byte[16384]; int n;
+                while (true) {
+                    token.check(); n = in.read(buffer); token.check(); if (n < 0) break; if (n == 0) continue;
+                    if (done + n > MAX_APK_BYTES) throw new IOException("APK too large");
+                    java.nio.ByteBuffer chunk = java.nio.ByteBuffer.wrap(buffer, 0, n);
+                    while (chunk.hasRemaining()) { token.check(); out.write(chunk); }
+                    done += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastUi > 120) {
+                        lastUi = now; final long bytes = done;
+                        activity.runOnUiThread(() -> { if (token.current()) { if (total > 0) pd.setProgress((int) (bytes / 1024)); else pd.setMessage(activity.getString(R.string.update_download_size, bytes / 1024 / 1024)); } });
+                    }
+                }
+                token.check(); out.force(true);
+            }
+            if (done == 0 || (total >= 0 && done != total)) throw new IOException("APK length mismatch");
+            token.check(); RemoteSources.finishLog(observation, status, "", true, done, false); finished = true;
+        } catch (Exception failure) {
+            if (!finished) {
+                if (!token.current() && observation != null) try { observation.discard("user_cancelled"); } catch (RuntimeException ignored) { }
+                RemoteSources.failLog(observation, failure);
+            }
+            throw failure;
+        } finally { if (connection != null) connection.disconnect(); }
+    }
+    private static String verify(Activity activity, File apk, Metadata metadata) {
+        try {
+            if (metadata.bytes > 0 && apk.length() != metadata.bytes) return activity.getString(R.string.update_verify_failed);
+            if (!metadata.sha256.isEmpty()) {
+                java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+                try (java.io.FileInputStream in = new java.io.FileInputStream(apk)) {
+                    byte[] buffer = new byte[32 * 1024];
+                    for (int count; (count = in.read(buffer)) >= 0;) digest.update(buffer, 0, count);
+                }
+                StringBuilder hash = new StringBuilder();
+                for (byte value : digest.digest()) hash.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
+                if (!metadata.sha256.contentEquals(hash)) return activity.getString(R.string.update_verify_failed);
+            }
+            // 包名、版本、字节校验先完成；覆盖安装签名关系继续由 Android 安装器强制执行。
+            PackageInfo info = activity.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            if (info == null || !activity.getPackageName().equals(info.packageName) || versionCode(info) != metadata.code
+                || !metadata.name.equals(info.versionName) || versionCode(info) <= currentVersionCode(activity)) return activity.getString(R.string.update_verify_failed);
+            return null;
+        } catch (Exception failure) { return activity.getString(R.string.update_verify_failed); }
+    }
+    private static void cleanupCache(Context c) {
+        DownloadToken download = activeDownload, install = pendingInstall;
+        UpdateProvider.cleanup(c, download == null ? null : download.apk, pendingApk,
+            install == null || install.cancelled() || install.handedOff ? null : install.apk);
+    }
+    static void onResume(Activity activity) {
+        File apk = pendingApk; if (apk != null && canInstall(activity)) install(activity, apk);
+    }
+    private static void install(Activity activity, File apk) {
+        final DownloadToken token = pendingInstall;
+        if (token == null || !token.apk.equals(apk) || token.installUri == null || !token.current()) return;
+        new Thread(() -> {
+            try {
+                token.check(); UpdateProvider.validatePinned(activity, token.apk, token.installUri);
+                String error = verify(activity, token.apk, token.metadata); if (error != null) throw new IOException(error);
+                token.check(); activity.runOnUiThread(() -> {
+                    synchronized (STATE_LOCK) {
+                        if (pendingInstall != token || !token.current() || !alive(activity)) return;
+                        installVerified(activity, token);
+                    }
+                });
+            } catch (Exception failure) {
+                synchronized (STATE_LOCK) {
+                    if (pendingInstall != token) return;
+                    pendingInstall = null; pendingApk = null;
+                    if (token.current()) {
+                        PendingError error = new PendingError(token.metadata, activity.getString(R.string.update_verify_failed));
+                        if (nativeManualHost == activity) nativeError = error; else pendingError = error;
+                        UI.post(DialogCoordinator::wake);
+                    }
+                }
+            }
+        }, "zeeho-install-verify").start();
+    }
+    private static void installVerified(Activity activity, DownloadToken token) {
+        if (pendingInstall != token || !token.current()) return;
+        if (!canInstall(activity)) {
+            pendingApk = token.apk; toast(activity, activity.getString(R.string.update_allow_install));
+            try { activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.getPackageName()))); }
+            catch (Exception failure) { toast(activity, activity.getString(R.string.update_install_failed)); }
+            return;
+        }
+        try {
+            Uri uri = token.installUri;
+            Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, MIME_APK).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            intent.setClipData(ClipData.newRawUri("", uri));
+            if (pendingInstall != token || !token.current()) return;
+            UpdateProvider.retainHandoff(activity, token.apk); activity.startActivity(intent); token.handedOff = true; pendingApk = null;
+        } catch (Exception failure) { toast(activity, activity.getString(R.string.update_install_failed)); }
+    }
+    static String statusJson(Activity activity) {
+        JSONObject out = new JSONObject();
+        synchronized (STATE_LOCK) {
+            try { out.put("state", lastState).put("latestName", lastKnownName).put("latestCode", lastKnownCode)
+                .put("currentCode", currentVersionCode(activity)).put("currentName", versionName(activity)); }
+            catch (Exception ignored) { }
+        }
+        return out.toString();
+    }
+    private static boolean canInstall(Activity activity) { return Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls(); }
+    private static boolean alive(Activity activity) { return !activity.isFinishing() && !activity.isDestroyed(); }
+    private static long versionCode(PackageInfo info) { return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode; }
+    private static long currentVersionCode(Context c) {
+        try { return versionCode(c.getPackageManager().getPackageInfo(c.getPackageName(), 0)); } catch (Exception unavailable) { return 0; }
+    }
+    private static String versionName(Context c) {
+        try { String name = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; return name == null ? "0" : name; }
+        catch (Exception unavailable) { return "0"; }
+    }
+    private static void toast(Activity activity, String text) { activity.runOnUiThread(() -> Toast.makeText(activity, text, Toast.LENGTH_LONG).show()); }
+}

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Strings for the sign-in and daily tasks page (CouiTasksPage). Shared keys
+      (cat_cancel / cat_confirm / cat_busy / existing cat_task_* entries) stay in
+      strings_coui_auth_tasks.xml and are not redefined here.
+    -->
+    <string name="cat_task_none_short">No account selected</string>
+    <string name="cat_task_quick">Finish all</string>
+    <string name="cat_task_quick_confirm">This signs in, then for each incomplete active task may publish a real post, like a plaza post, share it and claim points, and finally re-reads the official task list. The post may be publicly visible and is deleted only when the evidence uniquely matches; otherwise it is kept with a warning. Writes are never retried automatically, and passive tasks are never reported as complete.</string>
+    <string name="cat_task_content_optional">Post content for this run (optional)</string>
+    <string name="cat_task_action_complete">Finish</string>
+    <string name="cat_task_section_active">Active tasks · incomplete</string>
+    <string name="cat_task_section_active_done">Active tasks · complete</string>
+    <string name="cat_task_section_passive">Passive tasks · incomplete</string>
+    <string name="cat_task_section_passive_done">Passive tasks · complete</string>
+    <string name="cat_task_empty">No task list has been read yet</string>
+    <string name="cat_task_blind_title">Streak blind box</string>
+    <string name="cat_task_blind_unknown">Status unknown</string>
+    <string name="cat_task_blind_unknown_hint">Progress appears once the sign-in status has been refreshed.</string>
+    <string name="cat_task_blind_claimed">Claimed today</string>
+    <string name="cat_task_blind_claimed_hint">Local records show today\'s streak box was already handled; it will not be claimed twice.</string>
+    <string name="cat_task_blind_ready">Ready to claim</string>
+    <string name="cat_task_blind_ready_hint">Signed in 30 days in a row today. Claim it in the official app (today only, it disappears tomorrow).</string>
+    <string name="cat_task_blind_remaining">%1$d more sign-ins</string>
+    <string name="cat_task_blind_remaining_hint">Signed in %1$d days in a row · estimated for %2$s from daily streaks; an interruption resets the count.</string>
+    <string name="cat_task_log_title">Task log</string>
+    <string name="cat_task_log_empty">No log entries yet</string>
+    <string name="cat_task_log_clear">Clear this account\'s log</string>
+    <string name="cat_task_log_read">Sign-in and task status loaded</string>
+    <string name="cat_task_log_switch">Switched to this account</string>
+    <string name="cat_task_switch_failed">Could not switch account: %1$s</string>
+</resources>

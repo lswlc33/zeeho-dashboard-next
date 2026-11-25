@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cr_common_messages_not_loaded">Not loaded yet</string>
+    <string name="cr_common_messages_list_missing">%1$d unread · message list not loaded yet</string>
+    <string name="cr_common_messages_unread">%1$d unread</string>
+    <string name="cr_common_messages_recent">%1$d recent messages</string>
+    <string name="cr_common_messages_read">All messages marked as read</string>
+    <string name="cr_common_messages_read_failed">Could not mark messages as read. Please try again.</string>
+    <string name="cr_common_recovery">Welcome &amp; recovery</string>
+    <string name="cr_common_recovery_hint">Migrate accounts, settings and history from the old dashboard</string>
+</resources>

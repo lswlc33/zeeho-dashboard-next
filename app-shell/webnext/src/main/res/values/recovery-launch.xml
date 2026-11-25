@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动路由不重复展示品牌标识，Logo 仅属于首次 / 升级欢迎页。 -->
+    <style name="RecoveryLaunchTheme" parent="RecoveryThemeLight" />
+</resources>

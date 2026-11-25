@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="coui_home">爱车</string>
+    <string name="coui_settings">车辆设置</string>
+    <string name="coui_demo">演示模式</string>
+    <string name="coui_demo_hint">查看虚拟车辆与样例数据，写操作不会执行</string>
+    <string name="coui_demo_exit">返回真实账号</string>
+    <string name="coui_demo_readonly">演示模式仅供查看，未发送请求</string>
+    <string name="coui_tools">车辆工具与记录</string>
+    <string name="coui_me">我的</string>
+    <string name="coui_refresh">刷新</string>
+    <!-- 下拉刷新指示器文案（用户指定口径）。第 1 条是下拉过半、第 2 条是松手阈值、第 3 条是刷新中、第 4 条是完成。 -->
+    <string name="coui_pull_down">下拉刷新</string>
+    <string name="coui_pull_release">别拽啦！</string>
+    <string name="coui_pull_refreshing">少女祈祷中 ...</string>
+    <string name="coui_pull_done">刷新完成</string>
+    <string name="coui_accounts">登录与账号</string>
+    <string name="coui_add_account">添加账号</string>
+    <string name="coui_token">粘贴 token 或登录信息</string>
+    <string name="coui_token_hint">仅保存在此应用的私有存储中。添加时会验证账号并读取车辆列表。</string>
+    <string name="coui_name">账号备注（可选）</string>
+    <string name="coui_save">验证并保存</string>
+    <string name="coui_import">导入账号备份</string>
+    <string name="coui_export">导出账号备份</string>
+    <string name="coui_import_hint">支持旧面板导出的 JSON 账号备份。新应用与旧面板并装，数据不会自动跨应用读取。</string>
+    <string name="coui_cancel">取消</string><string name="coui_search_empty">没有匹配的功能</string><string name="coui_user_title">用户属性</string><string name="coui_ride_analyse">骑行分析</string><string name="coui_points">积分</string><string name="coui_sign_days">签到</string><string name="coui_green">碳贡献</string><string name="coui_month_mileage">月里程</string><string name="coui_ride_minutes">骑行时长</string><string name="coui_max_speed">最高车速</string><string name="coui_accel">急加速</string><string name="coui_brakes">急刹车</string><string name="coui_overspeed">超速</string><string name="coui_model">车型</string><string name="coui_cloud_box">云盒版本</string><string name="coui_activate_date">激活日期</string><string name="coui_ride_records">查看记录</string><string name="coui_unit_day">天</string><string name="coui_unit_kg">kg</string><string name="coui_unit_times">次</string><string name="coui_unit_kmh">km/h</string><string name="coui_unit_km">km</string>
+    <string name="coui_confirm">确认</string>
+    <string name="coui_remove">删除</string>
+    <string name="coui_remove_account">删除此账号？</string>
+    <string name="coui_remove_hint">将从这个应用中移除账号，不会删除服务端账号。</string>
+    <string name="coui_current">当前账号</string>
+    <string name="coui_select_vehicle">选择车辆</string>
+    <string name="coui_no_account">添加账号，连接你的爱车</string>
+    <string name="coui_welcome">车况、电池、骑行与车辆设置，使用原生 COUI 界面。</string>
+    <string name="coui_no_vehicle">此账号暂无可用车辆</string>
+    <string name="coui_select_account">切换账号或刷新车辆列表</string>
+    <string name="coui_syncing">正在同步…</string>
+    <string name="coui_last_updated">更新于 %1$s</string>
+    <string name="coui_no_data">暂无数据</string>
+    <string name="coui_vehicle_status">车辆状态</string>
+    <string name="coui_soc">剩余电量</string>
+    <string name="coui_range">预计续航</string>
+    <string name="coui_voltage">电压</string>
+    <string name="coui_total_mileage">累计里程</string>
+    <string name="coui_online">在线状态</string>
+    <string name="coui_online_yes">在线</string>
+    <string name="coui_online_no">离线</string>
+    <string name="coui_charging">充电状态</string>
+    <string name="coui_charging_yes">正在充电</string>
+    <string name="coui_charging_no">未充电</string>
+    <string name="coui_controls">车辆控制</string>
+    <string name="coui_horn">寻车</string>
+    <string name="coui_loud">高声寻车</string>
+    <string name="coui_lock">锁车</string>
+    <string name="coui_unlock">解锁</string>
+    <string name="coui_seat">打开坐垫</string>
+    <string name="coui_control_confirm">确认对 %1$s 执行“%2$s”？</string>
+    <string name="coui_control_hint">请先确认车辆周边环境。指令受理后仍需以车辆实际状态为准。</string>
+    <string name="coui_identity_changed">账号或车辆已变化，请重新操作</string>
+    <string name="coui_request_failed">请求未完成，请检查网络与登录信息</string>
+    <string name="coui_command_accepted">服务器已受理指令，请核对车辆状态</string>
+    <string name="coui_battery">电池详情</string>
+    <string name="coui_ride">骑行记录</string>
+    <string name="coui_tire">胎压监测</string>
+    <string name="coui_charge">充电记录</string>
+    <string name="coui_location">车辆位置</string>
+    <string name="coui_open_map">在地图中查看</string>
+    <string name="coui_messages">消息中心</string>
+    <string name="coui_profile">用户资料与积分</string>
+    <string name="coui_tasks">签到与每日任务</string>
+    <string name="coui_services">智能服务</string>
+    <string name="coui_vehicle_props">车辆属性</string>
+    <string name="coui_background">后台与通知</string>
+    <string name="coui_widgets">桌面小组件</string>
+    <string name="coui_logs">应用日志</string>
+    <string name="coui_cache">缓存管理</string>
+    <string name="coui_appearance">外观</string>
+    <string name="coui_dark">深色模式</string>
+    <string name="coui_dark_hint">关闭后跟随系统外观</string>
+    <string name="coui_version">版本</string>
+    <string name="coui_account_count">共 %1$d 个账号</string>
+    <string name="coui_backup_saved">账号备份已保存，请妥善保管</string>
+    <string name="coui_backup_failed">备份文件无法读取或保存</string>
+    <string name="coui_backup_imported">账号备份已导入</string>
+    <string name="coui_back">返回</string>
+    <string name="coui_details">详细信息</string>
+    <string name="coui_retry">重试</string>
+    <string name="coui_account_id">账号 ID</string>
+    <string name="coui_vin">VIN</string>
+    <string name="coui_recent_ride">最近骑行</string>
+    <string name="coui_distance">里程</string>
+    <string name="coui_duration">时长</string>
+    <string name="coui_minutes">%1$s 分钟</string>
+    <string name="coui_migration_status">迁移功能清单</string>
+    <string name="me_service">智能服务</string><string name="me_service_expiry">剩 %1$d 天 · %2$s</string><string name="me_svip_name">SVIP：%1$s</string><string name="me_signature">可以超我车不可以超我(^ω^)</string><string name="me_tasks">任务</string><string name="me_posts">发帖</string><string name="me_follows">关注</string><string name="me_fans">粉丝</string><string name="me_battery_info">电池信息</string><string name="me_view_detail">查看详情</string><string name="me_health">健康度</string><string name="me_estimate_capacity">预估容量</string>
+    <string name="me_current_account">当前登录账号</string><string name="me_ridable_mileage">可骑行里程</string>
+    <string name="me_bg_title">后台任务</string><string name="me_bg_sub">后台保护 · 每日任务 · 消息通知</string><string name="me_bg_guard">后台保护指引</string><string name="me_bg_guard_hint">自启动、后台用电与锁卡</string><string name="me_bg_tasks">每日任务设置</string><string name="me_bg_tasks_hint">自动签到与可执行任务</string><string name="me_bg_notify">消息通知设置</string><string name="me_bg_notify_hint">每类通知可单独开关</string><string name="me_bg_chip_off">未开启</string><string name="me_bg_chip_on">已开启</string><string name="me_login_title">登录与账号</string><string name="me_login_sub">%1$d 个账号 · 当前 %2$s</string><string name="me_token_missing">还没填</string><string name="me_open_settings">APP 设置</string><string name="me_cache_manager">缓存管理</string>
+    <string name="me_service_none">智能服务状态未知</string>
+    <string name="me_vehicle_props">车辆属性</string>
+    <string name="me_app_logs">应用日志</string>
+    <string name="coui_login_token">token 登录</string>
+    <string name="coui_login_phone">手机号登录</string>
+    <string name="coui_token_hint_short">粘贴 token 或完整登录信息</string>
+    <string name="coui_verify_save">验证并保存</string>
+    <!-- InputView 的标题与占位提示（title / label 分开，COUI InputView 规范）。 -->
+    <string name="coui_token_title">粘贴 token</string>
+    <string name="coui_token_placeholder">再次粘贴极核 APP token</string>
+    <!-- LoadingButton 加载态文案。 -->
+    <string name="coui_verifying">正在验证…</string>
+    <string name="coui_select">选中</string>
+    <string name="coui_delete">删除</string>
+    <string name="coui_copy_token">复制</string>
+    <string name="coui_copied_token">token 已复制</string>
+    <string name="coui_selected">已选中</string>
+</resources>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  通知小图标（状态栏 / 通知栏 / 操作按钮共用）。
+
+  ⚠️ 2026-11-04 修「实时通知里的小箭头没居中」：
+  旧 path 是 `M18,5 L9,18 h5 l-1.4,9 L22,14 h-5.2 z`，包围盒 x[9,22] y[5,27]：
+    - 中心落在 (15.5, 16)，而 viewport 中心是 (12, 12)——整体偏右下 3.5 / 4；
+    - 底部尖角画到 y=27，**超出 24 的视口被裁掉**，所以看着又偏又断。
+  状态栏图标是白色剪影、按 24dp 网格原样渲染，没有任何自动居中，偏移会直接显出来；
+  实况通知（Live Updates）的进度样式把它放大展示，偏移更明显。
+
+  新 path 包围盒 x[6,18] y[2,22]，中心正好 (12, 12)，且四边都在视口内。
+  以后改这个 path 请保持「包围盒中心 = (12,12) 且不越界」，
+  test/notify-icon-center-smoke.mjs 会按这两个条件校验。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.5,2 L6,13 L10.5,13 L9,22 L18,11 L13.5,11 Z" />
+</vector>

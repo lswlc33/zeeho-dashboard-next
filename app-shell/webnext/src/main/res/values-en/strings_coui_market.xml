@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Wallpaper market (community shared plans). Mirrors values/strings_coui_market.xml. -->
+    <string name="mk_title">Wallpaper market</string>
+    <string name="mk_entry_hint">Browse meter wallpaper plans shared by riders</string>
+    <string name="mk_filter_hot">Popular</string>
+    <string name="mk_filter_latest">Newest</string>
+    <string name="mk_filter_animals">Animals</string>
+    <string name="mk_filter_cars">Cars</string>
+    <string name="mk_filter_motorcycles">Motorcycles</string>
+    <string name="mk_filter_anime">Anime</string>
+    <string name="mk_filter_scenery">Scenery</string>
+    <string name="mk_filter_technology">Tech</string>
+    <string name="mk_filter_abstract">Abstract</string>
+    <string name="mk_filter_other">Other</string>
+    <string name="mk_filter_favorites">My favorites</string>
+    <string name="mk_loading">Loading wallpapers…</string>
+    <string name="mk_refresh">Refresh</string>
+    <string name="mk_empty_shared">No shared wallpapers yet. Create one and publish the first plan.</string>
+    <string name="mk_empty_category">No wallpapers in this category yet. Check back later.</string>
+    <string name="mk_empty_favorites">No favorites yet. Tap the heart next to a wallpaper to save it.</string>
+    <string name="mk_load_more">Load more</string>
+    <string name="mk_loading_more">Loading…</string>
+    <string name="mk_need_login">Sign in with a complete ZEEHO ID to use the wallpaper market</string>
+    <string name="mk_demo_readonly">The demo account only shows masked samples; the market is unavailable.</string>
+    <string name="mk_base_invalid">The market address is invalid</string>
+    <string name="mk_stat_downloads">Downloads %1$s</string>
+    <string name="mk_stat_favorites">Favorites %1$s</string>
+    <string name="mk_stat_dislikes">Dislikes %1$s</string>
+    <string name="mk_favorite">Favorite</string>
+    <string name="mk_unfavorite">Remove favorite</string>
+    <string name="mk_dislike">Dislike</string>
+    <string name="mk_undislike">Remove dislike</string>
+    <string name="mk_favorite_failed">Favorite sync failed: %1$s</string>
+    <string name="mk_count_ten_k">K</string>
+    <string name="mk_count_hundred_m">M</string>
+    <string name="mk_detail_loading">Loading details…</string>
+    <string name="mk_detail_missing">This wallpaper was deleted or does not exist</string>
+    <string name="mk_author">By %1$s</string>
+    <string name="mk_anonymous">Anonymous rider</string>
+    <string name="mk_comments_title">Comments</string>
+    <string name="mk_comments_hint">Share ideas, stay friendly</string>
+    <string name="mk_comments_loading">Loading comments…</string>
+    <string name="mk_comments_empty">No comments yet. Share the first impression.</string>
+    <string name="mk_comments_failed">Comments failed to load: %1$s</string>
+    <string name="mk_comment_more">Load more comments</string>
+    <string name="mk_comment_replies_more">Load more replies</string>
+    <string name="mk_comment_reply">Reply</string>
+    <string name="mk_comment_reply_to">Replying to @%1$s</string>
+    <string name="mk_comment_write">Write a comment</string>
+    <string name="mk_comment_placeholder">Describe how it looks, or suggest an improvement…</string>
+    <string name="mk_comment_count">%1$d / 500</string>
+    <string name="mk_comment_send">Post comment</string>
+    <string name="mk_comment_too_long">Comments must be 1–500 characters</string>
+    <string name="mk_comment_failed">Comment failed; draft kept: %1$s</string>
+    <string name="mk_comment_sent">Comment posted</string>
+    <string name="mk_save_plan">Save plan</string>
+    <string name="mk_apply_to_car">Apply to vehicle</string>
+    <string name="mk_save_confirm_title">Confirm saving the plan</string>
+    <string name="mk_save_confirm_body">「%1$s」 will be downloaded from the market and uploaded to the current vehicle owner account. The upload is sent once; when the network result is unknown it must not be retried automatically. Refresh “My wallpapers” to confirm.</string>
+    <string name="mk_apply_confirm_title">Confirm save and apply</string>
+    <string name="mk_apply_confirm_body">「%1$s」 will be downloaded, uploaded to the current vehicle owner account, then applied to the vehicle. The upload is sent once; when the network result is unknown it must not be retried automatically. Refresh “My wallpapers” to confirm.</string>
+    <string name="mk_downloading">Downloading plan…</string>
+    <string name="mk_uploading">Uploading to ZEEHO official…</string>
+    <string name="mk_apply_submitting">Submitting the apply request…</string>
+    <string name="mk_saved">Plan saved</string>
+    <string name="mk_saved_audit">Plan saved; it can be applied after the official review passes</string>
+    <string name="mk_audit_rejected">Official review rejected it: %1$s</string>
+    <string name="mk_audit_unknown">Plan saved but the review state is unconfirmed; apply it from “My wallpapers” after it passes</string>
+    <string name="mk_need_audit">This plan has not passed the official review yet, so it cannot be applied</string>
+    <string name="mk_need_vehicle">Select a verified vehicle before saving a plan</string>
+    <string name="mk_shared_car">This vehicle is shared with you and has no cloud save permission; applying market plans is unavailable.</string>
+    <string name="mk_upload_unknown">The upload result is unknown. Refresh “My wallpapers” to confirm; do not upload again.</string>
+    <string name="mk_upload_failed">Upload failed: %1$s</string>
+    <string name="mk_apply_accepted">The server accepted the apply request; reading meter progress</string>
+    <string name="mk_progress">Meter progress: %1$d%%</string>
+    <string name="mk_progress_success">Applied successfully</string>
+    <string name="mk_progress_failed">The meter reported a failure</string>
+    <string name="mk_progress_timeout">No final result yet; refresh later</string>
+    <string name="mk_progress_unknown">Result unknown</string>
+    <string name="mk_stale">The account, owner or vehicle changed; the old result was discarded</string>
+    <string name="mk_plan_invalid">The plan file is missing or invalid and cannot be saved</string>
+    <string name="mk_plan_mismatch">The plan image size does not match its manifest; composition is not possible</string>
+    <string name="mk_menu_preview">Preview</string>
+    <string name="mk_menu_apply">Apply</string>
+    <string name="mk_image_failed">Preview failed to load</string>
+    <string name="mk_close">Close</string>
+    <string name="mk_cancel">Cancel</string>
+    <string name="mk_confirm">Confirm</string>
+    <string name="mk_err_session">The market session expired; reopen the market</string>
+    <string name="mk_err_busy">Too many operations; try again shortly</string>
+    <string name="mk_err_server">The wallpaper market is temporarily unavailable; try again later</string>
+    <string name="mk_err_request">Market request failed; try again later</string>
+    <string name="mk_err_network">Network unavailable; check the connection and retry</string>
+    <string name="am_title">Sound market</string><string name="am_all">All</string><string name="am_count">%1$d sounds</string><string name="am_page">Page %1$d</string><string name="am_prev">Previous</string><string name="am_next">Next</string><string name="am_preview">Preview</string><string name="am_stop">Stop</string><string name="am_use">Use</string><string name="am_unnamed">Untitled sound</string><string name="am_empty">No matching sounds; try another category or keyword</string><string name="am_unavailable">Sound market unavailable</string><string name="am_unavailable_hint">Takedown list not loaded, so the catalogue stays hidden for safety</string><string name="am_play_failed">Cannot play this sound</string><string name="am_url_rejected">Sound URL is not a safe HTTPS link and was rejected</string><string name="am_use_blocked">Using it needs downloading then uploading to the vehicle; the multipart fields are not yet captured, so nothing is sent</string>
+    <string name="am_entry_hint">Browse ringtones and sounds shared by riders</string>
+    <string name="mk_admin_delete">Delete this wallpaper (admin)</string><string name="mk_admin_only">This account is not a community-market admin</string><string name="mk_admin_deleted">Deleted; refreshing the list</string><string name="mk_admin_delete_failed">Delete failed: %1$s</string>
+    <string name="am_use_confirm_title">Use this sound</string><string name="am_use_confirm_body">“%1$s” will be downloaded and uploaded to the current vehicle. Each file is submitted once. Continue?</string><string name="am_use_need_vehicle">Select and verify a vehicle first</string><string name="am_use_ok">Uploaded to the vehicle</string><string name="am_use_unknown">Upload result unknown; refresh the vehicle sound list before retrying</string><string name="am_use_failed">Upload failed: %1$s</string><string name="am_use_download_failed">Could not download this sound; nothing was uploaded</string>
+    <string name="am_use_too_large">This sound exceeds the 200 KB upload cap and must be transcoded first; audio transcoding is not available in this build, so nothing was uploaded</string>
+    <string name="mk_author_failed">Could not load author: %1$s</string><string name="mk_author_title">Author</string><string name="mk_author_followers">Followers</string><string name="mk_author_likes">Likes</string><string name="mk_follow">Follow</string><string name="mk_followed">Following</string><string name="mk_unfollow">Unfollow</string><string name="mk_unfollowed">Unfollowed</string><string name="mk_replies">Replies</string><string name="mk_replies_empty">No replies yet</string><string name="mk_replies_unread">%1$d unread</string>
+    <string name="am_use_compress_failed">This sound exceeds 200 KB and could not be compressed on this device (unsupported audio codec); nothing was uploaded</string>
+    <string name="mk_author_published">Published</string><string name="mk_author_liked">Favourites</string><string name="mk_author_loading">Loading works…</string><string name="mk_author_works_failed">Could not load works: %1$s</string><string name="mk_author_no_published">This author has not published anything yet</string><string name="mk_author_no_liked">This author has no favourites yet</string><string name="mk_anonymous_work">Untitled work</string><string name="mk_author_work_meta">%1$d downloads · %2$d favourites</string>
+</resources>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Full-screen map page (original #/map) -->
+    <string name="map_mode_car">Vehicle</string>
+    <string name="map_mode_me">My location</string>
+    <string name="map_mode_both">Both</string>
+    <string name="map_vehicle_label">Vehicle location</string>
+    <string name="map_me_label">My location</string>
+    <string name="map_longitude">Longitude %1$s</string>
+    <string name="map_latitude">Latitude %1$s</string>
+    <string name="map_dash">—</string>
+    <string name="map_here">Current device location</string>
+    <string name="map_locating">Locating…</string>
+    <string name="map_locate_failed">Location failed</string>
+    <string name="map_locate_permission">Location permission not granted: allow “%1$s” to use your location in system settings, then try again.</string>
+    <string name="map_locate_no_service">Location services are off: turn on “Location” and retry.</string>
+    <string name="map_locate_unsupported">This device has no system location service</string>
+    <string name="map_locate_timeout">Location timed out (%1$d s). This happens indoors or with a weak signal; try again near a window.</string>
+    <string name="map_locate_error">Location failed: %1$s</string>
+    <string name="map_relocate">Locate again</string>
+    <string name="map_open_settings">System settings</string>
+    <string name="map_distance_meters">Straight-line distance %1$s m</string>
+    <string name="map_distance_km">Straight-line distance %1$s km</string>
+    <string name="map_address_return">Back to the vehicle</string>
+    <string name="map_no_points">No valid location point</string>
+    <string name="map_vehicle_actions">Vehicle actions</string>
+    <string name="map_action_navigate">Navigate</string>
+    <string name="map_action_horn">Horn</string>
+    <string name="map_action_unlock">Unlock</string>
+    <string name="map_action_lock">Lock</string>
+    <string name="map_action_seat">Seat box</string>
+    <string name="map_nav_title">Choose a map app</string>
+    <string name="map_nav_amap">Amap</string>
+    <string name="map_nav_baidu">Baidu Maps</string>
+    <string name="map_nav_tencent">Tencent Maps</string>
+    <string name="map_nav_google">Google Maps</string>
+    <string name="map_nav_no_position">No valid position</string>
+    <string name="map_nav_unavailable">Could not open a map app, and the web directions did not open either</string>
+</resources>

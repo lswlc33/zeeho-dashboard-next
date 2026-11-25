@@ -1,0 +1,805 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+/**
+ * Native account/vehicle data owner. UI must confirm control() before invoking it.
+ * A successful write is an API acknowledgement, not proof that the vehicle executed it.
+ */
+class CouiRepository(context: Context) {
+    private val app = context.applicationContext
+    private val storage = CouiAccountStorage(app)
+    private val api = CouiApi()
+    private val mutex = Mutex()
+    private val mutation = Mutex()
+    private val mutableState = MutableStateFlow(CouiState())
+    val state: StateFlow<CouiState> = mutableState.asStateFlow()
+    private var initialized = false
+    private var storageBroken = false
+    private var accountEpoch = 0L
+    private var vehicleEpoch = 0L
+    private var refreshEpoch = 0L
+    private var busyCount = 0
+    private val requests = LinkedHashMap<Job, Boolean>()
+    private val failedCredentials = HashSet<String>()
+    private val unavailableRoutes = HashSet<String>()
+    private val tickets = HashMap<String, Long>()
+    private var sequence = 0L
+
+    private data class Frame(
+        val accountEpoch: Long,
+        val vehicleEpoch: Long,
+        val account: CouiAccount?,
+        val vehicle: CouiVehicle?,
+        val owner: CouiAccount?,
+    )
+    private data class Verified(val token: String, val uid: String, val vehicles: JSONArray, val nickname: String = "")
+    private class Rejected(val safeMessage: String) : Exception(safeMessage)
+
+    suspend fun initialize() {
+        mutation.withLock {
+            mutex.withLock {
+                if (initialized) return
+                try {
+                    val loaded = withContext(Dispatchers.IO) {
+                        CouiMigrationStore.recover(app)
+                        storage.load()
+                    }
+                    mutableState.value = CouiState(accounts = loaded.accounts, currentAccountId = loaded.activeId,
+                        selectedVin = loaded.selectedVin)
+                    initialized = true
+                    advanceAccountLocked()
+                    syncNativeLocked()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    storageBroken = true
+                    initialized = true
+                    mutableState.value = CouiState(error = "账号私有存储无法读取；已保留原文件，请勿清除应用数据")
+                    syncNativeLocked()
+                }
+            }
+        }
+        // 首次安装保持空账号待登录，不用演示车辆、统计值或历史记录填充真实页面。
+        if (!storageBroken && mutableState.value.accounts.isNotEmpty()) refresh()
+    }
+
+    suspend fun demoMode(enabled: Boolean) {
+        if (enabled && !BuildConfig.DEBUG) return
+        if (enabled) {
+            ensureInitialized()
+            val demo = withContext(Dispatchers.IO) { CouiDemo.read(app) }
+            mutation.withLock {
+                mutex.withLock {
+                    advanceAccountLocked()
+                    mutableState.value = demo.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                }
+            }
+        } else {
+            mutation.withLock {
+                mutex.withLock {
+                    advanceAccountLocked()
+                    mutableState.value = CouiState(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                    initialized = false
+                }
+            }
+            initialize()
+        }
+    }
+
+    suspend fun addToken(text: String, name: String = "") {
+        if (state.value.demo) demoMode(false)
+        ensureInitialized()
+        guardedMutation {
+            val token = CouiCredentials.extractToken(text) ?: throw Rejected("未找到明确的登录 token")
+            val before = mutex.withLock { captureLocked() }
+            val verified = verify(token, null, before)
+            mutex.withLock {
+                requireCurrentLocked(before, false)
+                val old = mutableState.value
+                val sameToken = old.accounts.firstOrNull { it.token == token }
+                val sameUid = old.accounts.firstOrNull { it.userid == verified.uid }
+                if (sameToken != null && sameToken.userid != verified.uid) throw Rejected("凭据与账号归属冲突")
+                val account = when {
+                    sameUid != null -> sameUid.copy(token = token, name = name.trim().take(80).ifEmpty { sameUid.name })
+                    sameToken != null -> sameToken
+                    else -> storage.createAccount(token, verified.uid, name.ifBlank { verified.nickname })
+                }
+                val accounts = if (old.accounts.any { it.id == account.id }) old.accounts.map { if (it.id == account.id) account else it }
+                    else old.accounts + account
+                if (accounts.size > CouiAccountStorage.MAX_ACCOUNTS) throw Rejected("最多保存 20 个账号")
+                val vehicles = mergeVehicles(old.vehicles.filterNot { it.ownerAccountId == account.id } + parseVehicles(verified.vehicles, account.id), accounts)
+                val next = old.copy(accounts = accounts, currentAccountId = old.currentAccountId.ifEmpty { account.id },
+                    vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } }
+                        ?: vehicles.firstOrNull()?.vin.orEmpty(), error = "", responses = emptyMap())
+                persistLocked(next)
+                failedCredentials.remove(account.id)
+                advanceAccountLocked()
+                mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                syncNativeLocked()
+            }
+        }
+        refresh()
+    }
+
+    /** Strict backup contract; all entries are verified before a single durable commit. */
+    suspend fun importAccounts(text: String) {
+        if (state.value.demo) demoMode(false)
+        ensureInitialized()
+        guardedMutation {
+            val rows = try { CouiAccountStorage.decodeBackup(text) }
+                catch (_: Exception) { throw Rejected("备份格式无效，应为仅含 token、userid 的 JSON 数组") }
+            val before = mutex.withLock { captureLocked() }
+            val verified = ArrayList<Verified>(rows.size)
+            for ((token, uid) in rows) verified += verify(token, uid, before)
+            mutex.withLock {
+                requireCurrentLocked(before, false)
+                val old = mutableState.value
+                val accounts = old.accounts.toMutableList()
+                var vehicles = old.vehicles
+                for (entry in verified) {
+                    val conflict = accounts.firstOrNull { it.token == entry.token && it.userid != entry.uid }
+                    if (conflict != null) throw Rejected("备份存在 token 与 userid 归属冲突")
+                    val existing = accounts.firstOrNull { it.userid == entry.uid }
+                    val account = existing?.copy(token = entry.token) ?: storage.createAccount(entry.token, entry.uid, "")
+                    if (existing == null) accounts += account else accounts[accounts.indexOf(existing)] = account
+                    vehicles = vehicles.filterNot { it.ownerAccountId == account.id } + parseVehicles(entry.vehicles, account.id)
+                }
+                if (accounts.size > CouiAccountStorage.MAX_ACCOUNTS) throw Rejected("导入后超过 20 个账号，未保存任何条目")
+                vehicles = mergeVehicles(vehicles, accounts)
+                val next = old.copy(accounts = accounts.toList(), currentAccountId = old.currentAccountId.ifEmpty { accounts.first().id },
+                    vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } }
+                        ?: vehicles.firstOrNull()?.vin.orEmpty(), responses = emptyMap(), error = "")
+                persistLocked(next)
+                verified.forEach { entry -> accounts.firstOrNull { it.token == entry.token }?.let { failedCredentials.remove(it.id) } }
+                advanceAccountLocked()
+                mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                syncNativeLocked()
+            }
+        }
+        refresh()
+    }
+
+    /** 迁移只做本地完整性校验，联网刷新独立验证凭据，不因离线丢弃用户历史。 */
+    internal suspend fun importMigration(plan: CouiMigrationPlan): CouiMigrationReport {
+        ensureInitialized()
+        val report = mutation.withLock {
+            mutex.withLock {
+                if (storageBroken) throw CouiMigrationFailure("RECOVERY_REQUIRED")
+                val before = withContext(Dispatchers.IO) { storage.load() }
+                val merged = CouiAccountStorage.mergeMigration(before, plan.accounts, plan.active, plan.selectedVin)
+                // 在任何落盘之前取消旧身份请求，禁止迟到的车况再写回当前会话。
+                advanceAccountLocked()
+                val result = withContext(NonCancellable + Dispatchers.IO) {
+                    CouiMigrationStore.apply(app, plan, merged.snapshot, merged.ids, storage)
+                }
+                failedCredentials.clear(); unavailableRoutes.clear()
+                mutableState.value = CouiState(accounts = merged.snapshot.accounts,
+                    currentAccountId = merged.snapshot.activeId, selectedVin = merged.snapshot.selectedVin,
+                    accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                syncNativeLocked()
+                result
+            }
+        }
+        refresh()
+        return report
+    }
+
+    suspend fun exportAccounts(): String {
+        check(!state.value.demo) { "DEMO" }
+        ensureInitialized()
+        return mutex.withLock {
+            if (storageBroken) throw IllegalStateException("ACCOUNT_STORAGE_UNAVAILABLE")
+            val s = mutableState.value
+            CouiAccountStorage.encodeBackup(s.accounts.sortedBy { if (it.id == s.currentAccountId) 0 else 1 })
+        }
+    }
+
+    /**
+     * 切换当前账号。
+     *
+     * @param followVehicle 分离模式（每个账号看自己的车）传 true：切账号的同时把选中车辆换成
+     *   该账号自己的车（车主车优先，其次共享车）。聚合模式传 false —— 所有账号的车都在列表里，
+     *   当前车辆没必要跟着跳。
+     */
+    suspend fun selectAccount(id: String, followVehicle: Boolean = false) {
+        check(!state.value.demo) { "DEMO" }
+        ensureInitialized()
+        guardedMutation {
+            mutex.withLock {
+                val old = mutableState.value
+                if (old.accounts.none { it.id == id }) throw Rejected("账号不存在")
+                if (old.currentAccountId == id) return@withLock
+                // 换账号时先按目标账号挑车；该账号暂时没有车辆（列表未刷新）就保留原选择，
+                // 等 refresh 回来后再由 refreshVehicleLists 兜底成第一辆。
+                val target = if (followVehicle) old.vehicles
+                    .filter { it.ownerAccountId == id }
+                    .sortedBy { if (it.raw.optString("sharedFlag") in setOf("1", "true")) 1 else 0 }
+                    .firstOrNull()?.vin else null
+                val next = old.copy(
+                    currentAccountId = id,
+                    selectedVin = target ?: old.selectedVin,
+                    responses = emptyMap(),
+                    error = "",
+                )
+                persistLocked(next)
+                advanceAccountLocked()
+                if (target != null && target != old.selectedVin) advanceVehicleLocked()
+                mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                syncNativeLocked()
+            }
+        }
+        refresh()
+    }
+
+    suspend fun removeAccount(id: String) {
+        check(!state.value.demo) { "DEMO" }
+        ensureInitialized()
+        guardedMutation {
+            mutex.withLock {
+                val old = mutableState.value
+                if (old.accounts.none { it.id == id }) return@withLock
+                val accounts = old.accounts.filterNot { it.id == id }
+                val vehicles = old.vehicles.filterNot { it.ownerAccountId == id }
+                val next = old.copy(accounts = accounts,
+                    currentAccountId = old.currentAccountId.takeIf { current -> accounts.any { it.id == current } } ?: accounts.firstOrNull()?.id.orEmpty(),
+                    vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } } ?: vehicles.firstOrNull()?.vin.orEmpty(),
+                    responses = emptyMap(), error = "")
+                persistLocked(next)
+                failedCredentials.remove(id)
+                unavailableRoutes.remove(id)
+                // 被删账号名下的车辆不会再出现，但它们的样式选择与本机素材会一直留在私有目录
+                //（最多几十 MB）。这里按 VIN 一并清掉，避免「重新添加同 VIN 时旧立绘静默复活」。
+                val removedVins = old.vehicles.filter { it.ownerAccountId == id }.map { it.vin }
+                withContext(Dispatchers.IO) {
+                    removedVins.forEach { vin ->
+                        runCatching { CouiVehicleStyle.clear(app, vin) }
+                        runCatching { CouiVehicleArtStore.clear(app, vin, channel3d = true) }
+                        runCatching { CouiVehicleArtStore.clear(app, vin, channel3d = false) }
+                    }
+                }
+                advanceAccountLocked()
+                mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                syncNativeLocked()
+            }
+        }
+        refresh()
+    }
+
+    suspend fun selectVehicle(vin: String) {
+        if (state.value.demo) return
+        ensureInitialized()
+        guardedMutation {
+            mutex.withLock {
+                val old = mutableState.value
+                if (old.vehicles.none { it.vin == vin }) throw Rejected("车辆不在已验证的账号列表中")
+                if (old.selectedVin == vin) return@withLock
+                val next = old.copy(selectedVin = vin,
+                    responses = old.responses.filterKeys { !isVehicle(it) }, error = "")
+                persistLocked(next)
+                advanceVehicleLocked()
+                mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                syncNativeLocked()
+            }
+        }
+        refresh()
+    }
+
+    /**
+     * Only home aggregates are automatic; other pages invoke call() independently.
+     *
+     * @param silent 前台定时刷新用：整轮取数完成后才一次性替换快照，期间**不置 busy**。
+     *   用户要求「静默刷新，不占用或置灰当前屏幕」，所以这条路径不能把界面切到加载态；
+     *   页面也不会看到半更新状态，因为 responses 是随 mutableState 整体替换的。
+     */
+    suspend fun refresh(silent: Boolean = false) {
+        if (state.value.demo) return
+        ensureInitialized()
+        var busyHeld = false
+        val run = mutex.withLock {
+            if (storageBroken) return
+            refreshEpoch += 1
+            if (!silent) {
+                busyCount += 1
+                busyHeld = true
+                mutableState.value = mutableState.value.copy(busy = true)
+            }
+            refreshEpoch
+        }
+        try {
+            refreshVehicleLists(run)
+            val frame = mutex.withLock { if (run != refreshEpoch) return; captureLocked() }
+            val ids = buildList {
+                // 胎压也要进默认批次：首页车图上的气泡（原版 .tirebub）直接读 tire_monitor，
+                // 不放进来首页就永远没有气泡，点也没得点。
+                if (frame.vehicle != null) addAll(listOf("vehicle_home", "battery_info", "tire_monitor", "ride_home", "vehicle_set_items", "vehicle_set_info"))
+                if (frame.account != null) addAll(listOf("user_info", "integral_total", "signin_count", "msg_unread"))
+            }
+            coroutineScope { ids.map { id -> async { callCaptured(id, emptyMap(), null, frame, run) } }.awaitAll() }
+            mutex.withLock {
+                if (run == refreshEpoch && currentLocked(frame, false)) {
+                    mutableState.value = mutableState.value.copy(updatedAt = System.currentTimeMillis())
+                }
+            }
+            if (mutex.withLock { run == refreshEpoch && currentLocked(frame, true) }) {
+                CouiNativeFeed.apply(app, mutableState.value)
+            }
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+        } catch (_: Exception) {
+            // 静默刷新失败不写错误横幅：用户没主动操作，弹一条红字只会打断浏览。
+            if (!silent) mutex.withLock {
+                if (run == refreshEpoch) mutableState.value = mutableState.value.copy(error = "刷新未完成，请稍后重试")
+            }
+        } finally {
+            withContext(NonCancellable) {
+                // 只有本次真的置过 busy 才回滚（下面 busyHeld 判定），避免异常路径漏减。
+                if (busyHeld) mutex.withLock {
+                    busyCount = (busyCount - 1).coerceAtLeast(0)
+                    mutableState.value = mutableState.value.copy(busy = busyCount > 0)
+                }
+            }
+        }
+    }
+
+    suspend fun call(id: String, values: Map<String, String> = emptyMap(), body: JSONObject? = null): CouiReply {
+        if (state.value.demo) {
+            return if (id in SIDE_EFFECT_ENDPOINTS) failure("DEMO", app.getString(R.string.coui_demo_readonly))
+            else state.value.responses[id] ?: failure("DEMO_NO_SAMPLE", app.getString(R.string.coui_no_data))
+        }
+        ensureInitialized()
+        val frame = mutex.withLock { captureLocked() }
+        return callCaptured(id, values.toMap(), body?.let { JSONObject(it.toString()) }, frame)
+    }
+
+    /** UI confirmation is required before entry. Each step is sent at most once. */
+    suspend fun control(action: String): CouiReply {
+        if (state.value.demo) return failure("DEMO", app.getString(R.string.coui_demo_readonly))
+        ensureInitialized()
+        val frame = mutex.withLock { captureLocked() }
+        val vin = frame.vehicle?.vin ?: return failure("NO_VEHICLE", "请先选择已验证车辆")
+        fun point(function: String, type: String): JSONObject = JSONObject().put("eventId", 11631)
+            .put("param", JSONObject().put("vinNo", vin).put("functionCode", function).put("type", type).toString())
+            .put("uuid", "").put("zeehoParamTypeBO", JSONObject.NULL)
+        return when (action) {
+            "horn" -> {
+                val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame)
+                if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame)
+            }
+            "lock", "unlock" -> {
+                val flag = if (action == "unlock") 1 else 0
+                val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame)
+                if (!first.ok) first else {
+                    val encrypted = try { CouiCredentials.unlockSecret(vin, flag) }
+                        catch (_: Exception) { return failure("ENCRYPTION", "云解锁加密失败，未发送") }
+                    callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame)
+                }
+            }
+            "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame)
+            "loud" -> callCaptured("car_ctrl_v2", emptyMap(), JSONObject().put("param", "4").put("vin", vin), frame)
+            else -> failure("UNSUPPORTED_ACTION", "不支持的车控动作")
+        }
+    }
+
+    /** Captured numeric commond values; unknown commands never reach the network. */
+    suspend fun saveSetting(command: String, value: String): CouiReply {
+        if (state.value.demo) return failure("DEMO", app.getString(R.string.coui_demo_readonly))
+        ensureInitialized()
+        val frame = mutex.withLock { captureLocked() }
+        val vin = frame.vehicle?.vin ?: return failure("NO_VEHICLE", "请先选择已验证车辆")
+        if (value.length > 1024 || value.any { it.code < 32 }) return failure("SETTING_VALUE", "设置值无效")
+        if (command !in SETTING_COMMANDS) return failure("UNSUPPORTED_SETTING", "该设置尚未确认写入指令")
+        if (!validSetting(command, value)) return failure("SETTING_VALUE", "设置值不在已确认范围内")
+        return callCaptured("set_property", emptyMap(), propertyBody(command, value, vin,
+            if (command == "55" || command == "72") "" else "v2"), frame)
+    }
+
+    private suspend fun ensureInitialized() { if (!initialized) initialize() }
+
+    private suspend fun guardedMutation(block: suspend () -> Unit) {
+        mutation.withLock {
+            if (storageBroken) {
+                mutex.withLock { mutableState.value = mutableState.value.copy(error = "账号存储不可用，未写入") }
+                throw IllegalStateException("账号存储不可用，未写入")
+            }
+            try { block() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Rejected) {
+                mutex.withLock { mutableState.value = mutableState.value.copy(error = failure.safeMessage) }
+                throw IllegalStateException(failure.safeMessage)
+            }
+            catch (failure: Exception) {
+                // 兜底分支也要带上真实原因：之前只显示通用文案，等于把 token 无效 / 网络失败 /
+                // 解析失败全揉成一句「账号操作失败」，现场根本没法判断。
+                val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
+                val message = "账号操作失败：$reason"
+                mutex.withLock { mutableState.value = mutableState.value.copy(error = message) }
+                throw IllegalStateException(message)
+            }
+        }
+    }
+
+    private suspend fun verify(token: String, expectedUid: String?, frame: Frame): Verified {
+        val list = request(CouiEndpoints.byId.getValue("vehicle_list"), emptyMap(), token, null, frame, false)
+        if (!list.ok || list.data !is JSONArray) throw Rejected(if (list.auth) "token 无效或已过期" else "车辆列表验证失败，未保存")
+        var uid: String? = null
+        for (id in listOf("account_uid_like", "account_uid_favorite", "account_uid_activity")) {
+            val reply = request(CouiEndpoints.byId.getValue(id), emptyMap(), token, null, frame, false)
+            if (reply.auth) throw Rejected("token 无效或已过期")
+            if (reply.ok) uid = CouiCredentials.normalizeUid(reply.obj().optJSONObject("ps0004_01_004_VO")?.opt("id"))
+            if (uid != null) break
+        }
+        if (uid == null || uid == "0") throw Rejected("未能自动取得真实账号 userid，未保存")
+        if (expectedUid != null && expectedUid != uid) throw Rejected("备份 userid 与 token 验证身份不一致，未保存")
+        // Parsing every row now prevents malformed vehicle responses from producing partial account commits.
+        parseVehicles(list.data, "verify")
+        // 账号名用「用户名」：验证时顺手取一次档案昵称，存进账号里，
+        // 这样每个账号（不只是当前选中的那个）都能显示名字。
+        val nickname = request(
+            CouiEndpoints.byId.getValue("user_info"), mapOf("uid" to uid), token, null, frame, false,
+        ).takeIf { it.ok }?.obj()?.let { info ->
+            listOf("nickName", "nickname", "userName").firstNotNullOfOrNull { key ->
+                info.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+            }
+        }.orEmpty()
+        return Verified(token, uid, list.data, nickname)
+    }
+
+    private suspend fun refreshVehicleLists(run: Long) {
+        val frame = mutex.withLock { captureLocked() }
+        val accounts = mutex.withLock { mutableState.value.accounts.toList() }
+        if (accounts.isEmpty()) return
+        val results = coroutineScope { accounts.map { account -> async {
+            account to request(CouiEndpoints.byId.getValue("vehicle_list"), emptyMap(), account.token, null, frame, false)
+        } }.awaitAll() }
+        mutex.withLock {
+            if (!currentLocked(frame, false) || run != refreshEpoch) return
+            val old = mutableState.value
+            val vehicles = ArrayList<CouiVehicle>()
+            var error = ""
+            for ((account, reply) in results) {
+                if (reply.ok && reply.data is JSONArray) {
+                    vehicles += parseVehicles(reply.data, account.id)
+                    failedCredentials.remove(account.id)
+                    unavailableRoutes.remove(account.id)
+                } else {
+                    if (reply.auth) failedCredentials += account.id
+                    unavailableRoutes += account.id
+                    // 暂时断网不能删除用户选车；保留已验证列表，但车辆写入口保持关闭。
+                    vehicles += old.vehicles.filter { it.ownerAccountId == account.id }
+                    error = if (reply.auth) "部分账号登录态失效，请重新粘贴 token" else "车辆列表暂不可达，已保留上次列表，车辆写入暂停"
+                }
+            }
+            val merged = mergeVehicles(vehicles, old.accounts)
+            val selected = old.selectedVin.takeIf { vin -> merged.any { it.vin == vin } } ?: merged.firstOrNull()?.vin.orEmpty()
+            val oldRoutes = old.vehicles.map { it.vin to it.ownerAccountId }
+            val newRoutes = merged.map { it.vin to it.ownerAccountId }
+            val next = old.copy(vehicles = merged, selectedVin = selected, error = error,
+                responses = if (oldRoutes == newRoutes && old.selectedVin == selected) old.responses else old.responses.filterKeys { !isVehicle(it) })
+            if (old.selectedVin != selected) persistLocked(next)
+            if (oldRoutes != newRoutes || old.selectedVin != selected) advanceVehicleLocked()
+            mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+            syncNativeLocked()
+        }
+    }
+
+    private suspend fun callCaptured(id: String, values: Map<String, String>, body: JSONObject?, frame: Frame, run: Long? = null): CouiReply {
+        val canonical = when (id) { "set_items" -> "vehicle_set_items"; "set_info" -> "vehicle_set_info"; else -> id }
+        val endpoint = CouiEndpoints.byId[canonical] ?: return failure("UNKNOWN_ENDPOINT", "接口未登记")
+        val vehicleRequest = isVehicle(canonical)
+        val publicRequest = canonical in PUBLIC_ENDPOINTS
+        val token = if (publicRequest) "" else if (vehicleRequest) frame.owner?.token.orEmpty() else frame.account?.token.orEmpty()
+        if (!publicRequest && token.isEmpty()) return failure("NO_ACCOUNT", if (vehicleRequest) "缺少已验证车辆属主凭据" else "请先添加账号")
+        if (vehicleRequest && frame.vehicle == null) return failure("NO_VEHICLE", "请先选择已验证车辆")
+        if (canonical == "wallpaper_save" || canonical == "custom_audio_add") return failure("MULTIPART_REQUIRED", "该上传接口需要原生 multipart 文件传输，当前 JSON call 不支持")
+        if (canonical == "set_charge_power") return failure("UNVERIFIED_WRITE", "充电功率写入路径尚未抓包确认，未发送")
+        if (body != null && endpoint.method == "GET") return failure("UNEXPECTED_BODY", "只读 GET 接口不接受请求体")
+        if (endpoint.method in setOf("POST", "PUT") && canonical !in setOf("car_horn", "post_share") && body == null) return failure("BODY_REQUIRED", "该操作需要明确请求体")
+        val isTire = canonical in setOf("tire_monitor", "tire_stats_24h", "tire_stats_7d")
+        val requestValues = if (isTire) {
+            fun native(reply: CouiReply?, vin: String): ApiClient.Result = ApiClient.Result().apply {
+                ok = reply?.ok == true; auth = reply?.auth == true; data = reply?.data; requestVin = vin
+            }
+            val vin = frame.vehicle?.vin.orEmpty()
+            val known = mutex.withLock { mutableState.value.responses }
+            val home = known["vehicle_home"] ?: callCaptured("vehicle_home", emptyMap(), null, frame)
+            val items = known["vehicle_set_items"] ?: callCaptured("vehicle_set_items", emptyMap(), null, frame)
+            val sensor = ApiClient.tireSensorType(native(home, vin), native(items, vin), vin)
+                ?: return failure("TIRE_TYPE_UNKNOWN", "无法确认该车辆的胎压传感器类型，请先刷新车辆能力")
+            values + ("sensorType" to sensor)
+        } else values
+        val params = try { resolve(endpoint, requestValues, frame) } catch (_: Exception) { return failure("MISSING_PARAMETER", "接口参数缺失或与当前身份不符") }
+        val safeBody = try { validateBody(canonical, body, frame) } catch (_: Exception) { return failure("BODY_IDENTITY", "请求体车辆／账号身份与捕获身份不符") }
+        val stamp = mutex.withLock {
+            if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch) return stale()
+            val accountId = if (vehicleRequest) frame.owner?.id else frame.account?.id
+            if (!publicRequest && accountId in failedCredentials) return failure("AUTH_REQUIRED", "该账号登录态已失效，请更新 token", auth = true)
+            if (vehicleRequest && canonical in SIDE_EFFECT_ENDPOINTS && accountId in unavailableRoutes) {
+                return failure("ROUTE_UNAVAILABLE", "请先刷新并成功核验车辆列表，再执行车辆操作")
+            }
+            sequence += 1
+            tickets[canonical] = sequence
+            sequence
+        }
+        val reply = request(endpoint.copy(path = params.first), params.second, token, safeBody, frame, vehicleRequest)
+        return mutex.withLock {
+            if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch) return@withLock stale()
+            if (!publicRequest && reply.auth) {
+                val failedId = if (vehicleRequest) frame.owner?.id else frame.account?.id
+                if (failedId != null) failedCredentials += failedId
+            }
+            if (tickets[canonical] == stamp) {
+                // 消息接口返回的是 messageVOList（原版由 model.messages 归一化成 list），
+                // 界面统一按 list/noRead 读取；这里集中归一化，避免各处再各解一遍。
+                val stored = if (canonical == "msg_list") normalizeMessages(reply) else reply
+                val responses = mutableState.value.responses + (canonical to stored) + when (canonical) {
+                    "vehicle_set_items" -> mapOf("set_items" to reply)
+                    "vehicle_set_info" -> mapOf("set_info" to reply)
+                    else -> emptyMap()
+                }
+                mutableState.value = mutableState.value.copy(responses = responses,
+                    error = if (reply.auth) "该请求所属账号登录态失效，请更新 token" else mutableState.value.error)
+            }
+            reply
+        }
+    }
+
+    private suspend fun request(endpoint: CouiEndpoint, query: Map<String, String>, token: String, body: JSONObject?, frame: Frame, vehicle: Boolean): CouiReply = coroutineScope {
+        val task = async(start = CoroutineStart.LAZY) {
+            api.execute(CouiApi.Request(endpoint, endpoint.path, query, token, body, endpoint.id == "auth_login"))
+        }
+        mutex.withLock {
+            if (!currentLocked(frame, vehicle)) { task.cancel(); return@coroutineScope stale() }
+            requests[task] = vehicle
+        }
+        try {
+            task.start()
+            task.await()
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            stale()
+        } finally {
+            withContext(NonCancellable) { mutex.withLock { requests.remove(task) } }
+        }
+    }
+
+    /** 把消息接口的 messageVOList 归一化成界面统一的 {noRead, list:[...]}（对齐原版 model.messages）。 */
+    private fun normalizeMessages(reply: CouiReply): CouiReply {
+        val d = reply.data as? JSONObject ?: return reply
+        if (d.has("list")) return reply
+        val vo = d.optJSONArray("messageVOList") ?: return reply
+        val list = JSONArray()
+        for (i in 0 until vo.length()) {
+            val x = vo.optJSONObject(i) ?: continue
+            val e = runCatching { JSONObject(x.optString("extra")) }.getOrNull() ?: JSONObject()
+            var addr = e.optString("address")
+            runCatching { val inner = JSONObject(addr).optString("address"); if (inner.isNotBlank()) addr = inner }
+            val loc = e.optString("location").split(',')
+            list.put(
+                JSONObject()
+                    .put("id", x.optString("messageId"))
+                    .put("type", x.optString("messageType"))
+                    .put("title", x.optString("content").ifBlank { "消息" })
+                    .put("content", x.optString("content"))
+                    .put("time", x.optString("messageTime").ifBlank { x.optString("messageTimeStr") })
+                    .put("timeShort", x.optString("messageTimeStr"))
+                    .put("unread", x.optString("unread") == "0")
+                    .put("detail", e.optString("detail"))
+                    .put("address", addr)
+                    .put("lat", loc.getOrNull(0)?.trim().orEmpty())
+                    .put("lng", loc.getOrNull(1)?.trim().orEmpty())
+                    .put("thumb", e.optString("addressThumbnail"))
+            )
+        }
+        val out = JSONObject().put("noRead", d.optInt("noRead", 0)).put("list", list)
+        return reply.copy(data = out)
+    }
+
+    private fun captureLocked(): Frame {
+        val s = mutableState.value
+        val vehicle = s.vehicles.firstOrNull { it.vin == s.selectedVin }
+        return Frame(accountEpoch, vehicleEpoch, s.account, vehicle,
+            vehicle?.let { v -> s.accounts.firstOrNull { it.id == v.ownerAccountId } })
+    }
+    private fun currentLocked(frame: Frame, vehicle: Boolean): Boolean {
+        val s = mutableState.value
+        return accountEpoch == frame.accountEpoch && s.account == frame.account &&
+            (!vehicle || vehicleEpoch == frame.vehicleEpoch && s.selectedVin == frame.vehicle?.vin &&
+                s.vehicles.any { it.vin == frame.vehicle.vin && it.ownerAccountId == frame.owner?.id } &&
+                s.accounts.any { it == frame.owner })
+    }
+    private fun requireCurrentLocked(frame: Frame, vehicle: Boolean) { if (!currentLocked(frame, vehicle)) throw Rejected("账号或车辆已切换，旧操作未保存") }
+    private fun advanceAccountLocked() {
+        accountEpoch += 1
+        vehicleEpoch += 1
+        refreshEpoch += 1
+        mutableState.value = mutableState.value.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+        requests.keys.toList().forEach(Job::cancel)
+        requests.clear()
+        tickets.clear()
+    }
+    private fun advanceVehicleLocked() {
+        vehicleEpoch += 1
+        mutableState.value = mutableState.value.copy(vehicleEpoch = vehicleEpoch)
+        requests.filterValues { it }.keys.toList().forEach(Job::cancel)
+        requests.entries.removeAll { it.value }
+    }
+    private suspend fun persistLocked(next: CouiState) = withContext(Dispatchers.IO) {
+        storage.save(CouiAccountStorage.Snapshot(next.accounts, next.currentAccountId, next.selectedVin))
+    }
+    private suspend fun syncNativeLocked() {
+        val s = mutableState.value
+        val account = s.account
+        val routes = JSONArray()
+        s.vehicles.forEach { vehicle ->
+            val owner = s.accounts.firstOrNull { it.id == vehicle.ownerAccountId }
+            // 只用 failedCredentials（凭据真失效）判定，不再看 unavailableRoutes：
+            // 后者是「这一次请求没拿到」，一次网络抖动就会把原生车控凭据清空并抬 vehicleEpoch，
+            // 让正在等待的车控被判 stale。断网时保留上一次的 routes 才是正确行为。
+            if (owner != null && owner.id !in failedCredentials) routes.put(JSONObject().put("vin", vehicle.vin).put("name", vehicle.name)
+                .put("accountId", owner.id).put("token", owner.token).put("uid", owner.userid))
+        }
+        val doc = JSONObject().put("accountId", account?.id ?: "coui_empty").put("token", account?.token ?: "")
+            .put("uid", account?.userid ?: "").put("vin", s.selectedVin).put("name", s.vehicle?.name ?: "").put("vehicles", routes)
+        try {
+            withContext(NonCancellable + Dispatchers.IO) {
+                // 读-改-写：PanelStore 里的账号档案还带着 vehicles / vin / bindingUid /
+                // credentialRev / addedAt / mode / aggregateVin / legacyClosed 以及用户的
+                // noSign（「参与批量签到」）。旧实现用只含 6 个字段的新对象整体覆盖，
+                // 会把用户的开关与档案静默重置，必须先把原文档读出来再逐字段合并。
+                val previous = runCatching { JSONObject(PanelStore.get(app, AccountPool.KEY).orEmpty()) }.getOrNull()
+                val existing = HashMap<String, JSONObject>()
+                previous?.optJSONArray("accounts")?.couiObjects()?.forEach { row ->
+                    row.optString("id").takeIf { it.isNotBlank() }?.let { existing[it] = row }
+                }
+                val rows = JSONArray()
+                s.accounts.forEach { item ->
+                    val base = existing[item.id]?.let { JSONObject(it.toString()) } ?: JSONObject()
+                    base.put("id", item.id).put("token", item.token).put("uid", item.userid).put("label", item.name)
+                    // invalidAt：只在真的失效时写时间，恢复后清回 0。
+                    base.put("invalidAt", if (item.id in failedCredentials) {
+                        base.optLong("invalidAt").takeIf { it > 0 } ?: System.currentTimeMillis()
+                    } else 0L)
+                    if (!base.has("noSign")) base.put("noSign", false)
+                    if (!base.has("addedAt")) base.put("addedAt", System.currentTimeMillis())
+                    rows.put(base)
+                }
+                val next = (previous?.let { JSONObject(it.toString()) } ?: JSONObject())
+                    .put("v", 1).put("active", s.currentAccountId).put("accounts", rows)
+                check(PanelStore.put(app, AccountPool.KEY, next.toString()))
+                NativeStore.updateSessionV2(app, doc)
+            }
+        } catch (_: Exception) {
+            mutableState.value = mutableState.value.copy(error = "账号已保存，原生会话同步失败；下次刷新会重试")
+        }
+    }
+
+    private fun resolve(endpoint: CouiEndpoint, input: Map<String, String>, frame: Frame): Pair<String, Map<String, String>> {
+        val today = LocalDate.now()
+        val vin = frame.vehicle?.vin.orEmpty()
+        // 车辆类接口用属主凭据发请求（见 callCaptured 的 token 选择），uid 也必须取属主：
+        // 聚合模式下当前账号 ≠ 车辆属主时，混用会带着 A 的 token 报 B 的 uid。
+        val uid = if (isVehicle(endpoint.id)) frame.owner?.userid.orEmpty().ifBlank { frame.account?.userid.orEmpty() }
+        else frame.account?.userid.orEmpty()
+        for (key in listOf("vin", "vinNo", "vcu")) require(input[key].isNullOrEmpty() || input[key] == vin)
+        for (key in listOf("uid", "userId", "userid")) require(input[key].isNullOrEmpty() || input[key] == uid)
+        val values = input.toMutableMap()
+        values["vin"] = vin
+        values["uid"] = uid
+        values["month_dot"] = (input["month_dot"] ?: input["month"] ?: today.format(DateTimeFormatter.ofPattern("yyyy.MM"))).replace('-', '.')
+        values["month_dash"] = (input["month_dash"] ?: input["month"] ?: today.toString().take(7)).replace('.', '-')
+        values["date"] = input["date"] ?: today.toString()
+        values["date_dash"] = (input["date_dash"] ?: values.getValue("date")).replace('.', '-')
+        val home = mutableState.value.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
+        values["carUid"] = if (home?.optString("vinNo") == vin) home.opt("bindingUserId")?.toString().orEmpty() else frame.vehicle?.raw?.opt("bindingUserId")?.toString().orEmpty()
+        if (input.containsKey("carUid")) require(input["carUid"] == values["carUid"])
+        if ("integralId" !in values) values["integralId"] = mutableState.value.responses["integral_total"]?.takeIf { it.ok }?.obj()?.optString("uuid").orEmpty()
+        fun fill(template: String): String = Regex("\\{([A-Za-z_]+)\\}").replace(template) { match ->
+            values[match.groupValues[1]]?.takeIf { it.isNotEmpty() } ?: throw IllegalArgumentException("MISSING")
+        }
+        val path = fill(endpoint.path)
+        require(!path.contains('?') && !path.contains('#') && !path.contains("..") && path.none { it.code < 32 })
+        val query = LinkedHashMap<String, String>()
+        endpoint.query.forEach { (key, template) ->
+            val value = if (template.isEmpty()) "" else if (!template.contains('{') && !input[key].isNullOrEmpty()) input.getValue(key) else fill(template)
+            if (value.isNotEmpty()) query[key] = value
+        }
+        return path to query
+    }
+
+    private fun validateBody(id: String, input: JSONObject?, frame: Frame): JSONObject? {
+        val body = input?.let { JSONObject(it.toString()) } ?: return null
+        val vin = frame.vehicle?.vin.orEmpty()
+        if (isVehicle(id)) {
+            for (key in listOf("vin", "vinNo", "vcu")) if (body.has(key)) require(body.opt(key) is String && body.getString(key) == vin)
+            when (id) {
+                "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_charge_power" -> require(body.optString("vcu") == vin)
+                "car_ctrl_v2" -> require(body.optString("vin") == vin)
+                "wallpaper_use" -> require(body.optString("vinNo") == vin)
+                "net_unlock" -> require(body.optString("vinNo") == vin && body.opt("lockFlag") is Number)
+                "car_cmd" -> require(JSONObject(body.getString("param")).getString("vinNo") == vin)
+            }
+        }
+        return body
+    }
+
+    private fun parseVehicles(rows: JSONArray, ownerId: String): List<CouiVehicle> {
+        val result = ArrayList<CouiVehicle>(rows.length())
+        val vins = HashSet<String>()
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            // 单行脏数据不该让整个账号一辆车都刷不出来：跳过坏行，其余照常返回。
+            val vin = row.optString("vinNo").trim()
+            if (!vin.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")) || !vins.add(vin)) {
+                // 用仓库层已有的日志入口（不新增 API）：application 级别的诊断事件。
+                AppLog.event(app, "vehicle", "skip invalid vehicle row", "parse", "warn", "index=$i")
+                continue
+            }
+            result += CouiVehicle(vin, row.optString("vehicleName", "未命名车辆"), ownerId, JSONObject(row.toString()))
+        }
+        return result
+    }
+    private fun mergeVehicles(vehicles: List<CouiVehicle>, accounts: List<CouiAccount>): List<CouiVehicle> {
+        val rank = accounts.mapIndexed { index, a -> a.id to index }.toMap()
+        return vehicles.groupBy(CouiVehicle::vin).values.map { rows -> rows.minWith(compareBy<CouiVehicle>(
+            { if (it.raw.optString("sharedFlag") in setOf("1", "true")) 1 else 0 }, { rank[it.ownerAccountId] ?: Int.MAX_VALUE })) }
+    }
+    private fun propertyBody(command: String, value: String, vin: String, version: String = "v2") = JSONObject()
+        .put("commond", command).put("commondParam", value).put("relatedFunctions", JSONObject.NULL).put("vcu", vin).put("version", version)
+    private fun validSetting(command: String, value: String): Boolean {
+        val n = value.toIntOrNull() ?: return false
+        return when (command) {
+            "2", "3", "5" -> n in 1..2
+            "54" -> n in setOf(1, 3, 5)
+            "61" -> n in 0..3
+            "62", "81", "82" -> n in 0..2
+            "33", "58" -> n in 3..180
+            "108" -> n in 1..120
+            "152", "153", "154" -> n in 1..24
+            "150", "151" -> n in 1..4
+            "158" -> n in 1..3
+            "136", "137", "142", "149" -> n in 0..999
+            else -> n in 0..1
+        }
+    }
+    private fun isVehicle(id: String): Boolean = id in VEHICLE_ENDPOINTS || id == "set_items" || id == "set_info"
+    private fun failure(code: String, message: String, auth: Boolean = false) = CouiReply(code = code, message = message, auth = auth)
+    private fun stale() = failure("STALE", "账号或车辆已切换，已丢弃旧响应；操作可能已送达，不会自动重发")
+
+    companion object {
+        // 说明：此处曾有 内置测试凭据与首次冷启动自动导入逻辑，
+        // 已按安全审计移除——凭据只能由用户在「添加账号」里自己粘贴/抓取。
+        private val PUBLIC_ENDPOINTS = setOf("auth_captcha", "auth_sms", "auth_login")
+        // GET mutations are explicitly classified too; no background refresh invokes these endpoints.
+        internal val SIDE_EFFECT_ENDPOINTS = setOf("auth_captcha", "auth_sms", "auth_login", "adjust_by_share", "post_publish", "post_like", "post_share", "post_delete",
+            "msg_read_all", "msg_del_all", "wallpaper_use", "wallpaper_delete", "wallpaper_save", "custom_audio_add", "custom_audio_delete",
+            "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_charge_power", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock")
+        private val VEHICLE_ENDPOINTS = setOf("vehicle_home", "vehicle_props", "battery_info", "tire_monitor", "tire_stats_24h", "tire_stats_7d",
+            "vehicle_set_items", "vehicle_set_info", "vcu_lock_status", "ride_home", "ride_month", "ride_track", "analyse", "service_recharge", "ota_records",
+            "wallpaper_page", "wallpaper_count", "wallpaper_detail", "wallpaper_vehicle", "wallpaper_use", "wallpaper_progress", "wallpaper_delete", "wallpaper_save",
+            "theme_list", "ota_info", "ota_content", "ota_check_version", "ota_status", "ota_list", "ota_redpoint", "ota_upstatus", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock",
+            "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "charge_power_options", "set_charge_power", "custom_audio_list", "custom_audio_add", "custom_audio_delete")
+        private val SETTING_COMMANDS = setOf("2", "3", "5", "32", "33", "51", "54", "55", "56", "57", "58", "59", "61", "62", "64", "66", "72", "73", "74", "81", "82", "90", "103", "107", "108", "136", "137", "142", "149", "150", "151", "152", "153", "154", "156", "158", "160")
+    }
+}

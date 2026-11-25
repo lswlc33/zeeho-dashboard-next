@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chf_vehicle_anomalies">Vehicle alerts</string>
+    <string name="chf_messages_read">All messages marked as read</string>
+    <string name="chf_messages_read_failed">Could not mark all messages as read. Please try again.</string>
+    <string name="chf_location_updated">Updated %1$s</string>
+    <string name="chf_charge_hours">%1$s h%2$s</string>
+    <string name="chf_duration_minutes">%1$d min</string>
+    <string name="chf_duration_hours">%1$d h</string>
+    <string name="chf_duration_hours_minutes">%1$d h %2$d min</string>
+    <string name="chf_anomaly_offline">Vehicle offline</string>
+    <string name="chf_anomaly_low_battery">Battery below 20%</string>
+    <string name="chf_anomaly_seat">Seat unlocked</string>
+    <string name="chf_anomaly_tire">Low tire pressure</string>
+    <string name="chf_messages_pending">Messages not loaded yet</string>
+    <string name="chf_messages_pending_unread">%1$d unread · List not loaded yet</string>
+    <string name="chf_messages_unread">%1$d unread</string>
+    <string name="chf_messages_recent">%1$d recent messages</string>
+    <string name="chf_account_number">Account %1$d</string>
+    <string name="chf_account">Account</string>
+    <string name="chf_other_person">Another user</string>
+</resources>

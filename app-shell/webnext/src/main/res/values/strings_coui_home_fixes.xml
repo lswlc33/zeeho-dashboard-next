@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chf_vehicle_anomalies">车辆异常</string>
+    <string name="chf_messages_read">消息已全部标为已读</string>
+    <string name="chf_messages_read_failed">一键已读失败，请重试</string>
+    <string name="chf_location_updated">%1$s 更新</string>
+    <string name="chf_charge_hours">%1$s 小时%2$s</string>
+    <string name="chf_duration_minutes">%1$d 分</string>
+    <string name="chf_duration_hours">%1$d 小时</string>
+    <string name="chf_duration_hours_minutes">%1$d 小时 %2$d 分</string>
+    <string name="chf_anomaly_offline">车辆离线</string>
+    <string name="chf_anomaly_low_battery">电量低于 20%</string>
+    <string name="chf_anomaly_seat">坐垫未锁</string>
+    <string name="chf_anomaly_tire">胎压过低</string>
+    <string name="chf_messages_pending">还没取到消息</string>
+    <string name="chf_messages_pending_unread">%1$d 条未读 · 列表暂未取到</string>
+    <string name="chf_messages_unread">%1$d 条未读</string>
+    <string name="chf_messages_recent">最近 %1$d 条</string>
+    <string name="chf_account_number">账号 %1$d</string>
+    <string name="chf_account">账号</string>
+    <string name="chf_other_person">他人</string>
+</resources>

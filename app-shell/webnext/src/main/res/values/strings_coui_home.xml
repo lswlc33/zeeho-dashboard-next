@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_vehicle">我的爱车</string>
+    <string name="home_no_account">还没有登录账号</string>
+    <string name="home_no_account_hint">导入并验证账号后，才能读取车辆和车况。</string>
+    <string name="home_add_account">导入账号</string>
+    <string name="home_no_vehicle">还没有可用车辆</string>
+    <string name="home_no_vehicle_hint">当前账号没有已验证车辆，请先刷新车辆列表。</string>
+    <string name="home_refresh">刷新车况</string>
+    <string name="home_loading">正在同步车况…</string>
+    <string name="home_vehicle_switch">切换车辆</string>
+    <string name="home_selected_vehicle">当前车辆</string>
+    <string name="home_unknown">未知</string>
+    <string name="home_online">在线</string>
+    <string name="home_offline">离线</string>
+    <string name="home_charging">充电中</string>
+    <string name="home_not_charging">未充电</string>
+    <string name="home_charge_unknown">充电状态未知</string>
+    <string name="home_soc">电量</string>
+    <string name="home_soc_unit">%</string>
+    <string name="home_voltage">电压</string>
+    <string name="home_voltage_unit">V</string>
+    <string name="home_total_mileage">累计里程</string>
+    <string name="home_total_mileage_unit">km</string>
+    <string name="home_today_ride">今日骑行</string>
+    <string name="home_today_ride_unit">km</string>
+    <string name="home_last_ride">最近骑行</string>
+    <string name="home_last_ride_unit">分钟</string>
+    <string name="home_location">停车位置</string>
+    <string name="home_location_missing">暂无真实位置</string>
+    <string name="home_location_open">查看位置详情</string>
+    <string name="home_battery_detail">电池详情</string>
+    <string name="home_battery_hint">查看电压、电流、温度与本机历史</string>
+    <string name="home_ride_detail">最近骑行</string>
+    <string name="home_ride_hint">查看里程、时长与原始轨迹</string>
+    <string name="home_tire_detail">胎压监测</string>
+    <string name="home_tire_hint">查看前后轮实时读数</string>
+    <string name="home_charge_detail">充电记录</string>
+    <string name="home_charge_hint">查看本机充电片段与功率曲线</string>
+    <string name="home_vehicle_image_unavailable">暂无车辆图片</string>
+    <string name="home_vehicle_image_failed">车辆图片加载失败</string>
+    <string name="home_control">车辆控制</string>
+    <string name="home_horn">寻车</string>
+    <string name="home_lock">上锁</string>
+    <string name="home_unlock">解锁</string>
+    <string name="home_seat">开坐垫</string>
+    <string name="home_loud">高声寻车</string>
+    <string name="home_control_confirm">确认对车辆执行“%1$s”</string>
+    <string name="home_control_body">车辆：%1$s\n账号：%2$s\n车辆属主账号：%3$s\n\n将发送真实车辆指令。只有请求成功且刷新后的真实状态可用时才显示结果。</string>
+    <string name="home_control_sent">指令已发送，正在刷新真实车况。</string>
+    <string name="home_control_verified">车况已刷新，请以当前状态为准。</string>
+    <string name="home_control_failed">指令未成功：%1$s</string>
+    <string name="home_control_stale">账号或车辆已变化，本次未发送。</string>
+    <string name="home_cancel">取消</string>
+    <string name="home_confirm">确认</string>
+
+    <string name="home_vehicle_count">%1$d 辆已验证车辆</string>
+    <string name="home_last_updated">更新于 %1$s</string>
+    <string name="home_recent_section">车况摘要</string>
+    <string name="home_entrance_section">快捷入口</string>
+    <string name="home_online_status">在线状态</string>
+    <string name="home_charge_status">充电状态</string><string name="home_lock_on">已关锁</string><string name="home_lock_off">已开锁</string><string name="home_seat_locked">坐垫已锁</string><string name="home_seat_unlocked">坐垫未锁</string><string name="home_seat_unknown">坐垫未知</string>
+    <string name="home_ride_status">骑行状态</string>
+    <string name="home_ride_unknown">暂无骑行数据</string>
+    <string name="home_mileage_missing">暂无累计里程</string>
+    <string name="home_voltage_missing">暂无电压读数</string>
+    <string name="home_soc_missing">暂无电量读数</string>
+    <string name="home_loading_image">正在加载车辆图片…</string>
+    <string name="home_syncing">同步中</string>
+    <string name="home_refresh_failed">刷新失败，请稍后重试。</string>
+    <string name="home_account_owner">车辆属主：%1$s</string>
+    <string name="home_no_data_title">暂无车况数据</string>
+    <string name="home_no_data_hint">服务端尚未返回可展示的车况，不会用默认值填充。</string>
+    <string name="home_error_title">车况读取失败</string>
+    <string name="home_error_hint">请检查账号、车辆和网络后重试。</string>
+    <string name="home_action_retry">重新读取</string>
+    <string name="home_unit_km">km</string>
+    <string name="home_unit_v">V</string>
+    <string name="home_unit_min">min</string>
+    <string name="home_number_unit">%1$s %2$s</string>
+    <string name="home_battery_summary">电压 %1$s · 电流 %2$s</string>
+    <string name="home_ride_summary">最近 %1$s · %2$s</string>
+    <string name="home_control_unconfirmed">指令已受理，但新车况尚未成功读回；请刷新核对，不能据此确认车辆已执行。</string>
+    <string name="home_control_readback">指令已受理并重新读回车况；受理不等于车辆已执行。</string>
+    <string name="home_control_unknown_result">请求结果未知，请刷新核对，不会自动重发。</string>
+    <string name="home_snapshot_notice">显示云端最近一次返回的状态，在线与充电标记不代表实时链路已验证。</string>
+    <string name="home_location_coordinates">经度 %1$s · 纬度 %2$s</string>
+    <string name="home_current">电流</string>
+    <string name="home_unit_a">A</string>
+    <string name="home_temperature">电池温度</string>
+    <string name="home_unit_celsius">°C</string>
+    <string name="home_no_reading">—</string>
+    <string name="home_control_disabled">部分操作需车辆能力或状态允许后才能使用。</string>
+    <string name="home_signal">信号</string><string name="home_synced_at">同步于 %1$s</string>
+    <string name="home_last_charge">上次充电</string><string name="home_charge_kwh">已记录充入电量</string><string name="home_charge_duration">充电时长</string><string name="home_recent_ride">最近骑行</string><string name="home_today">今日</string><string name="home_this_month">本月</string><string name="home_duration">时长</string><string name="home_avg_speed">均速</string>
+    <string name="home_updated">更新</string>
+    <string name="home_topbar_alert">数据更新延迟</string><string name="home_topbar_messages">消息</string><string name="home_topbar_theme">主题</string><string name="home_topbar_settings">APP 设置</string><string name="home_alert_none">当前没有异常</string><string name="home_msg_empty">暂无消息</string><string name="home_msg_untitled">（无标题）</string><string name="home_theme_mode">外观模式</string><string name="home_theme_system">跟随系统</string><string name="home_theme_light">浅色</string><string name="home_theme_dark">深色</string><string name="home_settings_account">账号</string><string name="home_settings_profile">用户资料</string>
+    <string name="home_settings_sub">%1$d 个账号 · 当前 %2$s</string><string name="home_settings_none">无</string><string name="home_settings_no_account">还没有账号，添加后即可查看车辆。</string><string name="home_settings_add_account">添加账号</string><string name="home_settings_add">添加</string><string name="home_settings_vehicle_display">车辆显示</string><string name="home_settings_mode_separate">分离</string><string name="home_settings_mode_aggregate">聚合</string><string name="home_settings_panel_line">更新检查源</string><string name="home_settings_line_github">GitHub 源</string><string name="home_settings_line_cf">Cloudflare 源</string><string name="home_settings_map">地图</string><string name="home_settings_map_amap">高德地图</string><string name="home_settings_map_tianditu">天地图</string><string name="home_settings_map_amap2">高德地图 2</string><string name="home_settings_recovery">欢迎与恢复</string><string name="home_settings_recovery_hint">重新初始化资源、查看版本与更新</string><string name="home_settings_enter">进入</string><string name="home_settings_account_detail">账号详情</string><string name="home_settings_account_id">账号 ID</string><string name="home_settings_pending">待识别</string><string name="home_settings_login_state">登录状态</string><string name="home_settings_logged_in">已登录</string><string name="home_settings_vehicles">车辆</string><string name="home_settings_vehicle_count">%1$d 台</string><string name="home_settings_update_token">更新登录信息</string><string name="home_current_vehicle">当前车辆</string><string name="home_model">车型</string><string name="home_account">账号</string>
+    <string name="home_msg_not_loaded">还没取到消息（需要已登录账号）</string><string name="home_theme_sub">深浅模式 · 主题色</string><string name="home_theme_color">主题色</string><string name="home_theme_personal">个性化</string><string name="home_theme_dashboard">自定义仪表盘</string><string name="home_theme_dashboard_hint">仅更改仪表盘内容</string><string name="home_theme_vehicle_art">车辆立绘 / 3D 模型</string><string name="home_theme_vehicle_art_hint">替换爱车页的车辆展示</string>
+    <string name="home_accent_blue">蓝色</string><string name="home_accent_cyan">青色</string><string name="home_accent_teal">蓝绿</string><string name="home_accent_green">绿色</string><string name="home_accent_lime">青柠</string><string name="home_accent_yellow">黄色</string><string name="home_accent_orange">橙色</string><string name="home_accent_red">红色</string><string name="home_accent_pink">粉色</string><string name="home_accent_purple">紫色</string>
+    <string name="home_msg_read_all">一键已读</string><string name="home_msg_refresh">刷新</string><string name="home_msg_section">车辆消息</string>
+    <string name="home_altitude">海拔 %1$d m</string>
+
+    <!-- 正在充电卡 / 电池信息卡（原版 charge-card 与 battery-info-card） -->
+    <string name="home_charging_eta">充电中，预计 %1$s 充满</string>
+    <string name="home_charged_for">已充时间 %1$s</string>
+    <string name="home_charge_power">充电功率</string>
+    <string name="home_charge_current">充电电流</string>
+    <string name="home_battery_info_card">电池信息</string>
+    <string name="home_battery_health">健康度</string>
+    <string name="home_battery_ridable">可骑行里程</string>
+    <string name="home_battery_no_stats">还没有可用的本机电池统计，插上充电器后会自动开始记录。</string>
+    <string name="home_view_detail">查看详情</string>
+    <string name="home_charge_no_session">现在没有在充电</string>
+    <string name="home_charge_no_session_hint">插上充电器、页面开着就会自动开始记录这一段。</string>
+    <string name="home_charge_not_enough">样本还不够</string>
+    <string name="home_charge_not_enough_hint">已记 %1$d 条 · 跨度 %2$s；至少 3 条、跨度 ≥ 4 分钟才能外推。</string>
+    <string name="home_charge_stalled">电量没在涨</string>
+    <string name="home_charge_stalled_hint">近 %1$s 几乎持平（%2$s %%/小时）——检查充电器是否插好，或者已接近满电在涓流。</string>
+    <string name="home_charge_remaining">还要 %1$s</string>
+    <string name="home_charge_remaining_hint">按当前增速 %1$s %%/小时 算的，超过 12 小时，仅供参考。</string>
+    <string name="home_charge_finish_at">约 %1$s 充满 · 增速 %2$s %%/小时（近 %3$s %4$d 条）</string>
+    <string name="home_charge_curve">本段电量曲线</string>
+    <string name="home_charge_samples">采样点</string>
+    <string name="home_charge_samples_value">%1$d 条 · 跨度 %2$s</string>
+    <string name="home_charge_open_history">查看完整充电记录</string>
+    <string name="home_battery_open_history">查看电池详情与电量历史</string>
+    <string name="home_charge_records">最近充电</string>
+    <string name="home_charge_records_empty">本机还没有已结束的充电记录。</string>
+    <string name="home_charge_watt">W</string>
+    <string name="home_charge_ampere">A</string>
+    <string name="home_charge_chart_hint">按住图表可查看该时刻各指标的读数；每条曲线按自己的量程绘制。</string>
+    <string name="home_charge_charging_sub">充电中，已充时间 %1$s</string>
+    <string name="home_charge_charging_sub_plain">充电中</string>
+    <string name="home_charge_eta_sub">预计 %1$s 充满</string>
+    <string name="home_settings_account_name">账号名</string>
+    <string name="home_owner_name">车主 %1$s</string>
+    <string name="home_shared_account">被共享账号 %1$s</string>
+    <string name="home_shared_from">被共享账号</string>
+    <string name="home_settings_count">共 %1$d 个账号</string>
+    <string name="home_topbar_anomaly">车辆异常</string>
+    <string name="home_msg_read_failed">一键已读失败，请重试</string>
+</resources>

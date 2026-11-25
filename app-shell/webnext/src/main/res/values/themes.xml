@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 浅色系统：启动屏/窗口底色跟网页浅色主题一致 -->
+    <style name="Theme.ZeehoWebNext" parent="Theme.ZeehoWebNext.Base" />
+    <style name="Theme.ZeehoWebNext.Base" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page_light</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:colorAccent">@color/brand_purple</item>
+    </style>
+
+    <!-- 快捷方式/小组件指令的透明执行页：不闪白、不挡背景 -->
+    <style name="Theme.ZeehoWebNext.Transparent" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:colorAccent">@color/brand_blue</item>
+    </style>
+    <!-- 只给感应测试 Activity 选用；显式主题让手选深浅模式下的系统确认框与内容一致。 -->
+    <style name="InductiveThemeLight" parent="InductiveThemeLightBase" />
+    <style name="InductiveThemeLightBase" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/inductive_page_light</item>
+        <item name="android:statusBarColor">@color/inductive_page_light</item>
+        <item name="android:navigationBarColor">@color/inductive_page_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColorPrimary">@color/inductive_text_light</item>
+        <item name="android:textColorSecondary">@color/inductive_muted_light</item>
+        <item name="android:colorAccent">@color/inductive_primary_light</item>
+    </style>
+    <style name="InductiveThemeDark" parent="InductiveThemeDarkBase" />
+    <style name="InductiveThemeDarkBase" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/inductive_page_dark</item>
+        <item name="android:statusBarColor">@color/inductive_page_dark</item>
+        <item name="android:navigationBarColor">@color/inductive_page_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColorPrimary">@color/inductive_text_dark</item>
+        <item name="android:textColorSecondary">@color/inductive_muted_dark</item>
+        <item name="android:colorAccent">@color/inductive_primary_dark</item>
+    </style>
+    <!-- 只给欢迎 / 恢复页使用；框架控件由 RecoveryUi 提供平面 MD3 色阶。 -->
+    <style name="RecoveryThemeLight" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/recovery_surface</item>
+        <item name="android:statusBarColor">@color/recovery_surface</item>
+        <item name="android:navigationBarColor">@color/recovery_surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColorPrimary">@color/recovery_on_surface</item>
+        <item name="android:textColorSecondary">@color/recovery_on_surface_variant</item>
+        <item name="android:colorAccent">@color/recovery_primary</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <style name="RecoveryThemeDark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/recovery_surface</item>
+        <item name="android:statusBarColor">@color/recovery_surface</item>
+        <item name="android:navigationBarColor">@color/recovery_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColorPrimary">@color/recovery_on_surface</item>
+        <item name="android:textColorSecondary">@color/recovery_on_surface_variant</item>
+        <item name="android:colorAccent">@color/recovery_primary</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

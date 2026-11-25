@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 在线状态圆点（深色主题）：比浅色版亮一档，在近黑卡片上才看得见。
+     旧版只有 widget_dot 一个圆点（#FF397B63 深绿），深色卡片上几乎不可见。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="#FF6FBF9A" />
+    <size android:width="4dp" android:height="4dp" />
+</shape>

@@ -1,0 +1,269 @@
+package io.github.lswlc33.zeehowebnext;
+
+import org.json.JSONObject;
+
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Map;
+
+/** 周期字段按实捕解释；F3 只遵循定点静态声明并明确未实车校准，绝不由此发送请求。 */
+final class InductiveKeyTelemetry {
+    private static final int PERIOD_RESULT = 0xfd, DASH_RESULT = 0xf3;
+    // 原值只校验 uint32 容器；当前缩放未标定，旧注释不能作为百分比范围或除数。
+    private static final long MAX_UINT32 = 0xffffffffL;
+    // BMS_Soc 原值 = 百分比 × 2（200→100%、190→95%）。100% 对应 200，故上界取 200；
+    // 超出即判 out_of_range，不钳位成 100%（钳位会把坏数据伪装成满电）。
+    private static final long MAX_SOC_RAW = 200;
+    // F3 的安全上界不是车型额定值；静态单位声明仍需实车多点校准。
+    private static final long MAX_DASH_SPEED_KPH = 300, MAX_DASH_POWER_W = 100000;
+    // 用户确认 field2 以 1500 为零点；只减偏移，倍率与正负物理方向未证，不能输出 W 或回充判断。
+    // MAX_DASH_POWER_W 沿用既有原值安全边界，名称不是对单位的确认。
+    private static final long DASH_POWER_BASELINE_RAW = 1500;
+    // 这些是输入合理性边界，不是车型额定值；不能把非法值夹到边界后当作真实读数。
+    private static final long MAX_RANGE_RAW = 10000;
+    private static final double MIN_VOLTAGE_V = 0, MAX_VOLTAGE_V = 200;
+    private static final double MIN_TEMP_C = -50, MAX_TEMP_C = 150;
+
+    private InductiveKeyTelemetry() { }
+
+    static JSONObject decode(int command, byte[] payload) {
+        JSONObject telemetry = new JSONObject(), fields = new JSONObject();
+        put(fields, "command", command);
+        put(fields, "payloadLength", payload == null ? 0 : payload.length);
+        boolean dash = command == DASH_RESULT || command == (byte) DASH_RESULT;
+        if (dash) {
+            put(fields, "status", "static_schema_unverified");
+            put(fields, "unitsVerified", false);
+        } else if (command != PERIOD_RESULT) put(fields, "status", "unsupported_command");
+        if (dash || command == PERIOD_RESULT) put(fields, "unsupported", unsupported(dash));
+        JSONObject result = new JSONObject();
+        put(result, "telemetry", telemetry);
+        put(result, "fields", fields);
+        if (payload == null || payload.length > InductiveKeyCodec.MAX_PAYLOAD) {
+            put(fields, "error", "payload_size");
+            return result;
+        }
+        Map<Integer, InductiveKeyCodec.Value> values;
+        try {
+            values = InductiveKeyCodec.protobuf(payload);
+        } catch (IllegalArgumentException invalid) {
+            // 不回传异常原文或坏包，避免未来 codec 的诊断附带认证物料/标识。
+            put(fields, "error", "invalid_protobuf");
+            return result;
+        }
+        for (Map.Entry<Integer, InductiveKeyCodec.Value> entry : values.entrySet()) {
+            JSONObject meta = summary(entry.getValue());
+            put(fields, "field" + entry.getKey(), meta);
+            // 其他 command 可能是认证/登记响应，只有 wire 摘要，不能沿用遥测 schema。
+            if (dash) dashMetric(entry.getKey(), values, telemetry, meta);
+            else if (command == PERIOD_RESULT) metric(entry.getKey(), values, telemetry, meta);
+        }
+        // proto3 默认字段省略只在完整、无歧义的已知 DashResult 布局成立；不能把任何 F3 缺项都猜成 0。
+        if (dash && !values.containsKey(1) && completeDashLayout(values)) {
+            JSONObject meta = new JSONObject();
+            put(meta, "present", false);
+            put(meta, "reason", "proto3_default");
+            // 不是 wire 上显式的 numeric=0：保留来源区别，单位/精度仍由顶层 unverified 声明约束。
+            put(fields, "field1", meta);
+            put(telemetry, "speedKph", 0L);
+        }
+        return result;
+    }
+
+    private static JSONObject unsupported(boolean dash) {
+        JSONObject out = new JSONObject();
+        // FD 的 socPercent 已由 BMS_Soc/2 得出；F3 的 soc(field4) 仍只有静态 schema，不能换算。
+        if (dash) put(out, "socPercent", "unit_unverified");
+        put(out, "currentA", "field_unverified");
+        put(out, "powerW", dash ? "unit_unverified" : "field_unverified");
+        put(out, "sohPercent", "field_unverified");
+        put(out, "remainingKm", "unit_unverified");
+        if (!dash) put(out, "speedKph", "field_unverified");
+        return out;
+    }
+
+    private static JSONObject summary(InductiveKeyCodec.Value value) {
+        JSONObject meta = new JSONObject();
+        put(meta, "wire", value.wire);
+        if (value.value instanceof byte[]) {
+            // 实捕各代字段号并不相同；所有 bytes 都可能是 MAC JSON/密钥，绝不 UTF-8 解码。
+            byte[] bytes = (byte[]) value.value;
+            put(meta, "length", bytes.length);
+            String digest = digest(bytes);
+            put(meta, "digest", digest);
+            put(meta, "summary", "wire" + value.wire + "/bytes:" + bytes.length + "/" + digest);
+        } else if (value.value instanceof Long) {
+            put(meta, "numeric", value.value);
+        }
+        return meta;
+    }
+
+    private static void metric(int field, Map<Integer, InductiveKeyCodec.Value> values,
+            JSONObject telemetry, JSONObject meta) {
+        switch (field) {
+            case 1:
+                unsigned(values, field, telemetry, meta, "headLockState", 2);
+                break;
+            case 2:
+                // BMS_Soc 原值 = 百分比 × 2（用户 2026-11-05 确认：200→100%、190→95%）。
+                // 仍保留 socRaw 原值：小数步进未排除——若固件以 0.5% 为步进，奇数原值应表示 .5。
+                // 因此奇数照样给 raw/2 的半格数值，但标 half_step_unverified 让界面区分“整格已证/半格待证”。
+                unsigned(values, field, telemetry, meta, "socRaw", MAX_SOC_RAW);
+                if (telemetry.has("socRaw")) {
+                    long raw = InductiveKeyCodec.number(values, field, -1);
+                    if (raw < 0 || raw > MAX_SOC_RAW) put(meta, "reason", "out_of_range");
+                    else {
+                        put(telemetry, "socPercent", raw / 2.0);
+                        if ((raw & 1) == 1) put(meta, "reason", "half_step_unverified");
+                    }
+                }
+                break;
+            case 4:
+                // 已证实是 range，但没有可信 km/scale 对照；保留原数，不能发布 remainingKm。
+                if (expected(values, field, 0, meta)) {
+                    long raw = InductiveKeyCodec.number(values, field, -1);
+                    put(meta, "reason", raw < 0 || raw > MAX_RANGE_RAW ? "out_of_range" : "unit_unverified");
+                }
+                break;
+            case 5:
+                floating(values, field, telemetry, meta, "voltageV", MIN_VOLTAGE_V, MAX_VOLTAGE_V);
+                break;
+            case 6:
+                floating(values, field, telemetry, meta, "tempC", MIN_TEMP_C, MAX_TEMP_C);
+                break;
+            case 9:
+                // FD field9 不在 proto 声明里，实测是 {"mac1":207.24,14,"mac2":178.98,15} 这种
+                // 把第二个数值裸插在键值对之间的「伪 JSON」，JSON.parse 必失败 → 只能按数字顺次取。
+                // 1013 抓包结论：数值疑似 kPa（207.24 ≈ 2.07 bar），但「MAC 顺序 = 前后」被明确否定，
+                // 所以这里只按出现顺序输出两个读数，绝不标 front/rear。
+                // 第二段（14 / 15）疑似温度但完全没有交叉验证，本轮不输出。
+                tirePressure(values, telemetry, meta);
+                break;
+            default:
+                // 包括旧 schema 的 SOE/SOH/Fire_Voltage；保留 wire/原数字，不猜测单位或用途。
+                put(meta, "reason", "field_unverified");
+                break;
+        }
+    }
+
+    // DecoderData.DASH_INFO -> Meter.DashResult：六字段均 uint32；已证默认省略语义，不代表单位/精度已标定。
+    private static void dashMetric(int field, Map<Integer, InductiveKeyCodec.Value> values,
+            JSONObject telemetry, JSONObject meta) {
+        String key;
+        long max = MAX_UINT32;
+        switch (field) {
+            case 1: key = "speedKph"; max = MAX_DASH_SPEED_KPH; break;
+            case 2: key = "powerRaw"; max = MAX_DASH_POWER_W; break;
+            case 3: key = "odometerRaw"; break;
+            case 4: key = "socRaw"; break;
+            case 5: key = "modeRaw"; break;
+            case 6: key = "lightRaw"; break;
+            default: put(meta, "reason", "field_unverified"); return;
+        }
+        if (field == 1) put(meta, "present", true);
+        unsigned(values, field, telemetry, meta, key, max);
+        if (telemetry.has(key)) {
+            put(meta, "reason", field == 1 ? "static_schema_unverified" : "unit_unverified");
+            // raw 合法才派生带符号偏移；负值不能钳成 0，更不能解释为已验证的 W/回充。
+            if (field == 2) put(telemetry, "powerDeltaRaw",
+                InductiveKeyCodec.number(values, field, -1) - DASH_POWER_BASELINE_RAW);
+        }
+    }
+
+    private static boolean completeDashLayout(Map<Integer, InductiveKeyCodec.Value> values) {
+        // 字段 2/3/4/5 是已证停稳 shape 的识别锚点，缺任意一项就是部分包，不应用速度默认。
+        for (int field = 2; field <= 5; field++) if (!values.containsKey(field)) return false;
+        for (Map.Entry<Integer, InductiveKeyCodec.Value> entry : values.entrySet()) {
+            int field = entry.getKey();
+            // 未知扩展即退出默认规则，不为其他完整未知 F3 布局猜静止；已有单字段解码保持原约定。
+            if (field < 1 || field > 6) return false;
+            InductiveKeyCodec.Value value = entry.getValue();
+            if (value.wire != 0 || !(value.value instanceof Long)) return false;
+            long raw = (Long) value.value;
+            long max = field == 1 ? MAX_DASH_SPEED_KPH : field == 2 ? MAX_DASH_POWER_W : MAX_UINT32;
+            if (raw < 0 || raw > max) return false;
+        }
+        // 到这里已由 codec 校验整包（包括重复字段/截断），原值与每字段边界均合法；不要求 powerDelta 非负。
+        return true;
+    }
+
+    private static boolean expected(Map<Integer, InductiveKeyCodec.Value> values,
+            int field, int wire, JSONObject meta) {
+        InductiveKeyCodec.Value value = values.get(field);
+        if (value.wire == wire && value.value instanceof Long) return true;
+        put(meta, "reason", "wrong_wire");
+        return false;
+    }
+
+    private static void unsigned(Map<Integer, InductiveKeyCodec.Value> values, int field,
+            JSONObject telemetry, JSONObject meta, String key, long max) {
+        if (!expected(values, field, 0, meta)) return;
+        long raw = InductiveKeyCodec.number(values, field, -1);
+        // uint64 大于 Long.MAX_VALUE 会表示成负 long，必须拒绝而非换符号/截断/钳制。
+        if (raw < 0 || raw > max) {
+            put(meta, "reason", "out_of_range");
+            return;
+        }
+        put(telemetry, key, raw);
+    }
+
+    private static void floating(Map<Integer, InductiveKeyCodec.Value> values, int field,
+            JSONObject telemetry, JSONObject meta, String key, double min, double max) {
+        if (!expected(values, field, 5, meta)) return;
+        double raw = InductiveKeyCodec.float32(values, field);
+        // numeric 保留的是 finite 整数 bit pattern；拒绝 NaN/Inf 也不会丢掉原始 wire 元数据。
+        if (!Double.isFinite(raw)) put(meta, "reason", "non_finite");
+        else if (raw < min || raw > max) put(meta, "reason", "out_of_range");
+        else put(telemetry, key, raw);
+    }
+
+    /**
+     * FD field9 → 两个胎压读数（按出现顺序，不标前后）。
+     *
+     * 实测原文形如 {@code {"mac1":207.24,14,"mac2":178.98,15}}：把温度裸插在键值对之间，
+     * 不是合法 JSON，所以这里只按「数字出现顺序」取，前两个落在合理 kPa 区间(100~400)的当胎压。
+     * 1013 抓包结论：单位疑似 kPa（207.24 ≈ 2.07 bar），但换算只在这里做一次并显式标注未闭环；
+     * 「MAC 顺序 = 前后」已被明确否定，因此输出 ordered pair（上/下 = 出现顺序），绝不标 front/rear。
+     * 第二段（14/15）疑似温度但无任何交叉验证，本轮不输出温度。
+     */
+    private static void tirePressure(Map<Integer, InductiveKeyCodec.Value> values,
+            JSONObject telemetry, JSONObject meta) {
+        if (!expected(values, 9, 2, meta)) return;
+        byte[] raw = InductiveKeyCodec.bytes(values, 9);
+        if (raw == null || raw.length == 0 || raw.length > 512) { put(meta, "reason", "unverified_shape"); return; }
+        String text = new String(raw, java.nio.charset.StandardCharsets.US_ASCII);
+        // 只认 ASCII 数字/-/./+ 与分隔符，其它字节说明形态变了，宁可不读也不猜。
+        if (!text.matches("[0-9eE+.,:\\-\"A-Za-z{}_ ]*")) { put(meta, "reason", "unverified_shape"); return; }
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?").matcher(text);
+        java.util.List<Double> pressures = new java.util.ArrayList<>(2);
+        while (m.find() && pressures.size() < 2) {
+            double value;
+            try { value = Double.parseDouble(m.group()); } catch (NumberFormatException e) { continue; }
+            // 合理 kPa 区间：1.0~4.0 bar。MAC 地址里的整段数字都远大于这个范围，天然被排除。
+            if (value >= 100 && value <= 400) pressures.add(value);
+        }
+        if (pressures.size() != 2) { put(meta, "reason", "unverified_shape"); return; }
+        put(telemetry, "tireKpaA", pressures.get(0));
+        put(telemetry, "tireKpaB", pressures.get(1));
+        put(meta, "reason", "kpa_unit_unverified");
+    }
+
+    private static String digest(byte[] bytes) {
+        try {
+            return "sha256:" + InductiveKeyCodec.hex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException impossible) {
+            // 平台缺少摘要算法时也不能退回 hex 原文。
+            return "unavailable";
+        }
+    }
+
+    private static void put(JSONObject json, String key, Object value) {
+        try {
+            json.put(key, value);
+        } catch (Exception impossible) {
+            // 键固定、数值有限、无用户文本；Android 的 checked JSON 异常不带原值向外传播。
+            throw new IllegalStateException("telemetry_json");
+        }
+    }
+}

@@ -1,0 +1,33 @@
+**/.gradle/
+**/.kotlin/
+**/build/
+**/local.properties
+**/keystore.properties
+**/*.jks
+**/*.keystore
+*.log
+.idea/
+*.iml
+release/
+
+# 安装包由构建输出目录统一管理，避免临时拷贝再次进入源码根目录。
+*.apk
+*.aab
+*.idsig
+
+# ADB 界面取证与截图属于临时输出，需保留时归档到 docs/verification。
+/coui-*.xml
+/coui-*.png
+/mf.xml
+/m3d*.png
+/mkf*.png
+/pr*.png
+
+# 私有发布检查点、签名日志与本机状态不得入库。
+**/.state/
+**/node_modules/
+**/*.pem
+**/*.p12
+**/*.pfx
+
+/docs/verification/

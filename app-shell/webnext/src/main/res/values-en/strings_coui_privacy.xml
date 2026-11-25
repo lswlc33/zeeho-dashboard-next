@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cp_location_hidden">Location hidden</string>
+    <string name="cp_track_hidden">Route map hidden</string>
+    <string name="cp_address_hidden">Address hidden</string>
+    <string name="cp_hide_location">Hide location</string>
+    <string name="cp_show_location">Show location</string>
+    <string name="cp_hide_track">Hide route</string>
+    <string name="cp_show_track">Show route</string>
+    <string name="cp_save_failed">Could not save location visibility. Please try again.</string>
+</resources>

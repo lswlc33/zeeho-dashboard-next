@@ -1,0 +1,977 @@
+package io.github.lswlc33.zeehowebnext
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.expandableGroup
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.SliderPreference
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
+import io.github.suqi8.coui.kmp.preference.SwitchLoadingPreference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.roundToInt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
+import io.github.suqi8.coui.kmp.squircle.squircleClip
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
+import io.github.suqi8.coui.kmp.icon.extended.Layers
+import io.github.suqi8.coui.kmp.icon.extended.Lock
+import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.icon.extended.Timer
+import io.github.suqi8.coui.kmp.icon.extended.Tune
+import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.preference.InputPreference
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import java.util.Locale
+import androidx.compose.foundation.clickable
+
+/** 分组枚举，**顺序即渲染顺序**，与 dashboard/public/js/model.js 的 GROUPS 数组一致。 */
+private enum class VehicleGroup(val title: Int) {
+    Ride(R.string.cv_ride), Assist(R.string.cv_assist), Key(R.string.cv_key), Safety(R.string.cv_safety),
+    Sensor(R.string.cv_sensor), Meter(R.string.cv_meter), Sound(R.string.cv_sound), Light(R.string.cv_light),
+    // 快捷方式设置：原网页 CUSTOM_KEY_SET 与 AE7 的 CUSTOM_BUTTON_* 都归在 `shortcut` 这一组里，
+    // 之前这里多出一个独立的「自定义按键」组，导致「快捷方式设置」空着、按键项另开一组（与原版不符）。
+    Shortcut(R.string.cv_shortcut), Battery(R.string.cv_battery), Smart(R.string.cv_smart),
+    // 记录仪设置：与 GROUPS 的 `recorder` 同一顺序（智能外设之后）。
+    Recorder(R.string.cv_recorder),
+}
+private enum class VehicleControl { Switch, Choice, Slider, Value }
+private data class VehicleSetting(
+    val group: VehicleGroup,
+    val title: Int,
+    val key: String,
+    val capabilities: Set<String>,
+    val command: String,
+    val control: VehicleControl,
+    val options: List<Pair<String, Int>> = emptyList(),
+    val range: ClosedFloatingPointRange<Float> = 0f..1f,
+    val steps: Int = 0,
+    val endpoint: String = "set_property",
+    val supportParents: Set<String> = emptySet(),
+    val bodyKind: String = "property",
+    val modelAe7: Boolean = false,
+    val version: String = "v2",
+    /** 只读行：云端写入指令还没实测到（或本来就没有写通道），只展示当前值，不画点不动的开关。 */
+    val noWrite: Boolean = false,
+    /** 值取另一个字段：最高车速限制把「开关位 maximumSpeed」与「限速值 maximumSpeedLimit」合成一个下拉。 */
+    val displayKey: String? = null,
+    /** 开关位：为 0/空时整行显示「关闭」，否则才显示 displayKey 的数值。 */
+    val gateKey: String? = null,
+    /** 只读展示用的单位（充电功率 W 之类）。 */
+    val unit: String = "",
+    /** 多步写入里的第二条指令码：最高车速限制先发 71/1 打开，再发 69/<速度>。 */
+    val valueCommand: String = "",
+    /** 值不来自 vehicleSetInfo，而来自 battery_info（原版 AE7 的「充电信息」current/voltage）。 */
+    val fromBattery: Boolean = false,
+    /**
+     * 去重键 / 列表 key。默认与 [key] 相同；同一个车机字段在界面上是两个不同设置时
+     * （powerMode 的「双电动力模式」与「驾驶模式」、chargingPower 的「充电功率档位」与「电池信息」）
+     * 必须各给一个，否则会被 [distinctBy] 合并掉、或让 LazyList 的 key 冲突。
+     */
+    val dedupeKey: String = "",
+) {
+    val rowKey: String get() = dedupeKey.ifBlank { key }
+}
+private data class PendingVehicleWrite(
+    val setting: VehicleSetting,
+    val value: String,
+    val before: String,
+    val account: CouiAccount,
+    val owner: CouiAccount,
+    val vin: String,
+    val native: NativeStore.Session,
+)
+
+/**
+ * 设置页里全部行，**一条一条对着** dashboard/public/js/model.js 的 SET_ROWS 与 EXTRA_ROWS 抄下来。
+ *
+ * 这里不再用「按 capability 过滤」的方式兜底：原版 2026-11-23 优化时把已经点名移除的能力码
+ * （防盗 / 电子围栏 / 固件版本 / 投屏开关 …）从 SET_ROWS 里删掉了，而不是靠代码过滤，
+ * 所以本清单本身就是白名单——**没有在这张表里的设置不会出现**，不需要再叠一层 REMOVED 判断。
+ * （曾经那层判断把 `SOUND_EFFECT` / `INSTRUMENT_SETTING` 整族一起挡掉，导致音量、里程单位
+ * 这些明明有值的行永远灰着，正是「车辆设置页少项目」的一部分原因。）
+ */
+private val vehicleSettings = listOf(
+    // ---- 骑行偏好 ----
+    // 最高车速限制：一个下拉合成两个车机字段（原版 SET_ROWS 的 gate/displayKey 写法）——
+    // 开关位 maximumSpeed（0 关 / 1 开）+ 限速值 maximumSpeedLimit（10/15/20/25 km/h）。
+    // 写入按目标值拆两条：0 → 只发 commond 71/0；其它 → 先 71/1 打开，再 69/<速度>。
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_max_speed, "maximumSpeed", setOf("MAXIMUM_SPEED"),
+        "71", VehicleControl.Choice,
+        listOf("0" to R.string.cv_switch_off, "10" to 0, "15" to 0, "20" to 0, "25" to 0),
+        gateKey = "maximumSpeed", displayKey = "maximumSpeedLimit",
+        valueCommand = "69", bodyKind = "maxspeed"),
+    // 驾驶模式：原版只有展示，没有实测到写入码（commond 160 是「双电动力模式」的开关，
+    // 语义完全不同，绝不能拿来写 0/1/2），所以这里按只读行渲染，避免发错指令。
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_driving_mode, "powerMode", setOf("DRIVING_MODE_SETTING"),
+        "", VehicleControl.Choice,
+        listOf("0" to R.string.cv_standard, "1" to R.string.cv_eco, "2" to R.string.cv_sport),
+        noWrite = true, dedupeKey = "drivingMode"),
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_kinetic, "kineticEnergyRecovery", setOf("KINETIC_ENERGY_RECOVERY"), "62", VehicleControl.Choice, listOf("0" to R.string.cv_switch_off, "1" to R.string.cv_standard, "2" to R.string.cv_enhanced)),
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_cruise, "cruiseControlHold", setOf("CRUISE_CONTROL_HOLD"), "64", VehicleControl.Switch),
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_etcs, "etcsTractionControl", setOf("E_TCS_TRACTION_CONTROL", "TCS_TRACTION_CONTROL"), "59", VehicleControl.Switch),
+    // 组内顺序按 SET_ROWS 声明顺序：低电量长续航 → 精准续航 → 电子制动 → 陡坡缓降。
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_extended, "extendedRange", setOf("LOW_BATTERY_LONG_RANGE", "EXTENDED_RANGE"), "72", VehicleControl.Switch, version = ""),
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_precision, "precisionEndurance", setOf("PRECISION_ENDURANCE"), "55", VehicleControl.Switch, version = ""),
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_brake, "barkePower", setOf("BRAKE_POWER"), "57", VehicleControl.Switch),
+    // 陡坡缓降：真机实测云端没有写通道（蓝牙关着拨它一个请求都不发），只读展示。
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_steep_descent, "steepSlopeDescent", setOf("STEEP_SLOPE_DESCENT"), "", VehicleControl.Switch, noWrite = true),
+    // AE7 专属：双电动力模式（commond 160，回读 powerMode 0/1）。与上面的「驾驶模式」共用
+    // powerMode 字段但是两个不同设置，dedupeKey 必须分开，否则会被去重合并。
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_dual_power, "powerMode", setOf("DRIVING_MODE_SETTING", "POWER_MODE"), "160", VehicleControl.Switch, modelAe7 = true, dedupeKey = "dualPower"),
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_eco_speed, "ecoMaxSpeed", setOf("CUSTOMIZE_MAX_SPEED", "CUSTOMIZE_MAXIMUM_SPEED"), "63", VehicleControl.Choice, (35..49).map { it.toString() to 0 }, modelAe7 = true, bodyKind = "speed:eco"),
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_street_speed, "streetMaxSpeed", setOf("CUSTOMIZE_MAX_SPEED", "CUSTOMIZE_MAXIMUM_SPEED"), "63", VehicleControl.Choice, (50..65).map { it.toString() to 0 }, modelAe7 = true, bodyKind = "speed:street"),
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_sport_speed, "sportMaxSpeed", setOf("CUSTOMIZE_MAX_SPEED", "CUSTOMIZE_MAXIMUM_SPEED"), "63", VehicleControl.Choice, ((70..86).map { it.toString() to 0 } + ("999" to R.string.cv_unlimited)), modelAe7 = true, bodyKind = "speed:sport"),
+    // EXTRA_ROWS：氮气加速（能力表里没有，值有就展示；没有已确认的写入码）。
+    VehicleSetting(VehicleGroup.Ride, R.string.cv_nitro, "nitro", emptySet(), "", VehicleControl.Switch, noWrite = true),
+
+    // ---- 辅助驾驶 ----
+    VehicleSetting(VehicleGroup.Assist, R.string.cv_bsd, "radarBsd", setOf("RADAR_BLIND_MONITOR"), "81", VehicleControl.Choice, listOf("0" to R.string.cv_switch_off, "1" to R.string.cv_standard, "2" to R.string.cv_sensitive)),
+    // 辅助驾驶总开关（driverAssistSetting.bsdSetting）：没有实测写入码，只读展示。
+    VehicleSetting(VehicleGroup.Assist, R.string.cv_assist_driving, "driverAssistSetting.bsdSetting", setOf("ASSIST_DRIVING"), "", VehicleControl.Switch, noWrite = true),
+    VehicleSetting(VehicleGroup.Assist, R.string.cv_rcw, "radarRcw", setOf("RADAR_RCW", "RADAR_BLIND_MONITOR"), "82", VehicleControl.Choice, listOf("0" to R.string.cv_switch_off, "1" to R.string.cv_standard, "2" to R.string.cv_sensitive), supportParents = setOf("RADAR_BLIND_MONITOR")),
+    // 自动驻车（AUTOMATIC_PARKING_GO）原版归「安防设置」组，不在这里。
+
+    // ---- 解锁与钥匙 ----
+    VehicleSetting(VehicleGroup.Key, R.string.cv_inductive_distance, "inductiveDistance", setOf("INDUCTIVE_UNLOCKING_2", "INDUCTIVE_UNLOCKING"), "54", VehicleControl.Choice, listOf("1" to R.string.cv_near, "3" to R.string.cv_default, "5" to R.string.cv_far)),
+    VehicleSetting(VehicleGroup.Key, R.string.cv_password, "passwordUnlocking", setOf("PASSWORD_UNLOCKING"), "74", VehicleControl.Switch),
+    VehicleSetting(VehicleGroup.Key, R.string.cv_nfc, "originNfc", setOf("CUSTOM_NFC"), "90", VehicleControl.Switch),
+    // 车辆分享（原版 SHARE：kind=action + 专属面板，能力表里下发 SHARE 就显示）。
+    // COUI 版目前还没有分享面板，所以这一行照常出现、可点，点开先提示缺口（不静默消失）。
+    VehicleSetting(VehicleGroup.Key, R.string.cv_share, "vehicleShare", setOf("SHARE"), "", VehicleControl.Value, bodyKind = "share"),
+
+    // ---- 安防设置（顺序同 SET_ROWS：震动报警 → 自动驻车 → 超时关机开关/时间 → 离车关机开关/时长）----
+    VehicleSetting(VehicleGroup.Safety, R.string.cv_vibration, "inducedVibration", setOf("INDUCED_VIBRATION_GO"), "61", VehicleControl.Choice, listOf("0" to R.string.cv_weak, "1" to R.string.cv_standard, "2" to R.string.cv_sensitive, "3" to R.string.cv_switch_off)),
+    VehicleSetting(VehicleGroup.Safety, R.string.cv_parking, "automaticParking", setOf("AUTOMATIC_PARKING_GO"), "51", VehicleControl.Switch),
+    VehicleSetting(VehicleGroup.Safety, R.string.cv_timeout, "automaticShutdownSwitch", setOf("AUTOMATIC_SHUTDOWN_TIMEOUT"), "103", VehicleControl.Switch),
+    VehicleSetting(VehicleGroup.Safety, R.string.cv_timeout_time, "automaticShutdownTimeout", setOf("AUTOMATIC_SHUTDOWN_TIMEOUT"), "108", VehicleControl.Choice, listOf(5, 10, 20, 30, 60).map { it.toString() to 0 }, supportParents = setOf("AUTOMATIC_SHUTDOWN_TIMEOUT")),
+    VehicleSetting(VehicleGroup.Safety, R.string.cv_shutdown, "automaticShutdown", setOf("AUTO_SHUTDOWN_TIME_GO"), "32", VehicleControl.Switch),
+    VehicleSetting(VehicleGroup.Safety, R.string.cv_shutdown_time, "leaveOffTime", setOf("AUTO_SHUTDOWN_TIME_GO"), "33", VehicleControl.Choice, listOf(3, 5, 10, 30, 60, 120, 180).map { it.toString() to 0 }, supportParents = setOf("AUTO_SHUTDOWN_TIME_GO")),
+
+    // ---- 便捷骑行 ----
+    // 简易骑行：原版对非 AE7 用 QUICK_RIDE、AE7 用 EASY_RIDE，两条共享同一个 key 与行为，
+    // 所以这里一条通用行（不再限定 AE7，否则 AE5i 上整行消失）。
+    VehicleSetting(VehicleGroup.Sensor, R.string.cv_easy, "easyReadyGo", setOf("EASY_RIDE", "QUICK_RIDE"), "63", VehicleControl.Switch, bodyKind = "easy"),
+    VehicleSetting(VehicleGroup.Sensor, R.string.cv_cushion, "cushionSensor", setOf("E_CUSHION_SENSOR"), "66", VehicleControl.Switch, supportParents = setOf("E_CUSHION_SENSOR")),
+    VehicleSetting(VehicleGroup.Sensor, R.string.cv_edge, "edgeSupportSensing", setOf("EDGE_SUPPORT_SENSING"), "73", VehicleControl.Switch),
+
+    // ---- 仪表设置（EXTRA_ROWS：2 里程单位 / 3 温度单位 / 5 时间格式，各是独立 commond） ----
+    VehicleSetting(VehicleGroup.Meter, R.string.cv_mileage, "mileageUnit", setOf("INSTRUMENT_SETTING", "MILEAGE_UNIT"), "2", VehicleControl.Choice, listOf("1" to R.string.cv_metric, "2" to R.string.cv_imperial)),
+    VehicleSetting(VehicleGroup.Meter, R.string.cv_temperature, "temperatureUnit", setOf("INSTRUMENT_SETTING", "TEMPERATURE_UNIT"), "3", VehicleControl.Choice, listOf("1" to R.string.cv_celsius, "2" to R.string.cv_fahrenheit)),
+    VehicleSetting(VehicleGroup.Meter, R.string.cv_time, "timeFormat", setOf("INSTRUMENT_SETTING", "TIME_FORMAT"), "5", VehicleControl.Choice, listOf("1" to R.string.cv_12hour, "2" to R.string.cv_24hour)),
+
+    // ---- 音效 ----
+    // 蓝牙音乐声音通道：只有回读值，没有实测写入码（原版 kind=value）。
+    VehicleSetting(VehicleGroup.Sound, R.string.cv_audio_channel, "mediaBluetoothMusicChannel", setOf("AUDIO_SET"), "", VehicleControl.Value, noWrite = true),
+    // 节日音效（EXTRA_ROWS，能力表里没有对应的可写通道）。
+    VehicleSetting(VehicleGroup.Sound, R.string.cv_easter_egg, "easterEggSwitch", emptySet(), "", VehicleControl.Switch, noWrite = true),
+    // 音量：走 soundSize 专属接口（0-100，按 10 一档），原版是 EXTRA_ROWS（不靠能力表门禁）。
+    // 只有一条：之前按 SOUND_EFFECT / SOUND_SIZE 写了两条，靠去重合并，反而能被「被移除的能力码」误判成置灰。
+    VehicleSetting(VehicleGroup.Sound, R.string.cv_volume, "soundEffectSetting.soundSize", emptySet(), "", VehicleControl.Slider, range = 0f..100f, steps = 9, endpoint = "set_sound_size", bodyKind = "volume"),
+
+    // ---- 灯效设置（顺序同 SET_ROWS：紧急制动提示 → 伴我回家(含时长) → AE7 灯效各项 → 自动近光灯）----
+    VehicleSetting(VehicleGroup.Light, R.string.cv_emergency, "emergencyBrakeFlash", setOf("EMERGENCY_BRAKE_FLASH"), "107", VehicleControl.Switch),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_comehome, "comeHomeWithYou", setOf("COME_HOME_WITH_YOU"), "56", VehicleControl.Switch),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_comehome_time, "comeHomeWithYouTime", setOf("COME_HOME_WITH_YOU"), "58", VehicleControl.Choice, listOf(3, 10, 30, 60, 120, 180).map { it.toString() to 0 }, supportParents = setOf("COME_HOME_WITH_YOU")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_park_effect, "lightEffectSetting.parkingDynamicEffect", setOf("LIGHTING_EFFECT"), "150", VehicleControl.Choice, listOf("1" to R.string.cv_switch_off, "2" to R.string.cv_solid, "3" to R.string.cv_flow, "4" to R.string.cv_breathing), modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_ride_effect, "lightEffectSetting.cyclingDynamicEffect", setOf("LIGHTING_EFFECT"), "151", VehicleControl.Choice, listOf("1" to R.string.cv_switch_off, "2" to R.string.cv_solid, "3" to R.string.cv_flow, "4" to R.string.cv_breathing), modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_charge_effect, "lightEffectSetting.chargingDynamicEffect", setOf("LIGHTING_EFFECT"), "158", VehicleControl.Choice, listOf("1" to R.string.cv_switch_off, "2" to R.string.cv_solid, "3" to R.string.cv_breathing), modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_eco_color, "lightEffectSetting.ecoColor", setOf("LIGHTING_EFFECT"), "152", VehicleControl.Choice, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_street_color, "lightEffectSetting.streetColor", setOf("LIGHTING_EFFECT"), "153", VehicleControl.Choice, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_sport_color, "lightEffectSetting.sportColor", setOf("LIGHTING_EFFECT"), "154", VehicleControl.Choice, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_lowbeam, "lightEffectSetting.lowBeamLight", setOf("LIGHTING_EFFECT"), "156", VehicleControl.Switch, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+
+    // ---- 快捷方式设置（原版 CUSTOM_KEY_SET 与 AE7 的 CUSTOM_BUTTON_* 同属 `shortcut` 组） ----
+    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_single, "customButtonSingle", setOf("CUSTOM_KEY_SET"), "142", VehicleControl.Choice, buttonOptions(), supportParents = setOf("CUSTOM_KEY_SET")),
+    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_left, "customButtonLeft", setOf("CUSTOM_BUTTON_LEFT", "CUSTOM_BUTTON_HIGH"), "136", VehicleControl.Choice, buttonOptions(), modelAe7 = true),
+    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_right, "customButtonRight", setOf("CUSTOM_BUTTON_RIGHT", "CUSTOM_BUTTON_HIGH"), "137", VehicleControl.Choice, buttonOptions(), modelAe7 = true),
+    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_combo, "customButtonCombination", setOf("CUSTOM_BUTTON_COMBINATION", "CUSTOM_BUTTON_HIGH"), "149", VehicleControl.Choice, comboOptions(), modelAe7 = true),
+
+    // ---- 电池与充电（顺序同 SET_ROWS：电池信息 → 低电提醒；AE7 再补充电功率/充电信息）----
+    // 电池信息与设置：原版 noWrite —— 只展示充电功率读数（W），没有写通道。
+    VehicleSetting(VehicleGroup.Battery, R.string.cv_battery_info, "chargingPower", setOf("BATTERY_INFO_AND_SETTINGS"), "", VehicleControl.Value, noWrite = true, unit = "W", dedupeKey = "batteryInfo"),
+    VehicleSetting(VehicleGroup.Battery, R.string.cv_lowpower, "lowPower", setOf("LOW_BATTERY_WARN"), "", VehicleControl.Slider, range = 10f..50f, steps = 7, endpoint = "set_lowpower", supportParents = setOf("LOW_BATTERY_WARN"), bodyKind = "lowpower"),
+    // AE7 专属：充电功率上限（写入接口没抓包，行内只展示选项与「未确认」提示）。
+    VehicleSetting(VehicleGroup.Battery, R.string.cv_chargepower, "chargingPower", setOf("CHARGING_POWER_AE8"), "", VehicleControl.Choice, listOf("350", "450", "550", "650", "750", "1900").map { it to 0 }, endpoint = "set_charge_power", modelAe7 = true, bodyKind = "rejected", dedupeKey = "chargePowerAe7"),
+    // AE7 专属：充电信息（current/voltage 来自 battery_info 实时字段，只有读数、没有设置码）。
+    VehicleSetting(VehicleGroup.Battery, R.string.cv_charge_info, "current", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "A", modelAe7 = true, fromBattery = true),
+
+    // ---- 智能外设（原版只剩本机胎压区间这一项；投屏 Motoplay 已在 REMOVED_CODES 里） ----
+    VehicleSetting(VehicleGroup.Smart, R.string.cv_tire_band, "tireBand", emptySet(), "", VehicleControl.Choice, bodyKind = "tire_band"),
+
+    // ---- 记录仪设置（EXTRA_ROWS：drivingRecorderSetting.*，云端没有写通道） ----
+    VehicleSetting(VehicleGroup.Recorder, R.string.cv_recorder, "drivingRecorderSetting.privacyMode", emptySet(), "", VehicleControl.Switch, noWrite = true),
+)
+
+private fun buttonOptions(): List<Pair<String, Int>> = listOf(7, 1, 3, 19, 10, 20, 31, 5, 9, 11, 12, 13, 14, 28).map { it.toString() to buttonLabel(it) }
+private fun comboOptions(): List<Pair<String, Int>> = listOf(20, 21, 6, 31).map { it.toString() to buttonLabel(it) }
+private fun buttonLabel(value: Int): Int = when (value) {
+    7 -> R.string.cv_button_7; 1 -> R.string.cv_button_1; 3 -> R.string.cv_button_3; 19 -> R.string.cv_button_19
+    10 -> R.string.cv_button_10; 20 -> R.string.cv_button_20; 31 -> R.string.cv_button_31; 5 -> R.string.cv_button_5
+    9 -> R.string.cv_button_9; 11 -> R.string.cv_button_11; 12 -> R.string.cv_button_12; 13 -> R.string.cv_button_13
+    14 -> R.string.cv_button_14; 28 -> R.string.cv_button_28; 21 -> R.string.cv_button_21; else -> R.string.cv_button_6
+}
+
+/** Capability-gated COUI settings; every cloud write is confirmed once and verified by server read-back. */
+@Composable
+fun CouiVehicleSettingsPage(
+    repository: CouiRepository,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onOpen: (String) -> Unit = {},
+    // 顶栏三颗按钮（消息/主题/APP 设置）由调用方注入主题状态；二级页只显示返回箭头时可不传。
+    themeMode: String = "system",
+    accentKey: String = "blue",
+    onThemeModeChanged: (String) -> Unit = {},
+    onAccentChanged: (String) -> Unit = {},
+) {
+    val state by repository.state.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val vin = state.selectedVin
+    val accountId = state.currentAccountId
+    val vehicleIdentity = listOf(state.accountEpoch.toString(), state.vehicleEpoch.toString(),
+        state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(),
+        state.vehicle?.ownerAccountId.orEmpty(), vin)
+    val snackbar = remember { SnackbarHostState() }
+    var capabilities by remember(vehicleIdentity) { mutableStateOf<List<JSONObject>>(emptyList()) }
+
+    var tireBandSheet by remember { mutableStateOf(false) }
+    var values by remember(vehicleIdentity) { mutableStateOf<JSONObject?>(null) }
+    var home by remember(vehicleIdentity) { mutableStateOf<JSONObject?>(null) }
+    // AE7「充电信息」的读数来自 battery_info（不在 vehicle_set_info 里），单独取一份。
+    val battery = state.obj("battery_info")
+    var loading by remember(vehicleIdentity) { mutableStateOf(false) }
+    var writing by remember(vehicleIdentity) { mutableStateOf(false) }
+    // 正在写入/回读的那一项：开关在「请求发出→回读完成」之间显示加载中，而不是先跳状态。
+    var writingKey by remember(vehicleIdentity) { mutableStateOf("") }
+    var pending by remember(vehicleIdentity) { mutableStateOf<PendingVehicleWrite?>(null) }
+    var status by remember(vehicleIdentity) { mutableStateOf("") }
+    // 状态在列表顶部也保留；浮层确保在任意滚动位置都能收到写入/回读结论。
+    LaunchedEffect(status, writing) {
+        if (status.isNotBlank() && !writing) snackbar.showSnackbar(status)
+    }
+    var reload by remember(vehicleIdentity) { mutableStateOf(0) }
+    // 折叠分组默认全收起：与原网页 viewSettings 一致（展开态只在内存，重进页面回到收起）。
+    // 用 rememberSaveable 存展开的分组名：从「车机壁纸」等子页返回时（根 entry 会离开组合），
+    // 展开状态仍能恢复，不再「一返回就全收起重来一遍」（用户反馈的返回体验差）。
+    var expandedCsv by rememberSaveable(vehicleIdentity) { mutableStateOf("") }
+    fun isGroupExpanded(name: String): Boolean = expandedCsv.split(',').any { it == name }
+
+    LaunchedEffect(vehicleIdentity, reload) {
+        if (state.vehicle == null) return@LaunchedEffect
+        loading = true; status = ""
+        try {
+            val items = repository.call("vehicle_set_items")
+            val info = repository.call("vehicle_set_info")
+            val vehicleHome = repository.call("vehicle_home")
+            if (repository.state.value.accountEpoch != state.accountEpoch ||
+                repository.state.value.vehicleEpoch != state.vehicleEpoch ||
+                repository.state.value.selectedVin != vin || repository.state.value.vehicle?.ownerAccountId != state.vehicle?.ownerAccountId) return@LaunchedEffect
+            if (!items.ok || items.data !is JSONArray || !info.ok || info.data !is JSONObject) {
+                status = context.getString(R.string.cv_read_error)
+            } else {
+                capabilities = (0 until items.array().length()).mapNotNull(items.array()::optJSONObject)
+                values = info.obj(); home = vehicleHome.data as? JSONObject
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { status = context.getString(R.string.cv_read_error) }
+        finally { loading = false }
+    }
+
+    /**
+     * 行的「当前值」。
+     *
+     * 最高车速限制（gate/displayKey）要把两个车机字段合成一个下拉值：开关位 maximumSpeed
+     * 为 0/空 → 就是「关闭」(0)；开着才取 maximumSpeedLimit（10/15/20/25）。
+     * 不合成的话，开关位的 0/1 会被当成档位键去查 options，界面出现一个谁都不认识的「1」。
+     */
+    fun valueOf(spec: VehicleSetting): String {
+        val gate = spec.gateKey
+        if (gate != null) {
+            val g = values.vehicleSettingValue(gate)
+            val off = g.isBlank() || g == "0" || g.equals("false", ignoreCase = true)
+            if (off) return "0"
+            return values.vehicleSettingValue(spec.displayKey ?: spec.key)
+        }
+        // AE7 的「充电信息」读 battery_info 实时字段（current / voltage），不是 vehicleSetInfo。
+        if (spec.fromBattery) return battery.vehicleSettingValue(spec.key)
+        return values.vehicleSettingValue(spec.key)
+    }
+
+    fun supported(spec: VehicleSetting): Boolean {
+        // 演示模式：所有设置项一律显示，方便逐项核对界面（用户明确要求「演示模式下不该有隐藏项」）。
+        if (state.demo) return true
+        // 分享车 / 非属主：整页只读（能力表照常显示，但一律置灰）。
+        if (state.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")) return false
+        // AE7 专属行（双电动力、各模式极速、灯效…）：这台车不是 AE7 家族就置灰。
+        // 注意不再据此「整行隐藏」——用户要求全显后置灰。
+        if (spec.modelAe7 && home?.orEmptyModelIsAe7() != true) return false
+        // 行动行（当前只有「车辆分享」）：没有回读值，只看能力表有没有下发这一项。
+        if (spec.bodyKind == "share") {
+            return capabilities.any { cap -> cap.optString("functionCode") in spec.capabilities && cap.opt("isSupport") != false }
+        }
+        // Shared rows are never granted write access merely because another row was supported.
+        if (spec.key == "radarRcw") {
+            val direct = capabilities.firstOrNull { it.optString("functionCode") == "RADAR_RCW" }
+            if (direct != null) return direct.opt("isSupport") == true
+            return capabilities.any { cap -> cap.optString("functionCode") == "RADAR_BLIND_MONITOR" && cap.opt("isSupport") == true &&
+                cap.optJSONArray("blueToothServiceCodeList")?.let { rows ->
+                    (0 until rows.length()).mapNotNull(rows::optJSONObject).any { it.optString("functionName") == "RADAR_RCW" && it.opt("isSupportSetting") != false }
+                } == true }
+        }
+        // 纯本地项（胎压区间）没有能力字段，也不写车机：永远可用。
+        if (spec.bodyKind == "tire_band") return true
+        // 只读行只看「这辆车的能力表/回读里有没有这个值」：
+        // 没有值就不算支持（否则列表里会有一堆恒为「—」的空开关）。
+        if (spec.noWrite) {
+            if (spec.capabilities.isNotEmpty()) {
+                return capabilities.any { cap -> cap.optString("functionCode") in spec.capabilities &&
+                    cap.opt("isSupport") != false && cap.opt("isSupportSetting") != false }
+            }
+            // EXTRA_ROWS 那类没有能力码的行：看回读字段有没有值。
+            return valueOf(spec).isNotBlank()
+        }
+        // 可写行：能力表必须明确支持，且回读接口真的给了当前值（没值就发不了修改，属未开放）。
+        // 这两条决定了「置灰」而不是「隐藏」——行始终在，只是点不动。
+        if (spec.capabilities.isEmpty()) return true
+        val capable = capabilities.any { cap -> cap.optString("functionCode") in spec.capabilities &&
+            cap.opt("isSupport") == true && cap.opt("isSupportSetting") != false }
+        return capable && valueOf(spec).isNotBlank()
+    }
+
+    fun validIdentity(write: PendingVehicleWrite): Boolean {
+        val now = repository.state.value
+        val owner = now.accounts.firstOrNull { it.id == now.vehicle?.ownerAccountId }
+        return now.account == write.account && owner == write.owner && now.selectedVin == write.vin &&
+            NativeStore.receiptState(write.native) == 1
+    }
+
+    fun offer(spec: VehicleSetting, value: String) {
+        // 只读行（noWrite）永远不弹确认框：它们没有已确认的写入指令，点了也不该有任何副作用。
+        if (spec.noWrite || spec.bodyKind == "rejected") return
+        val raw = valueOf(spec)
+        val frozenState = repository.state.value
+        val account = frozenState.account ?: return
+        val owner = frozenState.accounts.firstOrNull { it.id == frozenState.vehicle?.ownerAccountId } ?: return
+        if (raw.isBlank() || frozenState.selectedVin != vin || loading || writing) return
+        scope.launch {
+            val native = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
+            val draft = PendingVehicleWrite(spec, value, raw, account, owner, vin, native)
+            if (validIdentity(draft)) pending = draft else status = context.getString(R.string.cv_stale)
+        }
+    }
+
+    suspend fun execute(write: PendingVehicleWrite) {
+        if (!validIdentity(write)) {
+            status = context.getString(R.string.cv_stale); return
+        }
+        writing = true; writingKey = write.setting.rowKey; status = ""
+        try {
+            val before = repository.call("vehicle_set_info")
+            if (!before.ok) { status = before.message.ifBlank { context.getString(R.string.cv_read_error) }; return }
+            val currentSpecValue = specValueOf(before.obj(), write.setting)
+            if (currentSpecValue != write.before) { values = before.obj(); status = context.getString(R.string.cv_current_changed); return }
+            if (!validIdentity(write) || !supported(write.setting)) {
+                status = context.getString(R.string.cv_stale); return
+            }
+            if (write.setting.bodyKind == "rejected") { status = context.getString(R.string.cv_experimental); return }
+            val sent = when {
+                write.setting.bodyKind == "volume" -> repository.call("set_sound_size", body = JSONObject().put("size", write.value.toInt()).put("vcu", write.vin))
+                write.setting.bodyKind == "lowpower" -> repository.call("set_lowpower", body = JSONObject().put("ruleId", "").put("value", write.value).put("vcu", write.vin))
+                write.setting.bodyKind == "motoplay" -> repository.call("set_motoPlay", body = JSONObject().put("vinNo", write.vin).put("motoPlay", write.value.toInt()))
+                write.setting.bodyKind == "easy" -> repository.call("set_property", body = vehiclePropertyBody(
+                    if (write.value == "1") "63" else "62", "1", write.vin, "v2"))
+                write.setting.bodyKind.startsWith("speed:") -> repository.call("set_property", body = vehiclePropertyBody("63",
+                    JSONObject().put("rideModel", write.setting.bodyKind.substringAfter(':')).put("speed", write.value.toInt()).toString(), write.vin, "v2"))
+                // 最高车速限制 = 两个独立 commond（2026-11-23 18:49 真机抓包）：
+                //   目标是「关闭」→ 只发 71/0；选某个速度 → 先 71/1 打开，再 69/<速度>。
+                // 这里不走 repository.saveSetting：它只认 SETTING_COMMANDS 白名单里的**单条**指令
+                // （69 是多步写入的第二步，不在白名单里）。目标值仍然只能来自 spec.options，范围不会越界。
+                write.setting.bodyKind == "maxspeed" -> {
+                    val switchReply = repository.call("set_property", body = vehiclePropertyBody(
+                        write.setting.command, if (write.value == "0") "0" else "1", write.vin, write.setting.version))
+                    if (!switchReply.ok || write.value == "0") switchReply
+                    else repository.call("set_property", body = vehiclePropertyBody(
+                        write.setting.valueCommand, write.value, write.vin, write.setting.version))
+                }
+                else -> repository.saveSetting(write.setting.command, write.value)
+            }
+            if (!validIdentity(write)) { status = context.getString(R.string.cv_stale); return }
+            if (!sent.ok) {
+                status = context.getString(R.string.cv_unconfirmed)
+                // 用户要求：写入失败要有 Toast（不能只在页面里悄悄显示一行状态）。
+                android.widget.Toast.makeText(context, R.string.cv_toast_failed, android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            status = context.getString(R.string.cv_accepted)
+            var verified = false
+            // 回读要核对的键与目标值：多数行就是「自己的 key == 目标值」，
+            // 最高车速限制要核对开关位与限速值两个字段（关闭态只核对开关位）。
+            val targets = verifyTargets(write.setting, write.value)
+            val observed = if (write.setting.bodyKind == "easy") listOf("kineticEnergyRecovery", "barkePower", "cruiseControlHold", "steepSlopeDescent")
+                else if (write.setting.command == "149") listOf("passwordUnlockSwitch", "lightEffectSetting.pixelLight") else emptyList()
+            var sideChanges = emptyList<String>()
+            for (attempt in 0 until 3) {
+                delay(650)
+                if (!validIdentity(write)) { status = context.getString(R.string.cv_stale); return }
+                val read = repository.call("vehicle_set_info")
+                if (!validIdentity(write)) { status = context.getString(R.string.cv_stale); return }
+                if (read.ok) {
+                    values = read.obj()
+                    verified = targets.all { (key, want) -> read.obj().vehicleSettingValue(key) == want }
+                    sideChanges = observed.filter { before.obj().vehicleSettingValue(it) != read.obj().vehicleSettingValue(it) }
+                }
+                if (verified) break
+            }
+            status = context.getString(if (verified) R.string.cv_verified else R.string.cv_unconfirmed) +
+                if (sideChanges.isEmpty()) "" else "\n" + context.getString(R.string.cv_side_changed, sideChanges.joinToString(", "))
+            // 用户要求：发送成功但回读值与目标不一致（等于没改成功）也要 Toast 提示。
+            if (!verified) {
+                android.widget.Toast.makeText(context, R.string.cv_toast_not_applied, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            status = context.getString(R.string.cv_unconfirmed)
+            android.widget.Toast.makeText(context, R.string.cv_toast_failed, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        finally { writing = false; writingKey = "" }
+    }
+
+    // 用户反馈（选项跳动 + 应该全显后置灰）：不再按能力「隐藏」整行，而是**默认渲染全部选项**，
+    // 数据回来后再把不受支持的项置灰（enabled=false）。这样进页面时结构稳定、不会忽然多出一堆行。
+    // 去重用 rowKey：同一个车机字段（powerMode / chargingPower）在界面上是两个不同设置，不能合并。
+    val allByGroup = vehicleSettings.distinctBy(VehicleSetting::rowKey).groupBy(VehicleSetting::group)
+    // 胎压警戒区间面板：前轮 / 后轮各一个 RangeSlider（1.5–3.0 bar）+ 底部整宽保存按钮。
+    CouiBottomSheet(
+        show = tireBandSheet,
+        title = stringResource(R.string.cv_tire_band),
+        subtitle = stringResource(R.string.cv_tire_band_sub),
+        onDismiss = { tireBandSheet = false },
+    ) {
+        val savedFront = TireBandStore.read(context, state.selectedVin, front = true)
+        val savedRear = TireBandStore.read(context, state.selectedVin, front = false)
+        var frontRange by remember(tireBandSheet) {
+            mutableStateOf(savedFront.low.toFloat()..savedFront.high.toFloat())
+        }
+        var rearRange by remember(tireBandSheet) {
+            mutableStateOf(savedRear.low.toFloat()..savedRear.high.toFloat())
+        }
+        // 两条滑块放进同一张卡片里（原版面板里控件都在卡内，不裸摆在面板背景上）。
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                // 步进 0.1 bar：1.5–3.0 共 15 段 → steps = 14（不含两端）。
+                TireBandSlider(
+                    title = stringResource(R.string.cv_tire_band_front),
+                    range = frontRange,
+                    onRangeChange = { frontRange = it },
+                )
+                Box(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp)
+                        .background(COUITheme.colorScheme.divider.copy(alpha = 0.6f)),
+                )
+                TireBandSlider(
+                    title = stringResource(R.string.cv_tire_band_rear),
+                    range = rearRange,
+                    onRangeChange = { rearRange = it },
+                )
+            }
+        }
+        Button(
+            onClick = {
+                TireBandStore.write(context, state.selectedVin, front = true,
+                    low = frontRange.start.toDouble(), high = frontRange.endInclusive.toDouble())
+                TireBandStore.write(context, state.selectedVin, front = false,
+                    low = rearRange.start.toDouble(), high = rearRange.endInclusive.toDouble())
+                status = context.getString(R.string.cv_tire_band_saved)
+                tireBandSheet = false
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 8.dp),
+            minHeight = 48.dp,
+            colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
+                color = COUITheme.colorScheme.primary,
+                contentColor = COUITheme.colorScheme.onPrimary,
+            ),
+        ) {
+            Text(stringResource(R.string.cv_tire_band_save), style = COUITheme.textStyles.bodyL)
+        }
+    }
+    // 顶栏右侧：用户要求只保留三颗（消息通知 / 主题 / APP 设置），消息仍然有未读才出现。
+    val topBar = rememberCouiCommonTopBarState()
+    // 下拉刷新令牌：isRefreshing 一定能翻转，不会把页面卡在 Refreshing。
+    val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || writing) { reload++ }
+
+    CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier, snackbarHostState = snackbar,
+        actions = { CouiCommonTopBarActions(state = state, bar = topBar) },
+        // 车辆设置页也支持下拉刷新：重新读 vehicle_set_items / vehicle_set_info。
+        // 写入过程中不放开刷新，避免回读值把正在确认的那一项冲掉。
+        refreshing = pullRefreshing,
+        onRefresh = onPullRefresh,
+        overlays = {
+            CouiCommonTopBarSheets(
+                state = state,
+                repository = repository,
+                bar = topBar,
+                themeMode = themeMode,
+                accentKey = accentKey,
+                onThemeModeChanged = onThemeModeChanged,
+                onAccentChanged = onAccentChanged,
+                onOpen = onOpen,
+            )
+            val change = pending
+            CouiOverlayDialog(show = change != null, title = stringResource(R.string.cv_confirm_title),
+                summary = change?.let {
+                    val linked = when {
+                        it.setting.bodyKind == "easy" -> listOf(R.string.cv_kinetic, R.string.cv_brake, R.string.cv_cruise)
+                        it.setting.command == "136" -> listOf(R.string.cv_custom_left, R.string.cv_custom_single)
+                        it.setting.command == "149" -> listOf(R.string.cv_password, R.string.cv_light)
+                        else -> emptyList()
+                    }
+                    context.getString(R.string.cv_confirm_body, it.vin, context.getString(it.setting.title), it.before, it.value) +
+                        if (linked.isEmpty()) "" else "\n\n" + context.getString(R.string.cv_side_effects, linked.joinToString("、") { key -> context.getString(key) })
+                },
+                onDismissRequest = { if (!writing) pending = null }) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(R.string.cv_cancel), onClick = { pending = null }),
+                    positive = DialogButtonBarAction(stringResource(R.string.cv_confirm), enabled = !writing, onClick = {
+                        val selected = pending ?: return@DialogButtonBarAction
+                        pending = null
+                        scope.launch { execute(selected) }
+                    }),
+                )
+            }
+        }) {
+        // 原版设置页顶部没有「刷新设置与能力」卡（刷新在顶栏），这里只在无车或写入状态时给一行提示。
+        if (state.vehicle == null || status.isNotBlank()) item("status") {
+            Text(
+                text = if (state.vehicle == null) stringResource(R.string.cv_no_vehicle) else status,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
+                style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary,
+            )
+        }
+        if (loading) item("loading") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup { item { BasicComponent(
+                    title = stringResource(R.string.cv_loading),
+                    startAction = { io.github.suqi8.coui.kmp.basic.CompProgressIndicator(type = io.github.suqi8.coui.kmp.basic.CompProgressIndicatorType.Small) },
+                ) } }
+            }
+        }
+        // 原网页 viewSettings 的分组是「默认全部收起、点开才展开」的 COUI 折叠组。
+        // 注意这段在 CouiPage 的 LazyListScope 里、不是 Composable 上下文，所以用 context.getString
+        // 取标题（不能用 stringResource），否则编译期就会报 @Composable invocation 错误。
+        val groupTitles = mutableMapOf<VehicleGroup, String>()
+        val groupCounts = mutableMapOf<VehicleGroup, Int>()
+        // 仪表设置 / 音效 这两组即使云端项被「设置页优化」全部移除，也仍带工具入口
+        // （投屏/壁纸/固件、自定义音效），必须照常显示，否则这些二级入口会跟着消失。
+        fun extraEntries(group: VehicleGroup): Int = when (group) {
+            VehicleGroup.Meter -> 3
+            VehicleGroup.Sound -> 1
+            else -> 0
+        }
+        for (group in VehicleGroup.entries) {
+            groupTitles[group] = context.getString(group.title)
+            groupCounts[group] = allByGroup[group].orEmpty().size + extraEntries(group)
+        }
+        if (state.vehicle != null) {
+            for (group in VehicleGroup.entries) {
+                // 全部组都渲染（即使暂时没有能力数据），避免加载完成前后列表长度跳动。
+                val list = allByGroup[group].orEmpty()
+                // 原版每组是一个独立圆角行：左边图标 + 标题，右边数字徽标 + 展开箭头。
+                // COUI 的 ExpandableGroupHeader 只有标题/箭头，所以这里用 BasicComponent 的
+                // startAction / endBadgeCount / endIcon 三个槽位自己拼出同样的结构。
+                val groupKey = "group-${group.name}"
+                // 用户要求：分组展开后「分组和设置要连在一起」，不能变成两块独立圆角卡。
+                // 原版 .group-card 就是一张卡：上半 .group-head、下半 .group-body，展开时整卡变高。
+                // 所以这里把头部与内容放进同一个 item、同一张 Card。
+                item(key = groupKey) {
+                    val isExpanded = isGroupExpanded(group.name)
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
+                        cornerRadius = 18.dp,
+                        insideMargin = PaddingValues(0.dp),
+                    ) {
+                        Column {
+                            GroupHeaderRow(
+                                title = groupTitles[group].orEmpty(),
+                                count = if (loading || values == null) null else groupCounts[group],
+                                expanded = isExpanded,
+                                icon = groupIcon(group),
+                                onClick = {
+                                    val set = expandedCsv.split(',').filter { it.isNotBlank() }.toMutableSet()
+                                    if (!set.add(group.name)) set.remove(group.name)
+                                    expandedCsv = set.joinToString(",")
+                                },
+                            )
+                            ExpandableGroupContent(expanded = isExpanded) {
+                                CardListGroup {
+                                list.forEach { spec -> item(key = spec.rowKey) {
+                                    val raw = valueOf(spec)
+                                    val descriptor = settingDescriptor(spec, raw, context)
+                                    // 不受支持的项：照常显示但整行置灰（用户要求「全显后置灰」）。
+                                    val usable = supported(spec)
+                                    if (spec.bodyKind == "tire_band") {
+                                        // 原版 local_tire_band：本机胎压警戒区间（不写车机）。
+                                        // 交互按用户要求：行内只显示当前区间，点行展开底部面板，
+                                        // 面板里前轮 / 后轮各一个区间滑块（1.5–3.0 bar），底部一颗长按钮保存。
+                                        val frontBand = TireBandStore.read(context, state.selectedVin, front = true)
+                                        val rearBand = TireBandStore.read(context, state.selectedVin, front = false)
+                                        ArrowPreference(
+                                            title = stringResource(spec.title),
+                                            summary = tireBandSummary(frontBand, rearBand),
+                                            enabled = usable && !writing,
+                                            onClick = { tireBandSheet = true },
+                                        )
+                                    } else if (spec.bodyKind == "share") {
+                                        // 行动行：原版点开是专属分享面板（永久授权 + 临时分享）。
+                                        // COUI 版还没迁移这个面板，先给一行可点的入口 + 明确提示，不做成假开关。
+                                        ArrowPreference(
+                                            title = stringResource(spec.title),
+                                            summary = stringResource(R.string.cv_share_hint),
+                                            enabled = usable && !writing,
+                                            onClick = { scope.launch { snackbar.showSnackbar(context.getString(R.string.cv_share_missing)) } },
+                                        )
+                                    } else if (spec.bodyKind == "rejected") {
+                                        BasicComponent(title = stringResource(spec.title), summary = descriptor + "\n" + stringResource(R.string.cv_chargepower_unverified), enabled = false)
+                                    } else if (spec.noWrite) {
+                                        // 只读行：没有实测到的云端写入指令（或本来就没有写通道）。
+                                        // 只展示当前值 + 「只读」说明，不画一个点不动、也不弹确认框的假控件。
+                                        BasicComponent(
+                                            title = stringResource(spec.title),
+                                            summary = descriptor,
+                                            enabled = usable,
+                                        )
+                                    } else when (spec.control) {
+                                        VehicleControl.Switch -> SwitchLoadingPreference(
+                                            checked = raw == "1",
+                                            onCheckedChange = { checked -> offer(spec, if (checked) "1" else "0") },
+                                            title = stringResource(spec.title),
+                                            // 请求发出 → 回读完成之间显示 COUI 开关的加载态（用户要求）。
+                                            // 判据必须是「正在写的这一项」：writingKey 在 execute() 里被设成 rowKey。
+                                            isLoading = writing && writingKey == spec.rowKey,
+                                            summary = descriptor,
+                                            enabled = usable && !writing && !loading && raw in listOf("0", "1"),
+                                        )
+                                        VehicleControl.Choice -> {
+                                            val options = spec.options.map { (value, _) -> optionLabel(spec, value, context) }
+                                            val selectedIndex = spec.options.indexOfFirst { it.first == raw }.coerceAtLeast(0)
+                                            OverlayDropdownPreference(items = options, selectedIndex = selectedIndex,
+                                                title = stringResource(spec.title), summary = descriptor, enabled = usable && !writing && raw.isNotBlank(),
+                                                onSelectedIndexChange = { index -> spec.options.getOrNull(index)?.let { offer(spec, it.first) } })
+                                        }
+                                        VehicleControl.Slider -> {
+                                            val current = raw.toFloatOrNull()
+                                            var draft by remember(spec.rowKey, raw) { mutableStateOf(current ?: spec.range.start) }
+                                            if (current == null || current !in spec.range) BasicComponent(title = stringResource(spec.title), summary = descriptor, enabled = false)
+                                            else SliderPreference(value = draft, onValueChange = { draft = it },
+                                                title = stringResource(spec.title), valueText = descriptor, enabled = usable && !writing && !loading,
+                                                valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
+                                                    val increment = if (spec.key == "soundEffectSetting.soundSize") 10 else 5
+                                                    val rounded = (draft / increment).roundToInt() * increment
+                                                    if (rounded.toFloat() != current) offer(spec, rounded.toString())
+                                                    draft = current
+                                                })
+                                        }
+                                        // 值型行（Value）永远只读：没有可点的控件，只把当前值摆在行尾。
+                                        VehicleControl.Value -> BasicComponent(
+                                            title = stringResource(spec.title),
+                                            summary = descriptor,
+                                            enabled = usable,
+                                        )
+                                    }
+                                } }
+                                // 原版把「车机投屏 / 车机壁纸 / 仪表固件」放在仪表设置组内，
+                                // 「自定义音效」放在音效组内（model.js 的 local_* 行）。这里按同一归属追加。
+                                when (group) {
+                                    VehicleGroup.Meter -> {
+                                        item(key = "action-cast") { ArrowPreference(title = stringResource(R.string.cm_cast_title),
+                                            summary = stringResource(R.string.cv_tool_cast_hint), onClick = { onOpen("cast") }) }
+                                        item(key = "action-wallpaper") { ArrowPreference(title = stringResource(R.string.cv_tool_wallpaper),
+                                            summary = stringResource(R.string.cv_tool_wallpaper_hint), onClick = { onOpen("wallpapers") }) }
+                                        item(key = "action-firmware") { ArrowPreference(title = stringResource(R.string.cv_tool_firmware),
+                                            summary = stringResource(R.string.cv_tool_firmware_hint), onClick = { onOpen("ota") }) }
+                                    }
+                                    VehicleGroup.Sound -> {
+                                        item(key = "action-audio") { ArrowPreference(title = stringResource(R.string.cv_tool_audio),
+                                            summary = stringResource(R.string.cv_tool_audio_hint), onClick = { onOpen("audio") }) }
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                                }
+                            }
+                        }
+                    }
+                }
+
+            // 原版 viewSettings 末尾的独立 widgetCard：桌面小组件入口不在「我的」页，
+            // 而是设置项列表之后单独一张卡（2026-10-20 用户要求它是独立卡，不混进云能力表）。
+            item(key = "widget_entry") {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        item {
+                            ArrowPreference(
+                                title = context.getString(R.string.cf_widgets),
+                                summary = context.getString(R.string.cf_widgets_hint),
+                                onClick = { onOpen("widgets") },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 每个分组对应的图标（原版 group-head .gi 里那组线性图标）。 */
+private fun groupIcon(group: VehicleGroup) = when (group) {
+    VehicleGroup.Key -> COUIIcons.Lock
+    VehicleGroup.Ride -> COUIIcons.Tune
+    VehicleGroup.Assist -> COUIIcons.Tune
+    VehicleGroup.Safety -> COUIIcons.Lock
+    VehicleGroup.Sensor -> COUIIcons.Layers
+    VehicleGroup.Meter -> COUIIcons.Settings
+    VehicleGroup.Sound -> COUIIcons.VolumeUp
+    VehicleGroup.Light -> COUIIcons.Settings
+    VehicleGroup.Shortcut -> COUIIcons.Settings
+    VehicleGroup.Battery -> COUIIcons.Timer
+    VehicleGroup.Smart -> COUIIcons.Settings
+    VehicleGroup.Recorder -> COUIIcons.Settings
+}
+
+/**
+ * 原版设置页的折叠分组卡（.group-card + .group-head）。
+ *
+ * COUI 的 ExpandableGroupHeader 只有标题和箭头、没有图标块与数字徽标，所以按原版 CSS 自绘：
+ * 56dp 高、18dp 圆角、水平 14dp / 垂直 12dp、元素间距 10dp；图标块 32×32 圆角 10、
+ * 底色是 primary 9% 混合（展开时换成 primaryContainer）；数字是透明底的 11sp tabular；
+ * 箭头在展开时旋转 180°（原版 `.group-head.open .gv`）。
+ */
+@Composable
+private fun GroupHeaderRow(
+    title: String,
+    count: Int?,
+    expanded: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = COUITheme.colorScheme
+    // 点击高亮（ripple）必须跟着**卡片本来的形状**裁切。卡片开了 COUI 平滑圆角（超椭圆），
+    // 只用 RoundedCornerShape 裁，圆角处仍会露出一圈方角高亮；开了 squircle 就用同一套
+    // squircleClip（与 Card 的 squircleSurface 同 radius / 同 weight），形状完全对齐。
+    // 注意：展开时头部不是卡片底边，底部圆角裁不裁都看不见，所以这里统一四角。
+    val clipModifier = if (isSquircleEnabled()) Modifier.squircleClip(18.dp, COUIRoundCorner.Normal.Weight)
+        else Modifier.clip(RoundedCornerShape(18.dp))
+    // 只画头部行，卡片由调用方开——这样展开时头部与内容在同一张卡里，视觉上连成一块。
+    Row(
+        modifier = modifier.fillMaxWidth().height(56.dp)
+            .then(clipModifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.primary.copy(alpha = if (expanded) 0.18f else 0.09f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, Modifier.size(18.dp), tint = colors.primary)
+        }
+        Text(title, modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyL,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        if (count != null) Text(count.toString(), style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
+        Icon(COUIIcons.ExpandMore, null, Modifier.size(18.dp).rotate(if (expanded) 180f else 0f),
+            tint = colors.labelSecondary)
+    }
+}
+
+private fun vehiclePropertyBody(command: String, value: String, vin: String, version: String) = JSONObject()
+    .put("commond", command).put("commondParam", value).put("relatedFunctions", JSONObject.NULL)
+    .put("vcu", vin).put("version", version)
+
+private fun JSONObject?.vehicleSettingValue(key: String): String {
+    var value: Any? = this
+    for (part in key.split('.')) value = (value as? JSONObject)?.opt(part)
+    return when (value) {
+        is String -> value.takeUnless { it == "null" }.orEmpty()
+        is Number -> value.toString().removeSuffix(".0")
+        is Boolean -> if (value) "1" else "0"
+        else -> ""
+    }
+}
+
+private fun JSONObject.orEmptyModelIsAe7(): Boolean = optString("vehicleType").uppercase().replace(" ", "").startsWith("AE7")
+
+/**
+ * 行的当前值（与页面里的 valueOf 同一口径，供写前快照 / 回读核对使用）。
+ * gate 行（最高车速限制）必须按「开关位 + 限速值」合成，否则核对的是开关位而不是用户选的档位。
+ */
+private fun specValueOf(info: JSONObject?, spec: VehicleSetting): String {
+    val gate = spec.gateKey
+    if (gate != null) {
+        val g = info.vehicleSettingValue(gate)
+        if (g.isBlank() || g == "0" || g.equals("false", ignoreCase = true)) return "0"
+        return info.vehicleSettingValue(spec.displayKey ?: spec.key)
+    }
+    return info.vehicleSettingValue(spec.key)
+}
+
+/**
+ * 写完回读要核对的「字段 → 期望值」。
+ * 默认就是「自己的 key == 目标值」；两个特例：
+ *   · 自定义左键（commond 136）一次把左键 / 单键 / 长按写成同一个值；
+ *   · 最高车速限制（71 + 69）关闭态只核对开关位，选速态还要核对限速值。
+ */
+private fun verifyTargets(spec: VehicleSetting, value: String): List<Pair<String, String>> = when {
+    spec.bodyKind == "maxspeed" -> if (value == "0") listOf((spec.gateKey ?: spec.key) to "0")
+        else listOf((spec.gateKey ?: spec.key) to "1", (spec.displayKey ?: spec.key) to value)
+    spec.command == "136" -> listOf("customButtonLeft", "customButtonSingle", "customButtonLongPress").map { it to value }
+    else -> listOf(spec.key to value)
+}
+
+/**
+ * 一档的显示文案。
+ * options 里第二项是 0 表示「按 key 的语义自动生成」（各模式极速 / 灯色 / 时长…），
+ * 这里集中一处，避免下拉选项与行内摘要各拼一套、两边不一致。
+ * 注意 `automaticShutdownTimeout` 的自动档位是**分钟**：它的 key 里也含 "Time"（Timeout），
+ * 所以必须先判断这条，否则会被当成秒（旧实现就是这个坑）。
+ */
+private fun optionLabel(spec: VehicleSetting, value: String, context: android.content.Context): String {
+    val declared = spec.options.firstOrNull { it.first == value }?.second ?: 0
+    if (declared != 0) return context.getString(declared)
+    val number = value.toIntOrNull() ?: 0
+    return when {
+        spec.key.endsWith("Color") -> context.getString(R.string.cv_color_id, number)
+        spec.key == "automaticShutdownTimeout" -> context.getString(R.string.cv_minutes, number)
+        spec.key.contains("Speed") -> if (value == "999") context.getString(R.string.cv_unlimited)
+            else context.getString(R.string.cv_speed, number)
+        spec.key.contains("Time") -> context.getString(R.string.cv_seconds, number)
+        else -> value
+    }
+}
+
+private fun settingDescriptor(spec: VehicleSetting, raw: String, context: android.content.Context): String {
+    val current = when {
+        raw.isBlank() -> context.getString(R.string.cv_not_available)
+        spec.control == VehicleControl.Switch -> context.getString(if (raw == "1") R.string.cv_switch_on else R.string.cv_switch_off)
+        // 值型行（充电功率 200 W）直接把单位带上，否则行尾只有一串裸数字。
+        spec.control == VehicleControl.Value -> if (spec.unit.isBlank()) raw else "$raw ${spec.unit}"
+        spec.options.any { it.first == raw } -> optionLabel(spec, raw, context)
+        else -> raw
+    }
+    // 只读行没有已确认的写入指令，不能拼成「确认指令：set_property」这种假指令码。
+    val detail = if (spec.noWrite) context.getString(R.string.cv_readonly_channel)
+        else context.getString(R.string.cv_command_id, spec.command.ifBlank { spec.endpoint })
+    return "$current · $detail"
+}
+
+/** 胎压警戒区间（按车保存，纯本地偏好；对应原版 local_tire_band）。 */
+internal object TireBandStore {
+    private const val PREFS = "coui_tire_band"
+
+    // 前后轮分别保存：原版胎压区间就是两条独立区间（前轮 / 后轮各自 1.5–3.0 bar）。
+    private fun key(vin: String, front: Boolean) = "band_" + (if (front) "front_" else "rear_") + vin
+
+    fun read(context: android.content.Context, vin: String, front: Boolean): Band {
+        val prefs = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        val raw = prefs.getString(key(vin, front), null) ?: return Band(1.9, 2.8)
+        val parts = raw.split(',')
+        val lo = parts.getOrNull(0)?.toDoubleOrNull() ?: 1.9
+        val hi = parts.getOrNull(1)?.toDoubleOrNull() ?: 2.8
+        return Band(lo, hi)
+    }
+
+    fun write(context: android.content.Context, vin: String, front: Boolean, low: Double, high: Double) {
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().putString(key(vin, front), "$low,$high").apply()
+    }
+
+    data class Band(val low: Double, val high: Double)
+}
+
+
+/** 一行标题 + 一条区间滑块（原版胎压区间用的是 range slider，不是数值输入框）。 */
+@Composable
+private fun TireBandSlider(
+    title: String,
+    range: ClosedFloatingPointRange<Float>,
+    onRangeChange: (ClosedFloatingPointRange<Float>) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(title, style = COUITheme.textStyles.bodyL)
+            Text(
+                text = String.format(Locale.ROOT, "%.1f \u2013 %.1f bar", range.start, range.endInclusive),
+                style = COUITheme.textStyles.bodyM,
+                color = COUITheme.colorScheme.labelSecondary,
+            )
+        }
+        io.github.suqi8.coui.kmp.basic.RangeSlider(
+            value = range,
+            onValueChange = onRangeChange,
+            valueRange = 1.5f..3.0f,
+            steps = 14,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        )
+    }
+}
+
+/** 行内摘要：前/后轮区间（原版一样把两轮的当前值都摆出来）。 */
+private fun tireBandSummary(front: TireBandStore.Band, rear: TireBandStore.Band): String =
+    String.format(Locale.ROOT, "\u524d\u8f6e %.1f\u2013%.1f \u00b7 \u540e\u8f6e %.1f\u2013%.1f bar",
+        front.low, front.high, rear.low, rear.high)

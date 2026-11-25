@@ -1,0 +1,492 @@
+package io.github.lswlc33.zeehowebnext
+
+import androidx.compose.runtime.mutableIntStateOf
+import io.github.suqi8.coui.kmp.basic.LoadingButton
+import androidx.compose.foundation.layout.PaddingValues
+import android.media.MediaPlayer
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.ChipTabRow
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
+import io.github.suqi8.coui.kmp.icon.extended.VolumeOff
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import android.content.Context
+
+/**
+ * 音效市场（原版 audio-sources.js 的 market 分页）。
+ *
+ * 目录本身是**静态数据**（dashboard/public/js/audio-catalog.js 里的 28 条），
+ * 筛选与分页全在客户端，只有「下架名单」需要联网（/audio/hidden，公开只读）。
+ * 所以这里把目录打包进 assets，既不需要市场 base 也可离线浏览；
+ * 下架名单拿不到时**不渲染任何条目**（原版 fail-closed 口径：拿不到名单就当全部不可信，
+ * 否则已下架的条目会重新公开）。
+ */
+@Composable
+fun CouiAudioMarketPage(
+    repository: CouiRepository,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var catalog by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var categories by remember { mutableStateOf<List<String>>(emptyList()) }
+    var hidden by remember { mutableStateOf<Set<String>?>(null) }
+    var hiddenOk by remember { mutableStateOf(false) }
+    var category by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    var page by remember { mutableStateOf(1) }
+    var playing by remember { mutableStateOf("") }
+    // 「使用」：先下载音频再走上传播；写操作必须经确认，且同一文件只提交一次。
+    var useAction by remember { mutableStateOf<MarketUse?>(null) }
+    var useBusy by remember { mutableStateOf(false) }
+    // 正在下载/提交的那条音频 id：只有那一行显示加载态。
+    var useTargetId by remember { mutableStateOf("") }
+    var useErrors by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var loadBusy by remember { mutableStateOf(true) }
+    // 市场不可用时的重试令牌（空态点一下重新拉目录与下架名单）。
+    var retryToken by remember { mutableIntStateOf(0) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    // 重试同时重读目录与下架名单；名单未确认前仍不展示条目。
+    LaunchedEffect(retryToken) {
+        loadBusy = true
+        hiddenOk = false
+        hidden = null
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = context.assets.open("coui_audio_market.json")
+                        .use { it.readBytes().toString(Charsets.UTF_8) }
+                    val root = JSONObject(text)
+                    val array = root.getJSONArray("items")
+                    val items = (0 until array.length()).mapNotNull(array::optJSONObject)
+                    items to items.map { it.optString("category") }.filter { it.isNotBlank() }.distinct()
+                }.getOrNull()
+            }
+            catalog = loaded?.first.orEmpty()
+            categories = loaded?.second.orEmpty()
+            hidden = withContext(Dispatchers.IO) { fetchAudioHidden() }
+            hiddenOk = loaded != null && hidden != null
+            page = 1
+        } finally {
+            loadBusy = false
+        }
+    }
+    DisposableEffect(Unit) { onDispose { player?.release(); player = null } }
+
+    val visible = remember(catalog, hidden, category, query) {
+        val blocked = hidden
+        if (blocked == null) emptyList() else catalog.filter { item ->
+            val id = item.optString("id")
+            val name = item.optString("name")
+            val tags = item.optString("tags")
+            id.isNotBlank() && id !in blocked &&
+                (category.isEmpty() || item.optString("category") == category) &&
+                (query.isBlank() || name.contains(query, ignoreCase = true) || tags.contains(query, ignoreCase = true))
+        }
+    }
+    val pageSize = 24
+    val pageItems = visible.drop((page - 1) * pageSize).take(pageSize)
+
+    val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loadBusy || useBusy) { retryToken++ }
+
+    CouiPage(
+        title = stringResource(R.string.am_title),
+        onBack = onBack,
+        modifier = modifier,
+        snackbarHostState = snackbar,
+        refreshing = pullRefreshing,
+        onRefresh = onPullRefresh,
+        overlays = {
+            val action = useAction
+            CouiOverlayDialog(
+                show = action != null,
+                title = stringResource(R.string.am_use_confirm_title),
+                summary = action?.let { context.getString(R.string.am_use_confirm_body, it.item.optString("name")) },
+                onDismissRequest = { if (!useBusy) useAction = null },
+            ) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(R.string.coui_cancel), enabled = !useBusy) { useAction = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), enabled = !useBusy) {
+                        if (useBusy) return@DialogButtonBarAction
+                        val target = action ?: return@DialogButtonBarAction
+                        useAction = null
+                        useBusy = true
+                        useTargetId = target.item.optString("id")
+                        scope.launch {
+                            try {
+                                val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
+                                if (!captured.vehicleReady()) { snackbar.showSnackbar(context.getString(R.string.am_use_need_vehicle)); return@launch }
+                                // 同一 VIN + 同一文件 + 同一名称只提交一次；结果未知时不允许重发。
+                                if (!CouiAudioUpload.claimAttempt(context, captured.vin, target.picked, target.name)) {
+                                    snackbar.showSnackbar(context.getString(R.string.am_use_blocked)); return@launch
+                                }
+                                // NativeStore.Session 没有 owner 字段；音效上传要的是车辆属主凭据，
+                                // 与壁纸上传同口径：从当前已选车辆的属主账号取 token。
+                                val token = withContext(Dispatchers.IO) {
+                                    NativeStore.vehicleTokenFor(context, captured.vin)
+                                }
+                                if (token.isBlank()) { snackbar.showSnackbar(context.getString(R.string.am_use_need_vehicle)); return@launch }
+                                val outcome = withContext(Dispatchers.IO) { CouiAudioUpload.upload(captured.vin, token, target.name, target.picked) }
+                                snackbar.showSnackbar(context.getString(
+                                    when {
+                                        outcome.accepted -> R.string.am_use_ok
+                                        outcome.unknown -> R.string.am_use_unknown
+                                        else -> R.string.am_use_failed
+                                    },
+                                    outcome.message.ifBlank { outcome.code },
+                                ))
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (failure: Exception) { snackbar.showSnackbar(failure.message ?: context.getString(R.string.am_use_failed, "")) }
+                            finally { useBusy = false; useTargetId = "" }
+                        }
+                    },
+                )
+            }
+        },
+    ) {
+        item(key = "status") {
+            AudioMarketStatus(
+                ready = hiddenOk,
+                total = visible.size,
+                page = page,
+                hasPrev = page > 1,
+                hasNext = page * pageSize < visible.size,
+                onPrev = { page -= 1 },
+                onNext = { page += 1 },
+            )
+        }
+        if (categories.isNotEmpty()) item(key = "filters") {
+            ChipTabRow(
+                tabs = listOf(stringResource(R.string.am_all)) + categories,
+                selectedTabIndex = if (category.isEmpty()) 0 else categories.indexOf(category).let { if (it < 0) 0 else it + 1 },
+                onTabSelected = { index ->
+                    category = if (index == 0) "" else categories.getOrNull(index - 1).orEmpty()
+                    page = 1
+                },
+                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
+            )
+        }
+        if (pageItems.isEmpty()) item(key = "empty") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item {
+                        BasicComponent(
+                            title = stringResource(when {
+                                loadBusy -> R.string.cfr_audio_loading
+                                !hiddenOk -> R.string.am_unavailable
+                                else -> R.string.am_empty
+                            }),
+                            summary = if (!loadBusy && !hiddenOk) stringResource(R.string.am_retry_hint) else null,
+                            onClick = if (!loadBusy && !hiddenOk) ({ retryToken++ }) else null,
+                        )
+                    }
+                }
+            }
+        }
+        pageItems.forEachIndexed { index, item ->
+            item(key = "audio-${item.optString("id")}") {
+                AudioMarketRow(
+                    item = item,
+                    playing = playing == item.optString("id"),
+                    busy = useBusy && useTargetId == item.optString("id"),
+                    useEnabled = !useBusy && useAction == null && !loadBusy,
+                    failure = useErrors[item.optString("id")],
+                    onPreview = {
+                        val id = item.optString("id")
+                        val url = item.optString("url")
+                        player?.let { runCatching { it.stop() }; it.release(); player = null }
+                        if (playing == id) {
+                            playing = ""
+                        } else if (safeAudioUrl(url) != null) {
+                            val created = MediaPlayer()
+                            runCatching {
+                                created.setDataSource(url)
+                                created.setOnPreparedListener { it.start(); playing = id }
+                                created.setOnCompletionListener { playing = ""; it.release() }
+                                created.setOnErrorListener { mp, _, _ -> playing = ""; mp.release(); true }
+                                created.prepareAsync()
+                            }.onFailure {
+                                runCatching { created.release() }
+                                scope.launch { snackbar.showSnackbar(context.getString(R.string.am_play_failed)) }
+                            }
+                            player = created
+                        } else {
+                            scope.launch { snackbar.showSnackbar(context.getString(R.string.am_url_rejected)) }
+                        }
+                    },
+                    onUse = {
+                        if (useBusy || useAction != null || loadBusy) return@AudioMarketRow
+                        val id = item.optString("id")
+                        // 点击当场占位，不能等协程开始后才置 busy，否则连点可重复下载。
+                        useBusy = true
+                        useTargetId = id
+                        useErrors = useErrors - id
+                        scope.launch {
+                            try {
+                                val failure = when (val result = withContext(Dispatchers.IO) { MarketAudioDownloader.download(context, item) }) {
+                                    is MarketAudioDownloader.Download.Ok -> {
+                                        useAction = MarketUse(item, result.picked)
+                                        null
+                                    }
+                                    MarketAudioDownloader.Download.TooLarge -> R.string.am_use_compress_failed
+                                    MarketAudioDownloader.Download.Failed -> R.string.am_use_download_failed
+                                }
+                                if (failure != null) {
+                                    useErrors = useErrors + (id to failure)
+                                    scope.launch { snackbar.showSnackbar(context.getString(failure)) }
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                useErrors = useErrors + (id to R.string.am_use_download_failed)
+                                scope.launch { snackbar.showSnackbar(context.getString(R.string.am_use_download_failed)) }
+                            } finally {
+                                useBusy = false
+                                useTargetId = ""
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 状态行：总数 / 页码 / 上下页（原版 market 底部翻页）。 */
+@Composable
+private fun AudioMarketStatus(
+    ready: Boolean,
+    total: Int,
+    page: Int,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = stringResource(if (ready) R.string.am_count else R.string.am_unavailable_hint, total),
+                style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SmallSecondaryButton(text = stringResource(R.string.am_prev), onClick = onPrev)
+                Text(stringResource(R.string.am_page, page), style = COUITheme.textStyles.bodyM,
+                    modifier = Modifier.padding(top = 6.dp))
+                SmallSecondaryButton(text = stringResource(R.string.am_next), onClick = onNext)
+            }
+        }
+    }
+}
+
+/** 单条音效行：名称 / 作者·分类·时长 / 试听 + 使用。 */
+@Composable
+private fun AudioMarketRow(
+    item: JSONObject,
+    playing: Boolean,
+    onPreview: () -> Unit,
+    onUse: () -> Unit,
+    // 下载/提交进行中：按钮变加载态且禁用，避免「点了像没反应」与并发下载同一文件。
+    busy: Boolean = false,
+    useEnabled: Boolean = true,
+    failure: Int? = null,
+) {
+    val name = item.optString("name").ifBlank { stringResource(R.string.am_unnamed) }
+    val author = item.optString("author")
+    val category = item.optString("category")
+    val durationMs = item.optLong("duration_ms", 0L)
+    val meta = listOf(author, category, formatMarketDuration(durationMs)).filter { it.isNotBlank() }.joinToString(" · ")
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                        .background(COUITheme.colorScheme.container8),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (playing) COUIIcons.VolumeOff else COUIIcons.VolumeUp,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (playing) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
+                    )
+                }
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(name, style = COUITheme.textStyles.bodyL, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (meta.isNotBlank()) Text(meta, style = COUITheme.textStyles.bodyXS,
+                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (failure != null) Text(
+                stringResource(failure),
+                style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.error,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallSecondaryButton(
+                    text = stringResource(if (playing) R.string.am_stop else R.string.am_preview),
+                    onClick = onPreview,
+                )
+                LoadingButton(
+                    text = stringResource(R.string.am_use),
+                    onClick = onUse,
+                    isLoading = busy,
+                    loadingText = stringResource(R.string.cfr_audio_processing),
+                    enabled = useEnabled,
+                    minWidth = 0.dp,
+                    minHeight = 32.dp,
+                    cornerRadius = 16.dp,
+                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    textStyle = COUITheme.textStyles.bodyS,
+                    colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+        }
+    }
+}
+
+/** 只接受安全的 HTTPS 直链（与原版 safeURL 同口径：禁 userInfo、必须 https）。 */
+/** 「使用」待确认项：条目 + 已下载好的音频字节。 */
+private data class MarketUse(val item: JSONObject, val picked: CouiAudioUpload.Picked) {
+    val name: String = MarketAudioDownloader.name(item)
+}
+
+/**
+ * 把市场里的音频下载成可上传播的字节（走 CouiAudioUpload 的同一套上限与类型判定）。
+ * 下载与上传是两件事：下载失败就报下载失败，不要伪装成上传失败。
+ */
+private object MarketAudioDownloader {
+    private const val MAX_BYTES = CouiAudioUpload.MAX_BYTES
+    /** 下载上限：市场里几十秒的高码率 mp3 会到几百 KB，先整段拿下来再压到上传上限内。 */
+    private const val DOWNLOAD_MAX_BYTES = 8 * 1024 * 1024
+
+    fun name(item: JSONObject): String =
+        item.optString("name").trim().take(30).ifBlank { "音效" }
+
+    /** 下载超 8MB、或压到 200KB 以内失败时返回该标记，界面据此说明「无法压缩」。 */
+    sealed interface Download {
+        data class Ok(val picked: CouiAudioUpload.Picked) : Download
+        data object TooLarge : Download
+        data object Failed : Download
+    }
+
+    fun download(context: Context, item: JSONObject): Download {
+        val url = safeAudioUrl(item.optString("url")) ?: return Download.Failed
+        return runCatching {
+            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 15000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "okhttp/4.9.2")
+            }
+            if (connection.responseCode != 200) return Download.Failed
+            val type = connection.contentType.orEmpty().lowercase()
+            // 源站对 mp3 常常回 application/x-www-form-urlencoded（酷狗 CDN 就是这样），
+            // 所以按「扩展名 + MIME」双判据，和本地选文件同一口径，不单看 Content-Type。
+            val linkName = url.substringAfterLast('/').substringBefore('?')
+            val audioByName = listOf(".mp3", ".m4a", ".aac", ".ogg", ".flac", ".wav")
+                .any { linkName.endsWith(it, ignoreCase = true) }
+            if (!type.startsWith("audio/") && !audioByName) return Download.Failed
+            // 超过下载上限（8MB）才放弃；上传上限（200KB）交给下面的转码处理。
+            if (connection.contentLengthLong > DOWNLOAD_MAX_BYTES) return Download.TooLarge
+            val bytes = connection.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (out.size() + n > DOWNLOAD_MAX_BYTES) return Download.TooLarge
+                    out.write(buffer, 0, n)
+                }
+                out.toByteArray()
+            }
+            if (bytes.isEmpty()) return Download.Failed
+            val name = linkName
+            val mime = when {
+                type.startsWith("audio/") -> type.substringBefore(';')
+                name.endsWith(".mp3", true) -> "audio/mpeg"
+                name.endsWith(".m4a", true) -> "audio/mp4"
+                name.endsWith(".aac", true) -> "audio/aac"
+                name.endsWith(".ogg", true) -> "audio/ogg"
+                name.endsWith(".flac", true) -> "audio/flac"
+                else -> "audio/wav"
+            }
+            val picked = CouiAudioUpload.Picked(bytes, name.ifBlank { "audio" }, mime, bytes.sha256Hex())
+            if (picked.bytes.size <= MAX_BYTES) return Download.Ok(picked)
+            // 超过车机 200KB 上限：用系统编解码器重编码成窄带 AAC。
+            // 压不下来就返回 TooLarge，界面如实说明，不拿超限文件去上传。
+            val shrunk = CouiAudioTranscode.transcode(context, picked, MAX_BYTES) ?: return Download.TooLarge
+            Download.Ok(shrunk)
+        }.getOrElse { Download.Failed }
+    }
+}
+
+private fun safeAudioUrl(url: String): String? = runCatching {
+    val uri = URI(url)
+    if (uri.scheme != "https" || uri.userInfo != null || uri.host == null) null else uri.toString()
+}.getOrNull()
+
+/** 拉下架名单（公开只读，不带会话票据；失败返回 null 让调用方 fail-closed）。 */
+private fun fetchAudioHidden(): Set<String>? = runCatching {
+    val base = "https://zeeho.wintsa123.top"
+    val connection = (URL("$base/audio/hidden").openConnection() as HttpURLConnection).apply {
+        connectTimeout = 8000
+        readTimeout = 8000
+        setRequestProperty("User-Agent", "okhttp/4.9.2")
+    }
+    val text = connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+    val ids = JSONObject(text).optJSONArray("ids") ?: return null
+    (0 until ids.length()).mapNotNull { ids.optString(it).takeIf(String::isNotBlank) }.toSet()
+}.getOrNull()
+
+/** 时长格式化：1:23 / 0:35。 */
+private fun formatMarketDuration(ms: Long): String {
+    if (ms <= 0) return ""
+    val total = ms / 1000
+    return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+}

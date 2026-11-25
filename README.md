@@ -1,0 +1,50 @@
+# 几何面板
+
+基于 COUI 的独立 Android 原生应用，使用 Kotlin、Jetpack Compose 与 COUI，包名 `io.github.lswlc33.zeehocoui`，与旧面板并装。
+
+## 开发入口
+
+| 目录 / 文件 | 内容 |
+|---|---|
+| [AGENTS.md](AGENTS.md) | 本工程开发约定与本地验证方式 |
+| [app-shell/](app-shell/) | Android 工程根；`webnext/src/main/` 包含原生页面、桥接与资源 |
+| [native-shared/](native-shared/) | 共享协议与纯算法模块 |
+| [test/](test/) | 本工程迁移事务等契约检查 |
+| [tools/](tools/) | 电池算法验证、保活模块构建等工具 |
+| [本轮审查与验证记录](AUDIT-2026-11-25.md) | 当前功能迁移、修复与验证边界；保留原报告 |
+| [历史界面取证](docs/verification/README.md) | 原来散落在根目录的截图与 UI 层级 XML |
+
+## 构建输出
+
+在 `app-shell/` 设置 `JAVA_HOME=E:\Java\jdk-21.0.12.1+1` 后按 AGENTS.md 构建。安装包只使用标准输出路径：
+
+- Debug：`app-shell/webnext/build/outputs/apk/debug/webnext-debug.apk`。
+- Release：未配置密钥时为 `webnext-release-unsigned.apk`；正式签名构建为 `app-shell/webnext/build/outputs/apk/release/webnext-release.apk`。
+- Release 混淆映射：`app-shell/webnext/build/outputs/mapping/release/mapping.txt`，与对应产物配套保留，供崩溃定位。
+
+不在仓库根累积带时间戳的 APK、构建日志、HTML 报告或界面截图。构建过程可能重新生成 `build/` 下的报告与缓存；需要保留的验证证据整理到文档或本机 `../_work/`，不将旧安装包作为研究成果长期堆积。
+
+2026-11-25 内部清理记录见本机 [清理清单](../_work/workspace-cleanup-20261125-coui-internal/README.md)。本机绝对路径和历史包文件名不作为版本、签名或上线状态依据。
+
+## 后台保护
+
+入口为「我的 → 后台与通知」。透明悬浮窗和 root 监督分开控制，默认关闭；原有的显式设置继续读取。
+
+- 透明悬浮窗：用户确认并授予“显示在其他应用上层”后，在后台同步已开启且有有效监控配置时挂载透明 1×1 窗口，不接收触摸或焦点。关闭、撤权或配置失效后清理；页面重建不会重复创建，旧回调与重试不能覆盖新选择。
+- 快捷磁贴：Android 13+ 可在页面请求添加“后台同步”，旧版本按说明手动添加。点击恢复已有同步；用户主动关闭时跳转设置，不替用户打开开关。监听回调只更新状态。
+- 后台页：分别展示同步服务、任务排程、窗口挂载、权限和 root 监督握手；增加业务心跳、自启动与最近任务锁定说明。自启动/任务锁定无法可靠读取时不冒充已授权。root 监督复用现有实现，仍不接入 Shizuku。
+- 回到前台时幂等核对现有调度；后台服务类型、轮询频率与系统配额处理继续沿用。窗口只能降低回收概率，不能保证采样准时或突破系统配额。
+
+验证：运行 `test/run-background-window-lease.ps1`，生产窗口管理器的 14 项生命周期检查通过；2026-11-25 在 Android 15 隔离测试包上完成 11 项真实窗口检查，并核对磁贴启动设置入口后后台关闭状态保持不变。浅色/深色页面用空账号隔离入口观察。Debug/Release 构建通过；未验证 HyperOS 真机熄屏保活收益、真实账号的磁贴恢复、root 监督实机授权及耗电变化。模拟器窗口测试只注入挂载资格，不写入假账号、token 或车辆数据。
+
+Android 测试入口位于 `src/androidTest/`，仅允许包名以 `.backgroundprobe` 结尾的隔离包；标准构建不带测试页面或额外导出组件。本机日志、隔离构建脚本与截图保存在 `../_work/coui-background-20261125/`。
+
+## Android 发布与更新
+
+私有源码：`lswlc33/zeeho-dashboard-next`。当前只分发 Android APK，包名保持 `io.github.lswlc33.zeehocoui`。产物仓库 `lswlc33/zeeho-3d-models` 仅新增 `app/zhbnext.apk` 和 `app/version3.json`；旧平台产物不改动。
+
+“我的”页检查更新卡片无需登录，支持线路选择、检查、完整更新日志、下载来源选择、包名/版本/大小/SHA-256 校验、取消与系统安装。更新日志沿用既有三行模板。
+
+首次安装保持空账号待登录，不申请 root、不启动监控，不自动申请通知权限、不展示演示车辆或测试公告。演示 JSON 和旧 root 模块 ZIP 只留在 Debug 资源；抓包 TLS 密钥仅在用户启动该功能时由本机 Android Keystore 生成，不随 APK 分发。
+
+发布工具：`node tools/release-inspect.mjs` 审查源码；`node tools/release-android.mjs check <产物仓库>` 只读检查独立高水位。准备完成并提交源码后，`reserve` 预约，随后用本机既有签名配置构建、验签，再 `stage` 移交。检查点默认 `.state/android-release.json`，失败消耗的版本号不得复用。

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 「我的」页统计明细弹层（CouiSocialSheet）在 2026-11-24 改版时新增的文案。
+     通用键（cp_loading / cp_row_count / coui_cancel / coui_unit_day 等）仍复用其它 strings_coui_*.xml，不要在这里重复定义。 -->
+<resources>
+    <!-- 我的文章：缩略图、删除 -->
+    <string name="cp_post_delete">删除这条动态</string>
+    <string name="cp_post_delete_title">确认删除动态</string>
+    <string name="cp_post_delete_body">删除后无法恢复：%1$s</string>
+    <string name="cp_post_delete_confirm">删除</string>
+    <string name="cp_post_deleted">已删除；服务端稍后才会从社区消失</string>
+    <string name="cp_post_delete_failed">删除失败：%1$s</string>
+    <string name="cp_post_image">动态图片</string>
+    <string name="cp_posts_hint">点图片看大图；删除会二次确认，删了找不回来。</string>
+
+    <!-- 粉丝 / 关注：行尾关系标记与次级信息 -->
+    <string name="cp_mutual_follow">互相关注</string>
+    <string name="cp_followed">已关注</string>
+    <string name="cp_official">官方</string>
+    <string name="cp_follow_time">关注于 %1$s</string>
+    <string name="cp_person_memo">备注：%1$s</string>
+
+    <!-- 分页 -->
+    <string name="cp_load_more_people">加载更多</string>
+    <string name="cp_more_failed">加载更多失败：%1$s</string>
+    <string name="cp_end_of_list">已经到底了</string>
+
+    <!-- 积分明细合计 -->
+    <string name="cp_integral_gained">合计 +%1$d 分</string>
+
+    <!-- 签到：当月统计与五态图例 -->
+    <string name="cp_signin_month">本月签到</string>
+    <string name="cp_signin_signed_days">已签到</string>
+    <string name="cp_signin_gift_days">有盲盒</string>
+    <string name="cp_signin_extra_days">可补签 %1$d 天 · 未签到 %2$d 天</string>
+    <string name="cp_signin_month_points">本月积分</string>
+    <string name="cp_signin_legend">五态配色</string>
+    <string name="cp_legend_signed">已签到</string>
+    <string name="cp_legend_gift">有盲盒</string>
+    <string name="cp_legend_supplement">可补签</string>
+    <string name="cp_legend_missed">未签到</string>
+    <string name="cp_legend_unknown">未到/未知</string>
+</resources>

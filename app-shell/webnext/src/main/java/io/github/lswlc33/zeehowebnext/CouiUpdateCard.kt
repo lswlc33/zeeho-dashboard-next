@@ -1,0 +1,124 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+private fun updateActivity(context: Context): Activity? {
+    var next = context
+    repeat(12) {
+        if (next is Activity) return next as Activity
+        next = (next as? ContextWrapper)?.baseContext ?: return null
+    }
+    return null
+}
+
+/** 无账号也可更新；只消费独立 Android 清单，沿用有取消/验证/来源选择的下载与安装通道。 */
+@Composable
+internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val host = remember(context) { updateActivity(context) }
+    val scope = rememberCoroutineScope()
+    var line by remember { mutableStateOf("github") }
+    var current by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<JSONObject?>(null) }
+    val lines = listOf("github", "cf")
+    val labels = listOf(stringResource(R.string.cuu_github), stringResource(R.string.cuu_cf))
+    LaunchedEffect(host) {
+        if (host == null) return@LaunchedEffect
+        val status = withContext(Dispatchers.IO) { JSONObject(UpdateChecker.statusJson(host)) }
+        current = context.getString(R.string.cuu_version, status.optString("currentName"), status.optLong("currentCode"))
+        line = withContext(Dispatchers.IO) { UpdateChecker.softwareLine(context) }
+    }
+    LaunchedEffect(host) {
+        if (host == null) return@LaunchedEffect
+        while (true) {
+            downloading = UpdateChecker.downloadInProgress()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    fun check() {
+        val activity = host ?: return
+        if (busy || downloading) return
+        scope.launch {
+            busy = true
+            result = null
+            try {
+                val answer = withContext(Dispatchers.IO) { JSONObject(UpdateChecker.queryNativeCard(activity)) }
+                // 更新查询自身核对线路代次；页面只展示属于当前线路的结果。
+                if (answer.optString("line", line) == line) result = answer
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { result = JSONObject().put("ok", false) }
+            finally { busy = false }
+        }
+    }
+    val answer = result
+    val available = answer?.optBoolean("ok") == true && answer.optBoolean("hasUpdate")
+    Column(modifier) {
+        PreferenceCategory(title = stringResource(R.string.cuu_title))
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            CardListGroup {
+                item { BasicComponent(title = stringResource(R.string.cuu_current), summary = current.ifBlank { BuildConfig.VERSION_NAME }) }
+                item { OverlayDropdownPreference(
+                    title = stringResource(R.string.cuu_source), summary = stringResource(R.string.cuu_source_hint),
+                    items = labels, selectedIndex = lines.indexOf(line).coerceAtLeast(0), enabled = !busy && !downloading,
+                    onSelectedIndexChange = { index ->
+                        val selected = lines.getOrNull(index) ?: return@OverlayDropdownPreference
+                        val activity = host ?: return@OverlayDropdownPreference
+                        scope.launch {
+                            busy = true
+                            try {
+                                if (withContext(Dispatchers.IO) { UpdateChecker.setSoftwareLine(activity, selected) }) {
+                                    line = selected
+                                    result = null
+                                }
+                            } finally { busy = false }
+                        }
+                    },
+                ) }
+                item { ArrowPreference(title = stringResource(R.string.cuu_check), enabled = host != null && !busy && !downloading,
+                    summary = when {
+                        busy -> stringResource(R.string.cuu_checking)
+                        downloading -> stringResource(R.string.cuu_busy)
+                        answer == null -> stringResource(R.string.cuu_idle)
+                        !answer.optBoolean("ok") -> stringResource(R.string.cuu_failed)
+                        available -> stringResource(R.string.cuu_available, answer.optString("latestName"))
+                        else -> stringResource(R.string.cuu_latest)
+                    }, onClick = { check() }) }
+                if (answer?.optBoolean("ok") == true && answer.optString("notes").isNotBlank()) {
+                    item { Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                        Text(stringResource(R.string.cuu_notes), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary)
+                        Text(answer.optString("notes"), Modifier.padding(top = 8.dp), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    } }
+                }
+                if (available) {
+                    item { ArrowPreference(title = stringResource(R.string.cuu_download), enabled = !busy && !downloading, onClick = { host?.let { UpdateChecker.downloadLatest(it) } }) }
+                    item { ArrowPreference(title = stringResource(R.string.cuu_copy), enabled = !busy && !downloading, onClick = { host?.let { UpdateChecker.copyLatestLink(it) } }) }
+                }
+            }
+        }
+    }
+}

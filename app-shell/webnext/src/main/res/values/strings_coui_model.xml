@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 车辆立绘 / 3D 模型页（原版 app/vehicle-style.js）。文案与接口字段一一对应，
+         不可用的原因必须写实，不能假装 3D 能跑。 -->
+    <string name="vm_title">车辆立绘 / 3D 模型</string>
+    <string name="vm_subtitle">立绘与 3D 模型 · 面板内生效</string>
+    <string name="vm_official">官方车辆信息</string>
+    <string name="vm_type_unknown">车型未知</string>
+    <string name="vm_style_title">样式类型</string>
+    <string name="vm_style_3d">3D 模型</string>
+    <string name="vm_style_pic">静态立绘</string>
+    <string name="vm_source_title">资源来源</string>
+    <string name="vm_source_api">接口图</string>
+    <string name="vm_source_back">背景图</string>
+    <string name="vm_source_theme">主题图</string>
+    <string name="vm_loading">3D 模型加载中…</string>
+    <string name="vm_image_loading">图片加载中…</string>
+    <string name="vm_ready">3D 模型已就绪 · 拖动旋转</string>
+    <string name="vm_unavailable">3D 模型暂不可用，原因：%1$s</string>
+    <string name="vm_reason_no_url">接口未下发 vehiclePic3dUrl（该车未配置 3D 车模）</string>
+    <string name="vm_reason_bad_url">地址不是 glb / gltf</string>
+    <string name="vm_reason_webview">系统 WebView 不可用</string>
+    <string name="vm_reason_renderer">model-viewer 脚本加载失败</string>
+    <string name="vm_reason_model">模型加载失败</string>
+    <string name="vm_reason_timeout">30 秒内既没加载成功也没报错（网络太慢，或 WebView 静默丢弃了 module 脚本）</string>
+    <string name="vm_reason_detail">%1$s（%2$s）</string>
+    <string name="vm_retry">重试</string>
+    <string name="vm_support">支持</string>
+    <string name="vm_missing">未提供</string>
+    <string name="vm_no_vehicle">暂无车辆信息</string>
+    <string name="vm_no_vehicle_hint">加载车辆后即可设置车辆立绘与 3D 模型。</string>
+    <string name="vm_no_image">图片未下发或加载失败</string>
+    <string name="vm_url_3d">3D 模型地址</string>
+    <string name="vm_note">样式选择仅在本面板内生效，不改写车辆固件；仓库预设与本机自定义素材均按车辆保存在本机，不会上传。</string>
+    <string name="vm_repo_title">车模仓库</string><string name="vm_repo_loading">正在读取仓库清单…</string><string name="vm_repo_failed">仓库不可达：%1$s</string><string name="vm_repo_empty">仓库清单为空</string><string name="vm_repo_current">当前使用</string><string name="vm_repo_none">接口下发的车辆（未选预设）</string><string name="vm_repo_hint">清单来自公开车模仓库（与网页版同一份）；选中后优先用官方源，取不到再走镜像。</string><string name="vm_repo_unavailable">车模仓库清单取不到，请检查网络后重试</string>
+    <string name="vm_repo_probing">正在探测仓库资源地址…</string><string name="vm_repo_in_use">当前使用仓库模型：%1$s</string>
+    <string name="vm_custom_title">本机自定义素材</string><string name="vm_custom_pick">选择本机文件</string><string name="vm_custom_none">还没有自定义素材，当前用接口或仓库资源</string><string name="vm_custom_clear">移除自定义素材</string><string name="vm_custom_invalid">这个文件不能用作车模素材（3D 需标准 GLB，图片限 PNG/JPG/WebP，且不超过体积上限）</string><string name="vm_custom_hint_3d">按车辆保存，只存本机；3D 素材须为 GLB 容器，上限 60MB，不会上传到任何服务器。</string><string name="vm_custom_hint_pic">按车辆保存，只存本机；图片限 PNG / JPG / WebP，上限 8MB，不会上传到任何服务器。</string>
+    <!-- 官方车辆信息卡：车型 + 支持状态 + 复制 / 反馈（原版 vehicle-style.js 的 bodyHtml 上半段）。 -->
+    <string name="vm_official_type">车型</string>
+    <string name="vm_missing_bad_url">未提供（地址不可用）</string>
+    <string name="vm_copy_info">复制信息</string>
+    <string name="vm_feedback">反馈问卷</string>
+    <string name="vm_copied">车辆信息已复制</string>
+    <string name="vm_copy_failed">复制失败：系统剪贴板不可用</string>
+    <string name="vm_feedback_failed">没有能打开问卷的应用</string>
+    <string name="vm_copy_hint">复制车型与素材地址后，可自行通过问卷反馈。</string>
+    <!-- 资源来源三选一（原版 kind：default / preset / custom）。 -->
+    <string name="vm_source_official">官方</string>
+    <string name="vm_source_repo">仓库资源</string>
+    <string name="vm_source_custom">自定义资源</string>
+    <!-- 当前生效状态：必须说出资源出处与自动回退的真实原因。 -->
+    <string name="vm_style_using_official">使用官方车辆立绘</string>
+    <string name="vm_style_using_official_3d">使用官方 3D 车模 · 可拖动旋转</string>
+    <string name="vm_style_using_repo">使用仓库资源：%1$s</string>
+    <string name="vm_style_using_custom">使用本机资源：%1$s</string>
+    <string name="vm_style_no_asset">官方与本机都没有可用素材</string>
+    <string name="vm_style_fallback_no_3d">官方未提供 3D 车模，已自动改用静态立绘</string>
+    <string name="vm_style_fallback_custom">本机文件已缺失，已回退官方素材；请重新选择文件</string>
+    <string name="vm_style_fallback_preset">仓库素材地址已失效，已回退官方素材；请重新选择</string>
+    <string name="vm_style_save_failed">样式选择保存失败，本次改动未生效</string>
+    <!-- 自定义资源区：重新选择 / 保存中 / 校验不通过。 -->
+    <string name="vm_custom_repick">重新选择文件</string>
+    <string name="vm_custom_saving">正在保存文件…</string>
+    <string name="vm_custom_pick_failed">这个文件没有保存成功</string>
+    <string name="vm_repo_probe_failed">所选资源的所有候选地址都取不到，请换一个或稍后重试</string>
+    <string name="vm_repo_bg_note">仓库素材可能带白色背景，深色主题下与官方透明立绘观感不同。</string>
+</resources>

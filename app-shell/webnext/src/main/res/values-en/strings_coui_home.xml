@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_vehicle">My vehicle</string>
+    <string name="home_no_account">No account signed in</string>
+    <string name="home_no_account_hint">Import and verify an account before reading vehicles and status.</string>
+    <string name="home_add_account">Import account</string>
+    <string name="home_no_vehicle">No vehicle available</string>
+    <string name="home_no_vehicle_hint">This account has no verified vehicle. Refresh the vehicle list first.</string>
+    <string name="home_refresh">Refresh vehicle status</string>
+    <string name="home_loading">Syncing vehicle status…</string>
+    <string name="home_vehicle_switch">Switch vehicle</string>
+    <string name="home_selected_vehicle">Selected vehicle</string>
+    <string name="home_unknown">Unknown</string>
+    <string name="home_online">Online</string>
+    <string name="home_offline">Offline</string>
+    <string name="home_charging">Charging</string>
+    <string name="home_not_charging">Not charging</string>
+    <string name="home_charge_unknown">Charging state unknown</string>
+    <string name="home_soc">Charge</string>
+    <string name="home_soc_unit">%</string>
+    <string name="home_voltage">Voltage</string>
+    <string name="home_voltage_unit">V</string>
+    <string name="home_total_mileage">Total mileage</string>
+    <string name="home_total_mileage_unit">km</string>
+    <string name="home_today_ride">Today\'s ride</string>
+    <string name="home_today_ride_unit">km</string>
+    <string name="home_last_ride">Latest ride</string>
+    <string name="home_last_ride_unit">min</string>
+    <string name="home_location">Parking location</string>
+    <string name="home_location_missing">No real location</string>
+    <string name="home_location_open">View location details</string>
+    <string name="home_battery_detail">Battery details</string>
+    <string name="home_battery_hint">Voltage, current, temperature, and local history</string>
+    <string name="home_ride_detail">Recent ride</string>
+    <string name="home_ride_hint">Mileage, duration, and raw track</string>
+    <string name="home_tire_detail">Tire monitoring</string>
+    <string name="home_tire_hint">Live front and rear readings</string>
+    <string name="home_charge_detail">Charging history</string>
+    <string name="home_charge_hint">Local charging segments and power curve</string>
+    <string name="home_vehicle_image_unavailable">No vehicle image</string>
+    <string name="home_vehicle_image_failed">Vehicle image failed to load</string>
+    <string name="home_control">Vehicle controls</string>
+    <string name="home_horn">Find vehicle</string>
+    <string name="home_lock">Lock</string>
+    <string name="home_unlock">Unlock</string>
+    <string name="home_seat">Open seat</string>
+    <string name="home_loud">Loud find</string>
+    <string name="home_control_confirm">Confirm “%1$s” for this vehicle</string>
+    <string name="home_control_body">Vehicle: %1$s\nAccount: %2$s\nVehicle owner account: %3$s\n\nA real vehicle command will be sent. The result is shown only after a fresh real status refresh.</string>
+    <string name="home_control_sent">Command sent. Refreshing real vehicle status.</string>
+    <string name="home_control_verified">Vehicle status refreshed. Use the current state as the source of truth.</string>
+    <string name="home_control_failed">Command failed: %1$s</string>
+    <string name="home_control_stale">The account or vehicle changed. Nothing was sent.</string>
+    <string name="home_cancel">Cancel</string>
+    <string name="home_confirm">Confirm</string>
+
+    <string name="home_vehicle_count">%1$d verified vehicles</string>
+    <string name="home_last_updated">Updated %1$s</string>
+    <string name="home_recent_section">Status summary</string>
+    <string name="home_entrance_section">Quick access</string>
+    <string name="home_online_status">Online status</string>
+    <string name="home_charge_status">Charging status</string><string name="home_lock_on">Locked</string><string name="home_lock_off">Unlocked</string><string name="home_seat_locked">Seat locked</string><string name="home_seat_unlocked">Seat unlocked</string><string name="home_seat_unknown">Seat unknown</string>
+    <string name="home_ride_status">Ride status</string>
+    <string name="home_ride_unknown">No ride data</string>
+    <string name="home_mileage_missing">No total mileage</string>
+    <string name="home_voltage_missing">No voltage reading</string>
+    <string name="home_soc_missing">No charge reading</string>
+    <string name="home_loading_image">Loading vehicle image…</string>
+    <string name="home_syncing">Syncing</string>
+    <string name="home_refresh_failed">Refresh failed. Try again later.</string>
+    <string name="home_account_owner">Vehicle owner: %1$s</string>
+    <string name="home_no_data_title">No vehicle status data</string>
+    <string name="home_no_data_hint">The server has not returned displayable vehicle status. No default values are inserted.</string>
+    <string name="home_error_title">Could not read vehicle status</string>
+    <string name="home_error_hint">Check the account, vehicle, and network, then try again.</string>
+    <string name="home_action_retry">Read again</string>
+    <string name="home_unit_km">km</string>
+    <string name="home_unit_v">V</string>
+    <string name="home_unit_min">min</string>
+    <string name="home_number_unit">%1$s %2$s</string>
+    <string name="home_battery_summary">Voltage %1$s · current %2$s</string>
+    <string name="home_ride_summary">Latest ride %1$s · %2$s</string>
+    <string name="home_control_unconfirmed">The command was accepted, but fresh vehicle status has not been read back. Refresh to check; this does not prove the vehicle executed it.</string>
+    <string name="home_control_readback">The command was accepted and vehicle status was read again. Acceptance does not prove execution.</string>
+    <string name="home_control_unknown_result">The result is unknown. Refresh to check; the command will not be resent automatically.</string>
+    <string name="home_snapshot_notice">Shows the latest vehicle status returned by the cloud. Online and charging badges do not prove a live link.</string>
+    <string name="home_location_coordinates">Longitude %1$s · latitude %2$s</string>
+    <string name="home_current">Current</string>
+    <string name="home_unit_a">A</string>
+    <string name="home_temperature">Battery temperature</string>
+    <string name="home_unit_celsius">°C</string>
+    <string name="home_no_reading">—</string>
+    <string name="home_control_disabled">Some actions require the vehicle capability and status to allow them.</string>
+    <string name="home_signal">Signal</string><string name="home_synced_at">Synced %1$s</string>
+    <string name="home_last_charge">Last charge</string><string name="home_charge_kwh">Energy logged</string><string name="home_charge_duration">Charge time</string><string name="home_recent_ride">Recent ride</string><string name="home_today">Today</string><string name="home_this_month">Month</string><string name="home_duration">Duration</string><string name="home_avg_speed">Avg speed</string>
+    <string name="home_updated">updated</string>
+    <string name="home_topbar_alert">Data delay</string><string name="home_topbar_messages">Messages</string><string name="home_topbar_theme">Theme</string><string name="home_topbar_settings">App settings</string><string name="home_alert_none">No anomalies</string><string name="home_msg_empty">No messages</string><string name="home_msg_untitled">(untitled)</string><string name="home_theme_mode">Appearance</string><string name="home_theme_system">System</string><string name="home_theme_light">Light</string><string name="home_theme_dark">Dark</string><string name="home_settings_account">Account</string><string name="home_settings_profile">Profile</string>
+    <string name="home_settings_sub">%1$d accounts · current %2$s</string><string name="home_settings_none">none</string><string name="home_settings_no_account">No accounts yet. Add one to see vehicles.</string><string name="home_settings_add_account">Add account</string><string name="home_settings_add">Add</string><string name="home_settings_vehicle_display">Vehicle display</string><string name="home_settings_mode_separate">Separate</string><string name="home_settings_mode_aggregate">Aggregate</string><string name="home_settings_panel_line">Update source</string><string name="home_settings_line_github">GitHub</string><string name="home_settings_line_cf">Cloudflare</string><string name="home_settings_map">Map</string><string name="home_settings_map_amap">Amap</string><string name="home_settings_map_tianditu">Tianditu</string><string name="home_settings_map_amap2">Amap 2</string><string name="home_settings_recovery">Welcome and recovery</string><string name="home_settings_recovery_hint">Re-init resources, versions and updates</string><string name="home_settings_enter">Enter</string><string name="home_settings_account_detail">Account detail</string><string name="home_settings_account_id">Account ID</string><string name="home_settings_pending">Unrecognised</string><string name="home_settings_login_state">Login state</string><string name="home_settings_logged_in">Signed in</string><string name="home_settings_vehicles">Vehicles</string><string name="home_settings_vehicle_count">%1$d</string><string name="home_settings_update_token">Update login</string><string name="home_current_vehicle">Current vehicle</string><string name="home_model">Model</string><string name="home_account">Account</string>
+    <string name="home_msg_not_loaded">Messages not loaded yet (sign in first)</string><string name="home_theme_sub">Dark mode · Accent</string><string name="home_theme_color">Accent color</string><string name="home_theme_personal">Personalisation</string><string name="home_theme_dashboard">Custom dashboard</string><string name="home_theme_dashboard_hint">Changes dashboard content only</string><string name="home_theme_vehicle_art">Vehicle art / 3D model</string><string name="home_theme_vehicle_art_hint">Replaces the vehicle shown on Home</string>
+    <string name="home_accent_blue">Blue</string><string name="home_accent_cyan">Cyan</string><string name="home_accent_teal">Teal</string><string name="home_accent_green">Green</string><string name="home_accent_lime">Lime</string><string name="home_accent_yellow">Yellow</string><string name="home_accent_orange">Orange</string><string name="home_accent_red">Red</string><string name="home_accent_pink">Pink</string><string name="home_accent_purple">Purple</string>
+    <string name="home_msg_read_all">Mark all read</string><string name="home_msg_refresh">Refresh</string><string name="home_msg_section">Vehicle messages</string>
+    <string name="home_altitude">Alt %1$d m</string>
+
+    <string name="home_charging_eta">Charging, full around %1$s</string>
+    <string name="home_charged_for">Charged for %1$s</string>
+    <string name="home_charge_power">Charging power</string>
+    <string name="home_charge_current">Charging current</string>
+    <string name="home_battery_info_card">Battery info</string>
+    <string name="home_battery_health">Health</string>
+    <string name="home_battery_ridable">Ridable range</string>
+    <string name="home_battery_no_stats">No local battery statistics yet. Recording starts automatically once the charger is plugged in.</string>
+    <string name="home_view_detail">Details</string>
+    <string name="home_charge_no_session">Not charging now</string>
+    <string name="home_charge_no_session_hint">Keep this page open while charging and the session is recorded automatically.</string>
+    <string name="home_charge_not_enough">Not enough samples</string>
+    <string name="home_charge_not_enough_hint">%1$d samples · %2$s span; at least 3 samples over 4 minutes are needed to extrapolate.</string>
+    <string name="home_charge_stalled">Charge level is not rising</string>
+    <string name="home_charge_stalled_hint">Almost flat for the last %1$s (%2$s %%/hour) — check the charger, or it is already near full and trickling.</string>
+    <string name="home_charge_remaining">%1$s left</string>
+    <string name="home_charge_remaining_hint">Based on %1$s %%/hour; over 12 hours, for reference only.</string>
+    <string name="home_charge_finish_at">Full around %1$s · %2$s %%/hour (%3$s, %4$d samples)</string>
+    <string name="home_charge_curve">Charge curve of this session</string>
+    <string name="home_charge_samples">Samples</string>
+    <string name="home_charge_samples_value">%1$d · %2$s span</string>
+    <string name="home_charge_open_history">Open full charging history</string>
+    <string name="home_battery_open_history">Open battery details and charge history</string>
+    <string name="home_charge_records">Recent charging</string>
+    <string name="home_charge_records_empty">No finished charging session recorded locally yet.</string>
+    <string name="home_charge_watt">W</string>
+    <string name="home_charge_ampere">A</string>
+    <string name="home_charge_chart_hint">Press and hold the chart to read each metric at that moment; every curve uses its own scale.</string>
+    <string name="home_charge_charging_sub">Charging, %1$s elapsed</string>
+    <string name="home_charge_charging_sub_plain">Charging</string>
+    <string name="home_charge_eta_sub">Full around %1$s</string>
+    <string name="home_settings_account_name">Account name</string>
+    <string name="home_owner_name">Owner %1$s</string>
+    <string name="home_shared_account">Shared by %1$s</string>
+    <string name="home_shared_from">Shared by</string>
+    <string name="home_settings_count">%1$d accounts</string>
+    <string name="home_topbar_anomaly">Vehicle alerts</string>
+    <string name="home_msg_read_failed">Could not mark all as read, please retry</string>
+</resources>

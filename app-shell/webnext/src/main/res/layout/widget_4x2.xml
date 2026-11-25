@@ -1,0 +1,338 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面端设计稿落地的 4×2：单张不透明卡片、立绘做主视觉、信息平铺。
+     结构：头部（标题 + 锁车/坐垫胶囊 + 更新时间 + 刷新）／主视觉（电量块 + 中间两行信息 + 车模）／底部四个车控。
+     XML 里的颜色只是绑定前的兜底；WidgetTheme/BaseWidget 会在运行时按实例主题逐个涂色。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_host"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <LinearLayout
+        android:id="@+id/w_root"
+        android:layout_width="280dp"
+        android:layout_height="175dp"
+        android:layout_gravity="center"
+        android:background="@drawable/widget_card"
+        android:clipToOutline="true"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <!-- 头部：胶囊直接排在标题后，弹性间隔把更新时间压到右侧。 -->
+        <LinearLayout
+            android:id="@+id/w_header"
+            android:layout_width="match_parent"
+            android:layout_height="18dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/w_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="3"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:text="@string/widget_title"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/w_lock"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_pill"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:text="@string/widget_state_unknown"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/w_seat"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/widget_pill"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:text="@string/widget_state_unknown"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="9sp" />
+
+            <!-- 弹性占位：标题/胶囊宽度变化都把时间与刷新顶到最右。 -->
+            <TextView
+                android:id="@+id/w_header_spacer"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/w_updated"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="@color/widget_text_secondary"
+                android:textSize="8sp" />
+
+            <TextView
+                android:id="@+id/w_refresh"
+                android:layout_width="34dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_btn"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_refresh"
+                android:textColor="@color/widget_accent"
+                android:textSize="8sp" />
+        </LinearLayout>
+
+        <!-- 主视觉：电量 / 状态文字 / 车模三等分，吸收剩余高度。 -->
+        <LinearLayout
+            android:id="@+id/w_hero"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/w_energy"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center_vertical"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="bottom"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/w_soc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:text="@string/widget_soc_unknown"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="30sp" />
+
+                    <TextView
+                        android:id="@+id/w_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginBottom="4dp"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="%"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/w_voltage"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="@string/widget_soc_unknown"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="9sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/w_charge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text="@string/widget_no_data"
+                    android:textColor="@color/widget_accent"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+
+                <!-- 进度条：tint 在 BaseWidget 里按主题下发，这里只留兜底色。 -->
+                <ProgressBar
+                    android:id="@+id/w_progress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="6dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/widget_chip"
+                    android:backgroundTint="@color/widget_line"
+                    android:clipToOutline="true"
+                    android:indeterminate="false"
+                    android:max="100"
+                    android:maxHeight="6dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:progressBackgroundTint="@color/widget_line"
+                    android:progressTint="@color/widget_accent" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/w_mid"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingStart="4dp">
+
+                <TextView
+                    android:id="@+id/w_mid_today_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text="@string/widget_today_ride"
+                    android:textColor="@color/widget_text_secondary"
+                    android:textSize="9sp" />
+
+                <TextView
+                    android:id="@+id/w_mid_today"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text=""
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/w_mid_tire_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="4dp"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text="@string/widget_tire_today"
+                    android:textColor="@color/widget_text_secondary"
+                    android:textSize="9sp" />
+
+                <TextView
+                    android:id="@+id/w_mid_tire"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:fontFamily="sans-serif-medium"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:text=""
+                    android:textColor="@color/widget_text_primary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/w_car_box"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1">
+
+                <ImageView
+                    android:id="@+id/w_car"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="center"
+                    android:contentDescription="@string/widget_title"
+                    android:scaleType="fitCenter" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <!-- 车控：解锁用主按钮底，其余用柔和底。 -->
+        <LinearLayout
+            android:id="@+id/w_controls"
+            android:layout_width="match_parent"
+            android:baselineAligned="false"
+            android:layout_height="38dp"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/w_btn_unlock"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@drawable/widget_btn_primary"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_action_unlock"
+                android:textColor="@color/widget_accent"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/w_btn_lock"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_btn_soft"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_action_lock"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/w_btn_horn"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_btn_soft"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_action_horn"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="10sp" />
+
+            <TextView
+                android:id="@+id/w_btn_seat"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="4dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_btn_soft"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_action_seat"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

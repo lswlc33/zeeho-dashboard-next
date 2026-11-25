@@ -1,0 +1,7 @@
+id=zeeho_dashboard_alive
+name=Zeeho Dashboard Alive
+# version / versionCode 不写在这里：build-keepalive.mjs 打包时从 app-shell/gradle.properties
+# 现读壳版本自动写入（2026-11-13 用户要求「不要每次做多余的更新」）。
+# 模块脚本本身与壳版本无依赖（通杀所有壳版本），版本号只是「这份 zip 从哪个壳导出」的展示口径。
+author=lswlc33
+description=保持几何面板后台同步进程存活（root 增强）。不修改应用数据、不接管业务，只做保活。

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cp_location_hidden">已隐藏位置</string>
+    <string name="cp_track_hidden">已隐藏轨迹地图</string>
+    <string name="cp_address_hidden">已隐藏地址</string>
+    <string name="cp_hide_location">隐藏位置</string>
+    <string name="cp_show_location">显示位置</string>
+    <string name="cp_hide_track">隐藏轨迹</string>
+    <string name="cp_show_track">显示轨迹</string>
+    <string name="cp_save_failed">位置显示偏好未能保存，请重试</string>
+</resources>

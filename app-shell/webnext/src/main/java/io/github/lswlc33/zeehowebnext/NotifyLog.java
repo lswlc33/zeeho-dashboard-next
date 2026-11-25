@@ -1,0 +1,227 @@
+package io.github.lswlc33.zeehowebnext;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 通知日志：记录**本 App 主动发出的通知**（后台轮询出来的充电开始/结束、低电量、离线、胎压、
+ * 自动任务结果、抓取结果、车控结果…）。
+ *
+ * 旧页面的通知历史继续维护；应用日志同时记录消息/进度、尝试、抑制、系统提交与撤销。
+ * 「系统提交」只表示 NotificationManager 接受调用，不能冒充实际送达。
+ * 结果镜像只由这里负责，Notify 不再另写一份相同 journal 事件。
+ *
+ * 每条记录**只要尝试发送就写**（不等权限），带成功/失败与原因：用户最常见的问题是"我没收到通知"，
+ * 日志要能回答"是没发、发了被系统拒、还是你自己关了这个分组"。
+ *
+ * 存储：`files/notify/log.json`（JSON 数组，最新的在前，最多 {@link #MAX} 条）。
+ * 单文件读改写是够的：写入频率是"每 60 秒至多几条"，比拼多条小文件更省心。
+ */
+final class NotifyLog {
+
+    private static final String FILE = "notify_log.json";
+    /** 最多保留多少条。够看清最近几天的事件，又不会让文件无限长。 */
+    static final int MAX = 300;
+    /**
+     * 同一条（kind/title/text/结果/原因全同）在这个时间窗内只记一次。
+     *
+     * 为什么必须有：低电量、胎压、离线这几类是"状态型"——**发不出去时**（关了这个分组／没给通知权限）
+     * 调用方的去重标记不会置位，于是每一轮轮询都会再试一次（60 秒一轮）。不去重的话
+     * 车在充电桩上停一夜就能把 300 条上限刷满、把真正有用的"开始充电"挤掉。
+     * 窗口取 15 分钟：既不会被 60 秒轮询刷屏，也不会把两次真实事件（隔了很久的两次充电）合并。
+     */
+    private static final long DEDUPE_MS = 15 * 60_000L;
+    private static final Object LOCK = new Object();
+
+    /** 记录结果：成功 / 失败（带原因）。 */
+    static final class Entry {
+        final long at;
+        final String kind;      // charge_start / charge_stop / low / offline / tire / task / capture / action / auth ...
+        final String title;
+        final String text;
+        final boolean ok;
+        final String reason;    // 失败原因（ok=true 时为空）
+
+        Entry(long at, String kind, String title, String text, boolean ok, String reason) {
+            this.at = at; this.kind = kind; this.title = title;
+            this.text = text; this.ok = ok; this.reason = reason == null ? "" : reason;
+        }
+
+        JSONObject toJson() {
+            JSONObject j = new JSONObject();
+            try {
+                j.put("at", at);
+                j.put("kind", kind == null ? "" : kind);
+                j.put("title", title == null ? "" : title);
+                j.put("text", text == null ? "" : text);
+                j.put("ok", ok);
+                j.put("reason", reason);
+            } catch (Exception ignored) {
+            }
+            return j;
+        }
+    }
+
+    private NotifyLog() {
+    }
+
+    private static File file(Context c) {
+        return new File(new File(c.getFilesDir(), "notify"), FILE);
+    }
+
+    /**
+     * 记一条。**只要尝试发送就调这里**（在真正 notify 之前/之后都行，成败由调用方给）。
+     * 失败不影响通知本身：日志写不进去只是少一份记录，不能因此让通知发不出去。
+     *
+     * 整段（读-判重-插-写）必须在**同一把锁**里：轮询线程和 15 分钟兜底任务会并发调进来，
+     * 原来 read() 与 write() 各锁一次，两个写者能交错成"都读到旧数组 → 各自插一条 → 后写的覆盖前一条"，
+     * 偶尔丢记录。这里改成内部 _read/_write（不自锁），外层统一持锁。
+     */
+    static void record(Context c, String kind, String title, String text, boolean ok, String reason) {
+        if (c == null) return;
+        record(c, NativeStore.journalScope(c, NativeStore.snapshot(c), "notification"), kind, title, text,
+            ok, reason, ok ? "submitted" : "failed", ok ? "ok" : "warn", "");
+    }
+
+    /** scope 在提交前冻结；旧历史判重不能吞掉 journal 的一次真实尝试/失败。 */
+    static void record(Context c, AppLog.Scope scope, String kind, String title, String text,
+                       boolean ok, String reason, String phase, String level, String detail) {
+        if (c == null) return;
+        try { if (scope != null && !AppLog.current(scope)) return; }
+        catch (Throwable ignored) { return; }
+        trace(scope, kind, title, phase, level, (ok ? "已提交系统；" : "未提交系统；")
+            + "text=" + safeText(text) + "；reason=" + safeText(reason) + "；" + safeText(detail));
+        title = safeText(title); text = safeText(text); reason = safeText(reason);
+        synchronized (LOCK) {
+            try {
+                if (scope != null && !AppLog.current(scope)) return;
+                List<JSONObject> rows = readLocked(c);
+                String why = reason == null ? "" : reason;
+                // 发不出去的同类通知在窗口内只记一次（见 DEDUPE_MS 的注释）。
+                // **只对失败/未发送去重**：成功的那些本来就有调用方的"已提醒"标记闸住，
+                // 每一条都对应一次真实事件；对它们去重反而会把"15 分钟内拔了又插"这种真实事件并掉。
+                long now = System.currentTimeMillis();
+                if (!ok) {
+                    for (JSONObject row : rows) {
+                        if (now - row.optLong("at", 0) > DEDUPE_MS) break;   // 数组最新在前，更早的不用看
+                        if (!row.optBoolean("ok", false)
+                            && eq(row.optString("kind"), kind)
+                            && eq(row.optString("title"), title)
+                            && eq(row.optString("text"), text)
+                            && eq(row.optString("reason"), why)
+                            && eq(row.optString("accountId"), scope == null ? "" : scope.accountId)
+                            && eq(row.optString("phase"), phase)) return;
+                    }
+                }
+                JSONObject entry = new Entry(now, kind, title, text, ok, why).toJson();
+                try {
+                    if (scope != null) entry.put("account", scope.account).put("accountId", scope.accountId)
+                        .put("source", scope.source).put("runId", scope.runId).put("sessionId", scope.sessionId)
+                        .put("generation", scope.generation);
+                    entry.put("phase", phase).put("level", level).put("detail", safeText(detail)).put("journalMirrored", true);
+                } catch (Throwable ignored) { }
+                rows.add(0, entry);
+                if (rows.size() > MAX) rows = new ArrayList<>(rows.subList(0, MAX));
+                writeLocked(c, rows);
+            } catch (Exception ignored) {
+                // 日志是辅助信息，写失败不能影响通知链路
+            }
+        }
+    }
+
+    static void trace(AppLog.Scope scope, String kind, String title, String phase, String level, String detail) {
+        NativeStore.journal(scope, "notification", safeText(title), phase, level,
+            "kind=" + safeText(kind) + "；" + safeText(detail));
+    }
+
+    private static String safeText(String text) {
+        try { return AppLog.sanitize(text == null ? "" : text); }
+        catch (Throwable ignored) { return "[诊断文本不可用]"; }
+    }
+
+    private static boolean eq(String a, String b) {
+        return a == null ? b == null || b.isEmpty() : a.equals(b == null ? "" : b);
+    }
+
+    /** 读全部记录（最新在前）。解析不了的条目直接跳过，不让一条坏数据废掉整个日志。 */
+    static List<JSONObject> read(Context c) {
+        synchronized (LOCK) {
+            return readLocked(c);
+        }
+    }
+
+    private static List<JSONObject> readLocked(Context c) {
+        List<JSONObject> out = new ArrayList<>();
+        File f = file(c);
+        if (!f.exists()) return out;
+        try (BufferedReader r = new BufferedReader(
+            new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line);
+            JSONArray arr = new JSONArray(sb.toString());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) out.add(o);
+            }
+        } catch (Exception ignored) {
+            // 文件损坏：当作空日志（下次写入会重建）
+        }
+        return out;
+    }
+
+    static void clear(Context c) {
+        synchronized (LOCK) {
+            try {
+                File f = file(c);
+                if (f.exists()) f.delete();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    static void clearStored(Context c) throws java.io.IOException {
+        synchronized (LOCK) {
+            File f = file(c);
+            if (java.nio.file.Files.isSymbolicLink(f.getParentFile().toPath()) || java.nio.file.Files.isSymbolicLink(f.toPath())
+                || (f.exists() && !f.isFile())) throw new java.io.IOException("unsafe_path");
+            java.nio.file.Files.deleteIfExists(f.toPath());
+        }
+    }
+
+    static void visitStored(Context c, java.util.function.Consumer<File> visitor) {
+        synchronized (LOCK) { visitor.accept(file(c)); }
+    }
+
+    private static void writeLocked(Context c, List<JSONObject> rows) {
+        File dir = new File(c.getFilesDir(), "notify");
+        if (!dir.exists() && !dir.mkdirs()) return;
+        File f = file(c);
+        JSONArray arr = new JSONArray();
+        for (JSONObject row : rows) arr.put(row);
+        try (OutputStreamWriter w = new OutputStreamWriter(
+            new FileOutputStream(f), StandardCharsets.UTF_8)) {
+            w.write(arr.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 给页面「通知历史」用的 JSON 数组字符串（最新在前）。 */
+    static String json(Context c) {
+        JSONArray arr = new JSONArray();
+        for (JSONObject row : read(c)) arr.put(row);
+        return arr.toString();
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 黑主题胶囊底，与 widget_pill 同形。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FF30363B" />
+    <corners android:radius="100dp" />
+</shape>

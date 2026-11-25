@@ -1,0 +1,1845 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.basic.CircularProgressType
+import io.github.suqi8.coui.kmp.basic.CompProgressIndicator
+import io.github.suqi8.coui.kmp.basic.CompProgressIndicatorType
+import io.github.suqi8.coui.kmp.basic.EmptyState
+import io.github.suqi8.coui.kmp.basic.EmptyStateSizeType
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.IconButtonDefaults
+import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
+import io.github.suqi8.coui.kmp.icon.extended.Hide
+import io.github.suqi8.coui.kmp.icon.extended.Show
+import io.github.suqi8.coui.kmp.basic.LoadingButton
+import io.github.suqi8.coui.kmp.basic.RollingNumber
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
+import io.github.suqi8.coui.kmp.basic.TagView
+import io.github.suqi8.coui.kmp.basic.TagViewDefaults
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Home
+import io.github.suqi8.coui.kmp.icon.extended.Image
+import io.github.suqi8.coui.kmp.icon.extended.Info
+import io.github.suqi8.coui.kmp.icon.extended.Layers
+import io.github.suqi8.coui.kmp.icon.extended.Location
+import io.github.suqi8.coui.kmp.icon.extended.Lock
+import io.github.suqi8.coui.kmp.icon.extended.MapAlbum
+import io.github.suqi8.coui.kmp.icon.extended.Refresh
+import io.github.suqi8.coui.kmp.icon.extended.SearchDevice
+import io.github.suqi8.coui.kmp.icon.extended.Timer
+import io.github.suqi8.coui.kmp.icon.extended.Tune
+import io.github.suqi8.coui.kmp.icon.extended.Unlock
+import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
+import io.github.suqi8.coui.kmp.preference.CardEntranceItem
+import io.github.suqi8.coui.kmp.preference.CardEntrancePreference
+import io.github.suqi8.coui.kmp.preference.CardEntranceType
+import io.github.suqi8.coui.kmp.preference.CardInstructionPage
+import io.github.suqi8.coui.kmp.preference.CardInstructionPreference
+import io.github.suqi8.coui.kmp.preference.LoadingPreferenceCategory
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
+import java.text.DateFormat
+import java.text.NumberFormat
+import java.util.Date
+import java.util.Locale
+import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.text.style.TextAlign
+import io.github.suqi8.coui.kmp.icon.extended.Report
+import io.github.suqi8.coui.kmp.icon.extended.Email
+import io.github.suqi8.coui.kmp.icon.extended.Theme
+import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.defaultMinSize
+import io.github.suqi8.coui.kmp.preference.MarkPreference
+import io.github.suqi8.coui.kmp.preference.MarkWithDividerPreference
+import io.github.suqi8.coui.kmp.preference.ButtonPreference
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
+import io.github.suqi8.coui.kmp.icon.extended.All
+import io.github.suqi8.coui.kmp.basic.SegmentButton
+import androidx.compose.foundation.layout.IntrinsicSize
+
+private data class HomeCommand(val action: String, val title: Int, val icon: ImageVector, val allowed: Boolean)
+private data class HomeConfirmation(
+    val command: HomeCommand,
+    val identity: List<String>,
+    val session: NativeStore.Session,
+    val vehicleName: String,
+    val accountName: String,
+    val ownerName: String,
+)
+
+/** 爱车专用首页：界面只读取 repository 快照，车控确认绑定账号/属主/原生两层代次。 */
+@Composable
+fun CouiHomePage(
+    state: CouiState,
+    repository: CouiRepository,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    onDemoChanged: (Boolean) -> Unit = {},
+    onDarkChanged: (Boolean) -> Unit = {},
+    themeMode: String = "system",
+    accentKey: String = "blue",
+    onThemeModeChanged: (String) -> Unit = {},
+    onAccentChanged: (String) -> Unit = {},
+) {
+    val context = LocalContext.current
+    // 主题/深色偏好与「我的」页共用同一份 coui_ui，避免两处开关不同步。
+    val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
+    val scope = rememberCoroutineScope()
+    val locationVisibility = rememberCouiMapVisibility("home", listOf("home"))
+    val uiRevision = rememberUiPrefsRevision()
+    val displayMode = remember(preferences, uiRevision) {
+        preferences.getString("acc_mode", "separate").orEmpty()
+    }
+    val snackbar = remember { SnackbarHostState() }
+    val homeReply = state.responses["vehicle_home"]?.takeIf { it.ok }
+    val home = homeReply?.obj() ?: JSONObject()
+    val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj() ?: JSONObject()
+    val ride = state.responses["ride_home"]?.takeIf { it.ok }?.obj() ?: JSONObject()
+    val vehicle = state.vehicle
+    val account = state.account
+    val owner = state.accounts.firstOrNull { it.id == vehicle?.ownerAccountId }
+    val identity = homeIdentity(state)
+    val vehicleName = vehicle?.name?.ifBlank { homeText(home, "vehicleName") }?.ifBlank { vehicle.vin }
+        ?: stringResource(R.string.home_vehicle)
+    // 账号名统一走 homeAccountLabel：用户名优先，不显示账号 ID / 内部「测试账号」备注。
+    val accountName = account?.let { homeAccountLabel(it, state) } ?: stringResource(R.string.home_unknown)
+    val ownerName = owner?.let { homeAccountLabel(it, state) } ?: stringResource(R.string.home_unknown)
+    val soc = homeNumber(home, "bmssoc")?.takeIf { it in 0.0..100.0 }
+    val voltage = homeNumber(battery, "voltage", "bmsVoltage")?.takeIf { it > 0 }
+        ?: homeNumber(home, "voltage", "bmsVoltage")?.takeIf { it > 0 }
+    val current = homeNumber(battery, "current")
+    // ---- 充电卡口径（原版 MODEL.powerWatt / currentAmp / chargeState）----
+    // 充电判据只认 chargeState == "1"：实测停着的车会报 "0" + 正电流，按电流判会误判成在充电。
+    val charging = homeText(home, "chargeState") == "1"
+    val chargedForMinutes = chargeChargedMinutes(home)
+    val declaredWatt = homeNumber(battery, "power") ?: homeNumber(home, "batteryPower")
+    val chargePowerW = chargeWatt(voltage, current, declaredWatt)
+    val chargeCurrentA = chargeAmp(voltage, current, declaredWatt)
+    // 电池温度：车机没上报时写 "0"（实测未充电时如此），0 ℃ 不是有效读数，按没上报处理。
+    val batteryTemp = listOfNotNull(
+        homeNumber(battery, "batteryTemp", "temp"),
+        homeNumber(home, "batteryTemp", "temp"),
+    ).firstOrNull { it != 0.0 }
+    val totalKm = homeNumber(home, "totalRideMile")?.takeIf { it >= 0 }
+    val todayKm = homeNumber(ride, "rideMileageDay")?.takeIf { it >= 0 }
+    val lastKm = homeNumber(ride, "lastRideMileage")?.takeIf { it >= 0 }
+    val lastMinutes = homeNumber(ride, "lastRidingTimeUnitMinute")?.takeIf { it >= 0 }
+    val location = home.optJSONObject("location") ?: JSONObject()
+    val address = homeText(home, "address").ifBlank { homeText(location, "address", "addressName") }
+    val longitude = homeNumber(location, "longitude")?.takeIf { it in -180.0..180.0 }
+    val latitude = homeNumber(location, "latitude")?.takeIf { it in -90.0..90.0 }
+    // 位置文案优先用高德逆地理（AmapIdentity + scode，与原网页 amap-address.js 同口径）；
+    // 车况接口只给经纬度，回档地址不一定是车当前位置。逆地理失败再退回接口地址/坐标。
+    var regeoAddress by remember(identity, longitude, latitude) { mutableStateOf("") }
+    LaunchedEffect(identity, longitude, latitude, locationVisibility.shown) {
+        // 隐藏状态不做逆地理请求，也不创建地图；真正移除敏感内容，不能只盖视觉遮罩。
+        if (locationVisibility.shown && longitude != null && latitude != null) {
+            try { regeoAddress = CouiAmapRegeo.address(latitude, longitude).orEmpty() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { regeoAddress = "" }
+        }
+    }
+    val locationText = if (!locationVisibility.shown) stringResource(R.string.cp_location_hidden)
+    else regeoAddress.ifBlank { address }.ifBlank {
+        if (longitude != null && latitude != null) context.getString(R.string.home_location_coordinates,
+            homeFormat(longitude, 5), homeFormat(latitude, 5)) else context.getString(R.string.home_location_missing)
+    }
+    val imageUrl = homeText(home, "vehiclePicUrl").ifBlank { vehicle?.raw?.let { homeText(it, "vehiclePicUrl") }.orEmpty() }
+    // 车辆立绘 / 3D 模型：设置页写的选择由 CouiVehicleStyle 解析成「现在该显示什么」。
+    // key 里带 updatedAt 是为了让选择页保存后（它自己触发一次 refresh）主页立刻重算。
+    // 选择写在同一份 coui_vehicle_style 里，订阅变更 → 从设置页返回、甚至不刷新也会立刻生效。
+    val styleRevision = rememberVehicleStyleRevision()
+    // resolve 会读 prefs + 最多 4 次 File stat；放在 remember 里等于每 30 秒静默刷新都在主线程重算。
+    // 改成 IO 计算后写回状态（依赖 vin / 车况更新时间 / 选择变更）。
+    var styleChoice by remember(vehicle?.vin) { mutableStateOf<CouiVehicleStyle.Style?>(null) }
+    LaunchedEffect(vehicle?.vin, state.updatedAt, styleRevision, home.length()) {
+        val target = vehicle ?: run { styleChoice = null; return@LaunchedEffect }
+        val homeJson = JSONObject(home.toString())
+        styleChoice = withContext(Dispatchers.IO) {
+            runCatching { CouiVehicleStyle.resolve(context, target.vin, homeJson) }.getOrNull()
+        }
+    }
+    // 图片状态在 lazy item 外，滑离英雄卡再回来不会重新请求。
+    var image by remember(imageUrl) { mutableStateOf(HomeVehicleImageCache.peek(imageUrl)) }
+    var imageLoading by remember(imageUrl) { mutableStateOf(false) }
+    var sending by remember(repository) { mutableStateOf(false) }
+    var selecting by remember(repository) { mutableStateOf(false) }
+    var confirmation by remember(repository) { mutableStateOf<HomeConfirmation?>(null) }
+    var localIdentityEpoch by remember(repository) { mutableStateOf(0L) }
+    // 车辆切换已移到顶栏（原网页 vswitch），这里只控制选择对话框。
+    // 顶栏五个入口（原版 topbar-controls）：警告 / 消息 / 主题 / APP设置 四个按钮 + 车辆标题。
+    // 全部用底部面板（OverlayBottomSheet）承载，不跳页。
+    var vehiclePicker by remember(repository) { mutableStateOf(false) }
+    var alertSheet by remember(repository) { mutableStateOf(false) }
+    var messageSheet by remember(repository) { mutableStateOf(false) }
+    var themeSheet by remember(repository) { mutableStateOf(false) }
+    var appSettingsSheet by remember(repository) { mutableStateOf(false) }
+    var messageDetail by remember(repository) { mutableStateOf<org.json.JSONObject?>(null) }
+    // 消息列表不在默认刷新批次里，打开面板时必须自己拉一次，否则永远停在「未加载」。
+    LaunchedEffect(messageSheet) {
+        if (messageSheet) runCatching { repository.call("msg_list"); repository.call("msg_unread") }
+    }
+    // 未读数决定顶栏消息角标是否出现：冷启动时 uid 可能还没就绪，这里在身份就绪后补拉一次，
+    // 保证「有未读就一定出现图标 + 数量」（用户要求）。
+    LaunchedEffect(identity) { runCatching { repository.call("msg_unread") } }
+    // 上次充电来自本机原生的完整充电账本（ChargeLog），不是云端接口字段。
+    // 充电账本全量读取（进行中的段 + 已结束的段），供「正在充电」卡与两个面板共用。
+    // 跟着车况刷新一起重读：充电采样由原生服务持续写入，不重读面板里的曲线就不动了。
+    var chargeLedger by remember(repository) { mutableStateOf(ChargeLedger()) }
+    LaunchedEffect(identity, state.vehicle?.vin, state.updatedAt) {
+        if (state.vehicle == null) { chargeLedger = ChargeLedger(); return@LaunchedEffect }
+        chargeLedger = withContext(Dispatchers.IO) {
+            runCatching { readChargeLedger(context) }.getOrNull() ?: ChargeLedger()
+        }
+    }
+    // 充电中保留曲线面板，电池详情为独立页；历史记录另用专属面板。
+    var chargeSheet by remember(repository) { mutableStateOf(false) }
+    var chargeHistorySheet by remember(identity) { mutableStateOf(false) }
+    val busy = state.busy || sending || selecting
+    LaunchedEffect(identity) { confirmation = null; localIdentityEpoch++ }
+    LaunchedEffect(imageUrl) {
+        if (imageUrl.isNotBlank() && image == null) {
+            imageLoading = true
+            try { image = HomeVehicleImageCache.load(imageUrl) }
+            finally { imageLoading = false }
+        }
+    }
+    // 车控只保留三键：寻车（短按普通 / 长按高声）、开关锁（按当前锁车状态二选一）、开坐垫。
+    // headLock/headLockState 为真表示整车已关锁，此时应提供「解锁」；否则提供「上锁」。
+    val locked = homeTruthy(home, "headLock", "headLockState")
+    val hornAllowed = homeTruthy(home, "loudlySearchCar") || homeCapability(state, "LOUDLY_SEARCH_CAR")
+    val lockAllowed = homeTruthy(home, "supportNetworkUnlock", "supportUnlock") || homeCapability(state, "ON_AND_OFF")
+    val seatAllowed = homeTruthy(home, "openCushionFlag")
+    // 演示模式是只读样例：车控一律置灰，避免「点了只换来一句指令失败」。
+    val controlWritable = !state.demo
+    val hornCommand = HomeCommand("horn", R.string.home_horn, COUIIcons.SearchDevice, hornAllowed && controlWritable)
+    val loudCommand = HomeCommand("loud", R.string.home_loud, COUIIcons.VolumeUp, hornAllowed && controlWritable)
+    val lockCommand = if (locked) HomeCommand("unlock", R.string.home_unlock, COUIIcons.Unlock, lockAllowed && controlWritable)
+        else HomeCommand("lock", R.string.home_lock, COUIIcons.Lock, lockAllowed && controlWritable)
+    val seatCommand = HomeCommand("seat", R.string.home_seat, COUIIcons.Layers, seatAllowed && controlWritable)
+
+    /** 从 tires 结果里取一条轮子读数；缺 pressure 就不画那个气泡（原版同样 return ''）。 */
+    fun tireRow(pos: String): TireReading? {
+        val root = state.responses["tire_monitor"]?.takeIf { it.ok }?.data
+        // 真实响应的数组叫 realTimeData；wheels / tireList 是早期猜测，留作兜底。
+        val wheels = when (root) {
+            is JSONObject -> root.optJSONArray("realTimeData")
+                ?: root.optJSONArray("wheels") ?: root.optJSONArray("tireList")
+            is JSONArray -> root
+            else -> null
+        } ?: return null
+        // 真实字段是 sensorPosition：1 = 前轮，2 = 后轮（原版 tirehist 的口径）。
+        val want = if (pos == "front") 1 else 2
+        val row = wheels.couiObjects().firstOrNull { row ->
+            homeNumber(row, "sensorPosition")?.toInt() == want
+        } ?: return null
+        val pressure = homeNumber(row, "tirePressure", "pressure") ?: return null
+        return TireReading(
+            pressure = pressure,
+            temp = homeNumber(row, "tireTemp", "temp", "temperature"),
+            level = if (homeNumber(row, "warningType")?.toInt() ?: 0 >= 1) "warn" else "",
+        )
+    }
+    suspend fun doRefresh() {
+        selecting = true
+        try { repository.refresh() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_refresh_failed)) }
+        finally { selecting = false }
+    }
+    fun refresh() {
+        if (busy) return
+        scope.launch { doRefresh() }
+    }
+    // 统一 helper 负责令牌、跨帧翻转和等待空闲；业务 busy 不再直接驱动手势状态。
+    val (refreshing, onPullRefresh) = rememberCouiPullRefresh(busy) { refresh() }
+    fun confirm(command: HomeCommand) {
+        if (busy || !command.allowed || vehicle == null || account == null || owner == null) return
+        val epoch = localIdentityEpoch
+        selecting = true
+        scope.launch {
+            try {
+                val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
+                if (epoch != localIdentityEpoch || homeIdentity(repository.state.value) != identity || !homeNativeMatches(captured, state)) {
+                    snackbar.showSnackbar(context.getString(R.string.home_control_stale))
+                    return@launch
+                }
+                confirmation = HomeConfirmation(command, identity, captured, vehicleName, accountName, ownerName)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result)) }
+            finally { selecting = false }
+        }
+    }
+    val voltageText = homeUnit(voltage, R.string.home_unit_v)
+    val currentText = homeUnit(current, R.string.home_unit_a)
+    val totalText = homeUnit(totalKm, R.string.home_unit_km)
+    val todayText = homeUnit(todayKm, R.string.home_unit_km)
+    val lastDistanceText = homeUnit(lastKm, R.string.home_unit_km)
+    val lastDurationText = homeUnit(lastMinutes, R.string.home_unit_min)
+    val batteryTitle = stringResource(R.string.home_battery_detail)
+    val batteryHint = stringResource(R.string.home_battery_summary, voltageText, currentText)
+    val rideTitle = stringResource(R.string.home_ride_detail)
+    val rideHint = if (lastKm != null || lastMinutes != null) stringResource(R.string.home_ride_summary, lastDistanceText, lastDurationText)
+        else stringResource(R.string.home_ride_hint)
+    val tireTitle = stringResource(R.string.home_tire_detail)
+    val tireHint = stringResource(R.string.home_tire_hint)
+    val chargeTitle = stringResource(R.string.home_charge_detail)
+    val chargeHint = stringResource(R.string.home_charge_hint)
+    val locationTitle = stringResource(R.string.home_location)
+    val entries = remember(batteryTitle, batteryHint, rideTitle, rideHint, tireTitle, tireHint, chargeTitle, chargeHint, locationTitle, locationText, locationVisibility.shown, locationVisibility.toggle, onOpen) {
+        listOf(
+            CardEntranceItem(batteryTitle, batteryHint, icon = { HomeEntranceIcon(COUIIcons.Info) }, onClick = { onOpen("battery") }),
+            CardEntranceItem(rideTitle, rideHint, icon = { HomeEntranceIcon(COUIIcons.MapAlbum) }, onClick = { onOpen("ride") }),
+            CardEntranceItem(tireTitle, tireHint, icon = { HomeEntranceIcon(COUIIcons.Tune) }, onClick = { onOpen("tire") }),
+            CardEntranceItem(chargeTitle, chargeHint, icon = { HomeEntranceIcon(COUIIcons.Timer) }, onClick = { onOpen("charge") }),
+            CardEntranceItem(locationTitle, locationText, type = CardEntranceType.Large,
+                icon = { HomeEntranceIcon(COUIIcons.Location) }, onClick = { if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() }),
+        )
+    }
+    // 顶栏右侧究竟会出现几颗按钮：警告/消息两颗只在真有异常/未读时才画（无未读时整颗都不渲染），
+    // 主题/设置两颗恒在。这里在 CouiPage 之前算好，动作区和标题区共用同一份判断。
+    val unreadCount = state.obj("msg_unread").optInt("noRead", 0).coerceAtLeast(0)
+    val anomalyCount = homeAnomalies(home, state).size
+    // 为四个动作保留固定宽度，未读/异常出现时车名点击区与省略位置不跳动。
+    // 尺寸跟随 COUI 组件常量，不能把 40dp 按钮误算成 48dp。
+    val actionSlots = 4
+    val titleActionInset = 16.dp + IconButtonDefaults.MinWidth * actionSlots +
+        TopAppBarDefaults.ActionItemSpacing * (actionSlots - 1)
+    // semantics 的 lambda 不是 @Composable，stringResource 必须先在外面取好再塞进去。
+    val switchVehicleLabel = stringResource(R.string.home_vehicle_switch)
+    CouiPage(
+        // 顶栏默认收起的小标题。标题文字由我们自己画（车名 + COUI 下箭头图标），
+        // 这样箭头是正规组件图标而不是难看的文字符号，整块点击区域也够大（用户反馈箭头几乎点不到）。
+        title = "",
+        modifier = modifier,
+        topBarStyle = CouiTopBarStyle.Small,
+        topBarContainer = { bar ->
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()) {
+                bar()
+                Row(
+                    modifier = Modifier
+                        .align(androidx.compose.ui.Alignment.TopStart)
+                        // 这一条是叠在 SmallTopAppBar 之上的，自己也要吃状态栏内边距，
+                        // 否则会被状态栏压住（整块点击区落到状态栏下面按不到）。
+                        .statusBarsPadding()
+                        .height(56.dp)
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = titleActionInset)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = state.vehicles.isNotEmpty()) { vehiclePicker = true }
+                        .padding(horizontal = 6.dp)
+                        .semantics { contentDescription = switchVehicleLabel },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = vehicleName,
+                        style = COUITheme.textStyles.headlineS,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(COUIIcons.ExpandMore, null, Modifier.size(20.dp),
+                        tint = COUITheme.colorScheme.labelSecondary)
+                }
+            }
+        },
+        snackbarHostState = snackbar,
+        // 首页三页（爱车 / 车辆设置 / 我的）都要能下拉刷新：爱车刷云端车况，另外两页刷各自的数据。
+        refreshing = refreshing,
+        onRefresh = onPullRefresh,
+        actions = {
+            // 警告/消息图标默认隐藏，仅在有异常 / 未读消息时出现，并在右上角显示数量。
+            // 数量在 CouiPage 之前已算好（动作区与车名留白要一致）。无未读时不渲染整颗图标。
+            if (anomalyCount > 0) {
+                HomeBadgedIcon(icon = COUIIcons.Report, count = anomalyCount,
+                    description = stringResource(R.string.chf_vehicle_anomalies)) { alertSheet = true }
+            }
+            if (unreadCount > 0) {
+                HomeBadgedIcon(icon = COUIIcons.Email, count = unreadCount,
+                    description = stringResource(R.string.home_topbar_messages)) { messageSheet = true }
+            }
+            IconButton(onClick = { themeSheet = true }) {
+                Icon(COUIIcons.Theme, stringResource(R.string.home_topbar_theme))
+            }
+            IconButton(onClick = { appSettingsSheet = true }) {
+                Icon(COUIIcons.Settings, stringResource(R.string.home_topbar_settings))
+            }
+        },
+        overlays = {
+            // ---- 顶栏四个按钮的底部面板（原版都是 U.sheet，这里统一 OverlayBottomSheet）----
+            // 拖动条 + 可拖拽 + 嵌套滚动 + 材质描边，全部按 COUI 17 面板规格。
+            CouiBottomSheet(
+                show = alertSheet,
+                // 这颗图标由「车辆异常」触发（离线/低电量/坐垫/胎压），标题不能写成「数据更新延迟」。
+                title = stringResource(R.string.chf_vehicle_anomalies),
+                onDismiss = { alertSheet = false },
+            ) {
+                // 原版「数据更新延迟 / 异常」面板：逐项列出当前异常与数据新鲜度。
+                val items = homeAnomalies(home, state)
+                if (items.isEmpty()) {
+                    Text(stringResource(R.string.home_alert_none), style = COUITheme.textStyles.bodyM,
+                        color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                } else {
+                    items.forEach { item ->
+                        Text(item, style = COUITheme.textStyles.bodyM,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp))
+                    }
+                }
+            }
+            CouiBottomSheet(
+                show = messageSheet,
+                title = stringResource(R.string.home_topbar_messages),
+                subtitle = messageSubtitle(state),
+                onDismiss = { messageSheet = false },
+            ) {
+                // 原版 msgSheet：分组标题 + 未读红点 + 标题 + 时间 + 行尾箭头；
+                // 顶部两个批量动作（一键已读 / 一键清除）做成小号次要按钮。
+                val msgReply = state.obj("msg_list")
+                val rows = msgReply.optJSONArray("list")?.couiObjects().orEmpty()
+                // 批量动作按钮一直显示（空列表时也要能手动刷新，否则「未加载」永远点不动）。
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (rows.isNotEmpty()) {
+                        SmallSecondaryButton(
+                            text = stringResource(R.string.home_msg_read_all),
+                            onClick = {
+                                // 用户要求：点「一键已读」后面板自动收起——先关面板再发请求，
+                                // 这样即使请求慢/失败，面板也已经退出，不会停在一个「看起来没反应」的面板里。
+                                messageSheet = false
+                                scope.launch {
+                                    try {
+                                        val read = repository.call("msg_read_all")
+                                        val readOk = read.ok && read.data != false
+                                        // 回读失败不应吞掉批量操作本身的结果。
+                                        try { repository.call("msg_unread"); repository.call("msg_list") }
+                                        catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (_: Exception) { }
+                                        snackbar.showSnackbar(context.getString(if (readOk)
+                                            R.string.chf_messages_read else R.string.chf_messages_read_failed))
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.chf_messages_read_failed)) }
+                                }
+                            },
+                        )
+                    }
+                    SmallSecondaryButton(
+                        text = stringResource(R.string.home_msg_refresh),
+                        onClick = {
+                            scope.launch { runCatching { repository.call("msg_list"); repository.call("msg_unread") } }
+                        },
+                    )
+                }
+                if (rows.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.home_msg_section),
+                        style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary,
+                        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 4.dp),
+                    )
+                }
+                if (rows.isEmpty()) {
+                    Text(
+                        text = if (msgReply.length() == 0) stringResource(R.string.home_msg_not_loaded)
+                        else stringResource(R.string.home_msg_empty),
+                        style = COUITheme.textStyles.bodyM,
+                        color = COUITheme.colorScheme.labelSecondary,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                    )
+                } else {
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                        CardListGroup {
+                            rows.forEach { row ->
+                                item {
+                                    val unread = row.opt("unread") == true || row.couiText("unread").lowercase(Locale.ROOT) in setOf("1", "true")
+                                    BasicComponent(
+                                        title = row.couiText("title", "msgTitle", fallback = stringResource(R.string.home_msg_untitled)),
+                                        summary = row.couiText("time", "createDate", fallback = ""),
+                                        startBadge = unread,
+                                        endIcon = { Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelTertiary) },
+                                        onClick = { messageDetail = row },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            CouiBottomSheet(
+                show = themeSheet,
+                title = stringResource(R.string.home_topbar_theme),
+                // 用户要求：去掉「深浅模式 · 主题色」副标题（下面已有分段标题）。
+                onDismiss = { themeSheet = false },
+            ) {
+                // 原版 themeSheet 三段：外观模式（跟随系统/浅色/深色）+ 主题色色板 + 个性化两卡。
+                PreferenceCategory(title = stringResource(R.string.home_theme_mode))
+                // 外观模式用 COUI 分段按钮切换（跟随系统 / 浅色 / 深色），切换即生效。
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    CardListGroup { item {
+                    SegmentButton(
+                        items = listOf(
+                            stringResource(R.string.home_theme_system),
+                            stringResource(R.string.home_theme_light),
+                            stringResource(R.string.home_theme_dark),
+                        ),
+                        selectedIndex = when (themeMode) { "light" -> 1; "dark" -> 2; else -> 0 },
+                        onSelectedIndexChange = { index ->
+                            val picked = listOf("system", "light", "dark")[index]
+                            onThemeModeChanged(picked)
+                            onDarkChanged(picked == "dark")
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
+                    )
+
+                    } }
+                }
+                PreferenceCategory(title = stringResource(R.string.home_theme_color))
+                // 主题色改为下拉选择器（用户要求），10 个预设，选中即驱动 keyColor 全站换色。
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    CardListGroup { item {
+                    OverlayDropdownPreference(
+                        items = accentPresets.map { stringResource(it.second) },
+                        selectedIndex = accentPresets.indexOfFirst { it.first == accentKey }.coerceAtLeast(0),
+                        title = stringResource(R.string.home_theme_color),
+                        onSelectedIndexChange = { index ->
+                            val picked = accentPresets[index].first
+                            preferences.edit().putString("accent", picked).apply()
+                            onAccentChanged(picked)
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+
+                    } }
+                }
+                PreferenceCategory(title = stringResource(R.string.home_theme_personal))
+                // 用户要求：移除「自定义仪表盘」入口（表盘已不能替换，功能过时）。
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    CardListGroup { item {
+                    ArrowPreference(
+                        title = stringResource(R.string.home_theme_vehicle_art),
+                        summary = stringResource(R.string.home_theme_vehicle_art_hint),
+                        // 原版这里是独立的车辆立绘/3D 模型页（app/vehicle-style.js），
+                        // 现在接到 vehicle_model 路由；壁纸入口仍在「我的」页单独提供。
+                        onClick = { themeSheet = false; onOpen("vehicle_model") },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                    } }
+                }
+            }
+            // APP 设置：与「我的」页底部按钮打开的是同一个组件（用户要求统一）。
+            CouiAppSettingsSheet(
+                show = appSettingsSheet,
+                state = state,
+                repository = repository,
+                onDismiss = { appSettingsSheet = false },
+                onOpen = onOpen,
+            )
+            // 消息正文用普通对话框展开（用户明确要求：消息详情走对话框，不是面板）。
+            val detail = messageDetail
+            CouiOverlayDialog(
+                show = detail != null,
+                title = detail?.couiText("title", "msgTitle", fallback = context.getString(R.string.home_msg_untitled)),
+                summary = detail?.couiText("detail", "content", "msgContent", "body", fallback = ""),
+                onDismissRequest = { messageDetail = null },
+            ) {
+                DialogButtonBar(negative = null,
+                    positive = DialogButtonBarAction(stringResource(R.string.cv_confirm)) { messageDetail = null })
+            }
+            // 顶栏车辆切换弹出的选择框（原网页 vswitch → 车辆列表弹层）。
+            // 列表内容按「车辆显示」偏好过滤（APP 设置里选）：
+            //  · 分离模式（separate，默认）：只列当前账号自己的车；
+            //  · 聚合模式（aggregate）：列出所有账号的车，但车主车优先、共享车靠后；
+            //    只要有车主车可列就不再显示共享车（用户口径：「优先显示车主车辆，不显示共享车车辆」）。
+            // 页级订阅 coui_ui；设置页改 acc_mode 后列表立即按新口径重算。
+            val pickerVehicles = remember(state.vehicles, state.currentAccountId, displayMode) {
+                val owned = state.vehicles.filter { vehicle -> !vehicle.isSharedVehicle() }
+                val shared = state.vehicles.filter { vehicle -> vehicle.isSharedVehicle() }
+                if (displayMode == "aggregate") {
+                    // 聚合：所有账号的车，车主车优先；有车主车时不再列共享车。
+                    owned.takeIf { it.isNotEmpty() } ?: shared
+                } else {
+                    // 分离：只列当前账号的车，但**车主车与共享车都要列**（之前把共享车过滤掉了，
+                    // 两辆车的账号只显示一辆）。车主车排前面。
+                    val mine = state.vehicles.filter { it.ownerAccountId == state.currentAccountId }
+                    mine.filter { !it.isSharedVehicle() } + mine.filter { it.isSharedVehicle() }
+                }
+            }
+            CouiBottomSheet(
+                show = vehiclePicker,
+                title = stringResource(R.string.home_vehicle_switch),
+                // 用户要求：「车辆属主」这行文字不写（属主信息已经进到每个车辆行里）。
+                subtitle = null,
+                onDismiss = { vehiclePicker = false },
+            ) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    CardListGroup {
+                        if (pickerVehicles.isEmpty()) {
+                            item { BasicComponent(summary = stringResource(R.string.home_no_vehicle)) }
+                        }
+                        pickerVehicles.forEach { item ->
+                            item(key = item.vin) {
+                                // 车辆选择没有编辑需求，用不带 divider 的勾选行（用户要求）；
+                                // 点整行即选中，勾选圈同步反映当前车辆。
+                                MarkPreference(
+                                    checked = item.vin == state.selectedVin,
+                                    onClick = {
+                                        if (item.vin != state.selectedVin && !busy) {
+                                            vehiclePicker = false
+                                            confirmation = null
+                                            selecting = true
+                                            scope.launch {
+                                                try { repository.selectVehicle(item.vin) }
+                                                catch (cancelled: CancellationException) { throw cancelled }
+                                                catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_refresh_failed)) }
+                                                finally { selecting = false }
+                                            }
+                                        }
+                                    },
+                                    title = item.name.ifBlank { item.vin },
+                                    // 摘要：车架号 + 车主名（用户要求把「车辆属主」写进这一行）；
+                                    // 共享车改写成「被共享账号：分享给我的人」，不再只显示自己的账号。
+                                    summary = vehicleRowSummary(item, state),
+                                    enabled = !busy,
+                                )
+                            }
+                        }
+                    }
+                }
+                // 底部当前车辆信息：原版换车面板下方那块，给出车型 / VIN / 账号 / 里程 / 电量。
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
+                    CardListGroup {
+                        item { BasicComponent(title = stringResource(R.string.home_current_vehicle), summary = vehicleName) }
+                        item { BasicComponent(title = stringResource(R.string.home_model),
+                            summary = currentModelText(home, vehicle)) }
+                        item { BasicComponent(title = "VIN", summary = state.selectedVin) }
+                        item {
+                            BasicComponent(
+                                title = stringResource(
+                                    if (vehicle?.isSharedVehicle() == true) R.string.home_shared_from
+                                    else R.string.home_account
+                                ),
+                                // 共享车写「被共享账号」（分享给我的人）；自己的车写账号名，
+                                // 属主同名只写一次，避免「A / A」看起来像两个账号。
+                                summary = if (vehicle?.isSharedVehicle() == true) {
+                                    homeSharedFromText(vehicle)
+                                } else if (accountName == ownerName) accountName else "$accountName / $ownerName",
+                            )
+                        }
+                        item { BasicComponent(title = stringResource(R.string.home_total_mileage), summary = totalText) }
+                        // 用户要求：电量条目移除（上面 hero 已经有电量，这里重复且没有必要）。
+                    }
+                }
+            }
+            // ---- 充电详情面板（原版 chargeSheet）：结论 + 电量曲线 + 读数 ----
+            CouiBottomSheet(
+                show = chargeSheet,
+                title = stringResource(R.string.home_charging),
+                subtitle = chargedForMinutes?.let { stringResource(R.string.home_charged_for, homeDuration(it)) },
+                onDismiss = { chargeSheet = false },
+            ) {
+                CouiChargeSheetContent(
+                    ledger = chargeLedger,
+                    powerW = chargePowerW,
+                    tempC = batteryTemp,
+                    currentA = chargeCurrentA,
+                    chargedForMinutes = chargedForMinutes,
+                    soc = soc,
+                    onOpenHistory = { chargeSheet = false; chargeHistorySheet = true },
+                )
+            }
+            // 充电记录与电池详情分开：此处只有充电历史及单次记录，不掺健康/OCV。
+            CouiChargeHistorySheet(repository, chargeHistorySheet) { chargeHistorySheet = false }
+            val frozen = confirmation
+            CouiOverlayDialog(
+                show = frozen != null,
+                title = frozen?.let { stringResource(R.string.home_control_confirm, stringResource(it.command.title)) },
+                summary = frozen?.let { stringResource(R.string.home_control_body, it.vehicleName, it.accountName, it.ownerName) },
+                onDismissRequest = { if (!sending) confirmation = null },
+            ) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(R.string.home_cancel), enabled = !sending) { confirmation = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.home_confirm), enabled = frozen != null && !busy) {
+                        val pending = confirmation ?: return@DialogButtonBarAction
+                        confirmation = null
+                        sending = true
+                        scope.launch {
+                            try {
+                                val currentState = repository.state.value
+                                val matches = withContext(Dispatchers.IO) {
+                                    val now = NativeStore.snapshot(context)
+                                    now.epoch == pending.session.epoch && now.vehicleEpoch == pending.session.vehicleEpoch &&
+                                        NativeStore.sameVehicle(context, pending.session) && homeNativeMatches(now, currentState)
+                                }
+                                if (!matches || pending.identity != homeIdentity(repository.state.value)) {
+                                    snackbar.showSnackbar(context.getString(R.string.home_control_stale))
+                                    return@launch
+                                }
+                                val reply = repository.control(pending.command.action)
+                                if (pending.identity != homeIdentity(repository.state.value)) {
+                                    snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result))
+                                    return@launch
+                                }
+                                if (!reply.ok || reply.data == false) {
+                                    snackbar.showSnackbar(context.getString(R.string.home_control_failed,
+                                        reply.message.ifBlank { context.getString(R.string.home_control_unknown_result) }))
+                                    return@launch
+                                }
+                                val before = repository.state.value.responses["vehicle_home"]
+                                repository.refresh()
+                                if (pending.identity != homeIdentity(repository.state.value)) {
+                                    snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result))
+                                    return@launch
+                                }
+                                val after = repository.state.value.responses["vehicle_home"]
+                                snackbar.showSnackbar(context.getString(if (after != null && after.ok && after !== before)
+                                    R.string.home_control_readback else R.string.home_control_unconfirmed))
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result)) }
+                            finally { sending = false }
+                        }
+                    },
+                )
+            }
+        },
+    ) {
+        if (state.demo) item(key = "demo_label") {
+            TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
+        }
+        if (account == null) {
+            item(key = "account_empty") {
+                EmptyState(
+                    title = stringResource(R.string.home_no_account), subtitle = stringResource(R.string.home_no_account_hint),
+                    actionText = stringResource(R.string.home_add_account), onActionClick = { onOpen("accounts") },
+                    sizeType = EmptyStateSizeType.Medium,
+                    modifier = Modifier.fillMaxWidth().height(300.dp).padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                    illustration = { Icon(COUIIcons.Home, null, Modifier.size(72.dp), tint = COUITheme.colorScheme.primary) },
+                )
+            }
+            // 原网页空账号态只有一处说明；这里不再重复一张同文案的说明卡。
+        } else if (vehicle == null) {
+            item(key = "vehicle_empty") {
+                EmptyState(title = stringResource(R.string.home_no_vehicle), subtitle = stringResource(R.string.home_no_vehicle_hint),
+                    actionText = stringResource(R.string.home_refresh), onActionClick = { refresh() },
+                    modifier = Modifier.fillMaxWidth().height(270.dp).padding(horizontal = 16.dp).padding(bottom = 12.dp))
+            }
+        } else {
+            item(key = "vehicle_hero") {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                    // hero 卡内边距按原版 .hero-card（padding: 12px 16px 14px）来：
+                    // 外层页面左右留白是 16dp（原版 --gutter: 16px），卡内再收 16dp，
+                    // 两者加起来 32dp 才是原版的文字起点。之前卡外 20 + 卡内 20 = 40dp，
+                    // 在窄屏上比其它页明显往里缩（用户反馈「两边多出边距」）。
+                    // 高度另说：hero 卡整体压矮（内边距 12→10、行距 9→8、展台 148→116→104dp），
+                    // 状态胶囊 + 展台 + 电量条 + meta 四段叠起来才是高度大头，各收一点就回到 3:2 附近。
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // 状态胶囊布局（用户要求）：左侧「在线 / 未充电」，最右「已关锁」，坐垫放右二（已关锁左边）。
+                        // 用一条 Row + 中间 weight 撑开：左组靠左、右组靠右，窄屏也不会挤成竖条。
+                        val onlineRaw = homeText(home, "onlineStatus").lowercase(Locale.ROOT)
+                        val chargeState = homeText(home, "chargeState")
+                        val headLock = homeTruthy(home, "headLock", "headLockState")
+                        val seatLockRaw = homeText(home, "seatLockState", "seatLock")
+                        val seatLock = when (seatLockRaw.lowercase(Locale.ROOT)) {
+                            "1", "true" -> true
+                            "0", "false" -> false
+                            else -> null
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HomeStatusTag(text = stringResource(when (onlineRaw) {
+                                "1", "true", "online" -> R.string.home_online
+                                "0", "false", "offline" -> R.string.home_offline
+                                else -> R.string.home_unknown
+                            }), tone = when (onlineRaw) {
+                                "1", "true", "online" -> HomeTagTone.Ok
+                                "0", "false", "offline" -> HomeTagTone.Warn
+                                else -> HomeTagTone.Off
+                            })
+                            HomeStatusTag(text = stringResource(when (chargeState) {
+                                "1" -> R.string.home_charging
+                                "0", "2" -> R.string.home_not_charging
+                                else -> R.string.home_charge_unknown
+                            }), tone = if (chargeState == "1") HomeTagTone.Ok else HomeTagTone.Off)
+                            Spacer(Modifier.weight(1f))
+                            HomeStatusTag(
+                                text = stringResource(when (seatLock) {
+                                    true -> R.string.home_seat_locked
+                                    false -> R.string.home_seat_unlocked
+                                    null -> R.string.home_seat_unknown
+                                }),
+                                tone = if (seatLock == false) HomeTagTone.Warn else HomeTagTone.Off,
+                            )
+                            HomeStatusTag(text = stringResource(if (headLock) R.string.home_lock_on else R.string.home_lock_off),
+                                tone = if (headLock) HomeTagTone.Off else HomeTagTone.Warn)
+                        }
+                        // 原版 hero-stage：148px 定高展台 + overflow:clip，车图居中铺底，
+                        // 电量(左)/电压(右) 用绝对定位叠在车图之上（top:44%），胎压气泡贴在
+                        // 轮位(左右下角 bottom:4%)。这里用 Box + align/offset 复刻同一套层叠，
+                        // 而不是把三样东西并排——并排无论如何都做不出车图被数字压住的效果。
+                        Box(
+                            // 展台高度：用户反馈「太矮了」→ 回到 132dp（比最早的 148 略矮，比 104 明显高）。
+                            modifier = Modifier.fillMaxWidth().height(132.dp).clipToBounds(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            // 车图/立绘：优先按「车辆样式」的设置渲染（3D 模型 / 静态立绘 / 本机文件），
+                            // 没有任何样式结果时才退回接口图缓存。尺寸沿用原版 .hero-stage img（70% 宽、满高）。
+                            // heroStyle 来自 CouiVehicleStyle.resolve（设置页保存后经 prefs 监听立刻重算）：
+                            // 3D 优先、静态立绘兜底、本机文件覆盖，全部由那一份选择决定。
+                            val heroStyle = styleChoice
+                            when {
+                                heroStyle != null && heroStyle.hasVisual -> CouiVehicleArtStage(
+                                    style = heroStyle,
+                                    vin = vehicle?.vin.orEmpty(),
+                                    modifier = Modifier.fillMaxHeight().fillMaxWidth(0.70f),
+                                    contentDescription = vehicleName,
+                                    // 主页不压「加载失败 + 重试」状态条：展台只有 132dp，会盖住车。
+                                    showStatusOverlay = false,
+                                )
+                                image != null -> Image(bitmap = image!!.asImageBitmap(), contentDescription = vehicleName,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxHeight().fillMaxWidth(0.70f))
+                                imageLoading -> CompProgressIndicator(type = CompProgressIndicatorType.LargeWithTextVertical,
+                                    text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f))
+                                else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
+                                    sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
+                            }
+                            // 电量：左贴边、往上移（用户反馈原先太靠下，和状态条/进度条挤在一起）
+                            Row(
+                                modifier = Modifier.align(Alignment.TopStart).fillMaxHeight(),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 6.dp)) {
+                                    if (soc != null) {
+                                        if (soc % 1.0 == 0.0) RollingNumber(value = soc.toInt(), rollOnesDigit = true, style = COUITheme.textStyles.displayM)
+                                        else Text(homeFormat(soc), style = COUITheme.textStyles.displayM)
+                                        Text(stringResource(R.string.home_soc_unit), style = COUITheme.textStyles.bodyL,
+                                            modifier = Modifier.padding(bottom = 4.dp), color = COUITheme.colorScheme.labelSecondary)
+                                    } else Text("—", style = COUITheme.textStyles.displayM, color = COUITheme.colorScheme.labelTertiary)
+                                }
+                            }
+                            // 电压：右贴边、与电量同高上移（用户反馈原先太靠下）
+                            Column(
+                                modifier = Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(top = 10.dp),
+                                verticalArrangement = Arrangement.Top,
+                                horizontalAlignment = Alignment.End,
+                            ) {
+                                Text((voltage?.let { homeFormat(it) } ?: "—") + stringResource(R.string.home_unit_v),
+                                    style = COUITheme.textStyles.displayS, maxLines = 1,
+                                    color = if (voltage != null) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelTertiary)
+                            }
+                            // 胎压气泡：左右下角叠在轮位上（原版 .tirebub.left/.right, bottom:4%）
+                            val front = tireRow("front")
+                            val rear = tireRow("rear")
+                            // 原版胎压气泡是可点的：点开就是该轮的压力/温度历史曲线。
+                            // 这里两个气泡都进同一个「胎压监测」页（页面里按前后轮分组看）。
+                            if (front != null) TireBubble(front, Modifier.align(Alignment.BottomStart).padding(bottom = 6.dp)) { onOpen("tire") }
+                            if (rear != null) TireBubble(rear, Modifier.align(Alignment.BottomEnd).padding(bottom = 6.dp)) { onOpen("tire") }
+                        }
+                        // 电量条：原版那根 6dp 的 grow bar。
+                        if (soc != null) {
+                            LinearProgressIndicator(progress = (soc / 100.0).toFloat(),
+                                modifier = Modifier.fillMaxWidth().height(6.dp))
+                        }
+                        // 底部 meta 行：总里程 · 信号 · 同步时间（原版 hero-meta）。
+                        val receivedAt = homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
+                        val meta = buildList {
+                            add(stringResource(R.string.home_total_mileage) + " " + totalText)
+                            homeText(home, "signalLevel", "signal").takeIf { it.isNotBlank() }?.let {
+                                add(stringResource(R.string.home_signal) + " " + it)
+                            }
+                            receivedAt?.let {
+                                add(stringResource(R.string.home_synced_at, DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))))
+                            }
+                        }
+                        Text(meta.joinToString("  ·  "), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    }
+                }
+            }
+            item(key = "vehicle_controls") {
+                // 三键车控：寻车（短按普通 / 长按高声）、开关锁（按当前状态二选一）、开坐垫。
+                // 不再显示「车辆控制」标题和「部分操作需…」说明（用户明确要求去掉）。
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    HomeControlButton(
+                        title = stringResource(hornCommand.title),
+                        icon = hornCommand.icon,
+                        enabled = hornCommand.allowed && !busy,
+                        onClick = { confirm(hornCommand) },
+                        onLongClick = { confirm(loudCommand) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    HomeControlButton(
+                        title = stringResource(lockCommand.title),
+                        icon = lockCommand.icon,
+                        enabled = lockCommand.allowed && !busy,
+                        onClick = { confirm(lockCommand) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    HomeControlButton(
+                        title = stringResource(seatCommand.title),
+                        icon = seatCommand.icon,
+                        enabled = seatCommand.allowed && !busy,
+                        onClick = { confirm(seatCommand) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            // ---- 正在充电卡（原版 charge-card）：只在 chargeState == "1" 时出现 ----
+            // 用户要求的版式：算出预计充满时间时，标题只写「充电中」，
+            // 预计时间与已充时间一起放到下面那行描述里；算不出来就只留「充电中 · 已充时间 X」。
+            if (charging) item(key = "charging") {
+                val eta = remember(chargeLedger, state.updatedAt) {
+                    chargeLedger.current?.let { chargeEta(it.points) }
+                }
+                // 版式（用户指定）：算得出预计时间时，标题只放「预计 明天 01:34 充满」，
+                // 「充电中，已充时间 X」整句下沉为描述；算不出来时标题回到「充电中」。
+                val charged = chargedForMinutes?.let { homeDuration(it) }
+                val title = eta?.atMs?.let { stringResource(R.string.home_charge_eta_sub, chargeClock(it)) }
+                    ?: stringResource(R.string.home_charging)
+                val subtitle = charged?.let { stringResource(R.string.home_charge_charging_sub, it) }
+                    ?: stringResource(R.string.home_charge_charging_sub_plain)
+                HomeChargingCard(
+                    title = title,
+                    subtitle = subtitle,
+                    powerW = chargePowerW,
+                    tempC = batteryTemp,
+                    currentA = chargeCurrentA,
+                    onClick = { chargeSheet = true },
+                )
+            }
+            // ---- 上次充电卡（原版 recent-charge-card）：卡头图标+标题+副标题，下面 2 列指标 ----
+            item(key = "last_charge") {
+                CouiRecentChargeCard(repository, state, chargeLedger)
+            }
+            // ---- 车辆位置 + 最近骑行：原版 .duo 双列卡 ----
+            item(key = "duo") {
+                val ride = state.obj("ride_home")
+                Row(
+                    // 两卡等高（用户要求并列关系要等高）：Row 高度取两者最大值，
+                    // 子卡片 fillMaxHeight 撑满，避免一高一矮。
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                        .padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HomeLocationCard(
+                        title = locationTitle, text = locationText,
+                        // 原版 .loc-meta 一行给「时间 更新 · 海拔 x m」。用户反馈海拔多出一行（换行），
+                        // 这里把时间压成「时分」再拼，保证整体只占一行；卡片内 meta 也改回单行。
+                        meta = listOfNotNull(
+                            homeText(home.optJSONObject("location") ?: home, "locationTime", "time", "gpsTime")
+                                .takeIf { it.isNotBlank() }?.let { raw ->
+                                    // 只保留最后一段（"11/24 14:59" -> "14:59"），避免过长换行。
+                                    val short = raw.substringAfterLast(' ').ifBlank { raw }
+                                    stringResource(R.string.chf_location_updated, short)
+                                },
+                            homeNumber(home.optJSONObject("location") ?: home, "altitude")
+                                ?.takeIf { locationVisibility.shown }?.let { stringResource(R.string.home_altitude, kotlin.math.round(it).toInt()) },
+                        ).joinToString(" · ").takeIf { it.isNotBlank() },
+                        latLng = homeLatLng(home).takeIf { locationVisibility.shown },
+                        modifier = Modifier.weight(1f),
+                        visibility = locationVisibility,
+                        // 原版未揭开时先显示位置；揭开后才能进入大地图。
+                        onClick = { if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() },
+                    )
+                    // 真实字段名：vehicle_home 给 rideMileageMonth / avgVelocityMonth，
+                    // ride_home 给 rideMileageDay / lastRideMileage / lastRidingTimeUnitMinute。
+                    // 之前用的是 todayMile/monthMile/avgSpeed 这类不存在的名字，所以四格全是「—」。
+                    HomeRideCard(
+                        todayKm = homeNumber(ride, "rideMileageDay") ?: homeNumber(home, "rideMileageDay", "todayMile", "todayKm"),
+                        monthKm = homeNumber(home, "rideMileageMonth") ?: homeNumber(home, "monthMile", "monthKm"),
+                        monthMinutes = homeNumber(home, "ridingTimeMonthUnitMinute")
+                            ?: homeNumber(home, "monthMinutes", "rideMinutes")
+                            ?: homeNumber(ride, "ridingTimeMonthUnitMinute"),
+                        avgSpeed = homeNumber(home, "avgVelocityMonth") ?: homeNumber(home, "avgSpeed"),
+                        // ride_month 的 mileages[]/ridingTimes[] 是按天的最近记录（原版 rm.days 来源）。
+                        days = homeRideDays(ride),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onOpen("ride") },
+                    )
+                }
+            }
+            // ---- 电池信息卡（原版 battery-info-card）：位置 + 骑行并排卡之后（用户指定位置），
+            // 点开是电池详情面板。统计格只用真实字段；缺哪格就不占位，绝不画「—」凑数。 ----
+            item(key = "battery_info") {
+                val endSession = chargeLedger.latestEnded
+                val cells = buildList {
+                    endSession?.let { add(Triple(stringResource(R.string.home_last_charge), homeRelativeTime(it.toMs), "")) }
+                    endSession?.minutes?.takeIf { it > 0 }?.let { minutes ->
+                        val hours = String.format(Locale.ROOT, "%.1f", minutes / 60.0)
+                        val delta = endSession.socStart?.let { start ->
+                            endSession.socEnd?.takeIf { it > start }?.let { " · ${it - start}%" }
+                        }.orEmpty()
+                        add(Triple(stringResource(R.string.home_charge_duration), stringResource(R.string.chf_charge_hours, hours, delta), ""))
+                    }
+                    homeNumber(battery, "hmiRidableMile")?.takeIf { it > 0 }?.let {
+                        add(Triple(stringResource(R.string.home_battery_ridable), homeFormat(it, 0), "km"))
+                    }
+                    homeNumber(battery, "soh")?.takeIf { it > 0 }?.let {
+                        add(Triple(stringResource(R.string.home_battery_health), homeFormat(it, 0), "%"))
+                    }
+                    soc?.let { add(Triple(stringResource(R.string.home_soc), homeFormat(it, 0), "%")) }
+                    voltage?.let { add(Triple(stringResource(R.string.home_voltage), homeFormat(it, 1), "V")) }
+                }
+                HomeBatteryInfoCard(cells = cells, onClick = { onOpen("battery_history") })
+            }
+            // 原版底部只有一行居中灰字（演示样例 · 版本 · 更新时间），刷新在顶栏图标里，不摆大按钮。
+            item(key = "home_footer") {
+                val updated = homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
+                val footer = buildList {
+                    // 「演示模式」顶部已有 TagView，页脚不再重复写一次。
+                    add("V" + BuildConfig.VERSION_NAME)
+                    updated?.let { add(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) + " " + stringResource(R.string.home_updated)) }
+                }.joinToString("  ·  ")
+                Text(footer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                    style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            if (state.error.isNotBlank()) item(key = "home_error") {
+                val errorTitle = stringResource(R.string.home_error_title)
+                val errorPages = remember(errorTitle, state.error) { listOf(CardInstructionPage(title = errorTitle, summary = state.error)) }
+                CardInstructionPreference(errorPages, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
+            }
+        }
+        item(key = "home_bottom_inset") { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun HomeEntranceIcon(image: ImageVector) {
+    Icon(image, contentDescription = null, modifier = Modifier.size(28.dp), tint = COUITheme.colorScheme.primary)
+}
+
+@Composable
+private fun HomeMetric(title: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+        Text(value, style = COUITheme.textStyles.headlineXS, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * 状态胶囊的语义色：Ok = 主题色（正常）、Warn = 红（需要留意）、Off = 灰（关 / 未知）。
+ *
+ * 用户反馈「状态球一律灰色」：原来的布尔 active 只有「主题色 / 灰」两态，
+ * 离线、未锁这类该报警的状态也只能是主题色，看不出问题。
+ */
+private enum class HomeTagTone { Ok, Warn, Off }
+
+@Composable
+private fun HomeStatusTag(text: String, tone: HomeTagTone) {
+    val colors = COUITheme.colorScheme
+    val warn = Color(0xFFE05B5B)
+    // 用户要求：标签圆角放到最大（完全胶囊）。TagView 默认圆角不够圆，这里自绘 CircleShape 胶囊。
+    val container = when (tone) {
+        HomeTagTone.Ok -> colors.primary.copy(alpha = 0.16f)
+        HomeTagTone.Warn -> warn.copy(alpha = 0.16f)
+        HomeTagTone.Off -> colors.divider.copy(alpha = 0.45f)
+    }
+    val content = when (tone) {
+        HomeTagTone.Ok -> colors.primary
+        HomeTagTone.Warn -> warn
+        HomeTagTone.Off -> colors.labelSecondary
+    }
+    Box(
+        modifier = Modifier.clip(CircleShape).background(container)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = COUITheme.textStyles.bodyXS, color = content, maxLines = 1)
+    }
+}
+
+@Composable
+private fun homeUnit(value: Double?, unit: Int): String = if (value == null) stringResource(R.string.home_no_reading)
+    else stringResource(R.string.home_number_unit, homeFormat(value), stringResource(unit))
+
+internal fun homeFormat(value: Double, digits: Int = 1) = NumberFormat.getNumberInstance().apply { maximumFractionDigits = digits }.format(value)
+
+/** 固定一位小数（2.0 → "2.0"）。胎压这类读数不能用 maximumFractionDigits —— 它会把 2.0 缩成 2。 */
+private fun oneDecimal(value: Double): String = String.format(Locale.ROOT, "%.1f", value)
+private fun homeNumber(row: JSONObject, vararg keys: String): Double? = keys.firstNotNullOfOrNull { key ->
+    val raw = row.opt(key)
+    when (raw) {
+        null, JSONObject.NULL -> null
+        is Number -> raw.toDouble()
+        is String -> raw.trim().takeIf { it.isNotBlank() }?.toDoubleOrNull()
+        else -> null
+    }?.takeIf { it.isFinite() }
+}
+internal fun homeText(row: JSONObject, vararg keys: String): String = keys.firstNotNullOfOrNull { key ->
+    row.opt(key)?.takeUnless { it == JSONObject.NULL || it is JSONObject || it is JSONArray }?.toString()?.takeIf { it.isNotBlank() }
+}.orEmpty()
+private fun homeTruthy(row: JSONObject, vararg keys: String) = keys.any { homeText(row, it).lowercase(Locale.ROOT) in setOf("1", "true") }
+private fun homeIdentity(state: CouiState): List<String> {
+    val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
+    return listOf(state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(), state.selectedVin,
+        state.vehicle?.ownerAccountId.orEmpty(), owner?.token.orEmpty(), owner?.userid.orEmpty())
+}
+private fun homeNativeMatches(session: NativeStore.Session, state: CouiState): Boolean {
+    val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId } ?: return false
+    return session.vehicleReady() && session.accountId == state.currentAccountId && session.token == state.account?.token &&
+        session.uid == state.account?.userid && session.vin == state.selectedVin && session.vehicleAccountId == owner.id &&
+        session.vehicleToken == owner.token && session.vehicleUid == owner.userid
+}
+private fun homeCapability(state: CouiState, code: String): Boolean {
+    fun search(value: Any?, depth: Int): Boolean {
+        if (depth > 6) return false
+        if (value is JSONObject) {
+            if (homeText(value, "functionCode") == code) {
+                return value.opt("isSupport") == true && value.opt("isSupportSetting") != false
+            }
+            val keys = value.keys()
+            while (keys.hasNext()) if (search(value.opt(keys.next()), depth + 1)) return true
+        } else if (value is JSONArray) for (i in 0 until minOf(value.length(), 500)) if (search(value.opt(i), depth + 1)) return true
+        return false
+    }
+    return state.responses["vehicle_set_items"]?.takeIf { it.ok }?.data?.let { search(it, 0) } == true
+}
+
+/** 内存图片缓存上限 12 MiB；HTTPS 公网、3 MiB 响应上限，无登录头/无自动重试。 */
+internal object HomeVehicleImageCache {
+    private const val MAX_BYTES = 3 * 1024 * 1024
+    private val mutex = Mutex()
+    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
+    private val failures = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 32
+    }
+    fun peek(url: String): Bitmap? = cache.get(url)
+    suspend fun load(raw: String): Bitmap? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            cache.get(raw)?.let { return@withLock it }
+            if (System.currentTimeMillis() - (failures[raw] ?: 0L) < 60_000L) return@withLock null
+            var connection: HttpURLConnection? = null
+            try {
+                val target = URL(raw)
+                require(raw.length <= 8192 && target.protocol == "https" && target.userInfo == null && target.port in listOf(-1, 443))
+                require(target.host.contains('.') && target.host != "localhost")
+                val addresses = InetAddress.getAllByName(target.host)
+                require(addresses.isNotEmpty() && addresses.none { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress })
+                connection = (target.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 7000; readTimeout = 7000; instanceFollowRedirects = false; useCaches = true
+                    setRequestProperty("Accept", "image/*")
+                }
+                require(connection.responseCode == 200)
+                require(connection.contentLengthLong <= MAX_BYTES)
+                val type = connection.contentType.orEmpty().lowercase(Locale.ROOT)
+                require(type.startsWith("image/") && !type.contains("svg"))
+                val output = ByteArrayOutputStream()
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        require(output.size() + count <= MAX_BYTES)
+                        output.write(buffer, 0, count)
+                    }
+                }
+                val bytes = output.toByteArray()
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                require(options.outWidth in 1..8192 && options.outHeight in 1..8192 && options.outWidth.toLong() * options.outHeight <= 40_000_000)
+                var sample = 1
+                while (maxOf(options.outWidth, options.outHeight) / sample > 1280) sample *= 2
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 })
+                // WebP 兜底：壁纸市场缩略图是 image/webp，BitmapFactory 在 API 26/27 上解不出
+                // （部分设备即使更高版本也可能返回 null），这里用 ImageDecoder 再试一次。
+                val bitmap = decoded ?: decodeWebp(bytes)
+                if (bitmap != null) cache.put(raw, bitmap) else failures[raw] = System.currentTimeMillis()
+                bitmap
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { failures[raw] = System.currentTimeMillis(); null }
+            finally { connection?.disconnect() }
+        }
+    }
+}
+
+
+/** 用 ImageDecoder 解 WebP（BitmapFactory 在旧系统上不支持）；不可用时返回 null。 */
+private fun decodeWebp(bytes: ByteArray): Bitmap? {
+    if (android.os.Build.VERSION.SDK_INT < 28) return null
+    return runCatching {
+        android.graphics.ImageDecoder.decodeBitmap(
+            android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)),
+        ) { decoder, info, _ ->
+            val width = info.size.width
+            val height = info.size.height
+            var sample = 1
+            while (maxOf(width, height) / sample > 1280) sample *= 2
+            decoder.setTargetSampleSize(sample)
+            decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
+        }
+    }.getOrNull()
+}
+
+/** 首页车图轮位上的胎压气泡（原版 .tirebub）：毛玻璃小胶囊，压力+单位+温度。 */
+private data class TireReading(val pressure: Double, val temp: Double?, val level: String)
+
+@Composable
+private fun TireBubble(reading: TireReading, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val colors = COUITheme.colorScheme
+    val tone = when (reading.level) {
+        "warn" -> Color(0xFFE8A33D)
+        "bad" -> Color(0xFFE05B5B)
+        else -> Color(0xFF3EAE6B)
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(colors.container8)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        // 胎压统一一位小数（用户反馈：2.0 不能缩成 2）。
+        Text(oneDecimal(reading.pressure), style = COUITheme.textStyles.bodyM, color = tone)
+        Text("bar", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
+        reading.temp?.let { Text(homeFormat(it, 0) + "°", style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary) }
+    }
+}
+
+/** 顶栏带数量的图标按钮：默认只在有异常/未读时才由外部条件渲染，数量叠在图标右上角。 */
+@Composable
+private fun HomeBadgedIcon(icon: ImageVector, count: Int, description: String, onClick: () -> Unit) {
+    Box {
+        IconButton(onClick = onClick) { Icon(icon, description) }
+        Box(
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
+                .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
+                .clip(CircleShape)
+                .background(Color(0xFFE5484D))
+                .padding(horizontal = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (count > 99) "99+" else count.toString(),
+                style = COUITheme.textStyles.bodyXS,
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 首页车控键：圆角卡片 + 图标 + 标题，支持长按（寻车长按 = 高声寻车）。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeControlButton(
+    title: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = COUITheme.colorScheme
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.container8)
+            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, null, Modifier.size(26.dp), tint = if (enabled) colors.primary else colors.labelTertiary)
+            Text(title, style = COUITheme.textStyles.bodyS, maxLines = 1,
+                color = if (enabled) colors.labelPrimary else colors.labelTertiary)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 首页自研卡片：原版 .card（白卡 18px 圆角、11-12px 内边距）在 COUI 主题下没有等价组件，
+// 按原版 CSS 规格自己拼，保证留白比例与信息层次一致。
+// ---------------------------------------------------------------------------
+/** 卡片容器：18px 圆角 + 原版内边距，可点击。 */
+@Composable
+private fun HomeCardBox(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    // 用 COUI 的 Card 承载，语义色与同页其它卡片一致（自绘 backgroundColor 会和页面底太接近）。
+    // fillMaxHeight：双列并列时跟随 Row 的最大高度（IntrinsicSize.Min），两卡等高。
+    Card(
+        modifier = modifier.fillMaxHeight(),
+        cornerRadius = 18.dp,
+        onClick = onClick,
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+    ) { Box(Modifier.fillMaxWidth()) { content() } }
+}
+
+/** 卡头：图标 + 标题 + 副标题（原版 .card-head）。 */
+@Composable
+private fun HomeCardHead(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String?,
+                         endAction: (@Composable () -> Unit)? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(icon, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = COUITheme.textStyles.bodyL, maxLines = 1)
+            if (!sub.isNullOrBlank()) Text(sub, style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+        }
+        endAction?.invoke()
+    }
+}
+
+/** 指标格：上小标题、下大数值（原版 .tile）。 */
+@Composable
+private fun HomeTile(k: String, v: String, unit: String? = null, modifier: Modifier = Modifier,
+                     valueStyle: androidx.compose.ui.text.TextStyle = COUITheme.textStyles.headlineS) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(k, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(v, style = valueStyle, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (!unit.isNullOrBlank()) Text(unit, style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 1.dp, bottom = 2.dp))
+        }
+    }
+}
+
+/** 车辆位置卡：卡头 + 96dp 地图占位块 + meta 行（原版 mapbox.sm）。 */
+@Composable
+private fun HomeLocationCard(
+    title: String,
+    text: String,
+    meta: String?,
+    latLng: Pair<Double, Double>?,
+    modifier: Modifier = Modifier,
+    visibility: CouiMapVisibility,
+    onClick: () -> Unit,
+) {
+    HomeCardBox(modifier = modifier, onClick = onClick) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeCardHead(COUIIcons.Location, title, null) {
+                CouiMapPrivacyButton(visibility = visibility, track = false)
+            }
+            // 真实瓦片底图（原版 .mapbox 用 Leaflet + 高德瓦片）。
+            // 有坐标就画地图，坐标缺失才退回文字占位。
+            // 预览框保持「宽扁」比例（用户反馈之前变高了）：高度压到 92dp，只靠 zoom 放大内容。
+            // 预览框此前被压到 92dp：卡内文字与底部空隙的比例不对（地图太扁、下面留白偏多）。
+            // 用户要求「适当拉高地图，使下方文字和底部空隙合适」→ 112dp；
+            // 与右侧骑行卡并列时由 Row(IntrinsicSize.Min) + fillMaxHeight 保持等高。
+            Box(
+                modifier = Modifier.fillMaxWidth().height(112.dp).clip(RoundedCornerShape(16.dp))
+                    .background(COUITheme.colorScheme.container8),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (visibility.shown && latLng != null) {
+                    // 只放大显示内容，不改变预览框本身的长宽比。
+                    // 瓦片就是原版那套高德 webrd（autonavi，见 MapTiles 的 url()）。
+                    // zoom 18：实测高德 z19 是空白图（纯黑），18 才有街道与地名；MapTiles 内部也会封顶 18。
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        MapTiles(latitude = latLng.first, longitude = latLng.second, height = 112.dp,
+                            zoom = 18, dark = COUITheme.colorScheme.isDark)
+                        Icon(COUIIcons.Location, null, Modifier.size(26.dp),
+                            tint = COUITheme.colorScheme.primary)
+                    }
+                } else {
+                    Text(text, style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+                }
+            }
+            if (visibility.shown && latLng != null) Text(text, style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // 用户反馈「海拔多出一行」：改成单行（时间已压成时分，整体能放进半宽卡）。
+            if (!meta.isNullOrBlank()) Text(meta, style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 最近骑行卡：卡头 + 2×2 指标格（今日/本月/时长/均速）+ 最近 7 天里程柱状图。 */
+@Composable
+private fun HomeRideCard(
+    todayKm: Double?,
+    monthKm: Double?,
+    monthMinutes: Double?,
+    avgSpeed: Double?,
+    days: List<Pair<String, Double>> = emptyList(),
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    HomeCardBox(modifier = modifier, onClick = onClick) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeCardHead(COUIIcons.SearchDevice, stringResource(R.string.home_recent_ride), null)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeTile(stringResource(R.string.home_today), todayKm?.let { homeFormat(it) } ?: "—", "km", Modifier.weight(1f))
+                HomeTile(stringResource(R.string.home_this_month), monthKm?.let { homeFormat(it) } ?: "—", "km", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 时长（如 24h32m）比纯数字宽，用小一号字号，避免在半宽格里被省略成「24h3…」。
+                HomeTile(stringResource(R.string.home_duration), monthMinutes?.let { homeDurationShort(it) } ?: "—", null, Modifier.weight(1f),
+                    valueStyle = COUITheme.textStyles.headlineXS)
+                HomeTile(stringResource(R.string.home_avg_speed), avgSpeed?.let { homeFormat(it) } ?: "—", "km/h", Modifier.weight(1f))
+            }
+            // 原版 U.bars：每格柱高按当日里程占最近 7 天最大值的比例，最后一根是今天。
+            if (days.isNotEmpty()) {
+                val peak = days.maxOfOrNull { it.second }?.coerceAtLeast(1.0) ?: 1.0
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    days.forEachIndexed { index, (_, km) ->
+                        // 只表达趋势：不画日期标签（用户明确不要），柱子四角全圆。
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
+                            val fraction = (km / peak).toFloat().coerceIn(0.08f, 1f)
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(28.dp),
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                Box(
+                                    Modifier.fillMaxWidth().fillMaxHeight(fraction)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(
+                                            if (index == days.lastIndex) COUITheme.colorScheme.primary
+                                            else COUITheme.colorScheme.primary.copy(alpha = 0.45f),
+                                        ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 把分钟数格式化成原版的「4 小时 14 分」/「13h32m」。 */
+@Composable
+internal fun homeDuration(minutes: Double): String {
+    val total = minutes.toInt().coerceAtLeast(0)
+    if (total < 60) return stringResource(R.string.chf_duration_minutes, total)
+    val h = total / 60
+    val m = total % 60
+    return if (m == 0) stringResource(R.string.chf_duration_hours, h)
+    else stringResource(R.string.chf_duration_hours_minutes, h, m)
+}
+
+/** 上次充电摘要（来自本机原生充电账本，不是云端字段）。 */
+private data class ChargeSummary(val kwh: Double?, val minutes: Double?, val detail: String?)
+
+/**
+ * 从 ChargeLog 的完整账本里取最近一段充电，算出充入电量与时长。
+ *
+ * 为什么读原生账本：原网页的「上次充电」卡数据来自 CHG.lastSession()（本机充电记录），
+ * 云端 vehicle_home 里并没有这些字段；按接口名去猜只会永远显示不出来。
+ * 账本结构：{ sessions: [{ id, at, pts: [{t, soc, ...}] }] }，pts 只含 state==1 的采样。
+ */
+private fun readLastCharge(context: android.content.Context): ChargeSummary? {
+    val captured = NativeStore.snapshot(context)
+    if (!captured.vehicleReady()) return null
+    val raw = runCatching { ChargeLog.historySnapshot(context, captured) }.getOrNull() ?: return null
+    val root = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return null
+    if (!root.optBoolean("ok", true) && root.has("error")) return null
+    val sessions = root.optJSONArray("sessions") ?: return null
+    val latest = (0 until sessions.length()).mapNotNull(sessions::optJSONObject)
+        .maxByOrNull { it.optLong("at", 0) } ?: return null
+    val pts = latest.optJSONArray("pts") ?: return null
+    if (pts.length() < 2) return null
+    val first = pts.optJSONObject(0) ?: return null
+    val last = pts.optJSONObject(pts.length() - 1) ?: return null
+    val soc0 = first.optInt("soc", -1).takeIf { it in 0..100 }
+    val soc1 = last.optInt("soc", -1).takeIf { it in 0..100 }
+    val minutes = ((last.optLong("t", 0) - first.optLong("t", 0)) / 60000.0).takeIf { it > 0 }
+    // 电量增量 × 估算容量得到的 kWh 只是参考值，不冒充电表读数；没有容量数据就不填。
+    val detail = if (soc0 != null && soc1 != null) "$soc0% → $soc1%" else null
+    return ChargeSummary(kwh = null, minutes = minutes, detail = detail)
+}
+
+/**
+ * 顶栏「数据更新延迟 / 异常」面板的内容（原版 openStaleData / openAnomaly）。
+ *
+ * 原版只认五条明确异常：离线 / 电池拔出 / 电量<20% / 坐垫未锁 / 胎压<1bar；
+ * 数据新鲜度单独一条，绝不把「时间不明」当成异常。
+ */
+@Composable
+private fun homeAnomalies(home: org.json.JSONObject, state: CouiState): List<String> {
+    val out = mutableListOf<String>()
+    val online = homeText(home, "onlineStatus").lowercase(Locale.ROOT)
+    if (online in setOf("0", "false", "offline")) out += stringResource(R.string.chf_anomaly_offline)
+    // 电量口径跟首页胶囊一致：车况里真实字段是 bmssoc（soc 是早期猜测，实测为 null），
+    // 之前只读 soc 所以「电量低于 20%」永远判不出来。
+    val soc = homeNumber(home, "bmssoc", "soc")
+    val charging = homeText(home, "chargeState") == "1"
+    if (soc != null && soc < 20 && !charging) out += stringResource(R.string.chf_anomaly_low_battery)
+    val seatLock = homeText(home, "seatLockState", "seatLock").lowercase(Locale.ROOT)
+    if (seatLock in setOf("0", "false")) out += stringResource(R.string.chf_anomaly_seat)
+    // 胎压读数在 tire_monitor.realTimeData 里（车况对象没有 frontPressure/rearPressure 这两个字段），
+    // 之前读车况所以「胎压过低」也永远不触发——顶栏那颗异常图标因此永远不亮。
+    val tireRoot = state.responses["tire_monitor"]?.takeIf { it.ok }?.data
+    val wheels = when (tireRoot) {
+        is JSONObject -> tireRoot.optJSONArray("realTimeData")
+            ?: tireRoot.optJSONArray("wheels") ?: tireRoot.optJSONArray("tireList")
+        is JSONArray -> tireRoot
+        else -> null
+    }
+    val lowTire = wheels?.couiObjects()?.any { row ->
+        (homeNumber(row, "tirePressure", "pressure") ?: Double.MAX_VALUE) < 1.0
+    } == true
+    if (lowTire) out += stringResource(R.string.chf_anomaly_tire)
+    return out
+}
+
+
+/** 账号行副标题（原版 accSub）：账号 ID 打码 / 车辆数。 */
+@Composable
+private fun accountDetailSummary(account: CouiAccount, state: CouiState): String {
+    // 用户要求：账号行不显示账号 ID，只给车辆数（没有车就留空副标题）。
+    val count = state.vehicles.count { it.ownerAccountId == account.id }
+    return if (count > 0) stringResource(R.string.home_settings_vehicle_count, count) else ""
+}
+
+/** token / 账号 ID 打码：保留头 8 位与尾 4 位（原版 accSub / 账号详情同一口径）。 */
+internal fun maskToken(value: String): String = when {
+    value.isBlank() -> "—"
+    value.length <= 12 -> value
+    else -> value.take(8) + "…" + value.takeLast(4)
+}
+
+
+/** 消息面板副标题（原版 msgSheet 的 sub 口径）：未读数 / 最近条数 / 未取到，三者分开说。 */
+@Composable
+private fun messageSubtitle(state: CouiState): String {
+    val reply = state.obj("msg_list")
+    val rows = reply.optJSONArray("list")?.couiObjects().orEmpty()
+    val noRead = state.obj("msg_unread").optInt("noRead", -1)
+    return when {
+        rows.isEmpty() && reply.length() == 0 -> stringResource(R.string.chf_messages_pending)
+        rows.isEmpty() && noRead > 0 -> stringResource(R.string.chf_messages_pending_unread, noRead)
+        noRead > 0 -> stringResource(R.string.chf_messages_unread, noRead)
+        else -> stringResource(R.string.chf_messages_recent, rows.size)
+    }
+}
+
+
+/** 主题色预设（id → 文案资源）。颜色值在 [accentColor] 里给，供根层 ThemeController 用。 */
+internal val accentPresets = listOf(
+    "blue" to R.string.home_accent_blue,
+    "cyan" to R.string.home_accent_cyan,
+    "teal" to R.string.home_accent_teal,
+    "green" to R.string.home_accent_green,
+    "lime" to R.string.home_accent_lime,
+    "yellow" to R.string.home_accent_yellow,
+    "orange" to R.string.home_accent_orange,
+    "red" to R.string.home_accent_red,
+    "pink" to R.string.home_accent_pink,
+    "purple" to R.string.home_accent_purple,
+)
+
+
+/**
+ * 从车况里取经纬度。真实响应把坐标放在 `location` 子对象里
+ * （location.latitude / location.longitude），不是顶层字段；顶层只作兼容兜底。
+ */
+private fun homeLatLng(home: org.json.JSONObject): Pair<Double, Double>? {
+    val location = home.optJSONObject("location")
+    val lat = homeNumber(location ?: home, "latitude", "lat") ?: return null
+    val lon = homeNumber(location ?: home, "longitude", "lon", "lng") ?: return null
+    return lat to lon
+}
+
+
+/** 更短的时长格式（卡片格子里用）：13h32m / 45m。 */
+internal fun homeDurationShort(minutes: Double): String {
+    val total = minutes.toInt()
+    if (total < 60) return "${total}m"
+    val h = total / 60
+    val m = total % 60
+    return if (m == 0) "${h}h" else "${h}h${m}m"
+}
+
+
+/**
+ * 最近 7 天里程柱：milages[] 在 ride_home（ride_month 只有 rideRecordList，没有按日数组）。
+ * 取最后 7 个，label 用 MM/dd。
+ */
+private fun homeRideDays(ride: org.json.JSONObject): List<Pair<String, Double>> {
+    val raw = ride.optJSONArray("mileages") ?: return emptyList()
+    val values = (0 until raw.length()).mapNotNull { index ->
+        when (val v = raw.opt(index)) {
+            is Number -> v.toDouble()
+            is String -> v.trim().toDoubleOrNull()
+            else -> null
+        }
+    }
+    if (values.isEmpty()) return emptyList()
+    val tail = values.takeLast(7)
+    val today = java.time.LocalDate.now()
+    return tail.mapIndexed { index, km ->
+        val date = today.minusDays((tail.size - 1 - index).toLong())
+        java.time.format.DateTimeFormatter.ofPattern("d").format(date) to km
+    }
+}
+
+/** 共享车判定：车辆清单里 sharedFlag 为 1/true 表示「别人分享给我的车」。 */
+internal fun CouiVehicle.isSharedVehicle(): Boolean =
+    raw.optString("sharedFlag") in setOf("1", "true") || raw.optBoolean("shared", false)
+
+/** 车辆清单自带的车型文案：真实字段是 vehicleType / typeName / type，缺了返回空串。 */
+internal fun CouiVehicle.vehicleModelText(): String =
+    homeText(raw, "vehicleType", "typeName", "type", "vehicleTypeName")
+
+/** 当前车辆的车型：先读车况（最权威），再退回车辆清单。 */
+internal fun currentModelText(home: JSONObject, vehicle: CouiVehicle?): String =
+    homeText(home, "typeName", "type", "vehicleType").ifBlank { vehicle?.vehicleModelText().orEmpty() }
+
+
+/**
+ * 账号显示名：默认用「用户名」（当前账号取 user_info 的昵称），不再回退到账号 ID，
+ * 也不显示「测试账号」这类内部备注。取不到昵称时才用用户自己填的备注，最后才是占位。
+ */
+@Composable
+internal fun homeAccountLabel(account: CouiAccount, state: CouiState, index: Int = -1): String {
+    // 每个账号都要有名字（用户要求：不是只有当前账号才显示名称）。
+    // 顺序：当前账号的实时昵称 → 账号里存下的用户名/备注 → 「账号 N」。
+    if (account.id == state.currentAccountId) {
+        val nickname = homeText(state.obj("user_info"), "nickName", "nickname", "userName").trim()
+            .ifBlank {
+                homeText(state.obj("account_uid_like").optJSONObject("ps0004_01_002_VO")
+                    ?: JSONObject(), "nickName", "nickname", "userName").trim()
+            }
+        if (nickname.isNotBlank()) return nickname
+    }
+    // 备注可能是内部的「测试账号」这类占位名（也可能带空格/后缀），一律不作为显示名；
+    // 同样绝不回落到账号 ID。
+    val stored = account.name.trim().takeIf {
+        it.isNotBlank() && it != account.userid && !it.contains("测试账号")
+    }
+    if (stored != null) return stored
+    return if (index >= 0) stringResource(R.string.chf_account_number, index + 1)
+    else stringResource(R.string.chf_account)
+}
+
+
+/**
+ * 车辆选择行摘要：车架号 + 车主名（原版换车面板把「属主」单列一行，用户要求并进这一行）。
+ * 共享车（别人分享给我的）改成「被共享账号：<分享人>」，语义是「这车不属于当前账号」。
+ */
+@Composable
+private fun vehicleRowSummary(vehicle: CouiVehicle, state: CouiState): String {
+    val vinText = vehicle.vin
+    return if (vehicle.isSharedVehicle()) {
+        "$vinText · " + stringResource(R.string.home_shared_account, homeSharedFromText(vehicle))
+    } else {
+        val owner = state.accounts.firstOrNull { it.id == vehicle.ownerAccountId }
+        val ownerLabel = owner?.let { homeAccountLabel(it, state, state.accounts.indexOfFirst { a -> a.id == it.id }) }
+            ?: stringResource(R.string.home_unknown)
+        "$vinText · " + stringResource(R.string.home_owner_name, ownerLabel)
+    }
+}
+
+/** 共享车的来源名：vehicle/list 的 shareNickName 是「分享给我的人」的昵称，缺了写「他人」。 */
+@Composable
+private fun homeSharedFromText(vehicle: CouiVehicle): String =
+    homeText(vehicle.raw, "shareNickName", "shareNick").ifBlank { stringResource(R.string.chf_other_person) }
+
+
+/**
+ * 车辆样式选择的变更计数：设置页保存后主页 hero 必须立刻换成新资源（不依赖一次网络刷新）。
+ *
+ * 用 OnSharedPreferenceChangeListener 而不是轮询：写盘即回调，开销只有一次 prefs 读。
+ */
+@Composable
+private fun rememberVehicleStyleRevision(): Int {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences(CouiVehicleStyle.PREFS, 0) }
+    var revision by remember(prefs) { mutableIntStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return revision
+}
+
+
+/**
+ * `coui_ui` 偏好的变更计数：换车面板的过滤口径、主题色等都要在面板里改完就生效，
+ * 不能等一次网络刷新。用 prefs 监听（回调即写盘后触发）。
+ */
+@Composable
+private fun rememberUiPrefsRevision(): Int {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("coui_ui", 0) }
+    var revision by remember(prefs) { mutableIntStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return revision
+}
+
+
+/** 显隐状态只保留可见性；真实地址和坐标不会被放进隐藏占位的语义树。 */
+internal data class CouiMapVisibility(
+    val shown: Boolean,
+    val ready: Boolean,
+    val busy: Boolean,
+    val toggle: () -> Unit,
+)
+
+/** 原版 mapPreference：home 与 ride 独立持久化；当前会话每条轨迹保留自己的覆盖。 */
+private object CouiLocationPrivacy {
+    private const val KEY = "zeeho.map-visibility.v1"
+    private val mutex = Mutex()
+    private var initialRideShown: Boolean? = null
+    private val rides = mutableMapOf<List<String>, Boolean>()
+
+    suspend fun read(context: android.content.Context, kind: String, identity: List<String>): Boolean =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val value = PanelStore.get(context, KEY)
+                val saved = value?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+                if (kind == "home") saved.opt("home") == true else {
+                    if (initialRideShown == null) initialRideShown = saved.opt("ride") == true
+                    rides[identity] ?: (initialRideShown == true)
+                }
+            }
+        }
+
+    suspend fun write(context: android.content.Context, kind: String, identity: List<String>, shown: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                // 读取失败或旧 JSON 损坏时保留原件，不能拿空对象覆盖用户的另一项偏好。
+                val snapshot = PanelStore.readState(context, KEY)
+                if (!snapshot.available) return@withLock false
+                val saved = if (snapshot.value == null) JSONObject()
+                    else runCatching { JSONObject(snapshot.value) }.getOrNull() ?: return@withLock false
+                saved.put(kind, shown)
+                val ok = PanelStore.put(context, KEY, saved.toString())
+                if (ok && kind == "ride") rides[identity] = shown
+                ok
+            }
+        }
+}
+
+@Composable
+internal fun rememberCouiMapVisibility(kind: String, identity: List<String>): CouiMapVisibility {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var shown by remember(kind, identity) { mutableStateOf(false) }
+    var ready by remember(kind, identity) { mutableStateOf(false) }
+    var saving by remember(kind, identity) { mutableStateOf(false) }
+    LaunchedEffect(kind, identity) {
+        shown = CouiLocationPrivacy.read(context, kind, identity)
+        ready = true
+    }
+    return CouiMapVisibility(shown, ready, saving) {
+        if (ready && !saving) {
+            val target = !shown
+            // 隐藏立即生效；显示则先确认持久化成功，避免保存失败仍意外暴露地图。
+            if (!target) shown = false
+            saving = true
+            scope.launch {
+                try {
+                    if (CouiLocationPrivacy.write(context, kind, identity, target)) shown = target
+                    else android.widget.Toast.makeText(context, R.string.cp_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) {
+                    android.widget.Toast.makeText(context, R.string.cp_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                } finally { saving = false }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CouiMapPrivacyButton(visibility: CouiMapVisibility, track: Boolean, modifier: Modifier = Modifier) {
+    val label = stringResource(when {
+        track && visibility.shown -> R.string.cp_hide_track
+        track -> R.string.cp_show_track
+        visibility.shown -> R.string.cp_hide_location
+        else -> R.string.cp_show_location
+    })
+    IconButton(onClick = visibility.toggle, enabled = visibility.ready && !visibility.busy, modifier = modifier) {
+        Icon(if (visibility.shown) COUIIcons.Hide else COUIIcons.Show, label)
+    }
+}

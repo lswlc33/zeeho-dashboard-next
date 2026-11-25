@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 扁平胶囊底：锁车/坐垫状态与信息标签共用。固定浅色，不随系统夜间模式（深色见 widget_pill_dark）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FFEDF0F3" />
+    <corners android:radius="100dp" />
+</shape>
