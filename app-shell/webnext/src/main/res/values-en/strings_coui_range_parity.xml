@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crp_title">Remaining range</string>
+    <string name="crp_source">Range source</string>
+    <string name="crp_default">App default</string>
+    <string name="crp_custom">Custom range</string>
+    <string name="crp_estimated">Software estimate</string>
+    <string name="crp_full_title">Full battery range (km)</string>
+    <string name="crp_full_hint">Enter a distance above 0 and at most 2000 km</string>
+    <string name="crp_save">Save range settings</string>
+    <string name="crp_invalid">Enter a full battery range above 0 and at most 2000 km</string>
+    <string name="crp_save_failed">Range settings could not be saved. Please retry.</string>
+    <string name="crp_approx">About %1$s</string>
+    <string name="crp_reserve_note">Custom and software estimates reserve 5% charge. Recharge promptly at the reserve level.</string>
+    <string name="crp_previous">Based on the previous complete discharge cycle</string>
+    <string name="crp_current">Based on the current valid discharge window</string>
+    <string name="crp_no_history">Software estimates need valid charge endpoint mileage and at least 5% discharge.</string>
+    <string name="crp_widget_depleted">Empty</string>
+    <string name="crp_widget_reserve">Reserve</string>
+</resources>

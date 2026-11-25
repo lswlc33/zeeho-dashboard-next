@@ -2,6 +2,8 @@ package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,7 +24,7 @@ internal data class CouiJournalRow(
     val json: JSONObject,
     val searchText: String,
 )
-internal data class CouiJournalPage(val rows: List<CouiJournalRow>, val next: String, val generation: Long)
+internal data class CouiJournalPage(val rows: List<CouiJournalRow>, val next: String, val generation: Long, val scanned: Int = rows.size)
 internal data class CouiStorageSize(val id: String, val title: Int, val bytes: Long?, val files: Long?)
 internal data class CouiAutoAccount(
     val id: String,
@@ -47,20 +49,57 @@ internal data class CouiAutoSnapshot(
 
 /** 只经原生 journal 查询，不打开私有日志文件；展示前再遮蔽 token 和已知凭据原值。 */
 internal object CouiLogReader {
-    suspend fun read(context: Context, after: String, secrets: List<String>): CouiJournalPage = withContext(Dispatchers.IO) {
-        val root = JSONObject(AppLog.readJson(context, after, 120))
-        require(!root.optBoolean("resetRequired"))
+    suspend fun read(context: Context, after: String, secrets: List<String>, limit: Int = 120): CouiJournalPage = withContext(Dispatchers.IO) {
+        require(limit in 1..CouiLogSearch.PAGE_SIZE)
+        currentCoroutineContext().ensureActive()
+        val root = try { JSONObject(AppLog.readJson(context, after, limit)) }
+        catch (failure: IOException) {
+            if (failure.message == "cursor_expired") throw CouiLogSearch.Invalidated()
+            throw failure
+        }
+        currentCoroutineContext().ensureActive()
+        if (root.optBoolean("resetRequired")) throw CouiLogSearch.Invalidated()
         val rows = root.optJSONArray("entries") ?: throw IOException("journal_shape")
         val result = ArrayList<CouiJournalRow>()
         for (index in 0 until rows.length()) {
+            currentCoroutineContext().ensureActive()
             val input = rows.optJSONObject(index) ?: continue
             val clean = scrub(context, input, secrets) as? JSONObject ?: continue
-            val text = clean.toString()
+            // 同时保留 JSON 字段和实际字符串值；带引号/换行的正文也能按用户看到的内容搜索。
+            val text = buildString {
+                append(clean.toString())
+                fun appendValues(value: Any?) {
+                    when (value) {
+                        is JSONObject -> value.keys().forEach { appendValues(value.opt(it)) }
+                        is JSONArray -> for (i in 0 until value.length()) appendValues(value.opt(i))
+                        is String -> { append('\n'); append(value) }
+                    }
+                }
+                appendValues(clean)
+            }
             result += CouiJournalRow(clean.optString("id"), clean.optString("accountId"), clean.optString("account"),
                 clean.optString("title"), clean.optLong("at"), clean.optString("kind"), clean.optString("level"),
                 clean.optString("category"), clean, text)
         }
-        CouiJournalPage(result, root.optString("nextAfter"), root.optLong("generation", -1))
+        CouiJournalPage(result, root.optString("nextAfter"), root.optLong("generation", -1), rows.length())
+    }
+
+    suspend fun search(
+        context: Context,
+        query: String,
+        secrets: List<String>,
+        current: () -> Boolean,
+        publish: suspend (CouiLogSearch.Progress<CouiJournalRow>) -> Unit,
+    ) = withContext(Dispatchers.Default) {
+        CouiLogSearch.scan(query,
+            read = { after, limit ->
+                val page = read(context, after, secrets, limit)
+                CouiLogSearch.Page(page.rows, page.next, page.generation, page.scanned)
+            },
+            id = CouiJournalRow::id, text = CouiJournalRow::searchText,
+            current = current,
+            publish = { progress -> withContext(Dispatchers.Main.immediate) { if (current()) publish(progress) } },
+        )
     }
 
     fun safeText(context: Context, text: String, secrets: List<String>): String {

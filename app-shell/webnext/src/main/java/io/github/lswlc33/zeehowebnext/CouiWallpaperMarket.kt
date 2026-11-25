@@ -1,6 +1,9 @@
 package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -189,6 +192,7 @@ private data class MarketComment(
 private data class MarketFavorite(val favorited: Boolean, val disliked: Boolean, val favorites: Long, val dislikes: Long)
 
 private data class MarketPending(val item: MarketItem, val apply: Boolean)
+private data class MarketTransfer(val frame: WallpaperIdentity, val officialId: String)
 
 /** 作者主页数据：GET /users/{publicId} 的字段（name/followers/likes/self/following）。 */
 private data class MarketAuthor(
@@ -212,18 +216,14 @@ private data class MarketReply(
 private data class MarketPlan(val manifest: MarketManifest, val files: Map<String, String>)
 
 /** 已捕获的「我的账号 + 车辆属主 + 车辆」三元组；上传只允许用属主凭据。 */
-private class MarketFrame(
-    val account: CouiAccount,
-    val owner: CouiAccount,
-    val vin: String,
-    val session: NativeStore.Session,
-)
+private typealias MarketFrame = WallpaperIdentity
 
 // ---------------------------------------------------------------------------
 // 市场客户端（阻塞实现；调用点自己切 Dispatchers.IO）
 // ---------------------------------------------------------------------------
 
-private class MarketApi(context: Context) {
+private class MarketApi(context: Context, private val isCurrent: () -> Boolean) {
+    private fun checkMutation() { if (!isCurrent() || Thread.currentThread().isInterrupted) throw CancellationException("STALE_WALLPAPER_MARKET") }
     private val app = context.applicationContext
     private val sessions = LinkedHashMap<String, String>()
     private val expiries = HashMap<String, Long>()
@@ -271,7 +271,10 @@ private class MarketApi(context: Context) {
         require(body.size <= 16 * 1024 * 1024 - 65536) { "整套壁纸超出 16MB 限制" }
         val reply = sendMultipart(base, "/wallpapers", body, boundary, token)
         if (reply.status !in 200..299) throw MarketError(reply.status, marketServerError(reply.body))
-        return runCatching { JSONObject(marketText(reply.body)) }.getOrElse { throw MarketError(reply.status) }
+        checkMutation()
+        val json = runCatching { JSONObject(marketText(reply.body)) }.getOrElse { throw MarketError(reply.status) }
+        if (json.opt("data") == false || json.opt("ok") == false) throw MarketError(reply.status, marketServerError(reply.body))
+        return json
     }
 
     fun list(base: String, token: String, filter: String, cursor: String?): MarketPage {
@@ -378,7 +381,12 @@ private class MarketApi(context: Context) {
             if (answered.status == 401) forget(base, token)
         }
         if (answered.status !in 200..299) throw MarketError(answered.status, marketServerError(answered.body))
-        return runCatching { JSONObject(marketText(answered.body)) }.getOrElse { throw MarketError(answered.status) }
+        val json = runCatching { JSONObject(marketText(answered.body)) }.getOrElse { throw MarketError(answered.status) }
+        if (method != "GET") {
+            checkMutation()
+            if (json.opt("data") == false || json.opt("ok") == false) throw MarketError(answered.status, marketServerError(answered.body))
+        }
+        return json
     }
 
     /** 会话票据：同一 (base, token) 缓存到 expiresAt，不足 30 秒余量就重新核验。 */
@@ -436,7 +444,9 @@ private class MarketApi(context: Context) {
     }
 
     private fun sendMultipart(base: String, path: String, body: ByteArray, boundary: String, token: String): Reply {
+        checkMutation()
         val ticket = session(base, token)
+        checkMutation()
         val url = try { URL(base + path) } catch (_: Exception) { throw MarketConfigError() }
         if (url.protocol != "https" || url.userInfo != null || (url.port != -1 && url.port != 443) || !url.host.orEmpty().contains('.'))
             throw MarketConfigError()
@@ -454,7 +464,14 @@ private class MarketApi(context: Context) {
                 doOutput = true
                 setFixedLengthStreamingMode(body.size)
             }
-            connection.outputStream.use { it.write(body) }
+            connection.outputStream.use { output ->
+                var offset = 0
+                while (offset < body.size) {
+                    checkMutation()
+                    val count = minOf(32768, body.size - offset)
+                    output.write(body, offset, count); offset += count
+                }
+            }
             val status = connection.responseCode
             val output = java.io.ByteArrayOutputStream()
             (if (status >= 400) connection.errorStream else connection.inputStream)?.use { input ->
@@ -486,6 +503,7 @@ private class MarketApi(context: Context) {
         ticket: String?,
         bearer: String?,
     ): Reply {
+        if (method != "GET") checkMutation()
         val url = try { URL(base + path) } catch (_: Exception) { throw MarketConfigError() }
         if (url.protocol != "https" || url.userInfo != null || (url.port != -1 && url.port != 443) || !url.host.orEmpty().contains('.'))
             throw MarketConfigError()
@@ -507,6 +525,7 @@ private class MarketApi(context: Context) {
                 connection.setFixedLengthStreamingMode(body.size)
                 connection.outputStream.use { it.write(body) }
             }
+            if (method != "GET") checkMutation()
             val status = connection.responseCode
             val output = ByteArrayOutputStream()
             (if (status >= 400) connection.errorStream else connection.inputStream)?.use { input ->
@@ -653,7 +672,7 @@ private fun marketManifest(raw: JSONObject?): MarketManifest? {
 }
 
 private fun marketSize(value: Double): Int? =
-    if (value.isFinite() && value > 0 && value <= 4096) value.toInt().coerceAtLeast(1) else null
+    if (value.isFinite() && value > 0 && value <= 4096) kotlin.math.round(value).toInt().coerceAtLeast(1) else null
 
 private fun marketAudit(raw: JSONObject?): Int? {
     if (raw == null) return null
@@ -718,11 +737,15 @@ private fun marketDecode(bytes: ByteArray): Bitmap? {
 }
 
 /**
- * 按清单合成官方上传需要的两张图：整屏 1024×600 + 速度卡 307×460。
- * 原版会再按车机实际分辨率重采样；本页没有仪表分辨率探测，统一落到官方上传口径。
+ * 清单先合成，再按共享车辆画布策略重采样；本地传输用 PNG，官方上传用 JPEG。
  */
-private fun marketCompose(plan: MarketPlan): Pair<CouiWallpaperUpload.Image, CouiWallpaperUpload.Image?>? {
+private fun marketCompose(plan: MarketPlan, canvas: WallpaperCanvas, png: Boolean = false): Pair<CouiWallpaperUpload.Image, CouiWallpaperUpload.Image?>? {
     val manifest = plan.manifest
+    fun encode(bitmap: Bitmap): ByteArray? {
+        val output = ByteArrayOutputStream()
+        if (!bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 92, output)) return null
+        return output.toByteArray().takeIf { it.size in 1..4 * 1024 * 1024 }
+    }
     fun layerSource(layer: MarketLayer, legacy: String): Bitmap? {
         val name = if (manifest.v >= 2) marketSourceFile(layer.source, manifest.v) else legacy
         val bytes = marketBase64(plan.files[name]) ?: return null
@@ -733,20 +756,20 @@ private fun marketCompose(plan: MarketPlan): Pair<CouiWallpaperUpload.Image, Cou
     val mainSource = layerSource(mainLayer, "main.jpg") ?: return null
     val mainDrawn = marketDraw(mainSource, manifest.canvasW, manifest.canvasH,
         mainLayer.zoom, mainLayer.panX, mainLayer.panY)
-    val mainFit = if (manifest.canvasW == 1024 && manifest.canvasH == 600) mainDrawn
-        else marketCover(mainDrawn, 1024, 600)
-    val mainBytes = marketJpeg(mainFit) ?: return null
+    val mainFit = if (manifest.canvasW == canvas.width && manifest.canvasH == canvas.height) mainDrawn
+        else marketCover(mainDrawn, canvas.width, canvas.height)
+    val mainBytes = encode(mainFit) ?: return null
 
     var speedBytes: ByteArray? = null
     if (manifest.layers.size == 2) {
         val layer = manifest.layers[1]
         val source = layerSource(layer, "speed.jpg") ?: return null
         val drawn = marketDraw(source, manifest.boxW, manifest.boxH, layer.zoom, layer.panX, layer.panY)
-        val card = if (manifest.boxW == 307 && manifest.boxH == 460) drawn else marketCover(drawn, 307, 460)
-        speedBytes = marketJpeg(card) ?: return null
+        val card = if (manifest.boxW == canvas.speed.pixelWidth && manifest.boxH == canvas.speed.pixelHeight) drawn else marketCover(drawn, canvas.speed.pixelWidth, canvas.speed.pixelHeight)
+        speedBytes = encode(card) ?: return null
     }
-    val main = CouiWallpaperUpload.Image("wallpaper-1024x600.jpg", mainBytes, 1024, 600)
-    val speed = speedBytes?.let { CouiWallpaperUpload.Image("wallpaper-307x460.jpg", it, 307, 460) }
+    val main = CouiWallpaperUpload.Image(if (png) "wallpaper-main.png" else "wallpaper-main.jpg", mainBytes, canvas.width, canvas.height)
+    val speed = speedBytes?.let { CouiWallpaperUpload.Image(if (png) "wallpaper-speed.png" else "wallpaper-speed.jpg", it, canvas.speed.pixelWidth, canvas.speed.pixelHeight) }
     return main to speed
 }
 
@@ -771,26 +794,12 @@ private fun marketFiles(root: JSONObject): Map<String, String> {
 // ---------------------------------------------------------------------------
 
 private fun marketCaptureFrame(context: Context, repository: CouiRepository): MarketFrame? {
-    val state = repository.state.value
-    if (state.demo) return null
-    val account = state.account ?: return null
-    val vehicle = state.vehicle ?: return null
-    val owner = state.accounts.firstOrNull { it.id == vehicle.ownerAccountId } ?: return null
-    if (account.token.isBlank() || owner.token.isBlank()) return null
-    return MarketFrame(account, owner, vehicle.vin, NativeStore.snapshot(context))
+    val session = NativeStore.receiptSnapshot() ?: return null
+    return captureWallpaperIdentity(repository.state.value, session)
 }
 
-/** 与 CouiWallpaperPage 的 wallCurrent 同口径：账号/属主/车辆/prefs 回执任一变化就丢弃结果。 */
-private fun marketFrameCurrent(repository: CouiRepository, frame: MarketFrame): Boolean {
-    val state = repository.state.value
-    val vehicle = state.vehicle ?: return false
-    return !state.demo && state.account == frame.account && vehicle.vin == frame.vin &&
-        vehicle.ownerAccountId == frame.owner.id && state.accounts.any { it == frame.owner } &&
-        frame.session.accountId == frame.account.id && frame.session.token == frame.account.token &&
-        frame.session.uid == frame.account.userid && frame.session.vin == frame.vin &&
-        frame.session.vehicleAccountId == frame.owner.id && frame.session.vehicleToken == frame.owner.token &&
-        frame.session.vehicleUid == frame.owner.userid && NativeStore.receiptState(frame.session) == 1
-}
+private fun marketFrameCurrent(repository: CouiRepository, frame: MarketFrame): Boolean =
+    wallpaperIdentityCurrent(repository.state.value, frame)
 
 private fun marketSha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
     .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
@@ -955,12 +964,48 @@ fun CouiWallpaperMarketTab(
 ) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
-    val ui = remember { MarketUi() }
-    val scope = rememberCoroutineScope()
-    val api = remember(context.applicationContext) { MarketApi(context.applicationContext) }
+    val nativeSession = rememberWallpaperSession(state)
+    val vehicleIdentity = listOf(state.account, state.vehicle?.ownerAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch, nativeSession?.epoch, nativeSession?.vehicleEpoch)
+    val ui = remember(vehicleIdentity) { MarketUi() }
+    val parentScope = rememberCoroutineScope()
+    val scope = remember(vehicleIdentity) { kotlinx.coroutines.CoroutineScope(parentScope.coroutineContext + kotlinx.coroutines.SupervisorJob(parentScope.coroutineContext[kotlinx.coroutines.Job])) }
+    androidx.compose.runtime.DisposableEffect(scope) { onDispose { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() } }
+    val api = remember(vehicleIdentity, state.accountEpoch, state.vehicleEpoch) {
+        val captured = state
+        MarketApi(context.applicationContext) {
+            val now = repository.state.value
+            !now.demo && now.account != null && now.account == captured.account &&
+                now.selectedVin == captured.selectedVin && now.vehicle?.ownerAccountId == captured.vehicle?.ownerAccountId &&
+                now.accountEpoch == captured.accountEpoch && now.vehicleEpoch == captured.vehicleEpoch &&
+                (nativeSession?.let { NativeStore.receiptState(it) == 1 } ?: (now.vehicle == null))
+        }
+    }
     val account = state.account
     val token = account?.token.orEmpty()
     val identity = if (state.demo) "" else account?.let { "${it.id}|${it.userid}|${it.token}" }.orEmpty()
+
+    var nativePending by remember { mutableStateOf<MarketTransfer?>(null) }
+    val localSlot = remember(vehicleIdentity) { (java.security.SecureRandom().nextInt(10) + 1).toString() }
+    val nativeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val transfer = nativePending; nativePending = null
+        if (transfer != null && result.resultCode == android.app.Activity.RESULT_OK &&
+            marketFrameCurrent(repository, transfer.frame) &&
+            CouiWallpaperReceipt.consume(result.data, transfer.frame.session, transfer.officialId)) {
+            ui.message = context.getString(R.string.cwp_local_verified)
+            if (transfer.officialId.isNotEmpty()) scope.launch {
+                ui.saving = true
+                try {
+                    val synced = syncVerifiedWallpaper(repository, transfer.frame.session, transfer.officialId) {
+                        marketFrameCurrent(repository, transfer.frame)
+                    }
+                    if (marketFrameCurrent(repository, transfer.frame)) ui.message = context.getString(
+                        if (synced) R.string.cwp_local_verified else R.string.cwp_cloud_pending)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { if (marketFrameCurrent(repository, transfer.frame)) ui.message = context.getString(R.string.cwp_cloud_pending) }
+                finally { ui.saving = false }
+            }
+        }
+    }
 
     fun halt(text: String) { ui.message = text }
 
@@ -1205,9 +1250,9 @@ fun CouiWallpaperMarketTab(
         }
     }
 
-    /** 保存方案 / 应用：取 bundle → 合成 → 上传官方 → 审核通过才允许下发车机。 */
+    /** 车主保存/审核后原生直传；共享车只本机打包，两个分支都等待真实 VERIFY。 */
     fun execute(action: MarketPending) {
-        if (ui.saving) return
+        if (ui.saving || nativePending != null) return
         scope.launch {
             ui.saving = true; ui.message = ""; ui.progress = null; ui.stage = ""
             val frame = try {
@@ -1217,16 +1262,32 @@ fun CouiWallpaperMarketTab(
             }
             try {
                 if (!marketFrameCurrent(repository, frame)) throw MarketHalt(context.getString(R.string.mk_stale))
-                if (repository.state.value.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true"))
-                    throw MarketHalt(context.getString(R.string.mk_shared_car))
+                val shared = repository.state.value.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")
                 ui.stage = context.getString(R.string.mk_downloading)
                 val bundle = withContext(Dispatchers.IO) { api.bundle(api.base(), frame.account.token, action.item.id) }
                 if (!marketFrameCurrent(repository, frame)) throw MarketHalt(context.getString(R.string.mk_stale))
                 val manifest = marketManifest(bundle.optJSONObject("manifest")) ?: action.item.manifest
                     ?: throw MarketHalt(context.getString(R.string.mk_plan_invalid))
-                val images = withContext(Dispatchers.IO) { marketCompose(MarketPlan(manifest, marketFiles(bundle))) }
+                val canvas = couiWallpaperCanvas(repository.state.value) ?: throw MarketHalt(context.getString(R.string.cwp_canvas_unknown))
+                val images = withContext(Dispatchers.IO) { marketCompose(MarketPlan(manifest, marketFiles(bundle)), canvas, png = shared) }
                     ?: throw MarketHalt(context.getString(R.string.mk_plan_invalid))
                 if (!marketFrameCurrent(repository, frame)) throw MarketHalt(context.getString(R.string.mk_stale))
+                if (shared) {
+                    // 共享车辆仅用市场源图本机打包，不调用官方 save/use/report。
+                    val home = repository.call("vehicle_home", isCurrent = { marketFrameCurrent(repository, frame) })
+                    if (!marketFrameCurrent(repository, frame)) throw MarketHalt(context.getString(R.string.mk_stale))
+                    if (!home.ok) throw MarketHalt(context.getString(R.string.cwp_connection_missing))
+                    var intent: Intent? = null
+                    try {
+                        intent = couiWallpaperLocalIntent(context, frame, canvas, home.obj(), localSlot, images.first, images.second, manual = true)
+                        nativePending = MarketTransfer(frame, "")
+                        nativeLauncher.launch(intent)
+                    } catch (failure: Exception) {
+                        intent?.let(WallpaperActivity::discardEntry); nativePending = null
+                        throw MarketHalt(context.getString(R.string.cw_exp_launch_failed))
+                    }
+                    return@launch
+                }
                 // 上传只发一次：先落不可撤销的尝试记录，网络结果未知时不能重发。
                 val ticket = marketUploadTicket(frame, images.first.bytes, images.second?.bytes)
                 val recorded = withContext(Dispatchers.IO) {
@@ -1239,7 +1300,7 @@ fun CouiWallpaperMarketTab(
                 if (!recorded) throw MarketHalt(context.getString(R.string.mk_upload_unknown))
                 ui.stage = context.getString(R.string.mk_uploading)
                 val outcome = CouiWallpaperUpload.upload(frame.vin, frame.owner.token, manifest.name,
-                    images.first, images.second) { marketFrameCurrent(repository, frame) }
+                    images.first, images.second, canvas) { wallpaperCloudWritable(repository.state.value, frame) }
                 if (outcome.unknown) throw MarketHalt(context.getString(R.string.mk_upload_unknown))
                 if (!outcome.accepted) throw MarketHalt(
                     context.getString(R.string.mk_upload_failed, outcome.message.ifBlank { outcome.code })
@@ -1260,49 +1321,20 @@ fun CouiWallpaperMarketTab(
                     ui.selected = null; ui.detail = null; ui.reload++
                     return@launch
                 }
-                ui.stage = context.getString(R.string.mk_apply_submitting)
-                val sent = repository.call("wallpaper_use",
-                    body = JSONObject().put("wallpaperId", outcome.wallpaperId).put("vinNo", frame.vin))
+                // 车主作品已通过审核：仍交原生 Wi-Fi，只有真实 VERIFY 后才 use→report。
+                val home = repository.call("vehicle_home", isCurrent = { marketFrameCurrent(repository, frame) })
                 if (!marketFrameCurrent(repository, frame)) throw MarketHalt(context.getString(R.string.mk_stale))
-                if (!sent.ok) throw MarketHalt(context.getString(R.string.mk_progress_unknown))
-                val recordId = when (val data = sent.data) {
-                    is JSONObject -> data.opt("recordId") ?: data.opt("id")
-                    else -> data
-                }?.toString().orEmpty()
-                if (!recordId.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")))
-                    throw MarketHalt(context.getString(R.string.mk_progress_unknown))
-                ui.stage = ""
-                ui.message = context.getString(R.string.mk_apply_accepted)
-                for (attempt in 0 until 20) {
-                    delay(1500)
+                if (!home.ok || record == null) throw MarketHalt(context.getString(R.string.cwp_connection_missing))
+                val spec = WallpaperActivity.Spec.parse(couiWallpaperNativeSpec(record, home.obj(), frame.vin))
+                if (spec.profile == null) throw MarketHalt(context.getString(R.string.cwp_connection_missing))
+                val intent = WallpaperActivity.entryIntent(context, frame.session, spec, outcome.wallpaperId)
+                try {
                     if (!marketFrameCurrent(repository, frame)) throw MarketHalt(context.getString(R.string.mk_stale))
-                    val polled = repository.call("wallpaper_progress", mapOf("recordId" to recordId))
-                    if (!polled.ok || polled.data !is JSONObject) continue
-                    val data = polled.obj()
-                    val percent = listOf("percent", "progress", "rate", "schedule").firstNotNullOfOrNull { key ->
-                        when (val value = data.opt(key)) {
-                            is Number -> value.toDouble().takeIf(Double::isFinite)
-                            is String -> value.toDoubleOrNull()?.takeIf(Double::isFinite)
-                            else -> null
-                        }
-                    }
-                    ui.progress = percent?.coerceIn(0.0, 100.0)?.div(100)?.toFloat()
-                    val status = data.optString("status").ifBlank {
-                        data.optString("state").ifBlank { data.optString("progressStatus") }
-                    }.lowercase()
-                    val failed = data.opt("success") == false || data.opt("failed") == true ||
-                        status in setOf("fail", "failed", "failure", "error", "cancel", "canceled", "cancelled")
-                    val success = !failed && (data.opt("success") == true || data.opt("succeeded") == true ||
-                        status in setOf("success", "succeed", "succeeded", "ok"))
-                    if (failed || success) {
-                        halt(context.getString(if (success) R.string.mk_progress_success else R.string.mk_progress_failed))
-                        ui.selected = null; ui.detail = null; ui.reload++
-                        return@launch
-                    }
-                    if (data.opt("done") == true || data.opt("finish") == true || percent != null && percent >= 100) break
+                    nativePending = MarketTransfer(frame, outcome.wallpaperId)
+                    nativeLauncher.launch(intent)
+                } catch (failure: Exception) {
+                    WallpaperActivity.discardEntry(intent); nativePending = null; throw failure
                 }
-                halt(context.getString(R.string.mk_progress_timeout))
-                ui.selected = null; ui.detail = null; ui.reload++
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: MarketHalt) {
@@ -1317,7 +1349,7 @@ fun CouiWallpaperMarketTab(
 
     // ---- 取数 ----
     // 列表：身份 / 筛选变化时重取；翻页由 loadMoreItems 追加。
-    LaunchedEffect(identity, ui.filter, ui.reload) {
+    LaunchedEffect(identity, vehicleIdentity, ui.filter, ui.reload) {
         val filter = ui.filter
         if (identity.isEmpty()) {
             ui.items = emptyList(); ui.next = null; ui.loaded = false; ui.loading = false
@@ -1339,7 +1371,7 @@ fun CouiWallpaperMarketTab(
     }
 
     // 详情 + 首页评论：打开卡片或手动重试时触发；评论的「更多」由 loadMoreComments 追加。
-    LaunchedEffect(identity, ui.selected?.id, ui.detailReload) {
+    LaunchedEffect(identity, vehicleIdentity, ui.selected?.id, ui.detailReload) {
         val item = ui.selected ?: return@LaunchedEffect
         if (identity.isEmpty()) return@LaunchedEffect
         ui.detailLoading = true; ui.detailError = ""; ui.detail = item

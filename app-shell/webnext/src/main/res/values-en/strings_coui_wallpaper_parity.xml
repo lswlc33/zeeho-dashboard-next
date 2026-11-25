@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cwp_canvas">Vehicle canvas</string>
+    <string name="cwp_canvas_unknown">No reliable wallpaper dimensions yet. Refresh vehicle data.</string>
+    <string name="cwp_manual_mode">Connect manually</string>
+    <string name="cwp_manual_hint">Connect to the vehicle hotspot first. The exact Wi-Fi name and local vehicle route must match. Shared vehicles allow local operations only.</string>
+    <string name="cwp_auto_hint">Prepare local images, then connect and confirm delivery on the native screen.</string>
+    <string name="cwp_connection">Local connection</string>
+    <string name="cwp_connection_missing">Refresh this vehicle’s pairing data. A valid hotspot name and supported vehicle address are required.</string>
+    <string name="cwp_package_confirm">Package and review delivery</string>
+    <string name="cwp_choose_crop">Choose a local image and adjust the crop</string>
+    <string name="cwp_crop_zoom">Crop zoom</string>
+    <string name="cwp_crop_horizontal">Horizontal position</string>
+    <string name="cwp_crop_vertical">Vertical position</string>
+    <string name="cwp_remove_image">Remove this image</string>
+    <string name="cwp_cropping">Preparing crop preview…</string>
+    <string name="cwp_crop_timeout">Crop timed out. The read was cancelled.</string>
+    <string name="cwp_packaging">Packaging and validating images locally…</string>
+    <string name="cwp_prepare_timeout">Preparation timed out and was cancelled. Nothing was sent.</string>
+    <string name="cwp_local_verified">Vehicle confirmed the wallpaper</string>
+    <string name="cwp_cloud_pending">Vehicle confirmed the wallpaper. Cloud status has not synced yet.</string>
+</resources>

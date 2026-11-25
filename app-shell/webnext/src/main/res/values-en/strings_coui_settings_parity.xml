@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cvp_lane_assist">Lane change assist</string>
+    <string name="cvp_reverse_image">Reversing camera</string>
+    <string name="cvp_easy_two">Easy ride 2</string>
+    <string name="cvp_phone_reminder">Critical battery phone reminder</string>
+    <string name="cvp_button_test">Custom button test</string>
+    <string name="cvp_button_test_hint">Enter an integer from 0 to 9999, then confirm and read back</string>
+    <string name="cvp_button_test_warning">A test value may change button behavior or be rejected. Park safely before continuing.</string>
+    <string name="cvp_button_unknown">Action %1$d</string>
+    <string name="cvp_watts">%1$d W</string>
+    <string name="cvp_power_gear">%1$d W · Gear %2$s</string>
+    <string name="cvp_preset">Presets</string>
+    <string name="cvp_custom">Custom</string>
+    <string name="cvp_choose_preset">Choose a speed preset</string>
+    <string name="cvp_custom_speed">Custom speed (km/h)</string>
+    <string name="cvp_speed_custom_hint">Presets follow this vehicle’s capabilities. Custom values allow 0–999; acceptance and read-back depend on the vehicle.</string>
+    <string name="cvp_speed_outside">Current value %1$s is outside the presets. Use Custom to send it again.</string>
+    <string name="cvp_test_value">Value to send</string>
+    <string name="cvp_speed_input_hint">Enter an integer from 0 to 999</string>
+    <string name="cvp_button_input_hint">Enter an integer from 0 to 9999</string>
+    <string name="cvp_speed_invalid">Enter an integer from 0 to 999</string>
+    <string name="cvp_button_invalid">Enter an integer from 0 to 9999</string>
+    <string name="cvp_phone_unknown">The vehicle does not provide a reliable switch state. Choose On or Off; the current reminder hours will be preserved.</string>
+    <string name="cvp_phone_state">Current state unknown · Reminder hours %1$s–%2$s</string>
+    <string name="cvp_phone_accepted">The server accepted the reminder setting and a refresh was requested. No reliable switch state is available for verification; check the actual behavior.</string>
+    <string name="cvp_phone_confirm">Vehicle: %1$s\nSetting: %2$s\nCurrent: %3$s\nTarget: %4$s\nThe existing reminder hours will be preserved and the request sent once. No reliable switch read-back is available; server acceptance does not prove the vehicle applied it.</string>
+    <string name="cvp_choose_value">Choose a value</string>
+    <string name="cvp_nfc_hint">Manage vehicle NFC cards and learning mode</string>
+</resources>

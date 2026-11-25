@@ -40,48 +40,86 @@ internal object CouiWallpaperUpload {
     }
     class Uncertain : Exception("UPLOAD_OUTCOME_UNKNOWN")
 
-    /** Read, bound, center-crop and JPEG-compress a selected content URI. */
-    fun crop(context: Context, uri: Uri, width: Int, height: Int): Image {
-        require(width in 1..2048 && height in 1..2048)
+    /** 有界读取，按目标画布裁剪；实验页用 PNG，云上传用 JPEG。 */
+    fun crop(
+        context: Context, uri: Uri, width: Int, height: Int,
+        png: Boolean = false, zoom: Float = 1f, panX: Float = 0f, panY: Float = 0f,
+        isCurrent: () -> Boolean = { true }, inputChanged: (java.io.InputStream?) -> Unit = {},
+    ): Image {
+        require(width in 1..4096 && height in 1..4096)
+        require(zoom.isFinite() && zoom in 1f..4f && panX in -1f..1f && panY in -1f..1f)
+        val deadline = android.os.SystemClock.elapsedRealtime() + 30_000
+        fun checkRead() { check(isCurrent() && !Thread.currentThread().isInterrupted && android.os.SystemClock.elapsedRealtime() < deadline) }
+        checkRead()
         val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            inputChanged(input)
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(16 * 1024)
             while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                require(out.size() + read <= MAX_SOURCE_BYTES) { "SOURCE_TOO_LARGE" }
-                out.write(buffer, 0, read)
+                checkRead()
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(out.size() + count <= MAX_SOURCE_BYTES) { "SOURCE_TOO_LARGE" }
+                out.write(buffer, 0, count)
             }
+            inputChanged(null)
             out.toByteArray()
         } ?: throw FileNotFoundException()
         require(bytes.isNotEmpty())
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= MAX_PIXELS) { "INVALID_IMAGE_DIMENSIONS" }
-        val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, width, height)
+        val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, (width * zoom).toInt(), (height * zoom).toInt())
         val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
         val decoded = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
-        val crop = centerCrop(decoded, width, height)
+        var cropped: Bitmap? = null
         return try {
+            checkRead()
+            cropped = centerCrop(decoded, width, height, zoom, panX, panY)
             val out = ByteArrayOutputStream()
-            check(crop.compress(Bitmap.CompressFormat.JPEG, 90, out))
+            check(cropped.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 90, out))
             val encoded = out.toByteArray()
             require(encoded.size in 1..MAX_OUTPUT_BYTES) { "OUTPUT_TOO_LARGE" }
-            Image("wallpaper-${width}x$height.jpg", encoded, width, height)
+            checkRead()
+            Image("wallpaper-${width}x$height.${if (png) "png" else "jpg"}", encoded, width, height)
         } finally {
-            if (crop !== decoded) crop.recycle()
+            if (cropped !== decoded) cropped?.recycle()
             decoded.recycle()
         }
     }
 
+    /** 编辑器取消/超时会立即关闭 content 流并取消 worker，迟到位图不能重新进入页面。 */
+    suspend fun cropLocal(context: Context, uri: Uri, width: Int, height: Int, zoom: Float, panX: Float, panY: Float,
+        isCurrent: () -> Boolean, png: Boolean = true,
+    ): Image = suspendCancellableCoroutine { continuation ->
+        val input = AtomicReference<java.io.InputStream?>()
+        val future = AtomicReference<Future<*>?>()
+        continuation.invokeOnCancellation {
+            runCatching { input.getAndSet(null)?.close() }
+            future.getAndSet(null)?.cancel(true)
+        }
+        future.set(executor.submit {
+            try {
+                val image = crop(context, uri, width, height, png, zoom, panX, panY,
+                    { continuation.isActive && isCurrent() }, { stream ->
+                        input.set(stream)
+                        if (!continuation.isActive) { input.getAndSet(null)?.close(); throw CancellationException() }
+                    })
+                if (continuation.isActive) continuation.resume(image)
+            } catch (failure: Exception) { if (continuation.isActive) continuation.resumeWithException(failure) }
+            finally { runCatching { input.getAndSet(null)?.close() } }
+        })
+        if (!continuation.isActive) future.getAndSet(null)?.cancel(true)
+    }
+
     /** Sends exactly one request. A socket/response failure is uncertain and must never trigger auto-retry. */
-    suspend fun upload(vin: String, token: String, name: String, main: Image, speed: Image?, isCurrent: () -> Boolean): Outcome =
+    suspend fun upload(vin: String, token: String, name: String, main: Image, speed: Image?, canvas: WallpaperCanvas, isCurrent: () -> Boolean): Outcome =
         suspendCancellableCoroutine { continuation ->
             require(vin.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}"))) { "INVALID_VIN" }
             require(CouiCredentials.validToken(CouiCredentials.cleanToken(token))) { "INVALID_TOKEN" }
             require(name.isNotBlank() && name.length <= 80 && name.none { it.code < 32 }) { "INVALID_NAME" }
-            require(main.width == 1024 && main.height == 600) { "INVALID_MAIN_IMAGE" }
-            require(speed == null || speed.width == 307 && speed.height == 460) { "INVALID_SPEED_IMAGE" }
+            require(main.width == canvas.width && main.height == canvas.height) { "INVALID_MAIN_IMAGE" }
+            require(speed == null || speed.width == canvas.speed.pixelWidth && speed.height == canvas.speed.pixelHeight) { "INVALID_SPEED_IMAGE" }
             val connectionRef = AtomicReference<HttpURLConnection?>(null)
             val futureRef = AtomicReference<Future<*>?>(null)
             continuation.invokeOnCancellation {
@@ -161,6 +199,7 @@ internal object CouiWallpaperUpload {
         val code = json.opt("code")?.toString().orEmpty()
         if (http !in 200..299) return Outcome(http, code, "", "", unknown = true)
         if (code != "10000") return Outcome(http, code, json.optString("message", "上传失败"), "", unknown = false)
+        if (json.opt("data") == false) return Outcome(http, code, json.optString("message", "上传被拒绝"), "", unknown = false)
         val id = json.opt("data").let { if (it == null || it == org.json.JSONObject.NULL) "" else it.toString() }
         return if (id.matches(Regex("[0-9]+"))) Outcome(http, code, "", id, unknown = false)
             else Outcome(http, code, "服务端已接受上传但未提供有效壁纸 ID；请刷新确认", "", unknown = true)
@@ -189,12 +228,12 @@ internal object CouiWallpaperUpload {
         return (1.0 / scale).toInt().coerceAtLeast(1).let { sample -> Integer.highestOneBit(sample) }
     }
 
-    private fun centerCrop(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
-        val scale = max(targetWidth.toDouble() / source.width, targetHeight.toDouble() / source.height)
+    private fun centerCrop(source: Bitmap, targetWidth: Int, targetHeight: Int, zoom: Float, panX: Float, panY: Float): Bitmap {
+        val scale = max(targetWidth.toDouble() / source.width, targetHeight.toDouble() / source.height) * zoom
         val cropWidth = (targetWidth / scale).toInt().coerceIn(1, source.width)
         val cropHeight = (targetHeight / scale).toInt().coerceIn(1, source.height)
-        val left = (source.width - cropWidth) / 2
-        val top = (source.height - cropHeight) / 2
+        val left = ((source.width - cropWidth) * (panX + 1) / 2).toInt().coerceIn(0, source.width - cropWidth)
+        val top = ((source.height - cropHeight) * (panY + 1) / 2).toInt().coerceIn(0, source.height - cropHeight)
         return Bitmap.createBitmap(source, left, top, cropWidth, cropHeight).let { cropped ->
             if (cropped.width == targetWidth && cropped.height == targetHeight) cropped
             else Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true).also { if (cropped !== source) cropped.recycle() }

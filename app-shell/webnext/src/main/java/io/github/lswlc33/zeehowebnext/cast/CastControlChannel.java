@@ -30,8 +30,8 @@ import javax.crypto.Cipher;
  * {@code 0x80000010} 在 switch 里是负数 {@code -2147483632}——这里用 int 常量直接比较，
  * 不需要区分符号。
  *
- * <p>为什么 RSA 只用 1024：车机固件只认这个长度（CAST.md §10）。不要把它当安全机制，
- * 它的唯一用途是“证明手机确实持有车机发来的 HUID”。
+ * <p>RSA 1024 沿用 Motexa Android 发送端；其他平台使用不同长度，不能据此推定
+ * 所有仪表固件只支持一种密钥。它不提供传输加密或接收端身份认证。
  */
 public final class CastControlChannel {
 
@@ -148,7 +148,7 @@ public final class CastControlChannel {
             case CastWire.MSG_INFO_A:
             case CastWire.MSG_INFO_B:
                 // 通用 ping/ack：type + 1，空 body（u.b 把 65536/67216/131072 合并成一条）
-                send(output, frame.type + 1, null);
+                send(output, frame.type + 1, frame.code, null);
                 return true;
             case CastWire.MSG_CLIENT_INFO_REQUEST:
                 return answerClientInfo(frame, output);
@@ -156,7 +156,7 @@ public final class CastControlChannel {
                 answerSerialCheck(frame, output);
                 return true;
             case CastWire.MSG_RUNNING_LOG:
-                send(output, CastWire.MSG_RUNNING_LOG_ACK, null);
+                send(output, CastWire.MSG_RUNNING_LOG_ACK, frame.code, null);
                 return true;
             case CastWire.MSG_START_SIGNAL:
                 // 单向下发，不回包；手机侧只需知道“车机要开始了”
@@ -211,7 +211,7 @@ public final class CastControlChannel {
             reply.put("supportFunction", 0);
             reply.put("appVersionFingerPrint",
                     Build.FINGERPRINT == null ? "" : Build.FINGERPRINT);
-            send(output, CastWire.MSG_CLIENT_INFO, reply.toString().getBytes(UTF_8));
+            send(output, CastWire.MSG_CLIENT_INFO, frame.code, reply.toString().getBytes(UTF_8));
             listener.onClientInfoAnswered(true);
             return true;
         } catch (IOException error) {
@@ -241,7 +241,7 @@ public final class CastControlChannel {
             // body 不是 JSON：按空 sn 回，让车机自己判错（不在这里断链）
             Log.w(TAG, "serial check body is not json");
         }
-        send(output, CastWire.MSG_SERIAL_ACK, null);
+        send(output, CastWire.MSG_SERIAL_ACK, frame.code, null);
         JSONObject result = new JSONObject();
         try {
             result.put("isOk", true);
@@ -252,12 +252,12 @@ public final class CastControlChannel {
             result.put("client_set", clientSet);
         } catch (Exception ignored) {
         }
-        send(output, CastWire.MSG_SERIAL_RESULT, result.toString().getBytes(UTF_8));
+        send(output, CastWire.MSG_SERIAL_RESULT, frame.code, result.toString().getBytes(UTF_8));
         listener.onSerialChecked(sn, clientSet);
     }
 
-    private void send(OutputStream output, int type, byte[] body) throws IOException {
-        CastWire.ControlFrame frame = new CastWire.ControlFrame(type, body);
+    private void send(OutputStream output, int type, int code, byte[] body) throws IOException {
+        CastWire.ControlFrame frame = new CastWire.ControlFrame(type, code, body);
         CastWire.writeFrame(output, frame.toBytes());
         listener.onFrame("tx", type, frame.body.length);
     }

@@ -531,36 +531,67 @@ public final class MonitorService extends Service {
         return START_NOT_STICKY;
     }
 
-    /** 后台读身份 → 回主线程补齐轮询与通知（身份读取会等 NativeStore.LOCK，不能放主线程）。 */
+    /** 后台读身份 → 回主线程补齐轮询；旧身份只允许有限、延后的重读。 */
     private void readAndStart(long startGeneration) {
-        if (cancelled || activeService != this) return;
+        readAndStart(startGeneration, 0);
+    }
+
+    private boolean startCurrent(long startGeneration) {
+        return !cancelled && activeService == this && pollGeneration == startGeneration;
+    }
+
+    private void retryStartRead(long startGeneration, int attempt) {
+        if (!startCurrent(startGeneration)) return;
+        if (attempt >= 2) {
+            event("skipped", "warn", "startup_identity_unstable");
+            stopMonitoring();
+            return;
+        }
+        // 最多三次读取、两次延后；旧启动、关闭和销毁后的回调都不能再提交工作。
+        main.postDelayed(() -> {
+            if (startCurrent(startGeneration)) BACKGROUND.execute(() -> readAndStart(startGeneration, attempt + 1));
+        }, 100L * (attempt + 1));
+    }
+
+    private void readAndStart(long startGeneration, int attempt) {
+        if (!startCurrent(startGeneration)) return;
         NativeStore.Session session;
         boolean ready;
+        long acceptedBackground;
         try {
             synchronized (NativeStore.LOCK) {
+                if (!startCurrent(startGeneration)) return;
                 session = NativeStore.snapshot(this);
                 ready = NativeStore.backgroundEnabled(this) && NativeStore.monitorConfigured(this);
+                acceptedBackground = NativeStore.backgroundGeneration();
             }
         } catch (RuntimeException failure) {
             Log.w(TAG, "monitor start read session failed", failure);
-            main.post(this::stopMonitoring);
+            main.post(() -> { if (startCurrent(startGeneration)) stopMonitoring(); });
             return;
         }
         main.post(() -> {
-            if (cancelled || activeService != this || pollGeneration != startGeneration) return;
-            if (!ready) {
-                // 启动窗口里被关掉/登出：前台已经提过，直接收尾。
-                stopMonitoring();
-                return;
-            }
+            if (!startCurrent(startGeneration)) return;
             synchronized (NativeStore.LOCK) {
+                if (!startCurrent(startGeneration)) return;
+                if (!NativeStore.backgroundEnabled(this)) {
+                    stopMonitoring();
+                    return;
+                }
+                if (acceptedBackground != NativeStore.backgroundGeneration() || !NativeStore.sameVehicle(this, session)) {
+                    retryStartRead(startGeneration, attempt);
+                    return;
+                }
+                if (!ready) {
+                    stopMonitoring();
+                    return;
+                }
                 if (!pollActive() || io == null || io.isShutdown()) restartPolling(session);
-            }
-            refreshServiceNotification();
-            if (pollActive()) {
+                // 在身份锁内排入首次 tick。随后再切身份也由 tick 复核，不能因旧快照直接漏排。
                 main.removeCallbacks(tick);
                 main.post(tick);
             }
+            refreshServiceNotification();
         });
     }
 

@@ -1130,6 +1130,8 @@ public final class CastService extends Service implements
     @Override
     public void onFrameSent(int totalBytes, boolean keyframe) {
         sentFramesTotal++;
+        CastP2pLink link = p2p;
+        if (link != null && sentFramesTotal == attemptBaseSentFrames + 1) link.markStreaming();
         sentBytesTotal += totalBytes;
         if (keyframe) {
             keyframesTotal++;

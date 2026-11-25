@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.location.LocationManager;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
@@ -33,11 +34,14 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.Inet4Address;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -54,7 +58,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>三个坑（真机上一定会踩）：
  * <ol>
  *   <li>探测 10930 时必须**把 socket 绑到 P2P 网络**，否则 4G/家用 Wi-Fi 的路由会让
- *       192.168.0.1 走错出口（r1.u2 的做法：找与目标同 /24 的 Network，用它的 SocketFactory）；</li>
+ *       P2P 网络未注册时，按实际 P2P 接口与子网前缀绑定本地地址；</li>
  *   <li>三个 ServerSocket 只接受来源 IP == GO 地址的连接，其它一律关掉（r1.G0）；</li>
  *   <li>connect 成功后 <b>不能</b>立刻认为组已形成，要等
  *       {@code WIFI_P2P_CONNECTION_CHANGED} + {@code requestConnectionInfo} 拿到 groupFormed。</li>
@@ -128,6 +132,21 @@ public final class CastP2pLink {
     private long probeSerial;
     private boolean probeRunning;
     private boolean listenersOpen;
+    private boolean protocolAccepted;
+    private int connectedPorts;
+    private boolean streaming;
+    private final List<PendingSocket> pendingSockets = new ArrayList<PendingSocket>();
+
+    private static final class PendingSocket {
+        final int port;
+        final Socket socket;
+
+        PendingSocket(int port, Socket socket) {
+            this.port = port;
+            this.socket = socket;
+        }
+    }
+
     private volatile Socket probeSocket;
     private Runnable timeoutTask;
 
@@ -160,38 +179,78 @@ public final class CastP2pLink {
         try {
             ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return null;
+            int wifiAddress = 0;
+            if (target != null) {
+                if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                        != PackageManager.PERMISSION_GRANTED) return null;
+                // 同步 getNetworkCapabilities 会移除 SSID；附近设备权限也不能读取位置敏感字段。
+                WifiManager manager = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                WifiInfo wifi = manager == null ? null : manager.getConnectionInfo();
+                String ssid = wifi == null ? "" : wifi.getSSID();
+                if (WifiManager.UNKNOWN_SSID.equals(ssid)) return null;
+                if (ssid != null && ssid.length() >= 2 && ssid.startsWith("\"") && ssid.endsWith("\"")) {
+                    ssid = ssid.substring(1, ssid.length() - 1);
+                }
+                // 已选择接收端时不能悄悄投给另一辆车；定位关闭导致的未知 SSID 也不放行。
+                if (!target.ssid.equals(ssid)) return null;
+                wifiAddress = wifi.getIpAddress();
+                if (wifiAddress == 0) return null;
+            }
+            WifiRoute match = null;
             for (Network network : cm.getAllNetworks()) {
                 NetworkCapabilities caps = cm.getNetworkCapabilities(network);
                 if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                         || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
-                if (target != null) {
-                    WifiInfo wifi = null;
-                    if (Build.VERSION.SDK_INT >= 29) {
-                        if (caps.getTransportInfo() instanceof WifiInfo) wifi = (WifiInfo) caps.getTransportInfo();
-                    } else {
-                        WifiManager manager = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                        if (manager != null) wifi = manager.getConnectionInfo();
-                    }
-                    String ssid = wifi == null ? "" : wifi.getSSID();
-                    if (ssid != null && ssid.length() >= 2 && ssid.startsWith("\"") && ssid.endsWith("\"")) {
-                        ssid = ssid.substring(1, ssid.length() - 1);
-                    }
-                    // 已选择接收端时不能悄悄投给另一辆车。
-                    if (!target.ssid.equals(ssid)) continue;
-                }
                 LinkProperties properties = cm.getLinkProperties(network);
-                if (properties == null) continue;
+                if (properties == null || (target != null && !hasWifiAddress(properties, wifiAddress))) continue;
                 for (RouteInfo route : properties.getRoutes()) {
                     InetAddress gateway = route.getGateway();
                     if (route.isDefaultRoute() && gateway instanceof Inet4Address && gateway.isSiteLocalAddress()) {
-                        return new WifiRoute(network, gateway.getHostAddress());
+                        WifiRoute candidate = new WifiRoute(network, gateway.getHostAddress());
+                        if (target == null) return candidate;
+                        // 当前主 Wi-Fi 的 SSID 不能套到另一个同时连接的 Wi-Fi Network 上。
+                        if (match != null) return null;
+                        match = candidate;
+                        break;
                     }
                 }
             }
+            return match;
         } catch (RuntimeException ignored) {
             // 权限或网络正切换时不可假报已连接，仍保留配对组网入口。
         }
         return null;
+    }
+
+    /** WifiInfo 的 IPv4 是小端整数；只接受与该 Network 本地地址完全相同的路由。 */
+    private static boolean hasWifiAddress(LinkProperties properties, int address) {
+        for (LinkAddress local : properties.getLinkAddresses()) {
+            if (!(local.getAddress() instanceof Inet4Address)) continue;
+            byte[] bytes = local.getAddress().getAddress();
+            int localAddress = (bytes[0] & 0xff) | ((bytes[1] & 0xff) << 8)
+                    | ((bytes[2] & 0xff) << 16) | ((bytes[3] & 0xff) << 24);
+            if (localAddress == address) return true;
+        }
+        return false;
+    }
+
+    /** 仅在确有 Wi-Fi 路由时解释隐藏 SSID；不能把名称不匹配伪装成定位问题。 */
+    private static boolean locationBlocksSavedSsid(Context context) {
+        try {
+            LocationManager location = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (location == null) return false;
+            boolean enabled = Build.VERSION.SDK_INT >= 28 ? location.isLocationEnabled()
+                    : location.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || location.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            if (enabled) return false;
+            WifiManager manager = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            WifiInfo wifi = manager == null ? null : manager.getConnectionInfo();
+            if (wifi == null) return false;
+            String ssid = wifi.getSSID();
+            return ssid == null || ssid.length() == 0 || WifiManager.UNKNOWN_SSID.equals(ssid);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     /**
@@ -227,14 +286,14 @@ public final class CastP2pLink {
         if (appContext == null) {
             return null;
         }
-        if (!hasWifiDirect(appContext)) {
-            return CastErrors.WIFI_DIRECT_UNSUPPORTED;
-        }
         WifiManager wifiManager = (WifiManager) appContext.getApplicationContext()
                 .getSystemService(Context.WIFI_SERVICE);
         boolean wifiOn = wifiManager != null && wifiManager.isWifiEnabled();
         if (wifiOn && connectedWifiRoute(appContext, null) != null) {
             return null;   // 已连车机 Wi-Fi：权限/热点检查留给会话内部，避免误报
+        }
+        if (!hasWifiDirect(appContext)) {
+            return CastErrors.WIFI_DIRECT_UNSUPPORTED;
         }
         if (Build.VERSION.SDK_INT >= 33 /* TIRAMISU */) {
             if (appContext.checkSelfPermission(PERMISSION_NEARBY_WIFI_DEVICES)
@@ -254,7 +313,7 @@ public final class CastP2pLink {
         return null;
     }
 
-    /** 权限：Android 13+ 用 NEARBY_WIFI_DEVICES，13 以下用定位权限。 */
+    /** P2P 组网权限；读取已保存 SSID 还需单独检查精确定位权限。 */
     public boolean hasPermission() {
         if (Build.VERSION.SDK_INT >= 33 /* TIRAMISU */) {
             return context.checkSelfPermission(PERMISSION_NEARBY_WIFI_DEVICES)
@@ -298,7 +357,19 @@ public final class CastP2pLink {
         this.sessionId = sessionId;
         this.goAddress = null;
         this.connectedWifiNetwork = null;
+        if (target != null && context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) {
+            callback.onError(CastErrors.WIFI_PERMISSION_DENIED, "saved SSID requires precise location permission");
+            stop();
+            return;
+        }
         WifiRoute wifi = connectedWifiRoute(context, target);
+        if (target != null && wifi == null && connectedWifiRoute(context, null) != null
+                && locationBlocksSavedSsid(context)) {
+            callback.onError(CastErrors.SSID_UNKNOWN, "enable location services to read saved SSID");
+            stop();
+            return;
+        }
         String envError = wifi == null ? checkEnvironment() : null;
         if (envError != null) {
             callback.onError(envError, "precondition failed");
@@ -499,6 +570,9 @@ public final class CastP2pLink {
             probeRunning = true;
             generation = ++probeSerial;
         }
+        // 状态请求会触发仪表立即回连，必须先备好全部端口；协议确认前不交付连接。
+        openListeners(host);
+        if (!isProbeActive(generation)) return;
         Thread worker = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -534,7 +608,18 @@ public final class CastP2pLink {
                         log("status-probe", payload);
                         callback.onPhase("handshaking", "");
                         callback.onProbed(host, elapsed);
-                        openListeners(host);
+                        if (!isProbeActive(generation)) return;
+                        protocolAccepted = true;
+                        callback.onPhase("ready", "");
+                        if (!isProbeActive(generation)) return;
+                        callback.onListenersReady();
+                        if (!isProbeActive(generation)) return;
+                        List<PendingSocket> waiting = new ArrayList<PendingSocket>(pendingSockets);
+                        pendingSockets.clear();
+                        for (PendingSocket pending : waiting) {
+                            if (!isProbeActive(generation)) break;
+                            deliverSocket(pending.port, pending.socket);
+                        }
                     }
                 } catch (SocketTimeoutException error) {
                     probeFailed(generation, CastErrors.VEHICLE_STATUS_UNAVAILABLE, "probe timeout");
@@ -582,9 +667,8 @@ public final class CastP2pLink {
     }
 
     /**
-     * 建一个“出口对”的 socket：找与目标同 /24 的 Network，用它的 SocketFactory。
-     *
-     * <p>没有这一步，Android 会按默认路由把 192.168.0.1 发到家用 Wi-Fi 或数据网络（r1.u2）。
+     * 建一个出口匹配目标直连子网的 socket，不假设车机网段一定是 /24。
+     * 找不到系统 Network 时按真实 P2P 接口地址绑定，避免误走默认网络。
      */
     private Socket newSocketBoundTo(String host) throws IOException {
         Network wifi = connectedWifiNetwork;
@@ -597,35 +681,53 @@ public final class CastP2pLink {
                 Network[] networks = connectivityManager.getAllNetworks();
                 for (int i = 0; i < networks.length; i++) {
                     Network network = networks[i];
+                    NetworkCapabilities capabilities = connectivityManager.getNetworkCapabilities(network);
+                    if (capabilities == null || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                            || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
                     LinkProperties properties = connectivityManager.getLinkProperties(network);
-                    if (properties == null) {
-                        continue;
-                    }
+                    if (properties == null) continue;
                     for (LinkAddress address : properties.getLinkAddresses()) {
-                        if (sameSlash24(address.getAddress(), target)) {
+                        if (sameSubnet(address.getAddress(), target, address.getPrefixLength())) {
                             return network.getSocketFactory().createSocket();
                         }
                     }
                 }
             }
-        } catch (IOException ignored) {
-            // 回落到普通 socket
-        } catch (RuntimeException ignored) {
+            // 部分 ROM 不把 P2P 注册成 ConnectivityManager.Network，只暴露 p2p 接口。
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                NetworkInterface network = interfaces.nextElement();
+                if (!network.isUp() || network.isLoopback() || !network.getName().contains("p2p")) continue;
+                for (InterfaceAddress address : network.getInterfaceAddresses()) {
+                    if (!sameSubnet(address.getAddress(), target, address.getNetworkPrefixLength())) continue;
+                    Socket socket = new Socket();
+                    try {
+                        socket.bind(new InetSocketAddress(address.getAddress(), 0));
+                        return socket;
+                    } catch (IOException error) {
+                        closeQuietly(socket);
+                        throw error;
+                    }
+                }
+            }
+        } catch (RuntimeException error) {
+            throw new IOException("P2P route unavailable", error);
         }
-        return new Socket();
+        throw new IOException("no matching P2P route");
     }
 
-    /** 前三个字节相同即认为同网段（IPv4）。 */
-    private static boolean sameSlash24(InetAddress left, InetAddress right) {
-        if (left == null || right == null) {
-            return false;
-        }
+    /** 使用接口真实 IPv4 前缀比较，排除默认路由与自身地址。 */
+    static boolean sameSubnet(InetAddress left, InetAddress right, int prefixLength) {
+        if (!(left instanceof Inet4Address) || !(right instanceof Inet4Address)
+                || prefixLength < 1 || prefixLength > 30 || left.equals(right)) return false;
         byte[] a = left.getAddress();
         byte[] b = right.getAddress();
-        if (a.length != 4 || b.length != 4) {
-            return false;
+        for (int i = 0; i < 4; i++) {
+            int bits = Math.max(0, Math.min(8, prefixLength - i * 8));
+            int mask = bits == 0 ? 0 : 0xff << (8 - bits);
+            if ((a[i] & mask) != (b[i] & mask)) return false;
         }
-        return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+        return true;
     }
 
     /* ================= 三个监听端口（CAST.md §3 步骤 4） ================= */
@@ -634,6 +736,9 @@ public final class CastP2pLink {
         synchronized (lifecycleLock) {
             if (!isActive() || listenersOpen) return;
             listenersOpen = true;
+            protocolAccepted = false;
+            connectedPorts = 0;
+            streaming = false;
             final long generation = listenerSerial.incrementAndGet();
             int[] ports = new int[]{CastWire.PORT_DATA, CastWire.PORT_MEDIA, CastWire.PORT_CONTROL};
             for (int i = 0; i < ports.length; i++) {
@@ -659,16 +764,15 @@ public final class CastP2pLink {
                 }
                 serverSockets.add(serverSocket);
                 log("listener-ready", payload("port", port));
-                Thread acceptThread = new Thread(new AcceptLoop(serverSocket, port, expectedHost, generation),
-                        "zeeho-cast-accept-" + port);
+            }
+            // 全部端口绑定成功后再启动 accept，任一失败由 stop 统一回收。
+            for (int i = 0; i < ports.length; i++) {
+                Thread acceptThread = new Thread(new AcceptLoop(serverSockets.get(i), ports[i], expectedHost, generation),
+                        "zeeho-cast-accept-" + ports[i]);
                 acceptThread.setDaemon(true);
                 addThread(acceptThread);
                 acceptThread.start();
             }
-            if (!isActive() || listenerSerial.get() != generation) return;
-            cancelTimeout();
-            callback.onPhase("ready", "");
-            if (isActive() && listenerSerial.get() == generation) callback.onListenersReady();
         }
     }
 
@@ -737,9 +841,33 @@ public final class CastP2pLink {
                         return;
                     }
                     synchronized (acceptedSockets) { acceptedSockets.add(socket); }
-                    callback.onSocket(port, socket);
+                    if (protocolAccepted) deliverSocket(port, socket);
+                    else {
+                        // 一个端口仅保留最新连接，协议应答前不处理任何控制/媒体请求。
+                        for (int i = pendingSockets.size() - 1; i >= 0; i--) {
+                            if (pendingSockets.get(i).port == port) {
+                                closeQuietly(pendingSockets.remove(i).socket);
+                            }
+                        }
+                        pendingSockets.add(new PendingSocket(port, socket));
+                    }
                 }
             }
+        }
+    }
+
+    private void deliverSocket(int port, Socket socket) {
+        connectedPorts |= port == CastWire.PORT_DATA ? 1 : port == CastWire.PORT_MEDIA ? 2 : 4;
+        if (connectedPorts == 7 && streaming) cancelTimeout();
+        callback.onSocket(port, socket);
+    }
+
+    /** 首个真实视频包发送后才结束握手期限，不以端口已连接冒充开始投屏。 */
+    void markStreaming() {
+        synchronized (lifecycleLock) {
+            if (!isActive() || !protocolAccepted) return;
+            streaming = true;
+            if (connectedPorts == 7) cancelTimeout();
         }
     }
 
@@ -845,8 +973,10 @@ public final class CastP2pLink {
         timeoutTask = new Runnable() {
             @Override
             public void run() {
-                if (isActive() && goAddress == null) {
-                    callback.onError(CastErrors.P2P_TIMEOUT, "no group within " + P2P_TIMEOUT_MS + "ms");
+                if (isActive()) {
+                    callback.onError(goAddress == null ? CastErrors.P2P_TIMEOUT : CastErrors.VEHICLE_STATUS_UNAVAILABLE,
+                            goAddress == null ? "no group within " + P2P_TIMEOUT_MS + "ms"
+                                    : "vehicle channels incomplete within " + P2P_TIMEOUT_MS + "ms");
                     stop();
                 }
             }
@@ -878,6 +1008,11 @@ public final class CastP2pLink {
             closeQuietly(probeSocket);
             probeSocket = null;
             listenersOpen = false;
+            protocolAccepted = false;
+            connectedPorts = 0;
+            streaming = false;
+            for (PendingSocket pending : pendingSockets) closeQuietly(pending.socket);
+            pendingSockets.clear();
             for (ServerSocket socket : serverSockets) closeQuietly(socket);
             serverSockets.clear();
         }
@@ -905,6 +1040,7 @@ public final class CastP2pLink {
             return false;
         }
         closeListeners();
+        scheduleTimeout();
         probe(host);
         return true;
     }
@@ -928,6 +1064,11 @@ public final class CastP2pLink {
             closeQuietly(probeSocket);
             probeSocket = null;
             listenersOpen = false;
+            protocolAccepted = false;
+            connectedPorts = 0;
+            streaming = false;
+            for (PendingSocket pending : pendingSockets) closeQuietly(pending.socket);
+            pendingSockets.clear();
             for (ServerSocket socket : serverSockets) closeQuietly(socket);
             serverSockets.clear();
         }

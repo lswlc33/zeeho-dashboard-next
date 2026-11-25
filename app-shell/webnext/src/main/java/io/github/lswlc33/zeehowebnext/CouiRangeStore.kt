@@ -1,0 +1,144 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class CouiRangeSnapshot(
+    val preferences: CouiRangePreferences, val reading: CouiRangeReading,
+    val estimate: CouiRangeEstimate, val display: CouiRangeDisplay,
+    val usage: CouiRangeUsage, val perAh: Double?,
+) {
+    val remaining: Double? get() = CouiRangePolicy.widgetRemaining(display.value, usage.per10, reading.soc)
+}
+
+/** 沿用旧 Web 的属主账号命名空间和 [属主 ID, UID, VIN] 键，迁移后可直接读取。 */
+internal object CouiRangeStore {
+    private const val KEY = "zeeho.battery.range.v1"
+    fun storageKey(ownerId: String) = "$KEY@$ownerId"
+    fun scopeKey(ownerId: String, ownerUid: String, vin: String) = JSONArray().put(ownerId).put(ownerUid).put(vin).toString()
+    private fun key(session: NativeStore.Session) = scopeKey(session.vehicleAccountId, session.vehicleUid, session.vin)
+    fun matches(context: Context, state: CouiState, captured: NativeStore.Session): Boolean {
+        val account = state.account ?: return false
+        val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId } ?: return false
+        return !state.demo && captured.accountId == account.id && captured.token == account.token && captured.uid == account.userid &&
+            captured.vin == state.selectedVin && captured.vehicleAccountId == owner.id && captured.vehicleUid == owner.userid &&
+            captured.vehicleToken == owner.token && NativeStore.sameVehicle(context, captured)
+    }
+    fun read(context: Context, session: NativeStore.Session): CouiRangePreferences = runCatching {
+        val item = JSONObject(PanelStore.get(context, storageKey(session.vehicleAccountId)) ?: "{}").optJSONObject(key(session))
+        CouiRangePolicy.preferences(item?.optString("mode"), number(item?.opt("fullKm")))
+    }.getOrDefault(CouiRangePreferences())
+
+    fun save(context: Context, captured: NativeStore.Session, value: CouiRangePreferences): Boolean {
+        if (!captured.vehicleReady() || value.mode !in CouiRangePolicy.modes ||
+            value.mode == "custom" && (value.fullKm == null || !value.fullKm.isFinite() || value.fullKm <= 0 || value.fullKm > 2000)) return false
+        return runCatching {
+            val storage = storageKey(captured.vehicleAccountId)
+            val revision = PanelStore.revision()
+            val before = PanelStore.get(context, storage)
+            // 坏库不可被空对象覆盖；CAS 防止并行设置/清理后旧值复活。
+            val next = JSONObject(before ?: "{}").put(key(captured), JSONObject().put("mode", value.mode)
+                .put("fullKm", value.fullKm ?: JSONObject.NULL))
+            var saved = false
+            NativeStore.withVehicle(context, captured) {
+                saved = PanelStore.commitConditional(context, JSONObject().put("puts", JSONObject().put(storage, next.toString()))
+                    .put("removes", JSONArray()).put("expected", JSONObject().put(storage, before ?: JSONObject.NULL)).toString(), revision)
+            } && saved
+        }.getOrDefault(false)
+    }
+
+    fun number(value: Any?): Double? = when (value) {
+        null, JSONObject.NULL, is Boolean -> null
+        is Number -> value.toDouble()
+        is String -> value.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+        else -> null
+    }?.takeIf { it.isFinite() }
+    private fun number(row: JSONObject, vararg keys: String) = keys.firstNotNullOfOrNull { number(row.opt(it)) }
+
+    fun reading(state: CouiState): CouiRangeReading {
+        fun reply(id: String) = state.responses[id]?.takeIf { it.ok && it.requestAt > 0 && it.receivedAt >= it.requestAt }
+        val homeReply = reply("vehicle_home")
+        val batteryReply = reply("battery_info")
+        val home = homeReply?.obj() ?: JSONObject()
+        val battery = batteryReply?.obj() ?: JSONObject()
+        val batterySoc = number(battery, "bmssoc", "soc", "batteryLevel")
+        val soc = batterySoc ?: number(home, "bmssoc", "soc", "batteryLevel")
+        val code = home.optString("chargeState")
+        return CouiRangeReading(soc, when (code) { "1" -> true; "0", "2" -> false; else -> null },
+            number(home, "totalRideMile"), homeReply?.receivedAt ?: 0L,
+            (if (batterySoc != null) batteryReply?.receivedAt else homeReply?.receivedAt) ?: 0L)
+    }
+
+    fun snapshot(state: CouiState, ledger: ChargeLedger, prefs: CouiRangePreferences,
+        manualAh: Double? = null, now: Long = System.currentTimeMillis()): CouiRangeSnapshot {
+        val reading = reading(state)
+        val rows = ledger.sessions.filter { it.ended }.mapNotNull { it.rangeCycle }
+        val current = ledger.current?.rangeCycle
+        val estimate = CouiRangePolicy.estimate(rows, reading, now, current)
+        val usage = CouiRangePolicy.usage(rows.maxByOrNull { it.endAt }, reading, now)
+        val api = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()?.let { number(it, "hmiRidableMile") }
+        val display = CouiRangePolicy.display(prefs, reading, api, estimate)
+        val perAh = if (usage.per10 != null && manualAh != null && manualAh.isFinite() && manualAh > 0)
+            (usage.per10 * 10 / manualAh).takeIf { it.isFinite() } else null
+        return CouiRangeSnapshot(prefs, reading, estimate, display, usage, perAh)
+    }
+
+    fun load(context: Context, state: CouiState, captured: NativeStore.Session, ledger: ChargeLedger): CouiRangeSnapshot {
+        val nominal = CouiBatteryStore.nominal(context, captured.vin)
+        return snapshot(state, ledger, read(context, captured),
+            if (nominal.optString("src") == "manual") number(nominal.opt("ah")) else null)
+    }
+
+    fun attach(packet: JSONObject, data: CouiRangeSnapshot) {
+        packet.put("chargeDays", data.usage.days ?: JSONObject.NULL)
+            .put("chargeKm", data.usage.km ?: JSONObject.NULL).put("chargeUsed", data.usage.used ?: JSONObject.NULL)
+            .put("per10", data.usage.per10 ?: JSONObject.NULL).put("remaining", data.remaining ?: JSONObject.NULL)
+            .put("perAh", data.perAh ?: JSONObject.NULL)
+    }
+
+    /** 本地切换来源后仅重算派生字段，不抬高真实接口采样时钟。 */
+    fun syncSaved(context: Context, state: CouiState, captured: NativeStore.Session) {
+        if (!matches(context, state, captured)) return
+        val data = load(context, state, captured, readChargeLedger(context, captured))
+        NativeStore.withVehicle(context, captured) {
+            val old = NativeStore.status(context)
+            val homeAt = state.responses["vehicle_home"]?.receivedAt ?: 0L
+            val batteryAt = state.responses["battery_info"]?.receivedAt ?: 0L
+            if (old != null && old.vin == captured.vin && old.updatedAt == homeAt && old.batteryAt == batteryAt) {
+                val metrics = JSONObject()
+                attach(metrics, data)
+                val next = old.copy()
+                next.apply(metrics)
+                NativeStore.saveStatus(context, captured, next)
+                // 小组件优先读取每 VIN 摘要，必须同步更新，不能只改主状态。
+                val vehicle = NativeStore.statusFor(context, captured.vin)
+                if (vehicle != null && vehicle.updatedAt == homeAt && vehicle.batteryAt == batteryAt) {
+                    val vehicleNext = vehicle.copy()
+                    vehicleNext.apply(metrics)
+                    NativeStore.saveStatusFor(context, captured, captured.vin, vehicleNext)
+                }
+                WidgetProviders.updateAll(context)
+            }
+        }
+    }
+}
+
+/** 锚点只来自保存的成对锚点或真实首尾样本；不以当前里程补写历史。 */
+internal fun couiRangeCycle(row: JSONObject, points: List<JSONObject>, truncated: Boolean): CouiRangeCycle? {
+    val first = points.firstOrNull() ?: return null
+    val last = points.lastOrNull() ?: return null
+    fun num(value: Any?) = CouiRangeStore.number(value)
+    val firstAt = num(first.opt("t"))?.toLong() ?: return null
+    val endAt = num(last.opt("t"))?.toLong() ?: return null
+    val anchor = row.optJSONObject("rangeAnchor") ?: row
+    fun start(key: String, field: String): Double? = if (anchor.has(key)) num(anchor.opt(key))
+        else if (!truncated) num(first.opt(field)) else null
+    fun end(key: String, field: String): Double? = if (row.has(key)) num(row.opt(key)) else num(last.opt(field))
+    val odo0 = start("odo0", "odo")?.takeIf { it >= 0 }
+    val odo1 = end("odo1", "odo")?.takeIf { it >= 0 }
+    return CouiRangeCycle(num(row.opt("s"))?.toLong() ?: firstAt, num(row.opt("e"))?.toLong() ?: endAt,
+        odo0, if (odo0 != null) start("odo0Soc", "soc") else null,
+        if (odo0 != null) start("odo0At", "t")?.toLong() else null,
+        odo1, if (odo1 != null) end("odo1Soc", "soc") else null, num(last.opt("soc")))
+}

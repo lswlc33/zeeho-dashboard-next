@@ -67,12 +67,13 @@ final class WidgetCar {
 
     /** 桥线程只受理有限快照；解码、落盘和重绘全在单个后台队列中完成。 */
     static String beginCustom(Context c, String json, String navigationId, java.util.function.BooleanSupplier guard, Runnable changed) {
+        final Context app = c.getApplicationContext();
         NativeStore.Session session = NativeStore.receiptSnapshot();
         if (session == null || !session.vehicleReady() || json == null || json.length() > MAX_CUSTOM_TEXT || !guard.getAsBoolean()) return "";
         CustomTask task = new CustomTask(session, json, guard);
         synchronized (CUSTOM_LOCK) {
             customTask = task;
-            CUSTOM_IO.execute(() -> applyCustom(c, task, navigationId, changed));
+            CUSTOM_IO.execute(() -> applyCustom(app, task, navigationId, changed));
         }
         return task.ticket;
     }

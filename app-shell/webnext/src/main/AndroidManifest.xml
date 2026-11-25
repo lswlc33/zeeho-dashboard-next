@@ -5,7 +5,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- 大地图「我的位置」：点击时才向系统申请，不在启动时申请 -->
+    <!-- 地图定位与投屏目标 Wi-Fi 名称校验共用精确位置；在对应操作中按需申请。 -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- 配对仍走直连；首页短扫只读车辆信号，不采集定位，也不连接车辆。 -->
@@ -48,9 +48,9 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- ===== 车机投屏（cast/，2026-10-30） =====
-         组网走 Wi-Fi Direct：手机当 P2P client，车机当 GO，然后手机在 10920/10921/10922
-         三路本地端口上收帧。所以需要：附近的 Wi-Fi 设备（33+）/ 位置（32 及以下，
-         Wi-Fi Direct 在旧系统上被归到位置权限）、Wi-Fi 状态读写、以及录屏前台服务。
+         可复用已连接车机 Wi-Fi，或由手机当 P2P client、车机当 GO，建立三路投屏通道。
+         附近 Wi-Fi 设备权限（33+）用于 P2P；精确位置和定位服务用于读取目标 SSID，
+         Android 12+ 同次请求粗略位置。另需 Wi-Fi 状态读写及录屏前台服务。
          摄像头（CAMERA）：投屏页的「扫车机二维码」用 getUserMedia 取帧、jsQR 本地解码。
          壳实现了 onPermissionRequest，分别验证同源扫码和录音页面的采集动作，夹带其它资源一律拒绝；
          拿不到权限时页面自动退回「从相册选二维码图 / 粘贴二维码内容」，不会卡住。 -->

@@ -1,0 +1,121 @@
+package io.github.lswlc33.zeehowebnext
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+
+/** 合成 journal 只替代磁盘边界，执行真实分页/取消/去重扫描器。 */
+fun main() = runBlocking {
+    data class Row(val id: String, val text: String)
+    var assertions = 0
+    fun expect(value: Boolean, label: String) { assertions++; check(value) { label } }
+    fun <T> equal(value: T, wanted: T, label: String) = expect(value == wanted, "$label: $value != $wanted")
+    val scanner = CouiLogSearch
+    val text = Row::text
+    val id = Row::id
+    var reads = 0
+    val history = (0 until 2505).map { Row("row-$it", if (it == 1201) "response body: Deep Needle" else "request $it") }
+    val progressive = mutableListOf<CouiLogSearch.Progress<Row>>()
+    scanner.scan("  deep needle  ", read = { after, limit ->
+        reads++
+        val from = after.toIntOrNull() ?: 0
+        val end = minOf(from + limit, history.size)
+        CouiLogSearch.Page(history.subList(from, end), if (end < history.size) end.toString() else "", 8L)
+    }, id, text, current = { true }, publish = { progressive += it })
+    equal(reads, 13, "遍历超出120/1000的全部分页")
+    equal(progressive.last().matches.map { it.id }, listOf("row-1201"), "1201位置正文命中不能丢")
+    equal(progressive.last().scanned, 2505, "扫描计数是候选数而非匹配数")
+    expect(progressive.dropLast(1).all { !it.complete } && progressive.last().complete, "每页渐进直至终页")
+    expect(progressive.first { it.matches.isNotEmpty() }.scanned < 2505, "完成前已经公布深页匹配")
+    expect(!progressive.last().limited, "真实读尽不误报到上限")
+    println("PASS 全文跨页命中与逐页渐进")
+
+    reads = 0
+    val capped = mutableListOf<CouiLogSearch.Progress<Row>>()
+    scanner.scan("hit", read = { after, limit ->
+        reads++
+        expect(limit in 1..200, "原生每页不得超过200")
+        val from = after.toIntOrNull() ?: 0
+        CouiLogSearch.Page((from until from + limit).map { Row("$it", "hit") }, (from + limit).toString(), 1L)
+    }, id, text, { true }, { capped += it })
+    equal(reads, 30, "有更多历史时在第30页停止")
+    equal(capped.last().scanned, 6000, "最多扫描6000候选")
+    equal(capped.last().matches.size, 6000, "6000匹配均可展示，不再截1000")
+    expect(capped.last().limited && capped.last().complete, "仍有游标时标记有界截断")
+    var terminal: CouiLogSearch.Progress<Row>? = null
+    scanner.scan("hit", read = { after, limit ->
+        val from = after.toIntOrNull() ?: 0
+        val end = from + limit
+        CouiLogSearch.Page((from until end).map { Row("$it", "hit") }, if (end < 6000) end.toString() else "", 1L)
+    }, id, text, { true }, { terminal = it })
+    expect(terminal?.scanned == 6000 && terminal?.limited == false, "刚好6000条且无续页时不得误报遗漏")
+    var shortPages: CouiLogSearch.Progress<Row>? = null
+    scanner.scan("needle", read = { after, limit ->
+        val from = after.toIntOrNull() ?: 0
+        val end = minOf(from + minOf(limit, 37), 1210)
+        CouiLogSearch.Page((from until end).map { Row("$it", if (it == 1205) "needle" else "other") }, if (end < 1210) end.toString() else "", 1L)
+    }, id, text, { true }, { shortPages = it })
+    equal(shortPages?.matches?.map { it.id }, listOf("1205"), "原生字节上限导致短页时仍须按游标继续")
+    equal(shortPages?.scanned, 1210, "短页不能被当作已读尽")
+    println("PASS 6000条边界和原生200条页上限")
+
+    reads = 0
+    scanner.scan(" ", read = { _, _ -> reads++; error("空查询不能主动全盘扫描") }, id, text, { true }, { error("空查询不能发布搜索结果") })
+    equal(reads, 0, "空query保留正常分页")
+    var current = true
+    var publications = 0
+    scanner.scan("hit", read = { _, _ -> reads++; current = false; CouiLogSearch.Page(listOf(Row("late", "hit")), "next", 1L) },
+        id, text, { current }, { publications++ })
+    equal(publications, 0, "换查询/身份后的迟到页不可发布")
+    equal(reads, 1, "过时之后不再读取下一页")
+    current = true; reads = 0
+    scanner.scan("hit", read = { _, _ -> reads++; CouiLogSearch.Page(listOf(Row("first", "hit")), "next", 1L) },
+        id, text, { current }, { current = false })
+    equal(reads, 1, "第一批公布后请求失效立即停止续页")
+    println("PASS 空查询与过时结果丢弃")
+
+    val entered = CompletableDeferred<Unit>()
+    val never = CompletableDeferred<Unit>()
+    var cancelledPublications = 0
+    reads = 0
+    val job = launch {
+        scanner.scan("hit", read = { after, _ ->
+            reads++
+            if (after.isNotEmpty()) { entered.complete(Unit); never.await() }
+            CouiLogSearch.Page(listOf(Row("$reads", "hit")), "second", 1L)
+        }, id, text, { true }, { cancelledPublications++ })
+    }
+    entered.await()
+    job.cancelAndJoin()
+    equal(cancelledPublications, 1, "取消不能发布悬挂读取的迟到页")
+    equal(reads, 2, "取消后不得发第三页")
+    expect(job.isCancelled, "使用协程取消语义")
+    println("PASS 真正协程取消")
+
+    suspend fun invalid(label: String, read: suspend (String, Int) -> CouiLogSearch.Page<Row>) {
+        var rejected = false
+        try { scanner.scan("hit", read, id, text, { true }, {}) }
+        catch (_: CouiLogSearch.Invalidated) { rejected = true }
+        expect(rejected, label)
+    }
+    invalid("清空换代不可混合", { after, _ -> CouiLogSearch.Page(listOf(Row(after, "hit")), if (after.isEmpty()) "next" else "", if (after.isEmpty()) 1L else 2L) })
+    invalid("非空游标配空页必须停止", { _, _ -> CouiLogSearch.Page(emptyList(), "stalled", 1L) })
+    invalid("相同游标必须停止", { _, _ -> CouiLogSearch.Page(listOf(Row("a", "hit")), "same", 1L) })
+    invalid("循环游标必须停止", { after, _ -> CouiLogSearch.Page(listOf(Row(after, "hit")), if (after == "A") "B" else "A", 1L) })
+    invalid("超出请求limit的页必须拒绝", { _, _ -> CouiLogSearch.Page((0..200).map { Row("$it", "hit") }, "", 1L) })
+    invalid("非法代次拒绝", { _, _ -> CouiLogSearch.Page(listOf(Row("a", "hit")), "", -1L) })
+    println("PASS 换代、坏游标和分页形状保护")
+
+    var final: CouiLogSearch.Progress<Row>? = null
+    scanner.scan("hit", read = { after, _ ->
+        if (after.isEmpty()) CouiLogSearch.Page(listOf(Row("a", "hit first")), "next", 1L, scanned = 2)
+        else CouiLogSearch.Page(listOf(Row("a", "hit duplicate"), Row("b", "hit second")), "", 1L)
+    }, id, text, { true }, { final = it })
+    val finished = checkNotNull(final)
+    equal(finished.matches.map { it.id }, listOf("a", "b"), "匹配按记录ID去重并保留初次顺序")
+    equal(finished.scanned, 4, "跳过脏记录仍计入扫描预算")
+    println("PASS 重复记录与扫描预算")
+    println("$assertions assertions passed; production coroutine scanner executed offline")
+}

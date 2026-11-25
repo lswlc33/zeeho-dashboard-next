@@ -600,8 +600,17 @@ abstract class BaseWidget extends AppWidgetProvider {
             return new StatCell("", ok ? trim1(s.per10) : "—", ok ? "km" : "");
         }
         if (f == WidgetStats.REMAINING) {
-            boolean ok = Double.isFinite(s.remaining) && s.remaining > 0;
-            return new StatCell("", ok ? trim1(s.remaining) : "—", ok ? "km" : "");
+            // 来源 73dade26 / dd887b29：0 表示保底线；仅缺值时按实测里程兜底。
+            double left = s.remaining;
+            if (!Double.isFinite(left) && Double.isFinite(s.per10) && s.per10 > 0
+                && s.soc > 0 && s.soc <= 100) {
+                left = s.per10 * Math.max(0, s.soc - 5) / 10.0;
+                if (!(left >= 0 && left <= 2000)) left = Double.NaN;
+            }
+            if (s.soc == 0) return new StatCell("", c.getString(R.string.crp_widget_depleted), "");
+            if (s.soc > 0 && s.soc <= 5) return new StatCell("", c.getString(R.string.crp_widget_reserve), "");
+            boolean ok = Double.isFinite(left) && left > 0;
+            return new StatCell("", ok ? trim1(left) : "—", ok ? "km" : "");
         }
         if (f == WidgetStats.PER_AH) {
             boolean ok = Double.isFinite(s.perAh) && s.perAh > 0;

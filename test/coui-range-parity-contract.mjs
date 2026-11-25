@@ -1,0 +1,111 @@
+// 执行生产 Kotlin helper 与实际 BaseWidget 分支；仅使用缓存 JDK/依赖，不运行 Gradle。
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import jsonStubs from './CouiMigrationJsonStubs.mjs';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const source = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
+const fixture = JSON.parse(readFileSync(path.join(root,'test/fixtures/coui-range-parity-legacy.json'),'utf8'));
+assert.equal(fixture.sourceSnapshot,'eb693559f521dd4966bbc27f030d5385638e6584','固定旧版 fixture 来源');
+const fixtures = fixture.cases;
+assert.equal(fixtures.length,239,'旧版对照场景完整性');
+const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
+function jar(group, artifact, version) {
+ const directory=path.join(cache,group,artifact);
+ for(const candidate of version?[version]:readdirSync(directory).sort((a,b)=>b.localeCompare(a,'en',{numeric:true})))
+  for(const hash of readdirSync(path.join(directory,candidate))) {
+   const file=path.join(directory,candidate,hash,artifact+'-'+candidate+'.jar'); if(existsSync(file)) return file;
+  }
+ throw Error('Missing cached jar: '+artifact);
+}
+const javaHome=process.env.JAVA_HOME;
+const java=javaHome?path.join(javaHome,'bin',process.platform==='win32'?'java.exe':'java'):'java';
+const javac=javaHome?path.join(javaHome,'bin',process.platform==='win32'?'javac.exe':'javac'):'javac';
+const jdkProbe=spawnSync(javac,['-version'],{encoding:'utf8'});
+assert.ok(!jdkProbe.error && jdkProbe.status===0,'需要本机 JDK：请设置 JAVA_HOME 或将 javac 加入 PATH；无需旧仓库。');
+const std=jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
+const annotations=jar('org.jetbrains','annotations');
+const gson=jar('com.google.code.gson','gson');
+const compiler=[jar('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.4.20'),std,annotations,
+ jar('org.jetbrains.kotlin','kotlin-script-runtime','2.4.20'),jar('org.jetbrains.kotlin','kotlin-reflect'),
+ jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm')].join(path.delimiter);
+const temp=mkdtempSync(path.join(tmpdir(),'coui-range-contract-'));
+const classes=path.join(temp,'classes');mkdirSync(classes);
+const sources=[];
+function put(file,text){const full=path.join(temp,file);mkdirSync(path.dirname(full),{recursive:true});writeFileSync(full,text);sources.push(full);return full;}
+for(const [file,text] of Object.entries(jsonStubs)) put(file,text);
+put('android/content/Context.java','package android.content; public class Context { public String getString(int id){return id==1?"耗尽":"保底";} }');
+const widget=readFileSync(path.join(source,'BaseWidget.java'),'utf8');
+const start=widget.indexOf('        if (f == WidgetStats.REMAINING) {');
+const end=widget.indexOf('        if (f == WidgetStats.PER_AH)',start);
+assert.ok(start>0&&end>start,'实际小组件剩余分支');
+put('io/github/lswlc33/zeehowebnext/WidgetRemainingContract.java',
+ 'package io.github.lswlc33.zeehowebnext; import android.content.Context; public class WidgetRemainingContract {'+
+ 'public static int checks; static class WidgetStats { static final int REMAINING=1; } '+
+ 'static class R {static class string {static final int crp_widget_depleted=1,crp_widget_reserve=2;} }'+
+ 'static class Status {int soc;double remaining,per10;} static class StatCell {String value,unit;StatCell(String t,String v,String u){value=v;unit=u;}}'+
+ 'static String trim1(double v){return String.valueOf(v);} static StatCell render(int f,Status s){Context c=new Context();'+widget.slice(start,end)+'throw new AssertionError();}'+
+ 'static void check(int soc,double remaining,double per10,String expected,String unit){Status s=new Status();s.soc=soc;s.remaining=remaining;s.per10=per10;StatCell r=render(1,s);checks++;if(!r.value.equals(expected)||!r.unit.equals(unit))throw new AssertionError("widget "+r.value+" "+r.unit+" expected "+expected+" "+unit);}'+
+ 'public static void run(){check(90,Double.NaN,8,"68.0","km");check(90,55,8,"55.0","km");check(90,0,8,"—","");check(0,99,8,"耗尽","");check(5,99,8,"保底","");check(1,Double.NaN,8,"保底","");check(90,Double.NaN,Double.NaN,"—","");check(100,Double.NaN,300,"—","");check(-1,Double.NaN,8,"—","");check(101,Double.NaN,8,"—","");}}');
+const boundaries=put('RangeBoundaries.kt', String.raw`package io.github.lswlc33.zeehowebnext
+import android.content.Context
+import org.json.JSONObject
+internal object PanelStore {
+ val values = mutableMapOf<String,String>()
+ var version = 0L
+ var beforeCommit: (() -> Unit)? = null
+ fun revision() = version
+ fun get(c: Context, key: String) = values[key]
+ fun commitConditional(c: Context, text: String, revision: Long): Boolean {
+  beforeCommit?.let { beforeCommit = null; it() }
+  if (revision != version) return false
+  val change = JSONObject(text)
+  val expected = change.optJSONObject("expected")!!
+  for (key in expected.keys()) {
+   val before = if (expected.isNull(key)) null else expected.optString(key)
+   if (values[key] != before) return false
+  }
+  val puts = change.optJSONObject("puts")!!
+  for (key in puts.keys()) values[key] = puts.optString(key)
+  version++
+  return true
+ }
+}
+internal object NativeStore {
+ data class Session(val accountId:String, val token:String, val uid:String, val vin:String,
+  val vehicleAccountId:String, val vehicleToken:String, val vehicleUid:String) {fun vehicleReady() = vin.isNotBlank() && vehicleAccountId.isNotBlank() && vehicleToken.isNotBlank()}
+ var active: Session? = null
+ var stored: Status? = null
+ var vehicleStored: Status? = null
+ fun sameVehicle(c:Context,s:Session)=s==active
+ fun withVehicle(c:Context,s:Session,write:Runnable):Boolean {if(!sameVehicle(c,s))return false;write.run();return true}
+ data class Status(val vin:String="",val updatedAt:Long=0,val batteryAt:Long=0,var remaining:Double=Double.NaN) {fun apply(j:JSONObject){remaining=j.optDouble("remaining",Double.NaN)}}
+ fun status(c:Context)=stored
+ fun statusFor(c:Context,vin:String)=vehicleStored
+ fun saveStatus(c:Context,s:Session,status:Status){stored=status}
+ fun saveStatusFor(c:Context,s:Session,vin:String,status:Status){vehicleStored=status}
+}
+internal object WidgetProviders {fun updateAll(c:Context){}}
+internal data class ChargeSession(val id:String, val ended:Boolean,val rangeCycle:CouiRangeCycle?)
+internal data class ChargeLedger(val sessions:List<ChargeSession> = emptyList()) {val current get()=sessions.firstOrNull{!it.ended}}
+internal fun readChargeLedger(c:Context,s:NativeStore.Session)=ChargeLedger()
+internal object CouiBatteryStore {fun nominal(c:Context,vin:String)=JSONObject()}
+`);
+const jsonFile=path.join(temp,'fixtures.json');writeFileSync(jsonFile,JSON.stringify(fixtures));
+const commands=[
+ {command:javac,args:['-encoding','UTF-8','-cp',gson,'-d',classes,...sources.filter(x=>x.endsWith('.java'))]},
+ {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+  '-no-stdlib','-no-reflect','-classpath',[classes,gson,std,annotations].join(path.delimiter),'-d',classes,
+  path.join(source,'CouiModels.kt'),path.join(source,'CouiRangePolicy.kt'),path.join(source,'CouiRangeStore.kt'),boundaries,path.join(root,'test/CouiRangeParityContract.kt')]},
+ {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,gson,std].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiRangeParityContractKt',jsonFile]},
+];
+if(process.argv[2]==='--prepare'){
+ assert.ok(process.argv[3],'Provide command manifest path');writeFileSync(process.argv[3],JSON.stringify(commands,null,2));console.log('Prepared offline commands:',process.argv[3]);
+}else{
+ try {for(const {command,args} of commands){const result=spawnSync(command,args,{encoding:'utf8',timeout:60000,maxBuffer:4*1024*1024});if(result.error)throw result.error;
+  if(result.stdout)process.stdout.write(result.stdout);if(result.stderr)process.stderr.write(result.stderr);assert.equal(result.status,0,'Range contract failed');}}
+ finally {rmSync(temp,{recursive:true,force:true});}
+}

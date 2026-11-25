@@ -39,6 +39,26 @@
 
 Android 测试入口位于 `src/androidTest/`，仅允许包名以 `.backgroundprobe` 结尾的隔离包；标准构建不带测试页面或额外导出组件。本机日志、隔离构建脚本与截图保存在 `../_work/coui-background-20261125/`。
 
+## 旧 Web 功能同步验证
+
+2026-11-26 对照旧仓库 `eb693559`，并纳入工作期间新增的 `b63f3a66` Android 投屏修复。提交、实现及实车边界见 [审计记录](AUDIT-2026-11-25.md)。日常源码同步不升号、不发布APK。
+
+仓库根设置本机 `JAVA_HOME` 后可执行以下离线检查；使用缓存依赖，不访问真实账号或车辆：
+
+```powershell
+node test/coui-vehicle-settings-contract.mjs
+node test/coui-access-parity-contract.mjs
+node test/coui-range-parity-contract.mjs
+node test/coui-cast-parity-regression.mjs
+node test/coui-wallpaper-parity-contract.mjs
+node test/coui-wallpaper-publish-cancellation.mjs
+node test/coui-widget-nearby-contract.mjs
+node test/coui-log-search-contract.mjs
+node test/run-coui-runtime-regressions.mjs
+```
+
+续航默认使用仓库中的固定旧版差分数据；只有重新生成数据才需要 `COUI_RANGE_LEGACY` 指向指定旧快照。Android集成回归位于 `src/androidTest/.../CouiFeatureParityInstrumentation.kt`，只允许运行在 `.parityprobe` 隔离包；合成账号、图片仅写该测试包私有目录，测试开始前关闭后台同步、服务和调度。标准Debug/Release不包含这些测试入口。
+
 ## Android 发布与更新
 
 私有源码：`lswlc33/zeeho-dashboard-next`。当前只分发 Android APK，包名保持 `io.github.lswlc33.zeehocoui`。产物仓库 `lswlc33/zeeho-3d-models` 仅新增 `app/zhbnext.apk` 和 `app/version3.json`；旧平台产物不改动。

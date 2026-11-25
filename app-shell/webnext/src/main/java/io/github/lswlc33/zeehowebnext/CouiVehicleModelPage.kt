@@ -68,7 +68,10 @@ import kotlinx.coroutines.withContext
  * 仓库清单与候选地址探测 [CouiVehicleRepo]。
  */
 @Composable
-fun CouiVehicleModelPage(state: CouiState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun CouiVehicleModelPage(
+    state: CouiState, onBack: () -> Unit, modifier: Modifier = Modifier,
+    widgetStateProvider: (() -> CouiState)? = null,
+) {
     val context = LocalContext.current
     val home = state.obj("vehicle_home")
     val vehicle = state.vehicle
@@ -109,6 +112,12 @@ fun CouiVehicleModelPage(state: CouiState, onBack: () -> Unit, modifier: Modifie
     var styleEpoch by remember(vin) { mutableIntStateOf(0) }
     val style = remember(choice, styleEpoch, vin, officialPic, officialModel, officialTypeName) {
         CouiVehicleStyle.resolve(context, vin, home)
+    }
+
+    LaunchedEffect(state.accountEpoch, state.vehicleEpoch, vin, choice, styleEpoch) {
+        try { widgetStateProvider?.let { syncCouiWidgetCar(context, state, it) } }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { /* 组件投影失败不撤回用户已经保存的立绘选择。 */ }
     }
 
     // ---- 仓库清单（原版 models/pic3d.json / models/pic.json）----

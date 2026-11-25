@@ -179,10 +179,13 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                 id == "audio" -> CouiMediaFeaturePage(id, repository, { route = "" }, modifier, onOpenMarket = { route = "audio_market" })
                 id == "cast" -> CouiMediaFeaturePage(id, repository, { route = "" }, modifier)
                 id in setOf("background", "widgets") -> CouiSystemPage(id, repository, { route = "" }, modifier)
+                id == "vehicle_share" -> CouiVehicleSharePage(repository, { route = "" }, modifier)
+                id == "vehicle_nfc" -> CouiNfcPage(repository, { route = "" }, modifier)
                 id == "wallpapers" -> CouiWallpaperPage(repository, { route = "" }, modifier)
                 // 车辆立绘 / 3D 模型（原版 app/vehicle-style.js）：数据全来自 vehicle_home，
                 // 只读不写，所以直接把当前 state 传进去，不额外拉接口。
-                id == "vehicle_model" -> CouiVehicleModelPage(state, { route = "" }, modifier)
+                id == "vehicle_model" -> CouiVehicleModelPage(state, { route = "" }, modifier,
+                    widgetStateProvider = { repository.state.value })
                 id in setOf("logs", "cache", "automation") -> CouiUtilityPage(id, repository, { route = "" }, modifier)
                 id == "tasks" -> CouiTasksPage(repository, { route = "" }, modifier, onOpen = { route = it })
                 // 抓取登录信息（旧网页 auth.js 的 capturepage 弹层）：原生 VPN 抓包页。
@@ -256,6 +259,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                     ) { page ->
                         when (page) {
                             0 -> CouiHomePage(state, repository, { route = it }, Modifier.fillMaxSize(),
+                                active = route.isEmpty() && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
                                 onDemoChanged = { enabled -> scope.launch { repository.demoMode(enabled) } },
                                 onDarkChanged = { dark = it; preferences.edit().putBoolean("dark", it).apply() },
                                 themeMode = themeMode,

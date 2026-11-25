@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crp_title">剩余续航</string>
+    <string name="crp_source">续航来源</string>
+    <string name="crp_default">APP 默认续航</string>
+    <string name="crp_custom">自定义续航</string>
+    <string name="crp_estimated">软件估算续航</string>
+    <string name="crp_full_title">满电续航（km）</string>
+    <string name="crp_full_hint">填写大于 0 且不超过 2000 的公里数</string>
+    <string name="crp_save">保存续航设置</string>
+    <string name="crp_invalid">请输入大于 0 且不超过 2000 的满电续航</string>
+    <string name="crp_save_failed">续航设置未保存，请重试</string>
+    <string name="crp_approx">约 %1$s</string>
+    <string name="crp_reserve_note">自定义和软件估算预留 5% 底电；到达保底线请尽快充电。</string>
+    <string name="crp_previous">按上一完整充后周期估算</string>
+    <string name="crp_current">按当前有效耗电窗口估算</string>
+    <string name="crp_no_history">软件估算需要有效充电首尾里程和至少 5% 耗电记录。</string>
+    <string name="crp_widget_depleted">耗尽</string>
+    <string name="crp_widget_reserve">保底</string>
+</resources>

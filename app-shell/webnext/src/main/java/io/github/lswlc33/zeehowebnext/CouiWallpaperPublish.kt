@@ -1,6 +1,12 @@
 package io.github.lswlc33.zeehowebnext
 
-import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -37,7 +43,38 @@ internal object CouiWallpaperPublish {
         val unknown: Boolean,
     )
 
-    private class Failure(val text: String) : Exception(text)
+    private val executor = Executors.newCachedThreadPool { task ->
+        Thread(task, "CouiWallpaperPublish").apply { isDaemon = true }
+    }
+
+    /** 每次发布独立持有取消标记和连接，取消旧任务不会断开后来任务的连接。 */
+    private class RequestControl(
+        private val guard: () -> Unit = {},
+        private val active: () -> Boolean = { true },
+    ) {
+        private val connection = AtomicReference<HttpURLConnection?>()
+
+        fun check() {
+            if (!active() || Thread.currentThread().isInterrupted) throw CancellationException("WALLPAPER_PUBLISH_CANCELLED")
+            try { guard() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                throw CancellationException("STALE_WALLPAPER_PUBLISH").apply { initCause(failure) }
+            }
+            if (!active() || Thread.currentThread().isInterrupted) throw CancellationException("WALLPAPER_PUBLISH_CANCELLED")
+        }
+
+        fun attach(value: HttpURLConnection) {
+            connection.set(value)
+            check()
+        }
+
+        fun disconnect() { runCatching { connection.getAndSet(null)?.disconnect() } }
+
+        fun release(value: HttpURLConnection?) {
+            if (value != null && connection.compareAndSet(value, null)) runCatching { value.disconnect() }
+        }
+    }
 
     private const val TIMEOUT_CONNECT = 10_000
     private const val TIMEOUT_READ = 60_000
@@ -58,25 +95,26 @@ internal object CouiWallpaperPublish {
      * 组装 v2 方案。坐标按「源图即最终图」写：zoom 1、pan 0，速度卡居中叠在整屏图上。
      * 服务端 `WM.validate` 会复算这些值，写错会直接拒绝，所以这里不做任何猜测。
      */
-    fun manifest(name: String, hasSpeed: Boolean): String {
+    fun manifest(name: String, hasSpeed: Boolean, canvas: WallpaperCanvas): String {
+        val box = canvas.speed
         val layers = JSONArray()
         layers.put(JSONObject()
             .put("key", "main").put("source", "main")
-            .put("width", 1024).put("height", 600)
+            .put("width", canvas.width).put("height", canvas.height)
             .put("zoom", 1).put("panX", 0).put("panY", 0))
         if (hasSpeed) {
             layers.put(JSONObject()
                 .put("key", "speed").put("source", "speed")
-                .put("width", 307).put("height", 460)
+                .put("width", box.pixelWidth).put("height", box.pixelHeight)
                 .put("zoom", 1).put("panX", 0).put("panY", 0))
         }
         val order = JSONArray().put("main").apply { if (hasSpeed) put("speed") }
         return JSONObject()
             .put("v", 2)
             .put("name", name.trim().take(24))
-            .put("canvas", JSONObject().put("w", 1024).put("h", 600))
-            // 速度卡居中：左 358.5 = (1024-307)/2，上 70 = (600-460)/2；服务端只校验数值范围与精度。
-            .put("speedBox", JSONObject().put("w", 307).put("h", 460).put("left", 358.5).put("top", 70))
+            .put("canvas", JSONObject().put("w", canvas.width).put("h", canvas.height))
+            // 保留旧版几何的小数精度；源图像素尺寸单独四舍五入，800×480 也可保存。
+            .put("speedBox", JSONObject().put("w", box.width).put("h", box.height).put("left", box.left).put("top", box.top))
             .put("layers", layers)
             .put("order", order)
             .toString()
@@ -91,8 +129,11 @@ internal object CouiWallpaperPublish {
 
     fun validId(value: String?): String? = value?.trim()?.takeIf { it.matches(Regex("[0-9]{1,32}")) }
 
-    @androidx.annotation.WorkerThread
-    fun publish(
+    /**
+     * 发布自行进入工作线程。调用方必须传账号/车辆身份 guard；页面协程取消会立即断开在途连接。
+     * guard 失败或协程取消始终抛 CancellationException，不把旧任务包装成可重试的业务失败。
+     */
+    suspend fun publish(
         base: String,
         accountToken: String,
         manifest: String,
@@ -102,7 +143,40 @@ internal object CouiWallpaperPublish {
         createdDay: String,
         main: CouiWallpaperUpload.Image,
         speed: CouiWallpaperUpload.Image?,
+        guard: () -> Unit,
+    ): Outcome = suspendCancellableCoroutine { continuation ->
+        val control = RequestControl(guard) { continuation.isActive }
+        val future = AtomicReference<Future<*>?>()
+        continuation.invokeOnCancellation {
+            control.disconnect()
+            future.getAndSet(null)?.cancel(true)
+        }
+        future.set(executor.submit {
+            try {
+                control.check()
+                val result = publishBlocking(base, accountToken, manifest, challenge, author, officialId, createdDay, main, speed, control)
+                control.check()
+                if (continuation.isActive) continuation.resume(result)
+            } catch (failure: Exception) {
+                if (continuation.isActive) continuation.resumeWithException(failure)
+            } finally { control.disconnect() }
+        })
+        if (!continuation.isActive) future.getAndSet(null)?.cancel(true)
+    }
+
+    private fun publishBlocking(
+        base: String,
+        accountToken: String,
+        manifest: String,
+        challenge: String,
+        author: String,
+        officialId: String,
+        createdDay: String,
+        main: CouiWallpaperUpload.Image,
+        speed: CouiWallpaperUpload.Image?,
+        control: RequestControl,
     ): Outcome {
+        control.check()
         val safeOfficial = validId(officialId)
             ?: return Outcome(false, "", false, "缺少已通过审核的官方壁纸 ID，未发布", false)
         if (manifest.toByteArray(Charsets.UTF_8).size > 8192)
@@ -120,11 +194,13 @@ internal object CouiWallpaperPublish {
             "created_day" to createdDay,
         ), files)
         if (body.size > LIMIT_BODY) return Outcome(false, "", false, "整套壁纸超出 16MB 限制", false)
-        val ticket = session(base, accountToken)
+        val ticket = session(base, accountToken, control)
             ?: return Outcome(false, "", false, "市场会话验证失败", false)
-        val reply = read(base + "/wallpapers", "POST", body, boundary, ticket)
+        control.check()
+        val reply = read(base + "/wallpapers", "POST", body, boundary, ticket, control = control)
             ?: return Outcome(false, "", false, "网络不可用，发布结果未知", true)
-        if (reply.first == 401) sessions.remove(base + "\n" + accountToken)
+        control.check()
+        if (reply.first == 401) synchronized(sessions) { sessions.remove(base + "\n" + accountToken) }
         val json = runCatching { JSONObject(String(reply.second, Charsets.UTF_8)) }.getOrNull()
         if (json == null) {
             // 服务端已收但回执读不懂：不能当失败重发，只能让用户刷新列表确认。
@@ -134,6 +210,8 @@ internal object CouiWallpaperPublish {
             val text = json.optString("error").replace(Regex("[\\u0000-\\u001f\\u007f]"), "").trim()
             return Outcome(false, "", false, text.ifBlank { "发布失败（HTTP ${reply.first}）" }, false)
         }
+        control.check()
+        if (json.opt("data") == false || json.opt("ok") == false) return Outcome(false, "", false, "服务端拒绝发布", false)
         if (json.optBoolean("canceled", false)) return Outcome(false, "", false, "这套壁纸已撤回", false)
         val id = json.optString("id").trim()
         if (!id.matches(Regex("[a-f0-9]{64}"))) return Outcome(false, "", false, "服务端已接受但未返回作品 ID", true)
@@ -141,14 +219,16 @@ internal object CouiWallpaperPublish {
     }
 
     /** 市场会话票据：同一 (base, token) 30 分钟内复用，过期重新核验。 */
-    private fun session(base: String, token: String): String? {
+    private fun session(base: String, token: String, control: RequestControl): String? {
+        control.check()
         val key = base + "\n" + token
         synchronized(sessions) {
             sessions[key]?.let { (ticket, expires) ->
-                if (expires > System.currentTimeMillis() + 30_000L) return ticket
+                if (expires > System.currentTimeMillis() + 30_000L) { control.check(); return ticket }
             }
         }
-        val reply = read(base + "/session", "POST", null, null, null, bearer = token) ?: return null
+        val reply = read(base + "/session", "POST", null, null, null, bearer = token, control = control) ?: return null
+        control.check()
         if (reply.first !in 200..299) return null
         val json = runCatching { JSONObject(String(reply.second, Charsets.UTF_8)) }.getOrNull() ?: return null
         val ticket = json.optString("token")
@@ -159,6 +239,7 @@ internal object CouiWallpaperPublish {
             if (sessions.size >= 8) sessions.keys.firstOrNull()?.let { sessions.remove(it) }
             sessions[key] = ticket to expires
         }
+        control.check()
         return ticket
     }
 
@@ -194,49 +275,81 @@ internal object CouiWallpaperPublish {
         boundary: String?,
         ticket: String?,
         bearer: String? = null,
+        control: RequestControl = RequestControl(),
     ): Pair<Int, ByteArray>? {
+        control.check()
         val target = runCatching { URL(url) }.getOrNull() ?: return null
         if (target.protocol != "https" || target.userInfo != null ||
             (target.port != -1 && target.port != 443) || !target.host.orEmpty().contains('.')) return null
         var connection: HttpURLConnection? = null
         return try {
-            connection = (target.openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = TIMEOUT_CONNECT
-                readTimeout = TIMEOUT_READ
-                instanceFollowRedirects = false
-                useCaches = false
-                setRequestProperty("Accept", "application/json")
-            }
+            control.check()
+            connection = target.openConnection() as HttpURLConnection
+            // 先登记再做任何可能连接服务器的操作；登记时发现取消也由 finally 回收。
+            control.attach(connection)
+            connection.requestMethod = method
+            connection.connectTimeout = TIMEOUT_CONNECT
+            connection.readTimeout = TIMEOUT_READ
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.setRequestProperty("Accept", "application/json")
             if (ticket != null) connection.setRequestProperty("X-Market-Token", ticket)
             if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
             if (body != null) {
-                connection.setRequestProperty(
-                    "Content-Type",
-                    if (boundary != null) "multipart/form-data; boundary=$boundary" else "application/json",
-                )
+                connection.setRequestProperty("Content-Type",
+                    if (boundary != null) "multipart/form-data; boundary=$boundary" else "application/json")
                 connection.doOutput = true
                 connection.setFixedLengthStreamingMode(body.size)
-                connection.outputStream.use { it.write(body) }
+                control.check()
+                connection.outputStream.use { output ->
+                    try {
+                        control.check()
+                        var offset = 0
+                        while (offset < body.size) {
+                            control.check()
+                            val count = minOf(32768, body.size - offset)
+                            output.write(body, offset, count)
+                            control.check()
+                            offset += count
+                        }
+                        control.check()
+                        output.flush()
+                        control.check()
+                    } catch (failure: Exception) {
+                        // 先断连接再关闭正文流，避免取消后的 close 隐式冲刷未发送的字节。
+                        control.disconnect()
+                        throw failure
+                    }
+                }
+                control.check()
             }
+            control.check()
             val status = connection.responseCode
+            control.check()
             val out = ByteArrayOutputStream()
-            (if (status >= 400) connection.errorStream else connection.inputStream)?.use { input ->
+            val response = if (status >= 400) connection.errorStream else connection.inputStream
+            control.check()
+            response?.use { input ->
                 val buffer = ByteArray(8192)
                 while (true) {
+                    control.check()
                     val count = input.read(buffer)
+                    control.check()
                     if (count < 0) break
                     if (out.size() + count > LIMIT_RESPONSE) return null
                     out.write(buffer, 0, count)
                 }
             }
+            control.check()
             status to out.toByteArray()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
+            control.check()
             null
-        } finally {
-            connection?.disconnect()
-        }
+        } finally { control.release(connection) }
     }
+
 }
 
 /** 提取发布需要的最小信息，供 UI 层展示与重试判断。 */

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cnp_nearby_signal">车在附近 · %1$d dBm</string>
+    <string name="cnp_scan_nearby">检测附近车辆</string>
+</resources>

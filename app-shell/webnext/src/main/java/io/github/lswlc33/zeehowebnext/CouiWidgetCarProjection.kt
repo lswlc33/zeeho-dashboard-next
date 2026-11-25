@@ -1,0 +1,108 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** 账号与车辆属主分别核对；相同 ID 更新 token/UID 也不能接受旧 state。 */
+internal fun couiWidgetIdentityMatches(state: CouiState, session: NativeStore.Session): Boolean {
+    val account = state.account ?: return false
+    val vehicle = state.vehicle ?: return false
+    val owner = state.accounts.firstOrNull { it.id == vehicle.ownerAccountId } ?: return false
+    return !state.demo && session.vehicleReady() && state.selectedVin == vehicle.vin && session.vin == vehicle.vin &&
+        session.accountId == account.id && session.token == account.token && session.uid == account.userid &&
+        session.vehicleAccountId == owner.id && session.vehicleToken == owner.token && session.vehicleUid == owner.userid
+}
+
+/** 后台任务仅保留应用 context；结束时释放仓库 provider，不持有页面。 */
+internal class CouiWidgetProjectionGuard(
+    context: Context,
+    private val session: NativeStore.Session,
+    private val accountEpoch: Long,
+    private val vehicleEpoch: Long,
+    private val choice: CouiVehicleStyle.Choice,
+    private val local: java.io.File?,
+    private val stamp: Pair<Long, Long>?,
+    @Volatile private var stateProvider: (() -> CouiState)?,
+) : java.util.function.BooleanSupplier {
+    private val app = context.applicationContext
+    private val alive = AtomicBoolean(true)
+    override fun getAsBoolean(): Boolean {
+        if (!alive.get()) return false
+        val now = stateProvider?.invoke() ?: return false
+        return now.accountEpoch == accountEpoch && now.vehicleEpoch == vehicleEpoch &&
+            couiWidgetIdentityMatches(now, session) && NativeStore.sameVehicle(app, session) &&
+            CouiVehicleStyle.read(app, session.vin) == choice &&
+            local?.let { it.lastModified() to it.length() } == stamp
+    }
+    fun close() { alive.set(false); stateProvider = null }
+}
+
+/** 将当前二维立绘投影成小组件缩略图；身份、仓库代次或选择变化立即废弃。 */
+internal suspend fun syncCouiWidgetCar(
+    context: Context,
+    state: CouiState,
+    // 两参入口兼容原有隔离 fixture；实际页面必须提供 repository 当前 state。
+    stateProvider: () -> CouiState = { state },
+) {
+    val app = context.applicationContext
+    val session = withContext(Dispatchers.IO) { NativeStore.snapshot(app) }
+    if (!couiWidgetIdentityMatches(state, session)) return
+    val choice = CouiVehicleStyle.read(app, session.vin)
+    val local = CouiVehicleArtStore.stream(app, session.vin, false)
+    val stamp = local?.let { it.lastModified() to it.length() }
+    val guard = CouiWidgetProjectionGuard(app, session, state.accountEpoch, state.vehicleEpoch, choice, local, stamp, stateProvider)
+    if (!guard.getAsBoolean()) { guard.close(); return }
+    try {
+        // 新图加载/解码失败时清除旧投影；协程取消仍必须原样上抛，禁止写入。
+        val data = try {
+            val style = withContext(Dispatchers.IO) { CouiVehicleStyle.resolve(app, session.vin, state.obj("vehicle_home")) }
+            if (!style.use3d && style.source in setOf(CouiVehicleStyle.Source.Custom, CouiVehicleStyle.Source.Repo)) {
+                val image = if (style.localPicFile != null) withContext(Dispatchers.IO) {
+                    val file = style.localPicFile
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    require(bounds.outWidth in 1..8192 && bounds.outHeight in 1..8192 && bounds.outWidth.toLong() * bounds.outHeight <= 40_000_000)
+                    var sample = 1
+                    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1280) sample *= 2
+                    BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                } else HomeVehicleImageCache.load(style.picUrl)
+                if (image == null) "" else withContext(Dispatchers.IO) {
+                    try {
+                        val scale = minOf(1f, 420f / image.width, 280f / image.height)
+                        val resized = Bitmap.createScaledBitmap(image, maxOf(1, (image.width * scale).toInt()), maxOf(1, (image.height * scale).toInt()), true)
+                        try {
+                            val bytes = ByteArrayOutputStream()
+                            check(resized.compress(Bitmap.CompressFormat.PNG, 100, bytes))
+                            require(bytes.size() <= 512 * 1024)
+                            "data:image/png;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+                        } finally { if (resized !== image) resized.recycle() }
+                    } finally { if (style.localPicFile != null) image.recycle() }
+                }
+            } else ""
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { "" }
+        currentCoroutineContext().ensureActive()
+        if (!guard.getAsBoolean()) return
+        val nav = "coui-widget-car"
+        val payload = JSONObject().put("navId", nav).put("vin", session.vin).put("frame", session.vehicleEpoch).put("dataUrl", data)
+        val ticket = WidgetCar.beginCustom(app, payload.toString(), nav, guard, { WidgetProviders.updateAll(app) })
+        if (ticket.isEmpty()) return
+        withTimeoutOrNull(10_000) {
+            while (guard.getAsBoolean()) {
+                when (WidgetCar.pollCustom(ticket)) { "pending" -> delay(100); else -> return@withTimeoutOrNull }
+            }
+        }
+    } finally { guard.close() }
+}

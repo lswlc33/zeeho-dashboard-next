@@ -19,7 +19,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** One-shot signed HTTP transport. Cancellation disconnects the active socket; no retry path exists. */
-internal class CouiApi {
+internal class CouiApi : CouiTransport {
     data class Request(
         val endpoint: CouiEndpoint,
         val path: String,
@@ -29,7 +29,7 @@ internal class CouiApi {
         val basicAuth: Boolean = false,
     )
 
-    suspend fun execute(request: Request): CouiReply = suspendCancellableCoroutine { continuation ->
+    override suspend fun execute(request: Request): CouiReply = suspendCancellableCoroutine { continuation ->
         val active = AtomicReference<HttpURLConnection?>(null)
         val future = AtomicReference<Future<*>?>(null)
         continuation.invokeOnCancellation {

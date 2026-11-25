@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehowebnext.cast;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -72,23 +73,13 @@ public final class ZeehoCastShell {
                 : "http".equalsIgnoreCase(uri.getScheme()) ? 80 : -1;
     }
 
-    /**
-     * 真正决定投屏能不能开始的权限（按系统版本裁剪）。
-     *
-     * <p>只含 Wi-Fi Direct 扫描/连接要用的那一项：Android 13+ 是
-     * {@code NEARBY_WIFI_DEVICES}，12 及以下是 {@code ACCESS_FINE_LOCATION}。
-     * <b>不含</b> {@code POST_NOTIFICATIONS}——那只是前台服务通知能不能显示，
-     * 拒绝通知不影响组网、录屏和推流。以前把通知权限也算进“必需”，用户一旦关掉通知，
-     * 投屏按钮就永远提示“缺少 Wi-Fi / 附近设备权限”，这是错的。
-     */
+    /** 投屏目标 SSID 要求精确位置；Android 12+ 必须同时申请粗略位置。通知可拒绝。 */
     public static String[] castPermissions() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            // 字面量而不是 Manifest.permission.NEARBY_WIFI_DEVICES：那个常量是 API 33 才加的，
-            // 用编译期常量会在低 compileSdk 的机器上编译不过（本仓 compileSdk 37 没问题，
-            // 但保持和桥里同样的写法，方便单独拷这个包出去试）。
-            return new String[]{"android.permission.NEARBY_WIFI_DEVICES"};
-        }
-        return new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+        List<String> permissions = new ArrayList<String>();
+        permissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        if (Build.VERSION.SDK_INT >= 31) permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        if (Build.VERSION.SDK_INT >= 33) permissions.add("android.permission.NEARBY_WIFI_DEVICES");
+        return permissions.toArray(new String[0]);
     }
 
     /**
@@ -128,20 +119,23 @@ public final class ZeehoCastShell {
      * 等到用户点“开始投屏”再弹窗，会让第一次投屏必失败一轮。
      */
     public static void requestPermissions(Activity activity) {
-        if (activity == null) {
-            return;
-        }
+        if (activity == null) return;
+        String[] missing = missingPermissions(activity);
+        if (missing.length > 0) activity.requestPermissions(missing, REQUEST_CAST_PERMISSIONS);
+    }
+
+    /** 原生 COUI 和旧壳共用同一申请列表；升级精确定位时，即使粗略已授权也要成对请求。 */
+    public static String[] missingPermissions(Context context) {
+        if (context == null) return new String[0];
         List<String> missing = new ArrayList<String>();
-        // 申请时连通知一起要；但 hasPermissions() 只认 castPermissions()，不拿通知卡投屏。
         for (String permission : requiredPermissions()) {
-            if (activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-                missing.add(permission);
-            }
+            if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) missing.add(permission);
         }
-        if (missing.isEmpty()) {
-            return;
+        if (Build.VERSION.SDK_INT >= 31 && missing.contains(Manifest.permission.ACCESS_FINE_LOCATION)
+                && !missing.contains(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            missing.add(Manifest.permission.ACCESS_COARSE_LOCATION);
         }
-        activity.requestPermissions(missing.toArray(new String[0]), REQUEST_CAST_PERMISSIONS);
+        return missing.toArray(new String[0]);
     }
 
     /**

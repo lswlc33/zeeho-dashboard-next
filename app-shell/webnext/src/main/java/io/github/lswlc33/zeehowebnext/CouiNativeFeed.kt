@@ -8,12 +8,13 @@ import org.json.JSONObject
 /** 沿用已经验证的采样归一化；响应时间仍是实际请求结束时间，不能在画图时抬高。 */
 internal object CouiNativeFeed {
     suspend fun apply(context: Context, state: CouiState) = withContext(Dispatchers.IO) {
+        if (state.demo) return@withContext
         val captured = NativeStore.snapshot(context)
         val account = state.account ?: return@withContext
         val vehicle = state.vehicle ?: return@withContext
         val owner = state.accounts.firstOrNull { it.id == vehicle.ownerAccountId } ?: return@withContext
         if (captured.accountId != account.id || captured.token != account.token || captured.uid != account.userid ||
-            captured.vin != vehicle.vin || captured.vehicleAccountId != owner.id || captured.vehicleToken != owner.token ||
+            captured.vin != vehicle.vin || captured.vehicleAccountId != owner.id || captured.vehicleToken != owner.token || captured.vehicleUid != owner.userid ||
             !NativeStore.sameVehicle(context, captured)) return@withContext
         fun timed(id: String): Poller.TimedResult {
             val reply = state.responses[id]
@@ -29,6 +30,11 @@ internal object CouiNativeFeed {
         val old = NativeStore.status(context)
         val packet = Poller.packet(timed("vehicle_home"), timed("battery_info"), timed("msg_unread"), vehicle.vin,
             old?.updatedAt ?: 0, old?.batteryAt ?: 0, old?.msgAt ?: 0)
+        // 来源 1986bcdf / dd887b29：六项统计与页面同口径；缺值显式清空。
+        val ledger = readChargeLedger(context, captured)
+        val range = CouiRangeStore.load(context, state, captured, ledger)
+        if (!NativeStore.sameVehicle(context, captured)) return@withContext
+        CouiRangeStore.attach(packet, range)
         StatusFeed.apply(context, packet, captured, AppState.foreground, false)
         WidgetProviders.updateAll(context)
         if (NativeStore.backgroundEnabled(context)) {

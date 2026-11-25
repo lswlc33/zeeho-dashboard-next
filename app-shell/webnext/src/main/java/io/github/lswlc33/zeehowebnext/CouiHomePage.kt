@@ -155,6 +155,7 @@ fun CouiHomePage(
     accentKey: String = "blue",
     onThemeModeChanged: (String) -> Unit = {},
     onAccentChanged: (String) -> Unit = {},
+    active: Boolean = true,
 ) {
     val context = LocalContext.current
     // 主题/深色偏好与「我的」页共用同一份 coui_ui，避免两处开关不同步。
@@ -214,7 +215,10 @@ fun CouiHomePage(
             catch (_: Exception) { regeoAddress = "" }
         }
     }
-    val locationText = if (!locationVisibility.shown) stringResource(R.string.cp_location_hidden)
+    val nearby = rememberCouiNearbyVehicle(state, repository, hidden = !locationVisibility.shown && active)
+    val locationText = if (!locationVisibility.shown) nearby.rssi?.let {
+        stringResource(R.string.cnp_nearby_signal, it)
+    } ?: stringResource(R.string.cp_location_hidden)
     else regeoAddress.ifBlank { address }.ifBlank {
         if (longitude != null && latitude != null) context.getString(R.string.home_location_coordinates,
             homeFormat(longitude, 5), homeFormat(latitude, 5)) else context.getString(R.string.home_location_missing)
@@ -233,6 +237,11 @@ fun CouiHomePage(
         styleChoice = withContext(Dispatchers.IO) {
             runCatching { CouiVehicleStyle.resolve(context, target.vin, homeJson) }.getOrNull()
         }
+    }
+    LaunchedEffect(identity, styleRevision, state.updatedAt, active) {
+        try { if (active) syncCouiWidgetCar(context, state) { repository.state.value } }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* 图片失败不影响首页，后续样式变化可重试。 */ }
     }
     // 图片状态在 lazy item 外，滑离英雄卡再回来不会重新请求。
     var image by remember(imageUrl) { mutableStateOf(HomeVehicleImageCache.peek(imageUrl)) }
@@ -751,7 +760,9 @@ fun CouiHomePage(
                                     snackbar.showSnackbar(context.getString(R.string.home_control_stale))
                                     return@launch
                                 }
-                                val reply = repository.control(pending.command.action)
+                                val reply = repository.control(pending.command.action, isCurrent = {
+                                    pending.identity == homeIdentity(repository.state.value) && NativeStore.receiptState(pending.session) == 1
+                                })
                                 if (pending.identity != homeIdentity(repository.state.value)) {
                                     snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result))
                                     return@launch
@@ -1017,6 +1028,7 @@ fun CouiHomePage(
                         latLng = homeLatLng(home).takeIf { locationVisibility.shown },
                         modifier = Modifier.weight(1f),
                         visibility = locationVisibility,
+                        onNearby = nearby.requestScan.takeIf { nearby.available && !locationVisibility.shown },
                         // 原版未揭开时先显示位置；揭开后才能进入大地图。
                         onClick = { if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() },
                     )
@@ -1392,6 +1404,7 @@ private fun HomeLocationCard(
     latLng: Pair<Double, Double>?,
     modifier: Modifier = Modifier,
     visibility: CouiMapVisibility,
+    onNearby: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     HomeCardBox(modifier = modifier, onClick = onClick) {
@@ -1427,6 +1440,9 @@ private fun HomeLocationCard(
             }
             if (visibility.shown && latLng != null) Text(text, style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!visibility.shown && onNearby != null) SmallSecondaryButton(
+                text = stringResource(R.string.cnp_scan_nearby), onClick = onNearby,
+            )
             // 用户反馈「海拔多出一行」：改成单行（时间已压成时分，整体能放进半宽卡）。
             if (!meta.isNullOrBlank()) Text(meta, style = COUITheme.textStyles.bodyXS,
                 color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)

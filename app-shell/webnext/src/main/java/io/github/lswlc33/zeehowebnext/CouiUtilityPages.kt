@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +59,8 @@ import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,10 +107,21 @@ fun CouiUtilityPage(
     var feedback by remember(id, identity) { mutableIntStateOf(0) }
     var rows by remember(id, identity) { mutableStateOf<List<CouiJournalRow>>(emptyList()) }
     var filtered by remember(id, identity) { mutableStateOf<List<CouiJournalRow>>(emptyList()) }
+    var filteredQuery by remember(id, identity) { mutableStateOf("") }
     var cursor by remember(id, identity) { mutableStateOf("") }
     var generation by remember(id, identity) { mutableStateOf(-1L) }
     var loadingOlder by remember(id, identity) { mutableStateOf(false) }
+    var logPageRun by remember(id, identity) { mutableIntStateOf(0) }
     var search by remember(id, identity) { mutableStateOf("") }
+    // 搜索单独持有结果，退出搜索恢复用户原来加载到的位置，不把6000条塞进正常分页。
+    var logSearchRows by remember(id, identity) { mutableStateOf<List<CouiJournalRow>>(emptyList()) }
+    var logSearchQuery by remember(id, identity) { mutableStateOf("") }
+    var logSearchScanned by remember(id, identity) { mutableIntStateOf(0) }
+    var logSearching by remember(id, identity) { mutableStateOf(false) }
+    var logSearchLimited by remember(id, identity) { mutableStateOf(false) }
+    var logSearchFailure by remember(id, identity) { mutableIntStateOf(0) }
+    val logSearchRun = listOf(id, identity, refresh, search.trim())
+    val latestLogSearchRun by rememberUpdatedState(logSearchRun)
     // 用户要求：日志全文筛选改成 COUI 的「工具栏搜索」——搜索框从顶栏搜索图标里长出来，
     // 展开时工具栏其它图标缩小淡出（与 ColorOS 设置页一致），不再占用标题栏下方的固定位置。
     val logSearchState = io.github.suqi8.coui.kmp.basic.rememberToolbarSearchState()
@@ -144,6 +158,8 @@ fun CouiUtilityPage(
         try {
             when (id) {
                 "logs" -> {
+                    logPageRun++
+                    loadingOlder = false
                     val page = CouiLogReader.read(context, "", secrets)
                     // 会话 id 走 AppLog 的内存元数据：读日志的同一时刻取，避免和磁盘那页代次错开。
                     val session = withContext(Dispatchers.IO) { runCatching { JSONObject(AppLog.sessionJson(context)).optString("sessionId") }.getOrDefault("") }
@@ -181,19 +197,51 @@ fun CouiUtilityPage(
         catch (_: Exception) { if (current()) feedback = R.string.cu_failed }
         finally { busy = false }
     }
-    LaunchedEffect(rows, search, logAccount, logKind, logCategory, logCurrentSession, logSession) {
-        delay(150)
+    LaunchedEffect(logSearchRun) {
+        if (id != "logs") return@LaunchedEffect
+        val run = logSearchRun
         val query = search.trim()
+        logSearchRows = emptyList(); logSearchQuery = query; logSearchScanned = 0
+        logSearchLimited = false; logSearchFailure = 0; logSearching = query.isNotEmpty()
+        if (query.isEmpty()) return@LaunchedEffect
+        fun searchCurrent() = current() && latestLogSearchRun == run
+        try {
+            delay(150)
+            CouiLogReader.search(context, query, secrets, current = ::searchCurrent) { progress ->
+                currentCoroutineContext().ensureActive()
+                if (!searchCurrent()) return@search
+                logSearchRows = progress.matches
+                logSearchScanned = progress.scanned
+                logSearchLimited = progress.limited
+                logSearching = !progress.complete
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: CouiLogSearch.Invalidated) {
+            if (searchCurrent()) {
+                // 清空日志/游标过期后不混合两代结果，提示用户刷新重搜。
+                logSearchRows = emptyList(); logSearchScanned = 0
+                logSearchFailure = R.string.clog_search_changed
+            }
+        } catch (_: Exception) {
+            if (searchCurrent()) logSearchFailure = R.string.clog_search_failed
+        } finally { if (searchCurrent()) logSearching = false }
+    }
+    LaunchedEffect(rows, search, logSearchRows, logSearchQuery, logAccount, logKind, logCategory, logCurrentSession, logSession) {
+        if (id != "logs") return@LaunchedEffect
+        val query = search.trim()
+        val source = if (query.isEmpty()) rows else if (query == logSearchQuery) logSearchRows else emptyList()
         val visible = withContext(Dispatchers.Default) {
-            rows.filter { row ->
+            val coroutine = currentCoroutineContext()
+            source.filterIndexed { index, row ->
+                if (index % 64 == 0) coroutine.ensureActive()
                 (logAccount == "*" || row.accountId == logAccount) &&
                     (logKind == 0 || logKind == 1 && row.kind == "request" || logKind == 2 && row.kind == "event" || logKind == 3 && row.level in listOf("err", "error", "warn")) &&
                     utilityLogCategoryMatches(logCategory, row.category, row.kind) &&
-                    (!logCurrentSession || logSession.isNotEmpty() && row.json.optString("sessionId") == logSession) &&
-                    (query.isBlank() || row.searchText.contains(query, ignoreCase = true))
+                    (!logCurrentSession || logSession.isNotEmpty() && row.json.optString("sessionId") == logSession)
             }
         }
-        filtered = visible
+        currentCoroutineContext().ensureActive()
+        if (current()) { filtered = visible; filteredQuery = query }
     }
     LaunchedEffect(detail, pretty) {
         // 只取这一条日志自己的字段，分别格式化；请求体/返回体必须各自独立，
@@ -506,6 +554,7 @@ fun CouiUtilityPage(
         }
         when (id) {
             "logs" -> {
+                val visibleLogs = if (filteredQuery == search.trim()) filtered else emptyList()
                 item(key = "log_filters") {
                     UtilityCard {
                         item { OverlayDropdownPreference(items = accountLabels, selectedIndex = accountIds.indexOf(logAccount).coerceAtLeast(0),
@@ -529,33 +578,51 @@ fun CouiUtilityPage(
                             enabled = logSession.isNotEmpty()) }
                     }
                 }
-                item(key = "log_count") { Text(stringResource(R.string.cu_log_count, rows.size, filtered.size), style = COUITheme.textStyles.bodyS,
-                    modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp), color = COUITheme.colorScheme.labelSecondary) }
-                filtered.take(1000).forEach { row -> item(key = row.id) {
+                item(key = "log_count") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
+                        Text(if (search.isBlank()) stringResource(R.string.cu_log_count, rows.size, visibleLogs.size)
+                            else stringResource(if (logSearching) R.string.clog_search_progress else R.string.clog_search_count, visibleLogs.size, logSearchScanned),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        if (search.isNotBlank() && logSearchLimited) Text(stringResource(R.string.clog_search_limit, CouiLogSearch.MAX_ROWS),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        if (search.isNotBlank() && logSearchFailure != 0) Text(stringResource(logSearchFailure),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    }
+                }
+                visibleLogs.forEach { row -> item(key = row.id) {
                     UtilityCard {
                         item { BasicComponent(title = row.title.ifBlank { row.category },
                             summary = utilityTime(row.at) + "\n" + stringResource(R.string.cu_level, row.level, row.category) +
                                 "\n" + row.account.ifBlank { stringResource(R.string.cu_application) }, onClick = { detail = row }) }
                     }
                 } }
-                if (filtered.isEmpty() && !busy) item(key = "no_logs") { EmptyState(title = stringResource(R.string.cu_empty), modifier = Modifier.fillMaxWidth().padding(16.dp)) }
+                if (visibleLogs.isEmpty() && !busy && !logSearching && logSearchFailure == 0) item(key = "no_logs") { EmptyState(title = stringResource(R.string.cu_empty), modifier = Modifier.fillMaxWidth().padding(16.dp)) }
                 item(key = "log_more") {
                     UtilityCard {
-                        if (rows.size >= 1000) item { BasicComponent(summary = stringResource(R.string.cu_log_limited)) }
-                        if (cursor.isNotBlank() && rows.size < 1000) item {
+                        if (search.isBlank() && rows.size >= CouiLogSearch.MAX_ROWS && cursor.isNotBlank()) item { BasicComponent(summary = stringResource(R.string.clog_search_limit, CouiLogSearch.MAX_ROWS)) }
+                        if (search.isBlank() && cursor.isNotBlank() && rows.size < CouiLogSearch.MAX_ROWS) item {
                             LoadingButton(text = stringResource(R.string.cu_load_more), isLoading = loadingOlder, enabled = !busy,
                                 modifier = Modifier.fillMaxWidth().padding(16.dp), onClick = {
                                     if (!loadingOlder) {
                                         loadingOlder = true
+                                        logPageRun++
+                                        val pageRun = logPageRun
+                                        val expectedRun = logSearchRun
+                                        val expectedCursor = cursor
+                                        val expectedGeneration = generation
                                         scope.launch {
+                                            fun pageCurrent() = current() && logPageRun == pageRun && latestLogSearchRun == expectedRun && cursor == expectedCursor && generation == expectedGeneration
                                             try {
-                                                val older = CouiLogReader.read(context, cursor, secrets)
-                                                if (current() && generation == older.generation) {
-                                                    rows = (rows + older.rows).distinctBy { it.id }.take(1000); cursor = older.next
-                                                } else if (current()) refresh++
+                                                val older = CouiLogReader.read(context, expectedCursor, secrets, minOf(120, CouiLogSearch.MAX_ROWS - rows.size))
+                                                if (pageCurrent()) {
+                                                    if (expectedGeneration == older.generation && (older.next.isEmpty() || older.next != expectedCursor && older.scanned > 0)) {
+                                                        rows = (rows + older.rows).distinctBy { it.id }.take(CouiLogSearch.MAX_ROWS); cursor = older.next
+                                                    } else refresh++
+                                                }
                                             } catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (_: Exception) { feedback = R.string.cu_failed }
-                                            finally { loadingOlder = false }
+                                            catch (_: CouiLogSearch.Invalidated) { if (pageCurrent()) refresh++ }
+                                            catch (_: Exception) { if (pageCurrent()) feedback = R.string.cu_failed }
+                                            finally { if (current() && logPageRun == pageRun) loadingOlder = false }
                                         }
                                     }
                                 })

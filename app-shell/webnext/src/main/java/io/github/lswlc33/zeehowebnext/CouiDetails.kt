@@ -257,7 +257,8 @@ fun CouiFeaturePage(
                                     feedback = R.string.cf_value_changed
                                     return@launch
                                 }
-                                val reply = repository.saveSetting(frozen.setting.command, frozen.after)
+                                val reply = repository.saveSetting(frozen.setting.command, frozen.after,
+                                    isCurrent = { featureIdentity(repository.state.value) == frozen.identity })
                                 if (featureIdentity(repository.state.value) != frozen.identity) {
                                     feedback = R.string.cf_stale
                                     return@launch
@@ -720,7 +721,8 @@ private fun LocalDate.toDateValue() = DateValue(year, monthValue, dayOfMonth)
 
 private fun featureIdentity(state: CouiState): List<String> {
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
-    return listOf(state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(),
+    return listOf(state.accountEpoch.toString(), state.vehicleEpoch.toString(), state.demo.toString(),
+        state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(),
         state.selectedVin, state.vehicle?.ownerAccountId.orEmpty(), owner?.token.orEmpty(), owner?.userid.orEmpty())
 }
 

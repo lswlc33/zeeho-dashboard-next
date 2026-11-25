@@ -78,7 +78,11 @@ class CouiCastActivity : ComponentActivity() {
                 NativeCastContent(
                     feedback = feedback,
                     pendingConsent = pendingConsent,
-                    onPermissions = { permissions.launch(ZeehoCastShell.requiredPermissions()) },
+                    onPermissions = {
+                        val missing = ZeehoCastShell.missingPermissions(this)
+                        if (missing.isEmpty()) feedback = R.string.cm_permissions_ready
+                        else permissions.launch(missing)
+                    },
                     onProjection = {
                         if (!pendingConsent && !CastService.isSessionActive()) {
                             val manager = getSystemService(MediaProjectionManager::class.java)

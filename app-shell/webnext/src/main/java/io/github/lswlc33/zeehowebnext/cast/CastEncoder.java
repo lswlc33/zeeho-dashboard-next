@@ -17,6 +17,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 屏幕采集 + H.264 编码（MediaProjection → VirtualDisplay → MediaCodec Surface）。
@@ -37,6 +38,7 @@ import java.util.List;
 public final class CastEncoder {
 
     private static final String TAG = "ZeehoCastEncoder";
+    private static final int MAX_ENCODER_CANDIDATES = 6;
 
     /** H.264 MIME。 */
     public static final String MIME_AVC = "video/avc";
@@ -145,37 +147,39 @@ public final class CastEncoder {
         this.csd1 = new byte[0];
         this.csdWarningLogged = false;
 
-        MediaFormat format = buildFormat(plan, true);
-        try {
-            String selected = selectEncoder(format);
-            if (selected == null) {
-                listener.onFatal(CastErrors.ENCODER_UNAVAILABLE, "no encoder for " + plan.width + "x" + plan.height);
-                return false;
+        this.codecName = "";
+        String failure = "no encoder for " + plan.width + "x" + plan.height;
+        for (String selected : selectEncoders(buildFormat(plan, true))) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                MediaCodec candidate = null;
+                Surface surface = null;
+                try {
+                    candidate = MediaCodec.createByCodecName(selected);
+                    candidate.configure(buildFormat(plan, attempt == 0), null, null,
+                            MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    surface = candidate.createInputSurface();
+                    candidate.start();
+                    // 启动成功前不发布候选，避免失败资源进入运行态。
+                    codec = candidate;
+                    inputSurface = surface;
+                    codecName = selected;
+                    bitrateMode = attempt == 0 ? "default" : "codec-default";
+                    break;
+                } catch (IOException | RuntimeException error) {
+                    failure = selected + ": " + error;
+                    Log.w(TAG, "encoder attempt failed (profile=" + (attempt == 0) + "): " + failure);
+                } finally {
+                    if (codec != candidate || candidate == null) {
+                        releaseEncoderQuietly(candidate, surface);
+                    }
+                }
             }
-            codec = MediaCodec.createByCodecName(selected);
-            codecName = selected;
-            try {
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-            } catch (RuntimeException profileRejected) {
-                // Motexa 那套 level id 不是标准 level_idc，个别 codec 会拒；按 codec-default 重配一次
-                Log.w(TAG, "configure with profile/level rejected, retrying codec-default: "
-                        + profileRejected);
-                codec.reset();
-                bitrateMode = "codec-default";
-                codec.configure(buildFormat(plan, false), null, null,
-                        MediaCodec.CONFIGURE_FLAG_ENCODE);
+            if (codec != null) {
+                break;
             }
-            inputSurface = codec.createInputSurface();
-            codec.start();
-        } catch (IOException error) {
-            listener.onFatal(CastErrors.ENCODER_UNAVAILABLE, "configure: " + error);
-            releaseCodecQuietly();
-            releaseInputSurface();
-            return false;
-        } catch (RuntimeException error) {
-            listener.onFatal(CastErrors.ENCODER_UNAVAILABLE, "configure: " + error);
-            releaseCodecQuietly();
-            releaseInputSurface();
+        }
+        if (codec == null) {
+            listener.onFatal(CastErrors.ENCODER_UNAVAILABLE, failure);
             return false;
         }
 
@@ -220,35 +224,33 @@ public final class CastEncoder {
             }
         }
         releaseCodecQuietly();
-        releaseInputSurface();
         codecName = "";
     }
 
-    /** 释放编码器输入 Surface；start() 失败路径与 stop() 共用，避免重复代码。 */
-    private void releaseInputSurface() {
+    private void releaseCodecQuietly() {
+        MediaCodec current = codec;
         Surface surface = inputSurface;
+        codec = null;
         inputSurface = null;
+        releaseEncoderQuietly(current, surface);
+    }
+
+    private static void releaseEncoderQuietly(MediaCodec current, Surface surface) {
+        if (current != null) {
+            try {
+                current.stop();
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                current.release();
+            } catch (RuntimeException ignored) {
+            }
+        }
         if (surface != null) {
             try {
                 surface.release();
             } catch (RuntimeException ignored) {
             }
-        }
-    }
-
-    private void releaseCodecQuietly() {
-        MediaCodec current = codec;
-        codec = null;
-        if (current == null) {
-            return;
-        }
-        try {
-            current.stop();
-        } catch (RuntimeException ignored) {
-        }
-        try {
-            current.release();
-        } catch (RuntimeException ignored) {
         }
     }
 
@@ -274,8 +276,7 @@ public final class CastEncoder {
     /**
      * 组 MediaFormat。
      *
-     * @param withProfileLevel 第一次 configure 一定带 Baseline + level（CAST.md §8）；
-     *                         只有 configure 被 codec 拒绝后，才用 {@code false} 重配一次
+     * @param withProfileLevel 首次尝试带 Baseline + level（CAST.md §8），失败后去掉再试
      */
     private MediaFormat buildFormat(CastTiers.Plan plan, boolean withProfileLevel) {
         MediaFormat format = MediaFormat.createVideoFormat(MIME_AVC, plan.width, plan.height);
@@ -304,31 +305,67 @@ public final class CastEncoder {
         return format;
     }
 
-    /** 找编码器：先问系统“这个 format 谁最合适”，再退回第一个支持 avc 的编码器（h2.n）。 */
-    private String selectEncoder(MediaFormat format) {
+    /** 系统首选 → 其它硬编 → 软编；软编至少留一席，总数有界。 */
+    private List<String> selectEncoders(MediaFormat format) {
+        List<String> selected = new ArrayList<String>();
+        List<String> hardware = new ArrayList<String>();
+        List<String> software = new ArrayList<String>();
         try {
             MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
-            String name = list.findEncoderForFormat(format);
-            if (name != null) {
-                return name;
-            }
-            MediaCodecInfo[] infos = list.getCodecInfos();
-            for (int i = 0; i < infos.length; i++) {
-                MediaCodecInfo info = infos[i];
-                if (!info.isEncoder()) {
-                    continue;
+            try {
+                String preferred = list.findEncoderForFormat(format);
+                if (preferred != null) {
+                    selected.add(preferred);
                 }
-                String[] types = info.getSupportedTypes();
-                for (int j = 0; j < types.length; j++) {
-                    if (MIME_AVC.equalsIgnoreCase(types[j])) {
-                        return info.getName();
+            } catch (RuntimeException error) {
+                Log.w(TAG, "preferred encoder lookup failed: " + error);
+            }
+            for (MediaCodecInfo info : list.getCodecInfos()) {
+                try {
+                    if (!info.isEncoder()) {
+                        continue;
                     }
+                    for (String type : info.getSupportedTypes()) {
+                        if (MIME_AVC.equalsIgnoreCase(type)) {
+                            String name = info.getName();
+                            List<String> target = isHardwareEncoder(info) ? hardware : software;
+                            if (!selected.contains(name) && !target.contains(name)) {
+                                target.add(name);
+                            }
+                            break;
+                        }
+                    }
+                } catch (RuntimeException error) {
+                    Log.w(TAG, "encoder info unavailable: " + error);
                 }
             }
         } catch (RuntimeException error) {
-            Log.w(TAG, "selectEncoder failed: " + error);
+            Log.w(TAG, "selectEncoders failed: " + error);
         }
-        return null;
+        int hardwareLimit = software.isEmpty() ? MAX_ENCODER_CANDIDATES : MAX_ENCODER_CANDIDATES - 1;
+        for (String name : hardware) {
+            if (selected.size() >= hardwareLimit) {
+                break;
+            }
+            selected.add(name);
+        }
+        for (String name : software) {
+            if (selected.size() >= MAX_ENCODER_CANDIDATES) {
+                break;
+            }
+            selected.add(name);
+        }
+        return selected;
+    }
+
+    private static boolean isHardwareEncoder(MediaCodecInfo info) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return info.isHardwareAccelerated();
+        }
+        String name = info.getName().toLowerCase(Locale.ROOT);
+        return !name.startsWith("omx.google.") && !name.startsWith("omx.ffmpeg.")
+                && !name.startsWith("c2.android.") && !name.startsWith("c2.google.")
+                && !name.contains(".sw.") && !name.endsWith(".sw");
     }
 
     /* ================= 取帧（h2.s） ================= */

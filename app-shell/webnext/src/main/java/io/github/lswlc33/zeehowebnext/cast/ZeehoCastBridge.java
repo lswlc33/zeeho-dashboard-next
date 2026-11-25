@@ -143,22 +143,25 @@ public final class ZeehoCastBridge {
 
     /* ================= @JavascriptInterface 方法 ================= */
 
-    /** 当前环境能不能投屏（机型没有 Wi-Fi Direct 就直接给 unavailable）。 */
+    /** 当前环境能不能投屏（Wi-Fi Direct 可用，或已连接 Wi-Fi 车机）。 */
     @JavascriptInterface
     public String available() {
         try {
             Context context = appContext();
             boolean wifiDirect = context != null && CastP2pLink.hasWifiDirect(context);
+            boolean wifiConnected = context != null
+                    && CastP2pLink.connectedWifiRoute(context, null) != null;
+            boolean available = wifiDirect || wifiConnected;
             JSONObject out = new JSONObject();
             out.put("ok", true);
-            out.put("available", wifiDirect);
+            out.put("available", available);
             out.put("version", VERSION);
             out.put("apiLevel", Build.VERSION.SDK_INT);
             // 完整环境预检（权限/Wi-Fi 开关/热点）：页面打开投屏页时先展示真实原因，
             // 不用等用户点"开始投屏"才撞第一个错。null = 环境就绪。
             out.put("environmentError", context == null
                     ? CastErrors.WIFI_DIRECT_UNSUPPORTED : CastP2pLink.environmentError(context));
-            out.put("reason", wifiDirect ? "" : CastErrors.WIFI_DIRECT_UNSUPPORTED);
+            out.put("reason", available ? "" : CastErrors.WIFI_DIRECT_UNSUPPORTED);
             return out.toString();
         } catch (Throwable error) {
             return error(CastErrors.INTERNAL_ERROR, error);

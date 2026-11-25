@@ -10,6 +10,8 @@ internal data class CouiFeatureEntry(
 
 internal object CouiFeatureCatalog {
     val entries = listOf(
+        CouiFeatureEntry("vehicle_share", R.string.cap_share_title, R.string.cap_share_title, R.string.cf_group_vehicle),
+        CouiFeatureEntry("vehicle_nfc", R.string.cap_nfc_title, R.string.cap_nfc_title, R.string.cf_group_vehicle),
         CouiFeatureEntry("battery", R.string.cf_battery, R.string.cf_battery_hint, R.string.cf_group_vehicle),
         CouiFeatureEntry("tire", R.string.cf_tire, R.string.cf_tire_hint, R.string.cf_group_vehicle),
         CouiFeatureEntry("ride", R.string.cf_ride, R.string.cf_ride_hint, R.string.cf_group_vehicle),

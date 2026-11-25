@@ -65,17 +65,45 @@ public final class WallpaperActivity extends Activity {
     private static final class Handoff {
         final NativeStore.Session session;
         final Spec spec;
+        final String wallpaperId;
+        final WallpaperLocalPackage.Request local;
+        final String mainPng, speedPng;
+        final boolean manual;
         final long created = SystemClock.elapsedRealtime();
-        Handoff(NativeStore.Session session, Spec spec) { this.session = session; this.spec = spec; }
+        Handoff(NativeStore.Session session, Spec spec, String wallpaperId, WallpaperLocalPackage.Request local,
+                String mainPng, String speedPng, boolean manual) {
+            this.session = session; this.spec = spec; this.wallpaperId = wallpaperId; this.local = local;
+            this.mainPng = mainPng; this.speedPng = speedPng; this.manual = manual;
+        }
     }
 
     static Intent entryIntent(Context context, NativeStore.Session session, Spec spec) {
-        if (context == null || session == null || spec == null) throw new IllegalArgumentException("entry");
+        return entryIntent(context, session, spec, "");
+    }
+
+    static Intent entryIntent(Context context, NativeStore.Session session, Spec spec, String wallpaperId) {
+        if (wallpaperId == null || !wallpaperId.isEmpty() && !wallpaperId.matches("[0-9]+")) throw new IllegalArgumentException("wallpaperId");
+        return entryIntent(context, session, spec, wallpaperId, false);
+    }
+
+    static Intent entryIntent(Context context, NativeStore.Session session, Spec spec, String wallpaperId, boolean manual) {
+        if (wallpaperId == null || !wallpaperId.isEmpty() && !wallpaperId.matches("[0-9]+")) throw new IllegalArgumentException("wallpaperId");
+        return entry(context, new Handoff(session, spec, wallpaperId, null, "", "", manual));
+    }
+
+    static Intent localEntryIntent(Context context, NativeStore.Session session, WallpaperLocalPackage.Request request,
+            String mainPng, String speedPng, boolean manual) {
+        if (request == null || !WallpaperLocalPackage.boundedBoth(mainPng, speedPng)) throw new IllegalArgumentException("local images");
+        return entry(context, new Handoff(session, request.spec, "", request, mainPng, speedPng, manual));
+    }
+
+    private static Intent entry(Context context, Handoff handoff) {
+        if (context == null || handoff.session == null || handoff.spec == null) throw new IllegalArgumentException("entry");
         String key = UUID.randomUUID().toString();
         synchronized (ENTRIES) {
-            // 顺手清过期票据：页面被杀/用户返回键取消时不会走 discardEntry，只有这里兜底。
             ENTRIES.entrySet().removeIf(e -> SystemClock.elapsedRealtime() - e.getValue().created > ENTRY_TTL_MS);
-            ENTRIES.put(key, new Handoff(session, spec));
+            if (ENTRIES.size() >= 4) throw new IllegalStateException("entry busy");
+            ENTRIES.put(key, handoff);
         }
         return new Intent(context, WallpaperActivity.class).putExtra(ENTRY, key);
     }
@@ -151,7 +179,9 @@ public final class WallpaperActivity extends Activity {
     private File ownedDirectory;
     private String computedMd5 = "";
     private TextView status, metadata;
-    private Button fetch, pick, wifi, apply;
+    private Button fetch, pick, wifi, apply, manual;
+    private String wallpaperId = "";
+    private boolean manualMode;
     private ProgressBar progress;
     private AlertDialog confirmation;
     private long lastProgress;
@@ -187,6 +217,7 @@ public final class WallpaperActivity extends Activity {
         fetch = ui.button(page, R.string.wallpaper_download, false);
         pick = ui.button(page, R.string.wallpaper_pick, false);
         wifi = ui.button(page, R.string.wallpaper_wifi, false);
+        manual = ui.button(page, R.string.cwp_manual_mode, false);
         apply = ui.button(page, R.string.wallpaper_apply, true);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100); page.addView(progress);
@@ -198,7 +229,9 @@ public final class WallpaperActivity extends Activity {
             status.setText(R.string.wallpaper_stale); fetch.setEnabled(false); pick.setEnabled(false);
             wifi.setEnabled(false); apply.setEnabled(false); return;
         }
-        session = handoff.session; spec = handoff.spec;
+        session = handoff.session; spec = handoff.spec; wallpaperId = handoff.wallpaperId;
+        manualMode = handoff.manual || !spec.autoAvailable;
+        manual.setOnClickListener(v -> { if (!busy) { manualMode = true; fallback = true; status.setText(R.string.cwp_manual_hint); controls(); } });
         fetch.setOnClickListener(v -> prepare(null));
         pick.setOnClickListener(v -> selectFile());
         wifi.setOnClickListener(v -> {
@@ -211,7 +244,7 @@ public final class WallpaperActivity extends Activity {
             spec.fileSize < 0 ? getString(R.string.wallpaper_not_provided) : Long.toString(spec.fileSize),
             spec.md5.isEmpty() ? getString(R.string.wallpaper_not_provided) : spec.md5,
             spec.wallpaperNum, spec.displayWallpaperSet));
-        fallback = !spec.autoAvailable || !allowedUrl(spec.url);
+        fallback = manualMode || !allowedUrl(spec.url);
         status.setText(spec.profile == null ? R.string.wallpaper_pairing_unavailable
             : allowedUrl(spec.url) ? R.string.wallpaper_initial : R.string.wallpaper_url_unavailable);
         controls(); main.post(identityWatch);
@@ -221,6 +254,7 @@ public final class WallpaperActivity extends Activity {
             try { check(initial); }
             catch (Exception stale) { show(initial, R.string.wallpaper_stale); }
         });
+        if (handoff.local != null) prepareImages(handoff);
     }
 
     static boolean safeName(String name) {
@@ -241,12 +275,13 @@ public final class WallpaperActivity extends Activity {
     }
 
     private void controls() {
+        if (manual != null) { manual.setVisibility(spec != null && spec.profile != null && !manualMode ? View.VISIBLE : View.GONE); manual.setEnabled(!busy); }
         fetch.setVisibility(fallback ? View.VISIBLE : View.GONE);
         pick.setVisibility(fallback ? View.VISIBLE : View.GONE);
         wifi.setVisibility(fallback ? View.VISIBLE : View.GONE);
         fetch.setEnabled(!busy && spec != null && allowedUrl(spec.url));
         pick.setEnabled(!busy && session != null); wifi.setEnabled(!busy);
-        apply.setEnabled(!busy && spec != null && spec.autoAvailable
+        apply.setEnabled(!busy && spec != null && spec.profile != null
             && (zip != null || allowedUrl(spec.url)));
         if (busy) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -256,7 +291,7 @@ public final class WallpaperActivity extends Activity {
         if (destroyed || job != generation || Thread.currentThread().isInterrupted()
             || (deadline > 0 && SystemClock.elapsedRealtime() > deadline)) throw new IOException("cancelled");
         synchronized (NativeStore.LOCK) {
-            if (session == null || !session.vehicleReady() || !NativeStore.sameVehicle(this, session)
+            if (session == null || !session.vehicleReady() || !NativeStore.sameAccount(this, session) || !NativeStore.sameVehicle(this, session)
                 || !session.vin.equals(NativeStore.vin(this))) throw new IOException("stale");
         }
     }
@@ -341,6 +376,36 @@ public final class WallpaperActivity extends Activity {
                 if (candidate != null) candidate.delete();
                 show(job, local == null ? R.string.wallpaper_download_failed : R.string.wallpaper_validation_failed);
             }
+        });
+    }
+
+    /** 图片只经内存票据进入后台；先本机打包并验证，用户再确认连接和下发。 */
+    private void prepareImages(Handoff handoff) {
+        if (busy || session == null) return;
+        final long job = ++generation;
+        deadline = SystemClock.elapsedRealtime() + 120000;
+        busy = true; controls(); progress.setIndeterminate(true); status.setText(R.string.cwp_packaging);
+        preparationTimeout = () -> { if (!destroyed && job == generation && busy) { cancel(); controls(); status.setText(R.string.cwp_prepare_timeout); } };
+        main.postDelayed(preparationTimeout, 120000);
+        io.execute(() -> {
+            File directory = null;
+            try {
+                check(job);
+                synchronized (resources) {
+                    if (destroyed || job != generation) throw new IOException("cancelled");
+                    directory = File.createTempFile("wallpaper-images-", ".tmp", getCacheDir());
+                    if (!directory.delete() || !directory.mkdir()) throw new IOException("cache");
+                    ownedDirectory = directory;
+                }
+                Spec packed = WallpaperLocalPackage.build(directory, handoff.local, handoff.mainPng, handoff.speedPng, () -> check(job));
+                check(job);
+                final File ready = new File(directory, packed.fileName);
+                main.post(() -> {
+                    if (destroyed || job != generation) { ready.delete(); return; }
+                    spec = packed;
+                    publishReady(job, ready, packed.md5);
+                });
+            } catch (Exception failure) { show(job, R.string.wallpaper_validation_failed); }
         });
     }
 
@@ -754,14 +819,15 @@ public final class WallpaperActivity extends Activity {
     }
 
     private void confirmApply() {
-        if (busy || destroyed || spec == null || !spec.autoAvailable) return;
+        if (busy || destroyed || spec == null || spec.profile == null || session == null || NativeStore.receiptState(session) != 1) return;
+        final long confirmedGeneration = generation;
         confirmation = new AlertDialog.Builder(this).setTitle(R.string.wallpaper_confirm_title)
             .setMessage(getString(R.string.wallpaper_confirm, session.vin,
                 zip != null ? zip.getName() : spec.fileName.isEmpty()
                     ? getString(R.string.wallpaper_not_provided) : spec.fileName,
                 computedMd5.isEmpty() ? getString(R.string.wallpaper_hash_pending) : computedMd5))
             .setNegativeButton(R.string.wallpaper_cancel, null)
-            .setPositiveButton(R.string.wallpaper_confirm_apply, (d, w) -> startApply())
+            .setPositiveButton(R.string.wallpaper_confirm_apply, (d, w) -> { if (generation == confirmedGeneration) startApply(); })
             .show();
     }
 
@@ -771,7 +837,7 @@ public final class WallpaperActivity extends Activity {
     }
 
     private void startApply() {
-        if (busy || destroyed || spec == null || !spec.autoAvailable) return;
+        if (busy || destroyed || spec == null || spec.profile == null || session == null || NativeStore.receiptState(session) != 1) return;
         final long job = ++generation;
         pipeline = true;
         if (!currentJob(job)) { show(job, R.string.wallpaper_stale); return; }
@@ -781,22 +847,23 @@ public final class WallpaperActivity extends Activity {
     }
 
     private void connectVehicle(long job) {
-        if (spec == null || !spec.autoAvailable) { show(job, R.string.wallpaper_pairing_unavailable); return; }
+        if (spec == null || spec.profile == null) { show(job, R.string.wallpaper_pairing_unavailable); return; }
         if (!currentJob(job)) { show(job, R.string.wallpaper_stale); return; }
         if (p2p != null) p2p.close();
         vehicleConnection = null;
         busy = true; controls(); progress.setIndeterminate(true);
         status.setText(R.string.wallpaper_connecting);
         deadline = 0;
-        if (!VehicleP2pConnection.hasPermission(this)) {
+        if (!transmissionPermission()) {
             permissionPending = true; permissionJob = job;
             status.setText(R.string.wallpaper_permission_waiting);
-            try { requestPermissions(new String[]{VehicleP2pConnection.permission(this)}, WIFI_PERMISSION); }
+            try { requestPermissions(new String[]{manualMode ? android.Manifest.permission.ACCESS_FINE_LOCATION : VehicleP2pConnection.permission(this)}, WIFI_PERMISSION); }
             catch (RuntimeException unavailable) {
                 permissionPending = false; show(job, R.string.wallpaper_permission_denied);
             }
             return;
         }
+        if (manualMode) { transfer(job); return; }
         p2p = new VehicleP2pConnection(this, main, new VehicleP2pConnection.Listener() {
             @Override public void onConnected(long connectedJob, VehicleP2pConnection.Connection connection) {
                 if (!currentJob(connectedJob)) { if (p2p != null) p2p.close(); return; }
@@ -822,26 +889,31 @@ public final class WallpaperActivity extends Activity {
         long job = permissionJob;
         if (!currentJob(job) || !pipeline) { cancel(); controls(); status.setText(R.string.wallpaper_stale); return; }
         if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED
-            && VehicleP2pConnection.hasPermission(this)) connectVehicle(job);
+            && transmissionPermission()) connectVehicle(job);
         else show(job, R.string.wallpaper_permission_denied);
+    }
+
+    private boolean transmissionPermission() {
+        return manualMode ? checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            : VehicleP2pConnection.hasPermission(this);
     }
 
     private Socket wifiSocket(long job) throws Exception {
         check(job);
         VehicleP2pConnection.Connection route = vehicleConnection;
-        if (route == null) throw new IOException("unverified connection");
-        Socket connected = route.newSocket();
+        if (!manualMode && route == null) throw new IOException("unverified connection");
+        Socket connected = manualMode ? CouiWallpaperManualRoute.socket(this, spec.profile.ssid) : route.newSocket();
         synchronized (resources) {
             if (destroyed || job != generation) { connected.close(); throw new IOException("cancelled"); }
             socket = connected;
         }
-        check(job); connected.connect(new InetSocketAddress(route.carIp, WallpaperWire.PORT), 7000);
+        check(job); connected.connect(new InetSocketAddress(manualMode ? CAR : route.carIp, WallpaperWire.PORT), 7000);
         connected.setSoTimeout(15000); connected.setTcpNoDelay(true);
         return connected;
     }
 
     private void transfer(long job) {
-        if (!currentJob(job) || zip == null || vehicleConnection == null) return;
+        if (!currentJob(job) || zip == null || !manualMode && vehicleConnection == null) return;
         final File ready = zip;
         deadline = SystemClock.elapsedRealtime() + 120000;
         busy = true; transferring = true; controls(); progress.setIndeterminate(false); progress.setProgress(0);
@@ -915,6 +987,11 @@ public final class WallpaperActivity extends Activity {
             int visible = label;
             if (label == R.string.wallpaper_verified && NativeStore.receiptState(session) != 1)
                 visible = R.string.wallpaper_stale;
+            if (visible == R.string.wallpaper_verified) {
+                Intent receipt = CouiWallpaperReceipt.verified(this, session, wallpaperId);
+                if (receipt == null) visible = R.string.wallpaper_stale;
+                else { setResult(RESULT_OK, receipt); finish(); return; }
+            }
             status.setText(visible); controls();
             if (visible == R.string.wallpaper_stale) { fetch.setEnabled(false); pick.setEnabled(false); apply.setEnabled(false); }
         });
@@ -944,7 +1021,7 @@ public final class WallpaperActivity extends Activity {
         super.onStop();
         if (confirmation != null) confirmation.dismiss();
         // 系统权限弹窗可暂离；除此之外自动管线不在不可见页面继续修改车辆。
-        if (pipeline && !permissionPending) {
+        if (busy && !permissionPending) {
             boolean unknown = transferring;
             cancel(); fallback = true; controls();
             status.setText(unknown ? R.string.wallpaper_result_unknown : R.string.wallpaper_connect_failed);

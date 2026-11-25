@@ -75,11 +75,18 @@ import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -96,7 +103,7 @@ private data class WallRow(
     /** 16:9 缩略图地址（thumbUrl 优先，官方 OSS 追加 resize 参数）。 */
     val thumb: String = "",
 )
-private data class WallFrame(val account: CouiAccount, val owner: CouiAccount, val vin: String, val session: NativeStore.Session)
+private typealias WallFrame = WallpaperIdentity
 private data class WallAction(
     val kind: String, val frame: WallFrame, val row: WallRow? = null,
     val name: String = "", val main: CouiWallpaperUpload.Image? = null, val speed: CouiWallpaperUpload.Image? = null,
@@ -108,9 +115,13 @@ private data class WallPage(val rows: List<WallRow>, val complete: Boolean)
 fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
-    val scope = rememberCoroutineScope()
+    val lifecycleScope = rememberCoroutineScope()
+    val nativeSession = rememberWallpaperSession(state)
+    val canvas = couiWallpaperCanvas(state)
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
-    val frameKey = listOf(state.demo, state.account, owner, state.selectedVin)
+    val frameKey = listOf(state.demo, state.account, owner, state.selectedVin, state.accountEpoch, state.vehicleEpoch, nativeSession?.epoch, nativeSession?.vehicleEpoch)
+    val scope = remember(frameKey) { CoroutineScope(lifecycleScope.coroutineContext + SupervisorJob(lifecycleScope.coroutineContext[Job])) }
+    DisposableEffect(scope) { onDispose { scope.cancel() } }
     var frame by remember(frameKey) { mutableStateOf<WallFrame?>(null) }
     var rows by remember(frameKey) { mutableStateOf(emptyList<WallRow>()) }
     var selected by remember(frameKey) { mutableStateOf<WallRow?>(null) }
@@ -146,9 +157,35 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
     LaunchedEffect(frameKey) {
         val account = state.account
         if (state.demo || account == null || owner == null || state.vehicle == null) return@LaunchedEffect
-        val session = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
-        val captured = WallFrame(account, owner, state.selectedVin, session)
+        val session = nativeSession ?: return@LaunchedEffect
+        val captured = captureWallpaperIdentity(state, session) ?: return@LaunchedEffect
         if (wallCurrent(repository, captured)) frame = captured
+    }
+    fun localRows(list: List<WallRow>, cloud: Boolean = false): List<WallRow> {
+        val session = nativeSession ?: return list
+        if (cloud) CouiWallpaperReceipt.reconcile(session, list.filter { it.inUse }.map { it.id }.toSet())
+        val id = CouiWallpaperReceipt.using(session) ?: return list
+        return list.map { it.copy(inUse = it.id == id) }
+    }
+    var nativePending by remember { mutableStateOf<Pair<WallFrame, WallRow>?>(null) }
+    val nativeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val action = nativePending; nativePending = null
+        if (action != null && result.resultCode == android.app.Activity.RESULT_OK && wallCurrent(repository, action.first) &&
+            CouiWallpaperReceipt.consume(result.data, action.first.session, action.second.id)) {
+            // 先呈现车机确认的状态；云同步失败/刷回旧列表都不能撤销本地 VERIFIED。
+            rows = localRows(rows)
+            selected = selected?.let { it.copy(inUse = it.id == action.second.id) }
+            operationJob = scope.launch {
+                busy = true
+                try {
+                    val synced = syncVerifiedWallpaper(repository, action.first.session, action.second.id) { wallCurrent(repository, action.first) }
+                    if (wallCurrent(repository, action.first)) feedback = if (synced || repository.state.value.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")) R.string.cwp_local_verified else R.string.cwp_cloud_pending
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { if (wallCurrent(repository, action.first)) feedback = R.string.cwp_cloud_pending }
+                finally { busy = false }
+                refresh++
+            }
+        }
     }
     LaunchedEffect(frame, refresh, state.demo) {
         if (state.vehicle == null) return@LaunchedEffect
@@ -159,7 +196,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
             val reply = repository.call("wallpaper_page", mapOf("pageNum" to "1", "pageSize" to "50"))
             if (!state.demo && (captured == null || !wallCurrent(repository, captured))) return@LaunchedEffect
             val page = if (reply.ok) wallPage(reply.data) else null
-            if (page == null) feedback = R.string.cw_error else rows = page.rows
+            if (page == null) feedback = R.string.cw_error else rows = localRows(page.rows, cloud = true)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { feedback = R.string.cw_error }
         finally { loading = false }
@@ -177,14 +214,20 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { feedback = R.string.cw_error }
     }
+    var pickedFrame by remember { mutableStateOf<Triple<WallFrame, WallpaperCanvas, String>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val captured = frame
-        val area = target
-        if (uri != null && captured != null && !repository.state.value.demo && area in setOf("main", "speed")) {
+        val picked = pickedFrame; pickedFrame = null
+        val captured = picked?.first
+        val area = picked?.third
+        val size = picked?.second
+        if (uri != null && captured != null && size != null && wallCurrent(repository, captured) && area in setOf("main", "speed")) {
             operationJob = scope.launch {
                 imageBusy = true
                 try {
-                    val image = withContext(Dispatchers.IO) { CouiWallpaperUpload.crop(context, uri, if (area == "main") 1024 else 307, if (area == "main") 600 else 460) }
+                    val image = withTimeout(30_000) { CouiWallpaperUpload.cropLocal(context, uri,
+                        if (area == "main") size.width else size.speed.pixelWidth,
+                        if (area == "main") size.height else size.speed.pixelHeight, 1f, 0f, 0f,
+                        isCurrent = { wallCurrent(repository, captured) }, png = false) }
                     if (!wallCurrent(repository, captured)) return@launch
                     if (area == "main") main = image else speed = image
                     if (name.isBlank()) name = context.getString(R.string.cw_name_default)
@@ -196,9 +239,20 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
         }
     }
 
+    fun choose(area: String) {
+        val captured = frame ?: return
+        val size = canvas ?: return
+        if (!wallCurrent(repository, captured)) return
+        pickedFrame = Triple(captured, size, area)
+        picker.launch(arrayOf("image/*"))
+    }
+
     suspend fun execute(action: WallAction) {
         val captured = action.frame
-        fun checkCurrent() { check(wallCurrent(repository, captured)) { "STALE_WALLPAPER" } }
+        fun checkCurrent() {
+            check(wallCurrent(repository, captured)) { "STALE_WALLPAPER" }
+            check(action.kind == "native" || repository.state.value.vehicle?.raw?.optString("sharedFlag") !in setOf("1", "true")) { "SHARED_WALLPAPER" }
+        }
         busy = true; feedback = 0; reason = ""
         try {
             checkCurrent()
@@ -215,8 +269,8 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                         }
                     }
                     if (!recorded) { feedback = R.string.cw_upload_unknown; return }
-                    val result = CouiWallpaperUpload.upload(captured.vin, captured.owner.token, action.name, image, action.speed) {
-                        wallCurrent(repository, captured)
+                    val result = CouiWallpaperUpload.upload(captured.vin, captured.owner.token, action.name, image, action.speed, canvas ?: return) {
+                        wallpaperCloudWritable(repository.state.value, captured)
                     }
                     checkCurrent()
                     if (result.unknown) { feedback = R.string.cw_upload_unknown; return }
@@ -239,22 +293,23 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                 }
                 "delete" -> {
                     val item = action.row ?: return
-                    val sent = repository.call("wallpaper_delete", mapOf("wallpaperId" to item.id))
+                    val sent = repository.call("wallpaper_delete", mapOf("wallpaperId" to item.id), isCurrent = { wallpaperCloudWritable(repository.state.value, captured) })
                     checkCurrent()
-                    if (!sent.ok) { feedback = R.string.cw_delete_failed; return }
+                    if (!wallpaperMutationAccepted(sent)) { feedback = R.string.cw_delete_failed; return }
                     val reply = repository.call("wallpaper_page", mapOf("pageNum" to "1", "pageSize" to "50"))
                     checkCurrent()
                     val page = if (reply.ok) wallPage(reply.data) else null
-                    if (page != null) rows = page.rows
+                    if (page != null && page.complete && page.rows.none { it.id == item.id }) CouiWallpaperReceipt.deleted(captured.session, item.id)
+                    if (page != null) rows = localRows(page.rows, cloud = true)
                     feedback = if (page != null && page.complete && page.rows.none { it.id == item.id }) R.string.cw_deleted else R.string.cw_delete_unconfirmed
                     selected = null
                 }
                 "restore" -> {
                     // 原版恢复默认就是同一条 wallpaper_use，wallpaperId 传字符串 "0"。
-                    val sent = repository.call("wallpaper_use", body = JSONObject().put("wallpaperId", "0").put("vinNo", captured.vin))
+                    val sent = repository.call("wallpaper_use", body = JSONObject().put("wallpaperId", "0").put("vinNo", captured.vin), isCurrent = { wallpaperCloudWritable(repository.state.value, captured) })
                     checkCurrent()
-                    feedback = if (sent.ok) R.string.cw_restore_sent else R.string.cw_progress_unknown
-                    if (sent.ok) refresh++
+                    feedback = if (wallpaperMutationAccepted(sent)) R.string.cw_restore_sent else R.string.cw_progress_unknown
+                    if (wallpaperMutationAccepted(sent)) { CouiWallpaperReceipt.clear(captured.session); refresh++ }
                 }
                 "apply", "native" -> {
                     val item = action.row ?: return
@@ -267,18 +322,21 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                         val h = repository.call("vehicle_home")
                         checkCurrent()
                         if (!h.ok) { feedback = R.string.cw_native_metadata; return }
-                        val spec = runCatching { WallpaperActivity.Spec.parse(wallNativeSpec(raw, h.obj(), captured.vin)) }.getOrNull()
+                        val spec = runCatching { WallpaperActivity.Spec.parse(couiWallpaperNativeSpec(raw, h.obj(), captured.vin)) }.getOrNull()
                         if (spec == null || spec.profile == null) { feedback = R.string.cw_native_metadata; return }
                         checkCurrent()
-                        val intent = WallpaperActivity.entryIntent(context, captured.session, spec)
-                        try { context.startActivity(intent) }
-                        catch (failed: Exception) { WallpaperActivity.discardEntry(intent); feedback = R.string.cw_native_not_supported }
+                        val manual = repository.state.value.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")
+                        val intent = WallpaperActivity.entryIntent(context, captured.session, spec, item.id, manual)
+                        nativePending = captured to item
+                        try { nativeLauncher.launch(intent) }
+                        catch (failed: Exception) { WallpaperActivity.discardEntry(intent); nativePending = null; feedback = R.string.cw_native_not_supported }
                     } else {
-                        val sent = repository.call("wallpaper_use", body = JSONObject().put("wallpaperId", item.id).put("vinNo", captured.vin))
+                        val sent = repository.call("wallpaper_use", body = JSONObject().put("wallpaperId", item.id).put("vinNo", captured.vin), isCurrent = { wallpaperCloudWritable(repository.state.value, captured) })
                         checkCurrent()
-                        if (!sent.ok) { feedback = R.string.cw_progress_unknown; return }
+                        if (!wallpaperMutationAccepted(sent)) { feedback = R.string.cw_progress_unknown; return }
+                        CouiWallpaperReceipt.clear(captured.session)
                         val record = when (val data = sent.data) {
-                            is JSONObject -> data.opt("recordId") ?: data.opt("id")
+                            is JSONObject -> data.opt("jobId") ?: data.opt("recordId") ?: data.opt("id")
                             else -> data
                         }?.toString().orEmpty()
                         if (!record.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}"))) { feedback = R.string.cw_progress_unknown; return }
@@ -297,7 +355,15 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                             val status = data.optString("status").ifBlank { data.optString("state").ifBlank { data.optString("progressStatus") } }.lowercase()
                             val failed = data.opt("success") == false || data.opt("failed") == true || status in setOf("fail", "failed", "failure", "error", "cancel", "canceled", "cancelled")
                             val success = !failed && (data.opt("success") == true || data.opt("succeeded") == true || status in setOf("success", "succeed", "succeeded", "ok"))
-                            if (failed || success) { feedback = if (success) R.string.cw_progress_success else R.string.cw_progress_failed; return }
+                            if (failed || success) {
+                                if (success) {
+                                    CouiWallpaperReceipt.clear(captured.session)
+                                    rows = rows.map { it.copy(inUse = it.id == item.id) }
+                                    selected = selected?.let { it.copy(inUse = it.id == item.id) }
+                                }
+                                feedback = if (success) R.string.cw_progress_success else R.string.cw_progress_failed
+                                return
+                            }
                             if (data.opt("done") == true || data.opt("finish") == true || percent != null && percent >= 100) break
                         }
                         feedback = R.string.cw_progress_timeout
@@ -309,7 +375,8 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
         finally { busy = false }
     }
 
-    val writable = frame != null && !state.demo && !busy && !loading && !imageBusy && state.vehicle?.raw?.optString("sharedFlag") !in setOf("1", "true")
+    val localWritable = frame != null && !state.demo && !busy && !loading && !imageBusy
+    val writable = localWritable && state.vehicle?.raw?.optString("sharedFlag") !in setOf("1", "true")
 
     // 实验性壁纸是独立页（原版整屏 sheet），先于页签判断，返回时回到原页签。
     if (experimentalOpen) {
@@ -321,7 +388,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
     if (tab == 1) {
         CouiWallpaperMarketTab(
             repository = repository,
-            onSwitchTab = { tab = 0 },
+            onSwitchTab = { tab = 0; rows = localRows(rows); refresh++ },
             onBack = onBack,
             modifier = modifier,
         )
@@ -413,9 +480,9 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                         CardListGroup {
                             item { BasicComponent(title = stringResource(R.string.cw_upload), summary = stringResource(R.string.cw_area_hint)) }
                             item { InputPreference(value = name, onValueChange = { name = it.take(80) }, title = stringResource(R.string.cw_name), maxCount = 80, enabled = writable) }
-                            item { ArrowPreference(title = stringResource(R.string.cw_pick_main), summary = stringResource(R.string.cw_main_area), enabled = writable, onClick = { target = "main"; picker.launch(arrayOf("image/*")) }) }
+                            item { ArrowPreference(title = stringResource(R.string.cw_pick_main), summary = stringResource(R.string.cw_main_area), enabled = writable && canvas != null, onClick = { choose("main") }) }
                             main?.let { image -> item { WallPreview(image, R.string.cw_main_area) } }
-                            item { ArrowPreference(title = stringResource(R.string.cw_pick_speed), summary = stringResource(R.string.cw_speed_area), enabled = writable, onClick = { target = "speed"; picker.launch(arrayOf("image/*")) }) }
+                            item { ArrowPreference(title = stringResource(R.string.cw_pick_speed), summary = stringResource(R.string.cw_speed_area), enabled = writable && canvas != null, onClick = { choose("speed") }) }
                             speed?.let { image -> item { WallPreview(image, R.string.cw_speed_area) } }
                             item { LoadingButton(text = stringResource(R.string.cw_upload_send), loadingText = stringResource(R.string.cw_uploading), isLoading = busy || imageBusy,
                                 enabled = writable && main != null && name.isNotBlank() && !attempted, onClick = {
@@ -485,6 +552,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                     mainUrl = wallAreaUrl(active.raw, 2).ifBlank { wallImageUrls(active.raw).firstOrNull().orEmpty() },
                     speedUrl = wallAreaUrl(active.raw, 1).ifBlank { wallImageUrls(active.raw).getOrNull(1).orEmpty() },
                     writable = writable && wallAudit(active.raw) == 1,
+                    nativeWritable = localWritable && wallAudit(active.raw) == 1,
                     publishable = writable && wallAudit(active.raw) == 1,
                     // 发布面板与详情面板是两层底部面板：先关详情再开发布，
                     // 否则两个 sheet 叠在一起（双份遮罩、返回路径也错）。
@@ -556,7 +624,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                                         }
                                         // 取图会发 HTTPS 请求并解码位图，必须离开主线程；
                                         // 在主线程做网络会抛 NetworkOnMainThreadException。
-                                        val images = withContext(Dispatchers.IO) { wallPublishImages(context, row, raw) }
+                                        val images = withContext(Dispatchers.IO) { wallPublishImages(context, row, raw, canvas ?: return@withContext null) }
                                         if (images == null) {
                                             publishMessage = context.getString(R.string.cw_publish_no_source)
                                             return@launch
@@ -564,11 +632,12 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                                         val manifest = CouiWallpaperPublish.manifest(
                                             row.name.ifBlank { context.getString(R.string.cw_unnamed) },
                                             images.second != null,
+                                            canvas ?: return@launch,
                                         )
                                         val marketBase = "https://" + MarketRoute.HOST
                                         val owner = frame.owner
-                                        val outcome = withContext(Dispatchers.IO) {
-                                            CouiWallpaperPublish.publish(
+                                        val publishingJob = currentCoroutineContext().job
+                                        val outcome = CouiWallpaperPublish.publish(
                                                 base = marketBase,
                                                 accountToken = owner.token,
                                                 manifest = manifest,
@@ -578,8 +647,8 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                                                 createdDay = CouiWallpaperPublish.createdDay(),
                                                 main = images.first,
                                                 speed = images.second,
+                                                guard = { publishingJob.ensureActive(); check(wallCurrent(repository, frame) && wallpaperCloudWritable(repository.state.value, frame)) { "STALE_WALLPAPER" } },
                                             )
-                                        }
                                         if (!wallCurrent(repository, frame)) {
                                             publishMessage = context.getString(R.string.cw_publish_stale)
                                             return@launch
@@ -659,7 +728,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                 }
             }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { pending = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = if (action?.kind == "native") localWritable else writable) {
                         val accepted = pending ?: return@DialogButtonBarAction
                         pending = null
                         operationJob = scope.launch { execute(accepted) }
@@ -687,14 +756,8 @@ private fun WallPreview(image: CouiWallpaperUpload.Image, description: Int) {
 internal fun ByteArray.sha256Hex(): String = MessageDigest.getInstance("SHA-256").digest(this)
     .joinToString("") { byte -> "%02x".format(java.util.Locale.ROOT, byte.toInt() and 255) }
 
-private fun wallCurrent(repository: CouiRepository, frame: WallFrame): Boolean {
-    val state = repository.state.value
-    val vehicle = state.vehicle ?: return false
-    return !state.demo && state.account == frame.account && vehicle.vin == frame.vin && vehicle.ownerAccountId == frame.owner.id &&
-        state.accounts.any { it == frame.owner } && frame.session.accountId == frame.account.id && frame.session.token == frame.account.token &&
-        frame.session.uid == frame.account.userid && frame.session.vin == frame.vin && frame.session.vehicleAccountId == frame.owner.id &&
-        frame.session.vehicleToken == frame.owner.token && frame.session.vehicleUid == frame.owner.userid && NativeStore.receiptState(frame.session) == 1
-}
+private fun wallCurrent(repository: CouiRepository, frame: WallFrame): Boolean =
+    wallpaperIdentityCurrent(repository.state.value, frame)
 private fun wallId(raw: JSONObject): String = (raw.opt("id") ?: raw.opt("wallpaperId"))?.toString().orEmpty()
     .takeIf { it.matches(Regex("[0-9]+")) }.orEmpty()
 private fun wallPage(data: Any?): WallPage? {
@@ -762,7 +825,7 @@ private fun wallImageUrls(raw: JSONObject): List<String> {
     } }.orEmpty().take(2)
 }
 private fun openWallImage(context: Context, url: String) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) } }
-private fun wallNativeSpec(detail: JSONObject, home: JSONObject, vin: String): String {
+internal fun couiWallpaperNativeSpec(detail: JSONObject, home: JSONObject, vin: String): String {
     require(home.optString("vinNo") == vin && wallAudit(detail) == 1)
     val original = detail.opt("wallpaperContentZip")
     val decoded = if (original is String) runCatching { org.json.JSONTokener(original).nextValue() }.getOrNull() ?: original else original
@@ -858,6 +921,7 @@ private fun WallDetailCard(
     mainUrl: String,
     speedUrl: String,
     writable: Boolean,
+    nativeWritable: Boolean,
     publishable: Boolean = false,
     onPublish: () -> Unit = {},
     onOpenImage: (String) -> Unit,
@@ -920,7 +984,7 @@ private fun WallDetailCard(
                     secondary = true,
                 )
             }
-            if (writable) {
+            if (nativeWritable) {
                 WallActionButton(
                     text = stringResource(R.string.cw_native),
                     enabled = true,
@@ -944,13 +1008,13 @@ private fun WallDetailCard(
 }
 
 /**
- * 取发布用的两张图（整屏 1024×600、速度卡 307×460），从作品自身的区域图重新编码成 JPEG。
+ * 取发布用的两张图（车辆整屏与对应速度卡），从作品自身的区域图重新编码成 JPEG。
  *
  * 为什么重新编码：市场 v2 方案要求源图就是最终图（zoom 1 / pan 0），尺寸必须严格等于
  * canvas / speedBox；接口下发的原图尺寸不定，所以这里按 cover 裁切到目标尺寸再压 JPEG。
  * 任一步失败返回 null —— 发布不做「尺寸凑合也能传」的妥协。
  */
-private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject): Pair<CouiWallpaperUpload.Image, CouiWallpaperUpload.Image?>? {
+private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, canvas: WallpaperCanvas): Pair<CouiWallpaperUpload.Image, CouiWallpaperUpload.Image?>? {
     fun fetch(url: String): android.graphics.Bitmap? {
         if (url.isBlank()) return null
         return runCatching {
@@ -984,15 +1048,15 @@ private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject): 
         val bytes = out.toByteArray()
         if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return null
         return CouiWallpaperUpload.Image(
-            fileName = if (width == 1024) "main-source.jpg" else "speed-source.jpg",
+            fileName = "wallpaper-${width}x$height.jpg",
             bytes = bytes, width = width, height = height,
         )
     }
 
     val mainUrl = wallAreaUrl(raw, 2).ifBlank { wallImageUrls(raw).firstOrNull().orEmpty() }
     val speedUrl = wallAreaUrl(raw, 1).ifBlank { wallImageUrls(raw).getOrNull(1).orEmpty() }
-    val main = encode(fetch(mainUrl), 1024, 600) ?: return null
-    val speed = if (speedUrl.isBlank()) null else encode(fetch(speedUrl), 307, 460) ?: return null
+    val main = encode(fetch(mainUrl), canvas.width, canvas.height) ?: return null
+    val speed = if (speedUrl.isBlank()) null else encode(fetch(speedUrl), canvas.speed.pixelWidth, canvas.speed.pixelHeight) ?: return null
     return main to speed
 }
 

@@ -362,9 +362,21 @@ public final class UpdateChecker {
             return;
         }
         Metadata metadata = nativeRemote;
+        PendingDialog background = metadata == null ? pendingRemote : null;
+        if (metadata == null && background != null) metadata = background.metadata;
         if (metadata == null) return;
-        if (!metadata.current(activity)) { nativeRemote = null; return; }
-        if (showDialog(activity, metadata)) nativeRemote = null;
+        if (!metadata.current(activity) || metadata.code <= currentVersionCode(activity)) {
+            if (nativeRemote == metadata) nativeRemote = null;
+            if (background != null && pendingRemote == background) pendingRemote = null;
+            return;
+        }
+        // 后台结果仍留在原槽，只有原生窗口成功显示才消费；忙碌/暂停/建窗失败不会丢失。
+        if (showDialog(activity, metadata)) {
+            if (nativeRemote == metadata) nativeRemote = null;
+            PendingDialog pending = pendingRemote;
+            if (pending != null && pending.metadata.epoch == metadata.epoch && pending.metadata.line.equals(metadata.line)
+                    && pending.metadata.code <= metadata.code && pendingRemote == pending) pendingRemote = null;
+        }
     }
     private static DialogCoordinator.Ticket acquireUpdate(Activity activity, String kind, DialogCoordinator.Interrupted interrupted) {
         return nativeManualHost == activity ? DialogCoordinator.acquireWithoutPage(activity, kind, interrupted)
@@ -445,6 +457,10 @@ public final class UpdateChecker {
         DialogCoordinator.wake();
     }
     static void flushPendingDialog(Activity activity) {
+        // COUI 没有网页 ready，只认当前绑定的原生窗口；公告仍保留原来的网页门禁。
+        if (activity instanceof CouiMainActivity && alive(activity) && DialogCoordinator.showingHost(activity)) {
+            synchronized (STATE_LOCK) { nativeManualHost = activity; }
+        }
         if (nativeManualHost == activity) { flushNativeDialog(activity); return; }
         if (!DialogCoordinator.available(activity) || downloading) return;
         PendingError error = pendingError;

@@ -1,0 +1,151 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import kotlin.math.abs
+
+private var checks = 0
+private fun eq(actual: Any?, expected: Any?, label: String) {
+    checks++
+    check(if (actual is Number && expected is Number) abs(actual.toDouble() - expected.toDouble()) < 1e-8 else actual == expected) {
+        "$label: expected=$expected actual=$actual"
+    }
+}
+private fun num(row: JSONObject, key: String) = CouiRangeStore.number(row.opt(key))
+private fun cycle(row: JSONObject) = CouiRangeCycle(row.optLong("s"), row.optLong("e"), num(row, "odo0"), num(row, "odo0Soc"),
+    num(row, "odo0At")?.toLong(), num(row, "odo1"), num(row, "odo1Soc"), num(row, "soc1") ?: num(row, "odo1Soc"))
+
+fun main(args: Array<String>) {
+    val cases = JSONArray(File(args[0]).readText())
+    for (index in 0 until cases.length()) {
+        val item = cases.optJSONObject(index)!!
+        val home = item.optJSONObject("home")!!
+        val battery = item.optJSONObject("battery")!!
+        val rows = item.optJSONArray("sessions")!!
+        val reading = CouiRangeReading(num(battery, "soc") ?: num(home, "soc"),
+            home.optJSONObject("charge")?.let { if (it.optBoolean("known", true) && it.has("charging")) it.optBoolean("charging") else null },
+            num(home, "totalMile"), num(home, "sampleAt")?.toLong(),
+            (if (num(battery, "soc") != null) num(battery, "sampleAt") else num(home, "sampleAt"))?.toLong())
+        val sessions = (0 until rows.length()).map { cycle(rows.optJSONObject(it)!!) }
+        val actual = CouiRangePolicy.estimate(sessions, reading, item.optLong("now"), item.optJSONObject("current")?.let(::cycle))
+        val expected = item.optJSONObject("expected")!!
+        eq(actual.fullKm, num(expected, "fullKm"), "case $index full")
+        eq(actual.remainingKm, num(expected, "remainingKm"), "case $index remaining")
+        eq(actual.km, num(expected, "km"), "case $index km")
+        eq(actual.used, num(expected, "used"), "case $index used")
+        eq(actual.basis, expected.optString("basis"), "case $index basis")
+        eq(actual.reason, expected.optString("reason"), "case $index reason")
+    }
+
+    val now = 1_800_000_000_000L
+    val older = CouiRangeCycle(now - 20_000_000, now - 18_000_000, odo1 = 1_000_000.0, odo1Soc = 95.0)
+    val latest = CouiRangeCycle(now - 10_000_000, now - 7_200_000, 1_040_000.0, 45.0, now - 10_000_000,
+        1_040_000.0, 95.0)
+    val reading = CouiRangeReading(90.0, false, 1042.0, now, now)
+    val result = CouiRangePolicy.estimate(listOf(latest, older), reading, now)
+    eq(result.remainingKm, 68.0, "90% 上轮40km/50% -> 68km")
+    eq(result.basis, "previous", "高电不用本轮2km/5%")
+    val usage = CouiRangePolicy.usage(latest, reading, now)
+    eq(usage.km, 2.0, "充后里程")
+    eq(usage.used, 5.0, "充后耗电")
+    eq(usage.per10, 4.0, "每10%里程仍是实测本轮")
+    eq(usage.days, 0, "充后天数")
+    eq(CouiRangePolicy.usage(latest, reading.copy(socAt = now - 100_000), now).per10, null, "错位不算效率")
+    eq(CouiRangePolicy.usage(latest, reading.copy(totalKm = 1039.0), now).km, null, "里程倒退")
+    eq(CouiRangePolicy.usage(latest, reading.copy(soc = 96.0), now).used, null, "SOC倒退")
+    eq(CouiRangePolicy.usage(latest, reading.copy(charging = true), now), CouiRangeUsage(), "充电中不冒充放电")
+    val default = CouiRangePreferences()
+    val custom = CouiRangePreferences("custom", 100.0)
+    val software = CouiRangePreferences("estimated")
+    eq(CouiRangePolicy.display(default, reading, 123.0, result).value, 123.0, "默认原值不打折")
+    eq(CouiRangePolicy.display(custom, reading, 123.0, result).value, 85.0, "自定义扣5%")
+    eq(CouiRangePolicy.display(software, reading, 123.0, result).value, 68.0, "软件不被API掩盖")
+    eq(CouiRangePolicy.display(software, reading, 123.0, CouiRangeEstimate()).value, null, "软件无锚点仍未知")
+    for (soc in listOf(0.0, 1.0, 5.0)) {
+        val low = reading.copy(soc = soc)
+        eq(CouiRangePolicy.display(custom, low, 123.0, result).value, 0.0, "底电数值 $soc")
+        eq(CouiRangePolicy.display(custom, low, 123.0, result).empty, soc == 0.0, "耗尽 $soc")
+        eq(CouiRangePolicy.display(custom, low, 123.0, result).low, soc > 0, "保底 $soc")
+        eq(CouiRangePolicy.display(default, low, 123.0, result).low, false, "默认不二次扣底电 $soc")
+    }
+    eq(CouiRangePolicy.widgetRemaining(null, 8.0, 90.0), 68.0, "widget5%回退")
+    eq(CouiRangePolicy.widgetRemaining(0.0, 8.0, 90.0), 0.0, "显式零不回填")
+    eq(CouiRangePolicy.widgetRemaining(null, 8.0, 5.0), 0.0, "保底不为负")
+    eq(CouiRangePolicy.widgetRemaining(null, null, 90.0), null, "无基准未知")
+    eq(CouiRangePolicy.widgetRemaining(null, 300.0, 100.0), null, "超上限拒绝")
+    eq(CouiRangePolicy.preferences("custom", Double.NaN).fullKm, null, "拒绝NaN")
+    eq(CouiRangePolicy.preferences("custom", 2001.0).fullKm, null, "拒绝超上限自定义")
+
+    val context = Context()
+    val session = NativeStore.Session("viewer", "viewer-token", "viewer-uid", "VIN-A", "owner", "owner-token", "owner-uid")
+    NativeStore.active = session
+    val prefKey = CouiRangeStore.storageKey("owner")
+    val scope = CouiRangeStore.scopeKey("owner", "owner-uid", "VIN-A")
+    eq(scope, "[\"owner\",\"owner-uid\",\"VIN-A\"]", "兼容旧Web scope键")
+    eq(CouiRangeStore.save(context, session, software), true, "保存软件来源")
+    eq(CouiRangeStore.read(context, session), software, "重读持久化来源")
+    eq(CouiRangeStore.read(context, session.copy(accountId = "other-viewer")), software, "观察账号变化不改变属主设置")
+    eq(CouiRangeStore.read(context, session.copy(vin = "VIN-B")), default, "VIN隔离")
+    eq(CouiRangeStore.read(context, session.copy(vehicleUid = "other-uid")), default, "属主UID隔离")
+    eq(CouiRangeStore.read(context, session.copy(vehicleAccountId = "other-owner")), default, "属主账号隔离")
+    val other = session.copy(vin = "VIN-B")
+    NativeStore.active = other
+    eq(CouiRangeStore.save(context, session, custom), false, "换车后迟到写入拒绝")
+    NativeStore.active = session
+    PanelStore.beforeCommit = { PanelStore.values[prefKey] = "{\"concurrent\":{}}"; PanelStore.version++ }
+    eq(CouiRangeStore.save(context, session, custom), false, "CAS并发写入拒绝")
+    eq(PanelStore.values[prefKey], "{\"concurrent\":{}}", "保留并发数据")
+    PanelStore.values[prefKey] = "broken"
+    eq(CouiRangeStore.save(context, session, software), false, "不覆盖损坏设置")
+    eq(PanelStore.values[prefKey], "broken", "损坏数据保持原样")
+    PanelStore.values.remove(prefKey)
+    eq(CouiRangeStore.save(context, session, custom), true, "保存自定义")
+    eq(CouiRangeStore.read(context, session), custom, "重读自定义满电值")
+
+    val points = listOf(JSONObject().put("t", now - 10_000_000).put("soc", 45).put("odo", 1_040_000),
+        JSONObject().put("t", now - 7_200_000).put("soc", 95).put("odo", 1_040_000))
+    eq(couiRangeCycle(JSONObject(), points, false)?.odo1Soc, 95.0, "真实末点成对SOC")
+    eq(couiRangeCycle(JSONObject(), points, true)?.odo0, null, "裁剪后不伪造首锚点")
+    eq(couiRangeCycle(JSONObject().put("odo0", JSONObject.NULL), points, false)?.odo0, null, "显式缺失首锚点不回填")
+    eq(couiRangeCycle(JSONObject().put("odo1", JSONObject.NULL), points, false)?.odo1, null, "显式缺失末锚点不回填")
+    val anchored = JSONObject().put("odo0", 1_000_000).put("odo0Soc", 90).put("odo0At", now - 20_000_000)
+    eq(couiRangeCycle(anchored, points, true)?.odo0, 1_000_000.0, "保留迁移首锚点扩展")
+    val missingEnd = points.dropLast(1) + JSONObject().put("t", now - 7_200_000).put("soc", 95)
+    eq(couiRangeCycle(JSONObject(), missingEnd, false)?.odo1, null, "末点缺里程不借早期里程")
+    val owner = CouiAccount("owner", "owner-token", "owner-uid")
+    val viewer = CouiAccount("viewer", "viewer-token", "viewer-uid")
+    val state = CouiState(accounts = listOf(viewer, owner), currentAccountId = viewer.id, selectedVin = "VIN-A",
+        vehicles = listOf(CouiVehicle("VIN-A", "test", "owner")), responses = mapOf(
+            "vehicle_home" to CouiReply(ok = true, requestAt = now - 1000, receivedAt = now,
+                data = JSONObject().put("bmssoc", 90).put("totalRideMile", 1042).put("chargeState", "0").put("hmiRidableMile", 999)),
+            "battery_info" to CouiReply(ok = true, requestAt = now - 1000, receivedAt = now, data = JSONObject().put("bmssoc", 90))))
+    eq(CouiRangeStore.matches(context, state, session), true, "账号与属主身份同时匹配")
+    eq(CouiRangeStore.matches(context, state, session.copy(vehicleUid = "replaced-uid")), false, "属主UID变化失效")
+    NativeStore.stored = NativeStore.Status("VIN-A", now, now)
+    NativeStore.vehicleStored = NativeStore.Status("VIN-A", now, now)
+    CouiRangeStore.syncSaved(context, state, session)
+    eq(NativeStore.stored?.remaining, 85.0, "保存设置后同步主状态")
+    eq(NativeStore.vehicleStored?.remaining, 85.0, "保存设置后同步小组件每VIN状态")
+    eq(NativeStore.stored?.batteryAt, now, "派生统计不抬采样时间")
+    NativeStore.stored = NativeStore.Status("VIN-A", now + 1, now + 1, 66.0)
+    NativeStore.vehicleStored = NativeStore.Status("VIN-A", now + 1, now + 1, 66.0)
+    CouiRangeStore.syncSaved(context, state, session)
+    eq(NativeStore.stored?.remaining, 66.0, "迟到设置投影不覆盖新样本")
+    eq(NativeStore.vehicleStored?.remaining, 66.0, "迟到设置投影不覆盖每VIN新样本")
+    val ledger = ChargeLedger(listOf(ChargeSession("last", true, latest), ChargeSession("old", true, older)))
+    val snapshot = CouiRangeStore.snapshot(state, ledger, software, 40.0, now)
+    val packet = JSONObject()
+    CouiRangeStore.attach(packet, snapshot)
+    for (field in listOf("chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh")) eq(packet.has(field), true, "六字段接线 $field")
+    eq(num(packet, "remaining"), 68.0, "原生包软件续航68")
+    eq(num(packet, "per10"), 4.0, "原生包本轮效率4")
+    eq(num(packet, "perAh"), 1.0, "perAh仅按手填40Ah")
+    val failed = state.copy(responses = state.responses + ("battery_info" to CouiReply(ok = false, receivedAt = now, data = JSONObject().put("bmssoc", 10))))
+    eq(CouiRangeStore.reading(failed).soc, 90.0, "失败电池响应不污染SOC")
+    CouiRangeStore.attach(packet, CouiRangeStore.snapshot(state.copy(responses = emptyMap()), ChargeLedger(), software, now = now))
+    for (field in listOf("chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh")) eq(packet.isNull(field), true, "缺值清理 $field")
+    WidgetRemainingContract.run()
+    println("PASS: $checks Kotlin assertions; differential cases=" + cases.length() + "; widget assertions=" + WidgetRemainingContract.checks)
+}

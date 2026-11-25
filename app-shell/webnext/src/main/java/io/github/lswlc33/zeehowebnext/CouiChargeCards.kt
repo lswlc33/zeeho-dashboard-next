@@ -64,6 +64,7 @@ internal data class ChargeSession(
     val points: List<JSONObject>,
     val hidden: Boolean = false,
     val truncated: Boolean = false,
+    val rangeCycle: CouiRangeCycle? = null,
 )
 
 /** 本机充电账本。sessions 已按结束/末采样时间倒序，current 是尚未结束的那段。 */
@@ -78,8 +79,7 @@ internal data class ChargeLedger(val sessions: List<ChargeSession> = emptyList()
  * 结构见 ChargeLog.hydrate：顶层 `current` 是进行中的段，`sessions` 是已结束的段，
  * 每段带 `pts`（只含确认充电的点）。旧快照（segments/legacy）也一并兼容。
  */
-internal fun readChargeLedger(context: android.content.Context): ChargeLedger {
-    val captured = NativeStore.snapshot(context)
+internal fun readChargeLedger(context: android.content.Context, captured: NativeStore.Session = NativeStore.snapshot(context)): ChargeLedger {
     if (!captured.vehicleReady()) return ChargeLedger()
     val raw = runCatching { ChargeLog.historySnapshot(context, captured) }.getOrNull() ?: return ChargeLedger()
     val root = runCatching { JSONObject(raw) }.getOrNull() ?: return ChargeLedger()
@@ -125,6 +125,7 @@ private fun chargeSessionOf(row: JSONObject): ChargeSession? {
         minutes = ((max(to, from) - from) / 60000.0).takeIf { it > 0 },
         points = points,
         truncated = row.optBoolean("truncated") || pts.length() > 2000,
+        rangeCycle = couiRangeCycle(row, points, row.optBoolean("truncated") || pts.length() > 2000),
     )
 }
 
@@ -610,29 +611,23 @@ internal fun CouiRecentChargeCard(
     var expanded by remember(identity) { mutableStateOf(prefs.getBoolean(key, false)) }
     var history by remember(identity) { mutableStateOf(false) }
     val (data, _) = rememberCouiBatteryData(repository, state)
-    val last = data.ledger.latestEnded ?: ledger.latestEnded
+    val rangeLedger = data.ledger.takeIf { it.sessions.isNotEmpty() } ?: ledger
+    val range = rememberCouiRangeSnapshot(state, rangeLedger)
+    if (!state.demo) CouiRangeSourceCard(repository, state, range)
+    val last = rangeLedger.latestEnded
     val home = state.obj("vehicle_home")
     if (state.demo || last == null || home.optString("chargeState") == "1" || last.points.size < 2 ||
         last.toMs <= last.fromMs || last.toMs > System.currentTimeMillis()) return
     val summary = data.summaries[last.id]
-    val battery = state.obj("battery_info")
-    val currentSoc = chargeCardNumber(battery, "bmssoc", "soc", "batteryLevel") ?: chargeCardNumber(home, "bmssoc", "soc", "batteryLevel")
-    val odoNow = chargeCardNumber(home, "totalRideMile")
-    val odoEnd = historyNumber(summary?.opt("odo1"))
-    val stopped = home.optString("chargeState") in setOf("0", "2")
-    val homeAt = state.responses["vehicle_home"]?.receivedAt ?: 0L
-    val batteryAt = state.responses["battery_info"]?.receivedAt ?: 0L
-    val socAt = if (chargeCardNumber(battery, "bmssoc", "soc", "batteryLevel") != null) batteryAt else homeAt
-    val used = if (stopped && socAt >= last.toMs && last.socEnd != null && currentSoc != null && currentSoc in 0.0..last.socEnd.toDouble())
-        last.socEnd - currentSoc else null
-    val km = if (stopped && homeAt >= last.toMs && odoNow != null && odoEnd != null && odoNow * 1000 >= odoEnd)
-        (odoNow * 1000 - odoEnd) / 1000 else null
-    val per10 = if (abs(homeAt - socAt) <= 90_000 && used != null && used >= 5 && km != null && km > 0) km / used * 10 else null
-    val days = if (stopped) ((System.currentTimeMillis() - last.toMs) / 86_400_000).takeIf { it >= 0 } else null
+    val usage = range.usage
+    val used = usage.used
+    val km = usage.km
+    val per10 = usage.per10
+    val days = usage.days
     val energy = summary?.optJSONObject("energy")
     val estimated = (historyNumber(energy?.opt("estimatedMin")) ?: 0.0) > 0
     val kwh = historyNumber(energy?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh"))
-    val dayText = days?.let { if (it == 0L) stringResource(R.string.cb_less_day) else stringResource(R.string.cb_days, it) }
+    val dayText = days?.let { if (it == 0) stringResource(R.string.cb_less_day) else stringResource(R.string.cb_days, it) }
     val short = listOfNotNull(dayText, km?.let { couiHistoryNumber(it, 1) + " km" }).joinToString(" · ")
     Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column {
@@ -647,12 +642,9 @@ internal fun CouiRecentChargeCard(
                     Text(listOf(couiHistoryTime(last.fromMs), couiHistoryTime(last.toMs)).joinToString(" – ") +
                         if (last.socStart != null && last.socEnd != null) " · ${last.socStart}% → ${last.socEnd}%" else "",
                         style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    val empty = currentSoc != null && currentSoc <= 0
-                    val reportedRange = (chargeCardNumber(battery, "hmiRidableMile") ?: chargeCardNumber(home, "hmiRidableMile"))?.takeIf { it >= 0 }
-                    // 默认续航是车机原值；只对软件外推扣除 5% 底电。
-                    val low = reportedRange == null && currentSoc != null && currentSoc > 0 && currentSoc <= 5
-                    val fallbackRange = if (currentSoc != null && currentSoc > 5 && per10 != null) kotlin.math.round((currentSoc - 5) / 10 * per10).toInt() else null
-                    val remaining = reportedRange?.takeIf { it >= 0 }?.let { kotlin.math.round(it).toInt() } ?: fallbackRange
+                    val empty = range.display.empty
+                    val low = range.display.low
+                    val remaining = range.display.value
                     // 旧版 recent-charge-stats 是一个连续两列网格；未知健康仍占本来的两格。
                     val cells = buildList {
                         val percent = data.health?.takeIf { it.optString("reason") == "estimate" }?.let { historyNumber(it.opt("percent")) }
@@ -661,7 +653,7 @@ internal fun CouiRecentChargeCard(
                         add(Triple(stringResource(R.string.cb_capacity), capacity?.let { couiHistoryNumber(it, 2) } ?: "—", if (capacity != null) "Ah" else ""))
                         add(Triple(stringResource(R.string.cb_remaining), when {
                             empty -> stringResource(R.string.cb_depleted); low -> stringResource(R.string.cb_reserve)
-                            remaining != null -> stringResource(R.string.cb_approx, remaining); else -> "—"
+                            remaining != null -> stringResource(R.string.crp_approx, couiHistoryNumber(remaining, 1)); else -> "—"
                         }, if (remaining != null && !low && !empty) "km" else ""))
                         if (kwh != null) add(Triple(stringResource(if (estimated) R.string.cb_energy_estimated else R.string.cb_energy_measured),
                             couiHistoryNumber(kwh * data.scale, 3), "kWh"))
@@ -678,7 +670,7 @@ internal fun CouiRecentChargeCard(
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     } }
                     if (estimated) Text(stringResource(R.string.cb_repaired), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    if (reportedRange == null && fallbackRange != null) Text(stringResource(R.string.cb_range_note), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    if (range.preferences.mode == "estimated" && remaining != null) Text(stringResource(R.string.cb_range_note), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         SmallSecondaryButton(stringResource(R.string.cb_open_records)) { history = true }
                     }

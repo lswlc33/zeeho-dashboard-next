@@ -61,6 +61,8 @@ public final class CastErrors {
 
     /** 缺少 NEARBY_WIFI_DEVICES / ACCESS_FINE_LOCATION。 */
     public static final String WIFI_PERMISSION_DENIED = "wifi_permission_denied";
+    /** 已连接 Wi-Fi 的名称仍被系统隐藏，不能据此匹配已保存目标。 */
+    public static final String SSID_UNKNOWN = "ssid_unknown";
     /** Wi-Fi 没开。 */
     public static final String WIFI_DISABLED = "wifi_disabled";
     /** 机型没有 android.hardware.wifi.direct。 */
@@ -138,7 +140,8 @@ public final class CastErrors {
         TEXT.put(BRIDGE_METHOD_MISSING, "原生桥版本过旧，缺少所需方法");
         TEXT.put(BRIDGE_BAD_JSON, "原生桥返回的数据无法解析");
         TEXT.put(BRIDGE_TIMEOUT, "原生桥无响应");
-        TEXT.put(WIFI_PERMISSION_DENIED, "缺少 Wi-Fi / 附近设备权限");
+        TEXT.put(WIFI_PERMISSION_DENIED, "缺少 Wi-Fi / 附近设备或精确位置权限，请在系统设置中授权");
+        TEXT.put(SSID_UNKNOWN, "读不到当前 Wi-Fi 名称。请检查 Wi-Fi 信息权限与定位服务；手动连接不一定能让 App 读取 SSID");
         TEXT.put(WIFI_DISABLED, "Wi-Fi 未开启");
         TEXT.put(WIFI_DIRECT_UNSUPPORTED, "本机不支持 Wi-Fi Direct");
         TEXT.put(HOTSPOT_ACTIVE, "手机热点已开启，请先关闭");
