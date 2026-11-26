@@ -127,11 +127,11 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 val sameToken = old.accounts.firstOrNull { it.token == token }
                 val sameUid = old.accounts.firstOrNull { it.userid == verified.uid }
                 if (sameToken != null && sameToken.userid != verified.uid) throw Rejected("凭据与账号归属冲突")
-                val account = when {
-                    sameUid != null -> sameUid.copy(token = token, name = name.trim().take(80).ifEmpty { sameUid.name })
-                    sameToken != null -> sameToken
-                    else -> storage.createAccount(token, verified.uid, name.ifBlank { verified.nickname })
-                }
+                if (vehicleEpoch != before.vehicleEpoch) throw Rejected("账号或车辆已切换，旧操作未保存")
+                val account = CouiAccountNamePolicy.confirm(
+                    (sameUid ?: sameToken)?.copy(token = token) ?: storage.createAccount(token, verified.uid, ""),
+                    verified.nickname, name,
+                )
                 val accounts = if (old.accounts.any { it.id == account.id }) old.accounts.map { if (it.id == account.id) account else it }
                     else old.accounts + account
                 if (accounts.size > CouiAccountStorage.MAX_ACCOUNTS) throw Rejected("最多保存 20 个账号")
@@ -163,6 +163,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             for ((token, uid) in rows) verified += verify(token, uid, before)
             mutex.withLock {
                 requireCurrentLocked(before, false)
+                if (vehicleEpoch != before.vehicleEpoch) throw Rejected("账号或车辆已切换，旧操作未保存")
                 val old = mutableState.value
                 val accounts = old.accounts.toMutableList()
                 var vehicles = old.vehicles
@@ -170,7 +171,10 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     val conflict = accounts.firstOrNull { it.token == entry.token && it.userid != entry.uid }
                     if (conflict != null) throw Rejected("备份存在 token 与 userid 归属冲突")
                     val existing = accounts.firstOrNull { it.userid == entry.uid }
-                    val account = existing?.copy(token = entry.token) ?: storage.createAccount(entry.token, entry.uid, "")
+                    val account = CouiAccountNamePolicy.confirm(
+                        existing?.copy(token = entry.token) ?: storage.createAccount(entry.token, entry.uid, ""),
+                        entry.nickname,
+                    )
                     if (existing == null) accounts += account else accounts[accounts.indexOf(existing)] = account
                     vehicles = vehicles.filterNot { it.ownerAccountId == account.id } + parseVehicles(entry.vehicles, account.id)
                 }
@@ -486,13 +490,12 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         parseVehicles(list.data, "verify")
         // 账号名用「用户名」：验证时顺手取一次档案昵称，存进账号里，
         // 这样每个账号（不只是当前选中的那个）都能显示名字。
-        val nickname = request(
-            CouiEndpoints.byId.getValue("user_info"), mapOf("uid" to uid), token, null, frame, false,
-        ).takeIf { it.ok }?.obj()?.let { info ->
-            listOf("nickName", "nickname", "userName").firstNotNullOfOrNull { key ->
-                info.opt(key)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" }
-            }
-        }.orEmpty()
+        val profile = CouiEndpoints.byId.getValue("user_info").let { endpoint ->
+            endpoint.copy(path = endpoint.path.replace("{uid}", android.net.Uri.encode(uid)))
+        }
+        val nickname = CouiAccountNamePolicy.username(
+            request(profile, emptyMap(), token, null, frame, false), uid,
+        )
         return Verified(token, uid, list.data, nickname)
     }
 
@@ -594,7 +597,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 result.copy(ok = false, message = result.message.ifBlank { "服务端未接受本次操作" }) else result
         }
         return mutex.withLock {
-            if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch) return@withLock stale()
+            if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch ||
+                canonical == "user_info" && vehicleEpoch != frame.vehicleEpoch) return@withLock stale()
             if (!publicRequest && reply.auth) {
                 val failedId = if (vehicleRequest) frame.owner?.id else frame.account?.id
                 if (failedId != null) commitCouiState {
@@ -612,8 +616,20 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     "vehicle_set_info" -> mapOf("set_info" to reply)
                     else -> emptyMap()
                 }
-                mutableState.value = mutableState.value.copy(responses = responses,
-                    error = if (reply.auth) "该请求所属账号登录态失效，请更新 token" else mutableState.value.error)
+                val old = mutableState.value
+                val account = frame.account
+                val username = if (canonical == "user_info" && account != null)
+                    CouiAccountNamePolicy.username(reply, account.userid) else ""
+                val accounts = if (username.isEmpty()) old.accounts else old.accounts.map { saved ->
+                    if (CouiAccountNamePolicy.sameIdentity(saved, account)) CouiAccountNamePolicy.confirm(saved, username) else saved
+                }
+                val next = old.copy(accounts = accounts, responses = responses,
+                    error = if (reply.auth) "该请求所属账号登录态失效，请更新 token" else old.error)
+                if (accounts != old.accounts) commitCouiState {
+                    // 先落盘再发布快照；档案名变化不推进身份代次，也不让同批车辆响应失效。
+                    persistLocked(next)
+                    mutableState.value = next
+                } else mutableState.value = next
             }
             reply
         }
@@ -678,10 +694,10 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     }
     private fun currentLocked(frame: Frame, vehicle: Boolean): Boolean {
         val s = mutableState.value
-        return accountEpoch == frame.accountEpoch && s.account == frame.account &&
+        return accountEpoch == frame.accountEpoch && CouiAccountNamePolicy.sameIdentity(s.account, frame.account) &&
             (!vehicle || vehicleEpoch == frame.vehicleEpoch && s.selectedVin == frame.vehicle?.vin &&
                 s.vehicles.any { it.vin == frame.vehicle.vin && it.ownerAccountId == frame.owner?.id } &&
-                s.accounts.any { it == frame.owner })
+                s.accounts.any { CouiAccountNamePolicy.sameIdentity(it, frame.owner) })
     }
     private fun requireCurrentLocked(frame: Frame, vehicle: Boolean) { if (!currentLocked(frame, vehicle)) throw Rejected("账号或车辆已切换，旧操作未保存") }
     private fun advanceAccountLocked() {

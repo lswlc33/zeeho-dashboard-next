@@ -300,7 +300,7 @@ internal fun HomeBatteryInfoCard(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.home_battery_info_card), style = COUITheme.textStyles.headlineS,
                     modifier = Modifier.weight(1f))
-                SmallSecondaryButton(text = stringResource(R.string.home_view_detail), onClick = onClick)
+                SmallSecondaryButton(text = stringResource(R.string.cui_home_charge_history), onClick = onClick)
             }
             if (cells.isEmpty()) {
                 Text(stringResource(R.string.home_battery_no_stats), style = COUITheme.textStyles.bodyS,
@@ -613,7 +613,6 @@ internal fun CouiRecentChargeCard(
     val (data, _) = rememberCouiBatteryData(repository, state)
     val rangeLedger = data.ledger.takeIf { it.sessions.isNotEmpty() } ?: ledger
     val range = rememberCouiRangeSnapshot(state, rangeLedger)
-    if (!state.demo) CouiRangeSourceCard(repository, state, range)
     val last = rangeLedger.latestEnded
     val home = state.obj("vehicle_home")
     if (state.demo || last == null || home.optString("chargeState") == "1" || last.points.size < 2 ||

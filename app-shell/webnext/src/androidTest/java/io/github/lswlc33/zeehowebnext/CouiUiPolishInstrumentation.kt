@@ -32,11 +32,128 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 runOnMainSync { activity.finish() }
                 sendStatus(0, Bundle().apply { putString("stream", "Captured $captures $variant/$screen") })
             }
+            if (args.getString("polish") == "true") captures += homePolish(directory)
             if (args.getString("interactive") == "true") captures += interactions(directory)
             if (args.getString("transparency") == "true") captures += transparency(directory)
             out.putString("stream", "PASS UI matrix: $captures screen captures; offline debug demo only; $directory")
             finish(0, out)
         } catch (failure: Throwable) { out.putString("stream", "FAIL UI matrix: $failure"); finish(1,out) }
+    }
+    private fun homePolish(directory: File): Int {
+        var captures = 0
+        fun nodes(): List<android.view.accessibility.AccessibilityNodeInfo> {
+            val all = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+            fun visit(node: android.view.accessibility.AccessibilityNodeInfo) {
+                all += node
+                for (i in 0 until node.childCount) node.getChild(i)?.let(::visit)
+            }
+            uiAutomation.rootInActiveWindow?.let(::visit)
+            return all
+        }
+        fun click(label: String, contains: Boolean = false): Boolean {
+            fun find() = nodes().firstOrNull { (if (contains) it.text?.toString()?.contains(label) == true else it.text?.toString() == label) || it.contentDescription?.toString() == label }
+            var node = find()
+            val deadline = android.os.SystemClock.uptimeMillis() + 2000
+            while (node == null && android.os.SystemClock.uptimeMillis() < deadline) { Thread.sleep(100); node = find() }
+            repeat(8) {
+                val current = node ?: return false
+                if (current.isClickable && current.isEnabled) return current.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                node = current.parent
+            }
+            return false
+        }
+        fun capture(name: String) {
+            Thread.sleep(600); waitForIdleSync()
+            val image = checkNotNull(uiAutomation.takeScreenshot())
+            File(directory, "polish-$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
+            image.recycle(); captures++
+            val rows = nodes().map { node ->
+                val bounds = android.graphics.Rect(); node.getBoundsInScreen(bounds)
+                "${node.text?.toString().orEmpty()} | ${node.contentDescription?.toString().orEmpty()} | $bounds | click=${node.isClickable} scroll=${node.isScrollable}"
+            }
+            File(directory,"polish-$name.txt").writeText(rows.joinToString("\n"))
+        }
+        fun scroll(): Boolean {
+            // 通过实际手势滚动主列表，避免把弹层退出期间的旧无障碍节点当作当前列表。
+            val start = android.os.SystemClock.uptimeMillis()
+            val image = checkNotNull(uiAutomation.takeScreenshot())
+            val x = image.width * 0.5f; val from = image.height * 0.78f; val to = image.height * 0.32f
+            image.recycle()
+            for (step in 0..12) {
+                val event = android.view.MotionEvent.obtain(start, start + step * 20L,
+                    when(step) { 0 -> android.view.MotionEvent.ACTION_DOWN; 12 -> android.view.MotionEvent.ACTION_UP; else -> android.view.MotionEvent.ACTION_MOVE },
+                    x, from + (to - from) * step / 12, 0)
+                uiAutomation.injectInputEvent(event, true); event.recycle()
+            }
+            return true
+        }
+        for (dark in listOf(false, true)) for (icons in 0..2) {
+            targetContext.getSharedPreferences("coui_ui",0).edit().putString("hero_metric","voltage").commit()
+            val activity = startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("screen","home").putExtra("polish",true).putExtra("icons",icons).putExtra("dark",dark).putExtra("font",if(dark) 1.3f else 1f))
+            Thread.sleep(800); waitForIdleSync()
+            capture("${if(dark) "dark-large" else "light"}-icons$icons")
+            if (icons == 2) {
+                check(click(activity.getString(R.string.home_topbar_settings))) { "APP settings button is not clickable" }
+                capture("accounts-${if(dark) "dark" else "light"}")
+                check(nodes().any { it.text?.toString() == "另一个已确认用户名" }) { "Unselected account username is missing" }
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); Thread.sleep(450)
+                if (!click(activity.getString(R.string.home_topbar_messages))) {
+                    capture("notification-unavailable")
+                    error("Notification button is not clickable after closing settings")
+                }
+                capture("messages-${if(dark) "dark" else "light"}")
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); Thread.sleep(450)
+            }
+            if (!dark && icons == 0) {
+                val toggle = activity.getString(R.string.cui_home_metric_toggle)
+                check(click(toggle)); capture("metric-range")
+                check(click(toggle)); capture("metric-hidden")
+                check(click(toggle)); capture("metric-voltage")
+                check(click(activity.getString(R.string.home_topbar_theme))); capture("theme")
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); Thread.sleep(450)
+                var historyOpened = false
+                for (attempt in 0..8) {
+                    if (click(activity.getString(R.string.cui_home_charge_history))) { historyOpened = true; break }
+                    if (!scroll()) break
+                    Thread.sleep(200)
+                }
+                if (!historyOpened) capture("history-missing")
+                check(historyOpened) { "Charge history entry missing" }; capture("charge-history")
+                check(nodes().none { it.text?.toString() == activity.getString(R.string.cb_settings) }) { "Charge history opened full battery details" }
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); Thread.sleep(450)
+                var versionVisible = false
+                for (attempt in 0..8) {
+                    if (nodes().any { it.text?.toString()?.contains("V"+BuildConfig.VERSION_NAME) == true }) { versionVisible = true; break }
+                    if (!scroll()) break
+                    Thread.sleep(200)
+                }
+                check(versionVisible) { "Version footer missing" }
+                repeat(2) { check(click("V"+BuildConfig.VERSION_NAME,true)); Thread.sleep(80) }
+                check(nodes().none { it.text?.toString() == activity.getString(R.string.cui_home_speed_title) }) { "Speed sheet opened before third tap" }
+                check(click("V"+BuildConfig.VERSION_NAME,true)); capture("speed-confirm")
+                check(nodes().any { it.text?.toString() == activity.getString(R.string.cui_home_speed_title) }) { "Third tap did not open speed confirmation" }
+                // 不点击确认，不产生任何车辆写操作。
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); Thread.sleep(450)
+            }
+            runOnMainSync { activity.finish() }
+        }
+        for (dark in listOf(false,true)) {
+            val battery = startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("screen","battery").putExtra("dark",dark).putExtra("font",if(dark) 1.3f else 1f))
+            Thread.sleep(650); waitForIdleSync()
+            check(click(battery.getString(R.string.cb_settings))) { "Battery settings entry missing" }
+            capture("battery-settings-${if(dark) "dark" else "light"}")
+            check(nodes().any { it.text?.toString() == battery.getString(R.string.crp_source) }) { "Range source is not in battery settings" }
+            check(nodes().none { it.text?.toString() == battery.getString(R.string.crp_title) }) { "Range readout must stay in the hero" }
+            runOnMainSync { battery.finish() }
+        }
+        val empty = startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("screen","home").putExtra("empty",true))
+        Thread.sleep(650); waitForIdleSync(); capture("empty-home")
+        check(nodes().none { it.packageName?.toString()?.contains("permissioncontroller") == true }) { "Empty account requested a system permission" }
+        runOnMainSync { empty.finish() }
+        return captures
     }
     private fun interactions(directory: File): Int {
         fun launch(screen: String) = startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java)

@@ -47,7 +47,7 @@ internal fun rememberCouiRangeSnapshot(state: CouiState, ledger: ChargeLedger): 
     return CouiRangeStore.snapshot(state, ledger, prefs)
 }
 
-/** 现有爱车页入口内提供来源选择；没有充电记录时也可设置默认/自定义来源。 */
+/** 电池详情的电池设置内提供来源选择；没有充电记录时也可设置默认/自定义来源。 */
 @Composable
 internal fun CouiRangeSourceCard(
     repository: CouiRepository, state: CouiState, data: CouiRangeSnapshot, modifier: Modifier = Modifier,
@@ -84,16 +84,9 @@ internal fun CouiRangeSourceCard(
             } finally { busy = false }
         }
     }
-    val value = when {
-        data.display.empty -> stringResource(R.string.cb_depleted)
-        data.display.low -> stringResource(R.string.cb_reserve)
-        data.display.value != null -> stringResource(R.string.crp_approx, couiHistoryNumber(data.display.value, 1)) + " km"
-        else -> "—"
-    }
     Column(modifier.fillMaxWidth()) {
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
             CardListGroup {
-                item { BasicComponent(title = stringResource(R.string.crp_title), summary = value) }
                 item {
                     OverlayDropdownPreference(
                         items = listOf(stringResource(R.string.crp_default), stringResource(R.string.crp_custom), stringResource(R.string.crp_estimated)),

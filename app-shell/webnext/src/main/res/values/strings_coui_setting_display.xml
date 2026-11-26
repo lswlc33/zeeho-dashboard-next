@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="csd_not_loaded">尚未读取到车辆设置，请下拉刷新</string>
+    <string name="csd_model_unavailable">此设置仅适用于支持该功能的 AE7 车型</string>
+    <string name="csd_unsupported">此车辆当前不支持或未开放该设置</string>
+    <string name="csd_missing_value">车辆尚未返回当前设置，请刷新后重试</string>
+    <string name="csd_invalid_value">车辆返回的设置值无法识别，请刷新后重试</string>
+    <string name="csd_unknown_option">当前设置不在可选项中，可重新选择</string>
+    <string name="csd_unknown_value">当前设置无法识别</string>
+    <string name="csd_read_only">仅可查看，暂不支持在此修改</string>
+    <string name="csd_light_style">配色方案 %1$d</string>
+    <string name="csd_unnamed_action">未命名功能（第 %1$d 项）</string>
+    <string name="csd_channel_unrecognized">车辆已上报通道，但未提供可识别的名称</string>
+    <string name="csd_related_setting">相关车辆设置</string>
+    <string name="csd_password_switch">密码解锁开关</string>
+    <string name="csd_pixel_light">像素灯语</string>
+    <string name="csd_easy_hint">会联动动能回收、电子制动、巡航与陡坡缓降，请在确认时核对</string>
+    <string name="csd_easy_two_hint">独立的简易骑行开关，请以车辆实际表现为准</string>
+    <string name="csd_charge_power_hint">调整充电功率，可选档位随车辆配置</string>
+    <string name="csd_phone_hours_missing">当前开关状态未知；车辆未提供提醒时段，设置时将使用默认时段</string>
+    <string name="csd_account_ready">已选择账号</string>
+    <string name="csd_feature_props">查看车辆资料与功能支持情况</string>
+    <string name="csd_feature_ota">查看固件版本、升级记录与传输工具</string>
+    <string name="csd_feature_wallpapers">浏览壁纸与车机传输选项</string>
+    <string name="csd_feature_logs">导出诊断日志，便于排查问题</string>
+    <string name="csd_feature_inductive">管理感应钥匙与检查连接状态</string>
+    <string name="csd_feature_cast">查看投屏设备权限与功能可用情况</string>
+    <string name="csd_feature_settings">调整车辆功能与查看设置结果</string>
+    <string name="csd_tire_band_summary">前轮 %1$.1f–%2$.1f · 后轮 %3$.1f–%4$.1f bar</string>
+    <string name="csd_speed_outside">当前车速不在预设范围内，可在“自定义”中重新设置</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cui_home_nearby_present">Your vehicle is nearby</string>
+    <string name="cui_home_metric_toggle">Switch voltage, remaining range, or hide readout</string>
+    <string name="cui_home_charge_history">Charging history</string>
+    <string name="cui_home_speed_title">Enable the vehicle speed limit?</string>
+    <string name="cui_home_speed_hint">Choose the speed limit in vehicle settings after enabling it.</string>
+    <string name="cui_home_speed_enable">Enable speed limit</string>
+    <string name="cui_home_speed_enabled">Speed limit enabled. Choose a speed in vehicle settings.</string>
+    <string name="cui_home_speed_failed">Could not enable the speed limit. Try again later.</string>
+</resources>

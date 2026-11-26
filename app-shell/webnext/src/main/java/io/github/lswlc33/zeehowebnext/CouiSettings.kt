@@ -32,7 +32,7 @@ fun CouiSettingsContent(
                         title = state.account?.name?.takeIf { it.isNotBlank() }
                             ?: stringResource(R.string.cf_profile),
                         summary = if (state.account == null) stringResource(R.string.cf_need_account)
-                            else stringResource(R.string.cf_account_ready),
+                            else stringResource(R.string.csd_account_ready),
                         onClick = { onOpen("accounts") },
                     )
                 }
@@ -45,7 +45,8 @@ fun CouiSettingsContent(
                 }
             }
         }
-        CouiFeatureCatalog.entries.groupBy { it.group }.forEach { (group, entries) ->
+        CouiSettingDisplayPolicy.featureEntries(CouiFeatureCatalog.entries, CouiFeatureEntry::id)
+            .groupBy { it.group }.forEach { (group, entries) ->
             PreferenceCategory(title = stringResource(group))
             Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
@@ -53,7 +54,7 @@ fun CouiSettingsContent(
                         item(key = feature.id) {
                             ArrowPreference(
                                 title = stringResource(feature.title),
-                                summary = stringResource(feature.summary),
+                                summary = settingFeatureSummary(feature),
                                 onClick = { onOpen(feature.id) },
                             )
                         }
@@ -73,9 +74,9 @@ fun CouiSettingsResults(
     modifier: Modifier = Modifier,
 ) {
     val keyword = query.trim()
-    val hits = CouiFeatureCatalog.entries.filter { feature ->
+    val hits = CouiSettingDisplayPolicy.featureEntries(CouiFeatureCatalog.entries, CouiFeatureEntry::id).filter { feature ->
         keyword.isEmpty() || stringResource(feature.title).contains(keyword, ignoreCase = true) ||
-            stringResource(feature.summary).contains(keyword, ignoreCase = true)
+            settingFeatureSummary(feature).orEmpty().contains(keyword, ignoreCase = true)
     }
     Column(modifier = modifier.verticalScroll(rememberScrollState())) {
         if (hits.isEmpty()) {
@@ -87,7 +88,7 @@ fun CouiSettingsResults(
                         item(key = feature.id) {
                             ArrowPreference(
                                 title = stringResource(feature.title),
-                                summary = stringResource(feature.summary),
+                                summary = settingFeatureSummary(feature),
                                 onClick = { onOpen(feature.id) },
                             )
                         }
@@ -96,4 +97,20 @@ fun CouiSettingsResults(
             }
         }
     }
+}
+
+/** 首页与搜索使用同一文案，避免搜索命中用户看不到的实现术语。 */
+@Composable
+private fun settingFeatureSummary(feature: CouiFeatureEntry): String? {
+    val resource = when (feature.id) {
+        "vehicle_props" -> R.string.csd_feature_props
+        "ota" -> R.string.csd_feature_ota
+        "wallpapers" -> R.string.csd_feature_wallpapers
+        "logs" -> R.string.csd_feature_logs
+        "inductive" -> R.string.csd_feature_inductive
+        "cast" -> R.string.csd_feature_cast
+        "settings" -> R.string.csd_feature_settings
+        else -> feature.summary
+    }
+    return CouiSettingDisplayPolicy.distinctSummary(stringResource(feature.title), stringResource(resource))
 }

@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import jsonStubs from './CouiMigrationJsonStubs.mjs';
 import boundaries from './coui-widget-nearby-boundaries.mjs';
+import nearbyAutoBoundaries from './coui-nearby-auto-boundaries.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
@@ -34,7 +35,7 @@ const coroutine=jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm');
 const temp=mkdtempSync(path.join(tmpdir(),'coui-widget-nearby-contract-'));
 const classes=path.join(temp,'classes');mkdirSync(classes);
 const sources=[];
-for(const [file,text] of Object.entries({...jsonStubs,...boundaries})) {
+for(const [file,text] of Object.entries({...jsonStubs,...boundaries,...nearbyAutoBoundaries})) {
  const full=path.join(temp,file);mkdirSync(path.dirname(full),{recursive:true});writeFileSync(full,text);sources.push(full);
 }
 const widget=readFileSync(path.join(source,'WidgetCar.java'),'utf8');
@@ -46,15 +47,17 @@ const commands=[
  {command:javac,args:['-encoding','UTF-8','-cp',gson,'-d',classes,...sources.filter(x=>x.endsWith('.java'))]},
  {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[classes,gson,std,annotations,coroutine].join(path.delimiter),'-d',classes,
-  path.join(source,'CouiModels.kt'),path.join(source,'CouiWidgetCarProjection.kt'),path.join(source,'CouiNearbyVehicle.kt'),
-  ...sources.filter(x=>x.endsWith('.kt')),path.join(root,'test/CouiWidgetNearbyContract.kt')]},
+  path.join(source,'CouiModels.kt'),path.join(source,'CouiWidgetCarProjection.kt'),path.join(source,'CouiNearbyVehicle.kt'),path.join(source,'CouiNearbyPolicy.kt'),
+  ...sources.filter(x=>x.endsWith('.kt')),path.join(root,'test/CouiWidgetNearbyContract.kt'),path.join(root,'test/CouiNearbyAutoContract.kt')]},
  {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,gson,std,coroutine].join(path.delimiter),
   'io.github.lswlc33.zeehowebnext.CouiWidgetNearbyContractKt']},
+ {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,gson,std,coroutine].join(path.delimiter),
+  'io.github.lswlc33.zeehowebnext.CouiNearbyAutoContractKt']},
 ];
 if(process.argv[2]==='--prepare'){
  assert.ok(process.argv[3],'Provide command manifest path');writeFileSync(process.argv[3],JSON.stringify(commands,null,2));console.log('Prepared offline commands:',process.argv[3]);
 }else{
  try {for(const {command,args} of commands){const result=spawnSync(command,args,{encoding:'utf8',timeout:60000,maxBuffer:4*1024*1024});if(result.error)throw result.error;
   if(result.stdout)process.stdout.write(result.stdout);if(result.stderr)process.stderr.write(result.stderr);assert.equal(result.status,0,'Widget/Nearby contract failed');}}
- finally {rmSync(temp,{recursive:true,force:true});}
+ finally {assert.ok(path.resolve(temp).startsWith(path.resolve(tmpdir())+path.sep),'Cleanup must remain in the temporary directory');rmSync(temp,{recursive:true,force:true});}
 }

@@ -29,10 +29,12 @@ class CouiUiProbeActivity : ComponentActivity() {
         val route = intent.getStringExtra("screen").orEmpty()
         val dark = intent.getBooleanExtra("dark", false)
         val scale = intent.getFloatExtra("font", 1f)
+        val homePolish = intent.getBooleanExtra("polish", false)
         val liveFixture = intent.getBooleanExtra("fixture", false)
         val demo = !intent.getBooleanExtra("empty", false) && !liveFixture && route !in setOf("background", "widgets", "logs", "cache", "automation")
         val repository = CouiRepository(applicationContext, CouiTransport { request ->
             val data: Any? = when (request.endpoint.id) {
+                "msg_unread" -> if (homePolish) org.json.JSONObject().put("noRead", if (intent.getIntExtra("icons", 2) > 0) 3 else 0) else null
                 "car_share_list" -> org.json.JSONArray().put(org.json.JSONObject().put("id", "ui_share").put("sharePhone", "13800138000").put("shareUserId", "ui_recipient").put("shareName", "离线界面样例").put("positioning", "1").put("rideHistory", "0"))
                 "nfc_list" -> org.json.JSONArray().put(org.json.JSONObject().put("id", "ui_nfc").put("nfcNo", "1").put("nfcName", "较长的NFC卡片名称用于布局检查").put("createDate", "2026-11-26"))
                 else -> null
@@ -42,7 +44,20 @@ class CouiUiProbeActivity : ComponentActivity() {
         CouiRepository::class.java.getDeclaredField("initialized").apply { isAccessible = true }.setBoolean(repository, true)
         @Suppress("UNCHECKED_CAST")
         val flow = CouiRepository::class.java.getDeclaredField("mutableState").apply { isAccessible = true }.get(repository) as MutableStateFlow<CouiState>
-        val state = if (liveFixture) {
+        val state = if (homePolish) {
+            // 合成离线布局样例，无原生会话；传输只返回本类的假响应。
+            val sample = CouiDemo.read(this)
+            val account = CouiAccount("ui_polish", "ui_polish_token", "ui_polish_uid", "已确认用户名样例", "已确认用户名样例")
+            val second = CouiAccount("ui_polish_other", "ui_polish_other_token", "ui_polish_other_uid", "另一个已确认用户名", "另一个已确认用户名")
+            val icons = intent.getIntExtra("icons", 2)
+            val home = org.json.JSONObject(sample.obj("vehicle_home").toString())
+                .put("onlineStatus", if (icons > 1) "0" else "1").put("seatLockState", "1").put("headLock", "1").put("bmssoc", 68).put("chargeState", "1")
+            sample.copy(accounts = listOf(account, second), currentAccountId = account.id,
+                vehicles = listOf(CouiVehicle("UI_POLISH_VIN", "极核城市通勤长名称车辆样例", account.id)), selectedVin = "UI_POLISH_VIN", demo = false,
+                responses = sample.responses + mapOf("vehicle_home" to CouiReply(ok = true, data = home),
+                    "tire_monitor" to CouiReply(ok = true, data = org.json.JSONObject()),
+                    "msg_unread" to CouiReply(ok = true, data = org.json.JSONObject().put("noRead", if (icons > 0) 3 else 0))))
+        } else if (liveFixture) {
             val account = CouiAccount("ui_fixture", "ui_fixture_token", "ui_fixture_uid", "离线界面样例")
             CouiState(accounts = listOf(account), currentAccountId = account.id,
                 vehicles = listOf(CouiVehicle("UI_FIXTURE_VIN", "离线界面样例", account.id)), selectedVin = "UI_FIXTURE_VIN")

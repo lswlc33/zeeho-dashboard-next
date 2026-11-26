@@ -9,6 +9,8 @@ data class CouiAccount(
     val token: String,
     val userid: String,
     val name: String = "",
+    // 与显示名分开：旧版非空 name 可能是用户备注，不能把它当成自动用户名覆盖。
+    val confirmedName: String = "",
 )
 
 data class CouiVehicle(

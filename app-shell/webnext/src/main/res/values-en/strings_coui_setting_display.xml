@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="csd_not_loaded">Vehicle settings have not loaded. Pull down to refresh.</string>
+    <string name="csd_model_unavailable">Available only on AE7 models that support this feature</string>
+    <string name="csd_unsupported">This setting is not supported or available for this vehicle</string>
+    <string name="csd_missing_value">The vehicle has not reported this setting. Refresh and try again.</string>
+    <string name="csd_invalid_value">The reported setting could not be recognized. Refresh and try again.</string>
+    <string name="csd_unknown_option">The current setting is outside the available options. You can choose again.</string>
+    <string name="csd_unknown_value">Unrecognized setting</string>
+    <string name="csd_read_only">View only; changes are not available here</string>
+    <string name="csd_light_style">Color scheme %1$d</string>
+    <string name="csd_unnamed_action">Unnamed action (item %1$d)</string>
+    <string name="csd_channel_unrecognized">The vehicle reported a channel without a recognizable name</string>
+    <string name="csd_related_setting">Related vehicle setting</string>
+    <string name="csd_password_switch">Password unlock switch</string>
+    <string name="csd_pixel_light">Pixel light</string>
+    <string name="csd_easy_hint">May also change energy recovery, electronic braking, cruise control and hill descent. Review these when confirming.</string>
+    <string name="csd_easy_two_hint">Separate easy ride switch. Check the actual vehicle behavior.</string>
+    <string name="csd_charge_power_hint">Adjust charging power. Available levels depend on the vehicle.</string>
+    <string name="csd_phone_hours_missing">Switch state unknown. No reminder hours were reported; default hours will be used when setting it.</string>
+    <string name="csd_account_ready">Account selected</string>
+    <string name="csd_feature_props">View vehicle details and supported features</string>
+    <string name="csd_feature_ota">View firmware versions, update history and transfer tools</string>
+    <string name="csd_feature_wallpapers">Browse wallpapers and vehicle transfer options</string>
+    <string name="csd_feature_logs">Export diagnostic logs to help troubleshoot issues</string>
+    <string name="csd_feature_inductive">Manage proximity keys and check the connection</string>
+    <string name="csd_feature_cast">Check casting permissions and feature availability</string>
+    <string name="csd_feature_settings">Adjust vehicle features and check setting results</string>
+    <string name="csd_tire_band_summary">Front %1$.1f–%2$.1f · Rear %3$.1f–%4$.1f bar</string>
+    <string name="csd_speed_outside">The current speed is outside the presets. Use Custom to set it again.</string>
+</resources>

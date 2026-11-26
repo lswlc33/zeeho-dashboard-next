@@ -1,0 +1,22 @@
+// 独立导出最终 Android Release 的真实运行时 artifact；不修改构建依赖或签名。
+// 在 app-shell 中运行：gradlew.bat -I ../tools/coui-third-party-notices.init.gradle :webnext:couiExportReleaseRuntime
+// 输出默认为仓库 .state/release-runtime.json；可用 COUI_RUNTIME_EXPORT 显式指定本机路径。
+gradle.projectsEvaluated {
+    def app = rootProject.findProject(':webnext')
+    if (app == null) return // 共享模块的 included build 不注册 Android 任务。
+    app.tasks.register('couiExportReleaseRuntime') {
+        doLast {
+            def artifacts = app.configurations.getByName('releaseRuntimeClasspath')
+                .resolvedConfiguration.resolvedArtifacts.collect { artifact ->
+                    [group: artifact.moduleVersion.id.group, name: artifact.moduleVersion.id.name,
+                     version: artifact.moduleVersion.id.version, artifact: artifact.name,
+                     classifier: artifact.classifier, type: artifact.type, file: artifact.file.absolutePath]
+                }.sort { a, b -> (a.group + ':' + a.name + ':' + a.version) <=> (b.group + ':' + b.name + ':' + b.version) }
+            def override = System.getenv('COUI_RUNTIME_EXPORT')
+            def output = override ? new File(override) : new File(rootProject.projectDir.parentFile, '.state/release-runtime.json')
+            output.parentFile.mkdirs()
+            output.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(artifacts)), 'UTF-8')
+            println('Resolved release runtime artifacts: ' + artifacts.size())
+        }
+    }
+}

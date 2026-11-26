@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cps_guard_unknown">Status unverified</string>
+    <string name="cps_guard_off">Not enabled</string>
+    <string name="cps_guard_stopped">Not running; check settings</string>
+    <string name="cps_guard_root">root enhanced mode</string>
+    <string name="cps_guard_optimize">Enabled; improvements available</string>
+    <string name="cps_guard_on">Enabled</string>
+    <string name="cps_runtime_unknown">Sync status unverified</string>
+    <string name="cps_runtime_paused">Background sync paused</string>
+    <string name="cps_runtime_running">Sync service running</string>
+    <string name="cps_runtime_scheduled">Periodic sync scheduled</string>
+    <string name="cps_runtime_stopped">Sync service and schedule unavailable</string>
+    <string name="cps_protections">Verifiable protections: %1$d/%2$d</string>
+    <string name="cps_protections_unknown">Verifiable protections: %1$d/%2$d; %3$d unverified</string>
+    <string name="cps_detail_separator">" · "</string>
+    <string name="cps_time_separator">", "</string>
+    <string name="cps_tasks_unknown">Task schedule unverified</string>
+    <string name="cps_tasks_off">Automatic tasks off; configure daily sign-in and task times</string>
+    <string name="cps_tasks_no_scope">No accounts participating in sign-in or tasks</string>
+    <string name="cps_tasks_preset_no_scope">Preset: %1$s\nNo accounts participating in sign-in or tasks</string>
+    <string name="cps_tasks_sign">Daily sign-in: %1$s</string>
+    <string name="cps_tasks_daily">Daily tasks: %1$s</string>
+    <string name="cps_notifications_unknown">Notification settings unverified</string>
+    <string name="cps_notifications_count">%1$d of %2$d notification categories enabled</string>
+    <string name="cps_notifications_partial">%1$d of %2$d categories confirmed enabled; %3$d unverified</string>
+    <string name="cps_notifications_blocked">System notification permission not granted</string>
+</resources>

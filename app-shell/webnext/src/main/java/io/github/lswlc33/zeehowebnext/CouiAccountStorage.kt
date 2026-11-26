@@ -51,7 +51,7 @@ internal class CouiAccountStorage(context: Context) {
             require(CouiCredentials.validToken(token) && tokens.add(token)) { "ACCOUNT_TOKEN" }
             require(uid.isNotBlank() && uids.add(uid)) { "ACCOUNT_USERID" }
             val name = row.optString("name", "").take(80)
-            accounts += CouiAccount(id, token, uid, name)
+            accounts += CouiAccount(id, token, uid, name, row.optString("confirmedName", "").take(80))
         }
         val active = root.optString("active", "")
         require(if (accounts.isEmpty()) active.isEmpty() else ids.contains(active)) { "ACCOUNT_ACTIVE" }
@@ -69,7 +69,8 @@ internal class CouiAccountStorage(context: Context) {
             require(CouiCredentials.validToken(account.token) && tokens.add(account.token)) { "ACCOUNT_TOKEN" }
             require(CouiCredentials.normalizeUid(account.userid) == account.userid && uids.add(account.userid)) { "ACCOUNT_USERID" }
             rows.put(JSONObject().put("id", account.id).put("token", account.token)
-                .put("userid", account.userid).put("name", account.name.take(80)))
+                .put("userid", account.userid).put("name", account.name.take(80))
+                .put("confirmedName", account.confirmedName.take(80)))
         }
         require(if (snapshot.accounts.isEmpty()) snapshot.activeId.isEmpty() else ids.contains(snapshot.activeId)) { "ACCOUNT_ACTIVE" }
         require(snapshot.selectedVin.length <= 128) { "ACCOUNT_VIN" }

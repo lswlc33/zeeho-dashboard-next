@@ -209,24 +209,18 @@ fun CouiCommonTopBarSheets(
         },
     ) {
         PreferenceCategory(title = stringResource(R.string.home_theme_mode))
-        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            CardListGroup {
-                item {
-                    SegmentButton(
-                        items = listOf(
-                            stringResource(R.string.home_theme_system),
-                            stringResource(R.string.home_theme_light),
-                            stringResource(R.string.home_theme_dark),
-                        ),
-                        selectedIndex = when (themeMode) { "light" -> 1; "dark" -> 2; else -> 0 },
-                        onSelectedIndexChange = { index ->
-                            onThemeModeChanged(listOf("system", "light", "dark")[index])
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    )
-                }
-            }
-        }
+        SegmentButton(
+            items = listOf(
+                stringResource(R.string.home_theme_system),
+                stringResource(R.string.home_theme_light),
+                stringResource(R.string.home_theme_dark),
+            ),
+            selectedIndex = when (themeMode) { "light" -> 1; "dark" -> 2; else -> 0 },
+            onSelectedIndexChange = { index ->
+                onThemeModeChanged(listOf("system", "light", "dark")[index])
+            },
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+        )
         PreferenceCategory(title = stringResource(R.string.home_theme_color))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {

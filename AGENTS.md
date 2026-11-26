@@ -1,27 +1,83 @@
-# Dashboard COUI
+# Agent Guide
 
-本目录是独立 Android 原生前端迁移工程；旧 `../dashboard/` 只作参考，不修改。
+本文件是 `dashboard coui` 的开发者与编码代理工作指南。用户向产品介绍见 [README.md](README.md)。项目是独立 Android 原生迁移工程；旧的 `../dashboard/` 只能作为只读参考，除非用户另行要求，不得修改旧项目。
 
-- Kotlin + Jetpack Compose + COUI 2.1.0；UI 编写遵循 [.claude/skills/coui-app/SKILL.md](.claude/skills/coui-app/SKILL.md) 与 `references/`。
-- skill 来源 `suqi8/coui` 的 `coui17`，固定提交 `550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0`（2026-11-21 安装）。用户级配置未修改。
-- Android 工程根为 `app-shell/`；`webnext/` 保留验证过的 Java 业务能力，新前端在同包 Kotlin 文件中编写；共享协议为 `native-shared/`。
-- applicationId 使用 `io.github.lswlc33.zeehocoui`，与旧面板并装；首次安装保持空账号待登录；演示资源仅 Debug 提供，禁止内置测试 token 或自动演示。
-- 账号经用户显式添加/导入；「APP 设置 → 欢迎与恢复」支持用户点击后申请 root，只读同一 Android 用户下旧包的账号、设置、电量历史与充电记录。旧包不修改；无 root 只支持既有账号备份，不能声称完整一键跨沙箱。旧 Keystore 加密历史不能跨包解密，整批迁移须拒绝并保留原数据。
-- 电池详情顺序固定为健康/容量（Ah）、周期历史、OCV、充电记录；爱车底部充电信息卡的记录按钮只打开充电历史面板。健康采用旧版有限补算/独立会话算法，不用 SOC 或接口 SOH 冒充本机容量反解。
-- 位置隐私沿用 `zeeho.map-visibility.v1`；地址与地图必须由同一开关同时隐藏，默认不展示。
-- 下拉刷新统一使用 `rememberCouiPullRefresh`，手势态独立于业务 busy；每次必须跨帧翻转并有超时释放。COUI 2.1.0 弹层登记的卸载清理由 `CouiOverlayLifetime` 持有；升级库时复核其内部 registry 适配。
-- 账号级身份与车辆属主身份分别捕获；换账号/车辆后丢弃迟到响应，写操作确认后才发送。
-- 私有源码仓库为 `lswlc33/zeeho-dashboard-next`，APP 名称“几何面板”，目前仅分发 Android APK。
-- 产物按用户授权发布到 `lswlc33/zeeho-3d-models` 的 `app/zhbnext.apk` 与 `app/version3.json`；不得覆盖旧 Android / iOS / 网页产物。更新日志沿用旧版三行模板。
-- 每轮交付实际软件改动均递增版本：不兼容或架构重大变更升主版本，新增功能升次版本，问题修复与界面完善升末位；本次同时纳入前轮新增功能，升至0.2.0。次位或末位到99立即向上一位进位并归零，低位同时清零；Android versionCode严格高于本机检查点与已发布高水位。通过 `node tools/android-version.mjs plan|bump patch|minor|major` 计算；必须读取已发布清单（`--published` 或 `COUI_PUBLISHED_MANIFEST`，默认兄弟产物目录，缺失即拒绝），不以源码升号代替发布确认。
-- 使用 `tools/release-android.mjs` 的独立 `.state/android-release.json` 高水位，检查、预约、正式签名构建、独立验签、移交和远端核对须在同一会话连续完成。既有正式密钥不入库、不更换，版本单源为 `app-shell/gradle.properties`。
-- 发布前执行 `tools/release-inspect.mjs`、清空数据首装检查、相关算法/迁移/后台回归和 Release 构建，确认 APK 无演示资产、测试组件、内置凭据或私钥。
-- 修改已有项目文件先检查 Git 状态；只暂存本任务或本轮明确纳入完整源码上传的文件，不覆盖其他会话。所有新提交使用“正文 / 动因 / 回归结果”三段记录。
-- 日常验证优先编译与必要契约检查；不运行旧九号主题重测试。
-- 不把未迁移功能标作完成，不用演示数据替真实 API 成功；验证区分构建、设备与实车。
+## 开始工作
+
+1. 在 `dashboard coui/` 内检查 `git status --short --branch`，并阅读本文件及目标代码。工作区可能有其他任务的未提交文件；不要覆盖、清理、暂存或还原与本任务无关的改动。
+2. 确认目标属于本 COUI 工程，而非旧 `dashboard/`、发布产物仓库或本机 `_work/` 资料。
+3. 先查调用方、共享状态、资源和既有契约，再做最小范围变更。UI 代码须遵守仓库内 `.claude/skills/coui-app/SKILL.md` 及其 references；技能来源与库版本固定，升级 COUI 前必须复核依赖内部行为。
+4. 完成后运行与改动范围匹配的契约测试或构建，记录实际通过与未验证部分。离线替身、模拟器和静态检查不得描述为真实账号、实车或厂商系统验收。
+
+## 工程地图
+
+- `app-shell/`：Android 工程根。
+- `app-shell/webnext/`：应用模块。旧 Java 业务能力与新原生 Kotlin/Compose 前端共存于此。
+- `native-shared/`：共享协议与纯算法模块。
+- `test/`：迁移事务、设置、壁纸、访问流程和运行时契约检查。
+- `tools/`：电池算法验证、版本管理、发布检查及发布工具。
+- `AUDIT-2026-11-25.md`：阶段性功能对照、验证证据和限制；它是历史记录，不保证覆盖最新源码。
+- `docs/verification/`：历史 UI 取证，仅用于历史比对，不作为当前验收依据。
+
+应用显示名为“几何面板”，`applicationId=io.github.lswlc33.zeehocoui`，与旧面板并装。工程使用 Kotlin、Jetpack Compose、COUI 2.1.0；COUI skill 固定自 `suqi8/coui` 的 `coui17` commit `550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0`。Android `minSdk=26`、`targetSdk=35`、`compileSdk=37`，JVM target 17。
+
+## 架构与修改边界
+
+- 新界面和导航使用 COUI Compose；不要为新功能扩张旧 Web UI。保留在 `webnext` 的 Java 逻辑仅在边界明确时复用，不以“迁移完成”描述尚未接入或未验证的能力。
+- 首次安装必须保持空账号待登录。账号只能由用户显式添加或导入；不得加入内置 token、自动演示、自动申请 root/通知/监控或将 Debug 演示资源带入正式包。
+- 账号身份与车辆属主身份分别捕获。异步请求完成前如果账号或车辆已切换，应丢弃迟到结果；写操作必须在用户确认后才发送。取消只能阻止尚未发送的副作用，不能声称撤回已经到达服务端的请求。
+- 位置隐私使用既有 `zeeho.map-visibility.v1`。地址与地图必须由同一开关控制，默认隐藏；隐藏时不要渲染地址/地图、发起逆地理请求或构建不必要的轨迹几何。
+- 电池详情顺序固定为健康/容量（Ah）、周期历史、OCV、充电记录。健康使用旧版有限补算和独立会话规则；不要用 SOC 或服务端 SOH 冒充本机容量反解。样本不足应保持未知，不填猜测值。
+- 「爱车」充电信息卡的记录按钮只打开充电历史面板。
+- 旧版账号迁移只读同一 Android 用户下的旧包数据，且须由用户主动操作后才请求 root。无 root 只支持导入已有账号备份，不得宣称完整跨沙箱迁移。旧 Keystore 加密历史无法跨包解密；遇到不兼容加密历史须拒绝整批迁移并保留源数据。迁移事务须先验证/准备再提交，失败可回滚，重复导入按既定身份和记录键去重。
+- 后台 root 监督连接必须校验当前应用包名、应用 UID、APK、进程实例和双向挑战回执。root 授权、监督连接、后台业务是不同状态；一次获得授权或启动命令不代表已连接。首次安装不得自动请求 root。外部管理器预授权不等于本应用已主动验证。
+- 后台悬浮窗是用户可选的回收概率优化，不保证准时执行或绕过系统配额。不要把权限状态、调度注册和业务心跳混为一谈。
+- COUI 弹层登记清理由 `CouiOverlayLifetime` 持有；已知适配依赖 COUI 2.1.0 内部 registry。升级库时检查组件卸载、系统返回和动画结束清理，不能只验证弹层能显示。
+- 下拉刷新统一使用 `rememberCouiPullRefresh`。手势状态独立于业务 busy；每次刷新都须跨帧翻转，并有超时释放，避免刷新指示器锁死。
+- 标准构建不能包含隔离测试 Activity、测试组件、演示数据或调试注入材料。验证包使用约定的隔离 applicationId 后缀和私有数据目录，不污染正式应用数据。
+
+## 数据、安全与表述
+
+- 凭据、账号标识、VIN、位置、日志、抓包内容和车辆数据均按敏感数据处理。不得写入文档、测试快照、源码常量或公开报告；示例一律使用合成值并标明。
+- 正式签名密钥、keystore、密码、私有 TLS 材料只从本机显式配置读取，严禁加入仓库或 APK。不得更换现有发布签名密钥。
+- 新增、移除或升级直接依赖/构建插件时，核对准确坐标、版本、上游项目和许可证；同步维护 README 的依赖表并标清构建时或运行时。发布前按最终 APK 的 resolved runtime dependency 生成/检查完整第三方许可证清单，不能把直接依赖表冒充 SBOM。
+- 有副作用的网络/车辆操作必须遵循现有确认、身份归属、请求取消与结果回读约定；错误或未知状态不能降级为“成功”、零值或空列表。
+- 用户文案维护双语资源的一致性。功能/权限说明必须符合当前实现，区分可选、root-only、车型限制和未验证行为。
+- 文档中的发布状态、版本和安装包完整性以线上 `app/version3.json` 及实际产物核验为准；源码版本不表示已发布。README 面向使用者，不写本机绝对路径、工作区清理记录、密钥细节或未经核对的当前发布结论。
 
 ## 本地验证
 
-- Android：在 `app-shell/` 设置 `JAVA_HOME=E:\Java\jdk-21.0.12.1+1` 后运行 `gradlew.bat :webnext:assembleDebug :webnext:assembleRelease --console=plain`；未配置本机签名文件时 Release 只验证构建；实际发布须先预约高水位，设置 `RELEASE_KEYSTORE_PROPERTIES` 并验签。
-- 电池纯算法及实际桥接脚本：仓库根 `node tools/test-coui-battery-algorithms.mjs`（合成数据，不能代替真实传感器验收）。
-- 迁移事务契约：仓库根 `node test/coui-migration-contract.mjs`；Node 无法启动 JDK 时使用 `test/run-coui-migration-contract.ps1`，均只用本机依赖与临时假数据。
+在 `app-shell/` 设置 `JAVA_HOME=E:\Java\jdk-21.0.12.1+1`，然后执行：
+
+```powershell
+.\gradlew.bat :webnext:assembleDebug :webnext:assembleRelease --console=plain
+```
+
+未配置本机正式签名文件时，Release 只用于验证编译与 R8，不是可发布安装包。
+
+在仓库根执行适用的独立检查：
+
+```bash
+node tools/test-coui-battery-algorithms.mjs
+node test/coui-migration-contract.mjs
+node test/coui-vehicle-settings-contract.mjs
+node test/coui-access-parity-contract.mjs
+node test/coui-range-parity-contract.mjs
+node test/coui-cast-parity-regression.mjs
+node test/coui-wallpaper-parity-contract.mjs
+node test/coui-wallpaper-publish-cancellation.mjs
+node test/coui-widget-nearby-contract.mjs
+node test/coui-log-search-contract.mjs
+node test/run-coui-runtime-regressions.mjs
+```
+
+只运行与改动相关的测试；若改动影响跨模块契约，再扩展回归范围。电池算法输入为合成数据。迁移契约不覆盖真实 su 授权、旧包文件读取和硬件历史回放。Android instrumentation 仅在隔离包运行；需要真实设备/车辆的路径须明确标注未验。
+
+## 版本与发布
+
+- 版本源为 `app-shell/gradle.properties`。用户约定每轮交付软件改动需递增版本：修复/界面完善升 patch，新能力升 minor，破坏兼容或重大架构变化升 major；低位到 99 时按项目规则进位。文档-only 修改不升级应用版本。
+- 版本规划前必须核对当前线上发布清单和本机预约高水位。用 `node tools/android-version.mjs plan|bump patch|minor|major`；显式提供 `--published` 或配置 `COUI_PUBLISHED_MANIFEST`。缺清单即停止，不猜测，不绕过校验。
+- 源码仓库为私有仓库 `lswlc33/zeeho-dashboard-next`。APK 分发到 `lswlc33/zeeho-3d-models` 的 `app/zhbnext.apk` 与 `app/version3.json`；不得覆盖旧 Android、iOS 或网页产物。只有用户明确授权发布时才进行产物操作。
+- 正式发布在同一会话连续完成检查、预约、签名构建、独立验签、移交和远端核对，使用 `tools/release-android.mjs` 与独立 `.state/android-release.json` 高水位。预约消耗的版本号不能复用；不允许只升号后搁置。
+- 发布前执行 `node tools/release-inspect.mjs`、清空数据首装检查、相关算法/迁移/后台回归、Release 构建和 APK 材料扫描。核对 package/version、签名证书、APK SHA-256、线上清单与下载字节；任何一步未做都如实记录。
+- 更新说明沿用旧版三行模板。提交说明按“正文 / 动因 / 回归结果”三段组织；不因本任务自动提交、推送或发布。

@@ -5,8 +5,6 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-// 生产迁移所需的账号值模型。账号存储和合并算法使用未改写的生产 Kotlin 文件。
-data class CouiAccount(val id: String, val token: String, val userid: String, val name: String)
 private var count = 0
 private fun scenario(name: String, operation: () -> Unit) {
     operation(); count++; println("PASS " + name)

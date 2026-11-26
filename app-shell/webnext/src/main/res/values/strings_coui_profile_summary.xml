@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cps_guard_unknown">状态待核实</string>
+    <string name="cps_guard_off">未开启</string>
+    <string name="cps_guard_stopped">未运行，请检查</string>
+    <string name="cps_guard_root">root 增强模式</string>
+    <string name="cps_guard_optimize">已开启，可优化</string>
+    <string name="cps_guard_on">已开启</string>
+    <string name="cps_runtime_unknown">同步运行状态待核实</string>
+    <string name="cps_runtime_paused">后台同步暂停</string>
+    <string name="cps_runtime_running">同步服务运行中</string>
+    <string name="cps_runtime_scheduled">周期同步已排程</string>
+    <string name="cps_runtime_stopped">同步服务与排程未就绪</string>
+    <string name="cps_protections">可检测保护项 %1$d/%2$d</string>
+    <string name="cps_protections_unknown">可检测保护项 %1$d/%2$d，%3$d 项待核实</string>
+    <string name="cps_detail_separator">" · "</string>
+    <string name="cps_time_separator">、</string>
+    <string name="cps_tasks_unknown">任务计划待核实</string>
+    <string name="cps_tasks_off">未开启自动执行，可设置每日签到与任务时间</string>
+    <string name="cps_tasks_no_scope">暂无参与签到或任务的账号</string>
+    <string name="cps_tasks_preset_no_scope">预设时间 %1$s\n暂无参与签到或任务的账号</string>
+    <string name="cps_tasks_sign">每日签到：%1$s</string>
+    <string name="cps_tasks_daily">每日任务：%1$s</string>
+    <string name="cps_notifications_unknown">通知设置待核实</string>
+    <string name="cps_notifications_count">已开启 %1$d 项通知，共 %2$d 项</string>
+    <string name="cps_notifications_partial">已确认开启 %1$d/%2$d 项通知，%3$d 项待核实</string>
+    <string name="cps_notifications_blocked">系统通知权限未授予</string>
+</resources>

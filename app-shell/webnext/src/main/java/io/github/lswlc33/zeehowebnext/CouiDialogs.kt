@@ -88,7 +88,7 @@ fun CouiBottomSheet(
         ) {
             androidx.compose.foundation.layout.Column(
                 Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
-                    .padding(bottom = 16.dp),
+                    .padding(bottom = 36.dp),
             ) {
                 if (!subtitle.isNullOrBlank()) {
                     io.github.suqi8.coui.kmp.basic.Text(

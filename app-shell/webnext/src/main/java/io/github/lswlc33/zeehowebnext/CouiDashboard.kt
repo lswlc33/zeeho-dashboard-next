@@ -362,35 +362,22 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
 ) {
     val account = state.account
     val context = LocalContext.current
-    // 后台三张卡片的真实状态（用户反馈：之前三个状态球恒为「未开启/待检查」）。
-    // updatedAt 也进 key：从系统页关掉后台同步再回来，本页不会重组，必须靠一次刷新重新读盘，
-    // 否则 chip 会一直停在旧值（用户说的「永远不变」）。
-    // 组合期不能做 binder IPC / prefs 解析：这几项都会问系统（JobScheduler、AppWidgetManager、
-    // NotificationManager）或读盘，而且 updatedAt 每 30 秒变一次，静默刷新会周期性卡帧。
-    // 改成 LaunchedEffect + IO 读回状态。
-    var autoOn by remember(state.accounts.size, state.currentAccountId) { mutableStateOf(false) }
-    var notifyOn by remember(state.accounts.size, state.currentAccountId) { mutableStateOf(false) }
-    LaunchedEffect(state.accounts.size, state.currentAccountId, state.updatedAt) {
-        val (auto, notify) = withContext(Dispatchers.IO) {
-            runCatching { NativeStore.autoEnabled(context) }.getOrDefault(false) to
-                runCatching { NativeStore.notifyGroupIds().any { NativeStore.notifyOn(context, it) } }.getOrDefault(false)
-        }
-        autoOn = auto
-        notifyOn = notify
+    // 摘要按真实偏好和系统事实异步读取；切号、换车与返回系统授权页都会作废旧结果。
+    var backgroundSummary by remember(state.demo, state.accountEpoch, state.vehicleEpoch, state.currentAccountId, state.selectedVin) {
+        mutableStateOf(ProfileBackgroundSnapshot())
     }
-    // 后台保护那一行以前是写死的「待检查」，现在读三个真实事实：
-    // 后台同步开关（NativeStore，与系统页同一个键）、轮询服务是否在跑、周期任务是否已排程。
-    var guard by remember(state.accounts.size, state.currentAccountId) { mutableStateOf(GuardState(false, false, false)) }
-    LaunchedEffect(state.accounts.size, state.currentAccountId, state.updatedAt) {
-        guard = withContext(Dispatchers.IO) {
-            runCatching {
-                GuardState(
-                    enabled = NativeStore.backgroundEnabled(context),
-                    running = MonitorService.isRunning(),
-                    scheduled = MonitorScheduler.isScheduled(context),
-                )
-            }.getOrDefault(GuardState(false, false, false))
+    var profileStatusRevision by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) profileStatusRevision++
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(state.demo, state.accounts, state.accountEpoch, state.vehicleEpoch,
+        state.currentAccountId, state.selectedVin, state.updatedAt, profileStatusRevision) {
+        backgroundSummary = withContext(Dispatchers.IO) { readProfileBackgroundSnapshot(context, state) }
     }
     val showAppSettingsState = remember { mutableStateOf(false) }
     // 手势独立于业务请求，慢接口不再无限锁住页面滚动。
@@ -725,40 +712,40 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
 
         // 用户要求：移除「车辆工具与记录」卡（电池/胎压/充电/骑行入口太旧，全部去掉）。
         item("background_card") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // 用户要求：大卡片标题不带图标（图标只留在子选项行）。
-                    // 不能加 weight：外层是纵向 Column，LazyColumn 无界高度下会被压成 0 高。
-                    Column(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(stringResource(R.string.me_bg_title), style = COUITheme.textStyles.headlineS)
                         Text(stringResource(R.string.me_bg_sub), style = COUITheme.textStyles.bodyS,
                             color = COUITheme.colorScheme.labelSecondary)
                     }
-                    // 三个入口行（原版 bgEntryRow）：标题 + 说明 + 右端彩色状态。
-                    BgEntryRow(
-                        icon = COUIIcons.Lock,
-                        title = stringResource(R.string.me_bg_guard),
-                        summary = stringResource(R.string.me_bg_guard_hint),
-                        chip = bgGuardChip(state, guard),
-                        chipTone = bgGuardTone(state, guard),
-                        onClick = { onOpen("background") },
-                    )
-                    BgEntryRow(
-                        icon = COUIIcons.Timer,
-                        title = stringResource(R.string.me_bg_tasks),
-                        summary = stringResource(R.string.me_bg_tasks_hint),
-                        chip = if (autoOn) stringResource(R.string.me_bg_chip_on) else stringResource(R.string.me_bg_chip_off),
-                        chipTone = if (autoOn) BgChipTone.Ok else BgChipTone.Off,
-                        onClick = { onOpen("automation") },
-                    )
-                    BgEntryRow(
-                        icon = COUIIcons.Email,
-                        title = stringResource(R.string.me_bg_notify),
-                        summary = stringResource(R.string.me_bg_notify_hint),
-                        chip = if (notifyOn) stringResource(R.string.me_bg_chip_on) else stringResource(R.string.me_bg_chip_off),
-                        chipTone = if (notifyOn) BgChipTone.Ok else BgChipTone.Off,
-                        onClick = { onOpen("background") },
-                    )
+                    // 细节统一放入 COUI 行摘要，避免右端再重复「开启/未开启」。
+                    CardListGroup {
+                        item {
+                            ArrowPreference(
+                                title = stringResource(R.string.me_bg_guard),
+                                summary = profileGuardSummary(backgroundSummary.guard),
+                                startAction = { Icon(COUIIcons.Lock, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary) },
+                                onClick = { onOpen("background") },
+                            )
+                        }
+                        item {
+                            ArrowPreference(
+                                title = stringResource(R.string.me_bg_tasks),
+                                summary = profileTasksSummary(backgroundSummary.tasks),
+                                startAction = { Icon(COUIIcons.Timer, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary) },
+                                onClick = { onOpen("automation") },
+                            )
+                        }
+                        item {
+                            ArrowPreference(
+                                title = stringResource(R.string.me_bg_notify),
+                                summary = profileNotificationsSummary(backgroundSummary.notifications, backgroundSummary.notificationsAllowed),
+                                startAction = { Icon(COUIIcons.Email, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary) },
+                                onClick = { onOpen("background") },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -991,33 +978,116 @@ private fun BgEntryRow(
 /** 后台任务三个状态 chip 的语义色。 */
 private enum class BgChipTone { Ok, Warn, Off }
 
-/** 后台保护三件套的真实快照：开关 / 轮询服务是否在跑 / 周期任务是否已排程。 */
-private data class GuardState(val enabled: Boolean, val running: Boolean, val scheduled: Boolean)
+/** 全部字段初始为未知；演示模式和读取失败均不借用默认真值冒充实际权限。 */
+private data class ProfileBackgroundSnapshot(
+    val tasks: CouiProfileSummary.TaskSummary = CouiProfileSummary.tasks(null),
+    val notifications: CouiProfileSummary.NotificationSummary? = null,
+    val notificationsAllowed: Boolean? = null,
+    val guard: CouiProfileSummary.GuardSummary = CouiProfileSummary.guard(CouiProfileSummary.GuardFacts()),
+)
 
-/** 后台保护状态 chip：按真实情况给 未开启 / 已开启 / 未运行。
- *
- * 之前这里写死「待检查」，不管点开没打开都一样，三行 chip 看着全是假的。
- * 判定顺序：开关关着 → 未开启；开关开着且服务在跑（或至少已排程）→ 已开启；
- * 开关开着但服务没跑起来 → 未运行（这是真正需要用户去点开系统设置处理的态）。
- * 没登录/没选车时不出 chip —— 那种情况下状态没有意义。
- */
-@Composable
-private fun bgGuardChip(state: CouiState, guard: GuardState): String? = when {
-    state.demo || state.account == null || state.vehicle == null -> null
-    !guard.enabled -> stringResource(R.string.me_bg_chip_off)
-    guard.running || guard.scheduled -> stringResource(R.string.me_bg_chip_on)
-    else -> stringResource(R.string.cs_stopped)
+private fun readProfileBackgroundSnapshot(context: android.content.Context, state: CouiState): ProfileBackgroundSnapshot {
+    if (state.demo) return ProfileBackgroundSnapshot()
+    val session = runCatching { NativeStore.snapshot(context) }.getOrNull() ?: return ProfileBackgroundSnapshot()
+    if (state.account != null && (session.accountId != state.currentAccountId || session.token != state.account?.token)) {
+        return ProfileBackgroundSnapshot()
+    }
+    val tasks = runCatching {
+        synchronized(NativeStore.LOCK) {
+            val enabled = NativeStore.autoEnabled(context)
+            if (!enabled) CouiProfileSummary.tasks(false) else {
+                // 现有调度器只保存一份全局时间，两类范围各自展开；不读取虚构的多时间配置键。
+                val presets = listOf(NativeStore.autoTime(context))
+                val pool = NativeStore.autoTaskPool(context)
+                val scopes = pool.map { NativeStore.autoTaskSettings(context, it.id) }.toMutableList()
+                // 与 AutoTaskJobService.controls 一致：未被账号池覆盖的当前登录态仍参与。
+                if (session.signinReady() && pool.none { it.id == session.accountId }) {
+                    scopes += NativeStore.autoTaskSettings(context, session) ?: error("account_changed")
+                }
+                CouiProfileSummary.tasks(enabled,
+                    signTimes = if (scopes.any { it.sign }) presets else emptyList(),
+                    taskTimes = if (scopes.any { it.tasks }) presets else emptyList(),
+                    presetTimes = presets)
+            }
+        }
+    }.getOrElse { CouiProfileSummary.tasks(null) }
+    val notifications = runCatching {
+        CouiProfileSummary.notifications(NativeStore.notifyGroupIds().map { group ->
+            runCatching { NativeStore.notifyOn(context, group) }.getOrNull()
+        })
+    }.getOrNull()
+    val overlay = runCatching { BackgroundProtection.snapshot(context) }.getOrNull()
+    val root = runCatching { org.json.JSONObject(RootSupervisor.status(context)) }.getOrNull()
+    // checking 期间不沿用上次授权；running/enabled 或「设备有 su」都不能替代 rootGranted。
+    val rootGranted = if (root?.optString("state") == "checking") null else root?.opt("rootGranted") as? Boolean
+    val notificationsAllowed = runCatching { Notify.allowed(context) }.getOrNull()
+    val facts = CouiProfileSummary.GuardFacts(
+        background = runCatching { NativeStore.backgroundEnabled(context) }.getOrNull(),
+        running = runCatching { MonitorService.isRunning() }.getOrNull(),
+        scheduled = runCatching { MonitorScheduler.isScheduled(context) }.getOrNull(),
+        rootGranted = rootGranted,
+        notifications = notificationsAllowed,
+        batteryIgnoring = runCatching {
+            context.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
+        }.getOrNull(),
+        exactAlarm = runCatching { AlarmScheduler.exactAllowed(context) }.getOrNull(),
+        overlayProtected = overlay?.let { it.enabled && it.granted && it.attached && it.state == "attached" },
+    )
+    // IO 期间凭据或车辆属主变化：整份快照丢弃，不在新账号下显示旧状态。
+    val current = runCatching { NativeStore.sameAccount(context, session) && NativeStore.sameVehicle(context, session) }.getOrDefault(false)
+    if (!current) return ProfileBackgroundSnapshot()
+    return ProfileBackgroundSnapshot(tasks, notifications, notificationsAllowed, CouiProfileSummary.guard(facts))
 }
 
-/** 与 [bgGuardChip] 同判据的语义色：已开启=主题色、未运行=红（要去处理）、未开启=灰。 */
 @Composable
-private fun bgGuardTone(state: CouiState, guard: GuardState): BgChipTone = when {
-    state.demo || state.account == null || state.vehicle == null -> BgChipTone.Off
-    !guard.enabled -> BgChipTone.Off
-    guard.running || guard.scheduled -> BgChipTone.Ok
-    else -> BgChipTone.Warn
+private fun profileGuardSummary(summary: CouiProfileSummary.GuardSummary): String {
+    val status = stringResource(when (summary.status) {
+        CouiProfileSummary.GuardStatus.UNKNOWN -> R.string.cps_guard_unknown
+        CouiProfileSummary.GuardStatus.OFF -> R.string.cps_guard_off
+        CouiProfileSummary.GuardStatus.STOPPED -> R.string.cps_guard_stopped
+        CouiProfileSummary.GuardStatus.ROOT_ENHANCED -> R.string.cps_guard_root
+        CouiProfileSummary.GuardStatus.OPTIMIZE -> R.string.cps_guard_optimize
+        CouiProfileSummary.GuardStatus.ON -> R.string.cps_guard_on
+    })
+    val runtime = stringResource(when (summary.runtime) {
+        CouiProfileSummary.Runtime.UNKNOWN -> R.string.cps_runtime_unknown
+        CouiProfileSummary.Runtime.PAUSED -> R.string.cps_runtime_paused
+        CouiProfileSummary.Runtime.RUNNING -> R.string.cps_runtime_running
+        CouiProfileSummary.Runtime.SCHEDULED -> R.string.cps_runtime_scheduled
+        CouiProfileSummary.Runtime.STOPPED -> R.string.cps_runtime_stopped
+    })
+    val protections = if (summary.unknown > 0) {
+        stringResource(R.string.cps_protections_unknown, summary.optimized, summary.total, summary.unknown)
+    } else stringResource(R.string.cps_protections, summary.optimized, summary.total)
+    return status + "\n" + runtime + stringResource(R.string.cps_detail_separator) + protections
 }
 
+@Composable
+private fun profileTasksSummary(summary: CouiProfileSummary.TaskSummary): String = when (summary.status) {
+    CouiProfileSummary.TaskStatus.UNKNOWN -> stringResource(R.string.cps_tasks_unknown)
+    CouiProfileSummary.TaskStatus.OFF -> stringResource(R.string.cps_tasks_off)
+    CouiProfileSummary.TaskStatus.NO_SCOPE -> {
+        val preset = summary.presetTimes.joinToString(stringResource(R.string.cps_time_separator))
+        if (preset.isEmpty()) stringResource(R.string.cps_tasks_no_scope)
+        else stringResource(R.string.cps_tasks_preset_no_scope, preset)
+    }
+    CouiProfileSummary.TaskStatus.SCHEDULED -> {
+        val separator = stringResource(R.string.cps_time_separator)
+        val lines = mutableListOf<String>()
+        if (summary.signTimes.isNotEmpty()) lines += stringResource(R.string.cps_tasks_sign, summary.signTimes.joinToString(separator))
+        if (summary.taskTimes.isNotEmpty()) lines += stringResource(R.string.cps_tasks_daily, summary.taskTimes.joinToString(separator))
+        lines.joinToString("\n")
+    }
+}
+
+@Composable
+private fun profileNotificationsSummary(summary: CouiProfileSummary.NotificationSummary?, allowed: Boolean?): String {
+    if (summary == null || summary.total == 0) return stringResource(R.string.cps_notifications_unknown)
+    val count = if (summary.unknown > 0) {
+        stringResource(R.string.cps_notifications_partial, summary.enabled, summary.total, summary.unknown)
+    } else stringResource(R.string.cps_notifications_count, summary.enabled, summary.total)
+    return if (allowed == false) count + "\n" + stringResource(R.string.cps_notifications_blocked) else count
+}
 
 /** 从服务到期日期算剩余天数；无法解析返回 0（界面只在有日期时调用）。 */
 private fun daysBetween(endDate: String): Int {

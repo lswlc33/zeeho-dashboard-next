@@ -40,7 +40,7 @@ fun CouiBatteryPage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
         overlays = {
             CouiChargeSessionSheet(show = selected != null, session = data.ledger.sessions.firstOrNull { it.id == selected },
                 data = data, onDismiss = { selected = null })
-            CouiBatterySettingsSheet(settings, state, data.nominal, data.scale == 2, { settings = false }) { refresh++ }
+            CouiBatterySettingsSheet(settings, repository, state, data.nominal, data.scale == 2, data.ledger, { settings = false }) { refresh++ }
         }) {
         if (loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
         if (state.demo) item("demo") { BatteryNotice(stringResource(R.string.cb_demo)) }
@@ -272,7 +272,7 @@ internal fun CouiChargeHistorySheet(repository: CouiRepository, show: Boolean, o
     CouiBottomSheet(show = show, title = stringResource(if (selected == null) R.string.cb_records else R.string.cb_session), onDismiss = onDismiss) {
         val data = loaded.first
         val session = data.ledger.sessions.firstOrNull { it.id == selected }
-        if (session == null) CouiChargeRecords(data, loaded.second) { selected = it.id }
+        if (session == null) CouiChargeRecords(data, loaded.second, showHeading = false) { selected = it.id }
         else {
             SmallSecondaryButton(stringResource(R.string.cb_back_records)) { selected = null }
             CouiChargeSessionContent(session, data)
@@ -281,10 +281,10 @@ internal fun CouiChargeHistorySheet(repository: CouiRepository, show: Boolean, o
 }
 
 @Composable
-internal fun CouiChargeRecords(data: CouiBatteryData, loading: Boolean, onOpen: (ChargeSession) -> Unit) {
+internal fun CouiChargeRecords(data: CouiBatteryData, loading: Boolean, showHeading: Boolean = true, onOpen: (ChargeSession) -> Unit) {
     val visibleSessions = data.ledger.sessions.filterNot { it.hidden }
     Column {
-        Text(stringResource(R.string.cb_records), style = COUITheme.textStyles.headlineS, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        if (showHeading) Text(stringResource(R.string.cb_records), style = COUITheme.textStyles.headlineS, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
             CardListGroup {
                 if (visibleSessions.isEmpty()) item { BasicComponent(summary = stringResource(
@@ -353,7 +353,7 @@ internal fun CouiChargeSessionContent(session: ChargeSession, data: CouiBatteryD
 }
 
 @Composable
-private fun CouiBatterySettingsSheet(show: Boolean, state: CouiState, nominal: JSONObject, dual: Boolean,
+private fun CouiBatterySettingsSheet(show: Boolean, repository: CouiRepository, state: CouiState, nominal: JSONObject, dual: Boolean, ledger: ChargeLedger,
     onDismiss: () -> Unit, onSaved: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -367,7 +367,9 @@ private fun CouiBatterySettingsSheet(show: Boolean, state: CouiState, nominal: J
     val a = ah.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.1..5000.0 }
     val n = series.toIntOrNull()?.takeIf { it in 1..40 }
     val valid = (voltage.isBlank() && ah.isBlank() || v != null && a != null) && (series.isBlank() || n != null)
+    val range = rememberCouiRangeSnapshot(state, ledger)
     CouiBottomSheet(show, stringResource(R.string.cb_settings), onDismiss = onDismiss) {
+        CouiRangeSourceCard(repository, state, range)
         Text(stringResource(R.string.cb_spec_note), modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
             style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
         InputView(value = voltage, onValueChange = { voltage = it }, title = stringResource(R.string.cb_rated_voltage),
