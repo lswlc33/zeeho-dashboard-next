@@ -139,7 +139,7 @@ class CouiCastActivity : ComponentActivity() {
                 preferences.registerOnSharedPreferenceChangeListener(listener)
                 onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
             }
-            COUITheme(controller = rememberCouiThemeController(mode, accentColor(accent))) {
+            COUITheme(controller = rememberCouiThemeController(mode, accent)) {
                 val dark = COUITheme.colorScheme.isDark
                 DisposableEffect(dark) {
                     val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }

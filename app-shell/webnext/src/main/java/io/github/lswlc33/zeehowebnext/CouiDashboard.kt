@@ -116,7 +116,7 @@ fun CouiDashboard(
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val controller = rememberCouiThemeController(themeMode, accentColor(accentKey))
+    val controller = rememberCouiThemeController(themeMode, accentKey)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     BackHandler(route.isNotEmpty()) { popRoute() }
