@@ -882,21 +882,6 @@ private fun ProfileStatRow(
 }
 
 
-/** 提供主题色预设；根层由 COUI 生成对应的强调色槽位。 */
-internal fun accentColor(key: String): Color = when (key) {
-    "cyan" -> Color(0xFF06B6D4)
-    "teal" -> Color(0xFF14B8A6)
-    "green" -> Color(0xFF22C55E)
-    "lime" -> Color(0xFF84CC16)
-    "yellow" -> Color(0xFFEAB308)
-    "orange" -> Color(0xFFF97316)
-    "red" -> Color(0xFFEF4444)
-    "pink" -> Color(0xFFEC4899)
-    "purple" -> Color(0xFF8B5CF6)
-    else -> Color(0xFF3B82F6)
-}
-
-
 /**
  * 卡头右侧的小号次要按钮（原版 `.btn.text.sm`）。
  *

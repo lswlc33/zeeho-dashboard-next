@@ -36,3 +36,17 @@
 # 保留 widget_* 相关 drawable/layout，避免"某个档位的背景变透明"这种静默问题。
 -keep class io.github.lswlc33.zeehowebnext.WidgetProviders { *; }
 -keep class io.github.lswlc33.zeehowebnext.BaseWidget { *; }
+
+# ---------------- 4. androidTest 反射读取的成员 ----------------
+# 验证 APK 现在也开 R8：androidTest 用 getDeclaredField/Method 按**源码名字**取这些成员，
+# 改名的表现是测试直接 NoSuchFieldException，而不是编译失败。
+-keepclassmembers class io.github.lswlc33.zeehowebnext.CouiRepository {
+    <fields>;
+}
+-keepclassmembers class io.github.lswlc33.zeehowebnext.BackgroundProtection {
+    <fields>;
+    <methods>;
+}
+# 隔离验证包通过 Intent 显式拉起这两个探针并读它们的公开字段/方法。
+-keep class io.github.lswlc33.zeehowebnext.CouiUiProbeActivity { *; }
+-keep class io.github.lswlc33.zeehowebnext.CouiMaterialProbeActivity { *; }

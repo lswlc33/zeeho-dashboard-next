@@ -29,8 +29,13 @@ internal fun CouiAccentDropdown(accentKey: String, onSelect: (String) -> Unit) {
 @Composable
 private fun AccentSwatch(key: String, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = androidx.compose.ui.Alignment.Center) {
-        // Monet 没有固定色值；色点直接显示当前系统色板的主色。
-        val swatch = if (key == "monet") COUITheme.colorScheme.primary else accentColor(key)
+        // Monet 没有固定色值：必须显示系统色板的当前主色，而不是"当前生效"的强调色
+        // （否则选中蓝色时 Monet 那一行也画成蓝色，与它实际会应用的系统色不符）。
+        val swatch = if (key == "monet") {
+            rememberCouiSystemPalette().primary(COUITheme.colorScheme.isDark)
+        } else {
+            accentColor(key)
+        }
         Box(Modifier.size(18.dp).background(swatch, CircleShape))
     }
 }
