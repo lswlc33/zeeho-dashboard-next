@@ -10,6 +10,15 @@ internal fun couiWallpaperLocalIntent(
     context: Context, frame: WallpaperIdentity, canvas: WallpaperCanvas, home: JSONObject, slot: String,
     main: CouiWallpaperUpload.Image?, speed: CouiWallpaperUpload.Image?, manual: Boolean,
 ): Intent {
+    val input = couiWallpaperLocalInput(frame, canvas, home, slot, main, speed)
+    return WallpaperActivity.localEntryIntent(context, frame.session, WallpaperLocalPackage.parse(input.spec),
+        input.mainPng.orEmpty(), input.speedPng.orEmpty(), manual)
+}
+
+internal fun couiWallpaperLocalInput(
+    frame: WallpaperIdentity, canvas: WallpaperCanvas, home: JSONObject, slot: String,
+    main: CouiWallpaperUpload.Image?, speed: CouiWallpaperUpload.Image?,
+): WallpaperTransferInput {
     require(home.optString("vinNo") == frame.vin)
     require(main != null || speed != null)
     require(main == null || main.width == canvas.width && main.height == canvas.height)
@@ -24,5 +33,5 @@ internal fun couiWallpaperLocalIntent(
     fun png(image: CouiWallpaperUpload.Image?) = image?.let {
         "data:image/png;base64," + Base64.encodeToString(it.bytes, Base64.NO_WRAP)
     }.orEmpty()
-    return WallpaperActivity.localEntryIntent(context, frame.session, request, png(main), png(speed), manual)
+    return WallpaperTransferInput(payload.toString(), png(main), png(speed))
 }

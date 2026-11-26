@@ -119,13 +119,18 @@ public final class MonitorService extends Service {
     }
 
     private boolean promoteForeground() {
+        return promoteForeground(false);
+    }
+
+    private boolean promoteForeground(boolean temporary) {
         if (foreground) return true;
         if (foregroundCoolingDown()) return false;
         try {
             Notify.ensureChannels(this);
             startForeground(Notify.ID_SERVICE, Notify.service(this));
             foreground = true;
-            foregroundResult(true, "");
+            // 仅履行系统时限、马上撤下的占位通知不算历史事件；失败仍须可诊断。
+            if (!temporary) foregroundResult(true, "");
             event("promoted", "ok", "foreground_started");
             return true;
         } catch (Exception e) {
@@ -503,7 +508,7 @@ public final class MonitorService extends Service {
             //   at MonitorService.onStartCommand → ActivityThread.throwRemoteServiceException）。
             // 以前这里只排后台任务、直接 return，等于把义务漏掉了。
             // 现在先举手进一次前台（几毫秒），再收掉通知并把服务停掉：语义仍是"不常驻前台"。
-            if (!promoteForeground()) {
+            if (!promoteForeground(true)) {
                 stopMonitoring();
                 return START_NOT_STICKY;
             }

@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="cuu_welcome_body">本软件免费，请勿购买或付费。请通过应用内更新等可信来源获取，谨防网盘付费和转存下载骗局。\n\n欢迎使用几何面板。</string>
+    <string name="cuu_welcome_continue">进入应用</string>
+    <string name="cuu_notice_remember">本条不再提醒</string>
+    <string name="cuu_notice_done">我知道了</string>
+    <string name="cuu_selected_line">当前线路</string>
+    <string name="cuu_download_percent">已下载 %1$d%%</string>
+    <string name="cuu_home_available">当前有新的更新</string>
+    <string name="cuu_home_update">更新</string>
     <string name="cuu_title">检查更新</string>
     <string name="cuu_current">当前版本</string>
     <string name="cuu_check">检查新版本</string>

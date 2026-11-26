@@ -43,6 +43,8 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             if (args.getString("polish") == "true") captures += homePolish(directory)
             if (args.getString("interactive") == "true") captures += interactions(directory)
             if (args.getString("transparency") == "true") captures += transparency(directory)
+            if (args.getString("followup") == "true") captures += followup(directory)
+            if (args.getString("systemDialogs") == "true") captures += systemDialogs(directory)
             out.putString("stream", "PASS UI matrix: $captures screen captures; offline debug demo only; $directory")
             finish(0, out)
         } catch (failure: Throwable) { out.putString("stream", "FAIL UI matrix: $failure"); finish(1,out) }
@@ -99,6 +101,95 @@ class CouiUiPolishInstrumentation : Instrumentation() {
         (startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("screen", screen).putExtra("dark", dark)
             .putExtra("font", if (dark) 1.3f else 1f).apply(configure)) as CouiUiProbeActivity).also { waitForIdleSync() }
+
+    private fun followup(directory: File): Int {
+        var captures = 0
+        for (dark in listOf(false, true)) {
+            val page = launchProbe("home_update", dark) { putExtra("empty", true) }
+            try {
+                val message = page.probeText(R.string.cuu_home_available)
+                val button = page.probeText(R.string.cuu_home_update)
+                awaitProbe("Startup tip absent without an account") { probeNode(message) != null && probeNode(button) != null }
+                saveProbeImage(directory, "followup-update-${if (dark) "dark" else "light"}"); captures++
+                tapProbe("Close")
+                awaitProbe("Startup tip did not dismiss") { probeNode(message) == null && probeNode(button) == null }
+            } finally { runOnMainSync { page.finish() } }
+        }
+        val nav = launchProbe("navigation")
+        try {
+            val wallpaper = nav.probeText(R.string.cv_tool_wallpaper)
+            val experiment = nav.probeText(R.string.cw_exp_entry)
+            val meter = nav.probeText(R.string.cv_meter)
+            tapProbe(nav.probeText(R.string.coui_settings))
+            Thread.sleep(500)
+            var expanded = false
+            repeat(12) {
+                if (probeNode(wallpaper) == null) {
+                    if (!expanded && probeNode(meter) != null) {
+                        tapProbe(meter)
+                        expanded = true
+                        Thread.sleep(350)
+                        return@repeat
+                    }
+                    val metrics = nav.resources.displayMetrics
+                    val x = metrics.widthPixels / 2
+                    val h = metrics.heightPixels
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                        uiAutomation.executeShellCommand("input swipe $x ${h * 3 / 4} $x ${h / 3} 460"),
+                    ).use { it.readBytes() }
+                    Thread.sleep(250)
+                }
+            }
+            tapProbe(wallpaper)
+            for (systemBack in listOf(true, false)) {
+                tapProbe(experiment)
+                val canvas = nav.probeText(R.string.cwp_canvas)
+                awaitProbe("Experimental wallpaper did not open") { probeNode(canvas) != null }
+                saveProbeImage(directory, "followup-wallpaper-${if (systemBack) "system" else "toolbar"}"); captures++
+                if (systemBack) sendKeyDownUpSync(KeyEvent.KEYCODE_BACK) else tapProbe(nav.probeText(R.string.coui_back))
+                awaitProbe("Experimental wallpaper did not return to wallpaper tabs") {
+                    probeNode(nav.probeText(R.string.cw_tab_mine)) != null && probeNode(canvas) == null
+                }
+            }
+        } finally { runOnMainSync { nav.finish() } }
+        return captures
+    }
+
+    private fun systemDialogs(directory: File): Int {
+        var captures = 0
+        for (dark in listOf(false, true)) {
+            val suffix = if (dark) "dark" else "light"
+            val notice = launchProbe("announcement", dark)
+            try {
+                val remember = notice.probeText(R.string.cuu_notice_remember)
+                awaitProbe("Announcement checkbox missing") { probeNode(remember) != null }
+                tapProbe(remember)
+                saveProbeImage(directory, "system-notice-$suffix"); captures++
+                tapProbe(notice.probeText(R.string.cuu_notice_done))
+                awaitProbe("Announcement did not return the checkbox selection") { notice.dialogResult == true }
+            } finally { runOnMainSync { notice.finish() } }
+
+            val line = launchProbe("update", dark)
+            try {
+                tapProbe(line.probeText(R.string.cuu_source))
+                awaitProbe("Update channel list did not show both channels") {
+                    probeNode(line.probeText(R.string.cuu_github)) != null && probeNode(line.probeText(R.string.cuu_cf)) != null
+                }
+                saveProbeImage(directory, "system-update-sources-$suffix"); captures++
+                sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                awaitProbe("Update channel list did not close") { probeNode(line.probeText(R.string.cuu_cf)) == null }
+            } finally { runOnMainSync { line.finish() } }
+
+            val progress = launchProbe("update_progress", dark)
+            try {
+                awaitProbe("Download progress not rendered") { probeNode("已下载 43%") != null }
+                saveProbeImage(directory, "system-update-progress-$suffix"); captures++
+                tapProbe(progress.probeText(android.R.string.cancel))
+                awaitProbe("Download cancellation not delivered") { progress.dialogResult == true }
+            } finally { runOnMainSync { progress.finish() } }
+        }
+        return captures
+    }
 
     private fun layoutNavigation(directory: File): Int {
         var captures = 0

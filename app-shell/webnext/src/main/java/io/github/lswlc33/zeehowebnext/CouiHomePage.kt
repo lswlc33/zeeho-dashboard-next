@@ -160,6 +160,7 @@ fun CouiHomePage(
     onThemeModeChanged: (String) -> Unit = {},
     onAccentChanged: (String) -> Unit = {},
     active: Boolean = true,
+    topTip: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // 主题/深色偏好与「我的」页共用同一份 coui_ui，避免两处开关不同步。
@@ -235,13 +236,19 @@ fun CouiHomePage(
     val styleRevision = rememberVehicleStyleRevision()
     // resolve 会读 prefs + 最多 4 次 File stat；放在 remember 里等于每 30 秒静默刷新都在主线程重算。
     // 改成 IO 计算后写回状态（依赖 vin / 车况更新时间 / 选择变更）。
-    var styleChoice by remember(vehicle?.vin) { mutableStateOf<CouiVehicleStyle.Style?>(null) }
-    LaunchedEffect(vehicle?.vin, state.updatedAt, styleRevision, home.length()) {
-        val target = vehicle ?: run { styleChoice = null; return@LaunchedEffect }
+    var styleChoice by remember(identity) { mutableStateOf<CouiVehicleStyle.Style?>(null) }
+    var styleResolved by remember(identity) { mutableStateOf(false) }
+    LaunchedEffect(identity, state.updatedAt, styleRevision, homeReply, imageUrl) {
+        val target = vehicle ?: return@LaunchedEffect
         val homeJson = JSONObject(home.toString())
+        // 把列表兜底按官方立绘的优先级归一，让 2D 和 3D 加载占位共用这张图。
+        val officialPic = sequenceOf(homeText(home, "vehicleScalePicUrl"), homeText(home, "scalePic"), imageUrl)
+            .map(CouiVehicleStyle::usableImageAddress).firstOrNull { it.isNotBlank() }
+        if (officialPic != null) homeJson.put("vehicleScalePicUrl", officialPic)
         styleChoice = withContext(Dispatchers.IO) {
             runCatching { CouiVehicleStyle.resolve(context, target.vin, homeJson) }.getOrNull()
         }
+        styleResolved = true
     }
     LaunchedEffect(identity, styleRevision, state.updatedAt, active) {
         try { if (active) syncCouiWidgetCar(context, state) { repository.state.value } }
@@ -249,8 +256,9 @@ fun CouiHomePage(
         catch (_: Exception) { /* 图片失败不影响首页，后续样式变化可重试。 */ }
     }
     // 图片状态在 lazy item 外，滑离英雄卡再回来不会重新请求。
-    var image by remember(imageUrl) { mutableStateOf(HomeVehicleImageCache.peek(imageUrl)) }
-    var imageLoading by remember(imageUrl) { mutableStateOf(false) }
+    val fallbackImageUrl = imageUrl.takeIf { styleResolved && styleChoice?.hasVisual != true }.orEmpty()
+    var image by remember(identity, fallbackImageUrl) { mutableStateOf(HomeVehicleImageCache.peek(fallbackImageUrl)) }
+    var imageLoading by remember(identity, fallbackImageUrl) { mutableStateOf(fallbackImageUrl.isNotBlank() && image == null) }
     var sending by remember(repository) { mutableStateOf(false) }
     var selecting by remember(repository) { mutableStateOf(false) }
     var confirmation by remember(repository) { mutableStateOf<HomeConfirmation?>(null) }
@@ -275,12 +283,16 @@ fun CouiHomePage(
     // 上次充电来自本机原生的完整充电账本（ChargeLog），不是云端接口字段。
     // 充电账本全量读取（进行中的段 + 已结束的段），供「正在充电」卡与两个面板共用。
     // 跟着车况刷新一起重读：充电采样由原生服务持续写入，不重读面板里的曲线就不动了。
-    var chargeLedger by remember(repository) { mutableStateOf(ChargeLedger()) }
-    LaunchedEffect(identity, state.vehicle?.vin, state.updatedAt) {
-        if (state.vehicle == null) { chargeLedger = ChargeLedger(); return@LaunchedEffect }
-        chargeLedger = withContext(Dispatchers.IO) {
-            runCatching { readChargeLedger(context) }.getOrNull() ?: ChargeLedger()
+    var chargeLedger by remember(repository, identity, state.demo) { mutableStateOf(ChargeLedger()) }
+    LaunchedEffect(identity, state.demo, state.updatedAt, charging) {
+        if (vehicle == null || state.demo) return@LaunchedEffect
+        val ledger = withContext(Dispatchers.IO) {
+            runCatching {
+                val captured = NativeStore.snapshot(context)
+                if (homeNativeMatches(captured, state)) readChargeLedger(context, captured) else null
+            }.getOrNull()
         }
+        if (ledger != null && homeIdentity(repository.state.value) == identity) chargeLedger = ledger
     }
     // 充电中保留曲线面板，电池详情为独立页；历史记录另用专属面板。
     var chargeSheet by remember(repository) { mutableStateOf(false) }
@@ -292,10 +304,9 @@ fun CouiHomePage(
     var enablingSpeedLimit by remember(identity) { mutableStateOf(false) }
     val busy = state.busy || sending || selecting
     LaunchedEffect(identity) { confirmation = null; localIdentityEpoch++ }
-    LaunchedEffect(imageUrl) {
-        if (imageUrl.isNotBlank() && image == null) {
-            imageLoading = true
-            try { image = HomeVehicleImageCache.load(imageUrl) }
+    LaunchedEffect(identity, fallbackImageUrl) {
+        if (fallbackImageUrl.isNotBlank() && image == null) {
+            try { image = HomeVehicleImageCache.load(fallbackImageUrl) }
             finally { imageLoading = false }
         }
     }
@@ -304,7 +315,8 @@ fun CouiHomePage(
     val locked = homeTruthy(home, "headLock", "headLockState")
     val hornAllowed = homeTruthy(home, "loudlySearchCar") || homeCapability(state, "LOUDLY_SEARCH_CAR")
     val lockAllowed = homeTruthy(home, "supportNetworkUnlock", "supportUnlock") || homeCapability(state, "ON_AND_OFF")
-    val seatAllowed = homeTruthy(home, "openCushionFlag")
+    val seatVisibility = rememberHomeSeatVisibility(vehicle?.vin.orEmpty(), state.demo)
+    val seatAllowed = !seatVisibility.hidesOpenAction && homeTruthy(home, "openCushionFlag")
     // 演示模式是只读样例：车控一律置灰，避免「点了只换来一句指令失败」。
     val controlWritable = !state.demo
     val hornCommand = HomeCommand("horn", R.string.home_horn, COUIIcons.SearchDevice, hornAllowed && controlWritable)
@@ -394,7 +406,7 @@ fun CouiHomePage(
     // 顶栏右侧究竟会出现几颗按钮：警告/消息两颗只在真有异常/未读时才画（无未读时整颗都不渲染），
     // 主题/设置两颗恒在。这里在 CouiPage 之前算好，动作区和标题区共用同一份判断。
     val unreadCount = state.obj("msg_unread").optInt("noRead", 0).coerceAtLeast(0)
-    val anomalyCount = homeAnomalies(home, state).size
+    val anomalyCount = homeAnomalies(home, state, seatVisibility.hidesStatus).size
     // 只为实际出现的动作预留空间，车名尽量展开，且不会覆盖通知按钮。
     // 尺寸跟随 COUI 组件常量，不能把 40dp 按钮误算成 48dp。
     val actionSlots = 2 + (if (anomalyCount > 0) 1 else 0) + (if (unreadCount > 0) 1 else 0)
@@ -506,7 +518,7 @@ fun CouiHomePage(
                 onDismiss = { alertSheet = false },
             ) {
                 // 原版「数据更新延迟 / 异常」面板：逐项列出当前异常与数据新鲜度。
-                val items = homeAnomalies(home, state)
+                val items = homeAnomalies(home, state, seatVisibility.hidesStatus)
                 if (items.isEmpty()) {
                     Text(stringResource(R.string.home_alert_none), style = COUITheme.textStyles.bodyM,
                         color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
@@ -799,7 +811,8 @@ fun CouiHomePage(
                                 val matches = withContext(Dispatchers.IO) {
                                     val now = NativeStore.snapshot(context)
                                     now.epoch == pending.session.epoch && now.vehicleEpoch == pending.session.vehicleEpoch &&
-                                        NativeStore.sameVehicle(context, pending.session) && homeNativeMatches(now, currentState)
+                                        NativeStore.sameVehicle(context, pending.session) && homeNativeMatches(now, currentState) &&
+                                        (pending.command.action != "seat" || !NativeStore.hideSeatCushionFor(context, now.vin))
                                 }
                                 if (!matches || pending.identity != homeIdentity(repository.state.value)) {
                                     snackbar.showSnackbar(context.getString(R.string.home_control_stale))
@@ -835,6 +848,7 @@ fun CouiHomePage(
             }
         },
     ) {
+        if (topTip != null) item("app_update_tip") { topTip() }
         if (state.demo) item(key = "demo_label") {
             TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
         }
@@ -862,10 +876,8 @@ fun CouiHomePage(
                     // 外层页面左右留白是 16dp（原版 --gutter: 16px），卡内再收 16dp，
                     // 两者加起来 32dp 才是原版的文字起点。之前卡外 20 + 卡内 20 = 40dp，
                     // 在窄屏上比其它页明显往里缩（用户反馈「两边多出边距」）。
-                    // 高度另说：hero 卡整体压矮（内边距 12→10、行距 9→8、展台 148→116→104dp），
-                    // 状态胶囊 + 展台 + 电量条 + meta 四段叠起来才是高度大头，各收一点就回到 3:2 附近。
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         // 状态胶囊布局（用户要求）：左侧「在线 / 未充电」，最右「已关锁」，坐垫放右二（已关锁左边）。
                         // 用一条 Row + 中间 weight 撑开：左组靠左、右组靠右，窄屏也不会挤成竖条。
                         val onlineRaw = homeText(home, "onlineStatus").lowercase(Locale.ROOT)
@@ -894,7 +906,7 @@ fun CouiHomePage(
                                 else -> R.string.home_charge_unknown
                             }), tone = if (chargeState == "1") HomeTagTone.Charging else HomeTagTone.Neutral)
                             Spacer(Modifier.weight(1f))
-                            HomeStatusTag(
+                            if (!seatVisibility.hidesStatus) HomeStatusTag(
                                 text = stringResource(when (seatLock) {
                                     true -> R.string.home_seat_locked
                                     false -> R.string.home_seat_unlocked
@@ -914,29 +926,27 @@ fun CouiHomePage(
                             modifier = Modifier.fillMaxWidth().height(heroLayout.stageHeight.dp).clipToBounds(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            // 车图/立绘：优先按「车辆样式」的设置渲染（3D 模型 / 静态立绘 / 本机文件），
-                            // 没有任何样式结果时才退回接口图缓存。尺寸沿用原版 .hero-stage img（70% 宽、满高）。
-                            // heroStyle 来自 CouiVehicleStyle.resolve（设置页保存后经 prefs 监听立刻重算）：
-                            // 3D 优先、静态立绘兜底、本机文件覆盖，全部由那一份选择决定。
-                            val heroStyle = styleChoice
-                            when {
-                                heroStyle != null && heroStyle.hasVisual -> CouiVehicleArtStage(
-                                    style = heroStyle,
-                                    vin = vehicle?.vin.orEmpty(),
-                                    modifier = Modifier.fillMaxHeight().fillMaxWidth(0.70f),
-                                    contentDescription = vehicleName,
-                                    // 主页不压「加载失败 + 重试」状态条：展台只有 132dp，会盖住车。
-                                    showStatusOverlay = false,
-                                )
-                                image != null -> Image(bitmap = image!!.asImageBitmap(), contentDescription = vehicleName,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxHeight().fillMaxWidth(0.70f))
-                                imageLoading -> CompProgressIndicator(type = CompProgressIndicatorType.LargeWithTextVertical,
-                                    text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f))
-                                else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
-                                    sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
-                            }
-                            Box(Modifier.fillMaxSize().padding(bottom = heroLayout.tireReserve.dp)) {
+                            // 车图和主读数共用固定上半区，胎压迟到也只在其下方增高。
+                            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(heroLayout.readoutHeight.dp)) {
+                                Box(Modifier.align(Alignment.Center).fillMaxHeight().fillMaxWidth(0.70f),
+                                    contentAlignment = Alignment.Center) {
+                                    val heroStyle = styleChoice
+                                    val bitmap = image
+                                    when {
+                                        !styleResolved || imageLoading -> CompProgressIndicator(
+                                            type = CompProgressIndicatorType.LargeWithTextVertical,
+                                            text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f),
+                                        )
+                                        heroStyle != null && heroStyle.hasVisual -> CouiVehicleArtStage(
+                                            style = heroStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
+                                            contentDescription = vehicleName, showStatusOverlay = false,
+                                        )
+                                        bitmap != null -> Image(bitmap = bitmap.asImageBitmap(), contentDescription = vehicleName,
+                                            contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(12.dp))
+                                        else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
+                                            sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
+                                    }
+                                }
                                 Column(Modifier.align(Alignment.CenterStart), horizontalAlignment = Alignment.Start) {
                                     Text(stringResource(R.string.home_soc), style = COUITheme.textStyles.bodyXS,
                                         color = COUITheme.colorScheme.labelSecondary)
@@ -993,10 +1003,10 @@ fun CouiHomePage(
                             if (front != null) TireBubble(front, Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp)) { onOpen("tire") }
                             if (rear != null) TireBubble(rear, Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp)) { onOpen("tire") }
                         }
-                        // 电量条：原版那根 6dp 的 grow bar。
-                        if (soc != null) {
-                            LinearProgressIndicator(progress = (soc / 100.0).toFloat(),
-                                modifier = Modifier.fillMaxWidth().height(6.dp))
+                        // 第一笔 SOC 还没到时保留位置，但不把未知误画成 0%。
+                        Box(Modifier.fillMaxWidth().height(6.dp)) {
+                            if (soc != null) LinearProgressIndicator(progress = (soc / 100.0).toFloat(),
+                                modifier = Modifier.fillMaxSize())
                         }
                         // 底部 meta 行：总里程 · 信号 · 同步时间（原版 hero-meta）。
                         val receivedAt = homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
@@ -1035,7 +1045,7 @@ fun CouiHomePage(
                         onClick = { confirm(lockCommand) },
                         modifier = Modifier.weight(1f),
                     )
-                    HomeControlButton(
+                    if (!seatVisibility.hidesOpenAction) HomeControlButton(
                         title = stringResource(seatCommand.title),
                         icon = seatCommand.icon,
                         enabled = seatCommand.allowed && !busy,
@@ -1117,10 +1127,10 @@ fun CouiHomePage(
                     )
                 }
             }
-            // ---- 电池信息卡（原版 battery-info-card）：位置 + 骑行并排卡之后（用户指定位置），
-            // 点开只展示充电历史。统计格只用真实字段；缺哪格就不占位。 ----
-            item(key = "battery_info") {
+            // 首次充电的车况可能早于账本的首个采样，仍保留充电历史入口。
+            if (CouiHomeLayoutPolicy.showBatteryInfo(state.demo, chargeLedger.sessions.isNotEmpty(), charging)) item(key = "battery_info") {
                 val endSession = chargeLedger.latestEnded
+                val currentSession = chargeLedger.current
                 val cells = buildList {
                     endSession?.let { add(Triple(stringResource(R.string.home_last_charge), homeRelativeTime(it.toMs), "")) }
                     endSession?.minutes?.takeIf { it > 0 }?.let { minutes ->
@@ -1130,13 +1140,16 @@ fun CouiHomePage(
                         }.orEmpty()
                         add(Triple(stringResource(R.string.home_charge_duration), stringResource(R.string.chf_charge_hours, hours, delta), ""))
                     }
+                    if (endSession == null) {
+                        val minutes = chargedForMinutes?.takeIf { charging } ?: currentSession?.minutes
+                        minutes?.let { add(Triple(stringResource(R.string.home_charge_duration), homeDuration(it), "")) }
+                    }
                     homeNumber(battery, "soh")?.takeIf { it > 0 }?.let {
                         add(Triple(stringResource(R.string.home_battery_health), homeFormat(it, 0), "%"))
                     }
-                    soc?.let { add(Triple(stringResource(R.string.home_soc), homeFormat(it, 0), "%")) }
-                    voltage?.let { add(Triple(stringResource(R.string.home_voltage), homeFormat(it, 1), "V")) }
                 }
-                HomeBatteryInfoCard(cells = cells, onClick = { chargeHistorySheet = true })
+                HomeBatteryInfoCard(cells = cells, chargingInProgress = endSession == null && charging,
+                    onClick = { chargeHistorySheet = true })
             }
             // 原版底部只有一行居中灰字（演示样例 · 版本 · 更新时间），刷新在顶栏图标里，不摆大按钮。
             item(key = "home_footer") {
@@ -1189,18 +1202,14 @@ private enum class HomeTagTone { Safe, Charging, Warn, Neutral }
 @Composable
 private fun HomeStatusTag(text: String, tone: HomeTagTone) {
     val colors = COUITheme.colorScheme
-    val container = when (tone) {
-        HomeTagTone.Safe -> colors.containerGreen
-        HomeTagTone.Charging -> colors.containerAzure
-        HomeTagTone.Warn -> colors.containerOrange
-        HomeTagTone.Neutral -> colors.container4
-    }
-    val content = when (tone) {
+    val tint = when (tone) {
         HomeTagTone.Safe -> colors.greenVariant
         HomeTagTone.Charging -> colors.azureVariant
         HomeTagTone.Warn -> colors.orangeVariant
-        HomeTagTone.Neutral -> colors.labelSecondary
+        HomeTagTone.Neutral -> colors.labelPrimary
     }
+    val container = tint.copy(alpha = if (colors.isDark) 0.24f else 0.12f)
+    val content = if (tone == HomeTagTone.Neutral) colors.labelSecondary else colors.labelPrimary
     TagView(text = text, shape = CircleShape,
         colors = TagViewDefaults.tagViewColors(containerColor = container, contentColor = content),
         insideMargin = PaddingValues(horizontal = 8.dp, vertical = 3.dp))
@@ -1430,17 +1439,14 @@ private fun HomeCardBox(
     ) { Box(Modifier.fillMaxWidth()) { content() } }
 }
 
-/** 卡头：图标 + 标题 + 副标题（原版 .card-head）。 */
+/** 双列卡的紧凑标题行；高度随标题字体增加。 */
 @Composable
-private fun HomeCardHead(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String?,
+private fun HomeCardHead(icon: ImageVector, title: String,
                          endAction: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 24.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(icon, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
-        Column(Modifier.weight(1f)) {
-            Text(title, style = COUITheme.textStyles.bodyM, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!sub.isNullOrBlank()) Text(sub, style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-        }
+        Text(title, modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyM, maxLines = 1, overflow = TextOverflow.Ellipsis)
         endAction?.invoke()
     }
 }
@@ -1469,9 +1475,9 @@ private fun HomeLocationCard(
     onClick: () -> Unit,
 ) {
     HomeCardBox(modifier = modifier, onClick = onClick) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeCardHead(COUIIcons.Location, title, null) {
-                CouiMapPrivacyButton(visibility = visibility, track = false, compact = true)
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            HomeCardHead(COUIIcons.Location, title) {
+                CouiMapPrivacyButton(visibility = visibility, track = false, modifier = Modifier.size(24.dp), compact = true)
             }
             // 真实瓦片底图（原版 .mapbox 用 Leaflet + 高德瓦片）。
             // 有坐标就画地图，坐标缺失才退回文字占位。
@@ -1534,8 +1540,8 @@ private fun HomeRideCard(
     onClick: () -> Unit,
 ) {
     HomeCardBox(modifier = modifier, onClick = onClick) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeCardHead(COUIIcons.SearchDevice, stringResource(R.string.home_recent_ride), null)
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            HomeCardHead(COUIIcons.SearchDevice, stringResource(R.string.home_recent_ride))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeTile(stringResource(R.string.home_today), todayKm?.let { homeFormat(it) } ?: "—", null, Modifier.weight(1f))
                 HomeTile(stringResource(R.string.home_this_month), monthKm?.let { homeFormat(it) } ?: "—", null, Modifier.weight(1f))
@@ -1628,7 +1634,7 @@ private fun readLastCharge(context: android.content.Context): ChargeSummary? {
  * 数据新鲜度单独一条，绝不把「时间不明」当成异常。
  */
 @Composable
-private fun homeAnomalies(home: org.json.JSONObject, state: CouiState): List<String> {
+private fun homeAnomalies(home: org.json.JSONObject, state: CouiState, hideSeatStatus: Boolean): List<String> {
     val out = mutableListOf<String>()
     val online = homeText(home, "onlineStatus").lowercase(Locale.ROOT)
     if (online in setOf("0", "false", "offline")) out += stringResource(R.string.chf_anomaly_offline)
@@ -1638,7 +1644,7 @@ private fun homeAnomalies(home: org.json.JSONObject, state: CouiState): List<Str
     val charging = homeText(home, "chargeState") == "1"
     if (soc != null && soc < 20 && !charging) out += stringResource(R.string.chf_anomaly_low_battery)
     val seatLock = homeText(home, "seatLockState", "seatLock").lowercase(Locale.ROOT)
-    if (seatLock in setOf("0", "false")) out += stringResource(R.string.chf_anomaly_seat)
+    if (!hideSeatStatus && seatLock in setOf("0", "false")) out += stringResource(R.string.chf_anomaly_seat)
     // 胎压读数在 tire_monitor.realTimeData 里（车况对象没有 frontPressure/rearPressure 这两个字段），
     // 之前读车况所以「胎压过低」也永远不触发——顶栏那颗异常图标因此永远不亮。
     val tireRoot = state.responses["tire_monitor"]?.takeIf { it.ok }?.data
@@ -1812,11 +1818,26 @@ private fun homeSharedFromText(vehicle: CouiVehicle): String =
     homeText(vehicle.raw, "shareNickName", "shareNick").ifBlank { stringResource(R.string.chf_other_person) }
 
 
-/**
- * 车辆样式选择的变更计数：设置页保存后主页 hero 必须立刻换成新资源（不依赖一次网络刷新）。
- *
- * 用 OnSharedPreferenceChangeListener 而不是轮询：写盘即回调，开销只有一次 prefs 读。
- */
+@Composable
+private fun rememberHomeSeatVisibility(vin: String, demo: Boolean): CouiVehicleSettingPolicy.SeatVisibility {
+    val context = LocalContext.current
+    var mode by remember(context, vin, demo) {
+        mutableStateOf(if (vin.isBlank() || demo) CouiVehicleSettingPolicy.SeatVisibility.ShowAll
+            else CouiVehicleSettingPolicy.SeatVisibility.fromKey(NativeStore.seatVisibilityFor(context, vin)))
+    }
+    DisposableEffect(context, vin, demo) {
+        val stop = if (vin.isNotBlank() && !demo) {
+            val refresh = Runnable {
+                mode = CouiVehicleSettingPolicy.SeatVisibility.fromKey(NativeStore.seatVisibilityFor(context, vin))
+            }
+            NativeStore.observeSeatVisibility(context, refresh).also { refresh.run() }
+        } else null
+        onDispose { stop?.run() }
+    }
+    return mode
+}
+
+/** 设置页保存车辆样式后立即更新首页，不等待下一次网络刷新。 */
 @Composable
 private fun rememberVehicleStyleRevision(): Int {
     val context = LocalContext.current

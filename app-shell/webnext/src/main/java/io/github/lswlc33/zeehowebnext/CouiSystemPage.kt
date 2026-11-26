@@ -612,6 +612,13 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                 }
             }
         } else if (id == "widgets") {
+            // 首次读取时也锚定「全局默认」。若首帧只有底部添加卡，补入快照后列表会把添加卡留在原位。
+            if (snapshot.widgets.isEmpty()) item(key = "widget_0") {
+                PreferenceCategory(title = stringResource(R.string.cs_widget_default))
+                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    BasicComponent(summary = stringResource(R.string.cbg_loading))
+                }
+            }
             snapshot.widgets.forEach { widget -> item(key = "widget_${widget.id}") {
                 // 分类标题就是原版实例卡的第一行：尺寸 · 当前绑定的车辆名。
                 val category = if (widget.id == 0) stringResource(R.string.cs_widget_default) else {

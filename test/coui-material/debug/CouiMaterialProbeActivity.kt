@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -121,6 +122,22 @@ class CouiMaterialProbeActivity : ComponentActivity() {
                     }
                 },
             ) {
+                if (surface == "topbar-refresh") {
+                    CouiPage(
+                        title = "Refresh probe",
+                        topBarStyle = CouiTopBarStyle.Small,
+                        actions = {
+                            Observe("topBar")
+                            Spacer(Modifier.width(112.dp).height(48.dp).sampleRegion())
+                        },
+                        onRefresh = {},
+                    ) {
+                        item {
+                            Observe("content")
+                            SignalCanvas(Modifier.fillMaxWidth().height(1800.dp))
+                        }
+                    }
+                } else {
                 CouiPageScaffold(
                     title = "Synthetic material probe",
                     topBarStyle = CouiTopBarStyle.Small,
@@ -137,17 +154,7 @@ class CouiMaterialProbeActivity : ComponentActivity() {
                         if (surface == "topbar") page.scrollBehavior.state.contentOffset = -400f
                     }
                     Observe("content")
-                    val currentPhase = phase
-                    Canvas(Modifier.fillMaxSize()) {
-                        draws.incrementAndGet()
-                        // 4px 黑白细条纹叠加全场低频亮度阶跃；透明染色保留频率比，模糊降低它。
-                        var x = 0f
-                        while (x < size.width) {
-                            val level = 0.1f + currentPhase * 0.4f + (if ((x.toInt() / 4) % 2 == 0) 0f else 0.4f)
-                            drawRect(Color(level, level, level), Offset(x, 0f), Size(4f, size.height))
-                            x += 4f
-                        }
-                    }
+                    SignalCanvas(Modifier.fillMaxSize())
                     CouiOverlayDialog(show = visible && surface == "dialog", onDismissRequest = {}) {
                         Observe("panel")
                         Spacer(Modifier.width(220.dp).height(140.dp).sampleRegion())
@@ -157,6 +164,22 @@ class CouiMaterialProbeActivity : ComponentActivity() {
                         Spacer(Modifier.width(220.dp).height(140.dp).sampleRegion())
                     }
                 }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SignalCanvas(modifier: Modifier) {
+        val currentPhase = phase
+        Canvas(modifier) {
+            draws.incrementAndGet()
+            // 4px 黑白细条纹叠加全场低频亮度阶跃；透明染色保留频率比，模糊降低它。
+            var x = 0f
+            while (x < size.width) {
+                val level = 0.1f + currentPhase * 0.4f + (if ((x.toInt() / 4) % 2 == 0) 0f else 0.4f)
+                drawRect(Color(level, level, level), Offset(x, 0f), Size(4f, size.height))
+                x += 4f
             }
         }
     }

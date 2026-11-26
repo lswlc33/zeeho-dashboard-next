@@ -300,7 +300,10 @@ class UpdateSourceList {
     UpdateSourceList(Activity activity,String[] names,String[] urls,boolean cf) {}
     void start(Handler handler,BooleanSupplier active) { throw new AssertionError("不得运行测速"); }
 }
-class StartupNotice { static void flushNotice(Activity activity) {} static void onHostResumed(Activity activity) {} }
+class StartupNotice {
+    static void flushNotice(Activity activity) { if(activity instanceof CouiMainActivity) throw new AssertionError("COUI 不应弹旧须知"); }
+    static void onHostResumed(Activity activity) { if(activity instanceof CouiMainActivity) throw new AssertionError("COUI 不应开启旧须知生命周期"); }
+}
 class Notices { static int flushes; static void flushPending(Activity activity) { flushes++; } }
 `,
   "io/github/lswlc33/zeehowebnext/RuntimeRegressions.java": String.raw`package io.github.lswlc33.zeehowebnext;
@@ -451,6 +454,11 @@ public final class RuntimeRegressions {
         CouiMainActivity activity=new CouiMainActivity(); currentHost=activity;
         DialogCoordinator.bindNative(activity); Application.INSTANCE.callback.onActivityResumed(activity); Handler.drain(); return activity;
     }
+    static Activity recoveryHost() throws Exception {
+        Activity activity=new Activity(); currentHost=activity;
+        DialogCoordinator.bindNative(activity); update("nativeManualHost",activity);
+        Application.INSTANCE.callback.onActivityResumed(activity); Handler.drain(); return activity;
+    }
     static UpdateChecker.Metadata metadata(long code) { return new UpdateChecker.Metadata(code,"0.1."+code,"fixture notes", "github",RemoteSources.epoch); }
     static void pending(UpdateChecker.Metadata metadata) throws Exception { update("pendingRemote",new UpdateChecker.PendingDialog(metadata)); }
     static void wake() { DialogCoordinator.wake(); Handler.drain(); }
@@ -458,15 +466,29 @@ public final class RuntimeRegressions {
         AlertDialog dialog=(AlertDialog)update("dialogWindow"); if(dialog!=null)dialog.dismiss(); Handler.drain();
     }
     static void updateTests() throws Exception {
-        test("updates/native background result displays once without page ready",()->{
+        test("updates/main automatic result stays inline and does not take over manual checks",()->{
             resetUpdates(); CouiMainActivity host=nativeHost(); pending(metadata(2)); wake();
+            check(AlertDialog.shows==0,"COUI 主页面不能自动弹出旧版更新窗口");
+            RemoteSources.manifest=new JSONObject().put("versionCode",2).put("versionName","0.1.2").toString();
+            UpdateChecker.Metadata tip=worker(()->UpdateChecker.queryStartupTip(host)); wake();
+            check(tip!=null&&tip.code==2&&tip.current(host),"有效的新版本应交给首页提示");
+            check(AlertDialog.shows==0&&update("manual")==null&&update("nativeRemote")==null,"静默检测不得加入弹窗队列");
+            RemoteSources.epoch++; UpdateChecker.composeSelectSource(host,tip,"github",false);
+            check(AlertDialog.shows==0,"点击旧线路提示不得发起下载");
+            for(String invalid:new String[]{"{}", new JSONObject().put("versionCode",1).put("versionName","0.1.1").toString()}) {
+                RemoteSources.manifest=invalid;
+                check(worker(()->UpdateChecker.queryStartupTip(host))==null,"请求失败或已经是最新时不提示");
+            }
+        });
+        test("updates/native background result displays once without page ready",()->{
+            resetUpdates(); Activity host=recoveryHost(); pending(metadata(2)); wake();
             check(AlertDialog.shows==1&&update("pendingRemote")==null,"原生后台结果必须成功显示后消费");
             check(!DialogCoordinator.available(host),"原生展示不得伪造网页 ready");
             dismiss(); for(int i=0;i<3;i++)wake();
             check(AlertDialog.shows==1&&Notices.flushes==0,"重复唤醒只显示一次，公告门禁保持关闭");
         });
         test("updates/busy window retains the background result",()->{
-            resetUpdates(); CouiMainActivity host=nativeHost();
+            resetUpdates(); Activity host=recoveryHost();
             DialogCoordinator.Ticket busy=DialogCoordinator.acquireWithoutPage(host,"fixture",ticket->{});
             check(busy!=null,"测试需先占用窗口"); pending(metadata(2)); wake();
             check(AlertDialog.shows==0&&update("pendingRemote")!=null,"忙碌时不得消费后台结果");
@@ -474,39 +496,39 @@ public final class RuntimeRegressions {
             check(AlertDialog.shows==1&&update("pendingRemote")==null,"让出窗口后必须展示"); dismiss();
         });
         test("updates/paused window defers until resume",()->{
-            resetUpdates(); CouiMainActivity host=nativeHost(); Application.INSTANCE.callback.onActivityPaused(host);
+            resetUpdates(); Activity host=recoveryHost(); Application.INSTANCE.callback.onActivityPaused(host);
             pending(metadata(2)); wake();
             check(AlertDialog.shows==0&&update("pendingRemote")!=null,"暂停时保留结果");
             Application.INSTANCE.callback.onActivityResumed(host); Handler.drain();
             check(AlertDialog.shows==1,"恢复后展示后台结果"); dismiss();
         });
         test("updates/rejected window retains a retryable result",()->{
-            resetUpdates(); nativeHost(); pending(metadata(2)); AlertDialog.failNextShow=true; wake();
+            resetUpdates(); recoveryHost(); pending(metadata(2)); AlertDialog.failNextShow=true; wake();
             check(AlertDialog.shows==0&&update("pendingRemote")!=null,"建窗失败不能丢失结果");
             wake(); check(AlertDialog.shows==1&&update("pendingRemote")==null,"后续唤醒可以重试"); dismiss();
         });
         test("updates/stale line and installed versions never display",()->{
-            resetUpdates(); nativeHost(); UpdateChecker.Metadata old=metadata(2); RemoteSources.epoch++; pending(old); wake();
+            resetUpdates(); recoveryHost(); UpdateChecker.Metadata old=metadata(2); RemoteSources.epoch++; pending(old); wake();
             check(AlertDialog.shows==0&&update("pendingRemote")==null,"旧线路代次必须丢弃");
             pending(new UpdateChecker.Metadata(2,"0.1.2","notes","cf",RemoteSources.epoch)); wake();
             check(AlertDialog.shows==0&&update("pendingRemote")==null,"非当前线路必须丢弃");
             pending(metadata(1)); wake(); check(AlertDialog.shows==0&&update("pendingRemote")==null,"已安装版本不得展示");
         });
         test("updates/manual and background copies of one version coalesce",()->{
-            resetUpdates(); nativeHost(); update("nativeRemote",metadata(2)); pending(metadata(2)); wake();
+            resetUpdates(); recoveryHost(); update("nativeRemote",metadata(2)); pending(metadata(2)); wake();
             check(AlertDialog.shows==1&&update("nativeRemote")==null&&update("pendingRemote")==null,"同版手动与后台结果只能展示一次");
             dismiss(); wake(); check(AlertDialog.shows==1,"后台副本不能在手动弹窗关闭后重现");
         });
         test("updates/newer background version survives an older manual result",()->{
-            resetUpdates(); nativeHost(); update("nativeRemote",metadata(2)); pending(metadata(3)); wake();
+            resetUpdates(); recoveryHost(); update("nativeRemote",metadata(2)); pending(metadata(3)); wake();
             check(AlertDialog.shows==1&&update("pendingRemote")!=null,"不能误删后台发现的更高版本");
             dismiss(); check(AlertDialog.shows==2&&update("pendingRemote")==null,"更高版本随后仍可展示"); dismiss();
         });
         test("updates/destroy before display hands pending result to the next native host",()->{
-            resetUpdates(); CouiMainActivity first=nativeHost();
+            resetUpdates(); Activity first=recoveryHost();
             DialogCoordinator.acquireWithoutPage(first,"fixture",ticket->{}); pending(metadata(2)); wake();
             UpdateChecker.onHostDestroyed(first); first.destroyed=true; Application.INSTANCE.callback.onActivityDestroyed(first);
-            currentHost=null; nativeHost();
+            currentHost=null; recoveryHost();
             check(AlertDialog.shows==1&&update("pendingRemote")==null,"未显示的后台结果不应随旧宿主丢失"); dismiss();
         });
         test("updates/web host still requires page ready",()->{

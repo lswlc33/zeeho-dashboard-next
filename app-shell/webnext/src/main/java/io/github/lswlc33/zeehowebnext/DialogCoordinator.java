@@ -42,7 +42,7 @@ final class DialogCoordinator {
         // 「软件须知」排**最先**，而且它不等 pageReady（2026-11-04 用户要求：必须在下载资源之前弹）：
         // 它是资源下载的启动闸门，所以这里先单独给它一次机会，
         // 之后才走常规流程（含 pageReady 与下载闸）。它自己占槽时不重复弹。
-        StartupNotice.flushNotice(activity);
+        if (!(activity instanceof CouiMainActivity)) StartupNotice.flushNotice(activity);
         if (nativeHost) { UpdateChecker.flushPendingDialog(activity); return; } // 不消费公告或伪造 ready。
         if (!available(activity) || UpdateChecker.downloadInProgress()) return;
         // 更新只优先于尚未展示的内容；已经展示的公告绝不会被晚到的更新抢占。
@@ -72,7 +72,7 @@ final class DialogCoordinator {
                 if (host.get() != a) return;
                 resumed = true;
                 // super.onResume 的同步回调开启新一轮；release/pageReady 不算新生命周期。
-                StartupNotice.onHostResumed(a);
+                if (!(a instanceof CouiMainActivity)) StartupNotice.onHostResumed(a);
                 wake();
             }
             @Override public void onActivityPaused(Activity a) {

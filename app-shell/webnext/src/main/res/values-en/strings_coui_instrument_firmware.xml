@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cif_summary">View online firmware versions and update history, and check for updates</string>
+    <string name="cif_loading">Reading instrument firmware information…</string>
+    <string name="cif_no_info">No instrument firmware information was returned. Update availability is unknown.</string>
+    <string name="cif_installed">Installed instrument version</string>
+    <string name="cif_target">Server target version</string>
+    <string name="cif_status">Update status</string>
+    <string name="cif_waiting">Waiting to update</string>
+    <string name="cif_downloading">Downloading</string>
+    <string name="cif_upgrading">Updating</string>
+    <string name="cif_succeeded">Update succeeded</string>
+    <string name="cif_failed">Update failed</string>
+    <string name="cif_cancelled">Cancelled</string>
+    <string name="cif_unknown">Unknown status</string>
+</resources>

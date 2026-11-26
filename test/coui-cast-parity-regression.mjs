@@ -377,7 +377,7 @@ public class CastLifecycleCase {
  static Context context(){Context c=new Context();c.services.put(Context.WIFI_SERVICE,new android.net.wifi.WifiManager());c.services.put(Context.WIFI_P2P_SERVICE,new WifiP2pManager());try {android.net.Network network=new android.net.Network();network.factory=new BoundFactory();android.net.LinkAddress source=new android.net.LinkAddress();source.address=InetAddress.getByName("192.0.2.2");network.properties.addresses.add(source);android.net.ConnectivityManager cm=new android.net.ConnectivityManager();cm.networks=new android.net.Network[]{network};c.services.put(Context.CONNECTIVITY_SERVICE,cm);}catch(Exception e){throw new AssertionError(e);}return c;}
  static CastService service(MediaProjectionManager manager){CastService s=new CastService();s.services.put(Context.WIFI_SERVICE,new android.net.wifi.WifiManager());s.services.put(Context.WIFI_P2P_SERVICE,new WifiP2pManager());s.services.put(Context.MEDIA_PROJECTION_SERVICE,manager);s.services.put(Context.NOTIFICATION_SERVICE,new NotificationManager());s.onCreate();return s;}
  static Intent consent(){Context c=new Context();CastService.deliverProjectionResult(c,-1,new Intent());return Context.delivered;}
- static class Callback implements CastP2pLink.Callback {int errors,ready;String error,detail;public void onError(String c,String d){errors++;error=c;detail=d;}public void onPhase(String p,String r){}public void onProbed(String h,long e){}public void onListenersReady(){ready++;}public void onSocket(int p,Socket s){}public void onLog(String e,JSONObject d){} }
+ static class Callback implements CastP2pLink.Callback {int errors,ready,wifiReady;String error,detail;public void onError(String c,String d){errors++;error=c;detail=d;}public void onPhase(String p,String r){if(CastP2pLink.PHASE_WIFI_READY.equals(p))wifiReady++;}public void onProbed(String h,long e){}public void onListenersReady(){ready++;}public void onSocket(int p,Socket s){}public void onLog(String e,JSONObject d){} }
  static void waitFor(java.util.function.BooleanSupplier ready)throws Exception{long end=System.currentTimeMillis()+2000;while(!ready.getAsBoolean()&&System.currentTimeMillis()<end)Thread.sleep(5);check(ready.getAsBoolean(),"worker completed");}
  public static void main(String[] args)throws Exception {
    byte[] annex={0,0,0,1,0x65,42};
@@ -452,7 +452,7 @@ public class CastLifecycleCase {
    CastProtocolRegression.run();
    int functionalChecks=checks;
    wifiPermissionCases();int permissionChecks=checks-functionalChecks;
-   wifiCases();int wifiChecks=checks-functionalChecks-permissionChecks;
+   wifiCases();stagedWifiCases();int wifiChecks=checks-functionalChecks-permissionChecks;
    // 只补真实 cast epoch/聚合/调用观察，不冒充真实 AppLog 磁盘或文字脱敏验收。
    castObserverEvidence();
    check(functionalChecks>=54,"original cast cases and focused compatibility cases execute");
@@ -564,6 +564,47 @@ public class CastLifecycleCase {
      OfflineSocket.release.countDown();waitFor(()->accepted.ready==1);link.stop();
      check(accepted.errors==0,"valid vehicle response completes permission-granted saved-profile route");
    } finally {Build.VERSION.SDK_INT=originalSdk;android.content.pm.PackageManager.wifiDirect=originalWifiDirect;}
+ }
+ static void stagedWifiCases()throws Exception {
+   AtomicLong serial=new AtomicLong(1);Context c=context();Callback cb=new Callback();
+   WifiP2pManager manager=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);
+   int probeBefore=OfflineSocket.connects, listenBefore=OfflineServerSocket.binds;
+   CastP2pLink link=new CastP2pLink(c,cb,serial);link.connectWifi(profile(),1);
+   check(manager.discoveries==1&&manager.removes==0&&cb.wifiReady==0,"stage one discovers without removing another group or assuming readiness");
+   WifiP2pDevice target=new WifiP2pDevice();target.deviceAddress=profile().p2pMac;manager.list.peers.add(target);
+   call(link,"requestPeers",new Class[]{});call(link,"requestPeers",new Class[]{});
+   check(manager.connects==1&&cb.wifiReady==0,"automatic connect acceptance is not Wi-Fi readiness");
+   manager.group=new android.net.wifi.p2p.WifiP2pGroup();manager.group.owner.deviceAddress="11:22:33:44:55:66";
+   manager.info=new android.net.wifi.p2p.WifiP2pInfo();manager.info.groupFormed=true;manager.info.groupOwnerAddress=InetAddress.getByName("192.0.2.1");
+   call(link,"requestConnectionInfo",new Class[]{});
+   check(cb.wifiReady==0&&!link.isTargetP2pConnected(),"foreign group cannot complete step one");
+   manager.group.owner=target;call(link,"requestConnectionInfo",new Class[]{});call(link,"requestConnectionInfo",new Class[]{});
+   check(cb.wifiReady==1&&link.isTargetP2pConnected()&&OfflineSocket.connects==probeBefore&&OfflineServerSocket.binds==listenBefore,
+       "verified auto group arms authorization without opening any cast sockets");
+   link.detachConnectedWifi();check(!link.isRunning()&&manager.removes==0,"handoff leaves group connected for the service");
+
+   c=context();manager=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);wifi(c,"\"foreign-network\"");
+   cb=new Callback();link=new CastP2pLink(c,cb,serial);link.startOnConnectedWifi(profile(),1);
+   check(cb.errors==1&&manager.discoveries==0&&manager.removes==0&&OfflineSocket.connects==probeBefore,
+       "step three cannot reconnect or probe an unrelated Wi-Fi route");
+
+   JSONObject opts=new JSONObject().put("profile",profile().toJson()).put("requireConnectedTarget",true);
+   MediaProjectionManager projection=new MediaProjectionManager();CastService service=service(projection);
+   service.onStartCommand(consent(),0,1);
+   check(!CastService.startSession(service,opts.toString(),()->false)&&!CastService.isProjectionReady(),
+       "stale vehicle owner is rejected before transport starts");
+   service.onDestroy();
+
+   projection=new MediaProjectionManager();service=service(projection);
+   service.onStartCommand(consent(),0,1);
+   manager=(WifiP2pManager)service.services.get(Context.WIFI_P2P_SERVICE);manager.holdGroup=true;
+   java.util.concurrent.atomic.AtomicBoolean current=new java.util.concurrent.atomic.AtomicBoolean(true);
+   check(CastService.startSession(service,opts.toString(),current::get),"captured owner can start the connection check");
+   current.set(false);
+   Runnable guard=(Runnable)field(service,"ownerCheck");guard.run();
+   check(!CastService.isSessionActive()&&!CastService.isProjectionReady()&&projection.next.stops==1&&manager.removes==0,
+       "changing owner ends the active session and revokes projection without touching a foreign group");
+   service.onDestroy();
  }
  static void wifiCases()throws Exception {
    Context c=context();android.net.Network n=wifi(c,"\"custom-vehicle-name\"");
@@ -684,7 +725,12 @@ try {
   if (!process.argv.includes("--sdk-only")) {
   const sources = [observer, observerStore];
   for (const [path, source] of Object.entries(nativeReviewJsonSources())) sources.push(put(path, source));
-  for (const [path, source] of Object.entries(mocks)) sources.push(put(path, source));
+  for (const [path, source] of Object.entries(mocks)) {
+    const extended = path.endsWith('/WifiP2pManager.java') ? source
+      .replace('public boolean holdGroup;', 'public boolean holdGroup;public WifiP2pInfo info;public void cancelConnect(Channel c,ActionListener l){if(l!=null)l.onSuccess();}')
+      .replace('infos++;}', 'infos++;if(info!=null)l.onConnectionInfoAvailable(info);}') : source;
+    sources.push(put(path, extended));
+  }
   for (const file of production) {
     let text = readFileSync(file, 'utf8');
     if (file.endsWith('CastP2pLink.java')) text = text.replaceAll('new Socket()', 'new OfflineSocket()').replaceAll('new ServerSocket()', 'new OfflineServerSocket()')

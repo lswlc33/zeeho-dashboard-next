@@ -8,12 +8,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 class CouiMainActivity : ComponentActivity() {
     private val backgroundRequests = mutableIntStateOf(0)
+    private val foregroundOpens = mutableIntStateOf(0)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -24,6 +26,7 @@ class CouiMainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppState.foreground = true
+        foregroundOpens.intValue++
     }
 
     override fun onStop() {
@@ -34,16 +37,27 @@ class CouiMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent?.action == BackgroundTileService.OPEN_SETTINGS) backgroundRequests.intValue++
-        // 原生页面只绑定更新窗口；不请求旧面板公告，也不在空账号首次启动申请通知权限。
         DialogCoordinator.bindNative(this)
         setContent {
-            val repository = remember { CouiRepository(applicationContext) }
-            CouiDashboard(repository, backgroundRequest = backgroundRequests.intValue) { dark ->
+            val prefs = remember { getSharedPreferences("coui_welcome", MODE_PRIVATE) }
+            val stamp = remember { startupInstallStamp(this) }
+            var accepted by remember(stamp) { mutableStateOf(prefs.getString("accepted_install", null) == stamp) }
+            val systemBars: (Boolean) -> Unit = { dark ->
                 enableEdgeToEdge(
                     statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
                     navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
                 )
                 if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+            }
+            if (!accepted) {
+                CouiWelcome(onContinue = {
+                    prefs.edit().putString("accepted_install", stamp).apply()
+                    accepted = true
+                }, onExit = { finish() }, onDarkChanged = systemBars)
+            } else {
+                val repository = remember { CouiRepository(applicationContext) }
+                CouiDashboard(repository, backgroundRequest = backgroundRequests.intValue,
+                    foregroundOpen = foregroundOpens.intValue, onDarkChanged = systemBars)
             }
         }
     }

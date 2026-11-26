@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cn_history_monitor">Background sync service</string>
+    <string name="cn_history_capture">Sign-in capture service</string>
+    <string name="cn_history_merged">%1$d status submissions grouped</string>
+</resources>

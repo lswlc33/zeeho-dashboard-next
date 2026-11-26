@@ -21,7 +21,8 @@ class CouiMaterialInstrumentation : Instrumentation() {
         try {
             check(targetContext.packageName.endsWith(".materialprobe"))
             val directory = File(targetContext.getExternalFilesDir(null), "material-evidence").apply { mkdirs() }
-            for (dark in listOf(false, true)) for (surface in listOf("view", "dialog", "sheet", "popup", "topbar")) {
+            val surfaces = listOf("view", "dialog", "sheet", "popup", "topbar", "topbar-refresh")
+            for (dark in listOf(false, true)) for (surface in surfaces) {
                 for (enabled in listOf(false, true)) {
                     val label = "${if (dark) "dark" else "light"}-$surface-${if (enabled) "blur" else "opaque"}"
                     var activity: CouiMaterialProbeActivity? = null
@@ -32,6 +33,15 @@ class CouiMaterialInstrumentation : Instrumentation() {
                             .putExtra("surface", surface).putExtra("blur", enabled)) as CouiMaterialProbeActivity
                         val page = activity
                         await { !page.sample.isEmpty && page.draws.get() > 0 && page.facts.containsKey("topBar.material") }
+                        if (surface == "topbar-refresh") {
+                            val metrics = page.resources.displayMetrics
+                            val x = metrics.widthPixels / 2
+                            val y = metrics.heightPixels / 2
+                            val targetY = metrics.heightPixels / 3
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                                uiAutomation.executeShellCommand("input swipe $x $y $x $targetY 460"),
+                            ).use { it.readBytes() }
+                        }
                         // COUI 弹层/胶囊使用弹簧入场，等到它落定后测量稳定内区。
                         Thread.sleep(1200)
                         waitForIdleSync()
@@ -111,7 +121,7 @@ class CouiMaterialInstrumentation : Instrumentation() {
             }
             File(directory, "metrics.json").writeText(report.toString(2))
             check(failures.isEmpty()) { failures.joinToString("\n") }
-            result.putString("stream", "PASS: 20 cases; 40 PNGs and metrics.json; $directory. Unsupported shaders validate fallback only.")
+            result.putString("stream", "PASS: ${report.length()} cases; metrics.json and phase PNGs; $directory. Unsupported shaders validate fallback only.")
             finish(0, result)
         } catch (failure: Throwable) {
             result.putString("stream", "FAIL material probe: $failure")

@@ -48,8 +48,7 @@ import kotlin.math.roundToInt
  * 原版口径（public/js/app.js 的 chargeCard / shell.js 的 batteryInfoCard）：
  *  · 充电卡只有 `chargeState == "1"` 时才画，卡头「充电中，预计 HH:MM 充满」+ 副标题「已充时间 X」，
  *    下面三格功率 / 电池温度 / 充电电流；整卡可点，点开是充电曲线面板（chgchart.js 的 chargeSheet）。
- *  · 电池信息卡常驻，卡头右侧「查看详情」进电池详情面板（app/batterydetail.js）。
- * 两张卡的详情在原版都是底部面板（U.sheet），这里一一对应成 CouiBottomSheet。
+ *  · 电池信息卡仅在本机有充电记录或当前充电时展示，点击只打开充电历史面板。
  */
 
 /** 一段本机充电记录（来自 ChargeLog.historySnapshot 的水合结果）。 */
@@ -281,16 +280,14 @@ private fun ChargeMetricCell(title: String, value: String, unit: String, modifie
 }
 
 /**
- * 「电池信息」卡（原版 batteryInfoCard）：选中车辆就常驻，是电池详情的入口。
- *
- * 四格只用本机/接口真实数据：上次充电（相对时间）、充电时长、可骑行里程、健康度；
- * 缺哪一格就不占位（原版 cells 过滤空值），不会画「—%」这种半截东西。
+ * 「电池信息」卡是充电历史入口；首次充电没有可用统计时，仅显示充电状态与入口。
  */
 @Composable
 internal fun HomeBatteryInfoCard(
     cells: List<Triple<String, String, String>>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    chargingInProgress: Boolean = false,
 ) {
     Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column(
@@ -302,10 +299,11 @@ internal fun HomeBatteryInfoCard(
                     modifier = Modifier.weight(1f))
                 SmallSecondaryButton(text = stringResource(R.string.cui_home_charge_history), onClick = onClick)
             }
-            if (cells.isEmpty()) {
-                Text(stringResource(R.string.home_battery_no_stats), style = COUITheme.textStyles.bodyS,
+            if (chargingInProgress) {
+                Text(stringResource(R.string.home_charging), style = COUITheme.textStyles.bodyS,
                     color = COUITheme.colorScheme.labelSecondary)
-            } else {
+            }
+            if (cells.isNotEmpty()) {
                 cells.chunked(2).forEach { rowCells ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         rowCells.forEach { (label, value, unit) ->

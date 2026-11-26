@@ -167,6 +167,7 @@ public final class UpdateChecker {
         final File apk;
         volatile Uri installUri;
         volatile boolean handedOff;
+        volatile long progressBytes, totalBytes;
         DownloadToken(Activity host, Metadata metadata, String sourceId, String url) {
             super(host); this.metadata = metadata; this.sourceId = sourceId; this.url = url;
             generation = downloadGeneration.incrementAndGet();
@@ -325,6 +326,59 @@ public final class UpdateChecker {
         return query(activity);
     }
 
+    /** 首页静默检测不抢手动查询的票据，也不进入原生更新弹窗队列。 */
+    static Metadata queryStartupTip(Context context) {
+        final RequestToken token;
+        synchronized (SOFTWARE_LINE_LOCK) { token = new RequestToken(context.getApplicationContext()); }
+        try {
+            Metadata metadata = fetchMetadata(token, null);
+            token.check();
+            return metadata.code > currentVersionCode(token.context) ? metadata : null;
+        } catch (Exception unavailable) {
+            return null;
+        }
+    }
+
+    static Metadata composeLatest(Activity activity) {
+        Metadata metadata = latestMetadata;
+        return composeUpdateAvailable(activity, metadata) ? metadata : null;
+    }
+
+    static boolean composeUpdateAvailable(Activity activity, Metadata metadata) {
+        return metadata != null && alive(activity) && metadata.current(activity) && metadata.code > currentVersionCode(activity);
+    }
+
+    static void composeSelectSource(Activity activity, Metadata metadata, String sourceId, boolean copy) {
+        if (!composeUpdateAvailable(activity, metadata) || downloading) return;
+        int index = sourceIndex(metadata.line, sourceId);
+        if (index < 0) return;
+        String url = RemoteSources.sourceUrl(metadata.line, index, root(metadata.line), APK_REL);
+        if (copy) copyDownloadLink(activity, url);
+        else download(activity, metadata, sourceId, url, null);
+    }
+
+    // -2 未下载；-1 未知总长度或正在准备。只投影当前宿主的票据。
+    static float composeDownloadProgress(Activity activity) {
+        DownloadToken token = activeDownload;
+        if (token == null || token.host != activity || !token.current()) return -2f;
+        long total = token.totalBytes;
+        return total > 0 ? Math.min(1f, (float) token.progressBytes / total) : -1f;
+    }
+
+    static void composeCancelDownload(Activity activity) {
+        DownloadToken token = activeDownload;
+        if (token != null && token.host == activity) token.cancel();
+    }
+
+    static String composeDownloadError(Activity activity) {
+        synchronized (STATE_LOCK) {
+            if (nativeManualHost != activity || nativeError == null) return "";
+            PendingError failure = nativeError;
+            nativeError = null;
+            return failure.metadata.current(activity) ? failure.error : "";
+        }
+    }
+
     /** 原生手动检查复用普通 query，异步结果只属于发起窗口，不放开公告/pageReady。 */
     public static void checkNative(Activity activity) {
         if (!alive(activity)) return;
@@ -357,12 +411,14 @@ public final class UpdateChecker {
         if (nativeManualHost != activity || !alive(activity) || downloading) return;
         PendingError error = nativeError;
         if (error != null) {
+            if (activity instanceof CouiMainActivity) return;
             if (!error.metadata.current(activity)) nativeError = null;
             else if (showError(activity, error)) nativeError = null;
             return;
         }
         Metadata metadata = nativeRemote;
-        PendingDialog background = metadata == null ? pendingRemote : null;
+        // COUI 的自动入口只由爱车顶部提示承接，后台结果不能在其他标签弹窗。
+        PendingDialog background = metadata == null && !(activity instanceof CouiMainActivity) ? pendingRemote : null;
         if (metadata == null && background != null) metadata = background.metadata;
         if (metadata == null) return;
         if (!metadata.current(activity) || metadata.code <= currentVersionCode(activity)) {
@@ -581,7 +637,9 @@ public final class UpdateChecker {
             if (pendingInstall != null && !pendingInstall.handedOff) pendingInstall.cancel();
             pendingApk = null; pendingInstall = null;
             token = new DownloadToken(activity, metadata, sourceId, url); activeDownload = token; downloading = true;
+            if (activity instanceof CouiMainActivity) nativeManualHost = activity;
         }
+        if (activity instanceof CouiMainActivity) { runDownload(activity, token, null); return; }
         ProgressDialog pd = new ProgressDialog(activity); pd.setTitle(R.string.update_downloading);
         pd.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL); pd.setIndeterminate(true); pd.setCancelable(true);
         pd.setOnCancelListener(d -> token.cancel());
@@ -596,6 +654,11 @@ public final class UpdateChecker {
             synchronized (STATE_LOCK) { if (activeDownload == token) { activeDownload = null; downloading = false; downloadWindow = null; } }
             DialogCoordinator.wake(); return;
         }
+        runDownload(activity, token, pd);
+    }
+
+    private static void runDownload(Activity activity, DownloadToken token, ProgressDialog pd) {
+        Metadata metadata = token.metadata;
         token.thread = new Thread(() -> {
             File part = new File(token.apk.getPath() + ".part"); String error = null;
             AppLog.Scope scope = RemoteSources.logScope(activity, "app-update-download");
@@ -624,7 +687,7 @@ public final class UpdateChecker {
             }
             final String result = error;
             UI.post(() -> {
-                try { pd.dismiss(); } catch (RuntimeException ignored) { }
+                if (pd != null) try { pd.dismiss(); } catch (RuntimeException ignored) { }
                 synchronized (STATE_LOCK) {
                     if (activeDownload != token) return;
                     activeDownload = null; downloading = false; downloadWindow = null;
@@ -672,7 +735,8 @@ public final class UpdateChecker {
             }
             long total = connection.getContentLengthLong();
             if (total > MAX_APK_BYTES) throw new IOException("APK too large");
-            if (total > 0) activity.runOnUiThread(() -> { if (token.current()) { pd.setIndeterminate(false); pd.setMax((int) (total / 1024)); } });
+            if (token instanceof DownloadToken) ((DownloadToken) token).totalBytes = total;
+            if (pd != null && total > 0) activity.runOnUiThread(() -> { if (token.current()) { pd.setIndeterminate(false); pd.setMax((int) (total / 1024)); } });
             long done = 0, lastUi = 0;
             try (InputStream in = connection.getInputStream(); java.nio.channels.FileChannel out = java.nio.channels.FileChannel.open(part.toPath(),
                     java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
@@ -683,10 +747,11 @@ public final class UpdateChecker {
                     java.nio.ByteBuffer chunk = java.nio.ByteBuffer.wrap(buffer, 0, n);
                     while (chunk.hasRemaining()) { token.check(); out.write(chunk); }
                     done += n;
+                    if (token instanceof DownloadToken) ((DownloadToken) token).progressBytes = done;
                     long now = System.currentTimeMillis();
                     if (now - lastUi > 120) {
                         lastUi = now; final long bytes = done;
-                        activity.runOnUiThread(() -> { if (token.current()) { if (total > 0) pd.setProgress((int) (bytes / 1024)); else pd.setMessage(activity.getString(R.string.update_download_size, bytes / 1024 / 1024)); } });
+                        if (pd != null) activity.runOnUiThread(() -> { if (token.current()) { if (total > 0) pd.setProgress((int) (bytes / 1024)); else pd.setMessage(activity.getString(R.string.update_download_size, bytes / 1024 / 1024)); } });
                     }
                 }
                 token.check(); out.force(true);

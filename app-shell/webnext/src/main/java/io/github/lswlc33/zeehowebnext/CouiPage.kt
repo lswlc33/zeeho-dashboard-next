@@ -267,19 +267,14 @@ fun CouiPage(
         topBarSearchState = topBarSearchState,
     ) { scope ->
         Box(Modifier.fillMaxSize()) {
-            // 下拉刷新：按 COUI 官方用法，PullToRefresh 必须**包在列表外、且位于顶栏之下**。
-            // 之前它铺满 Scaffold 内容区（内容区从 y=0 起、顶栏是浮层），下拉指示器会跑到顶栏背后。
-            // 现在把内容区按「顶栏高度」下移，再由列表自己负责内部留白，指示器就出现在顶栏下方。
+            // 列表从窗口顶部开始录制，内容内边距随列表滚走，顶栏才有内容可以采样。
+            // COUI 的 contentPadding 只把刷新指示器移到顶栏下，不移动或裁切列表视口。
             val cp = scope.contentPadding
-            val topInset = cp.calculateTopPadding()
-            val bottomInset = cp.calculateBottomPadding()
-            // 刷新态：容器已下移，列表内部不再重复加顶部留白；非刷新态沿用原 contentPadding。
-            val listPadding = if (onRefresh != null) PaddingValues(top = 0.dp, bottom = bottomInset) else cp
             val list: @Composable () -> Unit = {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.couiPageScroll(scope),
-                    contentPadding = listPadding,
+                    contentPadding = cp,
                     // COUI lists fling through SpringOverScroller, longer than Compose's default spline.
                     flingBehavior = rememberCOUIFlingBehavior(),
                 ) {
@@ -289,9 +284,7 @@ fun CouiPage(
                 }
             }
             if (onRefresh != null) {
-                Box(Modifier.fillMaxSize().padding(top = topInset)) {
-                    CouiPullToRefresh(isRefreshing = refreshing, onRefresh = onRefresh) { list() }
-                }
+                CouiPullToRefresh(isRefreshing = refreshing, onRefresh = onRefresh, indicatorPadding = cp) { list() }
             } else {
                 list()
             }
@@ -366,6 +359,7 @@ internal fun CouiPullToRefresh(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    indicatorPadding: PaddingValues = PaddingValues(0.dp),
     content: @Composable () -> Unit,
 ) {
     // 说明文字的灰色：labelSecondary 比 labelTertiary 稳一点，深色下也不会糊进背景。
@@ -380,6 +374,7 @@ internal fun CouiPullToRefresh(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
         modifier = modifier.fillMaxSize(),
+        contentPadding = indicatorPadding,
         color = quiet,
         circleSize = 15.dp,
         refreshTexts = refreshTexts,

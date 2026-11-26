@@ -1,7 +1,35 @@
 package io.github.lswlc33.zeehowebnext
 
+import java.util.Locale
+
 /** 车辆设置的离线策略；不依赖 Android、账号存储或网络，页面直接使用这些决策。 */
 internal object CouiVehicleSettingPolicy {
+    enum class SeatVisibility(val key: String, val hidesStatus: Boolean, val hidesOpenAction: Boolean) {
+        ShowAll("off", false, false), HideStatus("status", true, false),
+        HideOpenAction("cushion", false, true), HideAll("all", true, true);
+
+        companion object {
+            fun fromKey(key: String): SeatVisibility = entries.firstOrNull { it.key == key } ?: ShowAll
+        }
+    }
+
+    private fun normalizedModel(model: String): String = model.filterNot(Char::isWhitespace).uppercase(Locale.ROOT)
+
+    fun isAe7(model: String): Boolean = normalizedModel(model).startsWith("AE7")
+
+    /** 三档分别要求车型、明确支持及本档成功回读；一个有效档位不能放行其它档。 */
+    fun modeTopSpeedSupported(model: String, capabilitySupported: Boolean, current: String): Boolean =
+        isAe7(model) && capabilitySupported && canEditValue(current, "speed:")
+
+    fun ae4ControllerSupported(model: String): Boolean = when (normalizedModel(model)) {
+        "AE4MAX2+", "AE4SE+" -> true
+        else -> false
+    }
+
+    // 旧版可选档位，不是设备当前参数；null 代表原厂档。
+    val ae4VoltageOptions = listOf(48, 60, 72)
+    val ae4CurrentOptions = (50..120 step 10).toList() + listOf(null)
+
     /** code 成功仍可能明确回 data=false；多步中断与最终受理必须使用同一口径。 */
     fun writeAccepted(ok: Boolean, data: Any?): Boolean = ok && data != false
 

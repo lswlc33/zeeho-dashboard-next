@@ -22,8 +22,15 @@ import java.util.*;
 import java.util.concurrent.*;
 import javax.net.ssl.HttpsURLConnection;
 
-/** HTML 拥有界面；这里只拥有单张票据的身份、文件、路由和有限原生动作。 */
+/** 网页与 COUI 共用单张票据的身份、文件、路由和有限原生动作。 */
 final class WallpaperTransferJobs implements AutoCloseable {
+    interface NativeHost {
+        boolean current();
+        boolean foreground();
+        boolean allowAuto();
+        void requestPermission(boolean manual, java.util.function.Consumer<Boolean> callback);
+        boolean openWifiSettings();
+    }
     static final class FrozenNavigation {
         final WebCache.Navigation navigation;
         final String id;
@@ -36,6 +43,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
     private static final String CAR = "192.168.0.1";
     private final Context app;
     private final WeakReference<MainActivity> owner;
+    private final NativeHost nativeHost;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(2), r -> {
@@ -62,6 +70,9 @@ final class WallpaperTransferJobs implements AutoCloseable {
         volatile NativeStore.Session session;
         volatile WallpaperActivity.Spec spec;
         boolean local;
+        volatile boolean connectionRequested;
+        volatile boolean manualRequested;
+        volatile boolean transferTerminal;
         volatile boolean preparationConfirmed;
         volatile boolean cancelled, busy = true, connecting, connected, packageReady, refreshPending;
         volatile String operationName = "", status = "initializing", stage = "initializing", mode = "", error = "", wifiSsid = "";
@@ -88,11 +99,15 @@ final class WallpaperTransferJobs implements AutoCloseable {
     }
 
     WallpaperTransferJobs(MainActivity owner) {
-        this.owner = new WeakReference<>(owner); app = owner.getApplicationContext();
+        this.owner = new WeakReference<>(owner); app = owner.getApplicationContext(); nativeHost = null;
+    }
+
+    WallpaperTransferJobs(Context context, NativeHost host) {
+        owner = new WeakReference<>(null); app = context.getApplicationContext(); nativeHost = Objects.requireNonNull(host);
     }
 
     String begin(FrozenNavigation n, String vin, long frame, String json) {
-        if (n == null || vin == null || vin.isEmpty() || vin.length() > 128 || frame <= 0
+        if ((n == null) != (nativeHost != null) || vin == null || vin.isEmpty() || vin.length() > 128 || frame <= 0
             || json == null || json.length() > 16384 || closed) return "";
         final Job j;
         synchronized (lock) {
@@ -108,7 +123,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
     }
 
     String beginLocal(FrozenNavigation n, String vin, long frame, String json, String mainPng, String speedPng) {
-        if (n == null || vin == null || vin.isEmpty() || vin.length() > 128 || frame <= 0
+        if ((n == null) != (nativeHost != null) || vin == null || vin.isEmpty() || vin.length() > 128 || frame <= 0
             || json == null || json.length() > 16384 || closed
             || !WallpaperLocalPackage.boundedBoth(mainPng, speedPng)) return "";
         final Job j;
@@ -196,8 +211,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
 
     String action(String navId, String ticket, String action) {
         Job j = find(navId, ticket);
-        MainActivity host = owner.get();
-        if (j == null || host == null || !host.wallpaperForeground(j.navigation) || !current(j))
+        if (j == null || !foreground(j) || !current(j))
             return accepted(ticket, false, "stale_navigation");
         if (!Arrays.asList("connect", "check", "wifi-settings", "download", "apply", "confirm-preparation").contains(action))
             return accepted(ticket, false, "invalid_action");
@@ -211,12 +225,15 @@ final class WallpaperTransferJobs implements AutoCloseable {
         }
         final Operation op;
         synchronized (lock) {
-            if ("connect".equals(action) && j.spec != null && !j.spec.autoAvailable)
+            if ("connect".equals(action) && j.spec != null && !autoAvailable(j))
                 return accepted(ticket, false, "auto_unavailable");
             if (j.busy || j.session == null || j.spec == null || NativeStore.receiptState(j.session) != 1)
                 return accepted(ticket, false, "busy_or_initializing");
             if (j.local && "download".equals(action)) return accepted(ticket, false, "download_unavailable");
             if (j.local && !j.preparationConfirmed) return accepted(ticket, false, "preparation_not_confirmed");
+            if (nativeHost != null && j.transferTerminal) return accepted(ticket, false, "result_locked");
+            if (nativeHost != null && !j.packageReady && !"download".equals(action))
+                return accepted(ticket, false, "package_not_ready");
             if ("apply".equals(action) && !freshRoute(j))
                 return accepted(ticket, false, "not_connected");
             if ("download".equals(action) && !WallpaperActivity.allowedUrl(j.spec.url))
@@ -228,14 +245,19 @@ final class WallpaperTransferJobs implements AutoCloseable {
             j.busy = true; j.error = ""; j.status = "running";
             j.stage = "download".equals(action) || "apply".equals(action) ? action : "connect";
             j.deadline = op.deadline;
+            if ("connect".equals(action) || "check".equals(action)) {
+                j.connectionRequested = true;
+                j.manualRequested = "check".equals(action);
+                if (nativeHost != null) { j.connected = false; j.route = null; j.mode = ""; }
+            }
             if ("connect".equals(action)) j.connecting = true;
         }
         log(j, op, action, "info");
         if ("connect".equals(action) || "check".equals(action)) {
             main.post(() -> {
                 MainActivity h = owner.get();
-                if (h == null || !h.wallpaperForeground(j.navigation) || !current(j, op)) { fail(j, op, "stale_navigation"); return; }
-                h.requestWallpaperPermission(j.navigation, j.ticket, "check".equals(action), granted -> {
+                if (!foreground(j) || !current(j, op) || (nativeHost == null && h == null)) { fail(j, op, "stale_navigation"); return; }
+                java.util.function.Consumer<Boolean> permissionResult = granted -> {
                     if (!current(j, op)) return;
                     if (!granted) { fail(j, op, "permission_denied"); return; }
                     if (!enqueue(() -> {
@@ -245,13 +267,15 @@ final class WallpaperTransferJobs implements AutoCloseable {
                             else startConnect(j, op);
                         } catch (Exception failure) { fail(j, op, "connection_failed"); }
                     })) fail(j, op, "worker_busy");
-                });
+                };
+                if (nativeHost != null) nativeHost.requestPermission("check".equals(action), permissionResult);
+                else h.requestWallpaperPermission(j.navigation, j.ticket, "check".equals(action), permissionResult);
             });
         } else if ("wifi-settings".equals(action)) {
             // 系统页不传配对资料；pause 不取消票据，resume 只检查既有连接。
             main.post(() -> {
                 MainActivity h = owner.get();
-                if (h == null || !current(j, op) || !h.openWallpaperWifiSettings(j.navigation)) fail(j, op, "wifi_settings_failed");
+                if (!current(j, op) || !(nativeHost != null ? nativeHost.openWifiSettings() : h != null && h.openWallpaperWifiSettings(j.navigation))) fail(j, op, "wifi_settings_failed");
                 else finish(j, op, "ready");
             });
         } else if (!enqueue(() -> {
@@ -277,12 +301,23 @@ final class WallpaperTransferJobs implements AutoCloseable {
 
     private Job find(String navId, String ticket) {
         Job j = active;
-        return j != null && !j.cancelled && j.navigation.id.equals(navId) && j.ticket.equals(ticket) ? j : null;
+        return j != null && !j.cancelled && (j.navigation == null ? navId == null : j.navigation.id.equals(navId))
+            && j.ticket.equals(ticket) ? j : null;
+    }
+
+    private boolean foreground(Job j) {
+        MainActivity h = owner.get();
+        return nativeHost != null ? nativeHost.foreground() : h != null && h.wallpaperForeground(j.navigation);
+    }
+
+    private boolean autoAvailable(Job j) {
+        return j.spec != null && j.spec.autoAvailable && (nativeHost == null || nativeHost.allowAuto());
     }
 
     private boolean current(Job j) {
         MainActivity h = owner.get();
-        return !closed && !j.cancelled && active == j && h != null && h.wallpaperNavigationCurrent(j.navigation);
+        return !closed && !j.cancelled && active == j && (nativeHost != null ? nativeHost.current()
+            : h != null && h.wallpaperNavigationCurrent(j.navigation));
     }
 
     private boolean owns(Job j, Operation op) {
@@ -311,6 +346,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
         final Operation op;
         synchronized (lock) {
             if (!current(j) || j.session == null || j.busy || j.refreshPending || (j.local && !j.preparationConfirmed)
+                || (nativeHost != null && !j.connectionRequested)
                 || SystemClock.elapsedRealtime() - j.lastRefresh < 700) return;
             if (j.operation != null) j.operation.valid = false;
             op = new Operation(++j.generation, SystemClock.elapsedRealtime() + 5000);
@@ -335,7 +371,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
     }
 
     private void startConnect(Job j, Operation op) throws Exception {
-        if (j.spec == null || !j.spec.autoAvailable) { fail(j, op, "auto_unavailable"); return; }
+        if (!autoAvailable(j)) { fail(j, op, "auto_unavailable"); return; }
         inspect(j, op);
         if (j.connected) { finish(j, op, "ready"); return; }
         main.post(() -> {
@@ -365,7 +401,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
     /** 由系统组 owner MAC + client 角色证明 P2P 身份，不要求 DIRECT SSID 可见或相等。 */
     private WifiP2pGroup verifiedGroup(Job j, Operation op) throws Exception {
         // 无 MAC 无法证明组 owner 身份，直接保留精确 SSID 的手动 Network 路由。
-        if (j.spec == null || !j.spec.autoAvailable) return null;
+        if (!autoAvailable(j)) return null;
         if (!VehicleP2pConnection.hasPermission(app)) return null;
         WifiP2pManager manager = (WifiP2pManager) app.getSystemService(Context.WIFI_P2P_SERVICE);
         if (manager == null) return null;
@@ -401,7 +437,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
         guard(j, op);
         // 系统查询期间保留上次有期限的快照，完成后原子发布；不能每次轮询先清空，
         // 否则用户看到按钮抖动，或点击恰好落在查询中途被误判为未连接。
-        WifiP2pGroup group = verifiedGroup(j, op);
+        WifiP2pGroup group = nativeHost != null && j.manualRequested ? null : verifiedGroup(j, op);
         guard(j, op);
         Route route = group == null ? wifiRoute(j, op) : p2pRoute(group.getInterface());
         if (route == null && group != null) route = wifiRoute(j, op);
@@ -411,6 +447,8 @@ final class WallpaperTransferJobs implements AutoCloseable {
             j.route = route; j.mode = route == null ? "" : route.mode;
             j.wifiSsid = route == null ? "" : route.ssid;
             j.routeVerifiedAt = SystemClock.elapsedRealtime(); j.connected = route != null;
+            if (nativeHost != null && j.busy && ("check".equals(j.operationName) || "connect".equals(j.operationName)))
+                log(j, op, route == null ? "route_missing" : "route_verified", route == null ? "info" : "success");
         }
     }
 
@@ -664,6 +702,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
         synchronized (lock) {
             if (!current(j, op) || NativeStore.receiptState(j.session) != 1) return;
             j.busy = false; j.connecting = false; j.deadline = 0; j.status = status; j.stage = status;
+            if ("done".equals(status)) j.transferTerminal = true;
             log(j, op, status, "info"); op.valid = false;
         }
         cleanup(op);
@@ -673,6 +712,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
         synchronized (lock) {
             if (!owns(j, op)) return;
             j.busy = false; j.connecting = false; j.status = "error"; j.stage = "error"; j.error = error;
+            if ("result_unknown".equals(error)) j.transferTerminal = true;
             log(j, op, error, "error"); op.valid = false;
             // 先作废代次再清 IO；重试只接触自己的资源，旧 worker 永远不能发布。
         }
@@ -702,7 +742,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                     .put("status", j == null ? "rejected" : j.status).put("stage", j == null ? "rejected" : j.stage)
                     .put("connecting", valid && j.connecting).put("connected", connected)
                     // 初始化尚未拿到资料时能力未知，不能让页面把 false 永久记成仅手动。
-                    .put("autoAvailable", !valid ? false : j.spec == null ? JSONObject.NULL : j.spec.autoAvailable)
+                    .put("autoAvailable", !valid ? false : j.spec == null ? JSONObject.NULL : autoAvailable(j))
                     .put("connectionMode", connected ? j.mode : "").put("wifiSsid", valid ? j.wifiSsid : "")
                     .put("local", j != null && j.local).put("preparationConfirmed", valid && j.preparationConfirmed)
                     .put("packageReady", valid && j.packageReady).put("downloadProgress", j == null ? 0 : j.downloadProgress)
@@ -710,7 +750,8 @@ final class WallpaperTransferJobs implements AutoCloseable {
                     .put("fileSize", valid && j.packageReady && j.spec != null ? j.spec.fileSize : 0)
                     .put("md5", valid && j.packageReady && j.spec != null ? j.spec.md5 : "")
                     .put("sendProgress", j == null ? 0 : j.sendProgress).put("busy", valid && j.busy)
-                    .put("canApply", connected && j.packageReady && !j.busy && (!j.local || j.preparationConfirmed))
+                    .put("canApply", connected && j.packageReady && !j.busy && (!j.local || j.preparationConfirmed)
+                        && (nativeHost == null || !j.transferTerminal))
                     .put("error", j == null ? "invalid_ticket" : j.error).put("logs", logs).toString();
             } catch (Exception impossible) { return "{}"; }
         }

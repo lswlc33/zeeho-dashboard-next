@@ -7,6 +7,29 @@ fun main() {
     fun expect(condition: Boolean, label: String) { assertions++; check(condition) { label } }
     fun <T> equal(actual: T, expected: T, label: String) = expect(actual == expected, "$label: $actual != $expected")
 
+    val seatModes = CouiVehicleSettingPolicy.SeatVisibility.entries
+    equal(seatModes.map { it.key }, listOf("off", "status", "cushion", "all"), "存储码与旧版坐垫档位一致")
+    equal(seatModes.map { it.hidesStatus to it.hidesOpenAction },
+        listOf(false to false, true to false, false to true, true to true), "坐垫状态与入口独立隐藏")
+    for (mode in seatModes) equal(CouiVehicleSettingPolicy.SeatVisibility.fromKey(mode.key), mode, "坐垫档位回读")
+    equal(CouiVehicleSettingPolicy.SeatVisibility.fromKey("unknown"), seatModes.first(), "未知值不隐藏")
+
+    expect(policy.modeTopSpeedSupported(" AE7 pro ", true, "49"), "AE7 有能力和当前值时允许")
+    expect(!policy.modeTopSpeedSupported("AE4 SE+", true, "49"), "其他车型即使有读数也禁用")
+    expect(!policy.modeTopSpeedSupported("", true, "49"), "缺车型证据时禁用")
+    expect(!policy.modeTopSpeedSupported("AE7 Pro", false, "49"), "缺能力或明确不支持时禁用")
+    for (value in listOf("", "NaN", "12.5", "1000")) {
+        expect(!policy.modeTopSpeedSupported("AE7 Pro", true, value), "当前档读数无效则禁用：$value")
+    }
+
+    for (model in listOf(" ae4 Max2+ ", "AE4 SE +")) expect(policy.ae4ControllerSupported(model), "旧版精确型号：$model")
+    for (model in listOf("", "AE4", "AE4MAX2", "AE4MAX2+ Pro", "AE4SE", "AE4PRO2+", "AE7")) {
+        expect(!policy.ae4ControllerSupported(model), "不按 AE4 家族或近似型号放行：$model")
+    }
+    equal(policy.ae4VoltageOptions, listOf(48, 60, 72), "旧版电压平台")
+    equal(policy.ae4CurrentOptions, listOf(50, 60, 70, 80, 90, 100, 110, 120, null), "旧版电流档位和单独的原厂档")
+    println("PASS 四种坐垫显示档位、AE7 极速门禁及 AE4 只读参数选项")
+
     // 2026-11-25 本车 7=TCS、13=动能回收，与本地 7=信息组、13=FCW 不同。
     val actions = policy.buttonActions(listOf(
         CouiVehicleSettingPolicy.ButtonAction(7, "TCS 设置"),

@@ -1404,7 +1404,8 @@ final class Notify {
 
     /** startForeground 的结果由真正调用它的服务提供，构建 Notification 不能冒充已经显示。 */
     static void foregroundResult(Context c, AppLog.Scope scope, int id, boolean submitted, String reason) {
-        String kind = kindFor(id), title = "前台服务通知";
+        String kind = kindFor(id), title = c.getString(id == ID_SERVICE
+            ? R.string.cn_history_monitor : R.string.cn_history_capture);
         NotifyLog.trace(scope, kind, title, "attempt", "info", "notificationId=" + id + "；channel=" + channelFor(id));
         try { if (submitted && scope != null) SUBMITTED_SCOPES.put(id, scope); } catch (Throwable ignored) { }
         NotifyLog.record(c, scope, kind, title, "", submitted, reason,

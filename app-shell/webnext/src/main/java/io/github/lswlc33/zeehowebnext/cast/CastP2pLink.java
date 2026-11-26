@@ -71,6 +71,7 @@ public final class CastP2pLink {
 
     /** 组网总超时。〔未验证〕Motexa 内部用 20 s 的重试定时器；这里给 30 s，避免弱机型误判。 */
     public static final long P2P_TIMEOUT_MS = 30000L;
+    public static final String PHASE_WIFI_READY = "wifi-ready";
     /** accept 超时：只是为了让线程能定期检查会话是否还活着。 */
     public static final int ACCEPT_TIMEOUT_MS = 1000;
     /** 10922 控制通道：不设读超时，靠对端关闭/会话结束收尾。 */
@@ -119,6 +120,11 @@ public final class CastP2pLink {
     private WifiP2pManager.Channel channel;
     private BroadcastReceiver receiver;
     private CastProfile profile;
+    private boolean networkOnly;
+    private boolean existingOnly;
+    private boolean connectRequested;
+    private boolean targetGroupConfirmed;
+    private boolean keepGroup;
     private volatile String goAddress;
     private volatile Network connectedWifiNetwork;
 
@@ -220,6 +226,10 @@ public final class CastP2pLink {
             // 权限或网络正切换时不可假报已连接，仍保留配对组网入口。
         }
         return null;
+    }
+
+    public static boolean isTargetWifiConnected(Context context, CastProfile target) {
+        return target != null && connectedWifiRoute(context, target) != null;
     }
 
     /** WifiInfo 的 IPv4 是小端整数；只接受与该 Network 本地地址完全相同的路由。 */
@@ -350,9 +360,26 @@ public final class CastP2pLink {
 
     /** 开始组网（幂等：重复调用直接返回）。 */
     public void start(CastProfile target, long sessionId) {
+        start(target, sessionId, false, false);
+    }
+
+    public void connectWifi(CastProfile target, long sessionId) {
+        start(target, sessionId, true, false);
+    }
+
+    void startOnConnectedWifi(CastProfile target, long sessionId) {
+        start(target, sessionId, false, true);
+    }
+
+    private void start(CastProfile target, long sessionId, boolean networkOnly, boolean existingOnly) {
         if (!stopped.compareAndSet(true, false)) {
             return;
         }
+        this.networkOnly = networkOnly;
+        this.existingOnly = existingOnly;
+        this.connectRequested = false;
+        this.targetGroupConfirmed = false;
+        this.keepGroup = false;
         this.profile = target;
         this.sessionId = sessionId;
         this.goAddress = null;
@@ -363,8 +390,8 @@ public final class CastP2pLink {
             stop();
             return;
         }
-        WifiRoute wifi = connectedWifiRoute(context, target);
-        if (target != null && wifi == null && connectedWifiRoute(context, null) != null
+        WifiRoute wifi = target == null && (networkOnly || existingOnly) ? null : connectedWifiRoute(context, target);
+        if (!networkOnly && !existingOnly && target != null && wifi == null && connectedWifiRoute(context, null) != null
                 && locationBlocksSavedSsid(context)) {
             callback.onError(CastErrors.SSID_UNKNOWN, "enable location services to read saved SSID");
             stop();
@@ -381,6 +408,10 @@ public final class CastP2pLink {
             if (wifi != null) {
                 connectedWifiNetwork = wifi.network;
                 goAddress = wifi.gateway;
+                if (networkOnly) {
+                    callback.onPhase(PHASE_WIFI_READY, "");
+                    return;
+                }
                 scheduleTimeout();
                 probe(wifi.gateway);
                 return;
@@ -406,17 +437,30 @@ public final class CastP2pLink {
                             }
                         }
                     });
+            if (channel == null) {
+                callback.onError(CastErrors.WIFI_DIRECT_DISABLED, "no P2P channel");
+                stop();
+                return;
+            }
             registerReceiver();
             scheduleTimeout();
             manager.requestGroupInfo(channel, group -> {
                 if (!isActive()) return;
                 try {
-                    WifiP2pDevice owner = group == null ? null : group.getOwner();
                     // 已由系统/车机建好的目标连接直接复用，不能先断开再要求重新连接。
-                    if (group != null && !group.isGroupOwner() && owner != null
-                            && profile.p2pMac.equalsIgnoreCase(owner.deviceAddress)) {
+                    if (matchesTargetGroup(group)) {
+                        targetGroupConfirmed = true;
                         log("p2p-group-reused", null);
                         requestConnectionInfo();
+                        return;
+                    }
+                    if (existingOnly || (networkOnly && group != null)) {
+                        callback.onError(CastErrors.VEHICLE_STATUS_UNAVAILABLE, "target P2P group not connected");
+                        stop();
+                        return;
+                    }
+                    if (networkOnly) {
+                        discover();
                         return;
                     }
                     // 非目标车机的残留组仍须清掉，否则 discoverPeers 可能一直 BUSY。
@@ -444,6 +488,12 @@ public final class CastP2pLink {
         }
     }
 
+    private boolean matchesTargetGroup(android.net.wifi.p2p.WifiP2pGroup group) {
+        WifiP2pDevice owner = group == null ? null : group.getOwner();
+        return group != null && !group.isGroupOwner() && owner != null && profile != null
+                && profile.p2pMac.equalsIgnoreCase(owner.deviceAddress);
+    }
+
     private void discover() {
         if (!isActive()) {
             return;
@@ -453,6 +503,7 @@ public final class CastP2pLink {
                 @Override
                 public void onSuccess() {
                     log("p2p-discovery-started", null);
+                    if (networkOnly) requestPeers();
                 }
 
                 @Override
@@ -470,7 +521,8 @@ public final class CastP2pLink {
 
     /** 在扫描结果里找二维码里的 MAC（比 deviceName 可靠，车机名字会变）。 */
     private void onPeersAvailable(WifiP2pDeviceList peers) {
-        if (!isActive() || peers == null || profile == null) {
+        if (!isActive() || peers == null || profile == null || existingOnly
+                || (networkOnly && (connectRequested || targetGroupConfirmed))) {
             return;
         }
         WifiP2pDevice target = null;
@@ -494,6 +546,7 @@ public final class CastP2pLink {
     }
 
     private void connect(String deviceAddress) {
+        connectRequested = true;
         try {
             WifiP2pConfig config = new WifiP2pConfig();
             config.deviceAddress = deviceAddress;
@@ -538,13 +591,35 @@ public final class CastP2pLink {
                     }
                     if (info == null || !info.groupFormed) {
                         log("p2p-group-not-formed", null);
+                        if ((networkOnly || existingOnly) && targetGroupConfirmed && goAddress != null) {
+                            reportTargetGroupLost();
+                        }
                         return;
                     }
                     String host = info.groupOwnerAddress == null
                             ? CastWire.FALLBACK_GO_IP
                             : info.groupOwnerAddress.getHostAddress();
                     log("p2p-group-formed", payload("groupOwnerAddress", host));
-                    if (!info.isGroupOwner) {
+                    if (!info.isGroupOwner && (networkOnly || existingOnly)) {
+                        // 广播只说明存在组，仍需核对组主是配对的目标车机。
+                        if (info.groupOwnerAddress == null) return;
+                        manager.requestGroupInfo(channel, group -> {
+                            if (!isActive()) return;
+                            if (!matchesTargetGroup(group)) {
+                                if (targetGroupConfirmed && goAddress != null) reportTargetGroupLost();
+                                return;
+                            }
+                            targetGroupConfirmed = true;
+                            boolean firstReady = goAddress == null;
+                            goAddress = host;
+                            if (networkOnly) {
+                                cancelTimeout();
+                                if (firstReady) callback.onPhase(PHASE_WIFI_READY, "");
+                            } else if (firstReady) {
+                                probe(host);
+                            }
+                        });
+                    } else if (!info.isGroupOwner) {
                         goAddress = host;
                         probe(host);
                     } else {
@@ -559,6 +634,14 @@ public final class CastP2pLink {
         } catch (RuntimeException error) {
             callback.onError(CastErrors.P2P_CONNECT_FAILED, "requestConnectionInfo: " + error);
         }
+    }
+
+    private void reportTargetGroupLost() {
+        // 当前组已不可验证，收尾时不能删掉系统刚切到的其它组。
+        targetGroupConfirmed = false;
+        connectRequested = false;
+        callback.onError(CastErrors.VEHICLE_DISCONNECTED, "target P2P group lost");
+        stop();
     }
 
     /* ================= 10930 状态探测（CAST.md §4） ================= */
@@ -933,8 +1016,10 @@ public final class CastP2pLink {
             NetworkInfo networkInfo = intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO);
             boolean connected = networkInfo != null && networkInfo.isConnected();
             log("p2p-connection-changed", payload("connected", connected));
-            if (connected) {
+            if (connected || ((networkOnly || existingOnly) && networkInfo == null)) {
                 requestConnectionInfo();
+            } else if ((networkOnly || existingOnly) && targetGroupConfirmed && goAddress != null) {
+                reportTargetGroupLost();
             }
             return;
         }
@@ -1087,7 +1172,8 @@ public final class CastP2pLink {
             }
             receiver = null;
         }
-        if (manager != null && channel != null) {
+        if (!keepGroup && manager != null && channel != null
+                && (!networkOnly && !existingOnly || targetGroupConfirmed)) {
             try {
                 manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
                     @Override
@@ -1099,6 +1185,11 @@ public final class CastP2pLink {
                     }
                 });
             } catch (SecurityException ignored) {
+            } catch (RuntimeException ignored) {
+            }
+        } else if (networkOnly && connectRequested && !keepGroup && manager != null && channel != null) {
+            try {
+                manager.cancelConnect(channel, null);
             } catch (RuntimeException ignored) {
             }
         }
@@ -1113,8 +1204,18 @@ public final class CastP2pLink {
         return goAddress;
     }
 
+    /** 服务接手目标组时，预连接端只释放监听。 */
+    public void detachConnectedWifi() {
+        keepGroup = true;
+        stop();
+    }
+
     public boolean isRunning() {
         return isActive();
+    }
+
+    public boolean isTargetP2pConnected() {
+        return isActive() && targetGroupConfirmed && goAddress != null;
     }
 
     private void addThread(Thread thread) {

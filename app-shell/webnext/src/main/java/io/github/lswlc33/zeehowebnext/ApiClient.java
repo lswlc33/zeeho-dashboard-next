@@ -136,14 +136,12 @@ final class ApiClient {
         return request;
     }
 
-    private static void finishObservation(AppLog.Request request, Result result) {
+    private void finishObservation(AppLog.Request request, Result result) {
         result.observation = request;
         if (request == null) return;
         try {
-            request.finish(result.http, result.code, result.message, result.ok, result.already,
-                new JSONObject().put("bytes", result.responseBytes).put("bodyOmitted", result.diagnosticResponse == null)
-                    .put("truncated", result.responseTruncated)
-                    .put("response", result.diagnosticResponse == null ? JSONObject.NULL : result.diagnosticResponse));
+            request.finishApiResponse(result.http, result.code, result.message, result.ok, result.already,
+                result.diagnosticResponse, result.responseBytes, result.responseTruncated, token);
         } catch (Exception ignored) { }
     }
 

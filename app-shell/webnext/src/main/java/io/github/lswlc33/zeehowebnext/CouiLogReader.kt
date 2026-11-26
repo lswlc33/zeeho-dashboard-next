@@ -103,7 +103,11 @@ internal object CouiLogReader {
     }
 
     fun safeText(context: Context, text: String, secrets: List<String>): String {
-        var clean = AppLog.sanitize(text)
+        return AppLog.sanitize(maskKnownSecrets(context, text, secrets))
+    }
+
+    private fun maskKnownSecrets(context: Context, text: String, secrets: List<String>): String {
+        var clean = text
         val hidden = context.getString(R.string.cu_token_hidden)
         for (secret in secrets.filter { it.length >= 8 }.distinct().sortedByDescending { it.length }) clean = clean.replace(secret, hidden)
         return clean
@@ -121,7 +125,7 @@ internal object CouiLogReader {
                 }
             }
             is JSONArray -> JSONArray().also { output -> for (i in 0 until value.length()) output.put(scrub(context, value.opt(i), secrets, depth + 1)) }
-            is String -> safeText(context, value, secrets)
+            is String -> AppLog.sanitizeJournalField(maskKnownSecrets(context, value, secrets))
             else -> value ?: JSONObject.NULL
         }
     }

@@ -69,6 +69,9 @@ public final class AppLog {
     private static final int MAX_CONTROLS = 16;
     private static final long COALESCE_NS = TimeUnit.MILLISECONDS.toNanos(350);
     private static final int MAX_INPUT = 128 * 1024;
+    private static final int NATIVE_BODY_BYTES = 4096;
+    private static final int STRUCTURED_RESPONSE_BYTES = 16 * 1024;
+    private static final Set<String> PRIVATE_RESPONSE_FIELDS = Set.of("pwd", "sign", "otp", "smscode", "verificationcode");
     private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
     private static final String HIDDEN = "[token 已隐藏]";
     private static final Object INIT_LOCK = new Object();
@@ -78,10 +81,10 @@ public final class AppLog {
         "notification", "battery", "charge", "lifecycle");
     private static final Set<String> LEVELS = Set.of("info", "ok", "warn", "err");
     /**
-     * 脱敏口径（用户 2026-11-02 定）：**只隐藏 token**，其余字段连值完整保留。
+     * 旧网页／通用日志脱敏口径（2026-11-02）：**只隐藏 token**。
      * 密码、验证码、签名、Cookie 一并放开——日志成为"能直接复现请求"的原始材料，TXT 导出同样带明文。
      * 安全边界因此落在这份日志本身不外传，而不是落在这里逐字段打码。
-     * 与网页 diag.js 的 TOKEN_KEY 同口径；本类会对网页传来的记录再做一遍，两边必须一起改。
+     * 与网页 diag.js 的 TOKEN_KEY 同口径。ApiClient 原生响应另有保留预算及更严格的凭据遮蔽。
      */
     private static final Pattern TOKEN_KEY = Pattern.compile("(?i)token");
     // 值部分**排除方括号**：否则已打码的 `[token 已隐藏]` 会被当成值再吃一次，
@@ -189,7 +192,7 @@ public final class AppLog {
         private Request(Scope s, String api, String method, String url, Object body) {
             scope = s; this.api = clean(api, 256);
             this.method = clean(method == null || method.isEmpty() ? "GET" : method.toUpperCase(Locale.ROOT), 24);
-            this.url = safeUrl(url); reqBody = bodyText(body, 4096);
+            this.url = safeUrl(url); reqBody = bodyText(body, NATIVE_BODY_BYTES);
             publish();
         }
 
@@ -216,11 +219,25 @@ public final class AppLog {
         }
 
         public synchronized void finish(int status, String code, String message, boolean ok, boolean already, Object response) {
+            finishResult(status, code, message, ok, already, () -> bodyText(response, NATIVE_BODY_BYTES));
+        }
+
+        synchronized void finishApiResponse(int status, String code, String message, boolean ok, boolean already,
+                                            Object response, long bytes, boolean truncated, String credential) {
+            try {
+                if (finished) return;
+                finishResult(status, maskCredential(code, credential), maskCredential(message, credential), ok, already,
+                    () -> nativeResponseText(response, bytes, truncated, credential));
+            } catch (Throwable ignored) { }
+        }
+
+        private void finishResult(int status, String code, String message, boolean ok, boolean already,
+                                  java.util.function.Supplier<String> response) {
             try {
                 if (finished) return;
                 finished = true;
                 int received = validHttp(status); if (received != 0) http = received;
-                this.code = clean(code, 128); this.message = clean(message, 1024); respBody = bodyText(response, 4096);
+                this.code = clean(code, 128); this.message = clean(message, 1024); respBody = response.get();
                 this.ok = ok; this.already = already;
                 transport = http == 0 ? "unknown" : "http";
                 business = already ? "already" : ok ? "ok" : "failed";
@@ -312,6 +329,9 @@ public final class AppLog {
     /** 给仍需保留的 legacy sink/logcat 共用；只遮蔽 token，正文不截断（用户 2026-11-02 口径）。 */
     public static String sanitize(String text) { return clean(text, MAX_INPUT); }
     public static String safeText(String text) { return sanitize(text); }
+
+    /** 账本的字段已经受单条上限约束；读回时二次清洗，但不套用 legacy 文本的更小上限。 */
+    static String sanitizeJournalField(String text) { return clean(text, MAX_ROW_BYTES); }
 
     private static String clean(String value, int maxBytes) {
         try {
@@ -468,10 +488,62 @@ public final class AppLog {
     /** 只有超出上限（防爆闸）时才截断，并明确标注截断位置。 */
     private static String clip(String text, int bytes) {
         if (text.getBytes(StandardCharsets.UTF_8).length <= bytes) return text;
-        int end = Math.min(text.length(), bytes);
-        while (end > 0 && text.substring(0, end).getBytes(StandardCharsets.UTF_8).length > bytes - 32) end /= 2;
-        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-        return text.substring(0, end) + "\n[超出单条上限，已截断，原长 " + text.length() + " 字符]";
+        String marker = "\n[超出单条上限，已截断，原长 " + text.length() + " 字符]";
+        int remaining = bytes - marker.getBytes(StandardCharsets.UTF_8).length;
+        if (remaining < 0) return "";
+        int end = 0;
+        while (end < text.length()) {
+            int cp = text.codePointAt(end);
+            int size = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+            if (remaining < size) break;
+            remaining -= size;
+            end += Character.charCount(cp);
+        }
+        return text.substring(0, end) + marker;
+    }
+
+    /** 只给 ApiClient 的已解析响应留有限正文；超限时保留可解析的元数据，不拼接破碎 JSON。 */
+    static String nativeResponseText(Object response, long bytes, boolean truncated, String credential) {
+        try {
+            JSONObject summary = new JSONObject().put("bytes", bytes).put("truncated", truncated);
+            if (!(response instanceof JSONObject)) return summary.put("response", JSONObject.NULL).put("bodyOmitted", true).toString();
+            // 大响应不遍历正文；保留 HTTP/业务码/消息（已在同一条日志的独立字段中）。
+            if (!truncated && bytes >= 0 && bytes <= STRUCTURED_RESPONSE_BYTES) {
+                Object clean = redactNativeResponse(response, credential, 0);
+                String complete = summary.put("bodyOmitted", false).put("response", clean).toString();
+                if (complete.getBytes(StandardCharsets.UTF_8).length <= STRUCTURED_RESPONSE_BYTES) return complete;
+            }
+            return summary.put("response", JSONObject.NULL).put("bodyOmitted", true)
+                .put("logBodyOmitted", true).toString();
+        } catch (Exception ignored) { return "[正文无法序列化]"; }
+    }
+
+    private static String maskCredential(String text, String credential) {
+        return text == null || credential == null || credential.isEmpty() ? text : text.replace(credential, HIDDEN);
+    }
+
+    private static Object redactNativeResponse(Object value, String credential, int depth) throws Exception {
+        if (depth > 24) return "[正文嵌套过深，已停止展开]";
+        if (value instanceof JSONObject) {
+            JSONObject in = (JSONObject) value, out = new JSONObject();
+            for (Iterator<String> keys = in.keys(); keys.hasNext();) {
+                String key = keys.next();
+                String name = KEY_CHARS.matcher(key.toLowerCase(Locale.ROOT)).replaceAll("");
+                boolean privateField = sensitive(key) || name.contains("authorization") || name.contains("cookie")
+                    || name.contains("password") || name.contains("secret") || name.contains("credential")
+                    || name.contains("signature") || PRIVATE_RESPONSE_FIELDS.contains(name);
+                String safeKey = clean(JWT.matcher(maskCredential(key, credential)).replaceAll(HIDDEN), 128);
+                out.put(safeKey, privateField ? HIDDEN : redactNativeResponse(in.opt(key), credential, depth + 1));
+            }
+            return out;
+        }
+        if (value instanceof JSONArray) {
+            JSONArray in = (JSONArray) value, out = new JSONArray();
+            for (int i = 0; i < in.length(); i++) out.put(redactNativeResponse(in.opt(i), credential, depth + 1));
+            return out;
+        }
+        if (value instanceof String) return clean(JWT.matcher(maskCredential((String) value, credential)).replaceAll(HIDDEN), STRUCTURED_RESPONSE_BYTES);
+        return value == null ? JSONObject.NULL : value;
     }
 
     private static String bodyText(Object value, int cap) {
@@ -528,7 +600,7 @@ public final class AppLog {
     private static Object redact(Object value, int depth, int[] budget) throws Exception {
         if (--budget[0] < 0) return "[正文过大，已停止展开]";
         if (value == null || value == JSONObject.NULL) return JSONObject.NULL;
-        if (depth > 32) return String.valueOf(value);
+        if (depth > 32) return "[正文嵌套过深，已停止展开]";
         if (value instanceof JSONObject) {
             JSONObject out = new JSONObject(); Iterator<String> keys = ((JSONObject) value).keys();
             while (keys.hasNext()) {

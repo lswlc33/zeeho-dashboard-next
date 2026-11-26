@@ -26,6 +26,7 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
 import io.github.suqi8.coui.kmp.preference.RangeSliderPreference
 import io.github.suqi8.coui.kmp.preference.SliderPreference
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
@@ -282,6 +283,10 @@ fun CouiVehicleSettingsPage(
     var editor by remember(vehicleIdentity) { mutableStateOf<VehicleSetting?>(null) }
     var editorOpen by remember(vehicleIdentity) { mutableStateOf(false) }
     var editorChoice by remember(vehicleIdentity) { mutableStateOf<Pair<VehicleSetting, String>?>(null) }
+    var seatVisibility by remember(vehicleIdentity) { mutableStateOf<CouiVehicleSettingPolicy.SeatVisibility?>(null) }
+    var seatDraft by remember(vehicleIdentity) { mutableStateOf<SeatVisibilityEdit?>(null) }
+    var seatSaving by remember(vehicleIdentity) { mutableStateOf(false) }
+    var ae4SheetOpen by remember(vehicleIdentity) { mutableStateOf(false) }
 
     var tireBandSheet by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandEdit by remember(vehicleIdentity) { mutableStateOf<TireBandEdit?>(null) }
@@ -309,11 +314,23 @@ fun CouiVehicleSettingsPage(
     var expandedCsv by rememberSaveable(vehicleIdentity) { mutableStateOf("") }
     fun isGroupExpanded(name: String): Boolean = expandedCsv.split(',').any { it == name }
 
+    val localIdentity = state.tireBandIdentity()
+    val sharedVehicle = localIdentity.shared
+    LaunchedEffect(localIdentity) {
+        if (vin.isBlank() || state.demo) return@LaunchedEffect
+        val mode = withContext(Dispatchers.IO) { NativeStore.seatVisibilityFor(context, vin) }
+        if (repository.state.value.tireBandIdentity() == localIdentity) {
+            seatVisibility = CouiVehicleSettingPolicy.SeatVisibility.fromKey(mode)
+        }
+    }
+
     LaunchedEffect(vehicleIdentity, reload) {
         if (state.vehicle == null) return@LaunchedEffect
         loading = true; status = ""
         // 极速入口只认本次成功回读，刷新失败后不得继续借用上次读数放行。
         speedReadValid = false
+        home = null
+        ae4SheetOpen = false
         try {
             val (items, info, vehicleHome, powers) = coroutineScope {
                 val itemsRequest = async { repository.call("vehicle_set_items") }
@@ -326,11 +343,12 @@ fun CouiVehicleSettingsPage(
             if (repository.state.value.accountEpoch != state.accountEpoch ||
                 repository.state.value.vehicleEpoch != state.vehicleEpoch ||
                 repository.state.value.selectedVin != vin || repository.state.value.vehicle?.ownerAccountId != state.vehicle?.ownerAccountId) return@LaunchedEffect
+            home = (vehicleHome.data as? JSONObject)?.takeIf { vehicleHome.ok && it.optString("vinNo") == vin }
             if (!items.ok || items.data !is JSONArray || !info.ok || info.data !is JSONObject) {
                 status = context.getString(R.string.cv_read_error)
             } else {
                 capabilities = (0 until items.array().length()).mapNotNull(items.array()::optJSONObject)
-                values = info.obj(); speedReadValid = true; home = vehicleHome.data as? JSONObject
+                values = info.obj(); speedReadValid = true
                 chargeOptions = parseChargePowerOptions(if (powers.ok) powers.data else null)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -360,27 +378,29 @@ fun CouiVehicleSettingsPage(
         return values.vehicleSettingValue(spec.key)
     }
 
+    val confirmedModel = home?.optString("vehicleType").orEmpty()
+    val ae4Available = CouiTireSpeedPolicy.editable(localIdentity) &&
+        CouiVehicleSettingPolicy.ae4ControllerSupported(confirmedModel)
+
     fun supported(spec: VehicleSetting): Boolean {
-        // 三个模式分别以真实有效当前值门禁，能力表、预设范围都不能替代回读。
-        if (spec.bodyKind.startsWith("speed:")) {
-            if (!CouiVehicleSettingPolicy.canEditValue(valueOf(spec), spec.bodyKind)) return false
-        }
+        if (spec.bodyKind.startsWith("speed:")) return !state.demo && !sharedVehicle &&
+            CouiVehicleSettingPolicy.modeTopSpeedSupported(confirmedModel, capabilities.any { cap ->
+                cap.optString("functionCode") in spec.capabilities && cap.opt("isSupport") == true &&
+                    cap.opt("isSupportSetting") != false
+            }, valueOf(spec))
         // 演示模式保留全部行供查看，实际写入仍由确认与仓库门禁拒绝。
         if (state.demo) return true
         // 分享车 / 非属主：整页只读（能力表照常显示，但一律置灰）。
-        val shared = state.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")
-        if (shared) return false
-        // 仍属 AE7 专属的双电动力、灯效等行保留车型门禁，极速与充电不再限车型。
+        if (sharedVehicle) return false
+        // 仍属 AE7 专属的双电动力、灯效等行保留车型门禁，充电不限车型。
         // 注意不再据此「整行隐藏」——用户要求全显后置灰。
-        if (spec.modelAe7 && home?.orEmptyModelIsAe7() != true) return false
+        if (spec.modelAe7 && !CouiVehicleSettingPolicy.isAe7(confirmedModel)) return false
         // 管理面板没有单独的开关回读；由导航目标负责自己的接口和二次确认。
         if (spec.bodyKind in setOf("share", "nfc")) {
             val reportedSupport = capabilities.filter { it.optString("functionCode") in spec.capabilities }
                 .map { it.opt("isSupport") as? Boolean }
-            return CouiVehicleSettingPolicy.managementPanelSupported(shared, reportedSupport)
+            return CouiVehicleSettingPolicy.managementPanelSupported(sharedVehicle, reportedSupport)
         }
-        // 当前值已确认的极速行仍沿用原预设/自定义范围，不额外依赖能力表。
-        if (spec.bodyKind.startsWith("speed:")) return true
         // Shared rows are never granted write access merely because another row was supported.
         if (spec.key == "radarRcw") {
             val direct = capabilities.firstOrNull { it.optString("functionCode") == "RADAR_RCW" }
@@ -457,7 +477,7 @@ fun CouiVehicleSettingsPage(
             if (write.setting.bodyKind.startsWith("speed:")) { values = before.obj(); speedReadValid = true }
             if (write.setting.bodyKind.startsWith("speed:") &&
                 CouiTireSpeedPolicy.currentSpeed(before.obj().opt(write.setting.key)) == null) {
-                values = before.obj(); status = context.getString(R.string.ctsp_speed_unavailable); return
+                values = before.obj(); status = context.getString(R.string.cvs_speed_not_applicable); return
             }
             val currentSpecValue = comparisonValue(before.obj(), write.setting)
             if (currentSpecValue != write.before) { values = before.obj(); status = context.getString(R.string.cv_current_changed); return }
@@ -561,6 +581,39 @@ fun CouiVehicleSettingsPage(
         refreshing = pullRefreshing,
         onRefresh = onPullRefresh,
         overlays = {
+            val seatEdit = seatDraft
+            CouiSeatVisibilitySheet(
+                edit = seatEdit?.takeIf { it.identity == localIdentity },
+                saving = seatSaving,
+                current = seatVisibility,
+                onDismiss = { if (!seatSaving) seatDraft = null },
+                onChoose = { seatDraft = seatEdit?.copy(mode = it) },
+                onSave = save@{
+                    val edit = seatDraft ?: return@save
+                    if (seatSaving || repository.state.value.tireBandIdentity() != edit.identity) return@save
+                    seatSaving = true
+                    scope.launch {
+                        try {
+                            val saved = withContext(Dispatchers.IO) {
+                                if (repository.state.value.tireBandIdentity() != edit.identity) false
+                                else NativeStore.setSeatVisibility(context, edit.native, edit.mode.key)
+                            }
+                            if (repository.state.value.tireBandIdentity() != edit.identity) return@launch
+                            if (saved) {
+                                seatVisibility = edit.mode
+                                seatDraft = null
+                                withContext(Dispatchers.IO) {
+                                    runCatching { ShortcutHelper.ensure(context) }
+                                    runCatching { WidgetProviders.updateAll(context) }
+                                }
+                            } else status = context.getString(if (NativeStore.receiptState(edit.native) != 1)
+                                R.string.cv_stale else R.string.cvs_seat_save_failed)
+                        } finally { seatSaving = false }
+                    }
+                },
+            )
+            CouiAe4ControllerOptionsSheet(show = ae4SheetOpen && ae4Available && !loading,
+                onDismiss = { ae4SheetOpen = false })
             val tireEdit = tireBandEdit
             var frontRange by remember(tireEdit, tireBandSheet) {
                 mutableStateOf((tireEdit?.front ?: CouiTireSpeedPolicy.defaultBand).let { it.low.toFloat()..it.high.toFloat() })
@@ -712,6 +765,8 @@ fun CouiVehicleSettingsPage(
         // 仪表设置 / 音效 这两组即使云端项被「设置页优化」全部移除，也仍带工具入口
         // （投屏/壁纸/固件、自定义音效），必须照常显示，否则这些二级入口会跟着消失。
         fun extraEntries(group: VehicleGroup): Int = when (group) {
+            VehicleGroup.Key -> 1
+            VehicleGroup.Ride -> if (ae4Available) 1 else 0
             VehicleGroup.Meter -> 3
             VehicleGroup.Sound -> 1
             else -> 0
@@ -765,7 +820,7 @@ fun CouiVehicleSettingsPage(
                                     val issue = CouiSettingDisplayPolicy.issue(
                                         shared = !state.demo && state.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true"),
                                         loaded = values != null || spec.bodyKind == "tire_band",
-                                        modelAllowed = state.demo || !spec.modelAe7 || home?.orEmptyModelIsAe7() == true,
+                                        modelAllowed = state.demo || !spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(confirmedModel),
                                         supported = usable || (missing && !denied),
                                         missingValue = missing,
                                         invalidValue = !actionOnly && raw.isNotBlank() && when (spec.control) {
@@ -789,11 +844,18 @@ fun CouiVehicleSettingsPage(
                                         spec.bodyKind == "button_test" -> context.getString(R.string.cvp_button_test_hint)
                                         spec.bodyKind == "easy" -> context.getString(R.string.csd_easy_hint)
                                         spec.rowKey == "easyReadyGoV2" -> context.getString(R.string.csd_easy_two_hint)
-                                        spec.bodyKind.startsWith("speed:") && raw.isBlank() -> context.getString(R.string.ctsp_speed_unavailable)
                                         spec.bodyKind == "chargePower" -> context.getString(R.string.csd_charge_power_hint)
                                         else -> null
                                     }
-                                    val descriptor = settingDescriptor(spec, raw, issue, explanation, context)
+                                    val descriptor = if (spec.bodyKind.startsWith("speed:")) {
+                                        val primary = when {
+                                            !state.demo && sharedVehicle -> context.getString(R.string.cvs_speed_shared)
+                                            loading -> null
+                                            !usable -> context.getString(R.string.cvs_speed_not_applicable)
+                                            else -> settingValueLabel(spec, raw, context)
+                                        }
+                                        listOfNotNull(primary, context.getString(R.string.cvs_speed_ae7_only)).joinToString("\n")
+                                    } else settingDescriptor(spec, raw, issue, explanation, context)
                                     if (spec.bodyKind == "tire_band") {
                                         // 原版 local_tire_band：本机胎压警戒区间（不写车机）。
                                         // 交互按用户要求：行内只显示当前区间，点行展开底部面板，
@@ -899,6 +961,32 @@ fun CouiVehicleSettingsPage(
                                 // 原版把「车机投屏 / 车机壁纸 / 仪表固件」放在仪表设置组内，
                                 // 「自定义音效」放在音效组内（model.js 的 local_* 行）。这里按同一归属追加。
                                 when (group) {
+                                    VehicleGroup.Key -> item(key = "local-seat-visibility") {
+                                        val mode = seatVisibility
+                                        ArrowPreference(
+                                            title = stringResource(R.string.cvs_seat_title),
+                                            summary = mode?.let { stringResource(seatVisibilityLabel(it)) },
+                                            enabled = mode != null && CouiTireSpeedPolicy.editable(localIdentity) && !seatSaving,
+                                            onClick = {
+                                                val receipt = NativeStore.receiptSnapshot()
+                                                if (mode == null || receipt == null ||
+                                                    repository.state.value.tireBandIdentity() != localIdentity ||
+                                                    !localIdentity.matchesSeatReceipt(receipt)) {
+                                                    status = context.getString(R.string.cv_stale)
+                                                } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode)
+                                            },
+                                        )
+                                    }
+                                    VehicleGroup.Ride -> if (ae4Available) item(key = "local-ae4-controller") {
+                                        ArrowPreference(
+                                            title = stringResource(R.string.cvs_ae4_title),
+                                            summary = stringResource(R.string.cvs_ae4_readonly),
+                                            enabled = !loading,
+                                            onClick = {
+                                                if (repository.state.value.tireBandIdentity() == localIdentity) ae4SheetOpen = true
+                                            },
+                                        )
+                                    } else Unit
                                     VehicleGroup.Meter -> {
                                         item(key = "action-cast") { ArrowPreference(title = stringResource(R.string.cm_cast_title),
                                             summary = stringResource(R.string.cv_tool_cast_hint), onClick = { onOpen("cast") }) }
@@ -1091,7 +1179,7 @@ private fun CouiVehicleSettingEditor(
         title = spec?.let { stringResource(it.title) },
         subtitle = when {
             spec?.noState == true -> stringResource(R.string.cvp_phone_unknown)
-            speed -> stringResource(R.string.cvp_speed_custom_hint)
+            speed -> stringResource(R.string.cvs_speed_ae7_only) + "\n" + stringResource(R.string.cvp_speed_custom_hint)
             else -> stringResource(R.string.cvp_button_test_warning)
         },
         onDismiss = onDismiss,
@@ -1148,7 +1236,6 @@ private fun JSONObject?.vehicleSettingValue(key: String): String {
     }
 }
 
-private fun JSONObject.orEmptyModelIsAe7(): Boolean = optString("vehicleType").uppercase().replace(" ", "").startsWith("AE7")
 
 /**
  * 行的当前值（与页面里的 valueOf 同一口径，供写前快照 / 回读核对使用）。
@@ -1326,3 +1413,78 @@ private fun TireBandSlider(
 
 private fun tireBandSummary(context: android.content.Context, front: CouiTireSpeedPolicy.Band, rear: CouiTireSpeedPolicy.Band): String =
     context.getString(R.string.csd_tire_band_summary, front.low, front.high, rear.low, rear.high)
+
+private data class SeatVisibilityEdit(
+    val identity: CouiTireSpeedPolicy.EditIdentity,
+    val native: NativeStore.Session,
+    val mode: CouiVehicleSettingPolicy.SeatVisibility,
+)
+
+private fun CouiTireSpeedPolicy.EditIdentity.matchesSeatReceipt(session: NativeStore.Session): Boolean {
+    val account = account ?: return false
+    val owner = owner ?: return false
+    return CouiTireSpeedPolicy.editable(this) && session.vehicleReady() && session.vin == vin &&
+        session.accountId == account.id && session.token == account.token && session.uid == account.userId &&
+        session.vehicleAccountId == owner.id && session.vehicleToken == owner.token && session.vehicleUid == owner.userId &&
+        NativeStore.receiptState(session) == 1
+}
+
+private fun seatVisibilityLabel(mode: CouiVehicleSettingPolicy.SeatVisibility): Int = when (mode) {
+    CouiVehicleSettingPolicy.SeatVisibility.ShowAll -> R.string.cvs_seat_show_all
+    CouiVehicleSettingPolicy.SeatVisibility.HideStatus -> R.string.cvs_seat_hide_status
+    CouiVehicleSettingPolicy.SeatVisibility.HideOpenAction -> R.string.cvs_seat_hide_action
+    CouiVehicleSettingPolicy.SeatVisibility.HideAll -> R.string.cvs_seat_hide_all
+}
+
+@Composable
+private fun CouiSeatVisibilitySheet(
+    edit: SeatVisibilityEdit?,
+    saving: Boolean,
+    current: CouiVehicleSettingPolicy.SeatVisibility?,
+    onDismiss: () -> Unit,
+    onChoose: (CouiVehicleSettingPolicy.SeatVisibility) -> Unit,
+    onSave: () -> Unit,
+) {
+    CouiBottomSheet(show = edit != null, title = stringResource(R.string.cvs_seat_title),
+        subtitle = stringResource(R.string.cvs_seat_hint), onDismiss = onDismiss) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            CardListGroup {
+                CouiVehicleSettingPolicy.SeatVisibility.entries.forEach { option ->
+                    item(key = option.key) {
+                        RadioButtonPreference(title = stringResource(seatVisibilityLabel(option)),
+                            selected = option == edit?.mode, enabled = edit != null && !saving,
+                            onClick = { onChoose(option) })
+                    }
+                }
+            }
+        }
+        DialogButtonBar(
+            negative = DialogButtonBarAction(stringResource(R.string.cv_cancel), enabled = !saving, onClick = onDismiss),
+            positive = DialogButtonBarAction(stringResource(R.string.cvs_save_local),
+                enabled = edit != null && edit.mode != current && !saving, onClick = onSave),
+        )
+    }
+}
+
+/** 旧版只有 BLE 配置写入，没有已证实的参数回读；这里只迁移入口与已知档位。 */
+@Composable
+private fun CouiAe4ControllerOptionsSheet(show: Boolean, onDismiss: () -> Unit) {
+    CouiBottomSheet(show = show, title = stringResource(R.string.cvs_ae4_title),
+        subtitle = stringResource(R.string.cvs_ae4_hint), onDismiss = onDismiss) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            CardListGroup {
+                item(key = "voltage") {
+                    BasicComponent(title = stringResource(R.string.cvs_ae4_voltage),
+                        summary = CouiVehicleSettingPolicy.ae4VoltageOptions.joinToString(" / ") { "$it V" })
+                }
+                item(key = "current") {
+                    val factory = stringResource(R.string.cvs_ae4_factory)
+                    BasicComponent(title = stringResource(R.string.cvs_ae4_current),
+                        summary = CouiVehicleSettingPolicy.ae4CurrentOptions.joinToString(" / ") {
+                            if (it == null) factory else "$it A"
+                        })
+                }
+            }
+        }
+    }
+}

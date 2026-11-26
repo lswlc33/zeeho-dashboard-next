@@ -71,7 +71,12 @@ import io.github.suqi8.coui.kmp.icon.extended.Layers
 import androidx.compose.animation.togetherWith
 
 @Composable
-fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDarkChanged: (Boolean) -> Unit) {
+fun CouiDashboard(
+    repository: CouiRepository,
+    backgroundRequest: Int = 0,
+    foregroundOpen: Int = 0,
+    onDarkChanged: (Boolean) -> Unit,
+) {
     val state by repository.state.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // 「我的」页要显示骑行分析；它不在默认刷新批次里，切到该页且有车时单独拉一次。
@@ -92,6 +97,8 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
     fun popRoute() { routeHistory = CouiRoutePolicy.back(routeHistory) }
     LaunchedEffect(backgroundRequest) { if (backgroundRequest > 0) openRoute("background") }
     val context = LocalContext.current
+    val updates = remember(context) { updateActivity(context)?.let(::CouiUpdateDialogsState) }
+    val updateTip = rememberCouiStartupUpdateTip(foregroundOpen, updates)
     val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
     var dark by remember { mutableStateOf(preferences.getBoolean("dark", false)) }
     // 普通明暗模式通过 COUI 的 themeColor 设强调色，保留官方的页面与卡片底色。
@@ -135,6 +142,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
         // 控制按钮/浮动栏的材质层；LocalSquircleEnabled 让圆角走超椭圆而非普通圆弧。
         CompositionLocalProvider(
             LocalCouiBlurEnabled provides true,
+            LocalCouiUpdateDialogs provides updates,
             io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides true,
             io.github.suqi8.coui.kmp.squircle.LocalSquircleEnabled provides true,
         ) {
@@ -143,6 +151,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
         // 沉浸式底栏：底栏不再作为 Scaffold 的 bottomBar（那会给内容留一条实心占位），
         // 改成叠在内容之上的悬浮胶囊，页面列表滚到它下面透出内容（与原网页 .tabbar 一致）。
         Scaffold(snackbarHost = { SnackbarHost(state = snackbar) }) { padding ->
+            CouiSystemDialogs(updates, foregroundOpen)
             val modifier = Modifier.fillMaxSize()
             // 每次从子页打开另一页都压栈；返回只弹一层，保留原来的入口页和标签页。
             val navStack = routeHistory.map { CouiRoute(it) }
@@ -161,7 +170,9 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                 id in setOf("background", "notifications", "widgets") -> CouiSystemPage(id, repository, { popRoute() }, modifier)
                 id == "vehicle_share" -> CouiVehicleSharePage(repository, { popRoute() }, modifier)
                 id == "vehicle_nfc" -> CouiNfcPage(repository, { popRoute() }, modifier)
-                id == "wallpapers" -> CouiWallpaperPage(repository, { popRoute() }, modifier)
+                id == "wallpapers" -> CouiWallpaperPage(repository, { popRoute() }, modifier,
+                    onOpenExperimental = { openRoute("wallpaper_experimental") })
+                id == "wallpaper_experimental" -> CouiWallpaperExperimentalPage(repository, { popRoute() }, modifier)
                 // 车辆立绘 / 3D 模型（原版 app/vehicle-style.js）：数据全来自 vehicle_home，
                 // 只读不写，所以直接把当前 state 传进去，不额外拉接口。
                 id == "vehicle_model" -> CouiVehicleModelPage(state, { popRoute() }, modifier,
@@ -193,10 +204,12 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                     ) { page ->
                         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                             if (searchState.isContentVisible) {
-                                CouiSettingsContent(state, { openRoute(it) }, Modifier.padding(page.contentPadding).topAppBarSearchContent(searchState))
+                                CouiSettingsContent(state, { openRoute(it) },
+                                    Modifier.couiPageScroll(page).topAppBarSearchContent(searchState), page.contentPadding)
                             }
                             if (searchState.isResultsVisible) {
-                                CouiSettingsResults(state, query, { openRoute(it) }, Modifier.padding(page.contentPadding).topAppBarSearchResults(searchState))
+                                CouiSettingsResults(state, query, { openRoute(it) },
+                                    Modifier.couiPageScroll(page).topAppBarSearchResults(searchState), page.contentPadding)
                             }
                         }
                     }
@@ -240,6 +253,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                         when (page) {
                             0 -> CouiHomePage(state, repository, { openRoute(it) }, Modifier.fillMaxSize(),
                                 active = route.isEmpty() && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
+                                topTip = updateTip,
                                 onDemoChanged = { enabled -> scope.launch { repository.demoMode(enabled) } },
                                 onDarkChanged = { dark = it; preferences.edit().putBoolean("dark", it).apply() },
                                 themeMode = themeMode,

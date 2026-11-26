@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmc_step_wifi">1. Connect to vehicle Wi-Fi</string>
+    <string name="cmc_step_projection">2. Allow screen capture</string>
+    <string name="cmc_step_cast">3. Start casting</string>
+    <string name="cmc_wifi_prepare">Park first and leave the vehicle display on its casting screen.</string>
+    <string name="cmc_load_profile">Read casting details for the selected vehicle</string>
+    <string name="cmc_loading_profile">Reading vehicle details…</string>
+    <string name="cmc_profile_unavailable">No valid casting details found. Paste the QR code text from the vehicle display.</string>
+    <string name="cmc_wifi_auto">Connect automatically</string>
+    <string name="cmc_wifi_auto_hint">Connect to the selected vehicle using Wi-Fi Direct</string>
+    <string name="cmc_wifi_connecting">Connecting to the vehicle…</string>
+    <string name="cmc_wifi_auto_failed">Automatic connection failed. Check the log below or connect manually.</string>
+    <string name="cmc_wifi_cancelled">Automatic connection canceled.</string>
+    <string name="cmc_wifi_manual">Connect manually</string>
+    <string name="cmc_wifi_hide_manual">Hide manual connection details</string>
+    <string name="cmc_wifi_manual_needs_profile">Read the vehicle casting details or paste and verify its QR code text first.</string>
+    <string name="cmc_wifi_ssid">Vehicle Wi-Fi name</string>
+    <string name="cmc_wifi_password">Vehicle Wi-Fi password</string>
+    <string name="cmc_copy_ssid">Copy Wi-Fi name</string>
+    <string name="cmc_copy_password">Copy Wi-Fi password</string>
+    <string name="cmc_copied">Copied</string>
+    <string name="cmc_wifi_settings">Open system Wi-Fi settings</string>
+    <string name="cmc_wifi_settings_failed">Could not open Wi-Fi settings. Open them from the Settings app.</string>
+    <string name="cmc_wifi_check">Check vehicle Wi-Fi connection</string>
+    <string name="cmc_wifi_unverified">Vehicle Wi-Fi could not be verified. Check the selected network, location permission and location services.</string>
+    <string name="cmc_wifi_verified">Vehicle Wi-Fi verified. Casting has not started.</string>
+    <string name="cmc_wifi_required">Waiting for the vehicle Wi-Fi connection</string>
+    <string name="cmc_wifi_in_use">See the casting stage below for connection status</string>
+    <string name="cmc_wifi_lost">Vehicle Wi-Fi disconnected. Reconnect to continue.</string>
+    <string name="cmc_projection_waiting">Waiting for screen capture approval…</string>
+    <string name="cmc_log_title">Detailed log</string>
+    <string name="cmc_log_empty">No casting logs yet.</string>
+</resources>

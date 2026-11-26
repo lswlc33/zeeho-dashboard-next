@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehowebnext
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -22,8 +23,9 @@ fun CouiSettingsContent(
     state: CouiState,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
-    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(contentPadding)) {
         PreferenceCategory(title = stringResource(R.string.cf_group_account))
         Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             CardListGroup {
@@ -72,13 +74,14 @@ fun CouiSettingsResults(
     query: String,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val keyword = query.trim()
     val hits = CouiSettingDisplayPolicy.featureEntries(CouiFeatureCatalog.entries, CouiFeatureEntry::id).filter { feature ->
         keyword.isEmpty() || stringResource(feature.title).contains(keyword, ignoreCase = true) ||
             settingFeatureSummary(feature).orEmpty().contains(keyword, ignoreCase = true)
     }
-    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
+    Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(contentPadding)) {
         if (hits.isEmpty()) {
             EmptyState(title = stringResource(R.string.coui_search_empty), modifier = Modifier.fillMaxWidth().padding(top = 32.dp))
         } else {

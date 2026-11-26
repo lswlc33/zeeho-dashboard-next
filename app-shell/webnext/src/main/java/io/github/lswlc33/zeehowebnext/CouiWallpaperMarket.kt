@@ -70,6 +70,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.FavoritesFill
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.icon.extended.Reply
+import io.github.suqi8.coui.kmp.icon.extended.Tune
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.InputPreference
@@ -148,6 +149,8 @@ private data class MarketManifest(
     val canvasH: Int,
     val boxW: Int,
     val boxH: Int,
+    val boxLeft: Double,
+    val boxTop: Double,
     val layers: List<MarketLayer>,
     val previews: Boolean,
 )
@@ -670,7 +673,7 @@ private fun marketManifest(raw: JSONObject?): MarketManifest? {
     // speed 层复用 main 源图时必须与整屏同尺寸，否则渲染会变形。
     if (layers.size == 2 && layers[1].source == "main" &&
         (layers[1].width != layers[0].width || layers[1].height != layers[0].height)) return null
-    return MarketManifest(v, name, canvasW, canvasH, boxW, boxH, layers, raw.optString("previews") == "webp")
+    return MarketManifest(v, name, canvasW, canvasH, boxW, boxH, left, top, layers, raw.optString("previews") == "webp")
 }
 
 private fun marketSize(value: Double): Int? =
@@ -964,6 +967,7 @@ fun CouiWallpaperMarketTab(
     onSwitchTab: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenExperimental: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
@@ -1420,6 +1424,9 @@ fun CouiWallpaperMarketTab(
             )
         },
         actions = {
+            if (onOpenExperimental != null) IconButton(onClick = onOpenExperimental) {
+                Icon(COUIIcons.Tune, stringResource(R.string.cw_exp_entry))
+            }
             if (identity.isNotEmpty()) {
                 // 回复提醒入口：有未读时带角标，点开拉一次列表（原版 /me/replies）。
                 IconButton(onClick = { ui.repliesOpen = true; loadReplies() }) {
@@ -1495,14 +1502,7 @@ fun CouiWallpaperMarketTab(
                 title = preview?.name,
                 onDismissRequest = { ui.preview = null },
                 customContent = {
-                    if (preview != null) Box(Modifier.padding(horizontal = 16.dp)) {
-                        MarketThumb(
-                            url = preview.previews["main"].orEmpty().ifEmpty { preview.thumbnail },
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1024f / 600f)
-                                .clip(RoundedCornerShape(16.dp)).background(COUITheme.colorScheme.container8),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
+                    if (preview != null) MarketInstrumentPreview(preview, Modifier.padding(horizontal = 16.dp))
                 },
             ) {
                 DialogButtonBar(negative = null,
@@ -1839,12 +1839,31 @@ private fun MarketStat(
     }
 }
 
+@Composable
+private fun MarketInstrumentPreview(item: MarketItem, modifier: Modifier = Modifier) {
+    val mainUrl = item.previews["main"].orEmpty().ifEmpty { item.images["main"].orEmpty() }
+    val speedUrl = item.previews["speed"].orEmpty().ifEmpty { item.images["speed"].orEmpty() }
+    val canvas = item.manifest?.let { WallpaperCanvas(it.canvasW, it.canvasH) }
+    val box = item.manifest?.let {
+        WallpaperSpeedBox(it.boxW.toDouble(), it.boxH.toDouble(), it.boxLeft, it.boxTop)
+            .takeIf { b -> b.left >= 0 && b.top >= 0 && b.left + b.width <= it.canvasW && b.top + b.height <= it.canvasH }
+    }
+    // 旧记录只有拼合图时原样显示，不再重复叠一次速度卡。
+    val showSpeed = speedUrl.isNotBlank() && (mainUrl.isNotBlank() || item.preview.isBlank())
+    WallpaperInstrumentPreview(canvas, showSpeed, modifier, speedBox = box,
+        main = { slot ->
+            if (mainUrl.isNotBlank() || !showSpeed) MarketThumb(mainUrl.ifEmpty { item.preview }.ifEmpty { item.thumbnail }, slot,
+                description = stringResource(R.string.cw_main_area))
+        },
+        speed = { slot -> MarketThumb(speedUrl, slot, description = stringResource(R.string.cw_speed_area)) })
+}
+
 /** 缩略图 / 预览：复用车辆图缓存（HTTPS-only、限 3MiB、禁跳转），失败留提示不炸布局。 */
 @Composable
 private fun MarketThumb(
     url: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop,
+    description: String? = null,
 ) {
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     var failed by remember(url) { mutableStateOf(false) }
@@ -1858,8 +1877,7 @@ private fun MarketThumb(
     }
     val image = bitmap?.asImageBitmap()
     if (image != null) {
-        Image(bitmap = image, contentDescription = null, contentScale = contentScale,
-            modifier = modifier.padding(2.dp))
+        Image(bitmap = image, contentDescription = description, contentScale = ContentScale.Crop, modifier = modifier)
     } else if (failed) {
         Box(modifier, contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.mk_image_failed), style = COUITheme.textStyles.bodyXS,
@@ -1943,22 +1961,7 @@ private fun MarketDetailContent(
                     modifier = Modifier.fillMaxWidth(), progress = progress)
             }
         }
-        // 大图：预览 WebP 优先；旧方案退回原图（超过 3MiB 会显示加载失败，不伪造内容）。
-        val mainUrl = item.previews["main"].orEmpty().ifEmpty { item.images["main"].orEmpty() }
-            .ifEmpty { item.preview }
-        Box(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).aspectRatio(1024f / 600f)
-                .clip(RoundedCornerShape(16.dp)).background(COUITheme.colorScheme.container8),
-            contentAlignment = Alignment.Center,
-        ) { MarketThumb(url = mainUrl, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-        val speedUrl = item.previews["speed"].orEmpty().ifEmpty { item.images["speed"].orEmpty() }
-        if (speedUrl.isNotBlank()) {
-            Box(
-                Modifier.fillMaxWidth(0.42f).padding(horizontal = 16.dp).aspectRatio(307f / 460f)
-                    .clip(RoundedCornerShape(12.dp)).background(COUITheme.colorScheme.container8),
-                contentAlignment = Alignment.Center,
-            ) { MarketThumb(url = speedUrl, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-        }
+        MarketInstrumentPreview(item, Modifier.padding(horizontal = 16.dp))
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,

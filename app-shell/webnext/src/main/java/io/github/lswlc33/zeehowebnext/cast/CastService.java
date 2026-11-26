@@ -193,6 +193,7 @@ public final class CastService extends Service implements
     private volatile String tier = CastTiers.DEFAULT_TIER;
     private volatile int retries;
     private volatile boolean projectionReady;
+    private volatile java.util.function.BooleanSupplier ownerCurrent;
 
     private CastProfile profile;
     private CastTiers.Caps caps = new CastTiers.Caps();
@@ -236,11 +237,22 @@ public final class CastService extends Service implements
         }
     };
 
+    private final Runnable ownerCheck = new Runnable() {
+        @Override public void run() {
+            if (!sessionActive || ownerCurrent == null) return;
+            if (!ownerIsCurrent(ownerCurrent)) {
+                stopSession("cast-owner-changed");
+                return;
+            }
+            mainHandler.postDelayed(this, 1000L);
+        }
+    };
+
     private final Runnable retryTask = new Runnable() {
         @Override
         public void run() {
             CastP2pLink link = p2p;
-            if (!sessionActive || link == null) {
+            if (!currentSession(sessionId) || link == null) {
                 return;
             }
             endingMedia.set(false);
@@ -315,6 +327,10 @@ public final class CastService extends Service implements
 
     /** 启动一次投屏会话；{@code optionsJson} 见 README 的桥契约。 */
     public static boolean startSession(Context context, String optionsJson) {
+        return startSession(context, optionsJson, null);
+    }
+
+    public static boolean startSession(Context context, String optionsJson, java.util.function.BooleanSupplier ownerCurrent) {
         CastService current = instance;
         if (current == null || !isProjectionReady()) return false;
         Intent intent = new Intent(context, CastService.class).setAction(ACTION_START);
@@ -322,7 +338,7 @@ public final class CastService extends Service implements
         // 必须走 onMain：handleStart 只在主线程改状态机。以前非主线程只 post 就立刻返回
         // sessionActive（此时还是 false），调用方会把「其实已经开始」判成失败。
         Boolean started = current.onMain(() -> {
-            current.handleStart(intent);
+            current.handleStart(intent, ownerCurrent);
             return current.sessionActive;
         }, Boolean.FALSE);
         return Boolean.TRUE.equals(started);
@@ -483,6 +499,10 @@ public final class CastService extends Service implements
     /* ================= 会话启动 ================= */
 
     private void handleStart(Intent intent) {
+        handleStart(intent, null);
+    }
+
+    private void handleStart(Intent intent, java.util.function.BooleanSupplier ownerGuard) {
         if (sessionActive) {
             emitError(CastErrors.SESSION_ACTIVE, "session already running");
             return;
@@ -503,7 +523,12 @@ public final class CastService extends Service implements
             rejectStart(CastErrors.QR_INVALID, "invalid profile");
             return;
         }
-        if (parsed == null && CastP2pLink.connectedWifiRoute(this, null) == null) {
+        boolean requireConnectedTarget = options.optBoolean("requireConnectedTarget", false);
+        if (requireConnectedTarget && (ownerGuard == null || !ownerIsCurrent(ownerGuard))) {
+            rejectStart(CastErrors.SECURITY_ERROR, "cast owner changed");
+            return;
+        }
+        if (parsed == null && (requireConnectedTarget || CastP2pLink.connectedWifiRoute(this, null) == null)) {
             rejectStart(CastErrors.VEHICLE_STATUS_UNAVAILABLE, "connect vehicle Wi-Fi or pair first");
             return;
         }
@@ -557,7 +582,9 @@ public final class CastService extends Service implements
         sessionId = sessionSerial.incrementAndGet();
         transportSerial.incrementAndGet();
         endingMedia.set(false);
+        ownerCurrent = ownerGuard;
         sessionActive = true;
+        if (ownerGuard != null) mainHandler.postDelayed(ownerCheck, 1000L);
         if (!startForegroundCompat(buildNotification("正在连接车机"))) {
             rejectStart(CastErrors.SECURITY_ERROR, "foreground rejected");
             return;
@@ -590,11 +617,17 @@ public final class CastService extends Service implements
             @Override public void onLog(String event, JSONObject details) { record(diagnosticRun, event, details); }
         }, sessionSerial);
         p2p = link;
-        link.start(profile, sessionId);
+        if (requireConnectedTarget) link.startOnConnectedWifi(profile, sessionId);
+        else link.start(profile, sessionId);
     }
 
     private boolean currentSession(long sid) {
-        return sessionActive && sessionId == sid && sessionSerial.get() == sid;
+        return sessionActive && sessionId == sid && sessionSerial.get() == sid && ownerIsCurrent(ownerCurrent);
+    }
+
+    private static boolean ownerIsCurrent(java.util.function.BooleanSupplier guard) {
+        try { return guard == null || guard.getAsBoolean(); }
+        catch (RuntimeException ignored) { return false; }
     }
 
     private void postSession(long sid, Runnable action) {
@@ -663,6 +696,8 @@ public final class CastService extends Service implements
 
     /** 关闭 socket → 停编码器；可重复调用。 */
     private void teardown() {
+        mainHandler.removeCallbacks(ownerCheck);
+        ownerCurrent = null;
         transportSerial.incrementAndGet();
         mainHandler.removeCallbacks(mediaLostTask);
         CastP2pLink link = p2p;
@@ -895,7 +930,11 @@ public final class CastService extends Service implements
                 final CastFramePuller puller = new CastFramePuller(new CastFramePuller.Host() {
                     private boolean current() { return currentSession(sid) && transportSerial.get() == transport && framePuller == holder[0]; }
                     @Override public boolean isCasting() { return current() && CastService.this.isCasting(); }
-                    @Override public CastEncoder.Frame pollFrame(long timeout) { return current() ? CastService.this.pollFrame(timeout) : null; }
+                    @Override public CastEncoder.Frame pollFrame(long timeout) {
+                        if (!current()) return null;
+                        CastEncoder.Frame frame = CastService.this.pollFrame(timeout);
+                        return current() ? frame : null;
+                    }
                     @Override public void requestKeyFrame() { if (current()) CastService.this.requestKeyFrame(); }
                     @Override public void onFrameSent(int bytes, boolean key) { postSession(sid, () -> { if (current()) CastService.this.onFrameSent(bytes, key); }); }
                     @Override public void onEmptyPull() { if (current()) CastService.this.onEmptyPull(); }

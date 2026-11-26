@@ -1320,19 +1320,42 @@ final class NativeStore {
     }
 
     /** 状态与坐垫入口分别隐藏，不改真实 seat 状态；未配置车辆默认仍展示。 */
-    static boolean hideSeatStatusFor(Context c, String vin) {
+    static String seatVisibilityFor(Context c, String vin) {
         synchronized (LOCK) {
-            if (vin == null || vin.isEmpty()) return false;
+            if (vin == null || vin.isEmpty()) return "off";
             String mode = seatHideModesVins(c).get(vin);
-            return "status".equals(mode) || "all".equals(mode);
+            return mode == null ? "off" : mode;
         }
     }
 
+    static Runnable observeSeatVisibility(Context c, Runnable onChange) {
+        SharedPreferences prefs = sp(c);
+        SharedPreferences.OnSharedPreferenceChangeListener listener = (ignored, key) -> {
+            if (key == null || K_SEAT_HIDE_MODES_VINS.equals(key) || K_HIDE_SEAT_STATUS_VINS.equals(key)) onChange.run();
+        };
+        prefs.registerOnSharedPreferenceChangeListener(listener);
+        return () -> prefs.unregisterOnSharedPreferenceChangeListener(listener);
+    }
+
+    static boolean hideSeatStatusFor(Context c, String vin) {
+        String mode = seatVisibilityFor(c, vin);
+        return "status".equals(mode) || "all".equals(mode);
+    }
+
     static boolean hideSeatCushionFor(Context c, String vin) {
+        String mode = seatVisibilityFor(c, vin);
+        return "cushion".equals(mode) || "all".equals(mode);
+    }
+
+    /** 原生设置只更新已确认车辆的一项；保留同一张表中的其它车辆偏好。 */
+    static boolean setSeatVisibility(Context c, Session captured, String mode) {
         synchronized (LOCK) {
-            if (vin == null || vin.isEmpty()) return false;
-            String mode = seatHideModesVins(c).get(vin);
-            return "cushion".equals(mode) || "all".equals(mode);
+            if (receiptState(captured) != 1) return false;
+            if (!"off".equals(mode) && !"status".equals(mode) && !"cushion".equals(mode) && !"all".equals(mode)) return false;
+            java.util.Map<String, String> next = new java.util.TreeMap<>(seatHideModesVins(c));
+            if ("off".equals(mode)) next.remove(captured.vin);
+            else next.put(captured.vin, mode);
+            return saveSeatHideModesVins(c, next, true);
         }
     }
 
@@ -1351,10 +1374,14 @@ final class NativeStore {
     }
 
     private static boolean saveSeatHideModesVins(Context c, java.util.Map<String, String> next) {
+        return saveSeatHideModesVins(c, next, false);
+    }
+
+    private static boolean saveSeatHideModesVins(Context c, java.util.Map<String, String> next, boolean durable) {
         if (next == null) return false;
         boolean changed = !next.equals(seatHideModesVins(c));
         // 即使效果相同，也把仅有旧表的安装迁成字符串表；有效空表要能阻止旧值复活。
-        if (!changed && sp(c).contains(K_SEAT_HIDE_MODES_VINS)) return false;
+        if (!durable && !changed && sp(c).contains(K_SEAT_HIDE_MODES_VINS)) return false;
         JSONObject saved = new JSONObject();
         try {
             for (java.util.Map.Entry<String, String> entry : next.entrySet()) {
@@ -1362,9 +1389,12 @@ final class NativeStore {
             }
         } catch (Exception invalid) { return false; }
         AppLog.Scope scope = journalScope(c, snapshot(c), "native-store");
-        sp(c).edit().putString(K_SEAT_HIDE_MODES_VINS, saved.toString()).apply();
+        SharedPreferences.Editor editor = sp(c).edit().putString(K_SEAT_HIDE_MODES_VINS, saved.toString());
+        if (durable) {
+            if (!editor.commit()) return false;
+        } else editor.apply();
         if (changed) accepted(scope, "座桶状态显示", "隐藏车辆数=" + next.size());
-        return changed;
+        return durable || changed;
     }
 
     private static java.util.Map<String, String> seatHideModesVins(Context c) {

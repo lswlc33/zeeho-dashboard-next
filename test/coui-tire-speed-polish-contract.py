@@ -77,6 +77,15 @@ assert 'remember(tireEdit, tireBandSheet)' in sheet, 'Reopening must discard can
 assert 'if (repository.state.value.tireBandIdentity() != edit.identity) return@launch' in sheet
 assert 'CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key))' in PAGE, 'Per-mode raw typed readback must gate rows'
 assert 'if (speedReadValid)' in PAGE and 'speedReadValid = false' in PAGE, 'Read failures cannot reuse an old speed'
+controller = PAGE[PAGE.index('private fun CouiAe4ControllerOptionsSheet('):]
+assert not re.search(r'beginAe4ControllerWrite|repository[.]call|onClick|Bluetooth', controller), 'AE4 options must be read-only'
+controls = [ET.parse(RES / locale / 'strings_coui_vehicle_controls.xml').getroot()
+    for locale in ('values', 'values-en')]
+control_strings = [{item.attrib['name']: item.text for item in doc.findall('string')} for doc in controls]
+assert control_strings[0].keys() == control_strings[1].keys()
+assert set(re.findall(r'R[.]string[.](cvs_[a-z0-9_]+)', PAGE)) == control_strings[0].keys()
+assert control_strings[0]['cvs_speed_not_applicable'] == '不适用于该车型'
+assert control_strings[0]['cvs_speed_ae7_only'] == '暂只支持AE7'
 print('PASS bilingual resources, production UI wiring and shared bottom spacing')
 
 with tempfile.TemporaryDirectory(prefix='coui-tire-speed-policy-') as folder:
@@ -109,7 +118,11 @@ if '--ui' in sys.argv:
     assert android.exists() and project.exists(), 'UI compile needs a cached Android SDK and an existing debug classes.jar'
     with tempfile.TemporaryDirectory(prefix='coui-tire-speed-ui-') as folder:
         temp = Path(folder)
-        classpath = [android, stdlib, annotations, coroutines, project]
+        native = temp / 'native'
+        run([str(JAVA.with_name('javac.exe')), '--release', '17', '-encoding', 'UTF-8',
+            '-classpath', os.pathsep.join(map(str, [android, stdlib, annotations, project])),
+            '-d', str(native), str(SOURCE / 'NativeStore.java')])
+        classpath = [android, stdlib, annotations, coroutines, native, project]
         for group in CACHE.iterdir():
             if not group.name.startswith(('androidx.', 'org.jetbrains.androidx.', 'io.github.suqi8.coui.kmp', 'org.jetbrains.compose.')):
                 continue

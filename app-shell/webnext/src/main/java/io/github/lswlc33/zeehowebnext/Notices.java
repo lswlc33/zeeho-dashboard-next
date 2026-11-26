@@ -57,6 +57,22 @@ final class Notices {
     private static FetchRequest inFlight;
     private static String stateLine, pendingLine;
     private static long stateEpoch, generation, pendingEpoch, pendingGeneration;
+    private static Runnable composeListener;
+
+    static synchronized void setComposeListener(Runnable listener) { composeListener = listener; }
+
+    static synchronized JSONObject composeNotice(Context context) {
+        ensureLine(context);
+        JSONObject notice = pendingNotice;
+        if (notice == null || !current(context, pendingLine, pendingEpoch, pendingGeneration)
+                || noticeSeen(context, notice) || text(notice, "text").isEmpty()) return null;
+        return notice;
+    }
+
+    static synchronized void dismissComposeNotice(Context context, JSONObject notice, boolean dontRemind) {
+        if (notice != composeNotice(context)) return;
+        if (dontRemind) markNoticeSeen(context, text(notice, "id"));
+    }
 
     private static final class FetchRequest {
         final Context app;
@@ -197,6 +213,7 @@ final class Notices {
             pendingEpoch = epoch; pendingGeneration = sourceGeneration;
         }
         if (pendingNotice == null) return;
+        if (composeListener != null) composeListener.run();
         Log.i(TAG, "notices pending: notice=true");
         flush(activity);
     }

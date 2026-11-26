@@ -135,8 +135,8 @@ fun CouiUtilityPage(
     var pretty by remember(id, identity) { mutableStateOf(true) }
     // 请求体与返回体各自格式化：旧写法把整条日志 JSON 塞进「返回体」，
     // 于是「返回体」里同时有请求信息、请求体和响应，四段互相重复（用户指出的问题）。
-    var prettyReq by remember(id, identity) { mutableStateOf("") }
-    var prettyResp by remember(id, identity) { mutableStateOf("") }
+    var prettyReq by remember(detail, pretty) { mutableStateOf<String?>(null) }
+    var prettyResp by remember(detail, pretty) { mutableStateOf<String?>(null) }
     var sizes by remember(id, identity) { mutableStateOf<List<CouiStorageSize>>(emptyList()) }
     // 缓存页多选：只存分类 id，执行时再回到 sizes 里取，避免勾选态和重新统计后的新对象错位。
     var picked by remember(id, identity) { mutableStateOf<Set<String>>(emptySet()) }
@@ -248,13 +248,13 @@ fun CouiUtilityPage(
         // 不能把整条 journal 行（含 method/url/status）当返回体显示，
         // 否则四段内容互相重复（用户指出的问题）。
         val row = detail
-        if (row == null) { prettyReq = ""; prettyResp = ""; return@LaunchedEffect }
+        if (row == null || !pretty) return@LaunchedEffect
         val (req, resp) = withContext(Dispatchers.Default) {
             utilityFormatBody(row.json.optString("reqBody"), pretty) to
-                utilityFormatBody(row.json.optString("respBody"), pretty)
+                utilityFormatBody(utilityResponseBody(row.json), pretty)
         }
-        prettyReq = req.take(64_000)
-        prettyResp = resp.take(64_000)
+        prettyReq = req
+        prettyResp = resp
     }
     fun updateAccount(edit: (CouiAutoAccount) -> CouiAutoAccount) {
         draft = draft?.let { value -> value.copy(accounts = value.accounts.map { if (it.id == selectedAccount) edit(it) else it }) }
@@ -392,8 +392,10 @@ fun CouiUtilityPage(
                     val isRequest = json.optString("kind") == "request" ||
                         (json.optString("method").isNotBlank() && json.optString("url").isNotBlank())
                     val reqRaw = json.optString("reqBody")
-                    val respRaw = listOf("respBody", "detail", "extra")
-                        .firstNotNullOfOrNull { key -> json.optString(key).takeIf { it.isNotBlank() } }.orEmpty()
+                    val respRaw = utilityResponseBody(json)
+                    val responseOmitted = remember(respRaw) {
+                        respRaw.length in 1..512 && runCatching { JSONObject(respRaw).optBoolean("logBodyOmitted") }.getOrDefault(false)
+                    }
                     val requestInfo = listOfNotNull(
                         json.optString("method").takeIf { it.isNotBlank() },
                         json.optString("api").takeIf { it.isNotBlank() },
@@ -418,11 +420,11 @@ fun CouiUtilityPage(
                     if (isRequest) {
                         if (requestInfo.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_request_info), requestInfo)
                         if (responseInfo.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_response_info), responseInfo)
-                        if (reqRaw.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_request_body), prettyReq.ifBlank { reqRaw }, code = true)
-                        if (respRaw.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_response_body), prettyResp.ifBlank { respRaw }, code = true,
-                            copyValue = prettyResp.ifBlank { respRaw })
+                        if (reqRaw.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_request_body), prettyReq ?: reqRaw, code = true)
+                        if (respRaw.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_response_body), prettyResp ?: respRaw, code = true,
+                            copyValue = respRaw, omittedByJournal = responseOmitted)
                     } else {
-                        val body = prettyResp.ifBlank { respRaw }
+                        val body = prettyResp ?: respRaw
                         if (body.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_result), body,
                             code = body.trimStart().let { it.startsWith("{") || it.startsWith("[") })
                     }
@@ -796,12 +798,16 @@ private fun UtilityCard(content: CardListGroupScope.() -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) { CardListGroup(content = content) }
 }
 
+private const val LOG_PREVIEW_CHARS = 64_000
+
+private fun utilityResponseBody(json: JSONObject): String = listOf("respBody", "detail", "extra")
+    .firstNotNullOfOrNull { key -> json.optString(key).takeIf { it.isNotBlank() } }.orEmpty()
+
 /** 只美化「一段正文」：能解析成 JSON 就缩进，否则原样返回（纯文本日志保持可读）。 */
 private fun utilityFormatBody(raw: String, pretty: Boolean): String {
+    if (!pretty || raw.length > LOG_PREVIEW_CHARS) return raw
     val text = raw.trim()
     if (text.isEmpty()) return ""
-    // 超大正文不在 UI 线程里解析，直接原样展示（与 displayJson 的 200KB 上限一致）。
-    if (!pretty || text.length > 200_000) return raw
     return try {
         when {
             text.startsWith("{") -> JSONObject(text).toString(2)
@@ -819,7 +825,13 @@ private fun utilityFormatBody(raw: String, pretty: Boolean): String {
  * 正文若是 JSON（请求体 / 返回体）就做语法高亮，纯文本段保持单色。
  */
 @Composable
-private fun LogDetailSection(title: String, body: String, code: Boolean = false, copyValue: String? = null) {
+private fun LogDetailSection(title: String, fullBody: String, code: Boolean = false, copyValue: String? = null, omittedByJournal: Boolean = false) {
+    val previewOnly = fullBody.length > LOG_PREVIEW_CHARS
+    val body = remember(fullBody) {
+        if (!previewOnly) fullBody else fullBody.take(LOG_PREVIEW_CHARS -
+            if (Character.isHighSurrogate(fullBody[LOG_PREVIEW_CHARS - 1])) 1 else 0)
+    }
+    val canCopy = copyValue != null && copyValue.length <= LOG_PREVIEW_CHARS
     val trimmed = body.trimStart()
     val json = trimmed.startsWith("{") || trimmed.startsWith("[")
     val context = LocalContext.current
@@ -856,12 +868,24 @@ private fun LogDetailSection(title: String, body: String, code: Boolean = false,
                             }
                         }
                     }
-                    // 「复制全部」：方便用户把整段返回体发给别人诊断（用户要求）。
-                    if (copyValue != null) {
+                    if (previewOnly || (copyValue != null && !canCopy)) {
+                        Text(stringResource(if (canCopy) R.string.cld_preview_copy else R.string.cld_preview_export),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    }
+                    if (omittedByJournal) {
+                        Text(stringResource(R.string.cld_response_omitted), style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary)
+                    }
+                    // 复制的是脱敏后的账本原文，不是页面预览。超长正文走已有 TXT 导出。
+                    if (copyValue != null && canCopy) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             SmallSecondaryButton(text = stringResource(R.string.cu_copy_all)) {
                                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("log", copyValue))
+                                val clip = android.content.ClipData.newPlainText("log", copyValue)
+                                if (Build.VERSION.SDK_INT >= 33) clip.description.extras = android.os.PersistableBundle().apply {
+                                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                                }
+                                cm?.setPrimaryClip(clip)
                                 android.widget.Toast.makeText(context, R.string.cu_copied, android.widget.Toast.LENGTH_SHORT).show()
                             }
                         }

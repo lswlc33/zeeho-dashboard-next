@@ -18,7 +18,8 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.LoadingButton
-import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.layout.ListDialogItem
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
@@ -27,7 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private fun updateActivity(context: Context): Activity? {
+internal fun updateActivity(context: Context): Activity? {
     var next = context
     repeat(12) {
         if (next is Activity) return next as Activity
@@ -41,12 +42,14 @@ private fun updateActivity(context: Context): Activity? {
 internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val host = remember(context) { updateActivity(context) }
+    val updateDialogs = LocalCouiUpdateDialogs.current
     val scope = rememberCoroutineScope()
     var line by remember { mutableStateOf("github") }
     var current by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<JSONObject?>(null) }
+    var choosing by remember { mutableStateOf(false) }
     val lines = listOf("github", "cf")
     val labels = listOf(stringResource(R.string.cuu_github), stringResource(R.string.cuu_cf))
     LaunchedEffect(host) {
@@ -79,28 +82,35 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     }
     val answer = result
     val available = answer?.optBoolean("ok") == true && answer.optBoolean("hasUpdate")
+    if (choosing) {
+        val currentLine = stringResource(R.string.cuu_selected_line)
+        CouiChoiceDialog(title = stringResource(R.string.cuu_source),
+            items = labels.mapIndexed { index, caption -> ListDialogItem(caption, currentLine.takeIf { lines[index] == line }) },
+            onDismiss = { choosing = false },
+            onSelect = select@ { index ->
+                choosing = false
+                val selected = lines.getOrNull(index) ?: return@select
+                val activity = host ?: return@select
+                if (busy || downloading || selected == line) return@select
+                busy = true
+                scope.launch {
+                    try {
+                        if (withContext(Dispatchers.IO) { UpdateChecker.setSoftwareLine(activity, selected) }) {
+                            line = selected
+                            result = null
+                        }
+                    } finally { busy = false }
+                }
+            })
+    }
     Column(modifier) {
         PreferenceCategory(title = stringResource(R.string.cuu_title))
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             CardListGroup {
                 item { BasicComponent(title = stringResource(R.string.cuu_current), summary = current.ifBlank { BuildConfig.VERSION_NAME }) }
-                item { OverlayDropdownPreference(
-                    title = stringResource(R.string.cuu_source), summary = stringResource(R.string.cuu_source_hint),
-                    items = labels, selectedIndex = lines.indexOf(line).coerceAtLeast(0), enabled = !busy && !downloading,
-                    onSelectedIndexChange = { index ->
-                        val selected = lines.getOrNull(index) ?: return@OverlayDropdownPreference
-                        val activity = host ?: return@OverlayDropdownPreference
-                        if (busy || downloading) return@OverlayDropdownPreference
-                        busy = true
-                        scope.launch {
-                            try {
-                                if (withContext(Dispatchers.IO) { UpdateChecker.setSoftwareLine(activity, selected) }) {
-                                    line = selected
-                                    result = null
-                                }
-                            } finally { busy = false }
-                        }
-                    },
+                item { ArrowPreference(
+                    title = stringResource(R.string.cuu_source), summary = labels[lines.indexOf(line).coerceAtLeast(0)],
+                    enabled = !busy && !downloading, onClick = { choosing = true },
                 ) }
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
@@ -131,11 +141,11 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                 if (available) item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp),
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { host?.let { UpdateChecker.downloadLatest(it) } },
+                        Button(onClick = { updateDialogs?.choose() },
                             modifier = Modifier.fillMaxWidth(), enabled = !busy && !downloading,
                             colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false,
                         ) { Text(stringResource(R.string.cuu_download)) }
-                        Button(onClick = { host?.let { UpdateChecker.copyLatestLink(it) } },
+                        Button(onClick = { updateDialogs?.choose(copy = true) },
                             modifier = Modifier.fillMaxWidth(), enabled = !busy && !downloading,
                             materialBackdrop = false,
                         ) { Text(stringResource(R.string.cuu_copy)) }

@@ -532,7 +532,7 @@ fun CouiFeaturePage(
                 }
             }
             "ota" -> {
-                item(key = "ota_info") { FeatureFields(results["ota_info"]?.data, commonFields) }
+                item(key = "ota_info") { CouiInstrumentFirmwareInfo(reply = results["ota_info"], loading = loading) }
                 item(key = "ota_records") { FeatureRecords(results["ota_records"]?.data, commonFields) }
                 item(key = "ota_tool") {
                     // 旧的「打开原生仪表工具」入口已下线：那是早期 View 搭的本地升级页，

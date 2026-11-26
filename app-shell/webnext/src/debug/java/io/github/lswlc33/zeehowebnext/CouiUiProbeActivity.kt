@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class CouiUiProbeActivity : ComponentActivity() {
     internal val authVehicleRequests = AtomicInteger()
     internal val authVehicleCancelled = AtomicInteger()
+    internal var dialogResult: Boolean? = null
     internal fun probeText(id: Int): String {
         val zh = android.content.res.Configuration(resources.configuration).apply { setLocale(java.util.Locale.SIMPLIFIED_CHINESE) }
         return createConfigurationContext(zh).getString(id)
@@ -106,6 +107,13 @@ class CouiUiProbeActivity : ComponentActivity() {
                             }
                         }
                         "home" -> CouiHomePage(state, repository, {}, modifier, active = false)
+                        "home_update" -> {
+                            var show by remember { mutableStateOf(true) }
+                            val tip: (@Composable () -> Unit)? = if (show) {
+                                { CouiStartupUpdateBanner(onUpdate = {}, onDismiss = { show = false }) }
+                            } else null
+                            CouiHomePage(state, repository, {}, modifier, active = false, topTip = tip)
+                        }
                         "profile" -> CouiProfileContent(state, repository, {}, dark, {}, {}, modifier)
                         "settings" -> CouiVehicleSettingsPage(repository, back, modifier)
                         "battery" -> CouiBatteryPage(repository, back, modifier)
@@ -130,6 +138,17 @@ class CouiUiProbeActivity : ComponentActivity() {
                         "catalog" -> CouiPageScaffold(stringResourceForProbe(), modifier, onBack = back) { page -> CouiSettingsContent(state, {}, Modifier.fillMaxSize().then(Modifier.padding(page.contentPadding))) }
                         "social" -> CouiUiSocialProbe(repository, back)
                         "update" -> CouiPage(stringResourceForProbe(), modifier, onBack = back) { item { CouiUpdateCard() } }
+                        "announcement", "update_progress" -> CouiPage(stringResourceForProbe(), modifier, onBack = back, overlays = {
+                            var shown by remember { mutableStateOf(true) }
+                            if (shown && route == "announcement") CouiAnnouncementDialog(
+                                JSONObject().put("id", "offline-fixture").put("title", "公告样例").put("text", "离线公告"),
+                                onConfirm = { dialogResult = it; shown = false }, onClose = { shown = false },
+                            )
+                            if (shown && route == "update_progress") CouiDownloadDialog(0.43f) {
+                                dialogResult = true
+                                shown = false
+                            }
+                        }) {}
                         else -> CouiFeaturePage(route, repository, back, modifier)
                     }
                 }

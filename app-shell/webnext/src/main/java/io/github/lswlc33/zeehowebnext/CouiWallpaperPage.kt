@@ -3,9 +3,9 @@
 package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,7 +113,12 @@ private data class WallPage(val rows: List<WallRow>, val complete: Boolean)
 
 /** Upload, review and application are separate explicit actions, all bound to the captured owner. */
 @Composable
-fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun CouiWallpaperPage(
+    repository: CouiRepository,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenExperimental: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
     val lifecycleScope = rememberCoroutineScope()
@@ -142,14 +148,16 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
     var publishBusy by remember(frameKey) { mutableStateOf(false) }
     var publishFeedback by remember(frameKey) { mutableStateOf(0) }
     var publishMessage by remember(frameKey) { mutableStateOf("") }
-    // 新建壁纸编辑器默认收起，点底部工具栏「新建壁纸」才展开（原版是二级 layer，这里内联）。
+    // 子页保留当前页签与列表位置，不切换全局路由。
     var editorOpen by remember(frameKey) { mutableStateOf(false) }
+    var transferRow by remember(frameKey) { mutableStateOf<WallRow?>(null) }
+    var queuedTransfer by remember(frameKey) { mutableStateOf<WallRow?>(null) }
     // 0 = 我的壁纸，1 = 壁纸商城（原 marketOpen 布尔量换成页签索引，行为仍是整页切换）。
-    var tab by remember(frameKey) { mutableIntStateOf(0) }
+    var tab by rememberSaveable(frameKey) { mutableIntStateOf(0) }
     // 顶栏实验性壁纸入口：独立页面，返回时仍停在当前页签。
     var experimentalOpen by remember(frameKey) { mutableStateOf(false) }
+    val openExperimental = onOpenExperimental ?: { experimentalOpen = true }
     var pending by remember(frameKey) { mutableStateOf<WallAction?>(null) }
-    var progress by remember(frameKey) { mutableStateOf<Float?>(null) }
     var operationJob by remember { mutableStateOf<Job?>(null) }
     val listState = rememberLazyListState()
     DisposableEffect(frameKey) { onDispose { operationJob?.cancel() } }
@@ -166,26 +174,6 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
         if (cloud) CouiWallpaperReceipt.reconcile(session, list.filter { it.inUse }.map { it.id }.toSet())
         val id = CouiWallpaperReceipt.using(session) ?: return list
         return list.map { it.copy(inUse = it.id == id) }
-    }
-    var nativePending by remember { mutableStateOf<Pair<WallFrame, WallRow>?>(null) }
-    val nativeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val action = nativePending; nativePending = null
-        if (action != null && result.resultCode == android.app.Activity.RESULT_OK && wallCurrent(repository, action.first) &&
-            CouiWallpaperReceipt.consume(result.data, action.first.session, action.second.id)) {
-            // 先呈现车机确认的状态；云同步失败/刷回旧列表都不能撤销本地 VERIFIED。
-            rows = localRows(rows)
-            selected = selected?.let { it.copy(inUse = it.id == action.second.id) }
-            operationJob = scope.launch {
-                busy = true
-                try {
-                    val synced = syncVerifiedWallpaper(repository, action.first.session, action.second.id) { wallCurrent(repository, action.first) }
-                    if (wallCurrent(repository, action.first)) feedback = if (synced || repository.state.value.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")) R.string.cwp_local_verified else R.string.cwp_cloud_pending
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { if (wallCurrent(repository, action.first)) feedback = R.string.cwp_cloud_pending }
-                finally { busy = false }
-                refresh++
-            }
-        }
     }
     LaunchedEffect(frame, refresh, state.demo) {
         if (state.vehicle == null) return@LaunchedEffect
@@ -251,7 +239,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
         val captured = action.frame
         fun checkCurrent() {
             check(wallCurrent(repository, captured)) { "STALE_WALLPAPER" }
-            check(action.kind == "native" || repository.state.value.vehicle?.raw?.optString("sharedFlag") !in setOf("1", "true")) { "SHARED_WALLPAPER" }
+            check(wallpaperCloudWritable(repository.state.value, captured)) { "SHARED_WALLPAPER" }
         }
         busy = true; feedback = 0; reason = ""
         try {
@@ -280,7 +268,6 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                     checkCurrent()
                     val raw = if (read.ok) wallDetail(read.data) else null
                     if (raw != null && wallId(raw) == result.wallpaperId) {
-                        selected = WallRow(result.wallpaperId, action.name, raw)
                         when (wallAudit(raw)) {
                             // 审核通过是正常态，不提示（用户要求：只提示失败）。
                             // 列表刷新后新壁纸自然出现在网格里，不需要额外一条「审核通过」文案。
@@ -289,6 +276,8 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                             else -> feedback = R.string.cw_audit_unknown
                         }
                     } else feedback = R.string.cw_audit_unknown
+                    editorOpen = false
+                    name = ""; main = null; speed = null; attempted = false
                     refresh++
                 }
                 "delete" -> {
@@ -311,64 +300,6 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                     feedback = if (wallpaperMutationAccepted(sent)) R.string.cw_restore_sent else R.string.cw_progress_unknown
                     if (wallpaperMutationAccepted(sent)) { CouiWallpaperReceipt.clear(captured.session); refresh++ }
                 }
-                "apply", "native" -> {
-                    val item = action.row ?: return
-                    val read = repository.call("wallpaper_detail", mapOf("wallpaperId" to item.id))
-                    checkCurrent()
-                    val raw = if (read.ok) wallDetail(read.data) else null
-                    if (raw == null || wallId(raw) != item.id || wallAudit(raw) != 1) { feedback = R.string.cw_audit_unknown; return }
-                    selected = item.copy(raw = raw)
-                    if (action.kind == "native") {
-                        val h = repository.call("vehicle_home")
-                        checkCurrent()
-                        if (!h.ok) { feedback = R.string.cw_native_metadata; return }
-                        val spec = runCatching { WallpaperActivity.Spec.parse(couiWallpaperNativeSpec(raw, h.obj(), captured.vin)) }.getOrNull()
-                        if (spec == null || spec.profile == null) { feedback = R.string.cw_native_metadata; return }
-                        checkCurrent()
-                        val manual = repository.state.value.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")
-                        val intent = WallpaperActivity.entryIntent(context, captured.session, spec, item.id, manual)
-                        nativePending = captured to item
-                        try { nativeLauncher.launch(intent) }
-                        catch (failed: Exception) { WallpaperActivity.discardEntry(intent); nativePending = null; feedback = R.string.cw_native_not_supported }
-                    } else {
-                        val sent = repository.call("wallpaper_use", body = JSONObject().put("wallpaperId", item.id).put("vinNo", captured.vin), isCurrent = { wallpaperCloudWritable(repository.state.value, captured) })
-                        checkCurrent()
-                        if (!wallpaperMutationAccepted(sent)) { feedback = R.string.cw_progress_unknown; return }
-                        CouiWallpaperReceipt.clear(captured.session)
-                        val record = when (val data = sent.data) {
-                            is JSONObject -> data.opt("jobId") ?: data.opt("recordId") ?: data.opt("id")
-                            else -> data
-                        }?.toString().orEmpty()
-                        if (!record.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}"))) { feedback = R.string.cw_progress_unknown; return }
-                        feedback = R.string.cw_apply_accepted
-                        for (i in 0 until 20) {
-                            delay(1500); checkCurrent()
-                            val result = repository.call("wallpaper_progress", mapOf("recordId" to record))
-                            checkCurrent()
-                            if (!result.ok || result.data !is JSONObject) continue
-                            val data = result.obj()
-                            val percent = listOf("percent", "progress", "rate", "schedule").firstNotNullOfOrNull {
-                                val rawValue = data.opt(it)
-                                if (rawValue is Number) rawValue.toDouble().takeIf(Double::isFinite) else if (rawValue is String) rawValue.toDoubleOrNull()?.takeIf(Double::isFinite) else null
-                            }
-                            progress = percent?.coerceIn(0.0, 100.0)?.div(100)?.toFloat()
-                            val status = data.optString("status").ifBlank { data.optString("state").ifBlank { data.optString("progressStatus") } }.lowercase()
-                            val failed = data.opt("success") == false || data.opt("failed") == true || status in setOf("fail", "failed", "failure", "error", "cancel", "canceled", "cancelled")
-                            val success = !failed && (data.opt("success") == true || data.opt("succeeded") == true || status in setOf("success", "succeed", "succeeded", "ok"))
-                            if (failed || success) {
-                                if (success) {
-                                    CouiWallpaperReceipt.clear(captured.session)
-                                    rows = rows.map { it.copy(inUse = it.id == item.id) }
-                                    selected = selected?.let { it.copy(inUse = it.id == item.id) }
-                                }
-                                feedback = if (success) R.string.cw_progress_success else R.string.cw_progress_failed
-                                return
-                            }
-                            if (data.opt("done") == true || data.opt("finish") == true || percent != null && percent >= 100) break
-                        }
-                        feedback = R.string.cw_progress_timeout
-                    }
-                }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { feedback = if (wallCurrent(repository, captured)) R.string.cw_progress_unknown else R.string.cw_stale }
@@ -379,8 +310,93 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
     val writable = localWritable && state.vehicle?.raw?.optString("sharedFlag") !in setOf("1", "true")
 
     // 实验性壁纸是独立页（原版整屏 sheet），先于页签判断，返回时回到原页签。
+    fun closeEditor() {
+        operationJob?.cancel()
+        pickedFrame = null; pending = null; name = ""; main = null; speed = null; attempted = false; editorOpen = false
+    }
+    val activeTransfer = transferRow
+    BackHandler(enabled = editorOpen) {
+        if (pending?.kind == "upload") pending = null else closeEditor()
+    }
     if (experimentalOpen) {
         CouiWallpaperExperimentalPage(repository, onBack = { experimentalOpen = false }, modifier = modifier)
+        return
+    }
+    if (activeTransfer != null) {
+        val captured = frame
+        val transfer = rememberCouiWallpaperTransfer(repository, captured, local = false, wallpaperId = activeTransfer.id) {
+            if (captured != null && wallCurrent(repository, captured)) {
+                rows = localRows(rows)
+                selected = selected?.let { it.copy(inUse = it.id == activeTransfer.id) }
+                operationJob = scope.launch {
+                    val updated = runCatching {
+                        syncVerifiedWallpaper(repository, captured.session, activeTransfer.id) { wallCurrent(repository, captured) }
+                    }.getOrElse { if (it is CancellationException) throw it else false }
+                    if (wallCurrent(repository, captured)) {
+                        feedback = if (updated || !wallpaperCloudWritable(repository.state.value, captured))
+                            R.string.cwp_local_verified else R.string.cwp_cloud_pending
+                        refresh++
+                    }
+                }
+            }
+        }
+        val closeTransfer = { transfer?.close(); transferRow = null }
+        BackHandler { if (transfer?.confirm == true) transfer.confirm = false else closeTransfer() }
+        CouiPage(title = stringResource(R.string.cwt_transfer_title), subtitle = activeTransfer.name,
+            onBack = closeTransfer, modifier = modifier,
+            overlays = { WallpaperTransferConfirmation(transfer) }) {
+            wallpaperTransferSteps(transfer, local = false, prepareEnabled = captured != null, onPrepare = {
+                if (captured != null) operationJob = scope.launch {
+                    transfer?.prepare {
+                        val isCurrent = { wallCurrent(repository, captured) && transferRow == activeTransfer }
+                        val detail = repository.call("wallpaper_detail", mapOf("wallpaperId" to activeTransfer.id), isCurrent = isCurrent)
+                        val raw = requireNotNull(if (detail.ok) wallDetail(detail.data) else null)
+                        check(isCurrent() && wallId(raw) == activeTransfer.id && wallAudit(raw) == 1)
+                        val home = repository.call("vehicle_home", isCurrent = isCurrent)
+                        check(isCurrent() && home.ok)
+                        WallpaperTransferInput(couiWallpaperNativeSpec(raw, home.obj(), captured.vin))
+                    }
+                }
+            })
+        }
+        return
+    }
+    if (editorOpen) {
+        CouiPage(title = stringResource(R.string.cw_new), onBack = { closeEditor() }, modifier = modifier, overlays = {
+            val action = pending?.takeIf { it.kind == "upload" }
+            CouiOverlayDialog(show = action != null, title = stringResource(R.string.cw_upload_confirm_title),
+                summary = action?.let { context.getString(R.string.cw_upload_confirm_body, it.name,
+                    if (it.speed == null) "" else " · " + context.getString(R.string.cw_speed_area)) },
+                onDismissRequest = { pending = null }) {
+                DialogButtonBar(negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { pending = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable && !busy) {
+                        val accepted = pending ?: return@DialogButtonBarAction
+                        pending = null
+                        operationJob = scope.launch { execute(accepted) }
+                    })
+            }
+        }) {
+            item("editor") {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        item { BasicComponent(summary = stringResource(R.string.cw_area_hint)) }
+                        item { InputPreference(value = name, onValueChange = { name = it.take(80) }, title = stringResource(R.string.cw_name), maxCount = 80, enabled = writable && !busy) }
+                        item { ArrowPreference(title = stringResource(R.string.cw_pick_main), enabled = writable && canvas != null && !busy, onClick = { choose("main") }) }
+                        item { ArrowPreference(title = stringResource(R.string.cw_pick_speed), enabled = writable && canvas != null && !busy, onClick = { choose("speed") }) }
+                        if (main != null || speed != null) item {
+                            WallpaperInstrumentPreview(canvas, speed != null, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                main = { slot -> main?.let { WallPreview(it, R.string.cw_main_area, slot) } },
+                                speed = { slot -> speed?.let { WallPreview(it, R.string.cw_speed_area, slot) } })
+                        }
+                        if (feedback != 0) item { BasicComponent(summary = stringResource(feedback, reason)) }
+                        item { LoadingButton(text = stringResource(R.string.cw_upload_send), loadingText = stringResource(R.string.cw_uploading), isLoading = busy || imageBusy,
+                            enabled = writable && main != null && name.isNotBlank() && !attempted, onClick = {
+                                frame?.let { pending = WallAction("upload", it, name = name.trim(), main = main, speed = speed) }
+                            }, modifier = Modifier.fillMaxWidth().padding(16.dp)) }
+                    }
+                }
+            }
+        }
         return
     }
     // 壁纸商城是同一页的第二个页签（原版 bindPageTabs），不是独立页面：
@@ -389,6 +405,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
         CouiWallpaperMarketTab(
             repository = repository,
             onSwitchTab = { tab = 0; rows = localRows(rows); refresh++ },
+            onOpenExperimental = openExperimental,
             onBack = onBack,
             modifier = modifier,
         )
@@ -405,7 +422,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                 Icon(COUIIcons.Refresh, stringResource(R.string.cw_refresh))
             }
             // COUI 图标库里没有 flask/实验类图标，按约定退回 Tune + 文案说明。
-            IconButton(onClick = { experimentalOpen = true }) {
+            IconButton(onClick = openExperimental) {
                 Icon(COUIIcons.Tune, stringResource(R.string.cw_exp_entry))
             }
         },
@@ -437,11 +454,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                     enabled = writable,
                 )
                 FloatingEditToolbarItem(
-                    onClick = {
-                        editorOpen = !editorOpen
-                        // 编辑器在列表靠上位置；展开时回到顶部，避免用户以为没反应。
-                        if (editorOpen) scope.launch { listState.animateScrollToItem(0) }
-                    },
+                    onClick = { feedback = 0; editorOpen = true },
                     icon = COUIIcons.Add,
                     label = stringResource(R.string.cw_new),
                     enabled = writable,
@@ -450,49 +463,26 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
         },
     ) { page ->
         Box(Modifier.fillMaxSize()) {
-            // 与 CouiPage 同一套用法：内容区先按顶栏高度下移，指示器才出现在顶栏下方而不是背后；
-            // 列表自己只留底部内边距（顶部留白已由外层 Box 让出），避免重复叠加。
-            val cp = page.contentPadding
-            val topInset = cp.calculateTopPadding()
-            val listPadding = PaddingValues(bottom = cp.calculateBottomPadding())
-            Box(Modifier.fillMaxSize().padding(top = topInset)) {
-            CouiPullToRefresh(isRefreshing = pullRefreshing, onRefresh = onPullRefresh) {
+            CouiPullToRefresh(isRefreshing = pullRefreshing, onRefresh = onPullRefresh, indicatorPadding = page.contentPadding) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.couiPageScroll(page),
-                contentPadding = listPadding,
+                contentPadding = page.contentPadding,
                 flingBehavior = rememberCOUIFlingBehavior(),
             ) {
-                if (loading || feedback != 0 || progress != null || busy) item("refresh") {
+                if (loading || feedback != 0 || busy) item("refresh") {
                     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             // 刷新只走顶栏图标 + 下拉手势：这里不再放「点一下刷新」的按钮，
                             // 只留加载/进度/结果这类状态提示（页内多一个刷新入口就是重复）。
                             if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = null)
                             if (feedback != 0) BasicComponent(summary = if (feedback == R.string.cw_audit_rejected) context.getString(feedback, reason) else stringResource(feedback))
-                            if (progress != null || busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = progress)
+                            if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = null)
                         }
                     }
                 }
                 if (state.demo) item("demo") { EmptyState(title = stringResource(R.string.cw_demo_readonly)) }
                 else if (state.vehicle == null) item("missing") { EmptyState(title = stringResource(R.string.cw_no_vehicle)) }
-                // ---- 新建壁纸编辑器（只有点工具栏「新建壁纸」才出现；上一版这里与常驻卡片重名会崩）----
-                if (editorOpen && writable) item("upload") {
-                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                        CardListGroup {
-                            item { BasicComponent(title = stringResource(R.string.cw_upload), summary = stringResource(R.string.cw_area_hint)) }
-                            item { InputPreference(value = name, onValueChange = { name = it.take(80) }, title = stringResource(R.string.cw_name), maxCount = 80, enabled = writable) }
-                            item { ArrowPreference(title = stringResource(R.string.cw_pick_main), summary = stringResource(R.string.cw_main_area), enabled = writable && canvas != null, onClick = { choose("main") }) }
-                            main?.let { image -> item { WallPreview(image, R.string.cw_main_area) } }
-                            item { ArrowPreference(title = stringResource(R.string.cw_pick_speed), summary = stringResource(R.string.cw_speed_area), enabled = writable && canvas != null, onClick = { choose("speed") }) }
-                            speed?.let { image -> item { WallPreview(image, R.string.cw_speed_area) } }
-                            item { LoadingButton(text = stringResource(R.string.cw_upload_send), loadingText = stringResource(R.string.cw_uploading), isLoading = busy || imageBusy,
-                                enabled = writable && main != null && name.isNotBlank() && !attempted, onClick = {
-                                    frame?.let { pending = WallAction("upload", it, name = name.trim(), main = main, speed = speed) }
-                                }, modifier = Modifier.fillMaxWidth().padding(16.dp)) }
-                        }
-                    }
-                }
                 // ---- 壁纸网格：三列缩略图（16:9 + 名称 + 审核态），提高同屏展示效率 ----
                 item("grid_head") {
                     Row(
@@ -535,7 +525,6 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                 item(key = "coui_page_tail") { Spacer(Modifier.height(110.dp)) }
             }
             }
-            }
             VerticalScrollBar(
                 adapter = rememberScrollBarAdapter(listState),
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
@@ -547,14 +536,20 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                 show = active != null,
                 title = active?.name?.ifBlank { context.getString(R.string.cw_unnamed) },
                 onDismiss = { selected = null },
+                onDismissFinished = {
+                    val target = queuedTransfer
+                    queuedTransfer = null
+                    if (target != null && frame?.let { wallCurrent(repository, it) } == true) transferRow = target
+                },
             ) {
                 if (active != null) WallDetailCard(
                     row = active,
                     auditText = wallAuditText(context, active.raw),
                     mainUrl = wallAreaUrl(active.raw, 2).ifBlank { wallImageUrls(active.raw).firstOrNull().orEmpty() },
                     speedUrl = wallAreaUrl(active.raw, 1).ifBlank { wallImageUrls(active.raw).getOrNull(1).orEmpty() },
-                    writable = writable && wallAudit(active.raw) == 1,
-                    nativeWritable = localWritable && wallAudit(active.raw) == 1,
+                    canvas = canvas,
+                    writable = writable,
+                    applyEnabled = localWritable && wallAudit(active.raw) == 1,
                     publishable = writable && wallAudit(active.raw) == 1,
                     // 发布面板与详情面板是两层底部面板：先关详情再开发布，
                     // 否则两个 sheet 叠在一起（双份遮罩、返回路径也错）。
@@ -564,9 +559,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                             publishTarget = target to active
                         }
                     },
-                    onOpenImage = { openWallImage(context, it) },
-                    onApply = { frame?.let { pending = WallAction("apply", it, active) } },
-                    onNative = { frame?.let { pending = WallAction("native", it, active) } },
+                    onApply = { queuedTransfer = active; selected = null },
                     onDelete = { frame?.let { pending = WallAction("delete", it, active) } },
                 )
             }
@@ -717,20 +710,11 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
             val action = pending
             CouiOverlayDialog(show = action != null, title = stringResource(when (action?.kind) {
                 "restore" -> R.string.cw_restore_default
-                "upload" -> R.string.cw_upload_confirm_title; "delete" -> R.string.cw_delete_confirm_title; "native" -> R.string.cw_native_confirm_title; else -> R.string.cw_apply_confirm_title
-            }), summary = when (action?.kind) {
-                "upload" -> context.getString(R.string.cw_upload_confirm_body, action.name, if (action.speed == null) "" else " · " + context.getString(R.string.cw_speed_area))
-                "delete" -> context.getString(R.string.cw_delete_confirm_body, action.row?.id.orEmpty())
-                "native" -> context.getString(R.string.cw_native_confirm_body)
-                else -> context.getString(R.string.cw_apply_confirm_body)
-            }, onDismissRequest = { pending = null }, customContent = {
-                if (action?.kind == "upload") Column(Modifier.padding(horizontal = 24.dp)) {
-                    action.main?.let { WallPreview(it, R.string.cw_main_area) }
-                    action.speed?.let { WallPreview(it, R.string.cw_speed_area) }
-                }
-            }) {
+                else -> R.string.cw_delete_confirm_title
+            }), summary = if (action?.kind == "delete") context.getString(R.string.cw_delete_confirm_body, action.row?.id.orEmpty())
+            else context.getString(R.string.cw_apply_confirm_body), onDismissRequest = { pending = null }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { pending = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = if (action?.kind == "native") localWritable else writable) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable && !busy) {
                         val accepted = pending ?: return@DialogButtonBarAction
                         pending = null
                         operationJob = scope.launch { execute(accepted) }
@@ -741,7 +725,7 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
     }
 
 @Composable
-private fun WallPreview(image: CouiWallpaperUpload.Image, description: Int) {
+internal fun WallPreview(image: CouiWallpaperUpload.Image, description: Int, modifier: Modifier) {
     // 性能：大图解码不能放主线程（remember{} 里 decode 会在组合期同步解码 → 掉帧）。
     // 改成 IO 解码后回填状态，未解码前先占位。
     var bitmap by remember(image) { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -752,8 +736,7 @@ private fun WallPreview(image: CouiWallpaperUpload.Image, description: Int) {
     }
     val bmp = bitmap
     if (bmp != null) Image(bitmap = bmp.asImageBitmap(), contentDescription = stringResource(description),
-        modifier = Modifier.fillMaxWidth().padding(16.dp), contentScale = ContentScale.FillWidth)
-    else Spacer(Modifier.fillMaxWidth().height(180.dp))
+        modifier = modifier, contentScale = ContentScale.Crop)
 }
 internal fun ByteArray.sha256Hex(): String = MessageDigest.getInstance("SHA-256").digest(this)
     .joinToString("") { byte -> "%02x".format(java.util.Locale.ROOT, byte.toInt() and 255) }
@@ -826,7 +809,6 @@ private fun wallImageUrls(raw: JSONObject): List<String> {
         (it.optString("url").ifBlank { it.optString("subjectUrl") }).takeIf { url -> runCatching { URI(url).let { u -> u.scheme == "https" && u.host != null && u.userInfo == null } }.getOrDefault(false) }
     } }.orEmpty().take(2)
 }
-private fun openWallImage(context: Context, url: String) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) } }
 internal fun couiWallpaperNativeSpec(detail: JSONObject, home: JSONObject, vin: String): String {
     require(home.optString("vinNo") == vin && wallAudit(detail) == 1)
     val original = detail.opt("wallpaperContentZip")
@@ -899,7 +881,7 @@ private fun WallCard(
 
 /** 缩略图：复用车辆图缓存（HTTPS-only、限 3MiB、禁跳转），失败留空不炸布局。 */
 @Composable
-private fun WallThumb(url: String) {
+private fun WallThumb(url: String, modifier: Modifier = Modifier.fillMaxSize(), description: String? = null) {
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     LaunchedEffect(url) {
         if (url.isNotBlank() && bitmap == null) bitmap = runCatching { HomeVehicleImageCache.load(url) }.getOrNull()
@@ -908,9 +890,9 @@ private fun WallThumb(url: String) {
     if (image != null) {
         androidx.compose.foundation.Image(
             bitmap = image,
-            contentDescription = null,
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().padding(2.dp),
+            contentDescription = description,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
         )
     }
 }
@@ -922,13 +904,12 @@ private fun WallDetailCard(
     auditText: String,
     mainUrl: String,
     speedUrl: String,
+    canvas: WallpaperCanvas?,
     writable: Boolean,
-    nativeWritable: Boolean,
+    applyEnabled: Boolean,
     publishable: Boolean = false,
     onPublish: () -> Unit = {},
-    onOpenImage: (String) -> Unit,
     onApply: () -> Unit,
-    onNative: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
@@ -948,33 +929,13 @@ private fun WallDetailCard(
             // 审核通过 / 状态未知不显示任何审核文案。
             if (auditText.isNotBlank()) Text(auditText, style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary)
-            // 整屏与速度卡预览（原版整屏原图 + 速度卡拼合）。
-            if (mainUrl.isNotBlank()) {
-                Text(stringResource(R.string.cw_main_area), style = COUITheme.textStyles.bodyXS,
-                    color = COUITheme.colorScheme.labelTertiary)
-                Box(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1024f / 600f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(COUITheme.colorScheme.container8)
-                        .clickable { onOpenImage(mainUrl) },
-                    contentAlignment = Alignment.Center,
-                ) { WallThumb(url = mainUrl) }
-            }
-            if (speedUrl.isNotBlank()) {
-                Text(stringResource(R.string.cw_speed_area), style = COUITheme.textStyles.bodyXS,
-                    color = COUITheme.colorScheme.labelTertiary)
-                Box(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(307f / 460f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(COUITheme.colorScheme.container8)
-                        .clickable { onOpenImage(speedUrl) },
-                    contentAlignment = Alignment.Center,
-                ) { WallThumb(url = speedUrl) }
-            }
+            if (mainUrl.isNotBlank() || speedUrl.isNotBlank()) WallpaperInstrumentPreview(canvas, speedUrl.isNotBlank(),
+                main = { WallThumb(mainUrl, it, stringResource(R.string.cw_main_area)) },
+                speed = { WallThumb(speedUrl, it, stringResource(R.string.cw_speed_area)) })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 WallActionButton(
                     text = stringResource(if (row.inUse) R.string.cw_reapply else R.string.cw_apply),
-                    enabled = writable,
+                    enabled = applyEnabled,
                     onClick = onApply,
                     modifier = Modifier.weight(1f),
                 )
@@ -983,15 +944,6 @@ private fun WallDetailCard(
                     enabled = writable,
                     onClick = onDelete,
                     modifier = Modifier.weight(1f),
-                    secondary = true,
-                )
-            }
-            if (nativeWritable) {
-                WallActionButton(
-                    text = stringResource(R.string.cw_native),
-                    enabled = true,
-                    onClick = onNative,
-                    modifier = Modifier.fillMaxWidth(),
                     secondary = true,
                 )
             }

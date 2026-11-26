@@ -12,6 +12,12 @@ fun main() {
         expect(tires.stageHeight > plain.stageHeight)
         expect(tires.stageHeight.isFinite())
     }
+    for (hasLocalSessions in listOf(false, true)) {
+        for (charging in listOf(false, true)) {
+            expect(CouiHomeLayoutPolicy.showBatteryInfo(false, hasLocalSessions, charging) == (hasLocalSessions || charging))
+            expect(!CouiHomeLayoutPolicy.showBatteryInfo(true, hasLocalSessions, charging))
+        }
+    }
     var stack = listOf("")
     for (route in listOf("tasks", "automation", "logs")) stack = CouiRoutePolicy.open(stack, route)
     expect(stack == listOf("", "tasks", "automation", "logs"))

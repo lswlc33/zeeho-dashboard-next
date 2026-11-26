@@ -13,7 +13,9 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 通知日志：记录**本 App 主动发出的通知**（后台轮询出来的充电开始/结束、低电量、离线、胎压、
@@ -23,7 +25,7 @@ import java.util.List;
  * 「系统提交」只表示 NotificationManager 接受调用，不能冒充实际送达。
  * 结果镜像只由这里负责，Notify 不再另写一份相同 journal 事件。
  *
- * 每条记录**只要尝试发送就写**（不等权限），带成功/失败与原因：用户最常见的问题是"我没收到通知"，
+ * 业务通知尝试带成功/失败与原因；为满足系统时限而短暂发布的服务占位通知不记成功历史。
  * 日志要能回答"是没发、发了被系统拒、还是你自己关了这个分组"。
  *
  * 存储：`files/notify/log.json`（JSON 数组，最新的在前，最多 {@link #MAX} 条）。
@@ -155,11 +157,64 @@ final class NotifyLog {
         return a == null ? b == null || b.isEmpty() : a.equals(b == null ? "" : b);
     }
 
-    /** 读全部记录（最新在前）。解析不了的条目直接跳过，不让一条坏数据废掉整个日志。 */
+    /** 旧版本未标识临时前台提交；历史视图合并其重复状态，不改写原始记录。 */
     static List<JSONObject> read(Context c) {
+        List<JSONObject> rows;
         synchronized (LOCK) {
-            return readLocked(c);
+            rows = readLocked(c);
         }
+        return compactHistory(c, rows);
+    }
+
+    private static final class LegacyGroup {
+        final JSONObject newest;
+        int count = 1;
+        long firstAt;
+
+        LegacyGroup(JSONObject newest) {
+            this.newest = newest;
+            firstAt = newest.optLong("at");
+        }
+    }
+
+    static List<JSONObject> compactHistory(Context c, List<JSONObject> rows) {
+        List<JSONObject> result = new ArrayList<>(rows.size());
+        List<LegacyGroup> groups = new ArrayList<>();
+        Map<String, LegacyGroup> pending = new HashMap<>();
+        for (JSONObject row : rows) {
+            boolean monitor = "service".equals(row.optString("kind"));
+            String account = row.optString("accountId");
+            boolean legacy = monitor && "前台服务通知".equals(row.optString("title"))
+                && "notificationId=1000；channel=service".equals(row.optString("detail"))
+                && row.optString("text").isEmpty();
+            // 不合并失败、其他通知或新版真正的前台提升。失败也把同账号旧成功状态隔开。
+            if (!legacy || !row.optBoolean("ok") || !"submitted".equals(row.optString("phase"))) {
+                if (monitor) pending.remove(account);
+                result.add(row);
+                continue;
+            }
+            LegacyGroup group = pending.get(account);
+            long interval = group == null ? -1 : group.newest.optLong("at") - row.optLong("at");
+            if (group != null && interval >= 0 && interval <= DEDUPE_MS) {
+                group.count++;
+                group.firstAt = Math.min(group.firstAt, row.optLong("at"));
+                continue;
+            }
+            try {
+                JSONObject display = new JSONObject(row.toString()).put("title", c.getString(R.string.cn_history_monitor));
+                group = new LegacyGroup(display);
+                pending.put(account, group);
+                groups.add(group);
+                result.add(display);
+            } catch (Exception ignored) { result.add(row); }
+        }
+        for (LegacyGroup group : groups) {
+            if (group.count > 1) try {
+                group.newest.put("mergedCount", group.count).put("firstAt", group.firstAt)
+                    .put("text", c.getString(R.string.cn_history_merged, group.count));
+            } catch (Exception ignored) { }
+        }
+        return result;
     }
 
     private static List<JSONObject> readLocked(Context c) {

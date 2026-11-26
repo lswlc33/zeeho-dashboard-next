@@ -103,12 +103,11 @@ fun CouiRideDetailPage(
     val identity = rideDetailIdentity(state)
     val mapVisibility = rememberCouiMapVisibility("ride", listOf(state.demo.toString()) + identity + listOf(date, tripKey))
     val day = remember(date) { runCatching { LocalDate.parse(date) }.getOrNull() ?: LocalDate.now() }
-    var trip by remember(date, tripKey) { mutableStateOf<JSONObject?>(null) }
-    var points by remember(date, tripKey) { mutableStateOf<List<CouiTrackPoint>>(emptyList()) }
-    var socPoints by remember(date, tripKey) { mutableStateOf<List<CouiHistoryPoint>>(emptyList()) }
-    var socReady by remember(date, tripKey) { mutableStateOf(false) }
-    var loading by remember(date, tripKey) { mutableStateOf(true) }
-    var errors by remember(date, tripKey) { mutableStateOf<List<String>>(emptyList()) }
+    var trip by remember(date, tripKey, page, identity) { mutableStateOf<JSONObject?>(null) }
+    var speedSamples by remember(date, tripKey, page, identity) { mutableStateOf<List<CouiHistoryPoint>>(emptyList()) }
+    var socPoints by remember(date, tripKey, page, identity) { mutableStateOf<List<CouiHistoryPoint>>(emptyList()) }
+    var loading by remember(date, tripKey, page, identity) { mutableStateOf(true) }
+    var errors by remember(date, tripKey, page, identity) { mutableStateOf<List<String>>(emptyList()) }
     var refresh by remember(date, tripKey) { mutableIntStateOf(0) }
     // 前台静默刷新完成后跟着重读本段行程。
     LaunchedEffect(state.updatedAt) {
@@ -120,7 +119,6 @@ fun CouiRideDetailPage(
         if (state.vehicle == null) return@LaunchedEffect
         loading = true
         errors = emptyList()
-        socReady = false
         try {
             val month = day.toString().take(7)
             // 分页要和列表页保持一致：接口默认只回第 1 页 20 条，翻到第 2 页的行程
@@ -137,14 +135,14 @@ fun CouiRideDetailPage(
                 return@LaunchedEffect
             }
             val record = rideDetailTrips(reply.data).firstOrNull { rideDetailTripKey(it) == tripKey }
+            val samples = withContext(Dispatchers.Default) { rideDetailSpeedSamples(record?.optString("trajectory")) }
+            if (rideDetailIdentity(repository.state.value) != identity) return@LaunchedEffect
             trip = record
-            points = rideDetailTrack(record?.optString("trajectory"))
+            speedSamples = samples
             loading = false
-            val soc = record?.let { rideDetailSocSpan(context, state, it, points) }
+            val soc = record?.let { rideDetailSocSpan(context, state, it, samples) }
             if (rideDetailIdentity(repository.state.value) == identity) {
-                // 本段取不到本机采样也要落一条结果：否则卡片会永远停在「正在读取」。
                 socPoints = soc.orEmpty()
-                socReady = true
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -166,10 +164,7 @@ fun CouiRideDetailPage(
     val maxSpeed = rideDetailNumber(record?.opt("maxSpeed"))
     // 均速照原版：时长 > 0 才算，否则给「—」而不是 0。
     val avgSpeed = if (minutes != null && minutes > 0 && miles != null) miles / (minutes / 60.0) else null
-    val speedPoints = remember(points) {
-        points.mapNotNull { point -> point.timeMs?.let { CouiHistoryPoint(it, point.speedKmh, gapBefore = point.gapBefore) } }
-            .sortedBy { it.timeMs }
-    }
+    val speedPoints = remember(speedSamples) { speedSamples.sortedBy { it.timeMs } }
     // 原版 tripTitle：单次行程通常同一天，只显示 HH:mm；跨天才带完整日期。
     val sameDay = start != null && end != null && start.toLocalDate() == end.toLocalDate()
     val title = if (start != null && end != null) stringResource(R.string.rd_time_range,
@@ -218,16 +213,14 @@ fun CouiRideDetailPage(
                     CouiMapPrivacyButton(visibility = mapVisibility, track = true)
                 }
             }
-            // 原版「轨迹」是一整块（.ride-track）：瓦片底图 + 轨迹折线在上，速度/电量叠加曲线紧贴其下。
             item(key = "ride_track") {
                 Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // 地址与轨迹底图共用一把闸门；隐藏时完全不组合地图或轨迹几何。
-                        if (mapVisibility.shown) RideTrackMap(points = points)
-                        else Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp))
-                            .background(COUITheme.colorScheme.container8), contentAlignment = Alignment.Center) {
-                            Text(stringResource(R.string.cp_track_hidden), style = COUITheme.textStyles.bodyS,
-                                color = COUITheme.colorScheme.labelSecondary)
+                        // 收起地图及轨迹几何，不留占位；不含坐标的速度/电量曲线照常可看。
+                        if (mapVisibility.shown) {
+                            val trajectory = record.optString("trajectory")
+                            val points = remember(trajectory) { rideDetailTrack(trajectory) }
+                            RideTrackMap(points = points)
                         }
                         if (speedPoints.size >= 2 || socPoints.size >= 2) {
                             RideCombinedChart(speed = speedPoints, soc = socPoints)
@@ -252,22 +245,16 @@ fun CouiRideDetailPage(
                     }
                 }
             }
-            val fromAddress = if (mapVisibility.shown) rideDetailAddress(record.optString("startAddr")) else ""
-            val toAddress = if (mapVisibility.shown) rideDetailAddress(record.optString("endAddr")) else ""
-            if (!mapVisibility.shown && (record.optString("startAddr").isNotBlank() || record.optString("endAddr").isNotBlank())) {
-                item(key = "ride_addresses_hidden") {
+            if (mapVisibility.shown) {
+                val fromAddress = rideDetailAddress(record.optString("startAddr"))
+                val toAddress = rideDetailAddress(record.optString("endAddr"))
+                if (fromAddress.isNotBlank() || toAddress.isNotBlank()) item(key = "ride_addresses") {
                     RideListCard {
-                        item { BasicComponent(title = stringResource(R.string.ch_start), summary = stringResource(R.string.cp_address_hidden)) }
-                        item { BasicComponent(title = stringResource(R.string.ch_end), summary = stringResource(R.string.cp_address_hidden)) }
+                        item { BasicComponent(title = stringResource(R.string.ch_start),
+                            summary = fromAddress.ifBlank { stringResource(R.string.rd_no_address) }) }
+                        item { BasicComponent(title = stringResource(R.string.ch_end),
+                            summary = toAddress.ifBlank { stringResource(R.string.rd_no_address) }) }
                     }
-                }
-            }
-            if (fromAddress.isNotBlank() || toAddress.isNotBlank()) item(key = "ride_addresses") {
-                RideListCard {
-                    item { BasicComponent(title = stringResource(R.string.ch_start),
-                        summary = fromAddress.ifBlank { stringResource(R.string.rd_no_address) }) }
-                    item { BasicComponent(title = stringResource(R.string.ch_end),
-                        summary = toAddress.ifBlank { stringResource(R.string.rd_no_address) }) }
                 }
             }
             item(key = "ride_more") {
@@ -628,7 +615,7 @@ private suspend fun rideDetailSocSpan(
     context: android.content.Context,
     state: CouiState,
     record: JSONObject,
-    points: List<CouiTrackPoint>,
+    speedSamples: List<CouiHistoryPoint>,
 ): List<CouiHistoryPoint>? = withContext(Dispatchers.IO) {
     val session = NativeStore.snapshot(context)
     val ready = session.vehicleReady() && session.vin == state.selectedVin &&
@@ -639,10 +626,10 @@ private suspend fun rideDetailSocSpan(
     val clockStart = rideDetailClock(record.optString("startTime"))
     val clockEnd = rideDetailClock(record.optString("endTime"))
     val startMs = clockStart?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-        ?: points.firstOrNull { it.timeMs != null }?.timeMs
+        ?: speedSamples.firstOrNull()?.timeMs
         ?: return@withContext null
     val endMs = clockEnd?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-        ?: points.lastOrNull { it.timeMs != null }?.timeMs
+        ?: speedSamples.lastOrNull()?.timeMs
         ?: return@withContext null
     if (endMs <= startMs) return@withContext null
     val pad = 10 * 60_000L
@@ -705,6 +692,25 @@ private fun rideDetailTrack(text: String?): List<CouiTrackPoint> {
         skipped = false
     }
     return result
+}
+
+/** 曲线只读时间与车速。地图隐藏时不解析经纬度，也不构造轨迹点。 */
+private fun rideDetailSpeedSamples(text: String?): List<CouiHistoryPoint> {
+    if (text.isNullOrBlank()) return emptyList()
+    return buildList {
+        var skipped = false
+        for (row in text.splitToSequence('&').take(20_000)) {
+            val fields = row.split(',', limit = 5)
+            val time = rideDetailMillis(fields.getOrNull(3))
+            if (time == null) {
+                skipped = true
+                continue
+            }
+            val speed = rideDetailNumber(fields.getOrNull(2))?.takeIf { it >= 0 }
+            add(CouiHistoryPoint(time, speed, gapBefore = skipped))
+            skipped = false
+        }
+    }
 }
 
 private fun rideDetailTripKey(row: JSONObject): String =
