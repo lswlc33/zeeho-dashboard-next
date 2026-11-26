@@ -86,12 +86,15 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
             runCatching { repository.call("service_recharge") }
         }
     }
-    var route by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(backgroundRequest) { if (backgroundRequest > 0) route = "background" }
+    var routeHistory by rememberSaveable { mutableStateOf(listOf("")) }
+    val route = routeHistory.last()
+    fun openRoute(id: String) { routeHistory = CouiRoutePolicy.open(routeHistory, id) }
+    fun popRoute() { routeHistory = CouiRoutePolicy.back(routeHistory) }
+    LaunchedEffect(backgroundRequest) { if (backgroundRequest > 0) openRoute("background") }
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
     var dark by remember { mutableStateOf(preferences.getBoolean("dark", false)) }
-    // 主题真正生效：mode 走 ColorSchemeMode（跟随系统/浅色/深色），accent 用 keyColor 派生整族主题色。
+    // 普通明暗模式通过 COUI 的 themeColor 设强调色，保留官方的页面与卡片底色。
     var themeMode by remember { mutableStateOf(preferences.getString("theme_mode", "system").orEmpty()) }
     var accentKey by remember { mutableStateOf(preferences.getString("accent", "blue").orEmpty()) }
     // 设置可能由迁移事务写入；监听持久层让迁移后的主题立即生效。
@@ -106,22 +109,10 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val accentArgb = accentColor(accentKey).toArgb()
-    val controller = remember(themeMode, accentArgb) {
-        ThemeController(
-            colorSchemeMode = when (themeMode) {
-                "light" -> ColorSchemeMode.Light
-                "dark" -> ColorSchemeMode.Dark
-                else -> ColorSchemeMode.System
-            },
-            keyColor = Color(accentArgb),
-            colorSpec = ThemeColorSpec.Spec2021,
-            paletteStyle = ThemePaletteStyle.TonalSpot,
-        )
-    }
+    val controller = rememberCouiThemeController(themeMode, accentColor(accentKey))
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    BackHandler(route.isNotEmpty()) { route = "" }
+    BackHandler(route.isNotEmpty()) { popRoute() }
     LaunchedEffect(repository) { repository.initialize() }
     LaunchedEffect(repository, state.currentAccountId, state.selectedVin) {
         // 前台自动刷新（用户指定：30 秒、静默、成功后再更新界面、不置灰当前页）：
@@ -153,44 +144,32 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
         // 改成叠在内容之上的悬浮胶囊，页面列表滚到它下面透出内容（与原网页 .tabbar 一致）。
         Scaffold(snackbarHost = { SnackbarHost(state = snackbar) }) { padding ->
             val modifier = Modifier.fillMaxSize()
-            // 二级页走 NavDisplay：新页面滑入、返回滑出，不再是硬切闪现。
-            // 返回栈只有两级（根 + 当前二级页），所以用一个两级栈就能把
-            // 「进入 / 返回」两种方向都交给 NavDisplay 的转场处理。
-            val navStack = remember { androidx.compose.runtime.mutableStateListOf<androidx.navigation3.runtime.NavKey>(CouiRoute("")) }
-            LaunchedEffect(route) {
-                val top = (navStack.lastOrNull() as? CouiRoute)?.id
-                if (top == route) return@LaunchedEffect
-                val index = navStack.indexOfFirst { it is CouiRoute && it.id == route }
-                if (index >= 0) {
-                    while (navStack.size > index + 1) navStack.removeAt(navStack.lastIndex)
-                } else {
-                    navStack.add(CouiRoute(route))
-                }
-            }
+            // 每次从子页打开另一页都压栈；返回只弹一层，保留原来的入口页和标签页。
+            val navStack = routeHistory.map { CouiRoute(it) }
             val routeContent: @Composable (String) -> Unit = { id ->
             androidx.compose.runtime.CompositionLocalProvider(LocalCouiBottomBarClearance provides if (id.isEmpty()) 86.dp else 0.dp) {
             when {
                 // 「登录与账号」整页已移除：这里只剩「添加账号」（token / 手机号 两个页签）。
-                id == "accounts" -> CouiAddAccountPage(repository, onBack = { route = "" }, modifier = modifier,
-                    onCapture = { route = "capture" })
+                id == "accounts" -> CouiAddAccountPage(repository, onBack = { popRoute() }, modifier = modifier,
+                    onCapture = { openRoute("capture") })
                 // 原版点「停车位置」打开的是全屏大地图（#/map），不是列表页；这里保持同一落点。
-                id == "big_map" -> CouiBigMapPage(state, repository, onBack = { route = "" }, modifier = modifier)
-                id == "location" -> CouiLocationPage(state, onBack = { route = "" }, modifier = modifier)
-                id == "audio_market" -> CouiAudioMarketPage(repository, { route = "" }, modifier)
-                id == "audio" -> CouiMediaFeaturePage(id, repository, { route = "" }, modifier, onOpenMarket = { route = "audio_market" })
-                id == "cast" -> CouiMediaFeaturePage(id, repository, { route = "" }, modifier)
-                id in setOf("background", "widgets") -> CouiSystemPage(id, repository, { route = "" }, modifier)
-                id == "vehicle_share" -> CouiVehicleSharePage(repository, { route = "" }, modifier)
-                id == "vehicle_nfc" -> CouiNfcPage(repository, { route = "" }, modifier)
-                id == "wallpapers" -> CouiWallpaperPage(repository, { route = "" }, modifier)
+                id == "big_map" -> CouiBigMapPage(state, repository, onBack = { popRoute() }, modifier = modifier)
+                id == "location" -> CouiLocationPage(state, onBack = { popRoute() }, modifier = modifier)
+                id == "audio_market" -> CouiAudioMarketPage(repository, { popRoute() }, modifier)
+                id == "audio" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier, onOpenMarket = { openRoute("audio_market") })
+                id == "cast" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier)
+                id in setOf("background", "notifications", "widgets") -> CouiSystemPage(id, repository, { popRoute() }, modifier)
+                id == "vehicle_share" -> CouiVehicleSharePage(repository, { popRoute() }, modifier)
+                id == "vehicle_nfc" -> CouiNfcPage(repository, { popRoute() }, modifier)
+                id == "wallpapers" -> CouiWallpaperPage(repository, { popRoute() }, modifier)
                 // 车辆立绘 / 3D 模型（原版 app/vehicle-style.js）：数据全来自 vehicle_home，
                 // 只读不写，所以直接把当前 state 传进去，不额外拉接口。
-                id == "vehicle_model" -> CouiVehicleModelPage(state, { route = "" }, modifier,
+                id == "vehicle_model" -> CouiVehicleModelPage(state, { popRoute() }, modifier,
                     widgetStateProvider = { repository.state.value })
-                id in setOf("logs", "cache", "automation") -> CouiUtilityPage(id, repository, { route = "" }, modifier)
-                id == "tasks" -> CouiTasksPage(repository, { route = "" }, modifier, onOpen = { route = it })
+                id in setOf("logs", "cache", "automation") -> CouiUtilityPage(id, repository, { popRoute() }, modifier)
+                id == "tasks" -> CouiTasksPage(repository, { popRoute() }, modifier, onOpen = { openRoute(it) })
                 // 抓取登录信息（旧网页 auth.js 的 capturepage 弹层）：原生 VPN 抓包页。
-                id == "capture" -> CouiCapturePage(repository, { route = "" }, modifier)
+                id == "capture" -> CouiCapturePage(repository, { popRoute() }, modifier)
                 id == "catalog" -> {
                     // 工具目录接 COUI 顶栏搜索：标题不移动，进搜索后内容淡出、结果淡入。
                     var searching by rememberSaveable { mutableStateOf(false) }
@@ -199,7 +178,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                     CouiPageScaffold(
                         title = stringResource(R.string.coui_settings),
                         modifier = modifier,
-                        onBack = { route = "" },
+                        onBack = { popRoute() },
                         topBarSearchState = searchState,
                         topBarBottomContent = {
                             TopAppBarSearchBar(
@@ -214,23 +193,23 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                     ) { page ->
                         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                             if (searchState.isContentVisible) {
-                                CouiSettingsContent(state, { route = it }, Modifier.padding(page.contentPadding).topAppBarSearchContent(searchState))
+                                CouiSettingsContent(state, { openRoute(it) }, Modifier.padding(page.contentPadding).topAppBarSearchContent(searchState))
                             }
                             if (searchState.isResultsVisible) {
-                                CouiSettingsResults(state, query, { route = it }, Modifier.padding(page.contentPadding).topAppBarSearchResults(searchState))
+                                CouiSettingsResults(state, query, { openRoute(it) }, Modifier.padding(page.contentPadding).topAppBarSearchResults(searchState))
                             }
                         }
                     }
                 }
-                id == "settings" -> CouiVehicleSettingsPage(repository, { route = "" }, modifier, onOpen = { route = it },
+                id == "settings" -> CouiVehicleSettingsPage(repository, { popRoute() }, modifier, onOpen = { openRoute(it) },
                     themeMode = themeMode, accentKey = accentKey,
                     onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
                     onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
-                id in setOf("battery", "battery_history") -> CouiBatteryPage(repository, { route = "" }, modifier)
-                id in setOf("charge", "ride", "tire") -> CouiHistoryPage(id, repository, { route = "" }, modifier)
+                id in setOf("battery", "battery_history") -> CouiBatteryPage(repository, { popRoute() }, modifier)
+                id in setOf("charge", "ride", "tire") -> CouiHistoryPage(id, repository, { popRoute() }, modifier)
                 // COUI 的恢复入口直接承接旧版账号、设置与历史迁移。
-                id == "recovery" -> CouiMigrationPage(repository, { route = "" }, modifier)
-                id.isNotEmpty() -> CouiFeaturePage(id, repository, { route = "" }, modifier)
+                id == "recovery" -> CouiMigrationPage(repository, { popRoute() }, modifier)
+                id.isNotEmpty() -> CouiFeaturePage(id, repository, { popRoute() }, modifier)
                 // 三页放进横向 Pager：左右滑动即可切换（原版 U.bindHorizontalPages 的行为），
                 // 点底栏时通过 animateScrollToPage 同步过去，两种操作共用同一个 pagerState。
                 else -> {
@@ -259,7 +238,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                         key = { it },
                     ) { page ->
                         when (page) {
-                            0 -> CouiHomePage(state, repository, { route = it }, Modifier.fillMaxSize(),
+                            0 -> CouiHomePage(state, repository, { openRoute(it) }, Modifier.fillMaxSize(),
                                 active = route.isEmpty() && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
                                 onDemoChanged = { enabled -> scope.launch { repository.demoMode(enabled) } },
                                 onDarkChanged = { dark = it; preferences.edit().putBoolean("dark", it).apply() },
@@ -273,11 +252,11 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                                     accentKey = it
                                     preferences.edit().putString("accent", it).apply()
                                 })
-                            1 -> CouiVehicleSettingsPage(repository, onBack = null, modifier = Modifier.fillMaxSize(), onOpen = { route = it },
+                            1 -> CouiVehicleSettingsPage(repository, onBack = null, modifier = Modifier.fillMaxSize(), onOpen = { openRoute(it) },
                                 themeMode = themeMode, accentKey = accentKey,
                                 onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
                                 onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
-                            else -> CouiProfileContent(state, repository, { route = it }, dark, {
+                            else -> CouiProfileContent(state, repository, { openRoute(it) }, dark, {
                                 dark = it
                                 preferences.edit().putBoolean("dark", it).apply()
                             }, onDemoChange = { enabled -> scope.launch { repository.demoMode(enabled) } },
@@ -305,49 +284,47 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                 ),
                 entryProvider = navProvider,
             )
-            androidx.navigation3.ui.NavDisplay(
-                entries = navEntries,
-                onBack = { route = "" },
-                modifier = Modifier.fillMaxSize(),
-                // 转场必须显式给：不给就只有默认淡入，看着像"闪一下"。
-                // 进入：右侧滑入 + 旧页轻微左移淡出；返回：反方向滑出。
-                transitionSpec = {
-                    (androidx.compose.animation.slideInHorizontally(
-                        animationSpec = androidx.compose.animation.core.tween(280),
-                    ) { it / 6 } + androidx.compose.animation.fadeIn(
-                        androidx.compose.animation.core.tween(220),
-                    )) togetherWith (androidx.compose.animation.fadeOut(
-                        androidx.compose.animation.core.tween(180),
-                    ) + androidx.compose.animation.slideOutHorizontally(
-                        animationSpec = androidx.compose.animation.core.tween(280),
-                    ) { -it / 12 })
-                },
-                popTransitionSpec = {
-                    (androidx.compose.animation.slideInHorizontally(
-                        animationSpec = androidx.compose.animation.core.tween(260),
-                    ) { -it / 6 } + androidx.compose.animation.fadeIn(
-                        androidx.compose.animation.core.tween(200),
-                    )) togetherWith (androidx.compose.animation.fadeOut(
-                        androidx.compose.animation.core.tween(180),
-                    ) + androidx.compose.animation.slideOutHorizontally(
-                        animationSpec = androidx.compose.animation.core.tween(260),
-                    ) { it / 8 })
-                },
-            )
-            // 悬浮底栏叠在内容之上：页面滚到底时内容从胶囊下方透出（原网页 .tabbar 就是这样定位的）。
-            // 只有三 Tab 主界面才显示，二级页面靠左上返回。
-            if (route.isEmpty()) {
-                androidx.compose.foundation.layout.Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
-                ) {
-                    FloatingNavigationBar {
+            CouiNavigationMaterialHost(navigationBar = {
+                // 只有三 Tab 主界面显示悬浮底栏；作为录制层的同级，从背后页面取样。
+                if (route.isEmpty()) {
+                    FloatingNavigationBar(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
                         FloatingNavigationBarItem(tab == 0, { tab = 0 }, COUIIcons.Home, stringResource(R.string.coui_home))
                         FloatingNavigationBarItem(tab == 1, { tab = 1 }, COUIIcons.Settings, stringResource(R.string.coui_settings))
                         FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(R.string.coui_me))
                     }
                 }
+            }) {
+                androidx.navigation3.ui.NavDisplay(
+                    entries = navEntries,
+                    onBack = { popRoute() },
+                    modifier = Modifier.fillMaxSize(),
+                    // 转场必须显式给：不给就只有默认淡入，看着像"闪一下"。
+                    // 进入：右侧滑入 + 旧页轻微左移淡出；返回：反方向滑出。
+                    transitionSpec = {
+                        (androidx.compose.animation.slideInHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(280),
+                        ) { it / 6 } + androidx.compose.animation.fadeIn(
+                            androidx.compose.animation.core.tween(220),
+                        )) togetherWith (androidx.compose.animation.fadeOut(
+                            androidx.compose.animation.core.tween(180),
+                        ) + androidx.compose.animation.slideOutHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(280),
+                        ) { -it / 12 })
+                    },
+                    popTransitionSpec = {
+                        (androidx.compose.animation.slideInHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(260),
+                        ) { -it / 6 } + androidx.compose.animation.fadeIn(
+                            androidx.compose.animation.core.tween(200),
+                        )) togetherWith (androidx.compose.animation.fadeOut(
+                            androidx.compose.animation.core.tween(180),
+                        ) + androidx.compose.animation.slideOutHorizontally(
+                            animationSpec = androidx.compose.animation.core.tween(260),
+                        ) { it / 8 })
+                    },
+                )
             }
+
         }
         }
     }
@@ -742,7 +719,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                                 title = stringResource(R.string.me_bg_notify),
                                 summary = profileNotificationsSummary(backgroundSummary.notifications, backgroundSummary.notificationsAllowed),
                                 startAction = { Icon(COUIIcons.Email, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary) },
-                                onClick = { onOpen("background") },
+                                onClick = { onOpen("notifications") },
                             )
                         }
                     }
@@ -888,7 +865,7 @@ private fun ProfileStatRow(
 }
 
 
-/** 主题色预设的 ARGB 值；根层 ThemeController 用它派生整族颜色（keyColor）。 */
+/** 提供主题色预设；根层由 COUI 生成对应的强调色槽位。 */
 internal fun accentColor(key: String): Color = when (key) {
     "cyan" -> Color(0xFF06B6D4)
     "teal" -> Color(0xFF14B8A6)

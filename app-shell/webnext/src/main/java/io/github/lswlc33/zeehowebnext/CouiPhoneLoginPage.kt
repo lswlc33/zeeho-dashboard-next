@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
+import androidx.activity.compose.BackHandler
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.SystemClock
@@ -47,6 +48,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -79,6 +82,7 @@ internal fun PhoneLoginSection(
     repository: CouiRepository,
     snackbar: SnackbarHostState,
     onLoggedIn: () -> Unit,
+    isPageCurrent: () -> Boolean = { true },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -87,8 +91,17 @@ internal fun PhoneLoginSection(
     var captcha by remember { mutableStateOf<PhoneCaptcha?>(null) }
     var smsReady by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
     var request by remember { mutableStateOf<Job?>(null) }
     var generation by remember { mutableStateOf(0L) }
+    var progress by remember { mutableStateOf(CouiAuthProgress.CAPTCHA) }
+    fun cancelRequest() {
+        generation += 1
+        request?.cancel(); request = null; busy = false; feedback = null
+        // 短信或登录可能已到达服务端；不自动重发，拼图也不可复用。
+        captcha = null
+    }
+    BackHandler(enabled = busy) { cancelRequest(); onLoggedIn() }
     DisposableEffect(Unit) { onDispose { generation += 1; request?.cancel() } }
 
     fun fetchCaptcha() {
@@ -101,18 +114,27 @@ internal fun PhoneLoginSection(
         generation += 1
         val run = generation
         busy = true
+        feedback = null
+        progress = CouiAuthProgress.CAPTCHA
         smsReady = false
         code = ""
         captcha = null
         request = scope.launch {
             try {
-                val reply = repository.call("auth_captcha", body = JSONObject().put("phone", capturedPhone))
-                if (run != generation) return@launch
-                if (!reply.ok) { snackbar.showSnackbar(context.getString(R.string.cat_captcha_failed)); return@launch }
-                val loaded = withContext(Dispatchers.IO) { decodePhoneCaptcha(reply.obj()) }
+                val reply = withTimeout(20_000) { repository.call("auth_captcha", body = JSONObject().put("phone", capturedPhone)) }
+                if (run != generation || !isPageCurrent()) return@launch
+                if (!reply.ok) { busy = false; snackbar.showSnackbar(context.getString(R.string.cat_captcha_failed)); return@launch }
+                val loaded = withTimeout(20_000) { withContext(Dispatchers.IO) { decodePhoneCaptcha(reply.obj()) } }
                 if (run == generation && phone == capturedPhone) captcha = loaded
+            } catch (timeout: TimeoutCancellationException) {
+                if (run == generation) {
+                    busy = false
+                    feedback = context.getString(R.string.cauth_phone_timeout)
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (run == generation) snackbar.showSnackbar(context.getString(R.string.cat_captcha_failed)) }
+            catch (_: Exception) {
+                if (run == generation) { busy = false; snackbar.showSnackbar(context.getString(R.string.cat_captcha_failed)) }
+            }
             finally { if (run == generation) busy = false }
         }
     }
@@ -120,9 +142,15 @@ internal fun PhoneLoginSection(
     fun sendSms(track: JSONArray, start: Long, end: Long) {
         val picture = captcha ?: return
         if (busy || track.length() < 2 || track.length() > 4096) return
-        val run = generation
+        val run = ++generation
         val capturedPhone = phone
         busy = true
+        feedback = null
+        // 请求发出后即作废：超时和取消都不能让旧拼图被再次提交。
+        captcha = null
+        smsReady = false
+        code = ""
+        progress = CouiAuthProgress.SMS
         request = scope.launch {
             try {
                 val drag = JSONObject().put("bgImageWidth", 720).put("bgImageHeight", 360)
@@ -130,14 +158,19 @@ internal fun PhoneLoginSection(
                     .put("startSlidingTime", start.toString()).put("endSlidingTime", end.toString()).put("trackList", track)
                 val body = JSONObject().put("areaCode", "86").put("phone", capturedPhone)
                     .put("imageCaptchaId", picture.id).put("imageCaptchaTrackBO", drag)
-                val reply = repository.call("auth_sms", body = body)
-                if (run != generation) return@launch
-                captcha = null // A captcha cannot be reused after submission.
+                val reply = withTimeout(20_000) { repository.call("auth_sms", body = body) }
+                if (run != generation || !isPageCurrent()) return@launch
                 smsReady = reply.ok
+                busy = false
                 snackbar.showSnackbar(context.getString(if (reply.ok) R.string.cat_sms_sent else R.string.cat_sms_failed))
+            } catch (timeout: TimeoutCancellationException) {
+                if (run == generation) {
+                    busy = false
+                    feedback = context.getString(R.string.cauth_phone_timeout)
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                if (run == generation) { captcha = null; snackbar.showSnackbar(context.getString(R.string.cat_sms_failed)) }
+                if (run == generation) { busy = false; captcha = null; snackbar.showSnackbar(context.getString(R.string.cat_sms_failed)) }
             } finally { if (run == generation) busy = false }
         }
     }
@@ -154,7 +187,7 @@ internal fun PhoneLoginSection(
             value = phone,
             onValueChange = {
                 phone = it.filter(Char::isDigit).take(11)
-                generation += 1; captcha = null; smsReady = false; code = ""
+                generation += 1; captcha = null; smsReady = false; code = ""; feedback = null
             },
             title = stringResource(R.string.cat_phone_title),
             label = stringResource(R.string.cat_phone_placeholder),
@@ -191,7 +224,7 @@ internal fun PhoneLoginSection(
             // 长度上限沿用原来的 8 位（服务端给的验证码可能不是固定 6 位）。
             InputView(
                 value = code,
-                onValueChange = { code = it.filter(Char::isDigit).take(8) },
+                onValueChange = { code = it.filter(Char::isDigit).take(8); feedback = null },
                 title = stringResource(R.string.cat_sms_code),
                 label = stringResource(R.string.cat_sms_code_placeholder),
                 enabled = !busy,
@@ -204,48 +237,62 @@ internal fun PhoneLoginSection(
                 text = stringResource(R.string.cat_login_submit),
                 onClick = {
                     if (busy) return@LoadingButton
-                    val run = generation
+                    val run = ++generation
                     val submittedPhone = phone
                     val submittedCode = code
                     busy = true
+                    feedback = null
+                    progress = CouiAuthProgress.LOGIN
                     request = scope.launch {
                         try {
                             val body = JSONObject().put("phone", submittedPhone).put("authCode", submittedCode)
                                 .put("province", "").put("city", "").put("latitude", "").put("longitude", "").put("referralCode", "")
-                            val reply = repository.call("auth_login", body = body)
-                            if (run != generation) return@launch
-                            if (!reply.ok) { snackbar.showSnackbar(context.getString(R.string.cat_login_failed)); return@launch }
+                            val reply = withTimeout(20_000) { repository.call("auth_login", body = body) }
+                            if (run != generation || !isPageCurrent()) return@launch
+                            if (!reply.ok) { busy = false; snackbar.showSnackbar(context.getString(R.string.cat_login_failed)); return@launch }
                             val data = reply.obj()
                             val token = data.optJSONObject("tokenInfo")?.optString("access_token").orEmpty().ifBlank {
                                 data.optString("access_token").ifBlank { data.optString("token") }
                             }
                             if (token.isBlank() || token == "null") {
+                                busy = false
                                 snackbar.showSnackbar(context.getString(R.string.cat_login_no_token)); return@launch
                             }
-                            try { repository.addToken(token) }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) {
-                                snackbar.showSnackbar(context.getString(R.string.cat_login_verify_failed)); return@launch
+                            withTimeout(20_000) {
+                                repository.addToken(token, isCurrent = { run == generation && isPageCurrent() }, onProgress = {
+                                    if (run == generation) progress = it
+                                })
                             }
-                            if (run == generation) {
+                            if (run == generation && isPageCurrent()) {
                                 code = ""; phone = ""; smsReady = false
-                                snackbar.showSnackbar(context.getString(R.string.cat_login_success))
                                 onLoggedIn()
                             }
+                        } catch (timeout: TimeoutCancellationException) {
+                            if (run == generation) {
+                                busy = false
+                                if (progress == CouiAuthProgress.SAVED && isPageCurrent()) onLoggedIn()
+                                else feedback = context.getString(
+                                    if (progress == CouiAuthProgress.SAVING) R.string.cauth_save_timeout else R.string.cauth_phone_timeout,
+                                )
+                            }
                         } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) {
-                            if (run == generation) snackbar.showSnackbar(context.getString(R.string.cat_login_failed))
-                        } finally { if (run == generation) busy = false }
+                        catch (error: Exception) {
+                            if (run == generation) {
+                                busy = false
+                                feedback = context.authFeedback(error, context.getString(R.string.cat_login_verify_failed))
+                            }
+                        } finally { if (run == generation) { busy = false; request = null } }
                     }
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
                 isLoading = busy,
-                loadingText = stringResource(R.string.coui_verifying),
+                loadingText = stringResource(progress.authMessage()),
                 // 加载中靠 isLoading 拦点击（onClick 里还留了一层 busy 守卫）。
                 enabled = code.length >= 4,
                 colors = ButtonDefaults.textButtonColorsPrimary(),
             )
         }
+        AuthValidationNotice(busy, progress, ::cancelRequest, phoneLogin = true, feedback = feedback)
     }
 }
 

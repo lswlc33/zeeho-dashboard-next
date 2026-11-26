@@ -2,6 +2,9 @@ package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -14,9 +17,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private var scenarios = 0
-private var checks = 0
+private val checks = AtomicInteger()
 private fun eq(actual: Any?, expected: Any?, reason: String) {
-    checks++; check(actual == expected) { "$reason: expected=$expected actual=$actual" }
+    checks.incrementAndGet(); check(actual == expected) { "$reason: expected=$expected actual=$actual" }
 }
 private suspend fun scenario(name: String, block: suspend () -> Unit) {
     withTimeout(10_000) { block() }; scenarios++; println("PASS $name")
@@ -35,7 +38,7 @@ private class Transport : CouiTransport {
         "fixture_new_owner_token" to owner.userid)
     val names = mutableMapOf(viewer.userid to "观察者真名", owner.userid to "属主真名")
     val profiles = mutableMapOf<String, CouiReply>()
-    val calls = mutableListOf<CouiApi.Request>()
+    val calls = CopyOnWriteArrayList<CouiApi.Request>()
     var vehicles = emptyList<CouiVehicle>()
     var intercept: (suspend (CouiApi.Request) -> CouiReply?)? = null
     override suspend fun execute(request: CouiApi.Request): CouiReply {
@@ -71,6 +74,13 @@ private class Fixture(root: File, id: String, accounts: List<CouiAccount> = list
             vehicles = cars, selectedVin = cars.firstOrNull()?.vin.orEmpty())
     }
     fun saved(id: String) = storage.load().accounts.first { it.id == id }
+    // addToken 只保证账号已提交；断言后台档案前显式等待实际 hydrate Job，不假定调用顺序。
+    suspend fun awaitHydration() {
+        val task = CouiRepository::class.java.getDeclaredField("authHydration")
+            .apply { isAccessible = true }.get(repo) as Job?
+        withTimeout(5_000) { checkNotNull(task) { "账号保存后应已安排后台补全" }.join() }
+    }
+
 }
 
 fun main(args: Array<String>) = runBlocking {
@@ -122,6 +132,7 @@ fun main(args: Array<String>) = runBlocking {
     scenario("重复添加同 UID，未选账号也保存其自身 token 对应用户名") {
         val f = Fixture(root, "same-uid")
         f.repo.addToken("fixture_new_owner_token")
+        f.awaitHydration()
         eq(f.repo.state.value.currentAccountId, viewer.id, "不抢当前账号")
         eq(f.saved(owner.id).name, "属主真名", "重加旧账号补齐名字")
         eq(f.saved(owner.id).token, "fixture_new_owner_token", "同 UID 凭据更新")
@@ -131,6 +142,7 @@ fun main(args: Array<String>) = runBlocking {
     scenario("全新添加与批量导入保存每个已核验账号的名字") {
         val empty = Fixture(root, "new", emptyList())
         empty.repo.addToken(owner.token)
+        empty.awaitHydration()
         eq(empty.storage.load().accounts.single().name, "属主真名", "新增账号名字落盘")
         val imported = Fixture(root, "import", listOf(viewer))
         imported.repo.importAccounts(CouiAccountStorage.encodeBackup(listOf(viewer, owner)))
@@ -163,9 +175,11 @@ fun main(args: Array<String>) = runBlocking {
     scenario("仓库重复添加保留用户备注，并记录用户名来源") {
         val f = Fixture(root, "note", listOf(viewer, owner.copy(name = "家庭账号")))
         f.repo.addToken(owner.token)
+        f.awaitHydration()
         eq(f.saved(owner.id).name, "家庭账号", "已存备注不覆盖")
         eq(f.saved(owner.id).confirmedName, "属主真名", "仍然保存成功读取的真实用户名")
         f.repo.addToken(owner.token, "通勤账号")
+        f.awaitHydration()
         eq(f.saved(owner.id).name, "通勤账号", "显式备注参数继续有效")
     }
     scenario("档案名写回不使同批已捕获车辆请求误判为旧身份") {
@@ -215,8 +229,9 @@ fun main(args: Array<String>) = runBlocking {
             val f = Fixture(root, "verify-vehicle-$importing", listOf(viewer))
             coroutineScope {
                 val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
-                f.api.intercept = { request -> if (request.endpoint.id == "user_info" && request.token == owner.token) {
-                    entered.complete(Unit); release.await(); profile(owner.userid, "旧验证名字")
+                f.api.intercept = { request -> if (request.endpoint.id == "vehicle_list" && request.token == owner.token) {
+                    // 阻塞必需的车辆归属验证；用户名现在可超时后转后台，不能再作为事务屏障。
+                    entered.complete(Unit); release.await(); CouiReply(ok = true, data = JSONArray())
                 } else null }
                 val pending = async { runCatching {
                     if (importing) f.repo.importAccounts(CouiAccountStorage.encodeBackup(listOf(owner)))

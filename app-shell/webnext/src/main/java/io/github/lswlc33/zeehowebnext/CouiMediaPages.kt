@@ -75,18 +75,13 @@ fun CouiMediaFeaturePage(
 ) {
     if (id == "cast") {
         val context = LocalContext.current
-        var openFailed by remember { mutableStateOf(false) }
-        CouiPage(title = stringResource(R.string.cm_cast_title), onBack = onBack, modifier = modifier) {
-            item(key = "cast_entry") {
-                MediaCard {
-                    item { BasicComponent(summary = stringResource(R.string.cm_cast_guide)) }
-                    item { ArrowPreference(title = stringResource(R.string.cm_open_cast), onClick = {
-                        try { context.startActivity(Intent(context, CouiCastActivity::class.java)) }
-                        catch (_: RuntimeException) { openFailed = true }
-                    }) }
-                    if (openFailed) item { BasicComponent(summary = stringResource(R.string.cm_cast_open_failed)) }
-                }
+        LaunchedEffect(Unit) {
+            try { context.startActivity(Intent(context, CouiCastActivity::class.java)) }
+            catch (_: RuntimeException) {
+                android.widget.Toast.makeText(context, R.string.cm_cast_open_failed, android.widget.Toast.LENGTH_SHORT).show()
             }
+            // 入口只负责交接，不保留一层需要再次返回的中转页面。
+            onBack()
         }
         return
     }

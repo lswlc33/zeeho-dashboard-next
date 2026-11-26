@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -141,20 +142,26 @@ fun CouiPageScaffold(
     Scaffold(
         modifier = modifier,
         topBar = {
-            // topBarContainer can wrap the bar, e.g. to anchor something to it.
-            topBarContainer {
-                CouiPageTopBar(
-                    title = title,
-                    scrollBehavior = scrollBehavior,
-                    backdrop = backdrop,
-                    subtitle = subtitle,
-                    onBack = onBack,
-                    style = topBarStyle,
-                    wide = wide,
-                    actions = actions,
-                    searchState = topBarSearchState,
-                    bottomContent = topBarBottomContent,
-                )
+            // 顶栏在录制层外；按钮、搜索框和锚定菜单都可采样页面。
+            CompositionLocalProvider(
+                LocalPageBackdrop provides backdrop,
+                LocalMaterialBackdrop provides materialBackdrop,
+                LocalPopupMaterialBlur provides popupBlur,
+            ) {
+                topBarContainer {
+                    CouiPageTopBar(
+                        title = title,
+                        scrollBehavior = scrollBehavior,
+                        backdrop = backdrop,
+                        subtitle = subtitle,
+                        onBack = onBack,
+                        style = topBarStyle,
+                        wide = wide,
+                        actions = actions,
+                        searchState = topBarSearchState,
+                        bottomContent = topBarBottomContent,
+                    )
+                }
             }
         },
         // The slots sit outside the page recording, so their material can blur the page.
@@ -190,6 +197,8 @@ fun CouiPageScaffold(
         Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
+                // 内容在录制层内，不能继承外壳/父页面的 view backdrop，防止自采样。
+                LocalMaterialBackdrop provides null,
                 LocalPopupMaterialBlur provides popupBlur,
             ) {
                 content(scope)
@@ -399,11 +408,9 @@ fun CouiPageTopBar(
     bottomContent: @Composable () -> Unit = {},
 ) {
     val colors = COUITheme.colorScheme
-    // 顶栏必须有底：COUI 17 的做法是「透明 + glow 毛玻璃」，但那依赖 RuntimeShader 与
-    // backdrop 录制都成功；在 Pager 里或 shader 不可用时 glow 画不出来，标题会直接压在
-    // 滚动的卡片上（实测就是这么糊在一起）。这里改成「接近不透明的页面底色 + 叠加 glow」：
-    // 毛玻璃可用时仍然透光，不可用时也保证标题可读，两种设备表现一致。
-    val barColor = if (backdrop != null) colors.backgroundWithCard.copy(alpha = 0.94f) else colors.backgroundWithCard
+    // 官方 glow 自己绘制渐变底色和凝光；额外的 94% 实色层会填满其透光区域。
+    // 没有可用 backdrop 时才交回 COUI 的不透明颜色。
+    val barColor = if (backdrop != null) Color.Transparent else colors.backgroundWithCard
     val glow: (@Composable BoxScope.() -> Unit)? = if (backdrop != null) {
         {
             TopAppBarGlow(
@@ -422,7 +429,7 @@ fun CouiPageTopBar(
             IconButton(onClick = onBack) {
                 Icon(
                     imageVector = COUIIcons.Back,
-                    contentDescription = null,
+                    contentDescription = stringResource(R.string.coui_back),
                     tint = colors.labelPrimary,
                 )
             }

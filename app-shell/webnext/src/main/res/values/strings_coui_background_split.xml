@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cbs_background_title">后台保护</string>
+    <string name="cbs_background_summary">后台同步、root 监督与系统电池策略</string>
+    <string name="cbs_notifications_title">消息通知</string>
+    <string name="cbs_notifications_summary">通知授权、消息分类与通知历史</string>
+    <string name="cbs_notification_permission">通知授权</string>
+    <string name="cbs_notify_history_description">查看通知时间、内容与发送结果</string>
+</resources>

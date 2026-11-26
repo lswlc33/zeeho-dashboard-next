@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ctp_sign">Sign in</string>
+    <string name="ctp_signing">Signing in…</string>
+    <string name="ctp_running">Running; see the log below…</string>
+</resources>

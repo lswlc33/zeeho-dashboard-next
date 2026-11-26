@@ -19,7 +19,8 @@ import androidx.compose.ui.unit.dp
  * 为什么封装而不是每处手写三参：17 处对话框逐个补参容易漏，一处封装能让
  * DialogButtonBar 自动进入材质按钮形态（描边同时是按钮变材质的标记）。
  * 必须在页面组合里调用（CouiPage 的 overlays 槽），这样才读得到 LocalPageBackdrop；
- * 弹层内容自身会把 backdrop 置空，所以不要在 content 里再取 panelBlur。
+ * COUI 会清空面板内容的 LocalMaterialBackdrop/LocalPopupMaterialBlur；本应用的
+ * LocalPageBackdrop 仍指向原页面，不能在面板内拿它给子控件采样。
  */
 @Composable
 fun CouiOverlayDialog(
@@ -71,7 +72,7 @@ fun CouiBottomSheet(
     onDismissFinished: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    val blur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::dialog)
+    val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
     CouiOverlayLifetime {
         io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet(
             show = show,
@@ -83,7 +84,7 @@ fun CouiBottomSheet(
             enablePullUp = true,
             enableNestedScroll = true,
             backgroundModifier = blur?.backgroundModifier ?: Modifier,
-            backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.DialogDefaults.backgroundColor(),
+            backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.BottomSheetDefaults.backgroundColor(),
             materialStroke = blur != null,
         ) {
             androidx.compose.foundation.layout.Column(

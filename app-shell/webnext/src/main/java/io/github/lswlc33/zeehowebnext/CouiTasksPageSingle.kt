@@ -5,6 +5,8 @@ import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,11 +32,17 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
     private class Halt(val note: Int) : Exception()
 
     /** 返回本次执行的文案键（R.string.*），界面按时间倒序写进任务日志。 */
-    suspend fun complete(code: String, content: String): List<Int> = CouiTaskService.singleRun.withLock {
-        val notes = ArrayList<Int>()
+    suspend fun complete(code: String, content: String): List<Int> {
+        // 排队等同一把锁之前捕获账号，避免等待期间切号后改用新账号发送。
         val account = repository.state.value.account ?: return listOf(R.string.cat_task_none)
+        return complete(account, code, content)
+    }
+
+    private suspend fun complete(account: CouiAccount, code: String, content: String): List<Int> = CouiTaskService.singleRun.withLock {
+        val notes = ArrayList<Int>()
         val body = content.trim().take(2000).ifBlank { app.getString(R.string.cat_task_default_post) }
         try {
+            checkCurrent(account)
             val wrote = when (code) {
                 "1023" -> publish(account, body, notes)
                 "1026" -> react(account, share = false, notes)
@@ -59,15 +67,26 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
         values: Map<String, String> = emptyMap(),
         body: JSONObject? = null,
     ): CouiReply {
-        val now = repository.state.value.account
-        if (now?.id != account.id || now.token != account.token || now.userid != account.userid) {
-            throw Halt(R.string.cat_task_stale)
-        }
-        val reply = repository.call(id, values, body)
+        checkCurrent(account)
+        // 仓库进入临界区后再次判断，关闭「检查完成后、账号帧捕获前」的切号窗口。
+        val reply = repository.call(id, values, body, isCurrent = { isCurrent(account) })
+        checkCurrent(account)
         // 仓库层在抽到旧帧时给 STALE，登录态失效给 auth=true；两者都不能当业务结果继续跑。
         if (reply.auth) throw Halt(R.string.cat_task_auth)
         if (reply.code == "STALE") throw Halt(R.string.cat_task_stale)
         return reply
+    }
+
+    private fun isCurrent(account: CouiAccount): Boolean {
+        val state = repository.state.value
+        val now = state.account
+        return !state.demo && now?.id == account.id && now.token == account.token && now.userid == account.userid
+    }
+
+    private suspend fun checkCurrent(account: CouiAccount) {
+        currentCoroutineContext().ensureActive()
+        if (repository.state.value.demo) throw Halt(R.string.coui_demo_readonly)
+        if (!isCurrent(account)) throw Halt(R.string.cat_task_stale)
     }
 
     /** CouiReply → ApiClient.Result，复用 NativeStore/SocialPosts 那套已核验的解析（同包可见）。 */

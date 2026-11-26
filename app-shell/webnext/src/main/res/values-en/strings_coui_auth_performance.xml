@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cauth_already_running">Account verification is in progress. Cancel it or wait for the result.</string>
+    <string name="cauth_cancelled">Verification cancelled. The account was not saved.</string>
+    <string name="cauth_verifying">Starting verification…</string>
+    <string name="cauth_identity">Verifying the account identity for this token…</string>
+    <string name="cauth_vehicles">Identity verified. Checking the vehicle list…</string>
+    <string name="cauth_name">Briefly checking for a username…</string>
+    <string name="cauth_saving">Verified. Saving the account…</string>
+    <string name="cauth_idle_hint">Verification takes up to about 20 seconds. The username can load later; saving does not wait for vehicle status.</string>
+    <string name="cauth_cancel_hint">You can cancel or go back. Cancelling before the save begins prevents it; a committed save is kept.</string>
+    <string name="cauth_cancel">Cancel current request</string>
+    <string name="cauth_timeout">Account verification timed out. Nothing was saved. Check your connection and retry.</string>
+    <string name="cauth_phone_timeout">Login request timed out. An SMS or login request may have been sent. Check before retrying manually.</string>
+    <string name="cauth_expired">The token is invalid or expired. Nothing was saved.</string>
+    <string name="cauth_vehicle_failed">Vehicle list verification failed. Nothing was saved.</string>
+    <string name="cauth_identity_failed">The account userid could not be verified. Nothing was saved.</string>
+    <string name="cauth_identity_mismatch">The backup userid does not match the verified token identity. Nothing was saved.</string>
+    <string name="cauth_captcha">Loading the login puzzle…</string>
+    <string name="cauth_sms">Submitting the puzzle and requesting an SMS…</string>
+    <string name="cauth_login">Verifying the SMS login…</string>
+    <string name="cauth_save_timeout">Saving took too long. Check the account list before retrying.</string>
+    <string name="cauth_saved">Account saved</string>
+    <string name="cauth_phone_idle_hint">SMS login and account verification each take up to about 20 seconds. Saving does not wait for vehicle status.</string>
+    <string name="cauth_phone_cancel_hint">Cancel or go back to prevent an uncommitted account save. Sent SMS or login requests cannot be recalled. Avoid repeated submissions.</string>
+</resources>

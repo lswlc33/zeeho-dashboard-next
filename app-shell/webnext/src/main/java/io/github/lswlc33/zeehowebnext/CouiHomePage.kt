@@ -27,6 +27,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -902,13 +905,13 @@ fun CouiHomePage(
                             HomeStatusTag(text = stringResource(if (headLock) R.string.home_lock_on else R.string.home_lock_off),
                                 tone = if (headLock) HomeTagTone.Safe else HomeTagTone.Warn)
                         }
-                        // 原版 hero-stage：148px 定高展台 + overflow:clip，车图居中铺底，
-                        // 电量(左)/电压(右) 用绝对定位叠在车图之上（top:44%），胎压气泡贴在
-                        // 轮位(左右下角 bottom:4%)。这里用 Box + align/offset 复刻同一套层叠，
-                        // 而不是把三样东西并排——并排无论如何都做不出车图被数字压住的效果。
+                        // 有胎压时留出独立读数带；主读数只在剩余展台中居中，不和胎压重叠。
+                        val front = tireRow("front")
+                        val rear = tireRow("rear")
+                        val heroLayout = CouiHomeLayoutPolicy.hero(front != null || rear != null,
+                            androidx.compose.ui.platform.LocalDensity.current.fontScale)
                         Box(
-                            // 展台高度：用户反馈「太矮了」→ 回到 132dp（比最早的 148 略矮，比 104 明显高）。
-                            modifier = Modifier.fillMaxWidth().height(132.dp).clipToBounds(),
+                            modifier = Modifier.fillMaxWidth().height(heroLayout.stageHeight.dp).clipToBounds(),
                             contentAlignment = Alignment.Center,
                         ) {
                             // 车图/立绘：优先按「车辆样式」的设置渲染（3D 模型 / 静态立绘 / 本机文件），
@@ -933,62 +936,62 @@ fun CouiHomePage(
                                 else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
                                     sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
                             }
-                            Column(Modifier.align(Alignment.CenterStart), horizontalAlignment = Alignment.Start) {
-                                Text(stringResource(R.string.home_soc), style = COUITheme.textStyles.bodyXS,
-                                    color = COUITheme.colorScheme.labelSecondary)
-                                Row(verticalAlignment = Alignment.Bottom) {
-                                    if (soc != null) {
-                                        if (soc % 1.0 == 0.0) RollingNumber(value = soc.toInt(), rollOnesDigit = true, style = COUITheme.textStyles.displayM)
-                                        else Text(homeFormat(soc), style = COUITheme.textStyles.displayM)
-                                        Text(stringResource(R.string.home_soc_unit), style = COUITheme.textStyles.bodyL,
-                                            modifier = Modifier.padding(bottom = 4.dp), color = COUITheme.colorScheme.labelSecondary)
-                                    } else Text("—", style = COUITheme.textStyles.displayM, color = COUITheme.colorScheme.labelTertiary)
-                                }
-                            }
-                            val showRange = heroMetric == "range"
-                            val shownValue = if (showRange) rangeSnapshot.display.value else voltage
-                            val metricLabel = stringResource(if (showRange) R.string.crp_title else R.string.home_voltage)
-                            Column(
-                                modifier = Modifier.align(Alignment.CenterEnd)
-                                    .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        heroMetric = CouiHomeInteractionPolicy.nextMetric(heroMetric)
-                                        preferences.edit().putString("hero_metric", heroMetric).apply()
-                                    }.padding(vertical = 4.dp)
-                                    .semantics { contentDescription = context.getString(R.string.cui_home_metric_toggle) },
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.End,
-                            ) {
-                                if (heroMetric == "hidden") {
-                                    Text("···", style = COUITheme.textStyles.headlineM, color = COUITheme.colorScheme.labelTertiary)
-                                } else {
-                                    Text(metricLabel, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                                    val rangeText = when {
-                                        showRange && rangeSnapshot.display.empty -> stringResource(R.string.cb_depleted)
-                                        showRange && rangeSnapshot.display.low -> stringResource(R.string.cb_reserve)
-                                        shownValue != null -> homeFormat(shownValue, if (showRange) 0 else 1)
-                                        else -> "—"
-                                    }
+                            Box(Modifier.fillMaxSize().padding(bottom = heroLayout.tireReserve.dp)) {
+                                Column(Modifier.align(Alignment.CenterStart), horizontalAlignment = Alignment.Start) {
+                                    Text(stringResource(R.string.home_soc), style = COUITheme.textStyles.bodyXS,
+                                        color = COUITheme.colorScheme.labelSecondary)
                                     Row(verticalAlignment = Alignment.Bottom) {
-                                        Text(rangeText, style = if (rangeText.length > 5) COUITheme.textStyles.headlineS else COUITheme.textStyles.displayS,
-                                            color = if (shownValue != null || showRange && (rangeSnapshot.display.low || rangeSnapshot.display.empty))
-                                                COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelTertiary, maxLines = 1)
-                                        if (shownValue != null && !(showRange && (rangeSnapshot.display.low || rangeSnapshot.display.empty))) {
-                                            Text(if (showRange) "km" else stringResource(R.string.home_unit_v),
-                                                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-                                                modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
+                                        if (soc != null) {
+                                            if (soc % 1.0 == 0.0) RollingNumber(value = soc.toInt(), rollOnesDigit = true, style = COUITheme.textStyles.displayM)
+                                            else Text(homeFormat(soc), style = COUITheme.textStyles.displayM)
+                                            Text(stringResource(R.string.home_soc_unit), style = COUITheme.textStyles.bodyL,
+                                                modifier = Modifier.padding(bottom = 4.dp), color = COUITheme.colorScheme.labelSecondary)
+                                        } else Text("—", style = COUITheme.textStyles.displayM, color = COUITheme.colorScheme.labelTertiary)
+                                    }
+                                }
+                                val showRange = heroMetric == "range"
+                                val shownValue = if (showRange) rangeSnapshot.display.value else voltage
+                                val metricLabel = stringResource(if (showRange) R.string.crp_title else R.string.home_voltage)
+                                Column(
+                                    modifier = Modifier.align(Alignment.CenterEnd)
+                                        .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            heroMetric = CouiHomeInteractionPolicy.nextMetric(heroMetric)
+                                            preferences.edit().putString("hero_metric", heroMetric).apply()
+                                        }.padding(vertical = 4.dp)
+                                        .semantics { contentDescription = context.getString(R.string.cui_home_metric_toggle) },
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.End,
+                                ) {
+                                    if (heroMetric == "hidden") {
+                                        Text("···", style = COUITheme.textStyles.headlineM, color = COUITheme.colorScheme.labelTertiary)
+                                    } else {
+                                        Text(metricLabel, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                                        val rangeText = when {
+                                            showRange && rangeSnapshot.display.empty -> stringResource(R.string.cb_depleted)
+                                            showRange && rangeSnapshot.display.low -> stringResource(R.string.cb_reserve)
+                                            shownValue != null -> homeFormat(shownValue, if (showRange) 0 else 1)
+                                            else -> "—"
+                                        }
+                                        Row(verticalAlignment = Alignment.Bottom) {
+                                            Text(rangeText, style = if (rangeText.length > 5) COUITheme.textStyles.headlineS else COUITheme.textStyles.displayS,
+                                                color = if (shownValue != null || showRange && (rangeSnapshot.display.low || rangeSnapshot.display.empty))
+                                                    COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelTertiary, maxLines = 1)
+                                            if (shownValue != null && !(showRange && (rangeSnapshot.display.low || rangeSnapshot.display.empty))) {
+                                                Text(if (showRange) "km" else stringResource(R.string.home_unit_v),
+                                                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                                                    modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
+                                            }
                                         }
                                     }
                                 }
                             }
-                            // 胎压气泡：左右下角叠在轮位上（原版 .tirebub.left/.right, bottom:4%）
-                            val front = tireRow("front")
-                            val rear = tireRow("rear")
+                            // 胎压独占预留带；无读数时不留空白，单轮时仍保留对应左右位置。
                             // 原版胎压气泡是可点的：点开就是该轮的压力/温度历史曲线。
                             // 这里两个气泡都进同一个「胎压监测」页（页面里按前后轮分组看）。
-                            if (front != null) TireBubble(front, Modifier.align(Alignment.BottomStart).padding(bottom = 6.dp)) { onOpen("tire") }
-                            if (rear != null) TireBubble(rear, Modifier.align(Alignment.BottomEnd).padding(bottom = 6.dp)) { onOpen("tire") }
+                            if (front != null) TireBubble(front, Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp)) { onOpen("tire") }
+                            if (rear != null) TireBubble(rear, Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp)) { onOpen("tire") }
                         }
                         // 电量条：原版那根 6dp 的 grow bar。
                         if (soc != null) {
@@ -1336,9 +1339,8 @@ private data class TireReading(val pressure: Double, val temp: Double?, val leve
 private fun TireBubble(reading: TireReading, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val colors = COUITheme.colorScheme
     val tone = when (reading.level) {
-        "warn" -> Color(0xFFE8A33D)
-        "bad" -> Color(0xFFE05B5B)
-        else -> Color(0xFF3EAE6B)
+        "warn", "bad" -> colors.orangeVariant
+        else -> colors.greenVariant
     }
     Row(
         modifier = modifier
@@ -1394,7 +1396,7 @@ private fun HomeControlButton(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(colors.container8)
+            .background(colors.cardBackground)
             .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 14.dp),
         contentAlignment = Alignment.Center,
@@ -1492,15 +1494,31 @@ private fun HomeLocationCard(
                     }
                 } else {
                     Text(text, style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (visibility.shown && latLng != null) Text(text, style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (visibility.shown) CouiTrailingAddress(text)
             // 用户反馈「海拔多出一行」：改成单行（时间已压成时分，整体能放进半宽卡）。
             if (!meta.isNullOrBlank()) Text(meta, style = COUITheme.textStyles.bodyXS,
                 color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/** 地址保留右侧门牌等具体信息；长内容向左溢出并淡出，不改变文字方向。 */
+@Composable
+private fun CouiTrailingAddress(address: String) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()
+        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(
+                androidx.compose.ui.graphics.Color.Transparent, androidx.compose.ui.graphics.Color.Black),
+                endX = 18.dp.toPx()), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+        }.clipToBounds()) {
+        Text(address, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+            modifier = Modifier.wrapContentWidth(Alignment.End, unbounded = true).align(Alignment.CenterEnd))
     }
 }
 
@@ -1519,30 +1537,29 @@ private fun HomeRideCard(
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             HomeCardHead(COUIIcons.SearchDevice, stringResource(R.string.home_recent_ride), null)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeTile(stringResource(R.string.home_today), todayKm?.let { homeFormat(it) } ?: "—", "km", Modifier.weight(1f))
-                HomeTile(stringResource(R.string.home_this_month), monthKm?.let { homeFormat(it) } ?: "—", "km", Modifier.weight(1f))
+                HomeTile(stringResource(R.string.home_today), todayKm?.let { homeFormat(it) } ?: "—", null, Modifier.weight(1f))
+                HomeTile(stringResource(R.string.home_this_month), monthKm?.let { homeFormat(it) } ?: "—", null, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // 时长（如 24h32m）比纯数字宽，用小一号字号，避免在半宽格里被省略成「24h3…」。
                 HomeTile(stringResource(R.string.home_duration), monthMinutes?.let { homeDurationShort(it) } ?: "—", null, Modifier.weight(1f),
                     valueStyle = COUITheme.textStyles.headlineXS)
-                HomeTile(stringResource(R.string.home_avg_speed), avgSpeed?.let { homeFormat(it) } ?: "—", "km/h", Modifier.weight(1f))
+                HomeTile(stringResource(R.string.home_avg_speed), avgSpeed?.let { homeFormat(it) } ?: "—", null, Modifier.weight(1f))
             }
             // 原版 U.bars：每格柱高按当日里程占最近 7 天最大值的比例，最后一根是今天。
-            Spacer(Modifier.weight(1f))
             if (days.isNotEmpty()) {
                 val peak = days.maxOfOrNull { it.second }?.coerceAtLeast(1.0) ?: 1.0
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
                     days.forEachIndexed { index, (_, km) ->
                         // 只表达趋势：不画日期标签（用户明确不要），柱子四角全圆。
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
                             val fraction = (km / peak).toFloat().coerceIn(0.08f, 1f)
                             Box(
-                                modifier = Modifier.fillMaxWidth().height(28.dp),
+                                modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.BottomCenter,
                             ) {
                                 Box(

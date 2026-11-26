@@ -3,7 +3,13 @@ package io.github.lswlc33.zeehowebnext
 import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import java.io.File
 
 /** 可复现页面截图矩阵；只允许独立uiprobe包，禁止操作真实账号、车辆或系统权限。 */
@@ -32,12 +38,202 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 runOnMainSync { activity.finish() }
                 sendStatus(0, Bundle().apply { putString("stream", "Captured $captures $variant/$screen") })
             }
+            if (args.getString("layoutNavigation") == "true") captures += layoutNavigation(directory)
+            if (args.getString("authValidation") == "true") captures += authValidation(directory)
             if (args.getString("polish") == "true") captures += homePolish(directory)
             if (args.getString("interactive") == "true") captures += interactions(directory)
             if (args.getString("transparency") == "true") captures += transparency(directory)
             out.putString("stream", "PASS UI matrix: $captures screen captures; offline debug demo only; $directory")
             finish(0, out)
         } catch (failure: Throwable) { out.putString("stream", "FAIL UI matrix: $failure"); finish(1,out) }
+    }
+    private fun probeNodes(): List<AccessibilityNodeInfo> = buildList {
+        fun visit(node: AccessibilityNodeInfo) {
+            add(node)
+            for (i in 0 until node.childCount) node.getChild(i)?.let(::visit)
+        }
+        uiAutomation.rootInActiveWindow?.let(::visit)
+    }
+
+    private fun bounds(node: AccessibilityNodeInfo) = Rect().also(node::getBoundsInScreen)
+
+    private fun awaitProbe(message: String, timeout: Long = 3_000, condition: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + timeout
+        while (!condition()) {
+            check(SystemClock.uptimeMillis() < end) { message }
+            Thread.sleep(50)
+        }
+    }
+
+    private fun probeNode(label: String) = probeNodes().firstOrNull {
+        it.isVisibleToUser && (it.text?.toString() == label || it.contentDescription?.toString() == label)
+    }
+
+    private fun tapAt(x: Int, y: Int) {
+        val time = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+            try {
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                check(uiAutomation.injectInputEvent(event, true)) { "Unable to inject probe tap" }
+            } finally { event.recycle() }
+        }
+    }
+
+    // COUI 的图标和文字可能是单独节点；实际点屏幕，避免 ACTION_CLICK 返回已派发却没触发目标。
+    private fun tapProbe(label: String) {
+        awaitProbe("Probe target missing: $label") { probeNode(label) != null }
+        val target = bounds(checkNotNull(probeNode(label)))
+        check(!target.isEmpty) { "Probe target has no visible bounds: $label" }
+        tapAt(target.centerX(), target.centerY())
+    }
+
+    private fun saveProbeImage(directory: File, name: String) {
+        val image = checkNotNull(uiAutomation.takeScreenshot())
+        try {
+            File(directory, "$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { image.recycle() }
+    }
+
+    private fun launchProbe(screen: String, dark: Boolean = false, configure: Intent.() -> Unit = {}): CouiUiProbeActivity =
+        (startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("screen", screen).putExtra("dark", dark)
+            .putExtra("font", if (dark) 1.3f else 1f).apply(configure)) as CouiUiProbeActivity).also { waitForIdleSync() }
+
+    private fun layoutNavigation(directory: File): Int {
+        var captures = 0
+        fun capture(name: String) {
+            Thread.sleep(450); waitForIdleSync()
+            saveProbeImage(directory, "layout2-$name"); captures++
+            File(directory, "layout2-$name.txt").writeText(probeNodes().joinToString("\n") {
+                "${it.text} | ${it.contentDescription} | ${bounds(it)}"
+            })
+        }
+        for (dark in listOf(false, true)) for (tires in listOf(false, true)) {
+            val activity = launchProbe("home", dark) {
+                putExtra("polish", true); putExtra("icons", 0); putExtra("tires", tires)
+                putExtra("location", true); putExtra("layoutFixture", true)
+            }
+            try {
+                capture("hero-${if (dark) "dark-large" else "light"}-${if (tires) "tires" else "plain"}")
+                val nodes = probeNodes()
+                val tireNodes = nodes.filter { it.text?.toString() == "bar" }
+                check(tireNodes.size == if (tires) 2 else 0) { "Unexpected tire readings" }
+                if (tires) {
+                    val readings = nodes.filter { it.text?.toString() == "82.8" || it.contentDescription?.toString() == "68" }
+                    check(readings.size >= 2 && readings.maxOf { bounds(it).bottom } < tireNodes.minOf { bounds(it).top }) {
+                        "Hero main readings overlap tires"
+                    }
+                }
+                val labels = listOf(R.string.home_location, R.string.home_recent_ride).map(activity::probeText)
+                val headers = labels.map { label -> bounds(checkNotNull(probeNode(label)) { "Card header missing: $label" }) }
+                check(headers[0].top == headers[1].top && headers[0].bottom == headers[1].bottom) { "Card titles not aligned" }
+                fun cardOf(node: AccessibilityNodeInfo, header: Rect): Rect {
+                    var current = node.parent
+                    while (current != null) {
+                        val area = bounds(current)
+                        if (current.isClickable && area.height() > header.height() * 3) return area
+                        current = current.parent
+                    }
+                    error("Home card container missing")
+                }
+                val cards = labels.zip(headers) { label, header -> cardOf(checkNotNull(probeNode(label)), header) }
+                check(cards[0].top == cards[1].top && cards[0].bottom == cards[1].bottom) { "Home cards not equal in height" }
+                val expectedSuffix = "第128号停车位"
+                // 缺坐标时占位图和底部地址都带同一文案；只核对位置最靠下的地址行。
+                val address = nodes.filter { it.text?.toString()?.endsWith(expectedSuffix) == true }
+                    .maxByOrNull { bounds(it).top } ?: error("Long synthetic address missing")
+                check(bounds(address).height() < 80) { "Address wrapped to multiple lines" }
+                check(probeNode(activity.probeText(R.string.home_avg_speed)) != null && probeNode("km/h") == null) { "Home ride unit was not removed" }
+            } finally { runOnMainSync { activity.finish() } }
+        }
+        val navigation = launchProbe("navigation")
+        try {
+            val task = navigation.probeText(R.string.cat_task_title)
+            val settings = navigation.probeText(R.string.cu_automation)
+            val notices = navigation.probeText(R.string.cbs_notifications_title)
+            val tapBack = navigation.probeText(R.string.coui_back)
+            fun visible(label: String) = probeNode(label) != null
+            tapProbe(navigation.probeText(R.string.coui_me))
+            tapProbe(navigation.probeText(R.string.me_tasks))
+            awaitProbe("Tasks did not open") { visible(task) }; capture("tasks")
+            tapProbe(navigation.probeText(R.string.me_bg_tasks))
+            awaitProbe("Task settings did not open") { visible(settings) }; capture("tasks-settings")
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            awaitProbe("System Back did not return from settings to tasks") { visible(task) && !visible(settings) }
+            capture("returned-tasks")
+            tapProbe(navigation.probeText(R.string.me_bg_notify))
+            awaitProbe("Task notifications did not open") { visible(notices) }; capture("task-notifications")
+            check(!visible(navigation.probeText(R.string.cbg_overlay))) { "Notifications page contains background protection" }
+            tapProbe(tapBack)
+            awaitProbe("Toolbar Back did not return from notifications to tasks") { visible(task) && !visible(notices) }
+            capture("returned-tasks-from-notifications")
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            awaitProbe("Tasks did not return to the original profile tab") { visible(navigation.probeText(R.string.me_tasks)) && !visible(task) }
+            capture("returned-profile")
+        } finally { runOnMainSync { navigation.finish() } }
+        return captures
+    }
+
+    private fun authValidation(directory: File): Int {
+        var captures = 0
+        val accountFile = File(targetContext.filesDir, "coui_accounts_v1.json")
+        val before = accountFile.takeIf(File::isFile)?.readBytes()
+        fun checkNoWrite() {
+            val after = accountFile.takeIf(File::isFile)?.readBytes()
+            check(if (before == null) after == null else after != null && before.contentEquals(after)) {
+                "Cancelled or timed-out requests changed the account store"
+            }
+        }
+        fun submit() {
+            // 这个 token 只在隔离进程内使用；绝不请求真实账号或服务端。
+            val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT
+            awaitProbe("Token input missing") { probeNodes().any { it.isEditable && action in it.actionList } }
+            val editor = probeNodes().first { it.isEditable && action in it.actionList }
+            check(editor.performAction(action.id, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "OFFLINE_UI_FIXTURE_TOKEN")
+            })) { "Could not set synthetic token" }
+        }
+        for (mode in listOf("button", "tab", "system-back", "toolbar-back", "timeout")) {
+            val activity = launchProbe("auth_validation")
+            try {
+                val validate = activity.probeText(R.string.coui_verify_save)
+                val cancel = activity.probeText(R.string.cauth_cancel)
+                val form = activity.probeText(R.string.coui_add_account)
+                submit()
+                Thread.sleep(250)
+                tapProbe(validate)
+                awaitProbe("Progress or request not observed for $mode") {
+                    probeNode(cancel) != null && activity.authVehicleRequests.get() == 1
+                }
+                saveProbeImage(directory, "auth-$mode-pending"); captures++
+                when (mode) {
+                    "button" -> {
+                        tapProbe(cancel)
+                        awaitProbe("Validation did not return to idle") { probeNode(validate) != null && probeNode(cancel) == null }
+                    }
+                    "tab" -> {
+                        tapProbe(activity.probeText(R.string.coui_login_phone))
+                        awaitProbe("Phone tab did not replace token form") { probeNode(activity.probeText(R.string.cat_phone_title)) != null }
+                    }
+                    "system-back" -> sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    "toolbar-back" -> tapProbe(activity.probeText(R.string.coui_back))
+                    "timeout" -> awaitProbe("No timeout message or retry affordance", 12_000) {
+                        probeNode(activity.probeText(R.string.cauth_timeout)) != null && probeNode(validate) != null
+                    }
+                }
+                awaitProbe("Held vehicle request was not cancelled for $mode") { activity.authVehicleCancelled.get() == 1 }
+                if (mode.endsWith("back")) {
+                    awaitProbe("Leaving during validation did not close the account form") { activity.isFinishing && probeNode(form) == null }
+                } else {
+                    saveProbeImage(directory, "auth-$mode-result"); captures++
+                }
+                check(activity.authVehicleRequests.get() == 1) { "Repeated request without explicit retry" }
+                checkNoWrite()
+                sendStatus(0, Bundle().apply { putString("stream", "PASS auth $mode: cancelled transport; account store unchanged") })
+            } finally { runOnMainSync { activity.finish() } }
+        }
+        return captures
     }
     private fun homePolish(directory: File): Int {
         var captures = 0

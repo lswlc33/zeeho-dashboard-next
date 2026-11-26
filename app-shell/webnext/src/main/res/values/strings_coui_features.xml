@@ -41,7 +41,7 @@
     <string name="cf_inductive">感应钥匙</string>
     <string name="cf_inductive_hint">复用原生钥匙管理与诊断 Activity</string>
     <string name="cf_cast">车机投屏</string>
-    <string name="cf_cast_hint">设备权限诊断与迁移状态</string>
+    <string name="cf_cast_hint">连接车辆并投送手机画面</string>
     <string name="cf_need_account">请先在主界面导入并选择账号。</string>
     <string name="cf_need_vehicle">请先在主界面选择车辆。</string>
     <string name="cf_account_ready">已选择账号；车辆接口使用车辆属主凭据。</string>

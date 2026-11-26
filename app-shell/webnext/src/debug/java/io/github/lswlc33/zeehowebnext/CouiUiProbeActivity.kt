@@ -15,10 +15,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import io.github.suqi8.coui.kmp.theme.*
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 
-/** 仅Debug且独立uiprobe包可进入；假传输不联网，演示内容不写账号库或原生会话。 */
+/** 仅 Debug 且独立 uiprobe 包可进入；假传输不联网，取消/超时测试也不写正式数据。 */
 class CouiUiProbeActivity : ComponentActivity() {
+    internal val authVehicleRequests = AtomicInteger()
+    internal val authVehicleCancelled = AtomicInteger()
+    internal fun probeText(id: Int): String {
+        val zh = android.content.res.Configuration(resources.configuration).apply { setLocale(java.util.Locale.SIMPLIFIED_CHINESE) }
+        return createConfigurationContext(zh).getString(id)
+    }
     override fun attachBaseContext(newBase: android.content.Context) {
         val config = android.content.res.Configuration(newBase.resources.configuration).apply { setLocale(java.util.Locale.SIMPLIFIED_CHINESE) }
         super.attachBaseContext(newBase.createConfigurationContext(config))
@@ -30,10 +39,16 @@ class CouiUiProbeActivity : ComponentActivity() {
         val dark = intent.getBooleanExtra("dark", false)
         val scale = intent.getFloatExtra("font", 1f)
         val homePolish = intent.getBooleanExtra("polish", false)
+        val authProbe = route == "auth_validation"
         val liveFixture = intent.getBooleanExtra("fixture", false)
-        val demo = !intent.getBooleanExtra("empty", false) && !liveFixture && route !in setOf("background", "widgets", "logs", "cache", "automation")
+        val demo = !intent.getBooleanExtra("empty", false) && !liveFixture && !authProbe && route !in setOf("background", "notifications", "widgets", "logs", "cache", "automation")
         val repository = CouiRepository(applicationContext, CouiTransport { request ->
             val data: Any? = when (request.endpoint.id) {
+                "vehicle_list" -> if (authProbe) {
+                    authVehicleRequests.incrementAndGet()
+                    try { awaitCancellation() } finally { authVehicleCancelled.incrementAndGet() }
+                } else null
+                "account_uid_like" -> if (authProbe) JSONObject().put("ps0004_01_004_VO", JSONObject().put("id", "ui_auth_fixture")) else null
                 "msg_unread" -> if (homePolish) org.json.JSONObject().put("noRead", if (intent.getIntExtra("icons", 2) > 0) 3 else 0) else null
                 "car_share_list" -> org.json.JSONArray().put(org.json.JSONObject().put("id", "ui_share").put("sharePhone", "13800138000").put("shareUserId", "ui_recipient").put("shareName", "离线界面样例").put("positioning", "1").put("rideHistory", "0"))
                 "nfc_list" -> org.json.JSONArray().put(org.json.JSONObject().put("id", "ui_nfc").put("nfcNo", "1").put("nfcName", "较长的NFC卡片名称用于布局检查").put("createDate", "2026-11-26"))
@@ -51,11 +66,15 @@ class CouiUiProbeActivity : ComponentActivity() {
             val second = CouiAccount("ui_polish_other", "ui_polish_other_token", "ui_polish_other_uid", "另一个已确认用户名", "另一个已确认用户名")
             val icons = intent.getIntExtra("icons", 2)
             val home = org.json.JSONObject(sample.obj("vehicle_home").toString())
+                // 专项用自造的长地址；清除默认坐标，不触发瓦片或逆地理请求。
+                .apply { if (intent.getBooleanExtra("layoutFixture", false)) remove("location") }
+                .put("address", "样例省样例市很长的行政区与道路名称以及园区入口东侧三号楼地下车库B2第128号停车位")
                 .put("onlineStatus", if (icons > 1) "0" else "1").put("seatLockState", "1").put("headLock", "1").put("bmssoc", 68).put("chargeState", "1")
             sample.copy(accounts = listOf(account, second), currentAccountId = account.id,
                 vehicles = listOf(CouiVehicle("UI_POLISH_VIN", "极核城市通勤长名称车辆样例", account.id)), selectedVin = "UI_POLISH_VIN", demo = false,
                 responses = sample.responses + mapOf("vehicle_home" to CouiReply(ok = true, data = home),
-                    "tire_monitor" to CouiReply(ok = true, data = org.json.JSONObject()),
+                    "tire_monitor" to if (intent.getBooleanExtra("tires", false)) sample.responses.getValue("tire_monitor")
+                        else CouiReply(ok = true, data = org.json.JSONObject()),
                     "msg_unread" to CouiReply(ok = true, data = org.json.JSONObject().put("noRead", if (icons > 0) 3 else 0))))
         } else if (liveFixture) {
             val account = CouiAccount("ui_fixture", "ui_fixture_token", "ui_fixture_uid", "离线界面样例")
@@ -63,15 +82,19 @@ class CouiUiProbeActivity : ComponentActivity() {
                 vehicles = listOf(CouiVehicle("UI_FIXTURE_VIN", "离线界面样例", account.id)), selectedVin = "UI_FIXTURE_VIN")
         } else if (demo) CouiDemo.read(this) else CouiState()
         flow.value = state
+        if (intent.hasExtra("location")) kotlinx.coroutines.runBlocking {
+            PanelStore.put(this@CouiUiProbeActivity, "zeeho.map-visibility.v1", org.json.JSONObject().put("home", intent.getBooleanExtra("location", false)).toString())
+        }
         enableEdgeToEdge()
         setContent {
-            val controller = remember(dark) { ThemeController(if (dark) ColorSchemeMode.Dark else ColorSchemeMode.Light) }
+            val controller = rememberCouiThemeController(if (dark) "dark" else "light", accentColor("blue"))
             val density = LocalDensity.current
             COUITheme(controller = controller) {
                 CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
                     val modifier = Modifier.fillMaxSize()
                     val back = { finish(); Unit }
                     when (route) {
+                        "navigation" -> CouiDashboard(repository, onDarkChanged = {})
                         "model_stage" -> {
                             val vin = "UI_MODEL_FIXTURE"
                             val fixture = java.io.File(getExternalFilesDir(null), "model-fixture.glb")
@@ -88,7 +111,7 @@ class CouiUiProbeActivity : ComponentActivity() {
                         "battery" -> CouiBatteryPage(repository, back, modifier)
                         "ride", "charge", "tire" -> CouiHistoryPage(route, repository, back, modifier)
                         "ride_detail" -> CouiRideDetailPage("2026-11-26", "ui-probe", repository, back, modifier)
-                        "background", "widgets" -> CouiSystemPage(route, repository, back, modifier)
+                        "background", "notifications", "widgets" -> CouiSystemPage(route, repository, back, modifier)
                         "logs", "cache", "automation" -> CouiUtilityPage(route, repository, back, modifier)
                         "vehicle_model" -> CouiVehicleModelPage(state, back, modifier)
                         "vehicle_share" -> CouiVehicleSharePage(repository, back, modifier)
@@ -98,7 +121,7 @@ class CouiUiProbeActivity : ComponentActivity() {
                         "audio", "cast" -> CouiMediaFeaturePage(route, repository, back, modifier)
                         "audio_market" -> CouiAudioMarketPage(repository, back, modifier)
                         "tasks" -> CouiTasksPage(repository, back, modifier)
-                        "accounts" -> CouiAddAccountPage(repository, back, modifier)
+                        "accounts", "auth_validation" -> CouiAddAccountPage(repository, back, modifier)
                         "phone" -> CouiPage(stringResourceForProbe(), modifier, onBack = back) { item { PhoneLoginSection(repository, io.github.suqi8.coui.kmp.basic.SnackbarHostState(), {}) } }
                         "recovery" -> CouiMigrationPage(repository, back, modifier)
                         "capture" -> CouiCapturePage(repository, back, modifier)

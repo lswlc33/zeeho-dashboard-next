@@ -15,6 +15,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -171,7 +177,7 @@ fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifie
                 Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     CardListGroup {
                         item { BasicComponent(title = row.name.ifBlank { stringResource(R.string.cap_share_user) },
-                            summary = couiMaskSharePhone(row.phone), enabled = !busy && row.id.isNotBlank(), onClick = { openEditor(row) }) }
+                            summary = couiMaskSharePhone(row.phone), startAction = { CouiShareAvatar(row.avatar) }, enabled = !busy && row.id.isNotBlank(), onClick = { openEditor(row) }) }
                         item { SwitchPreference(title = stringResource(R.string.cap_positioning), checked = row.positioning,
                             enabled = !busy && row.id.isNotBlank(), onCheckedChange = { value -> openEditor(row); positioning = value }) }
                         item { SwitchPreference(title = stringResource(R.string.cap_ride_history), checked = row.rideHistory,
@@ -182,5 +188,25 @@ fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifie
                 }
             }
         }
+    }
+}
+
+/** 分享对象头像来自该列表项，不借用当前登录账号的头像。 */
+@Composable
+private fun CouiShareAvatar(url: String) {
+    var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
+    LaunchedEffect(url) {
+        if (url.isNotBlank() && bitmap == null) bitmap = HomeVehicleImageCache.load(url)
+    }
+    androidx.compose.foundation.layout.Box(
+        Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .background(io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.container8),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        val image = bitmap
+        if (image != null) androidx.compose.foundation.Image(image.asImageBitmap(), null,
+            Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else io.github.suqi8.coui.kmp.basic.Icon(io.github.suqi8.coui.kmp.icon.COUIIcons.Contacts, null,
+            Modifier.size(22.dp), tint = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondary)
     }
 }

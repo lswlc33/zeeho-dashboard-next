@@ -83,6 +83,7 @@ internal data class CouiPermanentShare(
     val id: String, val phone: String, val userId: String, val name: String,
     val positioning: Boolean, val rideHistory: Boolean,
     val abnormalRide: Boolean = false, val scalingRatio: Double = 15.0,
+    val avatar: String = "",
 )
 
 internal class CouiVehicleShareAccess(private val session: CouiAccessSession) {
@@ -95,7 +96,7 @@ internal class CouiVehicleShareAccess(private val session: CouiAccessSession) {
                 listOf("shareName", "shareUserNickName", "nickName", "userName").firstNotNullOfOrNull {
                     row.text(it).takeIf(String::isNotBlank)
                 }.orEmpty(), row.flag("positioning"), row.flag("rideHistory"), row.flag("abnormalRideStatus"),
-                row.text("scalingRatio").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: 15.0)
+                row.text("scalingRatio").toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: 15.0, row.text("userAvatar"))
         }
     }
 

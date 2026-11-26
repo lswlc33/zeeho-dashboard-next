@@ -1,0 +1,12 @@
+// 可复现 UI 验收的隔离 Debug 包；不改变 Release 的包名或源集。
+// app-shell 内：gradlew.bat -I ../test/coui-ui-polish.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
+beforeProject { p ->
+    if (p.path == ':webnext') {
+        p.pluginManager.withPlugin('com.android.application') {
+            p.extensions.getByName('androidComponents').finalizeDsl { dsl ->
+                dsl.buildTypes.debug.applicationIdSuffix = '.uiprobe'
+                dsl.defaultConfig.testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiUiPolishInstrumentation'
+            }
+        }
+    }
+}

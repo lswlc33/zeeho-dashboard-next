@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ctp_sign">签到</string>
+    <string name="ctp_signing">签到中…</string>
+    <string name="ctp_running">正在执行，请查看下方日志…</string>
+</resources>

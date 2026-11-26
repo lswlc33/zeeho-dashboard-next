@@ -1,0 +1,142 @@
+"""独立执行极速/胎压生产策略、生产存储契约；--ui 用缓存依赖编译整个车辆设置文件。"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stderr.reconfigure(encoding='utf-8')
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext'
+RES = ROOT / 'app-shell/webnext/src/main/res'
+CACHE = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle')) / 'caches/modules-2/files-2.1'
+JAVA = Path(os.environ.get('JAVA_HOME', 'E:/Java/jdk-21.0.12.1+1')) / 'bin/java.exe'
+
+def version_key(text):
+    return tuple(int(part) if part.isdigit() else part for part in re.split(r'(\d+)', text))
+
+def jar(group, artifact, version=None):
+    base = CACHE / group / artifact
+    versions = [base / version] if version else sorted(base.iterdir(), key=lambda p: version_key(p.name), reverse=True)
+    for folder in versions:
+        files = list(folder.glob('*/' + artifact + '-' + folder.name + '.jar'))
+        if files:
+            return files[0]
+    raise RuntimeError('Missing cached jar: ' + artifact)
+
+stdlib = jar('org.jetbrains.kotlin', 'kotlin-stdlib', '2.4.20')
+annotations = jar('org.jetbrains', 'annotations')
+coroutines = jar('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm')
+compiler = [jar('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.4.20'), stdlib, annotations, coroutines,
+    jar('org.jetbrains.kotlin', 'kotlin-script-runtime', '2.4.20'), jar('org.jetbrains.kotlin', 'kotlin-reflect')]
+PAGE = (SOURCE / 'CouiVehicleSettingsPage.kt').read_text(encoding='utf-8')
+POLICIES = [SOURCE / name for name in ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt']]
+
+def compile_kotlin(temp, sources, classpath, compose=False, friends=None):
+    args = ['-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', os.pathsep.join(map(str, classpath)),
+        '-d', str(temp / 'classes')]
+    if compose:
+        args += ['-Xplugin=' + str(jar('org.jetbrains.kotlin', 'kotlin-compose-compiler-plugin-embeddable', '2.4.20'))]
+    if friends:
+        args += ['-Xfriend-paths=' + str(friends)]
+    args += list(map(str, sources))
+    argfile = temp / 'compiler.args'
+    argfile.write_text('\n'.join('"' + arg.replace('\\', '/').replace('"', '\\"') + '"' for arg in args), encoding='utf-8')
+    run([str(JAVA), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp',
+        os.pathsep.join(map(str, compiler)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '@' + str(argfile)])
+
+def run(command):
+    result = subprocess.run(command, capture_output=True, encoding='utf-8', timeout=60)
+    print(result.stdout, end='')
+    print(result.stderr, end='')
+    assert result.returncode == 0, 'Offline Kotlin command failed'
+
+# 双语键和格式参数一一对应，页面每个新增文案都必须已定义。
+resources = []
+for locale in ['values', 'values-en']:
+    file = RES / locale / 'strings_coui_tire_speed_polish.xml'
+    items = ET.parse(file).getroot().findall('string')
+    keys = [item.attrib['name'] for item in items]
+    assert len(keys) == len(set(keys)), 'Duplicate localized key'
+    resources.append({item.attrib['name']: item.text or '' for item in items})
+assert resources[0].keys() == resources[1].keys(), 'Bilingual keys differ'
+for key in resources[0]:
+    assert re.findall(r'%[0-9]+\$[.0-9]*[sdf]', resources[0][key]) == re.findall(r'%[0-9]+\$[.0-9]*[sdf]', resources[1][key]), key
+assert set(re.findall(r'R.string.(ctsp_\w+)', PAGE)) <= resources[0].keys()
+assert 'RangeSliderPreference(' in PAGE
+sheet = PAGE[PAGE.index('            val tireEdit = tireBandEdit'):PAGE.index('            CouiCommonTopBarSheets(')]
+assert not re.search(r'navigationBars|WindowInsets|36\.dp', sheet), 'Shared bottom padding must not be duplicated'
+assert 'TireBandStore.write(context, edit.identity.vin, f, r)' in sheet, 'Save must use captured VIN'
+assert 'remember(tireEdit, tireBandSheet)' in sheet, 'Reopening must discard cancelled drafts'
+assert 'if (repository.state.value.tireBandIdentity() != edit.identity) return@launch' in sheet
+assert 'CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key))' in PAGE, 'Per-mode raw typed readback must gate rows'
+assert 'if (speedReadValid)' in PAGE and 'speedReadValid = false' in PAGE, 'Read failures cannot reuse an old speed'
+print('PASS bilingual resources, production UI wiring and shared bottom spacing')
+
+with tempfile.TemporaryDirectory(prefix='coui-tire-speed-policy-') as folder:
+    temp = Path(folder)
+    context = temp / 'Context.kt'
+    context.write_text("""package android.content
+open class Context {
+    companion object { const val MODE_PRIVATE = 0 }
+    open fun getSharedPreferences(name: String, mode: Int): SharedPreferences = error("synthetic boundary")
+}
+interface SharedPreferences {
+    fun getString(key: String, fallback: String?): String?
+    fun edit(): Editor
+    interface Editor { fun putString(key: String, value: String): Editor; fun commit(): Boolean }
+}
+""", encoding='utf-8')
+    store = temp / 'ProductionTireBandStore.kt'
+    start = PAGE.index('internal object TireBandStore {')
+    end = PAGE.index('/** 官方分类标题', start)
+    store.write_text('package io.github.lswlc33.zeehowebnext\n' + PAGE[start:end], encoding='utf-8')
+    compile_kotlin(temp, POLICIES + [context, store, ROOT / 'test/CouiTireSpeedPolishContract.kt'], [stdlib, annotations])
+    run([str(JAVA), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp',
+        os.pathsep.join(map(str, [temp / 'classes', stdlib])), 'io.github.lswlc33.zeehowebnext.CouiTireSpeedPolishContractKt'])
+
+if '--ui' in sys.argv:
+    sdk = Path(os.environ.get('ANDROID_HOME') or 'E:/Android/Sdk')
+    platforms = [folder for folder in (sdk / 'platforms').iterdir() if re.fullmatch(r'android-[\d.-]+', folder.name) and (folder / 'android.jar').exists()]
+    android = max(platforms, key=lambda folder: version_key(folder.name)) / 'android.jar'
+    project = ROOT / 'app-shell/webnext/build/intermediates/compile_app_classes_jar/debug/bundleDebugClassesToCompileJar/classes.jar'
+    assert android.exists() and project.exists(), 'UI compile needs a cached Android SDK and an existing debug classes.jar'
+    with tempfile.TemporaryDirectory(prefix='coui-tire-speed-ui-') as folder:
+        temp = Path(folder)
+        classpath = [android, stdlib, annotations, coroutines, project]
+        for group in CACHE.iterdir():
+            if not group.name.startswith(('androidx.', 'org.jetbrains.androidx.', 'io.github.suqi8.coui.kmp', 'org.jetbrains.compose.')):
+                continue
+            for artifact in group.iterdir():
+                for version in sorted(artifact.iterdir(), key=lambda p: version_key(p.name), reverse=True):
+                    files = list(version.glob('*/*.aar')) + list(version.glob('*/*.jar'))
+                    if not files:
+                        continue
+                    for file in files:
+                        if file.name.endswith(('-sources.jar', '-javadoc.jar')):
+                            continue
+                        if file.suffix == '.jar':
+                            classpath.append(file)
+                        else:
+                            with zipfile.ZipFile(file) as archive:
+                                if 'classes.jar' in archive.namelist():
+                                    output = temp / (group.name + '-' + artifact.name + '-' + file.stem + '.jar')
+                                    output.write_bytes(archive.read('classes.jar'))
+                                    classpath.append(output)
+                    break
+        keys = set()
+        for file in (RES / 'values').glob('*.xml'):
+            for child in ET.parse(file).getroot():
+                if child.tag in ['string', 'plurals', 'string-array']:
+                    keys.add(child.attrib['name'])
+        r = temp / 'R.kt'
+        r.write_text('package io.github.lswlc33.zeehowebnext\nobject R { object string {\n' +
+            '\n'.join('const val ' + key + ' = ' + str(index + 1) for index, key in enumerate(sorted(keys))) + '\n} }', encoding='utf-8')
+        compile_kotlin(temp, POLICIES + [SOURCE / 'CouiVehicleSettingsPage.kt', r], classpath, compose=True, friends=project)
+        print('PASS entire CouiVehicleSettingsPage compiled with ' + android.parent.name + ', cached COUI 2.1.0 and Compose 2.4.20; app boundaries use existing debug classes; no Gradle')

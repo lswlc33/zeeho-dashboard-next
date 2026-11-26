@@ -393,3 +393,17 @@ internal object CouiVehicleStyle {
         return value
     }
 }
+
+/** 账号及车辆属主分别捕获；凭据和会话代次变化都会使旧回调失效。 */
+internal fun CouiState.modelIdentity(): CouiModelIdentity {
+    val owner = accounts.firstOrNull { it.id == vehicle?.ownerAccountId }
+    return CouiModelIdentity(currentAccountId, account?.userid.orEmpty(), account?.token.orEmpty(),
+        vehicle?.ownerAccountId.orEmpty(), owner?.userid.orEmpty(), owner?.token.orEmpty(),
+        vehicle?.vin.orEmpty(), selectedVin, accountEpoch, vehicleEpoch, demo)
+}
+
+internal fun CouiVehicleRepo.Item.toModelCacheEntry() =
+    CouiVehicleModelRepoCache.Entry(id, name, file, size, origin)
+
+internal fun CouiVehicleModelRepoCache.Entry.toRepoItem() =
+    CouiVehicleRepo.Item(id, name, file, size, origin)

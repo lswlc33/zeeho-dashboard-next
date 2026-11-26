@@ -11,7 +11,8 @@ internal object CouiVehicleSettingPolicy {
 
     /** 功率可从已确认能力/档位选择首个值；普通有状态设置仍需当前值作比较。 */
     fun canEditValue(current: String, kind: String, noState: Boolean = false): Boolean =
-        current.isNotBlank() || noState || kind == "chargePower" || kind == "button_test" || kind.startsWith("speed:")
+        if (kind.startsWith("speed:")) customValue(current, speed = true) != null
+        else current.isNotBlank() || noState || kind == "chargePower" || kind == "button_test"
 
     /** 云端候选只展示本机已确认可下发的值域，避免出现可选但仓库必拒的动作。 */
     fun validButtonCode(command: String, value: Int): Boolean = when (command) {

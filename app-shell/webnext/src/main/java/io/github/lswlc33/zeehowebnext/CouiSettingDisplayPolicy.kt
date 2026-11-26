@@ -37,7 +37,7 @@ internal object CouiSettingDisplayPolicy {
     private val features = Order(
         listOf("vehicle_share", "vehicle_nfc", "battery", "battery_history", "charge", "tire", "ride",
             "vehicle_props", "messages", "tasks", "inductive", "cast", "wallpapers", "audio", "services",
-            "ota", "settings", "background", "widgets"),
+            "ota", "settings", "background", "notifications", "widgets"),
         listOf("cache", "logs"),
     )
 

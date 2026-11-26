@@ -41,7 +41,7 @@
     <string name="cf_inductive">Proximity key</string>
     <string name="cf_inductive_hint">Reuse native key-management and diagnostic activities</string>
     <string name="cf_cast">Vehicle casting</string>
-    <string name="cf_cast_hint">Device permission diagnostics and migration status</string>
+    <string name="cf_cast_hint">Connect to your vehicle and cast your phone screen</string>
     <string name="cf_need_account">Import and select an account on the home screen first.</string>
     <string name="cf_need_vehicle">Select a vehicle on the home screen first.</string>
     <string name="cf_account_ready">Account selected; vehicle requests use the vehicle owner\'s credentials.</string>

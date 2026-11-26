@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -87,6 +89,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     val single = remember(repository) { CouiTaskSingleRunner(context, repository) }
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
 
     var content by remember { mutableStateOf("") }
     var snapshot by remember(identity) { mutableStateOf<CouiTaskService.Snapshot?>(null) }
@@ -97,7 +100,9 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     var runningCode by remember(identity) { mutableStateOf("") }
     var switching by remember { mutableStateOf(false) }
     var refresh by remember(identity) { mutableIntStateOf(0) }
+    var confirmSign by remember(identity) { mutableStateOf(false) }
     var confirmQuick by remember(identity) { mutableStateOf(false) }
+    var revealLog by remember(identity) { mutableIntStateOf(0) }
     var runner by remember(identity) { mutableStateOf<Job?>(null) }
     // 日志按账号分开保存（原版每个账号一个 view.log），切账号不会串台。
     var logs by remember { mutableStateOf<Map<String, List<TaskLogLine>>>(emptyMap()) }
@@ -116,8 +121,8 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         logs = logs + (key to if (old.size > 300) old.takeLast(300) else old)
     }
 
-    LaunchedEffect(identity, refresh) {
-        if (identity == null || reading || running || runningCode.isNotEmpty()) return@LaunchedEffect
+    LaunchedEffect(state.demo, identity, refresh) {
+        if (state.demo || identity == null || reading || running || runningCode.isNotEmpty()) return@LaunchedEffect
         reading = true
         try {
             val read = service.read()
@@ -138,9 +143,41 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         }
     }
 
+    // 日志始终是列表最后一个业务项；共享 CouiPage 仅在其后补一个尾部留白项。
+    LaunchedEffect(identity, revealLog) {
+        if (revealLog == 0) return@LaunchedEffect
+        withFrameNanos { }
+        if (repository.state.value.account == identity) {
+            listState.scrollToItem((listState.layoutInfo.totalItemsCount - 2).coerceAtLeast(0))
+        }
+    }
+
+    fun runSignIn() {
+        if (busy || runner?.isActive == true || identity == null || repository.state.value.demo ||
+            repository.state.value.account != identity || CouiTaskService.signed(snapshot?.signin?.takeIf { it.ok }?.obj())) return
+        runningCode = "signin"
+        runner = scope.launch {
+            try {
+                // 只签到与回读，不执行发帖、点赞、分享或盲盒领取。
+                val outcome = service.signIn()
+                if (repository.state.value.account != identity) return@launch
+                snapshot = outcome.snapshot
+                append(identity.id, outcome.notes)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (repository.state.value.account == identity) append(identity.id, listOf(R.string.cat_task_sign_failed))
+            } finally {
+                if (repository.state.value.account == identity) runningCode = ""
+            }
+        }
+    }
+
     fun runQuick() {
-        if (busy || identity == null || repository.state.value.account != identity) return
+        if (busy || runner?.isActive == true || identity == null || repository.state.value.demo ||
+            repository.state.value.account != identity) return
         running = true
+        revealLog++
         val actualContent = content
         runner = scope.launch {
             try {
@@ -159,13 +196,17 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
             } catch (_: Exception) {
                 if (repository.state.value.account == identity) append(identity.id, listOf(R.string.cat_task_failed))
             } finally {
-                if (repository.state.value.account == identity) running = false
+                if (repository.state.value.account == identity) {
+                    running = false
+                    revealLog++
+                }
             }
         }
     }
 
     fun runPrize() {
-        if (busy || identity == null || repository.state.value.account != identity) return
+        if (busy || runner?.isActive == true || identity == null || repository.state.value.demo ||
+            repository.state.value.account != identity) return
         runningCode = "prize"
         runner = scope.launch {
             try {
@@ -193,7 +234,8 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     }
 
     fun runOne(code: String) {
-        if (busy || identity == null || repository.state.value.account != identity) return
+        if (busy || runner?.isActive == true || identity == null || repository.state.value.demo ||
+            repository.state.value.account != identity) return
         runningCode = code
         val actualContent = content
         runner = scope.launch {
@@ -202,7 +244,14 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                 if (repository.state.value.account != identity) return@launch
                 append(identity.id, notes)
                 // 复核读数失败只影响展示，不把本轮结果改写成失败。
-                runCatching { service.read() }.getOrNull()?.let { snapshot = it }
+                val read = try {
+                    service.read()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (repository.state.value.account == identity && read != null) snapshot = read
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -225,12 +274,15 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         onBack = onBack,
         modifier = modifier,
         snackbarHostState = snackbar,
+        listState = listState,
         actions = {
             // 用户要求：设置与通知从页面正文挪到顶栏右上角的小图标。
-            IconButton(onClick = { onOpen("automation") }, enabled = !busy) {
+            // 允许只读刷新期间打开设置；写操作执行中仍禁止离页按钮。
+            val canOpenSettings = !running && runningCode.isEmpty() && !switching
+            IconButton(onClick = { onOpen("automation") }, enabled = canOpenSettings) {
                 Icon(COUIIcons.Settings, stringResource(R.string.me_bg_tasks))
             }
-            IconButton(onClick = { onOpen("background") }, enabled = !busy) {
+            IconButton(onClick = { onOpen("notifications") }, enabled = canOpenSettings) {
                 Icon(COUIIcons.Messages, stringResource(R.string.me_bg_notify))
             }
         },
@@ -239,12 +291,28 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         refreshing = pullRefreshing,
         onRefresh = onPullRefresh,
         overlays = {
+            CouiOverlayDialog(
+                show = confirmSign,
+                title = stringResource(R.string.ctp_sign),
+                summary = stringResource(R.string.cat_task_signin_confirm),
+                onDismissRequest = { confirmSign = false },
+            ) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(R.string.cat_cancel), onClick = { confirmSign = false }),
+                    positive = DialogButtonBarAction(
+                        stringResource(R.string.cat_confirm),
+                        enabled = !busy && !state.demo && identity != null,
+                        recommended = true,
+                        onClick = { confirmSign = false; runSignIn() },
+                    ),
+                )
+            }
             QuickDialog(
                 show = confirmQuick,
                 content = content,
                 onContentChange = { content = it },
-                busy = running,
-                onDismiss = { if (!running) confirmQuick = false },
+                busy = busy || state.demo,
+                onDismiss = { if (!busy) confirmQuick = false },
                 onConfirm = { confirmQuick = false; runQuick() },
             )
         },
@@ -294,7 +362,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
             ?.couiText("integralTotal", "availableIntegralTotal", fallback = "")?.takeIf { it.isNotBlank() }
         val points = taskPoints ?: totalPoints
 
-        // 1. 签到状态 + 连签天数 + 当前积分，右侧「一键完成」。
+        // 1. 签到状态 + 连签天数 + 当前积分，右侧仅执行「签到」。
         item(key = "signin") {
             val known = when {
                 identity == null -> stringResource(R.string.cat_task_none_short)
@@ -330,11 +398,11 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                     }
                     Spacer(Modifier.width(12.dp))
                     LoadingButton(
-                        text = stringResource(R.string.cat_task_quick),
-                        onClick = { confirmQuick = true },
-                        isLoading = running,
-                        loadingText = stringResource(R.string.cat_busy),
-                        enabled = identity != null && (!busy || running),
+                        text = stringResource(if (signed) R.string.cat_task_signed else R.string.ctp_sign),
+                        onClick = { confirmSign = true },
+                        isLoading = runningCode == "signin",
+                        loadingText = stringResource(R.string.ctp_signing),
+                        enabled = identity != null && !state.demo && !signed && (!busy || runningCode == "signin"),
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         minWidth = ButtonDefaults.MinWidthSmall,
                         minHeight = ButtonDefaults.MinHeightSmall,
@@ -450,7 +518,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                                                 onClick = { runOne(code) },
                                                 isLoading = runningCode == code,
                                                 loadingText = stringResource(R.string.cat_busy),
-                                                enabled = identity != null && (!busy || runningCode == code),
+                                                enabled = identity != null && !state.demo && (!busy || runningCode == code),
                                                 colors = ButtonDefaults.textButtonColorsPrimary(),
                                                 minWidth = ButtonDefaults.MinWidthSmall,
                                                 minHeight = ButtonDefaults.MinHeightSmall,
@@ -472,6 +540,17 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
             // 只保留一个 LazyColumn item 承载日志卡；会话内最多 300 条，展示取最近 60 条即可。
             val lines = identity?.let { logs[it.id] }.orEmpty().asReversed().take(LOG_DISPLAY_MAX)
             val accountId = identity?.id
+            // 一键流程保留原确认与真实请求；标准大号 COUI 按钮紧邻日志。
+            LoadingButton(
+                text = stringResource(R.string.cat_task_quick),
+                onClick = { confirmQuick = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                isLoading = running,
+                loadingText = stringResource(R.string.ctp_running),
+                enabled = identity != null && !state.demo && (!busy || running),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                materialBackdrop = false,
+            )
             PreferenceCategory(title = stringResource(R.string.cat_task_log_title))
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vmp_repo_hint">清单保存在本机；下次进入可直接选择。仅下拉刷新更新清单。选中后会探测可用镜像地址，失败再尝试官方源。</string>
+    <string name="vmp_repo_load_failed">清单读取失败，请检查网络后下拉刷新。</string>
+    <string name="vmp_repo_refresh_failed">刷新失败，仍可选择已有清单中的素材。请稍后下拉重试。</string>
+    <string name="vmp_repo_cache_failed">当前清单已加载，但未能保存到本机；下次进入将读取原缓存，或在没有缓存时重新加载。</string>
+</resources>

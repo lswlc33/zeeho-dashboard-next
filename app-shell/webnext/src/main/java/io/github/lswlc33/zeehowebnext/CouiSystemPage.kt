@@ -146,27 +146,35 @@ private fun couiWidgetResetMatches(context: Context, id: Int): Boolean {
 fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
+    val title = stringResource(when (id) {
+        "widgets" -> R.string.coui_widgets
+        "notifications" -> R.string.cbs_notifications_title
+        else -> R.string.cbs_background_title
+    })
     if (state.demo) {
-        CouiPage(title = stringResource(if (id == "widgets") R.string.coui_widgets else R.string.coui_background), onBack = onBack, modifier = modifier) {
+        CouiPage(title = title, onBack = onBack, modifier = modifier) {
             item { io.github.suqi8.coui.kmp.basic.EmptyState(title = stringResource(R.string.coui_demo_readonly)) }
         }
         return
     }
     val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
-    var snapshot by remember { mutableStateOf(SystemSnapshot()) }
+    val snackbar = remember(id) { SnackbarHostState() }
+    var snapshot by remember(id) { mutableStateOf(SystemSnapshot()) }
     var revision by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
-    var confirmBackground by remember { mutableStateOf(false) }
-    var confirmOverlay by remember { mutableStateOf(false) }
-    var confirmRoot by remember { mutableStateOf(false) }
-    var showRecentsHelp by remember { mutableStateOf(false) }
+    var busy by remember(id) { mutableStateOf(false) }
+    var confirmBackground by remember(id) { mutableStateOf(false) }
+    var confirmOverlay by remember(id) { mutableStateOf(false) }
+    var confirmRoot by remember(id) { mutableStateOf(false) }
+    var showRecentsHelp by remember(id) { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var resumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, id) {
         val observer = LifecycleEventObserver { _, event ->
             resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            if (event == Lifecycle.Event.ON_RESUME) { BackgroundProtection.refresh(context); revision++ }
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (id == "background") BackgroundProtection.refresh(context)
+                revision++
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -176,26 +184,34 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
         if (id == "background" && resumed) while (true) { delay(2000); revision++ }
     }
     // 恢复默认会清掉整个实例的覆盖配置，先确认再动手；0 是合法的全局默认，所以用 -1 表示没有待确认项。
-    var confirmReset by remember { mutableIntStateOf(-1) }
+    var confirmReset by remember(id) { mutableIntStateOf(-1) }
     // 全局默认没有真实尺寸：编辑统计格前要选编 4×2 还是 4×4 那一套（原生两套分开存）。
-    var defaultSize by remember { mutableStateOf("4x4") }
-    var statTarget by remember { mutableStateOf<StatTarget?>(null) }
+    var defaultSize by remember(id) { mutableStateOf("4x4") }
+    var statTarget by remember(id) { mutableStateOf<StatTarget?>(null) }
     // 通知历史面板：直接读 NotifyLog 落盘的记录（最新在前），与原版 rawSheet 同源。
-    var notifyHistory by remember { mutableStateOf(false) }
-    var historyRows by remember { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
-    val historyCount = historyRows.size
+    var notifyHistory by remember(id) { mutableStateOf(false) }
+    var historyRows by remember(id) { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
+    var historyLoaded by remember(id) { mutableStateOf(false) }
     val failed = stringResource(R.string.cs_failed)
     val settingsFailed = stringResource(R.string.cs_settings_failed)
     val resetDone = stringResource(R.string.cs_widget_reset_done)
     val never = stringResource(R.string.cs_never)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
     // 面板打开时读一次落盘记录（IO 线程，别在主线程解析 54KB JSON）。
-    LaunchedEffect(notifyHistory) {
-        if (!notifyHistory) return@LaunchedEffect
+    LaunchedEffect(id, notifyHistory) {
+        if (id != "notifications" || !notifyHistory) return@LaunchedEffect
         historyRows = withContext(Dispatchers.IO) { NotifyLog.read(context) }
+        historyLoaded = true
     }
     LaunchedEffect(id, revision, state.currentAccountId, state.selectedVin) {
         snapshot = withContext(Dispatchers.IO) {
+            // 通知页只回读通知与挂件事实，不触发后台保护刷新、root 检测或额外轮询。
+            if (id == "notifications") return@withContext SystemSnapshot(
+                loaded = true,
+                notifications = couiNotifyGroups.keys.associateWith { NativeStore.notifyOn(context, it) },
+                notificationsAllowed = Notify.allowed(context),
+                widgetBound = WidgetProviders.anyBound(context),
+            )
             val ids = listOf(0) + NativeStore.widgetIds(context).toList()
             val manager = AppWidgetManager.getInstance(context)
             val power = context.getSystemService(PowerManager::class.java)
@@ -208,8 +224,6 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                 coolingDown = android.os.SystemClock.elapsedRealtime() < maxOf(MonitorService.supervisorRetryAt(), RootSupervisor.retryAt()),
                 background = NativeStore.backgroundEnabled(context), running = MonitorService.isRunning(),
                 foreground = MonitorService.isForeground(), scheduled = MonitorScheduler.isScheduled(context),
-                notifications = couiNotifyGroups.keys.associateWith { NativeStore.notifyOn(context, it) },
-                notificationsAllowed = Notify.allowed(context),
                 // 系统电池优化白名单与精确闹钟都是「系统检测到的事实」，不是本应用的状态位。
                 batteryIgnoring = power?.isIgnoringBatteryOptimizations(context.packageName) == true,
                 exactAlarm = AlarmScheduler.exactAllowed(context),
@@ -360,17 +374,25 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
     fun positionsOf(slots: Int) = if (slots == WidgetStats.SLOTS_4X2) positionsTwo else positionsSix
     fun statTitle(fieldId: String) = WidgetStats.byId(fieldId)?.title(context) ?: fieldId
     CouiPage(
-        title = stringResource(if (id == "widgets") R.string.coui_widgets else R.string.coui_background),
+        title = title,
         modifier = modifier, onBack = onBack, snackbarHostState = snackbar,
         overlays = {
             // 通知历史：原版 rawSheet 的内容——按时间倒序逐条列 kind / 标题 / 正文，失败的带原因。
             CouiBottomSheet(
-                show = notifyHistory,
+                show = id == "notifications" && notifyHistory,
                 title = stringResource(R.string.cs_notify_history),
-                subtitle = stringResource(R.string.cs_notify_history_hint, historyRows.size),
+                subtitle = if (historyLoaded) stringResource(R.string.cs_notify_history_hint, historyRows.size)
+                    else stringResource(R.string.cbs_notify_history_description),
                 onDismiss = { notifyHistory = false },
             ) {
-                if (historyRows.isEmpty()) {
+                if (!historyLoaded) {
+                    Text(
+                        stringResource(R.string.cbg_loading),
+                        Modifier.fillMaxWidth().padding(20.dp),
+                        style = COUITheme.textStyles.bodyM,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                } else if (historyRows.isEmpty()) {
                     Text(
                         stringResource(R.string.cs_notify_history_empty),
                         Modifier.fillMaxWidth().padding(20.dp),
@@ -470,7 +492,7 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
             item("background") {
                 Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     CardListGroup {
-                        item { SwitchPreference(title = stringResource(R.string.cs_background_enabled), summary = stringResource(R.string.cs_background_hint), checked = snapshot.background, enabled = !busy && state.account != null, onCheckedChange = { if (it) confirmBackground = true else background(false) }) }
+                        item { SwitchPreference(title = stringResource(R.string.cs_background_enabled), summary = stringResource(R.string.cs_background_hint), checked = snapshot.background, enabled = snapshot.loaded && !busy && state.account != null, onCheckedChange = { if (it) confirmBackground = true else background(false) }) }
                         item { BasicComponent(title = stringResource(R.string.cs_service_state), summary = if (!snapshot.loaded) stringResource(R.string.cbg_loading) else stringResource(when {
                             !snapshot.background -> R.string.cbg_disabled
                             snapshot.coolingDown -> R.string.cbg_cooldown
@@ -508,20 +530,37 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                 PreferenceCategory(title = stringResource(R.string.cbg_system))
                 Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     CardListGroup {
-                        item { ArrowPreference(title = stringResource(R.string.cs_permission), summary = stringResource(if (snapshot.notificationsAllowed) R.string.cs_notify_allowed else R.string.cs_notify_denied), onClick = {
-                            // Android 13+ 还没授权就直接拉起系统授权框；已授权或旧版本才去通知设置关渠道。
-                            if (Build.VERSION.SDK_INT >= 33 && !snapshot.notificationsAllowed) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            else openNotificationSettings()
-                        }) }
-                        item { ArrowPreference(title = stringResource(R.string.cs_battery_optimization), summary = stringResource(if (snapshot.batteryIgnoring) R.string.cs_battery_ignoring else R.string.cs_battery_not_ignoring), onClick = { openBatterySettings() }) }
+                        item { ArrowPreference(title = stringResource(R.string.cs_battery_optimization), summary = stringResource(if (!snapshot.loaded) R.string.cbg_loading else if (snapshot.batteryIgnoring) R.string.cs_battery_ignoring else R.string.cs_battery_not_ignoring), onClick = { openBatterySettings() }) }
                         item { ArrowPreference(title = stringResource(R.string.cs_exact_alarm), summary = stringResource(when {
                             Build.VERSION.SDK_INT < 31 -> R.string.cs_exact_not_required
+                            !snapshot.loaded -> R.string.cbg_loading
                             snapshot.exactAlarm -> R.string.cs_exact_allowed
                             else -> R.string.cs_exact_denied
                         }), onClick = { openExactAlarmSettings() }) }
                         item { ArrowPreference(title = stringResource(R.string.cbg_autostart), summary = stringResource(R.string.cbg_autostart_hint), onClick = { openAutostart() }) }
                         item { ArrowPreference(title = stringResource(R.string.cbg_recents), summary = stringResource(R.string.cbg_recents_hint), onClick = { showRecentsHelp = true }) }
                         item { ArrowPreference(title = stringResource(R.string.cs_system_settings), onClick = { openSystemSettings(emptyList()) }) }
+                    }
+                }
+            }
+        } else if (id == "notifications") {
+            item("notification_permission") {
+                PreferenceCategory(title = stringResource(R.string.cbs_notification_permission))
+                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        item {
+                            ArrowPreference(
+                                title = stringResource(R.string.cs_permission),
+                                summary = stringResource(if (!snapshot.loaded) R.string.cbg_loading
+                                    else if (snapshot.notificationsAllowed) R.string.cs_notify_allowed else R.string.cs_notify_denied),
+                                enabled = snapshot.loaded && !busy,
+                                onClick = {
+                                    // 只有用户点击才申请通知权限；已授权或旧系统跳到本应用通知设置。
+                                    if (Build.VERSION.SDK_INT >= 33 && !snapshot.notificationsAllowed) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    else openNotificationSettings()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -532,8 +571,9 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                         item {
                             ArrowPreference(
                                 title = stringResource(R.string.cs_notify_history),
-                                summary = stringResource(R.string.cs_notify_history_hint, historyCount),
-                                onClick = { notifyHistory = true },
+                                summary = if (historyLoaded) stringResource(R.string.cs_notify_history_hint, historyRows.size)
+                                    else stringResource(R.string.cbs_notify_history_description),
+                                onClick = { historyLoaded = false; notifyHistory = true },
                             )
                         }
                     }
@@ -555,7 +595,7 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                                     title = stringResource(title),
                                     summary = stringResource(if (blocked) R.string.cs_notify_service_blocked else couiNotifyHints.getValue(group)),
                                     checked = snapshot.notifications[group] == true,
-                                    enabled = !busy && !blocked,
+                                    enabled = snapshot.loaded && !busy && !blocked,
                                     onCheckedChange = { on ->
                                         save {
                                             NativeStore.setNotifyOn(context, group, on)
@@ -571,7 +611,7 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                     }
                 }
             }
-        } else {
+        } else if (id == "widgets") {
             snapshot.widgets.forEach { widget -> item(key = "widget_${widget.id}") {
                 // 分类标题就是原版实例卡的第一行：尺寸 · 当前绑定的车辆名。
                 val category = if (widget.id == 0) stringResource(R.string.cs_widget_default) else {

@@ -35,6 +35,13 @@ fun main() = runBlocking {
     test("手机号只脱敏 11 位数字") {
         check(couiMaskSharePhone(" 13812345678 ") == "138****5678"); check(couiMaskSharePhone("1234") == "1234")
     }
+    test("分享头像取各自记录的userAvatar且不混用当前账号") {
+        val f = Fixture()
+        f.reply = { ok(listOf(shareRows.single() + mapOf("userAvatar" to "https://example.test/a.png"),
+            shareRows.single() + mapOf("id" to "other", "userAvatar" to ""))) }
+        val rows = f.shares.load()
+        check(rows[0].avatar == "https://example.test/a.png" && rows[1].avatar.isEmpty())
+    }
     test("分享保存完整永久 payload 并以回读权限为准") {
         val f = Fixture(); val result = f.shares.save(shared.copy(positioning = true))
         check(!result.single().positioning && result.single().rideHistory)

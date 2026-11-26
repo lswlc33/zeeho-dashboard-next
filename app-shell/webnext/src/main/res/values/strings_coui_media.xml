@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cm_cast_title">原生车机投屏</string>
+    <string name="cm_cast_title">车机投屏</string>
     <string name="cm_audio_title">原生车机音效</string>
     <string name="cm_cancel">取消</string>
     <string name="cm_confirm">确认</string>
@@ -13,7 +13,7 @@
     <string name="cm_stop">停止投屏</string>
     <string name="cm_open_cast">打开原生投屏</string>
     <string name="cm_opening_cast">正在打开原生投屏页面…</string>
-    <string name="cm_cast_open_failed">原生投屏页面尚未注册，暂时无法打开。</string>
+    <string name="cm_cast_open_failed">暂时无法打开车机投屏，请重试。</string>
     <string name="cm_cast_guide">先停车，在车机打开投屏页面。可粘贴自己的车机二维码文本并校验，或先连接车机 Wi-Fi；再授权附近设备和屏幕录制，最后确认开始。</string>
     <string name="cm_cast_confirm">确认开始整屏投屏</string>
     <string name="cm_cast_privacy">将通过已有原生投屏服务发送手机画面。画面可能包含通知和账号资料，请先关闭私密页面。请仅连接自己的车机；开始请求不代表车机已经显示画面，可随时使用停止按钮或系统通知停止。</string>

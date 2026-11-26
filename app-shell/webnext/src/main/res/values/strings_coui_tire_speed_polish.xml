@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ctsp_speed_unavailable">未读取到此模式的有效最高速度，暂不支持设置</string>
+    <string name="ctsp_tire_hint">仅保存在本机，按车辆分别生效。调整前、后轮的低压与高压警戒值。</string>
+    <string name="ctsp_tire_demo_read_only">演示模式仅供查看，不会保存胎压警戒区间。</string>
+    <string name="ctsp_tire_warning_range">警戒区间</string>
+    <string name="ctsp_tire_bounds_hint">下限须低于上限 · 可调范围 1.5–3.0 bar · 步进 0.1 bar</string>
+    <string name="ctsp_tire_range_value">%1$.1f – %2$.1f bar</string>
+    <string name="ctsp_tire_invalid">下限必须低于上限，请分别检查前、后轮区间。</string>
+    <string name="ctsp_tire_read_only">当前状态仅供查看，无法保存。</string>
+    <string name="ctsp_tire_save_failed">保存失败，请重试。尚未确认写入成功。</string>
+    <string name="ctsp_tire_read_failed">读取本机胎压警戒区间失败，请重试。</string>
+    <string name="ctsp_tire_saving">正在保存…</string>
+</resources>

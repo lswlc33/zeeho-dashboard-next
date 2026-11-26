@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cm_cast_title">Native vehicle casting</string>
+    <string name="cm_cast_title">Vehicle casting</string>
     <string name="cm_audio_title">Native vehicle audio</string>
     <string name="cm_cancel">Cancel</string>
     <string name="cm_confirm">Confirm</string>
@@ -13,7 +13,7 @@
     <string name="cm_stop">Stop casting</string>
     <string name="cm_open_cast">Open native casting</string>
     <string name="cm_opening_cast">Opening native casting page…</string>
-    <string name="cm_cast_open_failed">The native casting page is not registered yet and could not be opened.</string>
+    <string name="cm_cast_open_failed">Could not open vehicle casting. Please try again.</string>
     <string name="cm_cast_guide">Park first and open the casting page on the vehicle. Paste and validate your vehicle QR text, or connect to the vehicle Wi-Fi. Grant nearby-device and screen-capture access, then confirm start.</string>
     <string name="cm_cast_confirm">Confirm full-screen casting</string>
     <string name="cm_cast_privacy">The existing native casting service will send the phone screen. Notifications and account data may appear, so close private pages first. Connect only to your own vehicle. A start request does not prove the vehicle is displaying the image; stop with this page or the system notification.</string>

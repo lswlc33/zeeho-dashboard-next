@@ -98,7 +98,8 @@ fun main() {
     expect(policy.canEditValue("0", "property"), "普通属性零值是有效当前值")
     expect(policy.canEditValue("", "phoneReminder", noState = true), "电话提醒仍保持无状态入口")
     expect(policy.canEditValue("", "button_test"), "按键测试不被新判定阻断")
-    expect(policy.canEditValue("", "speed:eco"), "各模式极速不被新判定阻断")
+    expect(!policy.canEditValue("", "speed:eco"), "极速缺当前值必须禁用")
+    expect(policy.canEditValue("49", "speed:eco"), "极速有真实有效当前值仍可编辑")
     equal(policy.propertyWrites("45", "1200", "chargePower").single().parameter, "1200", "首个功率选择仍直接发瓦数")
     println("PASS 支持功率但缺当前值时允许选择")
 

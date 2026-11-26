@@ -1,6 +1,10 @@
 // COUI page recipe: suqi8/coui 550c1c5, Apache-2.0.
 package io.github.lswlc33.zeehowebnext
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
@@ -14,8 +18,11 @@ import io.github.suqi8.coui.kmp.blur.MaterialBlurStyle
 import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
 import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
 import io.github.suqi8.coui.kmp.blur.couiViewBlur
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
 import io.github.suqi8.coui.kmp.effect.MaterialBackdropSpec
 import io.github.suqi8.coui.kmp.effect.MaterialBlurBlendMode
@@ -51,7 +58,7 @@ fun rememberPageBackdrop(): LayerBackdrop? {
 fun rememberMaterialBackdropProvider(backdrop: Backdrop?): MaterialBackdropProvider? {
     val active = LocalCouiBlurEnabled.current && backdrop != null && isRuntimeShaderSupported()
     return remember(backdrop, active) {
-        if (active && backdrop != null) {
+        if (active) {
             MaterialBackdropProvider { spec, shape ->
                 Modifier.couiViewBlur(backdrop = backdrop, style = spec.toViewBlurStyle(), shape = shape)
             }
@@ -66,7 +73,7 @@ fun rememberMaterialBackdropProvider(backdrop: Backdrop?): MaterialBackdropProvi
 fun rememberPopupMaterialBlur(backdrop: Backdrop?): MaterialBlurProvider? {
     val active = LocalCouiBlurEnabled.current && backdrop != null && isRuntimeShaderSupported()
     return remember(backdrop, active) {
-        if (active && backdrop != null) {
+        if (active) {
             MaterialBlurProvider { spec, shape ->
                 Modifier.couiMaterialBlur(backdrop = backdrop, style = spec.toMaterialBlurStyle(), shape = shape)
             }
@@ -120,3 +127,32 @@ private fun MaterialBlurSpec.toMaterialBlurStyle(): MaterialBlurStyle = Material
         MaterialBlurBlendMode.GlowColorDodge -> MaterialBlendMode.GlowColorDodge
     },
 )
+
+/**
+ * 根 Scaffold 的 content 内使用：只录制导航内容，悬浮导航在其同级采样。
+ * 根 Scaffold/popup host 必须留在本容器外，不能把 LocalPopupMaterialBlur 提供到根
+ * Scaffold 上方，否则 COUI 2.1.0 会把根 host 判作处于录制层内并禁用菜单模糊。
+ * 子页面仍通过自己的 CouiPageScaffold 为弹层录制内容，不依赖外壳 backdrop。
+ */
+@Composable
+internal fun CouiNavigationMaterialHost(
+    navigationBar: @Composable BoxScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val backdrop = rememberPageBackdrop()
+    val material = rememberMaterialBackdropProvider(backdrop)
+    val popup = rememberPopupMaterialBlur(backdrop)
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+            CompositionLocalProvider(LocalMaterialBackdrop provides null) { content() }
+        }
+        CompositionLocalProvider(
+            LocalPageBackdrop provides backdrop,
+            LocalMaterialBackdrop provides material,
+            LocalPopupMaterialBlur provides popup,
+        ) {
+            Box(Modifier.fillMaxSize(), content = navigationBar)
+        }
+    }
+}

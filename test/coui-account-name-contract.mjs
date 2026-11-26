@@ -9,6 +9,10 @@ import { spawnSync } from 'node:child_process';
 import jsonStubs from './CouiMigrationJsonStubs.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
+// 登录验证资源从实际 XML 生成；独立编译不依赖 Gradle 生成的 R，也不替换验证策略。
+const authResources = [...readFileSync(path.join(root,
+ 'app-shell/webnext/src/main/res/values/strings_coui_auth_performance.xml'), 'utf8')
+ .matchAll(/<string\s+name="([^"]+)"/g)].map(([_, key], index) => `const val ${key}=${1000 + index}`).join(';');
 const pkg = 'io/github/lswlc33/zeehowebnext';
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
 function jar(group, artifact, version) {
@@ -72,7 +76,7 @@ internal class CouiApi : CouiTransport {
  override suspend fun execute(request:Request)=CouiReply(code="OFFLINE")
 }
 internal object BuildConfig {const val DEBUG=true}
-internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2}}
+internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;${authResources}}}
 internal object CouiDemo {fun read(c:Context)=CouiState(demo=true)}
 internal object ApiClient {
  const val APP_ID="fixture";const val APP_SECRET="fixture";const val H5_APP_ID="fixture";const val H5_SECRET="fixture"
@@ -103,7 +107,7 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
- 'CouiRepository.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+ 'CouiRepository.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,path.join(root,'test/CouiAccountNameContract.kt')]},

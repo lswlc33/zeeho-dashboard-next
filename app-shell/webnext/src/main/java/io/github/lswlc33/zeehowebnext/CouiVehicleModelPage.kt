@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,7 +35,6 @@ import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.EmptyStateSizeType
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -44,8 +46,11 @@ import io.github.suqi8.coui.kmp.icon.extended.Copy
 import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.icon.extended.Link
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -76,6 +81,9 @@ fun CouiVehicleModelPage(
     val home = state.obj("vehicle_home")
     val vehicle = state.vehicle
     val vin = vehicle?.vin.orEmpty()
+    val identity = state.modelIdentity()
+    val latestState by rememberUpdatedState(state)
+    val latestStateProvider by rememberUpdatedState(widgetStateProvider)
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
@@ -87,16 +95,8 @@ fun CouiVehicleModelPage(
     // 否则用户对着一个有值的字段看到「未提供」会以为界面坏了。
     val hasOfficial3dField = remember(home) { CouiVehicleStyle.officialModelRaw(home).isNotBlank() }
 
-    var choice by remember(vin) { mutableStateOf(CouiVehicleStyle.read(context, vin)) }
-    var saveFailed by remember(vin) { mutableStateOf(false) }
-
-    // 写盘失败时**不回写界面状态**：resolve 读的是已落盘的选择，界面跟着它走，
-    // 才不会出现「界面显示已选中、主页 hero 还是旧的」这种自相矛盾。
-    fun commit(next: CouiVehicleStyle.Choice) {
-        val ok = CouiVehicleStyle.write(context, vin, next)
-        saveFailed = !ok
-        if (ok) choice = next
-    }
+    var choice by remember(identity) { mutableStateOf(CouiVehicleStyle.read(context, vin)) }
+    var saveFailed by remember(identity) { mutableStateOf(false) }
 
     /**
      * 当前「想用哪个通道」。Auto（还没表态）按官方能力定：有 3D 用 3D，否则静态立绘。
@@ -107,9 +107,29 @@ fun CouiVehicleModelPage(
         CouiVehicleStyle.Channel.Model3d -> true
         CouiVehicleStyle.Channel.Auto -> officialModel.isNotBlank()
     }
+    val selectionScope = CouiModelSelectionScope(identity, want3d, choice.kind.wire)
+    val latestSelectionScope by rememberUpdatedState(selectionScope)
+    val selectionPolicy = remember { CouiVehicleModelSelectionPolicy(selectionScope) }
+    selectionPolicy.update(selectionScope)
+    val selectionTicket = selectionPolicy.capture()
+    DisposableEffect(selectionPolicy) { onDispose { selectionPolicy.retire() } }
+
+    fun isCurrent(ticket: CouiVehicleModelSelectionPolicy.Ticket): Boolean {
+        val liveState = latestStateProvider?.invoke() ?: latestState
+        return selectionPolicy.accepts(ticket, latestSelectionScope.copy(identity = liveState.modelIdentity()))
+    }
+
+    // 保存成功才更新界面，并退休先前的探测；既有 VIN 选择存档格式保持原样。
+    fun commit(next: CouiVehicleStyle.Choice, ticket: CouiVehicleModelSelectionPolicy.Ticket = selectionTicket) {
+        if (!isCurrent(ticket)) return
+        val ok = CouiVehicleStyle.write(context, ticket.scope.identity.vin, next)
+        saveFailed = !ok
+        if (ok) { selectionPolicy.saved(); choice = next }
+    }
+
     // 换一份内容相同但字节不同的素材时，choice 的字段可能完全没变（同名文件重选），
     // 单靠 choice 做键就不会重新解析；用这个自增把它也算进去。
-    var styleEpoch by remember(vin) { mutableIntStateOf(0) }
+    var styleEpoch by remember(identity) { mutableIntStateOf(0) }
     val style = remember(choice, styleEpoch, vin, officialPic, officialModel, officialTypeName) {
         CouiVehicleStyle.resolve(context, vin, home)
     }
@@ -120,62 +140,81 @@ fun CouiVehicleModelPage(
         catch (_: Exception) { /* 组件投影失败不撤回用户已经保存的立绘选择。 */ }
     }
 
-    // ---- 仓库清单（原版 models/pic3d.json / models/pic.json）----
-    var repoCache by remember { mutableStateOf<Map<Boolean, List<CouiVehicleRepo.Item>>>(emptyMap()) }
-    var repoFailed by remember { mutableStateOf<Set<Boolean>>(emptySet()) }
-    // 加载状态按通道分别记：共用一个布尔时，切通道那一刻若上一次还没结束，
-    // 新通道的 effect 会被直接挡掉，界面永远停在「正在读取仓库清单…」。
-    var repoLoading by remember { mutableStateOf<Set<Boolean>>(emptySet()) }
-    // 重试靠自增：单靠布尔值无法重新触发同一个 effect。
-    var repoReload by remember { mutableIntStateOf(0) }
-    val repoItems = repoCache[want3d].orEmpty()
-
-    fun reloadRepo() {
-        repoCache = repoCache - want3d
-        repoFailed = repoFailed - want3d
-        repoReload += 1
+    // ---- 仓库清单：持久缓存优先；只有无缓存或用户下拉时请求网络。----
+    val repoStore = remember(context) {
+        CouiVehicleModelRepoCache(java.io.File(context.cacheDir, "coui_vehicle_model_lists"))
+    }
+    val repoKey = remember(identity, want3d) { CouiVehicleModelRepoCache.key(identity, want3d) }
+    var repoItems by remember(identity, repoKey) { mutableStateOf<List<CouiVehicleRepo.Item>?>(null) }
+    var repoFailed by remember(identity, repoKey) { mutableStateOf(false) }
+    var repoLoading by remember(identity, repoKey) { mutableStateOf(false) }
+    var repoCacheFailed by remember(identity, repoKey) { mutableStateOf(false) }
+    var repoReload by remember(identity, repoKey) { mutableIntStateOf(0) }
+    var repoRefreshHandled by remember(identity, repoKey) { mutableIntStateOf(0) }
+    // 下拉在切账号/车辆/来源/通道时结束，排队手势不能转而刷新新的身份。
+    val (repoPulling, onRepoPullRefresh) = key(selectionScope) {
+        rememberCouiPullRefresh(repoLoading) { repoReload++ }
     }
 
-    LaunchedEffect(choice.kind, want3d, repoReload) {
+    LaunchedEffect(identity, choice.kind, want3d, repoReload) {
         if (choice.kind != CouiVehicleStyle.Kind.Preset) return@LaunchedEffect
-        if (repoCache.containsKey(want3d) || want3d in repoFailed || want3d in repoLoading) return@LaunchedEffect
-        repoLoading = repoLoading + want3d
-        val loaded = withContext(Dispatchers.IO) { CouiVehicleRepo.list(want3d) }
-        repoLoading = repoLoading - want3d
-        if (loaded == null) repoFailed = repoFailed + want3d else repoCache = repoCache + (want3d to loaded)
+        val manualRefresh = repoReload != repoRefreshHandled
+        repoRefreshHandled = repoReload
+        val capturedScope = selectionScope
+        val requestContext = currentCoroutineContext()
+        // 列表不依赖某一项的选择代次；取消或切身份/来源/通道后禁止旧请求发布。
+        fun listIsCurrent(): Boolean = requestContext.isActive && latestSelectionScope == capturedScope &&
+            (latestStateProvider?.invoke() ?: latestState).modelIdentity() == identity
+        repoLoading = true
+        repoFailed = false
+        repoCacheFailed = false
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                repoStore.load(repoKey, manualRefresh, ::listIsCurrent) {
+                    CouiVehicleRepo.list(want3d)?.map { it.toModelCacheEntry() }
+                }
+            }
+            if (!listIsCurrent() || loaded == null) return@LaunchedEffect
+            repoItems = loaded.items?.map { it.toRepoItem() }
+            repoFailed = loaded.failed
+            repoCacheFailed = loaded.cacheFailed
+        } finally {
+            repoLoading = false
+        }
     }
 
     // 预设地址失效时自动重探一次（用户不必手动再点一遍）：
     // 仓库换线 / 旧地址过期后，落盘的 presetUrl 会探测失败并回退官方，
     // 只要还记着 presetFile 就能用当前线路重新算候选地址。
     // 用 probedStale 去重，避免失败后无限重试；换车/换通道时随 remember 键重置。
-    var staleReprobed by remember(vin, want3d) { mutableStateOf(false) }
-    LaunchedEffect(choice.kind, style.fallback, choice.presetFile, vin, want3d) {
+    var staleReprobed by remember(identity, want3d, choice.presetFile) { mutableStateOf(false) }
+    LaunchedEffect(identity, choice.kind, style.fallback, choice.presetFile, want3d) {
         if (choice.kind != CouiVehicleStyle.Kind.Preset) return@LaunchedEffect
         if (style.fallback != CouiVehicleStyle.Fallback.PresetUnresolved) return@LaunchedEffect
         if (choice.presetFile.isBlank() || staleReprobed) return@LaunchedEffect
         staleReprobed = true
+        val ticket = selectionTicket
         val entry = CouiVehicleRepo.Item(choice.presetId, choice.presetName, choice.presetFile, 0L, "")
         val url = withContext(Dispatchers.IO) {
             CouiVehicleRepo.candidates(entry, want3d).firstOrNull { CouiVehicleRepo.reachable(it, want3d) }.orEmpty()
         }
-        if (url.isNotBlank() && url != choice.presetUrl) commit(choice.copy(presetUrl = url))
+        if (url.isNotBlank() && url != choice.presetUrl) commit(choice.copy(presetUrl = url), ticket)
     }
 
     // 点选预设：逐个探测候选地址（镜像优先、官方源兜底），拿到第一个真能取到字节的再落盘。
     // 不探测就存地址的话，主页 hero 会在打开时才失败，用户根本不知道是哪一步错了。
-    var probingId by remember(want3d) { mutableStateOf("") }
-    var probeFailed by remember(want3d) { mutableStateOf(false) }
+    var probingId by remember(selectionScope) { mutableStateOf("") }
+    var probeFailed by remember(selectionScope) { mutableStateOf(false) }
 
     // ---- 本机自定义素材 ----
     // 文件名要靠 CouiVehicleArtStore.read 读旁挂的 .name 文件，是磁盘 IO，
     // 所以放 LaunchedEffect 里按 vin + 通道加载，不在组合期同步读。
-    var customBusy by remember(want3d) { mutableStateOf(false) }
-    var customRejected by remember(want3d) { mutableStateOf(false) }
-    var customName3d by remember(vin) { mutableStateOf("") }
-    var customNamePic by remember(vin) { mutableStateOf("") }
-    var customEpoch by remember(vin) { mutableIntStateOf(0) }
-    LaunchedEffect(vin, want3d, choice.kind, customEpoch) {
+    var customBusy by remember(selectionScope) { mutableStateOf(false) }
+    var customRejected by remember(selectionScope) { mutableStateOf(false) }
+    var customName3d by remember(identity) { mutableStateOf("") }
+    var customNamePic by remember(identity) { mutableStateOf("") }
+    var customEpoch by remember(identity) { mutableIntStateOf(0) }
+    LaunchedEffect(identity, want3d, choice.kind, customEpoch) {
         if (vin.isBlank()) return@LaunchedEffect
         val (name3d, namePic) = withContext(Dispatchers.IO) {
             CouiVehicleArtStore.read(context, vin, channel3d = true)?.fileName.orEmpty() to
@@ -188,33 +227,34 @@ fun CouiVehicleModelPage(
 
     // 文件选择：统一用 */* 交给系统，选完再由 CouiVehicleArtStore 做语义校验
     //（3D 必须是 GLB 容器 + glTF 2.0，图片只认 PNG/JPEG/WebP，各自有体积上限）。
+    var pendingPicker by remember { mutableStateOf<CouiVehicleModelSelectionPolicy.Ticket?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val targetVin = vin
-        if (targetVin.isBlank()) return@rememberLauncherForActivityResult
-        val channel3d = want3d
+        val ticket = pendingPicker
+        pendingPicker = null
+        if (uri == null || ticket == null || !isCurrent(ticket)) return@rememberLauncherForActivityResult
+        val targetVin = ticket.scope.identity.vin
+        val channel3d = ticket.scope.channel3d
         scope.launch {
+            if (!isCurrent(ticket)) return@launch
             customBusy = true
             customRejected = false
-            val display = runCatching { queryDisplayName(context, uri) }.getOrNull().orEmpty()
-            val saved = withContext(Dispatchers.IO) {
-                CouiVehicleArtStore.save(context, targetVin, channel3d, uri, display)
-            }
-            customBusy = false
-            // 期间换了车/换了通道：迟到的文件不能覆盖当前选择（原版同样用 epoch 丢弃迟到结果）。
-            if (targetVin != vin || channel3d != want3d) return@launch
-            if (saved == null) {
-                customRejected = true
-            } else {
-                customEpoch += 1
-                styleEpoch += 1
-                commit(
-                    choice.copy(
+            try {
+                val display = runCatching { queryDisplayName(context, uri) }.getOrNull().orEmpty()
+                val saved = withContext(Dispatchers.IO) {
+                    CouiVehicleArtStore.save(context, targetVin, channel3d, uri, display)
+                }
+                if (!isCurrent(ticket)) return@launch
+                if (saved == null) customRejected = true else {
+                    customEpoch += 1
+                    styleEpoch += 1
+                    commit(choice.copy(
                         channel = if (channel3d) CouiVehicleStyle.Channel.Model3d else CouiVehicleStyle.Channel.Pic,
                         kind = CouiVehicleStyle.Kind.Custom,
                         customName = saved.fileName,
-                    ),
-                )
+                    ), ticket)
+                }
+            } finally {
+                customBusy = false
             }
         }
     }
@@ -225,6 +265,8 @@ fun CouiVehicleModelPage(
         onBack = onBack,
         modifier = modifier,
         snackbarHostState = snackbar,
+        refreshing = repoPulling,
+        onRefresh = if (choice.kind == CouiVehicleStyle.Kind.Preset) onRepoPullRefresh else null,
     ) {
         if (vehicle == null || home.length() == 0) {
             item(key = "no_vehicle") {
@@ -414,85 +456,65 @@ fun CouiVehicleModelPage(
                 PreferenceCategory(title = stringResource(R.string.vm_repo_title))
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                     CardListGroup {
-                        when {
-                            want3d in repoLoading -> item(key = "repo-loading") {
-                                BasicComponent(title = stringResource(R.string.vm_repo_loading))
-                            }
-
-                            want3d in repoFailed -> item(key = "repo-failed") {
-                                BasicComponent(
-                                    title = stringResource(R.string.vm_repo_unavailable),
-                                    // 行本身可点（整行兜底），右侧再给一颗明确的「重试」，两种手感都照顾到。
-                                    onClick = { reloadRepo() },
-                                    endActions = {
-                                        Chip(
-                                            selected = false,
-                                            onClick = { reloadRepo() },
-                                            label = stringResource(R.string.vm_retry),
-                                        )
+                        if (repoLoading) item(key = "repo-loading") {
+                            BasicComponent(title = stringResource(R.string.vm_repo_loading))
+                        }
+                        if (repoFailed) item(key = "repo-failed") {
+                            BasicComponent(summary = stringResource(
+                                if (repoItems != null) R.string.vmp_repo_refresh_failed else R.string.vmp_repo_load_failed,
+                            ))
+                        }
+                        if (repoCacheFailed) item(key = "repo-cache-failed") {
+                            BasicComponent(summary = stringResource(R.string.vmp_repo_cache_failed))
+                        }
+                        if (!repoLoading && !repoFailed && repoItems?.isEmpty() == true) item(key = "repo-empty") {
+                            BasicComponent(title = stringResource(R.string.vm_repo_empty))
+                        }
+                        // 全部条目均可选，避免已保存项落在前 24 项之外而没有选中标记。
+                        repoItems.orEmpty().forEach { entry ->
+                            item(key = "repo-${entry.id}") {
+                                val busy = probingId == entry.id
+                                RadioButtonPreference(
+                                    title = entry.name,
+                                    summary = when {
+                                        busy -> stringResource(R.string.vm_repo_probing)
+                                        entry.size > 0 -> formatRepoSize(entry.size)
+                                        else -> ""
                                     },
-                                )
-                            }
-
-                            repoItems.isEmpty() -> item(key = "repo-empty") {
-                                BasicComponent(title = stringResource(R.string.vm_repo_empty))
-                            }
-
-                            else -> {
-                                // 仓库立绘多为白底 PNG，深色主题下与官方透明立绘观感不同，先说明再让用户选。
-                                item(key = "repo-bg-note") {
-                                    BasicComponent(summary = stringResource(R.string.vm_repo_bg_note))
-                                }
-                                // 只列前 24 个：清单很长，全部铺开会把页面撑成无底洞。
-                                repoItems.take(24).forEach { entry ->
-                                    item(key = "repo-${entry.id}") {
-                                        val busy = probingId == entry.id
-                                        BasicComponent(
-                                            title = entry.name,
-                                            summary = when {
-                                                busy -> stringResource(R.string.vm_repo_probing)
-                                                entry.size > 0 -> formatRepoSize(entry.size)
-                                                else -> ""
-                                            },
-                                            selected = choice.presetId == entry.id,
-                                            // 一次只允许一个探测：两个并发写在落盘那一刻会互相覆盖，
-                                            // 最终存下的地址与界面高亮的条目可能不是同一个。
-                                            enabled = probingId.isBlank(),
-                                            onClick = {
-                                                if (probingId.isBlank()) {
-                                                    probeFailed = false
-                                                    scope.launch {
-                                                        probingId = entry.id
+                                    selected = choice.presetId == entry.id &&
+                                        (choice.presetFile.isBlank() || choice.presetFile == entry.file),
+                                    enabled = probingId.isBlank(),
+                                    onClick = {
+                                        if (probingId.isBlank()) {
+                                            val ticket = selectionTicket
+                                            if (isCurrent(ticket)) {
+                                                probingId = entry.id
+                                                probeFailed = false
+                                                scope.launch {
+                                                    try {
                                                         val url = withContext(Dispatchers.IO) {
-                                                            CouiVehicleRepo.candidates(entry, want3d)
-                                                                .firstOrNull { CouiVehicleRepo.reachable(it, want3d) }
+                                                            CouiVehicleRepo.candidates(entry, ticket.scope.channel3d)
+                                                                .firstOrNull { CouiVehicleRepo.reachable(it, ticket.scope.channel3d) }
                                                                 .orEmpty()
                                                         }
+                                                        if (!isCurrent(ticket)) return@launch
+                                                        if (url.isBlank()) probeFailed = true else commit(choice.copy(
+                                                            channel = if (ticket.scope.channel3d) CouiVehicleStyle.Channel.Model3d
+                                                                else CouiVehicleStyle.Channel.Pic,
+                                                            kind = CouiVehicleStyle.Kind.Preset,
+                                                            presetId = entry.id,
+                                                            presetName = entry.name,
+                                                            presetFile = entry.file,
+                                                            presetUrl = url,
+                                                        ), ticket)
+                                                    } finally {
                                                         probingId = ""
-                                                        if (url.isBlank()) {
-                                                            probeFailed = true
-                                                        } else {
-                                                            commit(
-                                                                choice.copy(
-                                                                    channel = if (want3d) {
-                                                                        CouiVehicleStyle.Channel.Model3d
-                                                                    } else {
-                                                                        CouiVehicleStyle.Channel.Pic
-                                                                    },
-                                                                    kind = CouiVehicleStyle.Kind.Preset,
-                                                                    presetId = entry.id,
-                                                                    presetName = entry.name,
-                                                                    presetFile = entry.file,
-                                                                    presetUrl = url,
-                                                                ),
-                                                            )
-                                                        }
                                                     }
                                                 }
-                                            },
-                                        )
-                                    }
-                                }
+                                            }
+                                        }
+                                    },
+                                )
                             }
                         }
                     }
@@ -504,7 +526,7 @@ fun CouiVehicleModelPage(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 12.dp),
                 )
                 Text(
-                    text = stringResource(R.string.vm_repo_hint),
+                    text = stringResource(R.string.vmp_repo_hint),
                     style = COUITheme.textStyles.bodyXS,
                     color = COUITheme.colorScheme.labelTertiary,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 12.dp),
@@ -526,7 +548,12 @@ fun CouiVehicleModelPage(
                                 ),
                                 summary = customSavedName.ifBlank { stringResource(R.string.vm_custom_none) },
                                 enabled = !customBusy && vin.isNotBlank(),
-                                onClick = { if (!customBusy && vin.isNotBlank()) picker.launch(arrayOf("*/*")) },
+                                onClick = {
+                                    if (!customBusy && vin.isNotBlank()) {
+                                        pendingPicker = selectionTicket
+                                        picker.launch(arrayOf("*/*"))
+                                    }
+                                },
                             )
                         }
                         if (customSavedName.isNotBlank()) item(key = "custom-clear") {
@@ -534,15 +561,22 @@ fun CouiVehicleModelPage(
                                 title = stringResource(R.string.vm_custom_clear),
                                 enabled = !customBusy,
                                 onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            CouiVehicleArtStore.clear(context, vin, want3d)
+                                    val ticket = selectionTicket
+                                    if (isCurrent(ticket)) {
+                                        customBusy = true
+                                        scope.launch {
+                                            try {
+                                                if (!isCurrent(ticket)) return@launch
+                                                withContext(Dispatchers.IO) {
+                                                    CouiVehicleArtStore.clear(context, ticket.scope.identity.vin, ticket.scope.channel3d)
+                                                }
+                                                if (!isCurrent(ticket)) return@launch
+                                                customEpoch += 1
+                                                styleEpoch += 1
+                                                if (ticket.scope.channel3d) customName3d = "" else customNamePic = ""
+                                                commit(choice.copy(kind = CouiVehicleStyle.Kind.Default, customName = ""), ticket)
+                                            } finally { customBusy = false }
                                         }
-                                        customEpoch += 1
-                                        styleEpoch += 1
-                                        if (want3d) customName3d = "" else customNamePic = ""
-                                        // 只清通道文件还不够：选择还指着它，不清就会一直显示「素材已缺失」。
-                                        commit(choice.copy(kind = CouiVehicleStyle.Kind.Default, customName = ""))
                                     }
                                 },
                             )

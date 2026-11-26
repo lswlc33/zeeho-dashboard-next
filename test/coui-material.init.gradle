@@ -1,0 +1,29 @@
+// 仅按需构建隔离验证包；常规 Debug/Release 不编译本目录的探针。
+// app-shell 内：gradlew.bat -I ../test/coui-material.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
+// adb -s emulator-5558 shell am instrument -w io.github.lswlc33.zeehocoui.materialprobe.test/io.github.lswlc33.zeehowebnext.CouiMaterialInstrumentation
+allprojects { project ->
+    if (project.path == ':webnext') {
+        project.plugins.withId('com.android.application') {
+            def probe = new File(project.rootDir.parentFile, 'test/coui-material')
+            project.android {
+                defaultConfig {
+                    testApplicationId = 'io.github.lswlc33.zeehocoui.materialprobe.test'
+                    testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiMaterialInstrumentation'
+                }
+                buildTypes.debug.applicationIdSuffix = '.materialprobe'
+                sourceSets {
+                    debug {
+                        java.srcDir(new File(probe, 'debug'))
+                        kotlin.srcDir(new File(probe, 'debug'))
+                        manifest.srcFile(new File(probe, 'debug/AndroidManifest.xml'))
+                    }
+                    androidTest {
+                        java.setSrcDirs([new File(probe, 'androidTest'), new File(probe, 'shared')])
+                        kotlin.setSrcDirs([new File(probe, 'androidTest'), new File(probe, 'shared')])
+                        manifest.srcFile(new File(probe, 'androidTest/AndroidManifest.xml'))
+                    }
+                }
+            }
+        }
+    }
+}
