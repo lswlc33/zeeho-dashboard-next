@@ -41,7 +41,7 @@ Android 测试入口位于 `src/androidTest/`，仅允许包名以 `.backgroundp
 
 ## 旧 Web 功能同步验证
 
-2026-11-26 对照旧仓库 `eb693559`，并纳入工作期间新增的 `b63f3a66` Android 投屏修复。提交、实现及实车边界见 [审计记录](AUDIT-2026-11-25.md)。日常源码同步不升号、不发布APK。
+2026-11-26 对照旧仓库 `eb693559`，并纳入工作期间新增的 `b63f3a66` Android 投屏修复。提交、实现及实车边界见 [审计记录](AUDIT-2026-11-25.md)。实际软件交付按用户版本约定递增；源码升号不代表已发布APK。
 
 仓库根设置本机 `JAVA_HOME` 后可执行以下离线检查；使用缓存依赖，不访问真实账号或车辆：
 
@@ -74,3 +74,7 @@ node test/run-coui-runtime-regressions.mjs
 首次安装保持空账号待登录，不申请 root、不启动监控，不自动申请通知权限、不展示演示车辆或测试公告。演示 JSON 和旧 root 模块 ZIP 只留在 Debug 资源；抓包 TLS 密钥仅在用户启动该功能时由本机 Android Keystore 生成，不随 APK 分发。
 
 发布工具：`node tools/release-inspect.mjs` 审查源码；`node tools/release-android.mjs check <产物仓库>` 只读检查独立高水位。准备完成并提交源码后，`reserve` 预约，随后用本机既有签名配置构建、验签，再 `stage` 移交。检查点默认 `.state/android-release.json`，失败消耗的版本号不得复用。
+
+## 投屏链路修复
+
+2026-11-26 补齐 CarWithin 对照的 Android 投屏参考链恢复、关键帧参数集、数据重连和媒体失联处理。源码版本 0.2.1（4），未发布 APK。回归使用生产 Java 与 Android/Socket 边界桩；系统录屏授权、真实车机首帧与长时间投屏仍需设备验证，未引入 CarPlay。详见审计记录本轮条目。

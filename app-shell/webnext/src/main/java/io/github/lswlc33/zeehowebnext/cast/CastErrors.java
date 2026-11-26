@@ -111,6 +111,8 @@ public final class CastErrors {
     public static final String UNSUPPORTED_FRAME_FORMAT = "unsupported_frame_format";
     /** captureSource 目前只支持 screen（theme 渲染器不在本实现范围内）。 */
     public static final String CAPTURE_SOURCE_UNSUPPORTED = "capture_source_unsupported";
+    /** 命令 16 要求非 H.264 编码，本发送端未实现。 */
+    public static final String MEDIA_CODEC_UNSUPPORTED = "media_codec_unsupported";
     /** 命令 16 的采集配置字节数不足或宽高非法。 */
     public static final String MEDIA_CONFIG_INVALID = "media_config_invalid";
     /** 已有会话。 */
@@ -156,6 +158,7 @@ public final class CastErrors {
         TEXT.put(MEDIA_INCOMPATIBLE_AFTER_FALLBACK, "车机解码不兼容，已降档仍失败");
         TEXT.put(UNSUPPORTED_FRAME_FORMAT, "数据帧格式不受支持");
         TEXT.put(CAPTURE_SOURCE_UNSUPPORTED, "只支持投屏手机整屏（不支持主题渲染）");
+        TEXT.put(MEDIA_CODEC_UNSUPPORTED, "车机要求的编码格式不受支持（仅支持 H.264）");
         TEXT.put(MEDIA_CONFIG_INVALID, "车机下发的采集配置不合法");
         TEXT.put(P2P_CONNECT_FAILED, "Wi-Fi Direct 连接车机失败");
         TEXT.put(P2P_TIMEOUT, "Wi-Fi Direct 组网超时");

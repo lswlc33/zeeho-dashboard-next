@@ -71,6 +71,8 @@ public final class CastWire {
     public static final int MSG_SERIAL_ACK = 0x000103E1;
     public static final int MSG_SERIAL_RESULT = 0x000201C0;
     /** running-log。 */
+    /** 10922 链路速度查询；空应答 0x10691，保留请求 code。 */
+    public static final int MSG_QUERY_SPEED = 0x00010690;
     public static final int MSG_RUNNING_LOG = 0x00010780;
     public static final int MSG_RUNNING_LOG_ACK = 0x00010781;
     /** start-signal：单向下发，不回包。 */

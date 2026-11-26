@@ -54,6 +54,8 @@ public final class CastEncoder {
     public static final int I_FRAME_INTERVAL_SECONDS = 1;
     /** 拉队列上限：拉模型下留太多帧只会让画面滞后，4 帧≈130 ms。 */
     public static final int FRAME_QUEUE_LIMIT = 4;
+    /** 待发编码数据总上限，避免少量超大关键帧挤占服务内存。 */
+    public static final int FRAME_QUEUE_BYTES_LIMIT = 8 * 1024 * 1024;
     /** request-sync 限流（h2.y 的 300 ms）。 */
     public static final long SYNC_REQUEST_INTERVAL_MS = 300L;
     /** 出队等待（us）。 */
@@ -97,6 +99,10 @@ public final class CastEncoder {
     private final boolean highPerformanceKeys = CastTiers.isS905L3aSender();
     private final Object frameLock = new Object();
     private final ArrayDeque<Frame> frames = new ArrayDeque<Frame>();
+    // 仅在 frameLock 内访问；新流和丢参考链后都必须从关键帧重新开始。
+    private boolean waitingForKeyFrame = true;
+    private int queuedBytes;
+    private long queueGeneration;
 
     private MediaCodec codec;
     private Surface inputSurface;
@@ -110,8 +116,8 @@ public final class CastEncoder {
     private volatile int fps;
     private volatile int bitrate;
 
-    private byte[] csd0 = new byte[0];
-    private byte[] csd1 = new byte[0];
+    private volatile byte[] csd0 = new byte[0];
+    private volatile byte[] csd1 = new byte[0];
     private boolean csdWarningLogged;
     private long lastSyncRequestAt;
     private boolean firstKeyFrameNotified;
@@ -146,6 +152,7 @@ public final class CastEncoder {
         this.csd0 = new byte[0];
         this.csd1 = new byte[0];
         this.csdWarningLogged = false;
+        resetFrameQueue();
 
         this.codecName = "";
         String failure = "no encoder for " + plan.width + "x" + plan.height;
@@ -211,6 +218,9 @@ public final class CastEncoder {
         running = false;
         synchronized (frameLock) {
             frames.clear();
+            queuedBytes = 0;
+            waitingForKeyFrame = true;
+            queueGeneration++;
             frameLock.notifyAll();
         }
         Thread thread = drainThread;
@@ -260,7 +270,8 @@ public final class CastEncoder {
 
     /** 是否已经拿到 SPS/PPS（车机没有参数集就是黑屏）。 */
     public boolean hasParameterSets() {
-        return csd0.length > 0 && csd1.length > 0;
+        return (containsNalType(csd0, NAL_SPS) || containsNalType(csd1, NAL_SPS))
+                && (containsNalType(csd0, NAL_PPS) || containsNalType(csd1, NAL_PPS));
     }
 
     public String getCodecName() {
@@ -437,15 +448,29 @@ public final class CastEncoder {
             data = toAnnexB(data);
             boolean hasIdr = containsNalType(data, NAL_IDR);
             boolean keyframe = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0 || hasIdr;
-            data = ensureAccessUnitDelimiter(data);
-            // 只有“确实带了 IDR 但缺 SPS/PPS”才补参数集；非 IDR 帧补了反而会被解码器当成参数集
-            if (hasIdr && !hasSpsPps(data)) {
-                data = prependParameterSets(data);
+            // 参数集也可能只随首个 IDR 内联输出，后续 IDR 仍需要它们。
+            if (containsNalType(data, NAL_SPS) || containsNalType(data, NAL_PPS)) {
+                cacheCsdFromCodecConfig(data);
             }
+            if (keyframe && !hasSpsPps(data)) {
+                data = prependParameterSets(data);
+                if (!hasSpsPps(data)) {
+                    framesDropped++;
+                    listener.onFramesDropped(1);
+                    // 丢掉中途的 IDR 后，其后的 P 帧同样不再有可用参考链。
+                    resetForNewConsumer();
+                    return;
+                }
+            }
+            // 补完参数集后再放 AUD，确保通常的 IDR 包从 AUD 开始。
+            data = ensureAccessUnitDelimiter(data);
             enqueue(new Frame(data, keyframe, info.presentationTimeUs));
         } catch (RuntimeException error) {
             Log.w(TAG, "handleOutputBuffer: " + error);
-            requestKeyFrame();
+            // 被丢掉的输出也可能是后续 P 帧的参考帧，不能继续旧参考链。
+            framesDropped++;
+            listener.onFramesDropped(1);
+            resetForNewConsumer();
         } finally {
             try {
                 source.releaseOutputBuffer(index, false);
@@ -459,12 +484,8 @@ public final class CastEncoder {
             MediaFormat format = source.getOutputFormat();
             byte[] csd = toAnnexB(copyBuffer(format.getByteBuffer("csd-0")));
             byte[] csdPps = toAnnexB(copyBuffer(format.getByteBuffer("csd-1")));
-            if (csd.length > 0) {
-                csd0 = csd;
-            }
-            if (csdPps.length > 0) {
-                csd1 = csdPps;
-            }
+            if (csd.length > 0) cacheCsdFromCodecConfig(csd);
+            if (csdPps.length > 0) cacheCsdFromCodecConfig(csdPps);
             int actualWidth = format.containsKey(MediaFormat.KEY_WIDTH)
                     ? format.getInteger(MediaFormat.KEY_WIDTH) : width;
             int actualHeight = format.containsKey(MediaFormat.KEY_HEIGHT)
@@ -513,46 +534,70 @@ public final class CastEncoder {
     }
 
     /**
-     * 入队一帧；队列满时丢**最老的**帧（拉模型下旧帧只会增加画面延迟）。
-     *
-     * <p>为什么不做成无限队列：车机拉得慢时（比如 20 fps 档拉到 30 fps 的流），
-     * 保旧帧等于让画面越拖越远，宁可丢帧保实时。
+     * 队列是连续参考链：溢出时整段丢弃，等新关键帧，不能把依赖旧参考帧的 P 帧发出去。
+     * 关键帧本身触发溢出时可直接作为新链起点；帧数和字节数分别设上限。
      */
     private void enqueue(Frame frame) {
-        if (frame == null || frame.data.length == 0) {
-            return;
-        }
-        try {
-            int dropped = 0;
-            synchronized (frameLock) {
-                while (frames.size() >= FRAME_QUEUE_LIMIT) {
-                    Frame evicted = frames.pollFirst();
-                    if (evicted != null) {
-                        dropped++;
-                    } else {
-                        break;
-                    }
-                }
+        if (frame == null || frame.data == null || frame.data.length == 0) return;
+        int dropped = 0;
+        boolean accepted = false;
+        boolean needSync;
+        synchronized (frameLock) {
+            if (!running) return;
+            if (frames.size() >= FRAME_QUEUE_LIMIT
+                    || frame.data.length > FRAME_QUEUE_BYTES_LIMIT - queuedBytes) {
+                dropped += frames.size();
+                frames.clear();
+                queuedBytes = 0;
+                waitingForKeyFrame = true;
+            }
+            if (frame.data.length > FRAME_QUEUE_BYTES_LIMIT
+                    || (waitingForKeyFrame && !frame.keyframe)) {
+                dropped++;
+            } else {
                 frames.addLast(frame);
+                queuedBytes += frame.data.length;
+                waitingForKeyFrame = false;
+                accepted = true;
                 frameLock.notifyAll();
             }
-            framesProduced++;
-            bytesProduced += frame.data.length;
-            if (dropped > 0) {
-                framesDropped += dropped;
-                listener.onFramesDropped(dropped);
-                // 队列被清/丢帧后画面可能已经“跳”了，主动要一个 IDR 让车机尽快恢复
-                requestKeyFrame();
+            needSync = waitingForKeyFrame;
+        }
+        framesProduced++;
+        bytesProduced += frame.data.length;
+        if (dropped > 0) {
+            framesDropped += dropped;
+            listener.onFramesDropped(dropped);
+        }
+        if (needSync) requestKeyFrame();
+        if (accepted && frame.keyframe) {
+            keyFramesProduced++;
+            if (!firstKeyFrameNotified) {
+                firstKeyFrameNotified = true;
+                listener.onFirstKeyFrame();
             }
-            if (frame.keyframe) {
-                keyFramesProduced++;
-                if (!firstKeyFrameNotified) {
-                    firstKeyFrameNotified = true;
-                    listener.onFirstKeyFrame();
-                }
-            }
-        } catch (RuntimeException error) {
-            Log.w(TAG, "enqueue: " + error);
+        }
+    }
+
+    /** 新数据连接没有旧连接的解码参考链，清队列并请求一个新的 IDR。 */
+    public void resetForNewConsumer() {
+        int dropped = resetFrameQueue();
+        if (dropped > 0) {
+            framesDropped += dropped;
+            listener.onFramesDropped(dropped);
+        }
+        requestKeyFrame();
+    }
+
+    private int resetFrameQueue() {
+        synchronized (frameLock) {
+            int dropped = frames.size();
+            frames.clear();
+            queuedBytes = 0;
+            waitingForKeyFrame = true;
+            queueGeneration++;
+            frameLock.notifyAll();
+            return dropped;
         }
     }
 
@@ -564,9 +609,10 @@ public final class CastEncoder {
     public Frame pollFrame(long timeoutMs) {
         long deadline = System.currentTimeMillis() + Math.max(0, timeoutMs);
         synchronized (frameLock) {
+            long generation = queueGeneration;
             while (frames.isEmpty()) {
                 long remaining = deadline - System.currentTimeMillis();
-                if (remaining <= 0 || !running) {
+                if (remaining <= 0 || !running || generation != queueGeneration) {
                     return null;
                 }
                 try {
@@ -576,7 +622,10 @@ public final class CastEncoder {
                     return null;
                 }
             }
-            return frames.pollFirst();
+            if (!running || generation != queueGeneration) return null;
+            Frame frame = frames.pollFirst();
+            queuedBytes -= frame.data.length;
+            return frame;
         }
     }
 
@@ -692,8 +741,16 @@ public final class CastEncoder {
         System.arraycopy(csd0, 0, prefix, 0, csd0.length);
         System.arraycopy(csd1, 0, prefix, csd0.length, csd1.length);
         byte[] out = new byte[prefix.length + data.length];
-        System.arraycopy(prefix, 0, out, 0, prefix.length);
-        System.arraycopy(data, 0, out, prefix.length, data.length);
+        // 编码器已带 AUD 时，SPS/PPS 应插在该 AUD 后，避免参数集落入前一个 access unit。
+        List<int[]> starts = scanAnnexB(data);
+        int insertAt = 0;
+        if (!starts.isEmpty() && starts.get(0)[0] == 0
+                && (data[starts.get(0)[1]] & 0x1F) == NAL_AUD) {
+            insertAt = starts.size() > 1 ? starts.get(1)[0] : data.length;
+        }
+        System.arraycopy(data, 0, out, 0, insertAt);
+        System.arraycopy(prefix, 0, out, insertAt, prefix.length);
+        System.arraycopy(data, insertAt, out, insertAt + prefix.length, data.length - insertAt);
         return out;
     }
 

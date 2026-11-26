@@ -102,6 +102,7 @@ public final class CastFramePuller {
     /** 阻塞服务一条 10920 连接。 */
     public void serve(Socket socket, long sessionId) {
         this.socket = socket;
+        if (host.isCasting()) setCastingTimeout();
         String reason = "closed";
         try {
             InputStream input = socket.getInputStream();
@@ -158,6 +159,8 @@ public final class CastFramePuller {
         } catch (RuntimeException error) {
             Log.w(TAG, "poll frame failed: " + error);
         }
+        // 取帧可能等了 25ms；期间若连接已被替换，旧请求不再回任何字节。
+        if (!isActive(sessionId) || (frame != null && !host.isCasting())) return false;
         if (frame == null || frame.data == null || frame.data.length == 0) {
             emptyPulls++;
             consecutiveEmptyPulls++;

@@ -147,6 +147,7 @@ public final class CastControlChannel {
             case CastWire.MSG_ACK:
             case CastWire.MSG_INFO_A:
             case CastWire.MSG_INFO_B:
+            case CastWire.MSG_QUERY_SPEED:
                 // 通用 ping/ack：type + 1，空 body（u.b 把 65536/67216/131072 合并成一条）
                 send(output, frame.type + 1, frame.code, null);
                 return true;

@@ -30,6 +30,7 @@ public class MediaCodec {
     public static final List<MediaCodec> instances=new ArrayList<>();
     public static final Set<String> rejectCreate=new HashSet<>(),rejectConfigure=new HashSet<>(),rejectStart=new HashSet<>(),rejectProfile=new HashSet<>();
     public static volatile boolean rejectDrain;
+    public java.nio.ByteBuffer output; public MediaFormat outputFormat=new MediaFormat(); public int syncRequests;
     public final String name; public boolean released,stopped,started; public android.view.Surface surface;
     MediaCodec(String name) { this.name=name; }
     public static MediaCodec createByCodecName(String name)throws java.io.IOException {
@@ -49,10 +50,10 @@ public class MediaCodec {
         try{Thread.sleep(2);}catch(InterruptedException ignored){}
         if(rejectDrain)throw new IllegalArgumentException("fixture drain failure");return INFO_TRY_AGAIN_LATER;
     }
-    public java.nio.ByteBuffer getOutputBuffer(int index) { return null; }
+    public java.nio.ByteBuffer getOutputBuffer(int index) { return output==null?null:output.duplicate(); }
     public void releaseOutputBuffer(int index,boolean render) {}
-    public MediaFormat getOutputFormat() { return new MediaFormat(); }
-    public void setParameters(android.os.Bundle bundle) {}
+    public MediaFormat getOutputFormat() { return outputFormat; }
+    public void setParameters(android.os.Bundle bundle) { syncRequests++; }
     public static void resetFixtures() {
         created=0;attempts.clear();instances.clear();rejectCreate.clear();rejectConfigure.clear();rejectStart.clear();rejectProfile.clear();rejectDrain=false;MediaCodecList.reset();
     }

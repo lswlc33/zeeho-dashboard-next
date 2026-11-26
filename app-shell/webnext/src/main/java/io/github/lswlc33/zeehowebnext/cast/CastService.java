@@ -867,7 +867,12 @@ public final class CastService extends Service implements
                     @Override public boolean wantsExtendedFrames() { return CastService.this.wantsExtendedFrames(); }
                     @Override public void onFrame(String direction, int code, int bytes) { if (current()) CastService.this.onFrame(direction, code, bytes); }
                     @Override public void onMediaClosed(String reason) {
-                        mainHandler.post(() -> { if (current()) CastService.this.onMediaClosed(reason); });
+                        mainHandler.post(() -> {
+                            if (current()) {
+                                mediaChannel = null;
+                                CastService.this.onMediaClosed(reason);
+                            }
+                        });
                     }
                 }, transportSerial);
                 holder[0] = channel;
@@ -900,6 +905,9 @@ public final class CastService extends Service implements
                 // 先把 extended 决定下来，避免第一帧就带错格式
                 CastTiers.Plan current = plan;
                 puller.setExtended("extended".equals(frameFormat) && current != null && current.extended);
+                // 新连接尚未见过任何参考帧，不能消费旧连接遗留的 P 帧。
+                CastEncoder currentEncoder = encoder;
+                if (currentEncoder != null) currentEncoder.resetForNewConsumer();
                 framePuller = puller;
                 submit(new Runnable() {
                     @Override
@@ -970,6 +978,10 @@ public final class CastService extends Service implements
 
     @Override
     public CastTiers.Plan onConfigure(CastWire.CaptureConfig config) {
+        if (config.encoder != CastWire.CODEC_AVC) {
+            fail(CastErrors.MEDIA_CODEC_UNSUPPORTED, "requested codec=" + config.encoder);
+            return null;
+        }
         // 已推流后重复 16 不能改已发布的尺寸/帧格式，重复 112 同样只回确认。
         if (encoder != null && encoder.isRunning() && plan != null) return plan;
         CastTiers.Plan computed = CastTiers.plan(config, tier, chipset, caps);
@@ -1078,6 +1090,10 @@ public final class CastService extends Service implements
     @Override
     public void onMediaClosed(String reason) {
         record("media-closed", payload("reason", reason));
+        if (sessionActive && CastErrors.MEDIA_CODEC_UNSUPPORTED.equals(reason)) {
+            fail(CastErrors.MEDIA_CODEC_UNSUPPORTED, "receiver requested an unsupported codec");
+            return;
+        }
         if ("replaced".equals(reason)) {
             // 同端口来了新连接，旧通道被我们主动关掉：不是车机离开。
             return;

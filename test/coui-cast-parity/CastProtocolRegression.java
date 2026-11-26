@@ -1,0 +1,282 @@
+package io.github.lswlc33.zeehowebnext.cast;
+
+import android.media.MediaCodec;
+import android.media.projection.MediaProjectionManager;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+/** 只执行生产 Java；Android 编码输出/Socket 为边界桩，不代表真机或实车验收。 */
+public final class CastProtocolRegression {
+    private static int checks;
+    private static final byte[] IDR = {0, 0, 0, 1, 0x65, 42};
+    private static final byte[] DELTA = {0, 0, 0, 1, 0x41, 42};
+    private static final byte[] CSD = {0, 0, 0, 1, 0x67, 42, 0, 0, 0, 1, 0x68, 42};
+
+    private static void check(boolean result, String label) {
+        checks++;
+        if (!result) throw new AssertionError(label);
+    }
+
+    private static CastEncoder encoder() throws Exception {
+        CastEncoder encoder = new CastEncoder(new CastEncoder.Listener() {
+            public void onFormatChanged(int w, int h, String name, String mode) { }
+            public void onFramesDropped(int count) { }
+            public void onFirstKeyFrame() { }
+            public void onFatal(String code, String detail) { throw new AssertionError(code + ": " + detail); }
+            public void onProjectionStopped() { }
+        });
+        CastLifecycleCase.set(encoder, "running", true);
+        CastLifecycleCase.set(encoder, "codec", MediaCodec.createByCodecName("protocol-fixture"));
+        return encoder;
+    }
+
+    private static void enqueue(CastEncoder encoder, boolean key, long pts) throws Exception {
+        CastLifecycleCase.call(encoder, "enqueue", new Class[]{CastEncoder.Frame.class},
+                new CastEncoder.Frame(key ? IDR : DELTA, key, pts));
+    }
+
+    private static void output(CastEncoder encoder, byte[] payload, int flags) throws Exception {
+        MediaCodec source = (MediaCodec) CastLifecycleCase.field(encoder, "codec");
+        // 验证真实 BufferInfo 的非零 offset/size，前后垃圾不可进入视频包。
+        source.output = ByteBuffer.allocate(payload.length + 7);
+        source.output.position(3);
+        source.output.put(payload);
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        info.offset = 3;
+        info.size = payload.length;
+        info.flags = flags;
+        CastLifecycleCase.call(encoder, "handleOutputBuffer",
+                new Class[]{MediaCodec.class, int.class, MediaCodec.BufferInfo.class}, source, 0, info);
+    }
+
+    private static void speedQuery() throws Exception {
+        CastControlChannel channel = new CastControlChannel(CastLifecycleCase.context(),
+                new CastControlChannel.Listener() {
+                    public void onStartSignal() { }
+                    public void onClientInfoAnswered(boolean ok) { }
+                    public void onSerialChecked(String sn, String clientSet) { }
+                    public void onFrame(String direction, int type, int bytes) { }
+                    public void onControlClosed(String reason) { }
+                }, new AtomicLong(1));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        CastLifecycleCase.call(channel, "dispatch", new Class[]{CastWire.ControlFrame.class, OutputStream.class},
+                new CastWire.ControlFrame(0x10690, 0x87654321, new byte[0]), bytes);
+        CastWire.ControlFrame ack = CastWire.ControlFrame.read(new ByteArrayInputStream(bytes.toByteArray()));
+        check(ack != null && ack.type == 0x10691 && ack.code == 0x87654321 && ack.body.length == 0,
+                "10922 链路速度查询必须回空 ACK 并保留 code");
+        for (int command : new int[]{0x103b0, 0x103a0, 0x10470, 0x104a0, 0x10020, 0x10691, 0x80000010}) {
+            bytes.reset();
+            CastLifecycleCase.call(channel, "dispatch", new Class[]{CastWire.ControlFrame.class, OutputStream.class},
+                    new CastWire.ControlFrame(command, 41, new byte[0]), bytes);
+            check(bytes.size() == 0, "未知 Android 通知及 ACK 不盲目回包: " + Integer.toHexString(command));
+        }
+    }
+
+    private static void queueRecovery() throws Exception {
+        CastEncoder encoder = encoder();
+        try {
+            enqueue(encoder, false, 0);
+            check(encoder.pollFrame(0) == null, "新流必须从关键帧开始");
+            enqueue(encoder, true, 1);
+            for (int i = 2; i <= CastEncoder.FRAME_QUEUE_LIMIT + 1; i++) enqueue(encoder, false, i);
+            check(encoder.pollFrame(0) == null, "溢出后不能发送缺少 IDR/参考帧的 P 帧");
+            enqueue(encoder, false, 10);
+            check(encoder.pollFrame(0) == null, "丢失参考链后持续等待新关键帧");
+            enqueue(encoder, true, 11);
+            enqueue(encoder, false, 12);
+            check(encoder.pollFrame(0).presentationTimeUs == 11, "新关键帧恢复出队");
+            check(encoder.pollFrame(0).presentationTimeUs == 12, "恢复后保持连续 P 帧");
+            check(encoder.getFramesDropped() >= 6, "统计清掉的参考链及等待期间丢帧");
+            check(((MediaCodec) CastLifecycleCase.field(encoder, "codec")).syncRequests > 0,
+                    "丢参考链必须请求新关键帧");
+        } finally { encoder.stop(); }
+    }
+
+    private static void queueLimits() throws Exception {
+        CastEncoder encoder = encoder();
+        try {
+            enqueue(encoder, true, 1);
+            for (int i = 2; i <= CastEncoder.FRAME_QUEUE_LIMIT; i++) enqueue(encoder, false, i);
+            enqueue(encoder, true, 20);
+            CastEncoder.Frame resumed = encoder.pollFrame(0);
+            check(resumed != null && resumed.keyframe && resumed.presentationTimeUs == 20,
+                    "满队列遇到新 IDR 可立即清旧 GOP 并恢复");
+            check(encoder.getQueuedFrames() == 0 && (Integer) CastLifecycleCase.field(encoder, "queuedBytes") == 0,
+                    "出队同步扣除字节统计");
+            byte[] oversized = new byte[CastEncoder.FRAME_QUEUE_BYTES_LIMIT + 1];
+            CastLifecycleCase.call(encoder, "enqueue", new Class[]{CastEncoder.Frame.class},
+                    new CastEncoder.Frame(oversized, true, 21));
+            check(encoder.pollFrame(0) == null, "单帧超过字节上限不能入队");
+            enqueue(encoder, false, 22);
+            check(encoder.pollFrame(0) == null, "拒绝超大 IDR 后不能漏出依赖帧");
+            byte[] large = new byte[CastEncoder.FRAME_QUEUE_BYTES_LIMIT / 2 + 1];
+            CastLifecycleCase.call(encoder, "enqueue", new Class[]{CastEncoder.Frame.class},
+                    new CastEncoder.Frame(large, true, 23));
+            CastLifecycleCase.call(encoder, "enqueue", new Class[]{CastEncoder.Frame.class},
+                    new CastEncoder.Frame(large, false, 24));
+            check(encoder.getQueuedFrames() == 0, "只有两帧仍须触发总字节上限并清 GOP");
+            enqueue(encoder, true, 25);
+            check(encoder.pollFrame(0).presentationTimeUs == 25, "字节溢出后新 IDR 恢复");
+            enqueue(encoder, false, 26);
+            encoder.stop();
+            check(encoder.getQueuedFrames() == 0 && (Integer) CastLifecycleCase.field(encoder, "queuedBytes") == 0,
+                    "stop 清除队列及字节占用");
+        } finally { encoder.stop(); }
+    }
+
+    private static void firstFrame() throws Exception {
+        CastEncoder encoder = encoder();
+        try {
+            output(encoder, IDR, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            check(encoder.pollFrame(0) == null, "缺少 SPS/PPS 的首帧不能宣告可解码");
+            MediaCodec source = (MediaCodec) CastLifecycleCase.field(encoder, "codec");
+            source.outputFormat.setByteBuffer("csd-0", ByteBuffer.wrap(CSD));
+            CastLifecycleCase.call(encoder, "readOutputFormat", new Class[]{MediaCodec.class}, source);
+            output(encoder, IDR, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            CastEncoder.Frame frame = encoder.pollFrame(0);
+            check(frame != null && frame.keyframe && CastEncoder.hasSpsPps(frame.data) && encoder.hasParameterSets(),
+                    "csd-0 合并参数集可补齐首个 IDR 且诊断可见");
+            int[] first = CastEncoder.scanAnnexB(frame.data).get(0);
+            check((frame.data[first[0] + first[1]] & 31) == 9, "AUD 应位于参数集与 IDR 之前");
+            output(encoder, new byte[]{0, 0, 0, 1, 9, 0x10, 0, 0, 0, 1, 0x65, 42}, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            frame = encoder.pollFrame(0);
+            first = CastEncoder.scanAnnexB(frame.data).get(0);
+            check((frame.data[first[0] + first[1]] & 31) == 9 && CastEncoder.hasSpsPps(frame.data),
+                    "原始帧已有 AUD 时参数集仍插在 AUD 之后");
+        } finally { encoder.stop(); }
+        encoder = encoder();
+        try {
+            byte[] inline = new byte[CSD.length + IDR.length];
+            System.arraycopy(CSD, 0, inline, 0, CSD.length);
+            System.arraycopy(IDR, 0, inline, CSD.length, IDR.length);
+            output(encoder, inline, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            check(encoder.pollFrame(0) != null, "内联完整参数集可作为首帧");
+            output(encoder, IDR, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            CastEncoder.Frame frame = encoder.pollFrame(0);
+            check(frame != null && CastEncoder.hasSpsPps(frame.data), "后续 IDR 能复用内联参数集");
+            output(encoder, new byte[]{1, 2, 3}, 0);
+            output(encoder, DELTA, 0);
+            check(encoder.pollFrame(0) == null, "丢弃无法解析的编码输出后等待新 IDR");
+            output(encoder, IDR, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            check(encoder.pollFrame(0).keyframe, "坏帧后新 IDR 恢复");
+            CastLifecycleCase.set(encoder, "csd0", new byte[0]);
+            CastLifecycleCase.set(encoder, "csd1", new byte[0]);
+            output(encoder, IDR, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            output(encoder, DELTA, 0);
+            check(encoder.pollFrame(0) == null, "流中丢失参数集的 IDR 后也不发送依赖 P 帧");
+        } finally { encoder.stop(); }
+    }
+
+    private static CastService service(String phase) throws Exception {
+        CastService service = CastLifecycleCase.service(new MediaProjectionManager());
+        CastLifecycleCase.set(service, "sessionActive", true);
+        CastLifecycleCase.set(service, "sessionId", 1L);
+        ((AtomicLong) CastLifecycleCase.field(service, "sessionSerial")).set(1);
+        CastLifecycleCase.set(service, "phase", phase);
+        return service;
+    }
+
+    private static final class QuietSocket extends Socket {
+        final CountDownLatch reading = new CountDownLatch(1);
+        final CountDownLatch closed = new CountDownLatch(1);
+        int timeout;
+        public InputStream getInputStream() {
+            return new InputStream() {
+                public int read() {
+                    reading.countDown();
+                    try { closed.await(); } catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+                    return -1;
+                }
+            };
+        }
+        public OutputStream getOutputStream() { return new ByteArrayOutputStream(); }
+        public void setSoTimeout(int value) { timeout = value; }
+        public void close() { closed.countDown(); }
+    }
+
+    private static void lateDataConnection() throws Exception {
+        CastService service = service(CastService.PHASE_CASTING);
+        CastEncoder encoder = encoder();
+        QuietSocket socket = new QuietSocket();
+        try {
+            enqueue(encoder, true, 1);
+            enqueue(encoder, false, 2);
+            encoder.pollFrame(0); // 旧连接已取走 IDR，后续连接没有这条解码参考链。
+            CastLifecycleCase.set(service, "encoder", encoder);
+            service.onSocket(CastWire.PORT_DATA, socket);
+            check(socket.reading.await(2, TimeUnit.SECONDS), "10920 生产 worker 已开始读请求");
+            check(encoder.pollFrame(0) == null, "新数据连接不能继续旧连接的 P 帧参考链");
+            check(socket.timeout == CastP2pLink.SO_TIMEOUT_DATA_CASTING, "后到的数据连接也使用推流读超时");
+        } finally { socket.close(); service.onDestroy(); }
+    }
+
+    private static void lostMedia() throws Exception {
+        CastService service = service(CastService.PHASE_READY);
+        QuietSocket socket = new QuietSocket();
+        try {
+            service.onSocket(CastWire.PORT_MEDIA, socket);
+            check(socket.reading.await(2, TimeUnit.SECONDS), "10921 生产 worker 已开始读请求");
+            CastMediaChannel channel = (CastMediaChannel) CastLifecycleCase.field(service, "mediaChannel");
+            channel.closeQuietly("peer_closed");
+            ((Runnable) CastLifecycleCase.field(service, "mediaLostTask")).run();
+            check(!CastService.isSessionActive() && CastErrors.VEHICLE_DISCONNECTED.equals(
+                    CastService.statusSnapshot().optString("reason")), "媒体断开超过宽限期必须失败而非永久 ready");
+        } finally { socket.close(); service.onDestroy(); }
+    }
+
+    private static void stalePull() throws Exception {
+        AtomicLong serial = new AtomicLong(1);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        CastFramePuller puller = new CastFramePuller(new CastFramePuller.Host() {
+            public boolean isCasting() { return true; }
+            public CastEncoder.Frame pollFrame(long timeout) {
+                serial.incrementAndGet();
+                return new CastEncoder.Frame(IDR, true, 1);
+            }
+            public void requestKeyFrame() { }
+            public void onFrameSent(int count, boolean key) { throw new AssertionError("stale frame sent"); }
+            public void onEmptyPull() { throw new AssertionError("stale empty sent"); }
+            public void onDataClosed(String reason) { }
+        }, serial);
+        Object result = CastLifecycleCase.call(puller, "writeFrame",
+                new Class[]{OutputStream.class, long.class}, bytes, 1L);
+        check(Boolean.FALSE.equals(result) && bytes.size() == 0, "取帧过程中会话被替换后旧请求不能再写包");
+    }
+
+    private static void unsupportedCodec() throws Exception {
+        CastService service = service(CastService.PHASE_READY);
+        try {
+            CastMediaChannel channel = new CastMediaChannel(service, new AtomicLong(1));
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            Object result = CastLifecycleCase.call(channel, "dispatch",
+                    new Class[]{CastWire.MediaFrame.class, OutputStream.class},
+                    new CastWire.MediaFrame(16, 7, CastWire.CaptureConfig.build(800, 480, 30, 1, 2097152, false)), bytes);
+            check(Boolean.FALSE.equals(result) && bytes.size() == 0, "不对未实现的编码格式回成功配置 ACK");
+            check(!CastService.isSessionActive() && "media_codec_unsupported".equals(
+                    CastService.statusSnapshot().optString("reason")), "unsupported codec 向上层显式失败");
+        } finally { service.onDestroy(); }
+    }
+
+    interface Case { void run() throws Exception; }
+    public static void run() throws Exception {
+        List<String> failures = new ArrayList<>();
+        Case[] cases = {CastProtocolRegression::speedQuery, CastProtocolRegression::queueRecovery,
+                CastProtocolRegression::queueLimits, CastProtocolRegression::firstFrame, CastProtocolRegression::lateDataConnection,
+                CastProtocolRegression::lostMedia, CastProtocolRegression::stalePull, CastProtocolRegression::unsupportedCodec};
+        for (Case test : cases) {
+            try { test.run(); }
+            catch (Exception | AssertionError error) { failures.add(error.toString()); }
+        }
+        if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
+        System.out.println("PASS Android cast production protocol/queue regression (" + checks + " assertions; Android/Socket mocks)");
+    }
+}
