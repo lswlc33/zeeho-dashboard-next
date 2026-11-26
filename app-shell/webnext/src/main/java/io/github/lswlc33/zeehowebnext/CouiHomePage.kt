@@ -176,6 +176,7 @@ fun CouiHomePage(
     val account = state.account
     val owner = state.accounts.firstOrNull { it.id == vehicle?.ownerAccountId }
     val identity = homeIdentity(state)
+    val messageIdentity = listOf(state.currentAccountId, account?.token.orEmpty(), account?.userid.orEmpty())
     val vehicleName = vehicle?.name?.ifBlank { homeText(home, "vehicleName") }?.ifBlank { vehicle.vin }
         ?: stringResource(R.string.home_vehicle)
     // 账号名统一走 homeAccountLabel：用户名优先，不显示账号 ID / 内部「测试账号」备注。
@@ -258,10 +259,11 @@ fun CouiHomePage(
     var alertSheet by remember(repository) { mutableStateOf(false) }
     var messageSheet by remember(repository) { mutableStateOf(false) }
     var themeSheet by remember(repository) { mutableStateOf(false) }
+    var pendingThemeRoute by remember(repository) { mutableStateOf<String?>(null) }
     var appSettingsSheet by remember(repository) { mutableStateOf(false) }
-    var messageDetail by remember(repository) { mutableStateOf<org.json.JSONObject?>(null) }
+    var messageDetail by remember(repository, messageIdentity) { mutableStateOf<org.json.JSONObject?>(null) }
     // 消息列表不在默认刷新批次里，打开面板时必须自己拉一次，否则永远停在「未加载」。
-    LaunchedEffect(messageSheet) {
+    LaunchedEffect(messageSheet, messageIdentity) {
         if (messageSheet) runCatching { repository.call("msg_list"); repository.call("msg_unread") }
     }
     // 未读数决定顶栏消息角标是否出现：冷启动时 uid 可能还没就绪，这里在身份就绪后补拉一次，
@@ -557,6 +559,11 @@ fun CouiHomePage(
                 title = stringResource(R.string.home_topbar_theme),
                 // 用户要求：去掉「深浅模式 · 主题色」副标题（下面已有分段标题）。
                 onDismiss = { themeSheet = false },
+                onDismissFinished = {
+                    val route = pendingThemeRoute
+                    pendingThemeRoute = null
+                    if (route != null) onOpen(route)
+                },
             ) {
                 // 原版 themeSheet 三段：外观模式（跟随系统/浅色/深色）+ 主题色色板 + 个性化两卡。
                 PreferenceCategory(title = stringResource(R.string.home_theme_mode))
@@ -607,7 +614,7 @@ fun CouiHomePage(
                         summary = stringResource(R.string.home_theme_vehicle_art_hint),
                         // 原版这里是独立的车辆立绘/3D 模型页（app/vehicle-style.js），
                         // 现在接到 vehicle_model 路由；壁纸入口仍在「我的」页单独提供。
-                        onClick = { themeSheet = false; onOpen("vehicle_model") },
+                        onClick = { pendingThemeRoute = "vehicle_model"; themeSheet = false },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                     } }

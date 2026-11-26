@@ -85,37 +85,34 @@ object CouiAmapRegeo {
     suspend fun address(lat: Double, lng: Double): String? {
         if (locationText(lng, lat).isEmpty()) return null
         val key = cacheKey(lng, lat)
-        // 命中缓存就直接给结果；否则拿到/新建一条在途请求。这里**不在 synchronized 块里 return**
-        // （suspend 函数内联 lambda 的非局部 return 会让编译器生成异常代码），只返回值由外部判断。
         var cached: String? = null
         var throttled = false
-        val request: Deferred<String?>
+        var request: Deferred<String?>? = null
         synchronized(cache) {
             val now = System.currentTimeMillis()
             val hit = cache[key]
-            if (hit != null && hit.address != null && now - hit.at < TTL_MS) {
-                cached = hit.address
-            } else if (hit != null && hit.failedAt > 0 && now - hit.failedAt < FAIL_MS) {
-                throttled = true
-            }
-            val pending = inflight[key]
-            if (pending != null) {
-                request = pending
-            } else {
-                val epoch = generation
-                val created = scope.async { fetch(lat, lng, key, epoch) }
-                inflight[key] = created
-                // 清理交给完成回调而不是调用方的 finally：调用方被取消（页面退出）时
-                // 请求本身仍在 scope 里跑完，不能因为没人 await 就永远留在 inflight 里。
-                created.invokeOnCompletion {
-                    synchronized(cache) { if (inflight[key] === created) inflight.remove(key) }
+            when {
+                hit?.address != null && now - hit.at in 0 until TTL_MS -> cached = hit.address
+                hit != null && hit.failedAt > 0 && now - hit.failedAt in 0 until FAIL_MS -> throttled = true
+                else -> {
+                    val pending = inflight[key]
+                    if (pending != null) {
+                        request = pending
+                    } else {
+                        val epoch = generation
+                        val created = scope.async { fetch(lat, lng, key, epoch) }
+                        inflight[key] = created
+                        created.invokeOnCompletion {
+                            synchronized(cache) { if (inflight[key] === created) inflight.remove(key) }
+                        }
+                        request = created
+                    }
                 }
-                request = created
             }
         }
         if (cached != null) return cached
         if (throttled) return null
-        return awaitQuietly(request)
+        return request?.let { awaitQuietly(it) }
     }
 
     /** 换车/换账号时调用：旧地址与旧身份都不能带到新车上，在途回执也不再写回缓存。 */

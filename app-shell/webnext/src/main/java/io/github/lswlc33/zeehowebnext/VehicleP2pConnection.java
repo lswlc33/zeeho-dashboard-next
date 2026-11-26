@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext;
 
+import io.github.lswlc33.zeehowebnext.CouiWallpaperManualRoute.WifiRouteCompatibility;
 import android.Manifest;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -7,7 +8,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
-import android.net.IpPrefix;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -361,23 +361,23 @@ public final class VehicleP2pConnection implements AutoCloseable {
     }
 
     private static boolean contains(InetAddress address, int prefix, InetAddress target) {
-        return address instanceof Inet4Address && prefix >= 0 && prefix <= 32
-            && new IpPrefix(address, prefix).contains(target);
+        return WifiRouteCompatibility.contains(address, prefix, target);
     }
 
     private static boolean usable(LinkProperties link, InetAddress target) {
         boolean subnet = false;
-        for (LinkAddress a : link.getLinkAddresses()) if (a.getPrefixLength() >= 16 && a.getPrefixLength() <= 30
-            && contains(a.getAddress(), a.getPrefixLength(), target) && !a.getAddress().equals(target)) subnet = true;
-        int longest = -1; boolean routeOk = false;
+        for (LinkAddress a : link.getLinkAddresses()) if (WifiRouteCompatibility.localAddress(
+            a.getAddress(), a.getPrefixLength(), target)) subnet = true;
+        WifiRouteCompatibility.RouteSelection routes = new WifiRouteCompatibility.RouteSelection();
         for (RouteInfo route : link.getRoutes()) {
             if (!route.matches(target)) continue;
             int prefix = route.getDestination().getPrefixLength();
-            boolean safe = route.getType() == RouteInfo.RTN_UNICAST
-                && (target.equals(route.getGateway()) || (!route.hasGateway() && prefix >= 16));
-            if (prefix > longest) { longest = prefix; routeOk = safe; }
-            else if (prefix == longest) routeOk &= safe;
+            boolean unicast = Build.VERSION.SDK_INT >= 33
+                ? route.getType() == RouteInfo.RTN_UNICAST
+                : WifiRouteCompatibility.legacyUnicast(route.toString(), route.getDestination().getAddress(),
+                    prefix, route.getGateway(), route.getInterface());
+            routes.include(prefix, WifiRouteCompatibility.safeRoute(target, prefix, route.getGateway(), unicast));
         }
-        return subnet && routeOk;
+        return subnet && routes.isSafe();
     }
 }

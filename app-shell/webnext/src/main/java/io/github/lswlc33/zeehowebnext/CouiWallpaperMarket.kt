@@ -1680,8 +1680,7 @@ fun CouiWallpaperMarketTab(
                     onApply = { ui.pending = MarketPending(currentDetail, apply = true) },
                     onPreview = { ui.preview = currentDetail },
                     onReload = { ui.detailReload++ },
-                    canDelete = currentDetail != null && api.isAdmin(api.base(),
-                        repository.state.value.account?.token.orEmpty()),
+                    canDelete = currentDetail != null && api.isAdmin(api.base(), account?.token.orEmpty()),
                     onDelete = { ui.pendingDelete = currentDetail },
                     onAuthor = currentDetail?.authorId?.takeIf { it.isNotBlank() }?.let { id -> { openAuthor(id) } },
                 )

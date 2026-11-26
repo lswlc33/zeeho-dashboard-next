@@ -36,7 +36,7 @@ internal class CouiAccountStorage(context: Context) {
         AccountBackupCodec.parseStrict(raw, MAX_BYTES)
         val root = JSONObject(raw)
         require(root.optInt("v", -1) == 1) { "ACCOUNT_STORAGE_VERSION" }
-        val rows = root.optJSONArray("accounts") ?: JSONArray()
+        val rows = root.optJSONArray("accounts") ?: throw IllegalArgumentException("ACCOUNT_FIELDS")
         require(rows.length() <= MAX_ACCOUNTS) { "ACCOUNT_COUNT" }
         val accounts = ArrayList<CouiAccount>(rows.length())
         val ids = HashSet<String>()
@@ -46,7 +46,7 @@ internal class CouiAccountStorage(context: Context) {
             val row = rows.getJSONObject(i)
             val id = row.getString("id")
             val token = CouiCredentials.cleanToken(row.getString("token"))
-            val uid = CouiCredentials.normalizeUid(row.opt("userid")) ?: row.optString("userid", "")
+            val uid = CouiCredentials.normalizeUid(row.opt("userid")) ?: throw IllegalArgumentException("ACCOUNT_USERID")
             require(id.matches(Regex("[A-Za-z0-9_-]{1,80}")) && ids.add(id)) { "ACCOUNT_ID" }
             require(CouiCredentials.validToken(token) && tokens.add(token)) { "ACCOUNT_TOKEN" }
             require(uid.isNotBlank() && uids.add(uid)) { "ACCOUNT_USERID" }
@@ -67,7 +67,7 @@ internal class CouiAccountStorage(context: Context) {
         snapshot.accounts.forEach { account ->
             require(account.id.matches(Regex("[A-Za-z0-9_-]{1,80}")) && ids.add(account.id)) { "ACCOUNT_ID" }
             require(CouiCredentials.validToken(account.token) && tokens.add(account.token)) { "ACCOUNT_TOKEN" }
-            require(account.userid.isNotBlank() && uids.add(account.userid)) { "ACCOUNT_USERID" }
+            require(CouiCredentials.normalizeUid(account.userid) == account.userid && uids.add(account.userid)) { "ACCOUNT_USERID" }
             rows.put(JSONObject().put("id", account.id).put("token", account.token)
                 .put("userid", account.userid).put("name", account.name.take(80)))
         }
@@ -154,7 +154,7 @@ internal class CouiAccountStorage(context: Context) {
             val rows = JSONArray()
             accounts.forEach { account ->
                 require(CouiCredentials.validToken(account.token)) { "BACKUP_TOKEN" }
-                require(account.userid.isNotBlank() && account.userid.length <= MAX_USERID_LENGTH) { "BACKUP_USERID" }
+                require(CouiCredentials.normalizeUid(account.userid) == account.userid) { "BACKUP_USERID" }
                 rows.put(JSONObject().put("token", account.token).put("userid", account.userid))
             }
             return rows.toString().also { require(it.toByteArray(StandardCharsets.UTF_8).size <= MAX_BACKUP_BYTES) { "BACKUP_SIZE" } }

@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext;
 
+import io.github.lswlc33.zeehowebnext.CouiWallpaperManualRoute.WifiRouteCompatibility;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -491,20 +492,24 @@ final class WallpaperTransferJobs implements AutoCloseable {
     }
 
     private static boolean contains(InetAddress a, int prefix, InetAddress target) {
-        return a instanceof Inet4Address && prefix >= 0 && prefix <= 32 && new IpPrefix(a, prefix).contains(target);
+        return WifiRouteCompatibility.contains(a, prefix, target);
     }
 
     private static boolean usable(LinkProperties link) throws Exception {
-        InetAddress target = InetAddress.getByName(CAR); boolean subnet = false, safe = false; int longest = -1;
-        for (LinkAddress a : link.getLinkAddresses()) if (a.getPrefixLength() >= 16 && a.getPrefixLength() <= 30
-            && contains(a.getAddress(), a.getPrefixLength(), target) && !a.getAddress().equals(target)) subnet = true;
+        InetAddress target = InetAddress.getByName(CAR); boolean subnet = false;
+        for (LinkAddress a : link.getLinkAddresses()) if (WifiRouteCompatibility.localAddress(
+            a.getAddress(), a.getPrefixLength(), target)) subnet = true;
+        WifiRouteCompatibility.RouteSelection routes = new WifiRouteCompatibility.RouteSelection();
         for (RouteInfo r : link.getRoutes()) {
             if (!r.matches(target)) continue;
             int p = r.getDestination().getPrefixLength();
-            boolean ok = r.getType() == RouteInfo.RTN_UNICAST && (target.equals(r.getGateway()) || (!r.hasGateway() && p >= 16));
-            if (p > longest) { longest = p; safe = ok; } else if (p == longest) safe &= ok;
+            boolean unicast = Build.VERSION.SDK_INT >= 33
+                ? r.getType() == RouteInfo.RTN_UNICAST
+                : WifiRouteCompatibility.legacyUnicast(r.toString(), r.getDestination().getAddress(),
+                    p, r.getGateway(), r.getInterface());
+            routes.include(p, WifiRouteCompatibility.safeRoute(target, p, r.getGateway(), unicast));
         }
-        return subnet && safe;
+        return subnet && routes.isSafe();
     }
 
     private static final class Route {

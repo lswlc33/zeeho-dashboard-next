@@ -125,9 +125,19 @@ fun CouiMediaFeaturePage(
     var recorder by remember(identity) { mutableStateOf<CouiAudioClip.Recorder?>(null) }
     val player = remember(identity) { MediaPreviewPlayer() }
     val currentIdentity by rememberUpdatedState(identity)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> selectedUri = uri }
+    // 系统选择器与权限窗口会跨重组返回；只接收发起操作时同一账号、车辆的结果。
+    var pickerIdentity by remember { mutableStateOf<List<String>?>(null) }
+    var recordRequestIdentity by remember { mutableStateOf<List<String>?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val requested = pickerIdentity
+        pickerIdentity = null
+        if (requested == identity && mediaIdentity(repository) == identity && uri != null) selectedUri = uri
+    }
     // 录音授权回调：授权成功立刻开录（用户点的是「现场录音」，不该再点第二次）。
     val recordPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val requested = recordRequestIdentity
+        recordRequestIdentity = null
+        if (requested != identity || mediaIdentity(repository) != identity || recording) return@rememberLauncherForActivityResult
         if (!granted) {
             feedback = context.getString(R.string.cm_record_failed)
         } else {
@@ -140,8 +150,8 @@ fun CouiMediaFeaturePage(
     }
 
     DisposableEffect(player) { onDispose { player.stop() } }
-    // 离开页面时未结束的录音必须取消：MediaRecorder 不 stop 会留着麦克风与半截文件。
-    DisposableEffect(Unit) { onDispose { recorder?.cancel(); recorder = null } }
+    // 录音属于发起时的账号、车辆；身份切换与离页都须释放旧会话的麦克风。
+    DisposableEffect(identity) { onDispose { recorder?.cancel(); recorder = null } }
     LaunchedEffect(identity, refresh) {
         if (state.vehicle == null) return@LaunchedEffect
         busy = true
@@ -348,7 +358,7 @@ fun CouiMediaFeaturePage(
                     )
                 }
                 if (uploadOpen) {
-                    item { BasicComponent(title = stringResource(R.string.cm_choose_audio), enabled = !busy, onClick = { picker.launch(arrayOf("audio/*")) }) }
+                    item { BasicComponent(title = stringResource(R.string.cm_choose_audio), enabled = !busy, onClick = { pickerIdentity = identity; picker.launch(arrayOf("audio/*")) }) }
                     selectedFile?.let { file -> item {
                         // 无效文件把原因换行追加在后面；用字符串拼接而不是模板里的 \n 转义。
                         val invalidSuffix = if (file.valid) "" else "\n" + stringResource(R.string.cm_file_invalid)
@@ -454,6 +464,7 @@ fun CouiMediaFeaturePage(
                                     != android.content.pm.PackageManager.PERMISSION_GRANTED
                                 ) {
                                     // 录音要运行时授权：没有权限就直接开录会拿到空文件，先把权限要到位。
+                                    recordRequestIdentity = identity
                                     recordPermission.launch(android.Manifest.permission.RECORD_AUDIO)
                                 } else {
                                     val file = java.io.File(context.cacheDir, "audio-record/" + System.nanoTime() + ".m4a")

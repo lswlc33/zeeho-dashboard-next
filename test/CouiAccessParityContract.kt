@@ -269,5 +269,48 @@ fun main() = runBlocking {
         failure(CouiAccessProblem.LearnTimeout) { nfc.learn({ "name" }, {}) }
         check(nfc.needsCleanup && f.sent.count { it.command() == "91/1" } == 2)
     }
+    test("HTTP取消发生在连接登记前也不能继续发送写请求") {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val finished = java.util.concurrent.CountDownLatch(1)
+        val pause = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sent = java.util.concurrent.atomic.AtomicInteger()
+        java.net.URL.setURLStreamHandlerFactory { protocol ->
+            if (protocol != "https") null else object : java.net.URLStreamHandler() {
+                override fun openConnection(url: java.net.URL): java.net.URLConnection {
+                    val waiting = pause.get()
+                    if (waiting) {
+                        entered.countDown()
+                        // 模拟不响应中断的连接创建；取消必须独立于 Future.interrupt 生效。
+                        var released = false
+                        while (!released) try { released = release.await(5, java.util.concurrent.TimeUnit.SECONDS); check(released) }
+                        catch (_: InterruptedException) { }
+                    }
+                    return object : java.net.HttpURLConnection(url) {
+                        override fun connect() { }
+                        override fun disconnect() { if (waiting) finished.countDown() }
+                        override fun usingProxy() = false
+                        override fun getOutputStream(): java.io.OutputStream { sent.incrementAndGet(); return java.io.ByteArrayOutputStream() }
+                        override fun getResponseCode() = 200
+                        override fun getInputStream(): java.io.InputStream = java.io.ByteArrayInputStream("{\"code\":10000,\"data\":true}".toByteArray())
+                    }
+                }
+            }
+        }
+        val endpoint = CouiEndpoints.byId.getValue("set_property")
+        val request = CouiApi.Request(endpoint, endpoint.path, emptyMap(), "fixture-access-token", org.json.JSONObject().put("vcu", "VIN-A"))
+        val api = CouiApi()
+        val reply = api.execute(request)
+        check(reply.ok && reply.data == true && reply.requestAt > 0 && reply.receivedAt >= reply.requestAt)
+        check(sent.get() == 1)
+        pause.set(true)
+        val job = launch(Dispatchers.Default) { api.execute(request) }
+        try {
+            check(withContext(Dispatchers.IO) { entered.await(5, java.util.concurrent.TimeUnit.SECONDS) })
+            job.cancelAndJoin()
+        } finally { release.countDown() }
+        check(withContext(Dispatchers.IO) { finished.await(5, java.util.concurrent.TimeUnit.SECONDS) })
+        check(sent.get() == 1) { "取消后仍新发起了HTTP写请求" }
+    }
     println("$count access parity contracts passed")
 }

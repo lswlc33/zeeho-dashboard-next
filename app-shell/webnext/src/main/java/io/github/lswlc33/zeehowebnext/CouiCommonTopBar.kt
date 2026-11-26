@@ -116,10 +116,11 @@ fun CouiCommonTopBarSheets(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var detail by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    val messageIdentity = listOf(state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty())
+    var detail by remember(messageIdentity) { mutableStateOf<org.json.JSONObject?>(null) }
     var pendingThemeRoute by remember { mutableStateOf<String?>(null) }
     // 消息列表不在默认刷新批次里：面板一打开就自己拉一次，否则这两个入口永远显示「还没取到消息」。
-    LaunchedEffect(bar.messages, state.currentAccountId) {
+    LaunchedEffect(bar.messages, messageIdentity) {
         if (!bar.messages) return@LaunchedEffect
         // 两个请求分别兜底，列表失败也不妨碍更新未读角标。
         runCatching { repository.call("msg_list") }

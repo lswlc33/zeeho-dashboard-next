@@ -104,6 +104,41 @@ fun main(args: Array<String>) {
     eq(CouiRangeStore.save(context, session, custom), true, "保存自定义")
     eq(CouiRangeStore.read(context, session), custom, "重读自定义满电值")
 
+    val nominalKey = "zeeho.cap.v1.nominal"
+    val seriesKey = "zeeho.cap.v1.series"
+    val dualKey = "zeeho.cap.v1.dual"
+    val specKeys = listOf(nominalKey, seriesKey, dualKey)
+    fun seedSpecs() { specKeys.forEach { PanelStore.values[it] = "{\"VIN-OTHER\":{\"preserve\":true}}" } }
+    seedSpecs()
+    eq(CouiBatteryStore.saveNominal(context, "VIN-A", 72.0, 40.0, 20, true), true, "保存电池规格")
+    eq(CouiBatteryStore.nominal(context, "VIN-A").optDouble("ah"), 40.0, "生产规格读取")
+    for (key in specKeys) eq(JSONObject(PanelStore.values.getValue(key)).has("VIN-OTHER"), true, "保留其他VIN $key")
+    for (brokenKey in specKeys) {
+        seedSpecs(); PanelStore.values[brokenKey] = "broken"
+        val before = PanelStore.values.toMap()
+        eq(CouiBatteryStore.saveNominal(context, "VIN-A", 72.0, 40.0, 20, true), false, "坏规格不覆盖 $brokenKey")
+        eq(PanelStore.values.toMap(), before, "保存失败三键均不变 $brokenKey")
+    }
+    seedSpecs()
+    PanelStore.beforeCommit = { PanelStore.values[nominalKey] = "{\"concurrent\":{}}"; PanelStore.version++ }
+    eq(CouiBatteryStore.saveNominal(context, "VIN-A", 72.0, 40.0, 20, true), false, "电池规格CAS拒绝覆盖并发写入")
+    eq(PanelStore.values[nominalKey], "{\"concurrent\":{}}", "保留并发电池规格")
+    seedSpecs()
+    NativeStore.active = other
+    val beforeStaleSpecs = PanelStore.values.toMap()
+    eq(CouiBatteryStore.saveNominal(context, "VIN-A", 72.0, 40.0, 20, true), false, "换车后拒绝迟到电池规格写入")
+    eq(PanelStore.values.toMap(), beforeStaleSpecs, "旧车规格不变")
+    NativeStore.active = session
+    for ((v, ah, series) in listOf(Triple(72.0, null, 20), Triple(null, 40.0, 20), Triple(0.0, 40.0, 20),
+        Triple(72.0, 0.0, 20), Triple(72.0, 40.0, 41), Triple(Double.NaN, 40.0, 20))) {
+        val before = PanelStore.values.toMap()
+        eq(CouiBatteryStore.saveNominal(context, "VIN-A", v, ah, series, false), false, "非法电池规格拒绝")
+        eq(PanelStore.values.toMap(), before, "非法输入不改库")
+    }
+    eq(CouiBatteryStore.saveNominal(context, "VIN-A", null, null, null, false), true, "清除本车规格")
+    eq(JSONObject(PanelStore.values.getValue(nominalKey)).has("VIN-A"), false, "清除本车额定规格")
+    eq(JSONObject(PanelStore.values.getValue(nominalKey)).has("VIN-OTHER"), true, "清除保留其他车")
+
     val points = listOf(JSONObject().put("t", now - 10_000_000).put("soc", 45).put("odo", 1_040_000),
         JSONObject().put("t", now - 7_200_000).put("soc", 95).put("odo", 1_040_000))
     eq(couiRangeCycle(JSONObject(), points, false)?.odo1Soc, 95.0, "真实末点成对SOC")

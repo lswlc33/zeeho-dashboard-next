@@ -38,7 +38,7 @@ internal class CouiApi : CouiTransport {
         }
         future.set(executor.submit {
             try {
-                val reply = perform(request, active)
+                val reply = perform(request, active) { !continuation.isActive }
                 if (continuation.isActive) continuation.resume(reply)
             } catch (cancelled: CancellationException) {
                 if (continuation.isActive) continuation.resumeWithException(cancelled)
@@ -51,7 +51,9 @@ internal class CouiApi : CouiTransport {
         if (!continuation.isActive) future.getAndSet(null)?.cancel(true)
     }
 
-    private fun perform(request: Request, active: AtomicReference<HttpURLConnection?>): CouiReply {
+    private fun perform(request: Request, active: AtomicReference<HttpURLConnection?>, isCancelled: () -> Boolean): CouiReply {
+        fun checkActive() { if (isCancelled()) throw CancellationException("HTTP request cancelled") }
+        checkActive()
         val requestedAt = System.currentTimeMillis()
         val endpoint = request.endpoint
         // 签名用的 query 与 URL 上的 query 是两套口径：
@@ -82,6 +84,8 @@ internal class CouiApi : CouiTransport {
             doInput = true
         }
         active.set(connection)
+        // 取消可能早于连接登记，Future.interrupt 对连接创建不一定有效。
+        checkActive()
         connection.setRequestProperty("User-Agent", "okhttp/4.9.2")
         connection.setRequestProperty("Content-Type", "application/json;charset=UTF-8")
         connection.setRequestProperty("Accept-Language", "zh-CN")
@@ -105,11 +109,13 @@ internal class CouiApi : CouiTransport {
             connection.setRequestProperty("User-Agent", "okhttp/4.12.0")
             connection.setRequestProperty("x-app-info", "MOBILE|Android|17|ZEEHO_APP|3.0.5|Dalvik/2.1.0 (Linux; U; Android 17; 2510DRK44C Build/CP2A.260605.016)|1156*2510|1|100|5G|xiaomi")
         }
+        checkActive()
         if (bodyText != null) {
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(bodyText.toByteArray(StandardCharsets.UTF_8).size)
             connection.outputStream.use { it.write(bodyText.toByteArray(StandardCharsets.UTF_8)) }
         }
+        checkActive()
         val http = connection.responseCode
         val stream = if (http >= 400) connection.errorStream else connection.inputStream
         val (text, truncated) = if (stream == null) "" to false else stream.use { input ->
@@ -117,6 +123,7 @@ internal class CouiApi : CouiTransport {
             val buffer = ByteArray(8192)
             var overflow = false
             while (true) {
+                checkActive()
                 val n = input.read(buffer)
                 if (n < 0) break
                 if (output.size() + n > MAX_RESPONSE_BYTES) {

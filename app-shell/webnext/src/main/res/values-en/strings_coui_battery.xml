@@ -72,7 +72,7 @@
     <string name="cb_driven">Distance since charge</string>
     <string name="cb_used">Charge used since charge</string>
     <string name="cb_per10">Distance per 10%% charge</string>
-    <string name="cb_range_note">Range is estimated from distance per 10% charge since the last session, with a 5% reserve.</string>
+    <string name="cb_range_note" formatted="false">Range is estimated from distance per 10% charge since the last session, with a 5% reserve.</string>
     <string name="cb_open_records">View charging history</string>
     <string name="cb_ocv_soc_axis">Vertical axis: charge 0–100%</string>
 </resources>

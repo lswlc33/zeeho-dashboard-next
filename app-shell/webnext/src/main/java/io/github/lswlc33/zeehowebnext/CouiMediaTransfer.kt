@@ -35,10 +35,11 @@ internal object CouiMediaTransfer {
         runCatching {
             val bytes = file.readBytes()
             if (bytes.isEmpty() || bytes.size > MAX_AUDIO_BYTES || !CouiAudioClip.looksLikeAudio(bytes)) return@runCatching null
-            val duration = MediaMetadataRetriever().use { retriever ->
+            val retriever = MediaMetadataRetriever()
+            val duration = try {
                 retriever.setDataSource(file.absolutePath)
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            }
+            } finally { runCatching { retriever.release() } }
             if (duration <= 0L || duration > MAX_AUDIO_SECONDS * 1000L) return@runCatching null
             val display = SelectedAudio(
                 Uri.fromFile(file), file.name, bytes.size.toLong(), duration, valid = true,

@@ -126,6 +126,7 @@ public class BatteryHistory {
 }
 `);
  put(pkg+'/BatteryReading.java','package io.github.lswlc33.zeehowebnext; class BatteryReading { static double number(Object v){return v instanceof Number?((Number)v).doubleValue():Double.NaN;} static boolean complete(int soc,double v,double a){return soc>=0&&soc<=100&&Double.isFinite(v)&&Double.isFinite(a);} }');
+ put(pkg+'/ApiClient.java', 'package io.github.lswlc33.zeehowebnext; public class ApiClient { public static final String APP_ID="fixture-app",APP_SECRET="fixture-app-secret",H5_APP_ID="fixture-h5",H5_SECRET="fixture-h5-secret"; public static String unlockSecret(String vin,int flag){return "fixture";} }');
  put(pkg+'/AccountBackupCodec.java',readFileSync(path.join(source,'AccountBackupCodec.java'),'utf8'));
  const charge=readFileSync(path.join(source,'ChargeLog.java'),'utf8');
  const methods=['static <T> T migrationLocked(', 'static String migrationName(', 'static JSONObject migrationFloor(', 'static int prepareMigration(',
@@ -136,7 +137,7 @@ public class BatteryHistory {
 }
 `);
  run(javac,['-encoding','UTF-8','-cp',[gson,sdk].join(separator),'-d',classes,...sources]);
- const kotlin=['CouiAccountStorage.kt','CouiMigrationStore.kt'].map(name=>path.join(source,name));
+ const kotlin=['CouiCredentials.kt','CouiAccountStorage.kt','CouiMigrationStore.kt'].map(name=>path.join(source,name));
  run(java,['-cp',compiler.join(separator),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',[classes,gson,sdk,std].join(separator),'-d',classes,...kotlin,path.join(root,'test/CouiMigrationContract.kt')]);
  run(java,['-cp',[classes,gson,std].join(separator),'io.github.lswlc33.zeehowebnext.CouiMigrationContractKt',path.join(temp,'fixtures')]);
 } finally {

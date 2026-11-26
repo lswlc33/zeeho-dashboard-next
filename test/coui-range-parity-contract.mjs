@@ -58,6 +58,13 @@ internal object PanelStore {
  var version = 0L
  var beforeCommit: (() -> Unit)? = null
  fun revision() = version
+ fun commit(c:Context, text:String):Boolean {
+  beforeCommit?.let { beforeCommit = null; it() }
+  val puts = JSONObject(text).optJSONObject("puts")!!
+  for (key in puts.keys()) values[key] = puts.optString(key)
+  version++
+  return true
+ }
  fun get(c: Context, key: String) = values[key]
  fun commitConditional(c: Context, text: String, revision: Long): Boolean {
   beforeCommit?.let { beforeCommit = null; it() }
@@ -80,6 +87,7 @@ internal object NativeStore {
  var active: Session? = null
  var stored: Status? = null
  var vehicleStored: Status? = null
+ fun snapshot(c:Context)=checkNotNull(active)
  fun sameVehicle(c:Context,s:Session)=s==active
  fun withVehicle(c:Context,s:Session,write:Runnable):Boolean {if(!sameVehicle(c,s))return false;write.run();return true}
  data class Status(val vin:String="",val updatedAt:Long=0,val batteryAt:Long=0,var remaining:Double=Double.NaN) {fun apply(j:JSONObject){remaining=j.optDouble("remaining",Double.NaN)}}
@@ -92,14 +100,20 @@ internal object WidgetProviders {fun updateAll(c:Context){}}
 internal data class ChargeSession(val id:String, val ended:Boolean,val rangeCycle:CouiRangeCycle?)
 internal data class ChargeLedger(val sessions:List<ChargeSession> = emptyList()) {val current get()=sessions.firstOrNull{!it.ended}}
 internal fun readChargeLedger(c:Context,s:NativeStore.Session)=ChargeLedger()
-internal object CouiBatteryStore {fun nominal(c:Context,vin:String)=JSONObject()}
+internal fun historyNumber(value:Any?)=CouiRangeStore.number(value)
 `);
+// 直接执行生产规格读写片段；WebView/Compose 的计算与界面另有现成契约。
+const batteryStore=readFileSync(path.join(source,'CouiBatteryStore.kt'),'utf8');
+const preferencesStart=batteryStore.indexOf('    private fun objectValue(');
+const preferencesEnd=batteryStore.indexOf('    suspend fun load(',preferencesStart);
+assert.ok(preferencesStart>0 && preferencesEnd>preferencesStart,'生产电池规格读写边界');
+const batteryPreferences=put('BatteryPreferences.kt','package io.github.lswlc33.zeehowebnext\nimport android.content.Context\nimport org.json.JSONArray\nimport org.json.JSONObject\ninternal object CouiBatteryStore {\n'+batteryStore.slice(preferencesStart,preferencesEnd)+'\n}');
 const jsonFile=path.join(temp,'fixtures.json');writeFileSync(jsonFile,JSON.stringify(fixtures));
 const commands=[
  {command:javac,args:['-encoding','UTF-8','-cp',gson,'-d',classes,...sources.filter(x=>x.endsWith('.java'))]},
  {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[classes,gson,std,annotations].join(path.delimiter),'-d',classes,
-  path.join(source,'CouiModels.kt'),path.join(source,'CouiRangePolicy.kt'),path.join(source,'CouiRangeStore.kt'),boundaries,path.join(root,'test/CouiRangeParityContract.kt')]},
+  path.join(source,'CouiModels.kt'),path.join(source,'CouiRangePolicy.kt'),path.join(source,'CouiRangeStore.kt'),batteryPreferences,boundaries,path.join(root,'test/CouiRangeParityContract.kt')]},
  {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,gson,std].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiRangeParityContractKt',jsonFile]},
 ];
 if(process.argv[2]==='--prepare'){

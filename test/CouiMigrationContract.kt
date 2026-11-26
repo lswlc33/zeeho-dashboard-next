@@ -7,12 +7,6 @@ import org.json.JSONObject
 
 // 生产迁移所需的账号值模型。账号存储和合并算法使用未改写的生产 Kotlin 文件。
 data class CouiAccount(val id: String, val token: String, val userid: String, val name: String)
-object CouiCredentials {
-    fun cleanToken(value: String) = value.trim().removePrefix("Bearer ").trim()
-    fun validToken(value: String) = value.isNotBlank() && value.length <= 8192 && value.none { it.code < 32 }
-    fun normalizeUid(value: Any?): String? = value?.toString()?.takeIf { it.isNotBlank() && it != "null" }
-}
-
 private var count = 0
 private fun scenario(name: String, operation: () -> Unit) {
     operation(); count++; println("PASS " + name)
@@ -40,6 +34,35 @@ private fun plan(source: File?, rows: List<CouiAccount>, panel: JSONObject = JSO
 
 fun main(args: Array<String>) {
     val root = File(args.single()).apply { mkdirs() }
+    scenario("account file missing or mistyped accounts is rejected without rewriting") {
+        val context = Context(File(root, "invalid-accounts")); val storage = CouiAccountStorage(context)
+        val file = File(context.filesDir, "coui_accounts_v1.json")
+        for (raw in listOf("{\"v\":1,\"active\":\"\"}", "{\"v\":1,\"accounts\":{},\"active\":\"\"}")) {
+            file.writeText(raw)
+            expectFailure { storage.load() }
+            check(file.readText() == raw)
+        }
+    }
+    scenario("invalid account UID cannot enter durable storage or account backup") {
+        val context = Context(File(root, "invalid-uid")); val storage = CouiAccountStorage(context)
+        val local = account("local", "uid-A"); storage.save(snapshot(local))
+        val file = File(context.filesDir, "coui_accounts_v1.json")
+        val original = file.readText()
+        for (uid in listOf("u".repeat(129), "uid\nA", "uid" + 127.toChar())) {
+            expectFailure { storage.save(snapshot(local.copy(userid = uid))) }
+            expectFailure { CouiAccountStorage.encodeBackup(listOf(local.copy(userid = uid))) }
+            check(file.readText() == original)
+            val raw = JSONObject(original).also { it.getJSONArray("accounts").getJSONObject(0).put("userid", uid) }.toString()
+            file.writeText(raw); expectFailure { storage.load() }; check(file.readText() == raw)
+            file.writeText(original)
+        }
+        val raw = JSONObject(original).also { it.getJSONArray("accounts").getJSONObject(0).put("userid", JSONObject()) }.toString()
+        file.writeText(raw); expectFailure { storage.load() }; check(file.readText() == raw)
+    }
+    scenario("valid account backup round trips through production credential validation") {
+        val local = account("valid", "uid-A")
+        check(CouiAccountStorage.decodeBackup(CouiAccountStorage.encodeBackup(listOf(local))) == listOf(local.token to local.userid))
+    }
     scenario("duplicate UID keeps new-app credentials and maps old ID") {
         val local = account("new-id", "uid-A", "synthetic-current")
         val old = account("old-id", "uid-A", "synthetic-previous")

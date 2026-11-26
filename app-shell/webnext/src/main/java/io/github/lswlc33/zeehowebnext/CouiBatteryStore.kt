@@ -55,16 +55,31 @@ internal object CouiBatteryStore {
     }
 
     fun saveNominal(context: Context, vin: String, voltage: Double?, ah: Double?, series: Int?, dual: Boolean): Boolean {
-        if (vin.isBlank()) return false
-        val specs = objectValue(context, "zeeho.cap.v1.nominal")
-        if (voltage != null && ah != null) specs.put(vin, JSONObject().put("v", voltage).put("ah", ah)
-            .put("kwh", voltage * ah / 1000.0).put("at", System.currentTimeMillis())) else specs.remove(vin)
-        val strings = objectValue(context, "zeeho.cap.v1.series")
-        if (series != null) strings.put(vin, series) else strings.remove(vin)
-        val doubles = objectValue(context, "zeeho.cap.v1.dual").put(vin, dual)
-        return PanelStore.commit(context, JSONObject().put("puts", JSONObject()
-            .put("zeeho.cap.v1.nominal", specs.toString()).put("zeeho.cap.v1.series", strings.toString())
-            .put("zeeho.cap.v1.dual", doubles.toString())).put("removes", JSONArray()).toString())
+        if (vin.isBlank() || (voltage == null) != (ah == null) ||
+            voltage != null && (!voltage.isFinite() || voltage !in 1.0..160.0) ||
+            ah != null && (!ah.isFinite() || ah !in 0.1..5000.0) || series != null && series !in 1..40) return false
+        return runCatching {
+            val captured = NativeStore.snapshot(context)
+            if (!captured.vehicleReady() || captured.vin != vin) return false
+            val revision = PanelStore.revision()
+            val keys = listOf("zeeho.cap.v1.nominal", "zeeho.cap.v1.series", "zeeho.cap.v1.dual")
+            val before = keys.associateWith { PanelStore.get(context, it) }
+            // 读取失败不可退化成空库；三键共用 CAS，防止并行保存/清理后旧规格复活。
+            val specs = JSONObject(before[keys[0]] ?: "{}")
+            if (voltage != null && ah != null) specs.put(vin, JSONObject().put("v", voltage).put("ah", ah)
+                .put("kwh", voltage * ah / 1000.0).put("at", System.currentTimeMillis())) else specs.remove(vin)
+            val strings = JSONObject(before[keys[1]] ?: "{}")
+            if (series != null) strings.put(vin, series) else strings.remove(vin)
+            val doubles = JSONObject(before[keys[2]] ?: "{}").put(vin, dual)
+            val expected = JSONObject()
+            before.forEach { (key, value) -> expected.put(key, value ?: JSONObject.NULL) }
+            var saved = false
+            NativeStore.withVehicle(context, captured) {
+                saved = PanelStore.commitConditional(context, JSONObject().put("puts", JSONObject()
+                    .put(keys[0], specs.toString()).put(keys[1], strings.toString()).put(keys[2], doubles.toString()))
+                    .put("removes", JSONArray()).put("expected", expected).toString(), revision)
+            } && saved
+        }.getOrDefault(false)
     }
 
     suspend fun load(context: Context, state: CouiState, range: String, force: Boolean = false): CouiBatteryData {

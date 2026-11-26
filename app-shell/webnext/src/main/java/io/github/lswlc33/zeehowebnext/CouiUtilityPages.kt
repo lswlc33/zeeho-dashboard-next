@@ -172,7 +172,7 @@ fun CouiUtilityPage(
                     if (!current()) return@LaunchedEffect
                     sizes = found
                     // 重新统计后丢掉已不存在的可清理项：选中集不能包含一张不存在的卡片。
-                    picked = picked.filterTo(linkedSetOf()) { id in utilityClearableIds && found.any { size -> size.id == id } }
+                    picked = picked.filterTo(linkedSetOf()) { selectedId -> selectedId in utilityClearableIds && found.any { size -> size.id == selectedId } }
                     // 首次展示默认勾选建议清理里大小已知的项（对齐原版 defaultsApplied）。
                     if (!pickedInitialized) {
                         picked = picked + found.filter { it.id in utilityRecommendedIds && it.id in utilityClearableIds && it.bytes != null }.map { it.id }
@@ -277,7 +277,7 @@ fun CouiUtilityPage(
             NativeStore.backgroundEnabled(context) == want
         }
         if (!current()) { feedback = R.string.cu_stale; return false }
-        background = applied
+        if (applied) background = want
         feedback = if (!applied) R.string.cu_partial else if (want) R.string.cu_auto_background_on else R.string.cu_auto_background_off
         return applied
     }

@@ -11,7 +11,7 @@
     <string name="crp_invalid">Enter a full battery range above 0 and at most 2000 km</string>
     <string name="crp_save_failed">Range settings could not be saved. Please retry.</string>
     <string name="crp_approx">About %1$s</string>
-    <string name="crp_reserve_note">Custom and software estimates reserve 5% charge. Recharge promptly at the reserve level.</string>
+    <string name="crp_reserve_note" formatted="false">Custom and software estimates reserve 5% charge. Recharge promptly at the reserve level.</string>
     <string name="crp_previous">Based on the previous complete discharge cycle</string>
     <string name="crp_current">Based on the current valid discharge window</string>
     <string name="crp_no_history">Software estimates need valid charge endpoint mileage and at least 5% discharge.</string>

@@ -738,7 +738,9 @@ private fun rideDetailClock(text: String?): LocalDateTime? {
 @Composable
 private fun rideDetailClockLabel(value: LocalDateTime, sameDay: Boolean): String {
     val pattern = if (sameDay) "HH:mm" else "MM.dd HH:mm"
-    val formatter = remember(pattern, Locale.getDefault()) { DateTimeFormatter.ofPattern(pattern, Locale.getDefault()) }
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val locale = configuration.locales[0]
+    val formatter = remember(pattern, locale) { DateTimeFormatter.ofPattern(pattern, locale) }
     return formatter.format(value)
 }
 

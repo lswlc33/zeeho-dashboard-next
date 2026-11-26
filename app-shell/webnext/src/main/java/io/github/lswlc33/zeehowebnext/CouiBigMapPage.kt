@@ -1174,10 +1174,13 @@ private suspend fun mapAwaitFix(manager: LocationManager, providers: List<String
                 manager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
             }
         } catch (_: SecurityException) {
+            // 前一个 provider 可能已注册；正常返回错误不会触发 invokeOnCancellation。
+            runCatching { manager.removeUpdates(listener) }
             if (resumed.compareAndSet(false, true)) {
                 continuation.resume(MapLocateResult.Failed(MapLocateError.Permission))
             }
         } catch (error: Exception) {
+            runCatching { manager.removeUpdates(listener) }
             if (resumed.compareAndSet(false, true)) {
                 continuation.resume(MapLocateResult.Failed(MapLocateError.Other(error.message ?: error.javaClass.simpleName)))
             }
