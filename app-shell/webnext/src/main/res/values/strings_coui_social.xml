@@ -10,7 +10,7 @@
     <string name="cp_post_deleted">已删除；服务端稍后才会从社区消失</string>
     <string name="cp_post_delete_failed">删除失败：%1$s</string>
     <string name="cp_post_image">动态图片</string>
-    <string name="cp_posts_hint">点图片看大图；删除会二次确认，删了找不回来。</string>
+    <string name="cp_posts_hint">点图片可放大。删除需确认，且无法撤销。</string>
 
     <!-- 粉丝 / 关注：行尾关系标记与次级信息 -->
     <string name="cp_mutual_follow">互相关注</string>

@@ -176,9 +176,9 @@ internal object CouiVehicleStyle {
      * 官方静态立绘地址：`vehicleScalePicUrl` 优先，其次 `vehiclePicUrl`
      *（原版 `apiPic = h.scalePic || h.pic`）。只收图片缓存加载得动的 https 公网地址。
      */
-    fun officialPicUrl(home: JSONObject): String =
-        listOf("vehicleScalePicUrl", "scalePic", "vehiclePicUrl")
-            .firstNotNullOfOrNull { key -> usableImageAddress(home.optString(key)) }
+    fun officialPicUrl(home: JSONObject, fallback: String = ""): String =
+        sequenceOf(home.optString("vehicleScalePicUrl"), home.optString("scalePic"), home.optString("vehiclePicUrl"), fallback)
+            .map(::usableImageAddress).firstOrNull { it.isNotEmpty() }
             .orEmpty()
 
     /** 官方 3D 地址的原始值（不做形态校验）；界面「是否支持 3D」也参照它判断「有值但不可用」。 */
@@ -233,10 +233,15 @@ internal object CouiVehicleStyle {
      * 3. `kind = Default`：官方有可用 3D 就 3D（除非用户明确选了静态立绘），否则静态立绘；
      *    用户明确选了 3D 但官方没有时回退静态立绘并带 [Fallback.NoOfficial3d]。
      */
-    fun resolve(context: Context, vin: String, home: JSONObject): Style {
-        val official3d = officialModelUrl(home)
-        val officialPic = officialPicUrl(home)
-        val typeName = officialTypeName(home)
+    data class OfficialAssets(val image: String, val model: String, val typeName: String)
+
+    fun officialAssets(home: JSONObject, fallbackImage: String = ""): OfficialAssets =
+        OfficialAssets(officialPicUrl(home, fallbackImage), officialModelUrl(home), officialTypeName(home))
+
+    fun resolve(context: Context, vin: String, home: JSONObject): Style = resolve(context, vin, officialAssets(home))
+
+    fun resolve(context: Context, vin: String, assets: OfficialAssets): Style {
+        val (officialPic, official3d, typeName) = assets
         if (vin.isBlank()) return official(official3d, officialPic, Channel.Auto, typeName, null)
 
         val choice = read(context, vin)

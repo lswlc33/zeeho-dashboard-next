@@ -23,8 +23,8 @@
     <string name="cap_keep">Keep</string>
     <string name="cap_share_cancel">Revoke share</string>
     <string name="cap_share_cancel_confirm">After revocation, %1$s will immediately lose access to this vehicle.</string>
-    <string name="cap_share_saved">Share saved and permissions verified</string>
-    <string name="cap_share_cancelled">Share revoked and list refreshed</string>
+    <string name="cap_share_saved">Sharing permissions saved and verified</string>
+    <string name="cap_share_cancelled">Sharing revoked and list refreshed</string>
     <string name="cap_loading">Loading…</string>
     <string name="cap_refresh">Refresh list</string>
     <string name="cap_share_list">Authorized users</string>
@@ -37,7 +37,7 @@
     <string name="cap_start">Start learning</string>
     <string name="cap_nfc_rename">Rename</string>
     <string name="cap_nfc_name">Card name</string>
-    <string name="cap_nfc_renamed">Card renamed and list refreshed</string>
+    <string name="cap_nfc_renamed">Card renamed</string>
     <string name="cap_nfc_delete">Delete card</string>
     <string name="cap_nfc_delete_confirm">Delete “%1$s” from the vehicle? The operation uses its slot number.</string>
     <string name="cap_nfc_deleted">Delete request accepted and list refreshed</string>

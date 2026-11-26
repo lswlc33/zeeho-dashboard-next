@@ -1,6 +1,5 @@
 package io.github.lswlc33.zeehowebnext
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +32,7 @@ import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.SegmentButton
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
@@ -41,10 +41,13 @@ import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.Theme
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * 车辆设置页 / 我的页共用的顶栏右侧按钮与弹层（用户要求：只保留三颗，不做全量）。
@@ -113,89 +116,14 @@ fun CouiCommonTopBarSheets(
     onAccentChanged: (String) -> Unit,
     onOpen: (String) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val messageIdentity = listOf(state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty())
-    var detail by remember(messageIdentity) { mutableStateOf<org.json.JSONObject?>(null) }
     var pendingThemeRoute by remember { mutableStateOf<String?>(null) }
-    // 消息列表不在默认刷新批次里：面板一打开就自己拉一次，否则这两个入口永远显示「还没取到消息」。
-    LaunchedEffect(bar.messages, messageIdentity) {
-        if (!bar.messages) return@LaunchedEffect
-        // 两个请求分别兜底，列表失败也不妨碍更新未读角标。
-        runCatching { repository.call("msg_list") }
-        runCatching { repository.call("msg_unread") }
-    }
-    CouiBottomSheet(
+    CouiTopBarMessageSheet(
         show = bar.messages,
-        title = stringResource(R.string.home_topbar_messages),
-        subtitle = commonMessageSubtitle(state),
+        state = state,
+        repository = repository,
         onDismiss = { bar.messages = false },
-    ) {
-        val reply = state.obj("msg_list")
-        val rows = reply.optJSONArray("list")?.couiObjects().orEmpty()
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (rows.isNotEmpty()) {
-                SmallSecondaryButton(text = stringResource(R.string.home_msg_read_all), onClick = {
-                    // 一键已读后自动收起面板；同时刷新未读数，角标立刻消失。
-                    bar.messages = false
-                    scope.launch {
-                        val result = runCatching { repository.call("msg_read_all") }.getOrNull()
-                        runCatching { repository.call("msg_unread") }
-                        Toast.makeText(
-                            context,
-                            if (result?.ok == true) R.string.cr_common_messages_read
-                            else R.string.cr_common_messages_read_failed,
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                })
-            }
-            SmallSecondaryButton(text = stringResource(R.string.home_msg_refresh), onClick = {
-                scope.launch {
-                    runCatching { repository.call("msg_list") }
-                    runCatching { repository.call("msg_unread") }
-                }
-            })
-        }
-        if (rows.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.home_msg_section),
-                style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary,
-                modifier = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 4.dp),
-            )
-        }
-        if (rows.isEmpty()) {
-            Text(
-                text = if (reply.length() == 0) stringResource(R.string.home_msg_not_loaded)
-                else stringResource(R.string.home_msg_empty),
-                style = COUITheme.textStyles.bodyM,
-                color = COUITheme.colorScheme.labelSecondary,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-            )
-        } else {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                CardListGroup {
-                    rows.forEach { row ->
-                        item {
-                            val unread = row.opt("unread") == true ||
-                                row.couiText("unread").lowercase(Locale.ROOT) in setOf("1", "true")
-                            BasicComponent(
-                                title = row.couiText("title", "msgTitle", fallback = stringResource(R.string.home_msg_untitled)),
-                                summary = row.couiText("time", "createDate", fallback = ""),
-                                startBadge = unread,
-                                endIcon = { Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelTertiary) },
-                                onClick = { detail = row },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+        onOpenHistory = { onOpen("notification_history") },
+    )
     CouiBottomSheet(
         show = bar.theme,
         title = stringResource(R.string.home_topbar_theme),
@@ -243,9 +171,106 @@ fun CouiCommonTopBarSheets(
         onDismiss = { bar.settings = false },
         onOpen = onOpen,
     )
+}
+
+private const val TopBarMessageHeightFraction = 0.75f
+
+@Composable
+internal fun CouiTopBarMessageSheet(
+    show: Boolean,
+    state: CouiState,
+    repository: CouiRepository,
+    onDismiss: () -> Unit,
+    onOpenHistory: () -> Unit,
+    pageFeedback: SnackbarHostState? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val feedback = LocalCouiAppFeedback.current ?: pageFeedback
+    val identity = state.messageIdentity()
+    val isCurrent = { repository.state.value.messageIdentity() == identity }
+    var detail by remember(repository, identity) { mutableStateOf<JSONObject?>(null) }
+    var pendingHistory by remember { mutableStateOf(false) }
+    LaunchedEffect(repository, show, identity) {
+        if (show) refreshTopBarMessages(repository, isCurrent)
+    }
+    val reply = state.obj("msg_list")
+    val rows = reply.optJSONArray("list")?.couiObjects().orEmpty()
+    CouiBottomSheet(
+        show = show,
+        title = stringResource(R.string.home_topbar_messages),
+        subtitle = messageSubtitle(state, reply, rows.size),
+        onDismiss = onDismiss,
+        onDismissFinished = {
+            if (pendingHistory) {
+                pendingHistory = false
+                onOpenHistory()
+            }
+        },
+        heightFraction = TopBarMessageHeightFraction,
+    ) {
+        ArrowPreference(title = stringResource(R.string.cs_notify_history), onClick = {
+            pendingHistory = true
+            onDismiss()
+        })
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (rows.isNotEmpty()) {
+                SmallSecondaryButton(text = stringResource(R.string.home_msg_read_all), onClick = {
+                    onDismiss()
+                    scope.launch {
+                        val result = topBarMessageCall(repository, "msg_read_all", isCurrent)
+                        refreshTopBarMessages(repository, isCurrent, unreadFirst = true)
+                        if (isCurrent()) feedback?.showSnackbar(context.getString(
+                            if (result?.ok == true && result.data != false) R.string.chf_messages_read
+                            else R.string.chf_messages_read_failed,
+                        ))
+                    }
+                })
+            }
+            SmallSecondaryButton(text = stringResource(R.string.home_msg_refresh), onClick = {
+                scope.launch { refreshTopBarMessages(repository, isCurrent) }
+            })
+        }
+        if (rows.isEmpty()) {
+            Text(
+                text = if (reply.length() == 0) stringResource(R.string.home_msg_not_loaded)
+                else stringResource(R.string.home_msg_empty),
+                style = COUITheme.textStyles.bodyM,
+                color = COUITheme.colorScheme.labelSecondary,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.home_msg_section),
+                style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary,
+                modifier = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 4.dp),
+            )
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                CardListGroup {
+                    rows.forEach { row ->
+                        item {
+                            val unread = row.opt("unread") == true ||
+                                row.couiText("unread").lowercase(Locale.ROOT) in setOf("1", "true")
+                            BasicComponent(
+                                title = row.couiText("title", "msgTitle", fallback = stringResource(R.string.home_msg_untitled)),
+                                summary = row.couiText("time", "createDate", fallback = ""),
+                                startBadge = unread,
+                                endIcon = { Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelTertiary) },
+                                onClick = { detail = row },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     val shown = detail
     CouiOverlayDialog(
-        show = shown != null,
+        show = show && shown != null,
         title = shown?.couiText("title", "msgTitle", fallback = stringResource(R.string.home_msg_untitled)),
         summary = shown?.couiText("detail", "content", "msgContent", "body", fallback = ""),
         onDismissRequest = { detail = null },
@@ -256,6 +281,26 @@ fun CouiCommonTopBarSheets(
         )
     }
 }
+
+private fun CouiState.messageIdentity() = listOf(currentAccountId, account?.token.orEmpty(), account?.userid.orEmpty())
+
+private suspend fun refreshTopBarMessages(
+    repository: CouiRepository,
+    isCurrent: () -> Boolean,
+    unreadFirst: Boolean = false,
+) {
+    val endpoints = if (unreadFirst) listOf("msg_unread", "msg_list") else listOf("msg_list", "msg_unread")
+    endpoints.forEach { topBarMessageCall(repository, it, isCurrent) }
+}
+
+private suspend fun topBarMessageCall(repository: CouiRepository, endpoint: String, isCurrent: () -> Boolean): CouiReply? =
+    try {
+        repository.call(endpoint, isCurrent = isCurrent)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
 
 /** 主题面板里那行「车辆立绘 / 3D 模型」入口（与爱车页同一样式）。 */
 @Composable
@@ -280,14 +325,12 @@ private fun ArrowPreferenceCompat(title: String, summary: String, onClick: () ->
 
 /** 与爱车页相同的消息口径；用资源区分未加载、未读以及最近条数。 */
 @Composable
-internal fun commonMessageSubtitle(state: CouiState): String {
-    val reply = state.obj("msg_list")
-    val rows = reply.optJSONArray("list")?.couiObjects().orEmpty()
+private fun messageSubtitle(state: CouiState, reply: JSONObject, messageCount: Int): String {
     val unread = state.obj("msg_unread").optInt("noRead", -1)
     return when {
-        rows.isEmpty() && reply.length() == 0 -> stringResource(R.string.cr_common_messages_not_loaded)
-        rows.isEmpty() && unread > 0 -> stringResource(R.string.cr_common_messages_list_missing, unread)
-        unread > 0 -> stringResource(R.string.cr_common_messages_unread, unread)
-        else -> stringResource(R.string.cr_common_messages_recent, rows.size)
+        messageCount == 0 && reply.length() == 0 -> stringResource(R.string.chf_messages_pending)
+        messageCount == 0 && unread > 0 -> stringResource(R.string.chf_messages_pending_unread, unread)
+        unread > 0 -> stringResource(R.string.chf_messages_unread, unread)
+        else -> stringResource(R.string.chf_messages_recent, messageCount)
     }
 }

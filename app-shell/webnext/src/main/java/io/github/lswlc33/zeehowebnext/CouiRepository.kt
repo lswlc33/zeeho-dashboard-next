@@ -361,6 +361,31 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
      */
     suspend fun refresh(silent: Boolean = false) = refreshInternal(silent)
 
+    internal suspend fun refreshProfileSummary(accountGeneration: Long, vehicleGeneration: Long, includePoints: Boolean = true) {
+        if (state.value.demo) return
+        ensureInitialized()
+        val frame = mutex.withLock {
+            if (accountEpoch != accountGeneration || vehicleEpoch != vehicleGeneration || state.value.demo) return
+            captureLocked()
+        }
+        val endpoints = buildList {
+            if (frame.vehicle != null) addAll(listOf("analyse", "service_recharge"))
+            if (frame.account != null) {
+                add("account_uid_like")
+                if (includePoints) add("integral_total")
+            }
+        }
+        coroutineScope {
+            endpoints.map { endpoint ->
+                async {
+                    try { callCaptured(endpoint, emptyMap(), null, frame) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                }
+            }.awaitAll()
+        }
+    }
+
     private suspend fun refreshInternal(silent: Boolean, auth: AuthRefresh? = null) {
         if (state.value.demo) return
         ensureInitialized()
@@ -981,7 +1006,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         internal val SIDE_EFFECT_ENDPOINTS = setOf("auth_captcha", "auth_sms", "auth_login", "adjust_by_share", "post_publish", "post_like", "post_share", "post_delete",
             "msg_read_all", "msg_del_all", "car_share_save", "car_share_cancel", "nfc_rename", "wallpaper_bt_report", "wallpaper_use", "wallpaper_delete", "wallpaper_save", "custom_audio_add", "custom_audio_delete",
             "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_low_power_phone_remind", "set_charge_power", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock")
-        private val VEHICLE_ENDPOINTS = setOf("car_share_list", "car_share_save", "car_share_cancel", "nfc_list", "nfc_rename", "nfc_write_status", "wallpaper_bt_report", "vehicle_home", "vehicle_props", "battery_info", "tire_monitor", "tire_stats_24h", "tire_stats_7d",
+        private val VEHICLE_ENDPOINTS = setOf("car_share_list", "car_share_save", "car_share_cancel", "nfc_list", "nfc_rename", "nfc_write_status", "wallpaper_bt_report", "vehicle_home", "battery_info", "tire_monitor", "tire_stats_24h", "tire_stats_7d",
             "vehicle_set_items", "vehicle_set_info", "vcu_lock_status", "ride_home", "ride_month", "ride_track", "analyse", "service_recharge", "ota_records",
             "wallpaper_page", "wallpaper_count", "wallpaper_detail", "wallpaper_vehicle", "wallpaper_use", "wallpaper_progress", "wallpaper_delete", "wallpaper_save",
             "theme_list", "ota_info", "ota_content", "ota_check_version", "ota_status", "ota_list", "ota_redpoint", "ota_upstatus", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock",

@@ -16,7 +16,6 @@ internal object CouiFeatureCatalog {
         CouiFeatureEntry("tire", R.string.cf_tire, R.string.cf_tire_hint, R.string.cf_group_vehicle),
         CouiFeatureEntry("ride", R.string.cf_ride, R.string.cf_ride_hint, R.string.cf_group_vehicle),
         CouiFeatureEntry("charge", R.string.cf_charge, R.string.cf_charge_hint, R.string.cf_group_vehicle),
-        CouiFeatureEntry("vehicle_props", R.string.cf_vehicle_props, R.string.cf_vehicle_props_hint, R.string.cf_group_vehicle),
         CouiFeatureEntry("messages", R.string.cf_messages, R.string.cf_messages_hint, R.string.cf_group_account),
         CouiFeatureEntry("tasks", R.string.cf_tasks, R.string.cf_tasks_hint, R.string.cf_group_account),
         CouiFeatureEntry("ota", R.string.cf_ota, R.string.cif_summary, R.string.cf_group_device),

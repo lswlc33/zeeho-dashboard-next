@@ -225,6 +225,8 @@ private class PageContentPadding(
 /** 仅根页为实际悬浮导航预留空间，独立子页不留一整块空白。 */
 internal val LocalCouiBottomBarClearance = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
 
+internal val LocalCouiAppFeedback = androidx.compose.runtime.staticCompositionLocalOf<SnackbarHostState?> { null }
+
 /**
  * A [CouiPageScaffold] whose content is a lazy list with the page scroll behaviour and a scroll bar.
  *

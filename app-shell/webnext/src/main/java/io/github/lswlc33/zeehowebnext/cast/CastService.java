@@ -938,7 +938,14 @@ public final class CastService extends Service implements
                     @Override public void requestKeyFrame() { if (current()) CastService.this.requestKeyFrame(); }
                     @Override public void onFrameSent(int bytes, boolean key) { postSession(sid, () -> { if (current()) CastService.this.onFrameSent(bytes, key); }); }
                     @Override public void onEmptyPull() { if (current()) CastService.this.onEmptyPull(); }
-                    @Override public void onDataClosed(String reason) { mainHandler.post(() -> { if (current()) CastService.this.onDataClosed(reason); }); }
+                    @Override public void onDataClosed(String reason) {
+                        mainHandler.post(() -> {
+                            if (current()) {
+                                framePuller = null;
+                                CastService.this.onDataClosed(reason);
+                            }
+                        });
+                    }
                 }, transportSerial);
                 holder[0] = puller;
                 // 先把 extended 决定下来，避免第一帧就带错格式

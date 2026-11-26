@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cs_background_enabled">Background sync</string>
-    <string name="cs_background_hint">Uses the existing native polling and logging service. The system may still limit background work.</string>
+    <string name="cs_background_hint">Sync vehicle data and save history periodically. Android may limit background activity.</string>
     <string name="cs_enable_confirm">Turn on background sync?</string>
     <string name="cs_enable_body">When on, the app periodically reads vehicle and message data and records local battery and charging history. You can turn it off at any time.</string>
     <string name="cs_service_state">Service state</string>
@@ -42,21 +42,21 @@
     <string name="cs_notify_capture">Sign-in import</string>
     <string name="cs_notify_action">Vehicle control result</string>
     <!-- 通知分组说明：原版 NOTIFY_GROUPS 的 desc，写清"什么时候会提交通知"。 -->
-    <string name="cs_notify_service_desc">A low-priority notification used for foreground protection when no home widget is placed. Turning it off drops foreground protection; polling continues while the service lives but is easier to kill.</string>
-    <string name="cs_notify_message_desc">Reminds you when the unread count grows or a new message arrives (found by polling).</string>
+    <string name="cs_notify_service_desc">Without a home widget, this persistent notification helps keep sync running. Sync is still attempted if you turn it off, but Android may stop it sooner.</string>
+    <string name="cs_notify_message_desc">Notify when new messages arrive or the unread count increases.</string>
     <string name="cs_notify_charge_start_desc">One reminder when a charging session starts.</string>
-    <string name="cs_notify_charge_progress_desc">A progress notification during charging (percentage and remaining time).</string>
-    <string name="cs_notify_charge_full_desc">One reminder when the server explicitly reports full. 100％ alone is never treated as full.</string>
+    <string name="cs_notify_charge_progress_desc">Show battery level and time remaining while charging.</string>
+    <string name="cs_notify_charge_full_desc">Notify once when the server confirms charging is complete. A reading of 100％ alone does not trigger it.</string>
     <string name="cs_notify_charge_stop_desc">One reminder when charging stops before it is full.</string>
     <string name="cs_notify_task_desc">Tells you whether the daily automatic task succeeded or failed.</string>
     <string name="cs_notify_low_desc">One reminder at 20％ or below while not charging.</string>
     <string name="cs_notify_offline_desc">One reminder when the vehicle goes from online to offline.</string>
     <string name="cs_notify_tire_desc">One reminder when tire pressure is low or the vehicle reports an error.</string>
-    <string name="cs_notify_auth_desc">Reminds you to sign in again when the token expires or another login takes over.</string>
+    <string name="cs_notify_auth_desc">Remind you to sign in again when your session expires or is replaced.</string>
     <string name="cs_notify_capture_desc">Waiting, success, or failure notifications while capturing a token.</string>
     <string name="cs_notify_action_desc">Result of a vehicle control run from a home screen shortcut.</string>
-    <string name="cs_notify_service_blocked">A home widget is placed: the persistent notification is not posted and foreground protection drops; the service is easier to kill and periodic jobs may be delayed. The widget only shows the latest sample.</string>
-    <string name="cs_notify_denied_hint">Notifications are not allowed. These switches will not make any sound while they stay off.</string>
+    <string name="cs_notify_service_blocked">A widget is present, so the persistent notification and foreground protection are paused. Sync may be delayed; the widget shows the last sample.</string>
+    <string name="cs_notify_denied_hint">Allow notifications in Android settings first or these alerts will not be delivered.</string>
     <string name="cs_notify_allowed">Allowed</string>
     <string name="cs_notify_denied">Not allowed</string>
     <!-- 运行详情与系统权限 -->
@@ -72,7 +72,7 @@
     <string name="cs_battery_ignoring">Exempted</string>
     <string name="cs_battery_not_ignoring">Not exempted; may be limited after the screen locks</string>
     <string name="cs_exact_alarm">Exact alarms</string>
-    <string name="cs_exact_allowed">Allowed; scheduled tasks can run on time through Doze</string>
+    <string name="cs_exact_allowed">Exact alarms allowed. Android may still delay tasks.</string>
     <string name="cs_exact_denied">Not allowed; scheduled tasks may be delayed</string>
     <string name="cs_exact_not_required">Not needed on this system version</string>
     <string name="cs_settings_failed">Cannot open system settings. Please find it on the app info page.</string>
@@ -84,14 +84,14 @@
     <string name="cs_widget_follow_current">Follows current vehicle</string>
     <string name="cs_widget_fixed">Fixed vehicle</string>
     <string name="cs_widget_fixed_vin">Fixed vehicle · tail %1$s</string>
-    <string name="cs_widget_default_summary">Default config for new instances · ID 0. Instances with their own overrides are not affected.</string>
+    <string name="cs_widget_default_summary">Applies to new widgets. Existing custom settings are kept.</string>
     <string name="cs_widget_default_size_4x4">4 × 4 bottom six cells</string>
     <string name="cs_widget_default_size_4x2">4 × 2 middle two cells</string>
     <string name="cs_widget_no_slots">This size has no replaceable data cells.</string>
     <string name="cs_widget_reset">Restore defaults</string>
     <string name="cs_widget_reset_hint">Only clears local config overrides; the home widget is not removed</string>
     <string name="cs_widget_reset_confirm">Restore default config?</string>
-    <string name="cs_widget_reset_body">Only local overrides saved for this position are cleared (it then inherits the next default level). Widget instances on the home screen are not removed.</string>
+    <string name="cs_widget_reset_body">Remove custom settings here and use defaults. The home widget stays in place.</string>
     <string name="cs_widget_reset_done">Defaults restored; home instances are kept</string>
     <!-- 统计格自定义 -->
     <string name="cs_stat_bottom_six">Bottom six cells</string>

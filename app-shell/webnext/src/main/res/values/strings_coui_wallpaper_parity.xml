@@ -3,8 +3,8 @@
     <string name="cwp_canvas">车机画布</string>
     <string name="cwp_canvas_unknown">尚未读取到可靠的壁纸尺寸，请刷新车况</string>
     <string name="cwp_manual_mode">改用手动连接</string>
-    <string name="cwp_manual_hint">手动连接车机热点后继续；需要核对相同的 Wi-Fi 名称与车机本地路由。共享车辆仅允许本地操作。</string>
-    <string name="cwp_auto_hint">先准备本地图片，再由原生页面连接车机并确认下发。</string>
+    <string name="cwp_manual_hint">先手动连接车机热点。应用会核对 Wi-Fi 名称和车机连接；共享车辆仅支持本地操作。</string>
+    <string name="cwp_auto_hint">先准备图片，再连接车机并确认发送。</string>
     <string name="cwp_connection">本地连接</string>
     <string name="cwp_connection_missing">请刷新当前车辆的配对资料；需要有效热点名称与支持的车机地址</string>
     <string name="cwp_package_confirm">打包并前往确认下发</string>

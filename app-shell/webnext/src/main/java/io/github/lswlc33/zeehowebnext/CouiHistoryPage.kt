@@ -745,10 +745,6 @@ private fun HistoryMetricSelector(selected: String, onSelect: (String) -> Unit) 
     )
 }
 
-@Composable
-private fun historyDisplayValue(value: Double?, unit: String): String = if (value == null) stringResource(R.string.ch_no_value)
-    else stringResource(R.string.ch_value_unit, couiHistoryNumber(value), unit)
-
 private fun historyIdentity(state: CouiState): List<String> {
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
     return listOf(state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(), state.selectedVin,

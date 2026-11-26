@@ -23,7 +23,7 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             val directory = File(targetContext.getExternalFilesDir(null), "ui-matrix").apply { mkdirs() }
             val screens = args.getString("screens")?.split(',')?.filter(String::isNotBlank) ?: listOf("home","profile","settings","battery","ride","charge","tire","ride_detail",
                 "background","widgets","logs","cache","automation","vehicle_model","vehicle_share","vehicle_nfc","wallpapers","wallpaper_experimental",
-                "audio","cast","audio_market","tasks","accounts","phone","recovery","capture","big_map","location","catalog","update","vehicle_props","messages","ota","services","inductive")
+                "audio","cast","audio_market","tasks","accounts","phone","recovery","capture","big_map","location","catalog","update","messages","ota","services","inductive")
             var captures = 0
             for (variant in listOf("light", "dark-large")) for (screen in screens) {
                 val activity = startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java)
@@ -43,7 +43,13 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             if (args.getString("polish") == "true") captures += homePolish(directory)
             if (args.getString("interactive") == "true") captures += interactions(directory)
             if (args.getString("transparency") == "true") captures += transparency(directory)
-            if (args.getString("followup") == "true") captures += followup(directory)
+            val followup = args.getString("followup") == "true"
+            if (followup || args.getString("startupUpdate") == "true") captures += startupUpdate(directory)
+            if (followup) captures += followup(directory)
+            if (args.getString("navigationFeedback") == "true") captures += navigationFeedback(directory)
+            if (args.getString("messageSheet") == "true") captures += messageSheet(directory)
+            if (args.getString("profileCards") == "true") captures += profileCards(directory)
+            if (args.getString("mapGestures") == "true") captures += mapGestures(directory)
             if (args.getString("systemDialogs") == "true") captures += systemDialogs(directory)
             if (args.getString("notificationsAccent") == "true") captures += notificationsAccent(directory)
             out.putString("stream", "PASS UI matrix: $captures screen captures; offline debug demo only; $directory")
@@ -103,7 +109,182 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("screen", screen).putExtra("dark", dark)
             .putExtra("font", if (dark) 1.3f else 1f).apply(configure)) as CouiUiProbeActivity).also { waitForIdleSync() }
 
-    private fun followup(directory: File): Int {
+    private fun navigationFeedback(directory: File): Int {
+        val message = "Offline navigation feedback"
+        val page = launchProbe("navigation") { putExtra("empty", true); putExtra("feedback", message) }
+        try {
+            val tab = page.probeText(R.string.coui_settings)
+            awaitProbe("Feedback or navigation is missing") { probeNode(message) != null && probeNode(tab) != null }
+            val feedback = bounds(checkNotNull(probeNode(message)))
+            val navigation = bounds(checkNotNull(probeNode(tab)))
+            check(feedback.bottom < navigation.top) { "Feedback overlaps navigation: $feedback vs $navigation" }
+            tapAt(navigation.centerX(), navigation.centerY())
+            awaitProbe("Navigation tap blocked by feedback") { probeNode(page.probeText(R.string.cv_no_vehicle)) != null }
+            saveProbeImage(directory, "navigation-feedback")
+        } finally { runOnMainSync { page.finish() } }
+        return 1
+    }
+
+    private fun messageSheet(directory: File): Int {
+        for (count in listOf(1, 20)) {
+            val page = launchProbe("navigation") { putExtra("messageCount", count) }
+            try {
+                val messageButton = page.probeText(R.string.home_topbar_messages)
+                val history = page.probeText(R.string.cs_notify_history)
+                tapProbe(messageButton)
+                val metrics = page.resources.displayMetrics
+                val settledTop = metrics.heightPixels / 5..metrics.heightPixels / 2
+                awaitProbe("Message sheet did not leave a quarter-screen scrim") {
+                    probeNode(history)?.let { bounds(it).top in settledTop } == true
+                }
+                tapProbe("Offline message 1")
+                awaitProbe("Message detail did not open") { probeNode("Offline details 1") != null }
+                uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                awaitProbe("Back should return to the message list") { probeNode("Offline details 1") == null && probeNode(history) != null }
+                saveProbeImage(directory, "message-sheet-$count")
+                if (count > 1) {
+                    val x = metrics.widthPixels / 2
+                    val height = metrics.heightPixels
+                    repeat(6) {
+                        if (probeNode("Offline message $count") == null) {
+                            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                                uiAutomation.executeShellCommand("input swipe $x ${height * 9 / 10} $x ${height * 2 / 5} 400"),
+                            ).use { it.readBytes() }
+                        }
+                    }
+                    awaitProbe("Message sheet cannot scroll to the last item") { probeNode("Offline message $count") != null }
+                }
+                tapAt(metrics.widthPixels / 2, metrics.heightPixels / 8)
+                awaitProbe("Tapping outside did not close the sheet") {
+                    probeNode(history) == null && probeNode("Offline message $count") == null
+                }
+            } finally { runOnMainSync { page.finish() } }
+        }
+        return 2
+    }
+
+    private fun mapGestures(directory: File): Int {
+        val sources = listOf(CouiMapProvider.AMAP2, CouiMapProvider.AMAP, CouiMapProvider.TIANDITU)
+        for (provider in sources) {
+            val page = launchProbe("big_map") { putExtra("mapProvider", provider) }
+            try {
+                val height = page.resources.displayMetrics.heightPixels
+                fun marker() = mapMarkerPixels()
+                awaitProbe("Missing synthetic vehicle marker for $provider") { marker() != null }
+                val initial = checkNotNull(marker())
+                val x = initial.x
+                val y = initial.y - height / 12
+                val dragStarted = SystemClock.uptimeMillis()
+                fun dragEvent(action: Int, position: Int) {
+                    val event = MotionEvent.obtain(dragStarted, SystemClock.uptimeMillis(), action, position.toFloat(), y.toFloat(), 0)
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    try { check(uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+                }
+                dragEvent(MotionEvent.ACTION_DOWN, x)
+                for (step in 1..10) {
+                    Thread.sleep(24)
+                    dragEvent(MotionEvent.ACTION_MOVE, x + 15 * step)
+                }
+                dragEvent(MotionEvent.ACTION_UP, x + 150)
+                Thread.sleep(400)
+                val before = checkNotNull(marker())
+                if (before.x < x + 60) {
+                    saveProbeImage(directory, "map-drag-failed-$provider")
+                    error("Map drag was lost for $provider; marker $initial to $before, input ($x, $y)")
+                }
+                pinchAt(before.x - 115, y, 35, 72)
+                awaitProbe("Map pinch did not move the off-center marker for $provider") {
+                    (marker()?.x ?: 0) > before.x + 35
+                }
+                saveProbeImage(directory, "map-gestures-$provider")
+            } finally { runOnMainSync { page.finish() } }
+        }
+        return sources.size
+    }
+
+    private fun mapMarkerPixels(): android.graphics.Point? {
+        val image = uiAutomation.takeScreenshot() ?: return null
+        try {
+            val row = IntArray(image.width)
+            var count = 0
+            var totalX = 0
+            var totalY = 0
+            for (y in image.height / 3 until image.height * 2 / 3) {
+                image.getPixels(row, 0, image.width, 0, y, image.width, 1)
+                row.forEachIndexed { x, pixel ->
+                    if (pixel and 0xFFFFFF == 0x16A34A) {
+                        count++
+                        totalX += x
+                        totalY += y
+                    }
+                }
+            }
+            return if (count >= 8) android.graphics.Point(totalX / count, totalY / count) else null
+        } finally { image.recycle() }
+    }
+
+    private fun pinchAt(x: Int, y: Int, start: Int, end: Int) {
+        val time = SystemClock.uptimeMillis()
+        val properties = Array(2) { index -> MotionEvent.PointerProperties().apply {
+            id = index
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        } }
+        fun inject(action: Int, count: Int, distance: Int) {
+            val coordinates = Array(count) { index -> MotionEvent.PointerCoords().apply {
+                this.x = (x + if (index == 0) -distance else distance).toFloat()
+                this.y = y.toFloat()
+                pressure = 1f
+                size = 1f
+            } }
+            val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, count, properties, coordinates,
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { check(uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        inject(MotionEvent.ACTION_DOWN, 1, start)
+        inject(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, start)
+        for (step in 1..10) {
+            Thread.sleep(24)
+            inject(MotionEvent.ACTION_MOVE, 2, start + (end - start) * step / 10)
+        }
+        inject(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, end)
+        inject(MotionEvent.ACTION_UP, 1, end)
+    }
+
+    private fun profileCards(directory: File): Int {
+        val page = launchProbe("profile")
+        try {
+            val labels = listOf(R.string.me_bg_guard, R.string.me_bg_tasks, R.string.me_bg_notify).map(page::probeText)
+            val metrics = page.resources.displayMetrics
+            repeat(4) {
+                if (labels.any { probeNode(it) == null }) {
+                    val x = metrics.widthPixels / 2
+                    val height = metrics.heightPixels
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                        uiAutomation.executeShellCommand("input swipe $x ${height * 4 / 5} $x ${height * 41 / 100} 480"),
+                    ).use { it.readBytes() }
+                    Thread.sleep(250)
+                }
+            }
+            val status = page.probeText(R.string.cf_unknown)
+            val statusBounds = probeNodes().filter { it.isVisibleToUser && it.text?.toString() == status }.map(::bounds)
+            for (label in labels) {
+                val row = bounds(checkNotNull(probeNode(label)) { "Missing background task: $label" })
+                check(statusBounds.any { it.left > row.right && it.top < row.bottom && it.bottom > row.top }) {
+                    "Background task has no trailing status: $label"
+                }
+            }
+            val label = bounds(checkNotNull(probeNode(page.probeText(R.string.coui_vin))))
+            val vin = CouiDemo.read(page).selectedVin
+            val value = bounds(checkNotNull(probeNode(vin)))
+            check(value.left > label.right && value.top < label.bottom && value.bottom > label.top) { "VIN is not right-aligned" }
+            tapProbe(page.probeText(R.string.me_vehicle_props))
+            check(probeNode(vin) != null && probeNode(page.probeText(R.string.coui_back)) == null) { "Vehicle properties opened another page" }
+            saveProbeImage(directory, "profile-cards")
+        } finally { runOnMainSync { page.finish() } }
+        return 1
+    }
+
+    private fun startupUpdate(directory: File): Int {
         var captures = 0
         for (dark in listOf(false, true)) {
             val page = launchProbe("home_update", dark) { putExtra("empty", true) }
@@ -111,11 +292,18 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 val message = page.probeText(R.string.cuu_home_available)
                 val button = page.probeText(R.string.cuu_home_update)
                 awaitProbe("Startup tip absent without an account") { probeNode(message) != null && probeNode(button) != null }
+                val emptyState = bounds(checkNotNull(probeNode(page.probeText(R.string.home_no_account))))
+                check(bounds(checkNotNull(probeNode(message))).top > emptyState.bottom) { "Update tip displaced the home header" }
                 saveProbeImage(directory, "followup-update-${if (dark) "dark" else "light"}"); captures++
                 tapProbe("Close")
                 awaitProbe("Startup tip did not dismiss") { probeNode(message) == null && probeNode(button) == null }
             } finally { runOnMainSync { page.finish() } }
         }
+        return captures
+    }
+
+    private fun followup(directory: File): Int {
+        var captures = 0
         val nav = launchProbe("navigation")
         try {
             val wallpaper = nav.probeText(R.string.cv_tool_wallpaper)

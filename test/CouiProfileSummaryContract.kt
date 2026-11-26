@@ -1,5 +1,7 @@
 package io.github.lswlc33.zeehowebnext
 
+import io.github.lswlc33.zeehowebnext.CouiProfileSummary.BackgroundIndicator
+
 private var checked = 0
 private fun <T> expect(actual: T, expected: T, label: String) {
     check(actual == expected) { "$label: expected=$expected, actual=$actual" }
@@ -75,5 +77,22 @@ fun main() {
     expect(mixed.total, 4, "总数不写死")
     expect(mixed.unknown, 1, "读失败的分组不当成开启")
     expect(policy.notifications(List(17) { true })?.enabled, 17, "新分组自动纳入统计")
+
+    expect(policy.guardIndicator(policy.guard(ready)), BackgroundIndicator.RUNNING, "服务实际运行")
+    expect(policy.guardIndicator(policy.guard(ready.copy(rootGranted = true, running = false))), BackgroundIndicator.STOPPED, "root 授权不冒充服务运行")
+    expect(policy.guardIndicator(policy.guard(ready.copy(rootGranted = true, background = false))), BackgroundIndicator.OFF, "root 授权不覆盖关闭状态")
+    expect(policy.guardIndicator(policy.guard(ready.copy(running = false, scheduled = true))), BackgroundIndicator.PERIODIC, "周期排程不冒充服务运行")
+    expect(policy.guardIndicator(policy.guard(ready.copy(running = false, scheduled = null))), BackgroundIndicator.UNKNOWN, "排程未知不能显示已开启")
+    expect(policy.taskIndicator(both), BackgroundIndicator.ENABLED, "时间和参与范围只证实配置，不证实运行")
+    expect(policy.taskIndicator(noScope), BackgroundIndicator.NEEDS_SETUP, "只有预设时间，没有参与范围")
+    expect(policy.taskIndicator(policy.tasks(false)), BackgroundIndicator.OFF, "自动任务关闭")
+    expect(policy.taskIndicator(policy.tasks(null)), BackgroundIndicator.UNKNOWN, "任务配置未确认")
+    expect(policy.notificationIndicator(mixed, false), BackgroundIndicator.BLOCKED, "分组开启不能覆盖系统权限")
+    expect(policy.notificationIndicator(mixed, null), BackgroundIndicator.UNKNOWN, "系统权限未知不能显示已启用")
+    expect(policy.notificationIndicator(mixed, true), BackgroundIndicator.ENABLED, "权限已确认且有分组开启")
+    expect(policy.notificationIndicator(policy.notifications(listOf(false, false)), true), BackgroundIndicator.OFF, "权限不等于打开任何通知")
+    expect(policy.notificationIndicator(policy.notifications(listOf(false, null)), true), BackgroundIndicator.UNKNOWN, "分组读取不全不能判定全部关闭")
+    expect(policy.notificationIndicator(null, true), BackgroundIndicator.UNKNOWN, "分组尚未读取")
+    expect(policy.notificationIndicator(null, false), BackgroundIndicator.BLOCKED, "系统禁用是独立的确定事实")
     println("PASS Profile 生产纯策略：$checked 项断言（保护组合、root、未知态、多时间与通知数量）")
 }

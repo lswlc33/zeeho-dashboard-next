@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cld_preview_copy">这里只显示预览，可复制已保留的完整返回体。</string>
-    <string name="cld_preview_export">正文本页只提供预览；已保留的内容可在应用日志中导出。</string>
+    <string name="cld_preview_export">此处仅显示预览。可导出应用日志查看已保留的内容。</string>
     <string name="cld_response_omitted">此日志只保留响应摘要，未保存返回正文。</string>
 </resources>

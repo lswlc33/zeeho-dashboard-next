@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cf_settings">Settings</string>
-    <string name="cf_settings_hint">Vehicle settings, current values, and server read-back</string><string name="cf_search_hint">Search features</string>
+    <string name="cf_settings_hint">View and change vehicle settings</string><string name="cf_search_hint">Search features</string>
     <string name="cf_group_vehicle">Vehicle and rides</string>
     <string name="cf_group_account">Account and messages</string>
     <string name="cf_group_device">Vehicle and device</string>
@@ -20,18 +20,16 @@
     <string name="cf_profile_hint">Current account profile and points</string>
     <string name="cf_tasks">Points tasks</string>
     <string name="cf_tasks_hint">Actual task progress and sign-in records</string>
-    <string name="cf_vehicle_props">Vehicle properties</string>
-    <string name="cf_vehicle_props_hint">Vehicle info, capabilities, and current settings</string>
     <string name="cf_ota">Instrument update</string>
-    <string name="cf_ota_hint">Cloud version, update history, and native transfer tool</string>
+    <string name="cf_ota_hint">Firmware versions, update history, and transfer tools</string>
     <string name="cf_wallpapers">Vehicle wallpapers</string>
-    <string name="cf_wallpapers_hint">Cloud wallpaper list, details, and native transfer</string>
+    <string name="cf_wallpapers_hint">Browse, manage, and transfer vehicle wallpapers</string>
     <string name="cf_audio">Vehicle audio</string>
     <string name="cf_audio_hint">Audio list and current vehicle volume</string>
     <string name="cf_services">Smart services</string>
     <string name="cf_services_hint">Service status and expiry</string>
     <string name="cf_logs">Diagnostic logs</string>
-    <string name="cf_logs_hint">Use the existing native log exporter</string>
+    <string name="cf_logs_hint">Export logs for troubleshooting</string>
     <string name="cf_cache">Cache and storage</string>
     <string name="cf_cache_hint">Inspect temporary cache and open system storage settings</string>
     <string name="cf_background">Background operation</string>
@@ -39,7 +37,7 @@
     <string name="cf_widgets">Home-screen widgets</string>
     <string name="cf_widgets_hint">Existing widgets and the system pin flow</string>
     <string name="cf_inductive">Proximity key</string>
-    <string name="cf_inductive_hint">Reuse native key-management and diagnostic activities</string>
+    <string name="cf_inductive_hint">Manage proximity keys and check the connection</string>
     <string name="cf_cast">Vehicle casting</string>
     <string name="cf_cast_hint">Connect to your vehicle and cast your phone screen</string>
     <string name="cf_need_account">Import and select an account on the home screen first.</string>
@@ -50,7 +48,7 @@
     <string name="cf_refreshing">Loading…</string>
     <string name="cf_refresh_hint">Only real API or native results are shown.</string>
     <string name="cf_empty">No records</string>
-    <string name="cf_empty_hint">The API returned no displayable records. This does not mean the feature is complete or the data is zero.</string>
+    <string name="cf_empty_hint">No records to show. This does not mean the value is zero.</string>
     <string name="cf_not_available">—</string>
     <string name="cf_result">Operation result</string>
     <string name="cf_request_failed">Request failed (%1$s)</string>
@@ -60,11 +58,11 @@
     <string name="cf_cancel">Cancel</string>
     <string name="cf_done">Done</string>
     <string name="cf_confirm_setting">Confirm vehicle setting change</string>
-    <string name="cf_confirm_setting_body">Vehicle: %1$s\nSetting: %2$s\nCurrent: %3$s\nChange to: %4$s\n\nA real command will be sent. It is only shown as confirmed when the server read-back matches.</string>
-    <string name="cf_write_verified">Server read-back confirmed the new value.</string>
-    <string name="cf_write_unconfirmed">The command was accepted, but read-back did not confirm it. Refresh to check; the vehicle may not have applied it.</string>
+    <string name="cf_confirm_setting_body">Vehicle: %1$s\nSetting: %2$s\nCurrent: %3$s\nChange to: %4$s\n\nConfirm to send the command and check the setting online.</string>
+    <string name="cf_write_verified">The new value was verified online.</string>
+    <string name="cf_write_unconfirmed">Request accepted, but the change is not confirmed. Refresh to check.</string>
     <string name="cf_value_changed">The server value changed. Nothing was sent; review and confirm again.</string>
-    <string name="cf_setting_hint">Only settings with current values returned by the API are shown. Confirm before writing; then read back. Unknown settings are not guessed or writable.</string>
+    <string name="cf_setting_hint">Only settings with a known current value can be changed. Confirm to send and verify.</string>
     <string name="cf_current_value">Current: %1$s; tap to change to: %2$s</string>
     <string name="cf_on">On</string>
     <string name="cf_off">Off</string>
@@ -95,7 +93,6 @@
     <string name="cf_history">History</string>
     <string name="cf_monthly">Monthly statistics</string>
     <string name="cf_details">Details</string>
-    <string name="cf_capabilities">Vehicle capabilities</string>
     <string name="cf_server_values">Current server settings</string>
     <string name="cf_soc">Charge</string>
     <string name="cf_voltage">Voltage</string>
@@ -130,26 +127,26 @@
     <string name="cf_volume">Volume</string>
     <string name="cf_unread">Unread messages: %1$s</string>
     <string name="cf_read_all">Mark all as read</string>
-    <string name="cf_read_all_confirm">Mark vehicle messages for the current account as read, then query the unread count again.</string>
-    <string name="cf_read_all_verified">Read-back confirmed: no unread messages.</string>
-    <string name="cf_tasks_readonly">Shows server task and sign-in state. It will not fake completion with telemetry requests or automatically post or sign in.</string>
+    <string name="cf_read_all_confirm">Mark this account\'s vehicle messages as read and refresh the unread count.</string>
+    <string name="cf_read_all_verified">No unread messages remain.</string>
+    <string name="cf_tasks_readonly">View task and check-in status. This page will not post or check in automatically.</string>
     <string name="cf_complete">Completed</string>
     <string name="cf_incomplete">Incomplete</string>
     <string name="cf_signed_today">Signed in today</string>
     <string name="cf_not_signed_today">Today\'s sign-in is not confirmed</string>
-    <string name="cf_native_tools">Native tools</string>
-    <string name="cf_open_ota">Open native instrument updater</string>
-    <string name="cf_ota_notice">File selection, validation, connection, and updating are handled by the existing native tool. Opening it does not flash firmware. Check the model, battery level, and firmware source before updating.</string>
+    <string name="cf_native_tools">Vehicle tools</string>
+    <string name="cf_open_ota">Open instrument update tool</string>
+    <string name="cf_ota_notice">Opening the tool does not start an update. Check the vehicle model, battery level, and firmware source first.</string>
     <string name="cf_open_keys">Open native key management</string>
     <string name="cf_open_inductive_diagnostics">Open native proximity diagnostics</string>
-    <string name="cf_native_failed">Could not open the native tool, or the account and vehicle do not meet its entry requirements.</string>
+    <string name="cf_native_failed">Could not open the tool. Check that your account and vehicle meet the requirements.</string>
     <string name="cf_open_wallpaper">Use native wallpaper transfer</string>
-    <string name="cf_wallpaper_hint">Select a list item to load its details. Native transfer requires complete, validated metadata; no successful delivery is fabricated.</string>
-    <string name="cf_wallpaper_metadata_missing">This wallpaper lacks valid metadata required by the native tool and cannot be transferred from here.</string>
-    <string name="cf_audio_readonly">This page can query existing audio and volume. Recording, uploading, and audio writes have not been migrated here.</string>
-    <string name="cf_export_logs">Export native logs</string>
-    <string name="cf_export_logs_confirm">Use the existing log exporter to save diagnostics to the system directory or a location you choose. Share only with trusted recipients.</string>
-    <string name="cf_exported">The native log exporter returned a save receipt.</string>
+    <string name="cf_wallpaper_hint">Tap a wallpaper for details. Only official wallpapers with complete, verified details can be transferred.</string>
+    <string name="cf_wallpaper_metadata_missing">This wallpaper is missing information needed for transfer and cannot be sent yet.</string>
+    <string name="cf_audio_readonly">View sounds and volume here. Recording, uploading, and editing are unavailable on this page.</string>
+    <string name="cf_export_logs">Export logs</string>
+    <string name="cf_export_logs_confirm">Logs are saved to a system folder or a location you choose. Share them only with people you trust.</string>
+    <string name="cf_exported">Logs saved.</string>
     <string name="cf_export_failed">Logs were not exported. Check storage access or try again.</string>
     <string name="cf_cache_size">Temporary cache</string>
     <string name="cf_cache_notice">Counts only this app\'s temporary cache, not account or vehicle data or other apps. Use system app settings to clear it.</string>
@@ -157,15 +154,15 @@
     <string name="cf_open_battery_settings">Open battery optimization settings</string>
     <string name="cf_battery_optimization">Battery optimization exemption</string>
     <string name="cf_notifications">App notifications</string>
-    <string name="cf_background_notice">Shows current system grants. Native background-policy editing has not been migrated; a system grant does not guarantee the process stays alive.</string>
+    <string name="cf_background_notice">These are system permissions; they do not guarantee continuous background operation.</string>
     <string name="cf_widgets_count">Widgets added: %1$d</string>
     <string name="cf_add_widget">Add 2 × 2 widget</string>
     <string name="cf_widget_request_sent">A pin request was sent to the launcher. Confirm it on the home screen; this does not mean the widget was added.</string>
     <string name="cf_widget_unsupported">This launcher cannot pin widgets from the app. Add one from the launcher\'s widget menu.</string>
-    <string name="cf_widget_notice">Reuses existing native widget providers. Refresh to recheck the number added.</string>
-    <string name="cf_cast_notice">The existing casting flow depends on the WebView bridge and screen-capture result callback and is not connected to this Compose entry yet. This page checks real permissions only; it does not claim casting has started.</string>
+    <string name="cf_widget_notice">Refresh to see how many widgets have been added.</string>
+    <string name="cf_cast_notice">This page checks casting permissions only. It cannot start casting.</string>
     <string name="cf_cast_permission">Native casting permissions</string>
-    <string name="cf_no_generic_data">The API returned no recognized fields. Refresh to try again.</string>
+    <string name="cf_no_generic_data">No data to display yet. Refresh and try again.</string>
     <string name="cf_number_unit">%1$s %2$s</string>
     <string name="cf_percent">%1$s%%</string>
     <string name="cf_unit_volts">V</string>
@@ -181,7 +178,6 @@
     <string name="cf_unit_mib">MiB</string>
     <string name="cf_unit_gib">GiB</string>
     <string name="coui_user_title">User</string>
-    <string name="coui_vehicle_props">Vehicle</string>
     <string name="coui_ride_analyse">Ride analysis</string>
     <string name="coui_points">Points</string>
     <string name="coui_sign_days">Sign-ins</string>
@@ -208,9 +204,8 @@
     <string name="me_service_none">Service status unknown</string>
     <string name="cf_clear_all">Clear all messages</string><string name="cf_clear_all_confirm">All messages of this account will be deleted permanently. Continue?</string><string name="cf_clear_all_verified">Messages cleared</string>
     <string name="cf_ota_check">Check for updates</string><string name="cf_ota_check_confirm">This asks the server whether dash firmware has an update.</string><string name="cf_ota_checked">Check submitted, refresh to see the result</string>
-    <string name="sv_no_service">No smart service record for this vehicle</string><string name="sv_vehicle">Vehicle</string><string name="sv_end_date">Expires on</string><string name="sv_days_left">Days left</string><string name="sv_activate_date">Activated</string><string name="sv_raw_status">Raw status</string><string name="sv_status_note">Only the expiry date is shown here; the raw status field cannot be treated as an on/off flag.</string>
-    <string name="vp_meter">Meter</string><string name="vp_ecu">Controller</string><string name="vp_hmi">Dash</string><string name="vp_ota_version">OTA version</string><string name="vp_model">Model</string><string name="vp_cloud_box">T-Box</string><string name="vp_activated">Activated</string>
-    <string name="ind_pair_mode">Pair vehicle (inductive unlock 2.0)</string><string name="ind_pair_hint">Grant Bluetooth, stay near the vehicle with it powered on, then connect and pair</string><string name="ind_twin_mode">Twin dash</string><string name="ind_twin_hint">Use the phone as a second dash to see keys and rides</string><string name="ind_note">Pairing and diagnostics run in the native page; key material is never uploaded.</string>
+    <string name="sv_no_service">No smart service record for this vehicle</string><string name="sv_vehicle">Vehicle</string><string name="sv_end_date">Expires on</string><string name="sv_days_left">Days left</string><string name="sv_activate_date">Activated</string><string name="sv_raw_status">Raw status</string><string name="sv_status_note">Expiry dates only; they do not confirm that a service is active.</string>
+    <string name="ind_pair_mode">Pair vehicle (inductive unlock 2.0)</string><string name="ind_pair_hint">Grant Bluetooth, stay near the vehicle with it powered on, then connect and pair</string><string name="ind_twin_mode">Twin dash</string><string name="ind_twin_hint">Use the phone as a second dash to see keys and rides</string><string name="ind_note">Bluetooth pairing and diagnostics run on this device. Key data is not uploaded.</string>
     <string name="me_vehicle_props">Vehicle</string>
     <string name="me_app_logs">App logs</string>
     <string name="coui_login_token">Token</string>

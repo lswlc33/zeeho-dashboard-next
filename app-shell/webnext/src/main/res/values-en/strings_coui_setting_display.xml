@@ -19,7 +19,6 @@
     <string name="csd_charge_power_hint">Adjust charging power. Available levels depend on the vehicle.</string>
     <string name="csd_phone_hours_missing">Switch state unknown. No reminder hours were reported; default hours will be used when setting it.</string>
     <string name="csd_account_ready">Account selected</string>
-    <string name="csd_feature_props">View vehicle details and supported features</string>
     <string name="csd_feature_ota">View firmware versions, update history and transfer tools</string>
     <string name="csd_feature_wallpapers">Browse wallpapers and vehicle transfer options</string>
     <string name="csd_feature_logs">Export diagnostic logs to help troubleshoot issues</string>

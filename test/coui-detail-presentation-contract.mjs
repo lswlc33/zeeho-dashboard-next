@@ -14,6 +14,8 @@ const firmware = kotlin('CouiInstrumentFirmwareInfo.kt');
 const details = kotlin('CouiDetails.kt');
 const dashboard = kotlin('CouiDashboard.kt');
 const catalog = kotlin('CouiFeatureCatalog.kt');
+const propertyCard = kotlin('CouiVehiclePropertiesCard.kt');
+const trailingValue = kotlin('CouiTrailingValue.kt');
 
 assert.match(ride, /CouiMapPrivacyButton\(visibility = mapVisibility, track = true\)/);
 assert.match(ride, /if \(mapVisibility\.shown\) \{\s*val trajectory = record\.optString\("trajectory"\)\s*val points = remember\(trajectory\) \{ rideDetailTrack\(trajectory\) \}\s*RideTrackMap\(points = points\)\s*\}/);
@@ -37,10 +39,17 @@ assert.match(details, /when \(sent\.data\) \{\s*true -> R\.string\.cif_check_has
 assert.match(firmware, /reply\?\.ok != true -> R\.string\.cf_read_failed\s*instrumentFirmwareRecordsEmpty\(reply\.data\) -> R\.string\.cif_empty_records\s*else -> R\.string\.cif_unknown_records/);
 assert.match(details, /summary = text\.takeUnless \{ inTail \}/);
 assert.match(details, /endActions = if \(inTail\) \{ \{ CouiTrailingValue\(text\) \} \} else null/);
-assert.match(details, /CouiPropertyValueRow\(stringResource\(R\.string\.coui_vin\), state\.selectedVin, showBelow = true\)/);
-const propertyCard = dashboard.slice(dashboard.indexOf('item("vehicle_props")'), dashboard.indexOf('item("background_card")'));
-assert.equal([...propertyCard.matchAll(/CouiPropertyValueRow\(/g)].length, 4);
-assert.match(propertyCard, /title = stringResource\(R\.string\.coui_vin\), value = vehicle\.vin, showBelow = true/);
+assert.doesNotMatch(dashboard, /onOpen\("vehicle_props"\)/);
+for (const source of [details, catalog, kotlin('CouiSettings.kt'), kotlin('CouiEndpoints.kt')]) {
+  assert.doesNotMatch(source, /"vehicle_props"/, 'Vehicle properties must not open a full page');
+}
+assert.deepEqual([...propertyCard.matchAll(/icon = COUIIcons\.(\w+)/g)].map(match => match[1]),
+  ['GridView', 'Scan', 'CloudFill', 'Months']);
+assert.match(propertyCard, /title = stringResource\(R\.string\.coui_vin\),\s*value = vehicle\.vin,/);
+assert.match(propertyCard, /endActions = \{ CouiTrailingValue\(text\) \}/);
+assert.doesNotMatch(propertyCard, /onClick|summary =|showBelow/);
+assert.match(trailingValue, /textAlign = TextAlign\.End/);
+assert.doesNotMatch(trailingValue, /maxLines|Ellipsis|softWrap\s*=\s*false/);
 const strings = locale => readFileSync(path.join(main, 'res', locale, 'strings_coui_instrument_firmware.xml'), 'utf8');
 const keys = source => [...source.matchAll(/(?:name="|R\.string\.)(cif_\w+)/g)].map(match => match[1]).sort();
 assert.deepEqual(keys(strings('values')), keys(strings('values-en')));

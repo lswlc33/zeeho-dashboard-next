@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 fun main() = runBlocking {
+    testMapViewport()
+    testTileQueue()
     val calls = AtomicInteger()
     var success = true
     var block: CountDownLatch? = null
@@ -53,4 +55,24 @@ fun main() = runBlocking {
     check(CouiAmapRegeo.address(31.3,121.5)=="fixture-address");settle()
     check(calls.get()==invalid+1){"清缓存后不能重新取地址"}
     println("PASS map cache: success hit, failure throttle, shared inflight, invalid coordinates and explicit clear; production Kotlin with fake HTTPS only")
+}
+
+private fun testTileQueue() {
+    val queue = CouiMapTileQueue<Int>(parallelism = 4)
+    val first = Any()
+    val next = Any()
+    check(queue.replace(first, listOf(1, 1, 2, 3, 4, 5, 6)) == listOf(1, 2, 3, 4))
+    repeat(100) { step ->
+        check(queue.replace(first, listOf(4, 100 + step, 200 + step)).isEmpty())
+    }
+    check(queue.complete(1) == listOf(199))
+    check(queue.complete(2) == listOf(299))
+    check(queue.complete(2).isEmpty())
+    check(queue.replace(next, listOf(400, 401, 402, 403, 404)).isEmpty())
+    queue.clear(first)
+    check(queue.complete(3) == listOf(400))
+    queue.clear(next)
+    for (request in listOf(4, 199, 299, 400)) check(queue.complete(request).isEmpty())
+    check(queue.replace(next, listOf(500, 501)) == listOf(500, 501))
+    println("PASS map queue: 100 viewport changes discard obsolete pending tiles; at most 4 inflight")
 }

@@ -19,7 +19,6 @@
     <string name="csd_charge_power_hint">调整充电功率，可选档位随车辆配置</string>
     <string name="csd_phone_hours_missing">当前开关状态未知；车辆未提供提醒时段，设置时将使用默认时段</string>
     <string name="csd_account_ready">已选择账号</string>
-    <string name="csd_feature_props">查看车辆资料与功能支持情况</string>
     <string name="csd_feature_ota">查看固件版本、升级记录与传输工具</string>
     <string name="csd_feature_wallpapers">浏览壁纸与车机传输选项</string>
     <string name="csd_feature_logs">导出诊断日志，便于排查问题</string>

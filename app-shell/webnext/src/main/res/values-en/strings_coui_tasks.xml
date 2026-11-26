@@ -7,7 +7,7 @@
     -->
     <string name="cat_task_none_short">No account selected</string>
     <string name="cat_task_quick">Finish all</string>
-    <string name="cat_task_quick_confirm">This signs in, then for each incomplete active task may publish a real post, like a plaza post, share it and claim points, and finally re-reads the official task list. The post may be publicly visible and is deleted only when the evidence uniquely matches; otherwise it is kept with a warning. Writes are never retried automatically, and passive tasks are never reported as complete.</string>
+    <string name="cat_task_quick_confirm">This checks in first, then attempts pending tasks: posting, liking, sharing, and claiming points. The post may be public. It is deleted only if we can identify it with certainty; otherwise, it is kept and you are notified. Actions are not retried automatically. Zeeho determines completion, and tasks requiring manual action are not marked complete.</string>
     <string name="cat_task_content_optional">Post content for this run (optional)</string>
     <string name="cat_task_action_complete">Finish</string>
     <string name="cat_task_section_active">Active tasks · incomplete</string>

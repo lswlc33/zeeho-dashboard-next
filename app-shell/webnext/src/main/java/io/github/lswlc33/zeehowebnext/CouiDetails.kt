@@ -490,35 +490,7 @@ fun CouiFeaturePage(
                     FeatureRecords(results["signin_info"]?.data, commonFields)
                 }
             }
-            "settings", "vehicle_props" -> {
-                if (id == "vehicle_props") {
-                    // 原版车辆属性页：四个部件版本 tile（BMS/ECU/HMI/OTA）+ 车型 + VIN + 云盒版本 + 激活日期。
-                    // 之前这里是通用字段平铺，没有部件 tile。
-                    item(key = "props") {
-                        val home = state.obj("vehicle_home")
-                        // 真实来源是 iotProperties 数组：identify 以 _Firmware 结尾的项才是部件版本
-                        // （原版 model.js:641-643 就是这么筛的）。vehicle_home 没有 firmware[] 字段，
-                        // 之前按那个名字取，四格永远是「—」。
-                        val iot = home.optJSONArray("iotProperties")?.couiObjects().orEmpty()
-                        fun fw(key: String) = iot.firstOrNull { it.optString("identify") == key }
-                            ?.optString("value").orEmpty()
-                        FeatureCard {
-                            item { CouiPropertyValueRow(stringResource(R.string.vp_meter), fw("BMS_Firmware")) }
-                            item { CouiPropertyValueRow(stringResource(R.string.vp_ecu), fw("ECU_Firmware")) }
-                            item { CouiPropertyValueRow(stringResource(R.string.vp_hmi), fw("HMI_Firmware")) }
-                            item { CouiPropertyValueRow(stringResource(R.string.vp_ota_version), home.optString("otaVersion")) }
-                            item { CouiPropertyValueRow(stringResource(R.string.vp_model),
-                                home.optString("vehicleType").ifBlank { home.optString("type") }.ifBlank { home.optString("typeName") }) }
-                            item { CouiPropertyValueRow(stringResource(R.string.coui_vin), state.selectedVin, showBelow = true) }
-                            item { CouiPropertyValueRow(stringResource(R.string.vp_cloud_box), fw("TBOX_Firmware")) }
-                            item { CouiPropertyValueRow(stringResource(R.string.vp_activated), home.optString("activationDate")) }
-                        }
-                    }
-                    item(key = "capabilities") {
-                        PreferenceCategory(title = stringResource(R.string.cf_capabilities))
-                        FeatureRecords(results["vehicle_set_items"]?.data, commonFields)
-                    }
-                }
+            "settings" -> {
                 item(key = "settings") {
                     PreferenceCategory(title = stringResource(R.string.cf_server_values))
                     FeatureCard {
@@ -790,7 +762,6 @@ private fun featureReads(id: String, date: LocalDate, page: Int, wallpaperId: St
         "messages" -> listOf(FeatureRead("msg_list", mapOf("page" to page.toString(), "pageSize" to "20")), FeatureRead("msg_unread"))
         "tasks" -> listOf(FeatureRead("integral_tasks"), FeatureRead("signin_count"), FeatureRead("signin_info", dates))
         "settings" -> listOf(FeatureRead("vehicle_set_info"))
-        "vehicle_props" -> listOf(FeatureRead("vehicle_props"), FeatureRead("vehicle_set_items"), FeatureRead("vehicle_set_info"))
         "ota" -> listOf(FeatureRead("ota_info"), FeatureRead("ota_records"))
         "wallpapers" -> listOf(FeatureRead("wallpaper_page", mapOf("pageNum" to page.toString(), "pageSize" to "20"))) +
             if (wallpaperId.isBlank()) emptyList() else listOf(FeatureRead("wallpaper_detail", mapOf("wallpaperId" to wallpaperId)))

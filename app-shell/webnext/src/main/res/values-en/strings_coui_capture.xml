@@ -40,7 +40,7 @@
     <string name="ccap_step3">3. In the Zeeho app open Me → Check-in: that h5 request carries the token.</string>
     <string name="ccap_step4">4. Come back here, the token is shown masked — tap "Import as account" to save and switch.</string>
     <string name="ccap_how_title">How this capture works</string>
-    <string name="ccap_how_body">No root and no certificate needed: the Zeeho h5 page carries the token in a plaintext request, so the local proxy only has to read that one request. While capturing, a temporary VPN routes this device\'s traffic into a local forwarder (only plaintext requests to h5.zeehoev.com are parsed, everything else is passed through untouched; nothing is modified or uploaded). The VPN is torn down automatically after a result or a failure, and you can tap "Stop capture" at any time to restore the network immediately.</string>
+    <string name="ccap_how_body">No root or certificate is needed. The temporary VPN forwards traffic locally and reads only the Zeeho check-in request. It does not modify other traffic or upload captured data. It closes after completion or failure; you can also stop it manually.</string>
     <string name="ccap_diag">Diagnostics</string>
     <string name="ccap_diag_view">View diagnostics log</string>
     <string name="ccap_diag_hint">The log records connections and request structure only, never the token itself</string>
@@ -53,7 +53,7 @@
     <string name="ccap_vpn_denied">You denied the VPN consent</string>
     <string name="ccap_vpn_unavailable">Cannot open the VPN consent screen</string>
     <string name="ccap_not_installed">Zeeho app (com.cfmoto) is not installed</string>
-    <string name="ccap_intro">How it works: when the Zeeho sign-in page fails to load, the failing URL carries the token. While capturing, the VPN briefly takes over networking and only parses Zeeho sign-in requests; it is removed automatically when done.</string>
+    <string name="ccap_intro">Import a sign-in credential from the Zeeho check-in page. The temporary VPN forwards this device\'s traffic, reads only the Zeeho check-in request, and closes after the capture ends.</string>
     <string name="ccap_step1_title">Open the Zeeho app and go to Me</string>
     <string name="ccap_step2_title">Turn on the VPN, then tap Check-in</string>
     <string name="ccap_step2_hint">Stay on the “page cannot be opened” screen and long-press to copy its address.</string>

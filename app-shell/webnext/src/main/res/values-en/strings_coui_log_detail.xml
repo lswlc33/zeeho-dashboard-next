@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cld_preview_copy">Preview only. You can copy the full response saved in the log.</string>
-    <string name="cld_preview_export">Preview only. Export the app log to read everything it retained.</string>
+    <string name="cld_preview_export">Preview only. Export the app log to read the retained entries.</string>
     <string name="cld_response_omitted">This log retained the response summary only. The body was not saved.</string>
 </resources>

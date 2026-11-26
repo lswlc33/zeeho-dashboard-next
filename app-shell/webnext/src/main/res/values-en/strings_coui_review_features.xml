@@ -4,11 +4,11 @@
     <string name="cfr_task_prize_claiming">Claiming…</string>
     <string name="cfr_task_prize_claimed">Reward claimed</string>
     <string name="cfr_task_prize_result">Reward claimed: %1$s</string>
-    <string name="cfr_task_prize_already">Today’s reward has already been claimed. No duplicate request was sent.</string>
-    <string name="cfr_task_prize_failed">Reward claim failed or could not be confirmed. Refresh and try again.</string>
+    <string name="cfr_task_prize_already">Already claimed today. No duplicate request was sent.</string>
+    <string name="cfr_task_prize_failed">Claim not confirmed. Refresh and check before retrying.</string>
     <string name="cfr_task_prize_unavailable">Unable to verify today’s reward eligibility. Refresh and try again.</string>
     <string name="cfr_task_prize_not_today">The server has no reward available for today. No claim request was sent.</string>
-    <string name="cfr_task_prize_day_changed">The date changed in Beijing. Refresh to verify reward eligibility again.</string>
+    <string name="cfr_task_prize_day_changed">A new day started in Beijing. Refresh before claiming.</string>
     <string name="cfr_audio_loading">Loading audio market…</string>
     <string name="cfr_audio_processing">Processing…</string>
 </resources>

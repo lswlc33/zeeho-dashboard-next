@@ -10,6 +10,7 @@ import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -146,6 +147,45 @@ private suspend fun speedReview(root: File, route: String) = coroutineScope {
     println("PASS Home 限速实际回调及 Repository：$route")
 }
 
+private suspend fun profileBatchReview(root: File) = coroutineScope {
+    val fixture = ReviewFixture(root, "profile-batch")
+    val repository = fixture.repository
+    val endpoints = setOf("analyse", "service_recharge", "account_uid_like", "integral_total")
+    val arrived = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    val started = mutableSetOf<String>()
+    fixture.transport.intercept = { request ->
+        if (request.endpoint.id !in endpoints) null else {
+            started += request.endpoint.id
+            if (started == endpoints) arrived.complete(Unit)
+            release.await()
+            if (request.endpoint.id == "service_recharge") throw IllegalStateException("fixture failure")
+            null
+        }
+    }
+    val batch = launch { repository.refreshProfileSummary(0, 0) }
+    try { withTimeout(3_000) { arrived.await() } } finally { release.complete(Unit) }
+    batch.join()
+    val firstCalls = fixture.transport.calls.filter { it.endpoint.id in endpoints }
+    expectReview(firstCalls.size == endpoints.size, "all four reads start before any reply")
+    expectReview(firstCalls.filter { it.endpoint.id in setOf("analyse", "service_recharge") }.all { it.token == owner.token },
+        "vehicle reads keep the captured owner")
+    expectReview(firstCalls.filter { it.endpoint.id !in setOf("analyse", "service_recharge") }.all { it.token == viewer.token },
+        "account reads keep the captured viewer")
+    expectReview(repository.state.value.responses.keys.containsAll(endpoints - "service_recharge"), "one failed read does not suppress siblings")
+    fixture.transport.calls.clear()
+    fixture.transport.intercept = null
+    repository.refreshProfileSummary(0, 0, includePoints = false)
+    expectReview(fixture.transport.calls.map { it.endpoint.id }.toSet() == endpoints - "integral_total",
+        "pull-refresh does not fetch points twice")
+    repository.selectVehicle(carB.vin)
+    expectReview(repository.state.value.vehicleEpoch != 0L, "the live vehicle generation changed")
+    fixture.transport.calls.clear()
+    repository.refreshProfileSummary(0, 0)
+    expectReview(fixture.transport.calls.none { it.endpoint.id in endpoints }, "stale UI generation cannot start profile reads")
+    println("PASS Profile summary: four concurrent, independent reads with captured identities")
+}
+
 private fun namesReview() {
     val account = viewer.copy(name = "保留备注", confirmedName = "持久新昵称")
     val state = CouiState(accounts = listOf(account, owner), currentAccountId = account.id)
@@ -180,6 +220,7 @@ fun main(args: Array<String>) = runBlocking {
             nearbyReview(root)
             for (route in listOf("unchanged", "switch", "roundtrip", "account-roundtrip")) speedReview(root, route)
             namesReview()
+            profileBatchReview(root)
         }
         "nearby" -> nearbyReview(root)
         "speed-switch" -> speedReview(root, "switch")

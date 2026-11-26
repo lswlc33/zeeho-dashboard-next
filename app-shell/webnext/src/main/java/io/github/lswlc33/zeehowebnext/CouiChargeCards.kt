@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -187,6 +188,7 @@ internal fun chargeEta(points: List<JSONObject>, nowMs: Long = System.currentTim
 }
 
 /** 卡头时间：原版 fmtClock（跨天加「明天」）。 */
+@Composable
 internal fun chargeClock(atMs: Long): String {
     val calendar = java.util.Calendar.getInstance().apply { timeInMillis = atMs }
     val hm = String.format(java.util.Locale.ROOT, "%02d:%02d",
@@ -196,20 +198,20 @@ internal fun chargeClock(atMs: Long): String {
         set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
         add(java.util.Calendar.DAY_OF_YEAR, 1)
     }
-    return if (atMs >= tomorrowStart.timeInMillis) "明天 $hm" else hm
+    return if (atMs >= tomorrowStart.timeInMillis) stringResource(R.string.home_charge_tomorrow, hm) else hm
 }
 
 /** 相对时间（原版 M.relTime）：刚刚 / N 分钟前 / N 小时前 / N 天前。 */
+@Composable
 internal fun homeRelativeTime(atMs: Long, nowMs: Long = System.currentTimeMillis()): String {
     val minutes = ((nowMs - atMs) / 60000.0).coerceAtLeast(0.0)
     return when {
-        minutes < 1 -> "刚刚"
-        minutes < 60 -> "${minutes.toInt()} 分钟前"
-        minutes < 60 * 24 -> "${(minutes / 60).toInt()} 小时前"
-        else -> "${(minutes / (60 * 24)).toInt()} 天前"
+        minutes < 1 -> stringResource(R.string.home_charge_just_now)
+        minutes < 60 -> minutes.toInt().let { pluralStringResource(R.plurals.home_charge_minutes_ago, it, it) }
+        minutes < 60 * 24 -> (minutes / 60).toInt().let { pluralStringResource(R.plurals.home_charge_hours_ago, it, it) }
+        else -> (minutes / (60 * 24)).toInt().let { pluralStringResource(R.plurals.home_charge_days_ago, it, it) }
     }
 }
-
 /**
  * 「正在充电」卡（原版 charge-card）：只在充电中显示。
  *
@@ -677,7 +679,3 @@ internal fun CouiRecentChargeCard(
     }
     CouiChargeHistorySheet(repository, history) { history = false }
 }
-
-/** 当前读数只认有限数；充电卡不能依赖首页的私有展示函数。 */
-private fun chargeCardNumber(row: JSONObject, vararg keys: String): Double? =
-    keys.firstNotNullOfOrNull { historyNumber(row.opt(it)) }

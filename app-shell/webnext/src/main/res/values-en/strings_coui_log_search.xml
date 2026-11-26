@@ -4,5 +4,5 @@
     <string name="clog_search_count">Scanned %2$d entries, %1$d matches</string>
     <string name="clog_search_limit">Reached the local scan limit of %1$d entries. Older entries are outside these results.</string>
     <string name="clog_search_failed">Search interrupted. Results are incomplete; refresh to retry.</string>
-    <string name="clog_search_changed">The journal changed or the cursor expired. Old results were discarded; refresh to search again.</string>
+    <string name="clog_search_changed">The log changed. Refresh and search again.</string>
 </resources>

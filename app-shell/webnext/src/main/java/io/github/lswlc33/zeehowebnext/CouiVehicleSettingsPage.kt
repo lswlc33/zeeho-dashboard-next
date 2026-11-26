@@ -277,7 +277,8 @@ fun CouiVehicleSettingsPage(
     val vehicleIdentity = listOf(state.accountEpoch.toString(), state.vehicleEpoch.toString(),
         state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(),
         state.vehicle?.ownerAccountId.orEmpty(), vin)
-    val snackbar = remember { SnackbarHostState() }
+    val appFeedback = LocalCouiAppFeedback.current
+    val snackbar = appFeedback ?: remember { SnackbarHostState() }
     var capabilities by remember(vehicleIdentity) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var chargeOptions by remember(vehicleIdentity) { mutableStateOf<List<CouiVehicleSettingPolicy.ChargePowerOption>>(emptyList()) }
     var editor by remember(vehicleIdentity) { mutableStateOf<VehicleSetting?>(null) }
@@ -507,10 +508,7 @@ fun CouiVehicleSettingsPage(
             }
             if (!validIdentity(write)) { status = context.getString(R.string.cv_stale); return }
             if (!CouiVehicleSettingPolicy.writeAccepted(sent.ok, sent.data)) {
-                status = if (sent.data == false) context.getString(R.string.cv_toast_failed)
-                    else sent.message.ifBlank { context.getString(R.string.cv_unconfirmed) }
-                // 用户要求：写入失败要有 Toast（不能只在页面里悄悄显示一行状态）。
-                android.widget.Toast.makeText(context, R.string.cv_toast_failed, android.widget.Toast.LENGTH_SHORT).show()
+                status = context.getString(R.string.cv_toast_failed)
                 return
             }
             status = context.getString(R.string.cv_accepted)
@@ -547,16 +545,11 @@ fun CouiVehicleSettingsPage(
                 }
                 if (verified) break
             }
-            status = context.getString(if (verified) R.string.cv_verified else R.string.cv_unconfirmed) +
+            status = context.getString(if (verified) R.string.cv_verified else R.string.cv_toast_not_applied) +
                 if (sideChanges.isEmpty()) "" else "\n" + context.getString(R.string.cv_side_changed, sideChanges.joinToString("、") { context.getString(settingFieldTitle(it)) })
-            // 用户要求：发送成功但回读值与目标不一致（等于没改成功）也要 Toast 提示。
-            if (!verified) {
-                android.widget.Toast.makeText(context, R.string.cv_toast_not_applied, android.widget.Toast.LENGTH_SHORT).show()
-            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
             status = context.getString(R.string.cv_unconfirmed)
-            android.widget.Toast.makeText(context, R.string.cv_toast_failed, android.widget.Toast.LENGTH_SHORT).show()
         }
         finally { writing = false; writingKey = "" }
     }
@@ -574,7 +567,8 @@ fun CouiVehicleSettingsPage(
     // 下拉刷新令牌：isRefreshing 一定能翻转，不会把页面卡在 Refreshing。
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || writing) { reload++ }
 
-    CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier, snackbarHostState = snackbar,
+    CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier,
+        snackbarHostState = snackbar.takeIf { appFeedback == null },
         actions = { CouiCommonTopBarActions(state = state, bar = topBar) },
         // 车辆设置页也支持下拉刷新：重新读 vehicle_set_items / vehicle_set_info。
         // 写入过程中不放开刷新，避免回读值把正在确认的那一项冲掉。

@@ -45,7 +45,6 @@ internal object CouiEndpoints {
         e("msg_read_all", "/v1.0/mine/cfmotoservermine/app/Message/read", query = mapOf("messageKind" to "3")),
         e("msg_del_all", "/v1.0/mine/cfmotoservermine/app/Message/delete", query = mapOf("messageKind" to "3")),
         e("vehicle_home", "/v1.0/app/cfmotoserverapp/vehicleHomePageV2/{vin}"),
-        e("vehicle_props", "/v1.0/app/cfmotoserverapp/carSet", query = mapOf("carUserId" to "{carUid}", "vinNo" to "{vin}", "virtualFlag" to "0")),
         e("battery_info", "/v1.0/app/cfmotoserverapp/batteryInfo/{vin}"),
         e("tire_monitor", "/v1.0/app/cfmotoserverapp/app/vehicle/tire/monitoring", query = mapOf("sensorType" to "EXTERNAL", "vinNo" to "{vin}")),
         e("tire_stats_24h", "/cfmotoserverapp/H5/vehicle/tire/statistics", h5 = true, query = mapOf("sensorType" to "EXTERNAL", "timePeriodType" to "1", "vinNo" to "{vin}")),

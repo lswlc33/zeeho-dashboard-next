@@ -50,7 +50,7 @@
     <string name="cb_coverage">实际覆盖 %1$s · 缺测 %2$s</string>
     <string name="cb_curve">充电曲线</string>
     <string name="cb_samples">共 %1$d 条采样</string>
-    <string name="cb_spec_note">请填写铭牌上的整包规格。双电仅影响统计展示，原始采样保持原样。</string>
+    <string name="cb_spec_note">请填写铭牌上的整包规格。双电仅调整统计显示，不改动原始记录。</string>
     <string name="cb_rated_voltage">额定电压（V）</string>
     <string name="cb_rated_capacity">额定容量（Ah）</string>
     <string name="cb_series">电芯串数（1–40，可留空）</string>
@@ -72,7 +72,7 @@
     <string name="cb_driven">充后已行驶</string>
     <string name="cb_used">充后已用电量</string>
     <string name="cb_per10">每 10%% 电量行驶</string>
-    <string name="cb_range_note">剩余里程按上次充电后的每 10% 行程估算，保留 5% 底电。</string>
+    <string name="cb_range_note" formatted="false">按上次充电后每 10% 电量行驶的里程估算，预留 5% 电量。</string>
     <string name="cb_open_records">查看充电记录</string>
     <string name="cb_ocv_soc_axis">纵轴电量：0–100%</string>
 </resources>

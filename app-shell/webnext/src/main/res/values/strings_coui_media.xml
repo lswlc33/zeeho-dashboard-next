@@ -16,7 +16,7 @@
     <string name="cm_cast_open_failed">暂时无法打开车机投屏，请重试。</string>
     <string name="cm_cast_guide">先停车，在车机打开投屏页面。可粘贴自己的车机二维码文本并校验，或先连接车机 Wi-Fi；再授权附近设备和屏幕录制，最后确认开始。</string>
     <string name="cm_cast_confirm">确认开始整屏投屏</string>
-    <string name="cm_cast_privacy">将通过已有原生投屏服务发送手机画面。画面可能包含通知和账号资料，请先关闭私密页面。请仅连接自己的车机；开始请求不代表车机已经显示画面，可随时使用停止按钮或系统通知停止。</string>
+    <string name="cm_cast_privacy">手机画面会发送到车机，可能包含通知或账号信息。请只连接自己的车机，并先关闭私密页面。开始请求不代表车机已显示；可用停止按钮或系统通知结束投屏。</string>
     <string name="cm_cast_requested">已请求开始，请以真实连接阶段和发送统计为准。</string>
     <string name="cm_cast_failed">投屏服务未受理本次开始请求，请检查权限和车机连接。</string>
     <string name="cm_stop_requested">已请求停止，正在等待服务释放资源。</string>
@@ -26,7 +26,7 @@
     <string name="cm_pairing_validate">校验配对信息</string>
     <string name="cm_pairing_invalid">配对信息不完整、格式无效或连接模式不支持。</string>
     <string name="cm_pairing_valid">配对信息已校验</string>
-    <string name="cm_pairing_optional">配对凭据仅保留在当前页面内存，不写日志或备份。未输入二维码时，服务只尝试已经连接且通过原生校验的车机 Wi-Fi。</string>
+    <string name="cm_pairing_optional">配对信息只在此页临时使用，不写入日志或备份。未填写二维码时，仅尝试已连接且通过验证的车机 Wi-Fi。</string>
     <string name="cm_permissions">系统授权</string>
     <string name="cm_request_permissions">申请投屏所需权限</string>
     <string name="cm_permissions_ready">系统运行权限已授予。</string>
@@ -48,7 +48,7 @@
     <string name="cm_sent_bytes">已发送字节</string>
     <string name="cm_fps">平均帧率</string>
     <string name="cm_error_code">服务错误码</string>
-    <string name="cm_status_notice">此处每秒读取原生服务快照。已发送帧和连接状态不证明车机实际画面正常，请在车机上确认。离开页面不等于停止正在运行的投屏。</string>
+    <string name="cm_status_notice">连接或发送画面不代表车机已显示，请在车机上确认。离开此页不会停止投屏。</string>
     <string name="cm_phase_idle">空闲</string>
     <string name="cm_phase_provisioning">正在组网</string>
     <string name="cm_phase_handshaking">正在握手</string>
@@ -76,20 +76,20 @@
     <string name="cm_delete_title">确认删除音效</string>
     <string name="cm_delete_body">将真实删除「%1$s」，删除后无法恢复。操作后会重新读取音效列表。</string>
     <string name="cm_delete_failed">服务器未接受删除，请刷新列表核对。</string>
-    <string name="cm_delete_verified">回读确认：该音效已不在当前列表中。</string>
-    <string name="cm_delete_unconfirmed">删除请求已发送，但回读尚未确认，请刷新核对后再操作。</string>
+    <string name="cm_delete_verified">已核对，列表中已无此音效。</string>
+    <string name="cm_delete_unconfirmed">删除请求已发送，结果待确认。请先刷新列表。</string>
     <string name="cm_stale">账号或车辆已变化，旧操作结果已丢弃，请重新打开页面。</string>
     <string name="cm_volume">车辆音量</string>
     <string name="cm_current_volume">服务端当前音量</string>
     <string name="cm_volume_value">目标音量</string>
     <string name="cm_volume_hint">输入 0–100 的整数</string>
     <string name="cm_volume_apply">确认修改音量</string>
-    <string name="cm_volume_contract">使用已抓包确认的 soundSize 接口。写入之前检查当前值，写入之后最多回读三次；回读一致只表示服务端值一致。</string>
+    <string name="cm_volume_contract">修改前先读取音量，发送后最多核对三次。结果仅代表云端设置，不代表车辆已生效。</string>
     <string name="cm_volume_confirm_title">确认写入车辆音量</string>
-    <string name="cm_volume_confirm_body">将车辆音量从 %1$d 改为 %2$d。将真实发送设置，只有服务端回读一致才显示已确认。</string>
+    <string name="cm_volume_confirm_body">将音量从 %1$d 调至 %2$d。确认后发送，并核对云端设置。</string>
     <string name="cm_volume_changed">服务端音量已经变化，本次未发送；请重新确认。</string>
     <string name="cm_volume_failed">音量设置未被受理，请刷新核对。</string>
-    <string name="cm_volume_verified">服务端回读已确认目标音量。</string>
+    <string name="cm_volume_verified">已核对云端音量设置。</string>
     <string name="cm_volume_unconfirmed">指令结果尚未确认，请刷新核对；不代表车机已生效。</string>
     <string name="cm_upload">本地音效文件</string>
     <string name="cm_choose_audio">选择本地音频</string>
@@ -97,11 +97,11 @@
     <string name="cm_audio_name_hint">1–30 个字符</string>
     <string name="cm_file_info">文件大小：%1$d 字节；时长：%2$d 秒</string>
     <string name="cm_file_invalid">文件须是有效音频、不超过 200000 字节且时长不超过 60 秒。</string>
-    <string name="cm_upload_contract_blocked">已接入系统文件选择与真实文件校验。上传暂未开放：旧实现的 multipart 文件 part 名仍标记为待抓包校准，此页不会按猜测字段发送或假装上传成功。</string>
-    <string name="cm_upload_requires_contract">等待已核验的原生 multipart 上传契约。</string>
+    <string name="cm_upload_contract_blocked">可选择并检查文件，暂不支持上传。</string>
+    <string name="cm_upload_requires_contract">暂不支持从此处上传。</string>
     <string name="cm_quality_auto">自动（推荐）</string><string name="cm_step_wifi">连接车机 Wi-Fi</string><string name="cm_step_projection">允许录屏</string><string name="cm_step_display">车机显示画面</string><string name="cm_diagnostics">诊断信息</string><string name="cm_forget">忘掉这个车机</string>
     <string name="cm_profile_forgotten">已清除本页保存的配对信息</string><string name="cm_diag_shown">诊断信息已刷新</string>
-    <string name="cm_upload_hint">选择音频文件（不超过 200KB），命名后上传到车机</string><string name="cm_upload_send">上传音效</string><string name="cm_upload_once_hint">同一文件同一名称只提交一次；结果未知时请刷新列表确认，不会自动重发</string><string name="cm_upload_stale">账号或车辆已变化，已丢弃本次上传</string><string name="cm_upload_failed">服务器未接受这次上传</string><string name="cm_upload_unknown">上传结果未知，请刷新列表确认后再决定是否重试</string><string name="cm_upload_verified">上传成功，列表已出现这个音效</string><string name="cm_upload_unconfirmed">已提交，但列表暂未回读到该音效，请稍后刷新确认</string>
+    <string name="cm_upload_hint">选择音频文件（不超过 200KB），命名后上传到车机</string><string name="cm_upload_send">上传音效</string><string name="cm_upload_once_hint">同一文件同一名称只提交一次；结果未知时请刷新列表确认，不会自动重发</string><string name="cm_upload_stale">账号或车辆已变化，已丢弃本次上传</string><string name="cm_upload_failed">服务器未接受这次上传</string><string name="cm_upload_unknown">上传结果未知，请刷新列表确认后再决定是否重试</string><string name="cm_upload_verified">上传成功，列表已出现这个音效</string><string name="cm_upload_unconfirmed">已提交，列表暂未显示此音效。请稍后刷新。</string>
     <string name="cm_clip_start">片段起点</string><string name="cm_clip_end">片段终点</string><string name="cm_clip_apply">按区间重新编码</string><string name="cm_clip_hint">只能取 %1$d 秒以内，编码后超过 200KB 会如实报失败</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">这个区间编码失败（可能超 200KB 或编码器不支持该音频），未替换当前文件</string><string name="cm_record_start">现场录音</string><string name="cm_record_stop">结束录音</string><string name="cm_record_hint">录一段现场人声，结束后直接作为本次上传的文件</string><string name="cm_record_failed">录音失败或文件无效（过短、超 200KB、或编码器不支持），未使用</string>
     <string name="am_use_downloading">正在下载…</string>
     <string name="am_retry_hint">点击重试</string>
