@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +35,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -43,16 +45,22 @@ import io.github.lswlc33.zeehowebnext.cast.CastP2pLink
 import io.github.lswlc33.zeehowebnext.cast.CastProfile
 import io.github.lswlc33.zeehowebnext.cast.CastService
 import io.github.lswlc33.zeehowebnext.cast.CastTiers
-import io.github.lswlc33.zeehowebnext.cast.ZeehoCastBridge
 import io.github.lswlc33.zeehowebnext.cast.ZeehoCastShell
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.LoadingButton
 import io.github.suqi8.coui.kmp.basic.SegmentButton
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Copy
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
@@ -64,42 +72,56 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicLong
 
 class CouiCastActivity : ComponentActivity() {
-    private enum class WifiAction { AUTO, CHECK }
+    private enum class WifiAction { AUTO, START }
+    private data class WifiRequest(val action: WifiAction, val owner: NativeStore.Session)
+    private data class Feedback(val message: Int)
 
-    private var feedback by mutableStateOf(0)
+    private var feedback by mutableStateOf<Feedback?>(null, referentialEqualityPolicy())
+    private var confirmOwner by mutableStateOf<NativeStore.Session?>(null)
     private var pendingConsent by mutableStateOf(false)
     private var ownsProjection by mutableStateOf(false)
+    private var projectionOwner: NativeStore.Session? = null
     private var deliveredAt = 0L
     private var observedProjection = false
-    private var wifiAction: WifiAction? = null
+    private var wifiRequest: WifiRequest? = null
     private val wifiSerial = AtomicLong()
     private var autoLink: CastP2pLink? = null
     private var autoPending by mutableStateOf(false)
-    private var wifiReady by mutableStateOf(false)
+    private var wifiReady = false
     private var profile by mutableStateOf<CastProfile?>(null)
-    private var profileScope: NativeStore.Session? = null
-    private var pairingText by mutableStateOf("")
-    private var manualOpen by mutableStateOf(false)
+    private var vehicleScope by mutableStateOf<NativeStore.Session?>(null)
+    private var profileLoading by mutableStateOf(false)
+    private var profileAttempt by mutableStateOf(0)
+    private var autoAfterLookup: NativeStore.Session? by mutableStateOf(null)
+    private var manualMode by mutableStateOf(false)
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        val action = wifiAction
-        wifiAction = null
-        if (action == null || isFinishing || isDestroyed) return@registerForActivityResult
-        if (ZeehoCastShell.hasPermissions(this)) performWifiAction(action)
-        else report(R.string.cm_permissions_denied, "wifi-permissions-denied")
-    }
-    private val wifiSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (!isFinishing && !isDestroyed) refreshWifi()
+        val request = wifiRequest ?: return@registerForActivityResult
+        wifiRequest = null
+        if (isFinishing || isDestroyed) return@registerForActivityResult
+        syncVehicle()
+        if (request.owner !== vehicleScope || (request.action == WifiAction.AUTO && manualMode)) return@registerForActivityResult
+        if (ZeehoCastShell.hasPermissions(this)) {
+            if (request.action == WifiAction.AUTO) connectWifi() else requestStart()
+        } else report(R.string.cm_permissions_denied, "wifi-permissions-denied")
     }
     private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (!pendingConsent || isFinishing || isDestroyed) return@registerForActivityResult
         pendingConsent = false
-        ownsProjection = refreshWifi() && result.resultCode == Activity.RESULT_OK && result.data != null &&
+        if (!NativeStore.sameVehicle(this, projectionOwner)) {
+            projectionOwner = null
+            report(R.string.cmc_vehicle_changed, "projection-owner-changed")
+            return@registerForActivityResult
+        }
+        ownsProjection = result.resultCode == Activity.RESULT_OK && result.data != null &&
             CastService.deliverProjectionResult(this, result.resultCode, result.data)
         deliveredAt = SystemClock.elapsedRealtime()
         observedProjection = false
-        if (ownsProjection) report(R.string.cm_projection_pending, "projection-consent-delivered")
-        else report(R.string.cm_projection_denied, "projection-consent-not-delivered")
+        if (ownsProjection) CastService.record("projection-consent-delivered", JSONObject())
+        else {
+            projectionOwner = null
+            report(R.string.cm_projection_denied, "projection-consent-not-delivered")
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,7 +147,6 @@ class CouiCastActivity : ComponentActivity() {
                     if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
                     onDispose { }
                 }
-                SideEffect { protectCredentials(manualOpen || pairingText.isNotEmpty()) }
                 CompositionLocalProvider(LocalCOUIMaterialEffectEnabled provides true) { CastContent() }
             }
         }
@@ -133,12 +154,13 @@ class CouiCastActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshWifi()
+        syncVehicle()
+        if (!CastService.isSessionActive()) refreshWifi()
     }
 
     override fun onDestroy() {
         pendingConsent = false
-        wifiAction = null
+        wifiRequest = null
         releaseAutoLink()
         if (ownsProjection && !CastService.isSessionActive()) CastService.stopSession(this)
         super.onDestroy()
@@ -150,35 +172,37 @@ class CouiCastActivity : ComponentActivity() {
     }
 
     private fun report(message: Int, event: String, code: String? = null) {
-        feedback = message
+        feedback = Feedback(message)
         CastService.record(event, if (code == null) JSONObject() else JSONObject().put("code", code))
     }
 
-    private fun setTarget(target: CastProfile?, scope: NativeStore.Session? = null) {
-        releaseAutoLink()
-        profile = target
-        profileScope = scope
-        wifiReady = false
-        refreshWifi()
+    private fun syncVehicle() {
+        val previous = vehicleScope
+        if (previous != null && NativeStore.sameVehicle(this, previous)) return
+        val current = NativeStore.snapshot(this)
+        if (previous != null) {
+            releaseAutoLink()
+            profile = null
+            wifiReady = false
+            autoAfterLookup = null
+            confirmOwner = null
+            feedback = null
+            if (ownsProjection) {
+                CastService.stopSession(this)
+                ownsProjection = false
+                projectionOwner = null
+                report(R.string.cmc_vehicle_changed, "projection-owner-changed")
+            }
+        }
+        profileLoading = current.vehicleReady()
+        vehicleScope = current
     }
 
     private fun refreshWifi(): Boolean {
-        val captured = profileScope
-        if (captured != null && !NativeStore.sameVehicle(this, captured)) {
-            releaseAutoLink()
-            profile = null
-            profileScope = null
-            manualOpen = false
-        }
         val connected = ZeehoCastShell.hasPermissions(this) &&
             (CastP2pLink.isTargetWifiConnected(this, profile) || autoLink?.isTargetP2pConnected() == true)
-        if (wifiReady && !connected && !CastService.isSessionActive()) {
-            if (ownsProjection) CastService.stopSession(this)
-            ownsProjection = false
-            report(R.string.cmc_wifi_lost, "wifi-target-lost")
-        } else if (!wifiReady && connected) {
-            report(R.string.cmc_wifi_verified, "wifi-target-verified")
-        }
+        if (wifiReady && !connected) CastService.record("wifi-target-lost", JSONObject())
+        else if (!wifiReady && connected) CastService.record("wifi-target-verified", JSONObject())
         wifiReady = connected
         return connected
     }
@@ -191,26 +215,56 @@ class CouiCastActivity : ComponentActivity() {
         if (handoff) previous?.detachConnectedWifi() else previous?.stop()
     }
 
-    private fun requestWifi(action: WifiAction) {
-        if (CastService.isSessionActive() || pendingConsent || ownsProjection || wifiAction != null || profile == null) return
-        if (ZeehoCastShell.hasPermissions(this)) {
-            performWifiAction(action)
-        } else {
-            wifiAction = action
-            try { permissions.launch(ZeehoCastShell.missingPermissions(this)) }
-            catch (_: RuntimeException) {
-                wifiAction = null
-                report(R.string.cm_permissions_denied, "wifi-permissions-unavailable")
-            }
+    private fun requestWifiPermissions(action: WifiAction) {
+        val owner = vehicleScope ?: return
+        if (wifiRequest != null) return
+        wifiRequest = WifiRequest(action, owner)
+        try { permissions.launch(ZeehoCastShell.missingPermissions(this)) }
+        catch (_: RuntimeException) {
+            wifiRequest = null
+            report(R.string.cm_permissions_denied, "wifi-permissions-unavailable")
         }
     }
 
-    private fun performWifiAction(action: WifiAction) {
-        if (isFinishing || CastService.isSessionActive() || pendingConsent || ownsProjection) return
-        if (refreshWifi()) return
-        val target = profile ?: return
-        if (action == WifiAction.CHECK) {
-            report(R.string.cmc_wifi_unverified, "wifi-manual-route-unverified")
+    private fun currentProfile(): CastProfile? {
+        syncVehicle()
+        profile?.let { return it }
+        when {
+            vehicleScope?.vehicleReady() != true -> report(R.string.cmc_vehicle_required, "wifi-vehicle-required")
+            profileLoading -> report(R.string.cmc_loading_profile, "wifi-profile-pending")
+            else -> {
+                report(R.string.cmc_profile_unavailable, "wifi-profile-unavailable")
+                retryProfile()
+            }
+        }
+        return null
+    }
+
+    private fun retryProfile() {
+        if (profile == null && !profileLoading && vehicleScope?.vehicleReady() == true) {
+            profileLoading = true
+            profileAttempt++
+        }
+    }
+
+    private fun connectWifi() {
+        if (isFinishing || CastService.isSessionActive() || autoPending || manualMode) return
+        syncVehicle()
+        val owner = vehicleScope ?: return
+        val target = profile ?: run {
+            if (!owner.vehicleReady()) report(R.string.cmc_vehicle_required, "wifi-vehicle-required")
+            else {
+                autoAfterLookup = owner
+                retryProfile()
+            }
+            return
+        }
+        if (!ZeehoCastShell.hasPermissions(this)) {
+            requestWifiPermissions(WifiAction.AUTO)
+            return
+        }
+        if (refreshWifi()) {
+            report(R.string.cmc_wifi_verified, "wifi-already-connected")
             return
         }
         releaseAutoLink()
@@ -218,8 +272,11 @@ class CouiCastActivity : ComponentActivity() {
         val link = CastP2pLink(this, object : CastP2pLink.Callback {
             override fun onPhase(phase: String, reason: String) = runOnUiThread {
                 if (wifiSerial.get() == serial && phase == CastP2pLink.PHASE_WIFI_READY) {
+                    syncVehicle()
+                    if (wifiSerial.get() != serial) return@runOnUiThread
                     autoPending = false
-                    refreshWifi()
+                    if (refreshWifi()) report(R.string.cmc_wifi_verified, "wifi-auto-verified")
+                    else report(R.string.cmc_wifi_unverified, "wifi-auto-unverified")
                 }
             }
             override fun onError(code: String, detail: String) = runOnUiThread {
@@ -238,55 +295,78 @@ class CouiCastActivity : ComponentActivity() {
         }, wifiSerial)
         autoLink = link
         autoPending = true
-        report(R.string.cmc_wifi_connecting, "wifi-auto-requested")
+        CastService.record("wifi-auto-requested", JSONObject())
         link.connectWifi(target, serial)
     }
 
     private fun requestProjection() {
-        if (!refreshWifi() || pendingConsent || CastService.isSessionActive() || CastService.isProjectionReady()) return
+        if (pendingConsent || ownsProjection || CastService.isSessionActive() || CastService.isProjectionReady()) return
+        syncVehicle()
         val manager = getSystemService(MediaProjectionManager::class.java)
         if (manager == null) {
             report(R.string.cm_projection_denied, "projection-manager-unavailable")
             return
         }
-        manualOpen = false
-        pairingText = ""
-        protectCredentials(false)
+        projectionOwner = vehicleScope
         pendingConsent = true
-        report(R.string.cmc_projection_waiting, "projection-consent-requested")
+        CastService.record("projection-consent-requested", JSONObject())
         try { projection.launch(manager.createScreenCaptureIntent()) }
         catch (_: RuntimeException) {
             pendingConsent = false
+            projectionOwner = null
             report(R.string.cm_projection_denied, "projection-consent-unavailable")
         }
     }
 
-    private fun beginCast(tier: String) {
-        if (!refreshWifi() || !ownsProjection || !CastService.isProjectionReady() || CastService.isSessionActive()) return
-        val target = profile ?: return
-        val captured = profileScope ?: return
-        val app = applicationContext
+    private fun checkStart(requestPermissions: Boolean): CastProfile? {
+        if (CastService.isSessionActive()) return null
+        val target = currentProfile() ?: return null
+        if (!ZeehoCastShell.hasPermissions(this)) {
+            if (requestPermissions) requestWifiPermissions(WifiAction.START)
+            else report(R.string.cm_permissions_denied, "cast-wifi-permissions-missing")
+            return null
+        }
+        if (!refreshWifi()) {
+            report(R.string.cmc_wifi_unverified, "cast-target-wifi-required")
+            return null
+        }
+        if (!ownsProjection || !CastService.isProjectionReady()) {
+            val awaiting = pendingConsent || ownsProjection
+            report(if (awaiting) R.string.cmc_projection_waiting else R.string.cmc_projection_needed,
+                if (awaiting) "cast-projection-pending" else "cast-projection-required")
+            return null
+        }
+        return target
+    }
+
+    private fun requestStart() {
+        if (checkStart(requestPermissions = true) != null) confirmOwner = vehicleScope
+    }
+
+    private fun beginCast(tier: String, captured: NativeStore.Session) {
+        if (!NativeStore.sameVehicle(this, captured)) {
+            syncVehicle()
+            report(R.string.cmc_vehicle_changed, "cast-owner-changed")
+            return
+        }
+        val target = checkStart(requestPermissions = false) ?: return
         val options = JSONObject().put("profile", target.toJson()).put("requireConnectedTarget", true)
             .put("captureSource", "screen").put("frameFormat", "traditional").put("tier", tier)
         val started = CastService.startSession(this, options.toString()) {
-            if (captured.vehicleReady()) NativeStore.receiptState(captured) == 1
-            else NativeStore.sameVehicle(app, captured)
+            NativeStore.receiptState(captured) == 1
         }
         if (started) {
             releaseAutoLink(handoff = true)
             ownsProjection = false
+            projectionOwner = null
         }
-        report(if (started) R.string.cm_cast_requested else R.string.cm_cast_failed,
-            if (started) "cast-start-accepted" else "cast-start-rejected")
+        if (started) CastService.record("cast-start-accepted", JSONObject())
+        else report(R.string.cm_cast_failed, "cast-start-rejected")
     }
 
-    private fun copyCredential(label: Int, value: String) {
-        if (!manualOpen || CastService.isSessionActive() || CastService.isProjectionReady()) return
-        val captured = profileScope
-        if (captured != null && !NativeStore.sameVehicle(this, captured)) {
-            refreshWifi()
-            return
-        }
+    private fun copyCredential(target: CastProfile, label: Int, value: String) {
+        syncVehicle()
+        if (!manualMode || CastService.isSessionActive() || profile !== target) return
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return
         val clip = ClipData.newPlainText(getString(label), value)
         clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
@@ -299,12 +379,17 @@ class CouiCastActivity : ComponentActivity() {
         var status by remember { mutableStateOf(CastService.statusSnapshot()) }
         var logText by remember { mutableStateOf("") }
         var tier by remember { mutableStateOf(CastTiers.COMPATIBILITY) }
-        var confirm by remember { mutableStateOf(false) }
-        var invalid by remember { mutableStateOf(false) }
-        var lookup by remember { mutableStateOf<NativeStore.Session?>(null) }
-        val loggedVehicle = NativeStore.snapshot(this).vehicleReady()
-        LaunchedEffect(lookup) {
-            val captured = lookup ?: return@LaunchedEffect
+        val snackbar = remember { SnackbarHostState() }
+        val notice = feedback
+        LaunchedEffect(notice) {
+            if (notice != null) {
+                snackbar.showSnackbar(getString(notice.message))
+                if (feedback === notice) feedback = null
+            }
+        }
+        val owner = vehicleScope
+        LaunchedEffect(owner, profileAttempt) {
+            val captured = owner?.takeIf { it.vehicleReady() } ?: return@LaunchedEffect
             val target = withContext(Dispatchers.IO) {
                 if (!NativeStore.sameVehicle(this@CouiCastActivity, captured)) return@withContext null
                 // 不给这个读取传日志 Scope：vehicle_home 原响应可能带车机 Wi-Fi 凭据。
@@ -314,18 +399,22 @@ class CouiCastActivity : ComponentActivity() {
                         (!it.has("vin") || it.opt("vin") == captured.vin) }
                     ?.optString("wifiAddress")?.let { CastProfile.parse(it) }?.takeIf { it.ok }?.profile
             }
-            if (NativeStore.sameVehicle(this@CouiCastActivity, captured) && !CastService.isSessionActive()) {
-                if (target != null) {
-                    pairingText = ""
-                    setTarget(target, captured)
-                    invalid = false
-                    report(R.string.cm_pairing_valid, "wifi-vehicle-profile-ready")
-                } else report(R.string.cmc_profile_unavailable, "wifi-vehicle-profile-unavailable")
+            syncVehicle()
+            if (captured === vehicleScope) {
+                profile = target
+                profileLoading = false
+                if (!CastService.isSessionActive()) refreshWifi()
+                CastService.record(if (target != null) "wifi-vehicle-profile-ready" else "wifi-vehicle-profile-unavailable", JSONObject())
+                if (autoAfterLookup === captured) {
+                    autoAfterLookup = null
+                    if (target != null) connectWifi()
+                    else report(R.string.cmc_profile_unavailable, "wifi-auto-profile-unavailable")
+                }
             }
-            lookup = null
         }
         LaunchedEffect(Unit) {
             while (true) {
+                syncVehicle()
                 status = CastService.statusSnapshot()
                 if (!status.optBoolean("sessionActive")) refreshWifi()
                 if (ownsProjection) {
@@ -334,6 +423,7 @@ class CouiCastActivity : ComponentActivity() {
                     else if (observedProjection || SystemClock.elapsedRealtime() - deliveredAt > 8_000) {
                         CastService.stopSession(this@CouiCastActivity)
                         ownsProjection = false
+                        projectionOwner = null
                         report(R.string.cm_projection_denied, "projection-not-ready")
                     }
                 }
@@ -343,122 +433,96 @@ class CouiCastActivity : ComponentActivity() {
         }
         val active = status.optBoolean("sessionActive")
         val ready = status.optBoolean("projectionReady") && ownsProjection
-        val locked = active || pendingConsent || ownsProjection
-        val canChangeTarget = !locked && !autoPending && lookup == null
+        val confirmation = confirmOwner
         val phase = status.optString("phase")
+        SideEffect { protectCredentials(manualMode && profile != null) }
         CouiPage(
             title = stringResource(R.string.cm_cast_title),
             onBack = ::finish,
+            snackbarHostState = snackbar,
             overlays = {
                 CouiOverlayDialog(
-                    show = confirm,
+                    show = confirmation != null,
                     title = stringResource(R.string.cm_cast_confirm),
                     summary = stringResource(R.string.cm_cast_privacy),
-                    onDismissRequest = { confirm = false },
+                    onDismissRequest = { confirmOwner = null },
                 ) {
                     DialogButtonBar(
-                        negative = DialogButtonBarAction(stringResource(R.string.cm_cancel)) { confirm = false },
-                        positive = DialogButtonBarAction(stringResource(R.string.cm_start)) { confirm = false; beginCast(tier) },
+                        negative = DialogButtonBarAction(stringResource(R.string.cm_cancel)) { confirmOwner = null },
+                        positive = DialogButtonBarAction(stringResource(R.string.cm_start), recommended = true) {
+                            confirmOwner = null
+                            confirmation?.let { beginCast(tier, it) }
+                        },
                     )
                 }
             },
         ) {
             item(key = "wifi") {
                 PreferenceCategory(title = stringResource(R.string.cmc_step_wifi))
-                MediaCard {
-                    item { BasicComponent(summary = stringResource(R.string.cmc_wifi_prepare)) }
-                    if (loggedVehicle) item {
-                        BasicComponent(
-                            title = stringResource(R.string.cmc_load_profile),
-                            enabled = canChangeTarget,
-                            summary = if (lookup == null) "" else stringResource(R.string.cmc_loading_profile),
-                            onClick = { lookup = NativeStore.snapshot(this@CouiCastActivity).takeIf { it.vehicleReady() } },
-                        )
-                    }
-                    if (profile == null) item {
-                        InputPreference(
-                            value = pairingText,
-                            onValueChange = { pairingText = it.take(CastProfile.QR_MAX_CHARS); invalid = false },
-                            title = stringResource(R.string.cm_pairing_text),
-                            hint = stringResource(R.string.cm_pairing_hint),
-                            enabled = canChangeTarget,
-                            maxCount = CastProfile.QR_MAX_CHARS,
-                            errorMessage = if (invalid) stringResource(R.string.cm_pairing_invalid) else "",
-                        )
-                    }
-                    if (profile == null && pairingText.isNotBlank()) item {
-                        BasicComponent(title = stringResource(R.string.cm_pairing_validate), enabled = canChangeTarget, onClick = {
-                            val parsed = CastProfile.parse(pairingText)
-                            invalid = !parsed.ok
-                            if (parsed.ok) {
-                                setTarget(parsed.profile, NativeStore.snapshot(this@CouiCastActivity))
-                                pairingText = ""
-                                report(R.string.cm_pairing_valid, "wifi-qr-profile-ready")
+                SegmentButton(
+                    items = listOf(stringResource(R.string.cmc_wifi_auto), stringResource(R.string.cmc_wifi_manual)),
+                    selectedIndex = if (manualMode) 1 else 0,
+                    onSelectedIndexChange = {
+                        manualMode = it == 1
+                        if (manualMode && !CastService.isSessionActive()) {
+                            autoAfterLookup = null
+                            if (profile != null) protectCredentials(true)
+                            if (autoPending) releaseAutoLink()
+                            retryProfile()
+                        }
+                    },
+                    enabled = !active,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                )
+                if (!manualMode) {
+                    LoadingButton(
+                        text = stringResource(R.string.cmc_wifi_connect_now),
+                        onClick = ::connectWifi,
+                        enabled = !active,
+                        isLoading = autoPending || autoAfterLookup != null,
+                        modifier = castButtonModifier(),
+                    )
+                } else {
+                    val target = profile
+                    if (!active) {
+                        MediaCard {
+                            if (target != null) {
+                                item { WifiCredentialRow(R.string.cmc_wifi_ssid, R.string.cmc_copy_ssid, target.ssid) {
+                                    copyCredential(target, R.string.cmc_wifi_ssid, target.ssid)
+                                } }
+                                item { WifiCredentialRow(R.string.cmc_wifi_password, R.string.cmc_copy_password, target.password) {
+                                    copyCredential(target, R.string.cmc_wifi_password, target.password)
+                                } }
+                            } else item {
+                                val message = when {
+                                    profileLoading -> R.string.cmc_loading_profile
+                                    owner?.vehicleReady() != true -> R.string.cmc_vehicle_required
+                                    else -> R.string.cmc_profile_unavailable
+                                }
+                                BasicComponent(summary = stringResource(message))
                             }
-                        })
-                    }
-                    item {
-                        BasicComponent(
-                            title = stringResource(R.string.cmc_wifi_auto),
-                            summary = stringResource(if (autoPending) R.string.cmc_wifi_connecting else R.string.cmc_wifi_auto_hint),
-                            enabled = canChangeTarget && profile != null && !wifiReady,
-                            onClick = { manualOpen = false; requestWifi(WifiAction.AUTO) },
-                        )
-                    }
-                    if (autoPending) item {
-                        BasicComponent(title = stringResource(R.string.cm_cancel), onClick = {
-                            releaseAutoLink()
-                            report(R.string.cmc_wifi_cancelled, "wifi-auto-cancelled")
-                        })
-                    }
-                    item {
-                        BasicComponent(
-                            title = stringResource(if (manualOpen) R.string.cmc_wifi_hide_manual else R.string.cmc_wifi_manual),
-                            enabled = !locked && !autoPending,
-                            onClick = { manualOpen = !manualOpen },
-                        )
-                    }
-                    if (manualOpen && !locked) {
-                        val target = profile
-                        if (target == null) item { BasicComponent(summary = stringResource(R.string.cmc_wifi_manual_needs_profile)) }
-                        else {
-                            item { BasicComponent(title = stringResource(R.string.cmc_copy_ssid), summary = target.ssid,
-                                onClick = { copyCredential(R.string.cmc_wifi_ssid, target.ssid) }) }
-                            item { BasicComponent(title = stringResource(R.string.cmc_copy_password), summary = target.password,
-                                onClick = { copyCredential(R.string.cmc_wifi_password, target.password) }) }
-                            item { BasicComponent(title = stringResource(R.string.cmc_wifi_settings), onClick = {
-                                try { wifiSettings.launch(Intent(Settings.ACTION_WIFI_SETTINGS)) }
-                                catch (_: RuntimeException) { report(R.string.cmc_wifi_settings_failed, "wifi-settings-unavailable") }
-                            }) }
-                            item { BasicComponent(title = stringResource(R.string.cmc_wifi_check), onClick = { requestWifi(WifiAction.CHECK) }) }
                         }
                     }
-                    item { BasicComponent(summary = stringResource(if (active) R.string.cmc_wifi_in_use else if (wifiReady) R.string.cmc_wifi_verified else R.string.cmc_wifi_required)) }
-                    if (profile != null && canChangeTarget) item {
-                        BasicComponent(title = stringResource(R.string.cm_forget), onClick = {
-                            val cleared = ZeehoCastBridge.forgetProfile(this@CouiCastActivity)
-                            setTarget(null)
-                            manualOpen = false
-                            report(if (cleared) R.string.cm_profile_forgotten else R.string.cu_failed,
-                                if (cleared) "wifi-profile-forgotten" else "wifi-profile-forget-failed")
-                        })
+                    CastButton(R.string.cmc_wifi_settings, enabled = !active) {
+                        try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+                        catch (_: RuntimeException) { report(R.string.cmc_wifi_settings_failed, "wifi-settings-unavailable") }
                     }
                 }
             }
             item(key = "projection") {
                 PreferenceCategory(title = stringResource(R.string.cmc_step_projection))
-                MediaCard {
-                    item {
-                        BasicComponent(
-                            title = stringResource(R.string.cm_request_projection),
-                            summary = stringResource(when {
-                                active || ready -> R.string.cm_projection_ready
-                                pendingConsent || ownsProjection -> R.string.cmc_projection_waiting
-                                else -> R.string.cm_projection_required
-                            }),
-                            enabled = wifiReady && !locked && lookup == null,
-                            onClick = ::requestProjection,
-                        )
+                val authorizationLabel = when {
+                    active || ready -> R.string.cmc_projection_granted
+                    pendingConsent || ownsProjection -> R.string.cmc_projection_waiting
+                    else -> R.string.cmc_projection_allow
+                }
+                CastButton(authorizationLabel, enabled = !active && !pendingConsent && !ownsProjection, onClick = ::requestProjection)
+                if (ownsProjection && !active) {
+                    CastButton(R.string.cmc_projection_cancel) {
+                        CastService.stopSession(this@CouiCastActivity)
+                        ownsProjection = false
+                        projectionOwner = null
+                        CastService.record("projection-consent-cancelled", JSONObject())
                     }
                 }
             }
@@ -470,27 +534,20 @@ class CouiCastActivity : ComponentActivity() {
                     items = tiers.map { stringResource(it.second) },
                     selectedIndex = tiers.indexOfFirst { it.first == tier }.coerceAtLeast(0),
                     onSelectedIndexChange = { tier = tiers[it].first },
-                    enabled = !active && !pendingConsent,
+                    enabled = !active,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
                 )
-                MediaCard {
-                    item { BasicComponent(title = stringResource(R.string.cm_start), enabled = wifiReady && ready && !active,
-                        onClick = { confirm = true }) }
-                    if (active || pendingConsent || ownsProjection || status.optBoolean("projectionReady")) item {
-                        BasicComponent(title = stringResource(if (active) R.string.cm_stop else R.string.cm_cancel), onClick = {
-                            pendingConsent = false
-                            ownsProjection = false
-                            CastService.stopSession(this@CouiCastActivity)
-                            report(R.string.cm_stop_requested, "cast-stop-requested")
-                        })
-                    }
+                if (active) CastButton(R.string.cm_stop) {
+                    CastService.stopSession(this@CouiCastActivity)
+                    report(R.string.cm_stop_requested, "cast-stop-requested")
+                } else CastButton(R.string.cm_start, primary = true, onClick = ::requestStart)
+                if (active || phase == CastService.PHASE_FAILED) MediaCard {
                     item { BasicComponent(title = stringResource(R.string.cm_phase), summary = stringResource(castPhaseString(phase))) }
                     if (active) {
                         val stats = status.optJSONObject("stats") ?: JSONObject()
                         item { BasicComponent(title = stringResource(R.string.cm_sent_frames), summary = stats.optLong("sentFrames").toString()) }
                         item { BasicComponent(title = stringResource(R.string.cm_fps), summary = stats.optDouble("fps", 0.0).toString()) }
                     }
-                    if (feedback != 0) item { BasicComponent(summary = stringResource(feedback)) }
                 }
             }
             item(key = "diagnostics") {
@@ -507,6 +564,35 @@ class CouiCastActivity : ComponentActivity() {
             }
         }
     }
+}
+
+private fun castButtonModifier() = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+
+@Composable
+private fun CastButton(label: Int, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
+    if (primary) {
+        Button(onClick = onClick, enabled = enabled, modifier = castButtonModifier(),
+            colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
+            Text(stringResource(label), style = COUITheme.textStyles.buttonM)
+        }
+    } else {
+        Button(onClick = onClick, enabled = enabled, modifier = castButtonModifier(), materialBackdrop = false) {
+            Text(stringResource(label), style = COUITheme.textStyles.buttonM)
+        }
+    }
+}
+
+@Composable
+private fun WifiCredentialRow(label: Int, copyLabel: Int, value: String, copy: () -> Unit) {
+    BasicComponent(
+        title = stringResource(label),
+        summary = value,
+        endActions = {
+            IconButton(onClick = copy) {
+                Icon(COUIIcons.Copy, stringResource(copyLabel), Modifier.size(18.dp))
+            }
+        },
+    )
 }
 
 private fun castPhaseString(phase: String): Int = when (phase) {

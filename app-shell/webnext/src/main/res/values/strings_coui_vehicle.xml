@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cv_title">车辆设置</string><string name="cv_refresh">刷新设置与能力</string><string name="cv_no_vehicle">请先选择车辆</string>
-    <string name="cv_loading">正在读取车辆能力与设置…</string><string name="cv_read_error">读取失败，请刷新；不会根据缺失数据推测能力</string>
+    <string name="cv_read_error">读取失败，请刷新；不会根据缺失数据推测能力</string>
     <string name="cv_unsupported">该车辆未在能力表中报告支持，未显示设置</string><string name="cv_readonly">车辆报告支持，但没有已确认的云端写法；只读展示</string>
     <string name="cv_confirm_title">确认写入车辆设置</string><string name="cv_confirm_body">车辆：%1$s\n设置：%2$s\n当前值：%3$s\n目标值：%4$s\n确认后只发送一次；接口接受不等于车辆已生效，随后会读取核对。</string>
     <string name="cv_confirm">确认发送</string><string name="cv_cancel">取消</string><string name="cv_result">写入结果</string>

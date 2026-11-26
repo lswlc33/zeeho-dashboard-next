@@ -16,10 +16,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.LoadingButton
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -32,7 +31,6 @@ fun CouiMigrationPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    val oldInstalled = remember { CouiMigrationStore.installed(context) }
     BackHandler(enabled = busy) { /* 完整事务结束前禁止返回造成重复迁移。 */ }
     fun migrate(prepare: () -> CouiMigrationPlan) {
         if (busy) return
@@ -51,6 +49,8 @@ fun CouiMigrationPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                         "ROOT_UNAVAILABLE" -> R.string.cm_root_unavailable
                         "SOURCE_CHANGED" -> R.string.cm_source_changed
                         "SOURCE_EMPTY" -> R.string.cm_source_empty
+                        "SOURCE_INVALID", "MIGRATION_HISTORY_INVALID" -> R.string.cm_source_invalid
+                        "WRITE_FAILED" -> R.string.cm_write_failed
                         "SOURCE_LIMIT", "MIGRATION_HISTORY_LIMIT" -> R.string.cm_limit
                         "ACCOUNT_LIMIT" -> R.string.cm_account_limit
                         "ACCOUNT_CONFLICT" -> R.string.cm_account_conflict
@@ -68,33 +68,12 @@ fun CouiMigrationPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
         if (uri != null) migrate { CouiMigrationStore.backupPlan(context, uri) }
     }
     CouiPage(title = stringResource(R.string.cm_title), modifier = modifier, onBack = { if (!busy) onBack() }) {
-        item(key = "migration_scope") {
+        item(key = "migration_actions") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 CardListGroup {
-                    item { BasicComponent(title = stringResource(R.string.cm_one_click), summary = stringResource(R.string.cm_scope)) }
-                    item { BasicComponent(title = stringResource(R.string.cm_safety_title), summary = stringResource(R.string.cm_safety)) }
-                }
-            }
-        }
-        item(key = "migration_root") {
-            LoadingButton(
-                text = stringResource(R.string.cm_one_click), isLoading = busy,
-                loadingText = stringResource(R.string.cm_working), enabled = oldInstalled,
-                onClick = { migrate { CouiMigrationStore.rootPlan(context) } },
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
-            )
-        }
-        if (!oldInstalled) item(key = "migration_missing") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                CardListGroup { item { BasicComponent(summary = stringResource(R.string.cm_old_missing)) } }
-            }
-        }
-        item(key = "migration_backup") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                CardListGroup {
-                    item { BasicComponent(title = stringResource(R.string.cm_backup_title), summary = stringResource(R.string.cm_backup_scope)) }
-                    item { BasicComponent(title = stringResource(R.string.cm_backup_pick), enabled = !busy,
+                    item { ArrowPreference(title = stringResource(R.string.cm_one_click), summary = stringResource(R.string.cm_scope),
+                        enabled = !busy, onClick = { migrate { CouiMigrationStore.rootPlan(context) } }) }
+                    item { ArrowPreference(title = stringResource(R.string.cm_backup_pick), summary = stringResource(R.string.cm_backup_scope), enabled = !busy,
                         onClick = { if (!busy) picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) }
                 }
             }

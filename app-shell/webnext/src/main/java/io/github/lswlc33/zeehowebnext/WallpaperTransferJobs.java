@@ -154,7 +154,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 if (session == null || !session.vehicleReady() || session.vehicleEpoch != j.frame
                     || !j.vin.equals(session.vin) || !j.vin.equals(NativeStore.vin(app))) throw new IOException("stale");
             }
-            synchronized (lock) { if (!owns(j, op)) return; j.session = session; j.spec = request.spec; }
+            synchronized (lock) { if (!owns(j, op)) return; j.session = session; j.spec = request.spec; j.local = true; }
             guard(j, op);
             // 上个进程若被系统杀掉，缓存目录没人收尾；在后台线程先清扫，桥线程不碰 IO。
             sweepStaleLocal(app, null);
@@ -209,7 +209,52 @@ final class WallpaperTransferJobs implements AutoCloseable {
         return snapshot(j, ticket);
     }
 
+    /** COUI 可先连接；准备包时保留同一身份、同一车机的票据和连接方式。 */
+    String prepareNative(String ticket, String json, String mainPng, String speedPng) {
+        Job j = find(null, ticket);
+        if (nativeHost == null || j == null || !foreground(j) || !current(j))
+            return accepted(ticket, false, "stale_navigation");
+        final boolean local = mainPng != null || speedPng != null;
+        if (json == null || json.length() > 16384 || (local && !WallpaperLocalPackage.boundedBoth(mainPng, speedPng)))
+            return accepted(ticket, false, local ? "preparation_failed" : "download_failed");
+        final Operation op;
+        synchronized (lock) {
+            if (!current(j) || j.session == null || j.spec == null || NativeStore.receiptState(j.session) != 1)
+                return accepted(ticket, false, "stale_session");
+            if (j.busy || j.packageReady || j.transferTerminal)
+                return accepted(ticket, false, "busy_or_initializing");
+            if (j.operation != null) j.operation.valid = false;
+            op = new Operation(++j.generation, SystemClock.elapsedRealtime() + 120000);
+            j.operation = op; j.operationName = local ? "prepare" : "download";
+            j.busy = true; j.error = ""; j.status = "running"; j.stage = j.operationName; j.deadline = op.deadline;
+        }
+        log(j, op, j.operationName, "info");
+        if (!enqueue(() -> {
+            try {
+                guard(j, op);
+                WallpaperActivity.Spec spec = local ? WallpaperLocalPackage.parse(json).spec : WallpaperActivity.Spec.parse(json);
+                if (spec.profile == null || !j.spec.wifiAddress.equals(spec.wifiAddress) || !j.spec.carIp.equals(spec.carIp)) {
+                    fail(j, op, "target_changed"); return;
+                }
+                if (local) initializeLocal(j, op, json, mainPng, speedPng);
+                else {
+                    synchronized (lock) { if (!current(j, op)) return; j.spec = spec; }
+                    download(j, op);
+                }
+            } catch (Exception failure) { fail(j, op, local ? "preparation_failed" : "download_failed"); }
+            finally { closeIo(op); }
+        })) fail(j, op, "worker_busy");
+        main.postDelayed(() -> {
+            if (owns(j, op) && j.busy && SystemClock.elapsedRealtime() >= op.deadline) fail(j, op, "timeout");
+        }, Math.max(1, op.deadline - SystemClock.elapsedRealtime()));
+        return accepted(ticket, true, "");
+    }
+
     String action(String navId, String ticket, String action) {
+        return action(navId, ticket, action, false);
+    }
+
+    String action(String navId, String ticket, String action, boolean manualApply) {
         Job j = find(navId, ticket);
         if (j == null || !foreground(j) || !current(j))
             return accepted(ticket, false, "stale_navigation");
@@ -224,21 +269,23 @@ final class WallpaperTransferJobs implements AutoCloseable {
             return accepted(ticket, true, "");
         }
         final Operation op;
+        final boolean nativeApply = nativeHost != null && "apply".equals(action);
+        final boolean verifyManual = nativeApply && (manualApply || !autoAvailable(j));
         synchronized (lock) {
             if ("connect".equals(action) && j.spec != null && !autoAvailable(j))
                 return accepted(ticket, false, "auto_unavailable");
             if (j.busy || j.session == null || j.spec == null || NativeStore.receiptState(j.session) != 1)
                 return accepted(ticket, false, "busy_or_initializing");
             if (j.local && "download".equals(action)) return accepted(ticket, false, "download_unavailable");
-            if (j.local && !j.preparationConfirmed) return accepted(ticket, false, "preparation_not_confirmed");
+            if (j.local && !j.preparationConfirmed && (nativeHost == null || "apply".equals(action)))
+                return accepted(ticket, false, "preparation_not_confirmed");
             if (nativeHost != null && j.transferTerminal) return accepted(ticket, false, "result_locked");
-            if (nativeHost != null && !j.packageReady && !"download".equals(action))
+            if ("apply".equals(action) && !j.packageReady)
                 return accepted(ticket, false, "package_not_ready");
-            if ("apply".equals(action) && !freshRoute(j))
+            if ("apply".equals(action) && !nativeApply && !freshRoute(j))
                 return accepted(ticket, false, "not_connected");
             if ("download".equals(action) && !WallpaperActivity.allowedUrl(j.spec.url))
                 return accepted(ticket, false, "download_unavailable");
-            if ("apply".equals(action) && !j.packageReady) return accepted(ticket, false, "package_not_ready");
             if (j.operation != null) j.operation.valid = false;
             op = new Operation(++j.generation, SystemClock.elapsedRealtime() + ("connect".equals(action) ? 35000 : 120000));
             j.operation = op; j.operationName = action;
@@ -249,6 +296,10 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 j.connectionRequested = true;
                 j.manualRequested = "check".equals(action);
                 if (nativeHost != null) { j.connected = false; j.route = null; j.mode = ""; }
+            }
+            if (nativeApply) {
+                j.connectionRequested = true; j.manualRequested = verifyManual;
+                j.connected = false; j.route = null; j.mode = "";
             }
             if ("connect".equals(action)) j.connecting = true;
         }
@@ -278,7 +329,27 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 if (!current(j, op) || !(nativeHost != null ? nativeHost.openWifiSettings() : h != null && h.openWallpaperWifiSettings(j.navigation))) fail(j, op, "wifi_settings_failed");
                 else finish(j, op, "ready");
             });
-        } else if (!enqueue(() -> {
+        } else if (verifyManual) {
+            main.post(() -> {
+                if (!current(j, op) || !foreground(j)) { fail(j, op, "stale_navigation"); return; }
+                nativeHost.requestPermission(true, granted -> {
+                    if (!current(j, op)) return;
+                    if (granted) queueTransfer(j, op, action);
+                    else fail(j, op, "permission_denied");
+                });
+            });
+        } else queueTransfer(j, op, action);
+        final long deadline = op.deadline;
+        main.postDelayed(() -> {
+            if (owns(j, op) && j.busy && j.deadline == deadline && SystemClock.elapsedRealtime() >= deadline) {
+                fail(j, op, op.requestWritten ? "result_unknown" : "timeout");
+            }
+        }, Math.max(1, deadline - SystemClock.elapsedRealtime()));
+        return accepted(ticket, true, "");
+    }
+
+    private void queueTransfer(Job j, Operation op, String action) {
+        if (!enqueue(() -> {
             try {
                 guard(j, op);
                 if ("download".equals(action)) download(j, op);
@@ -287,13 +358,6 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 fail(j, op, op.requestWritten ? "result_unknown" : "apply".equals(action) ? "transfer_failed" : "download_failed");
             } finally { closeIo(op); }
         })) fail(j, op, "worker_busy");
-        final long deadline = op.deadline;
-        main.postDelayed(() -> {
-            if (owns(j, op) && j.busy && j.deadline == deadline && SystemClock.elapsedRealtime() >= deadline) {
-                fail(j, op, op.requestWritten ? "result_unknown" : "timeout");
-            }
-        }, Math.max(1, deadline - SystemClock.elapsedRealtime()));
-        return accepted(ticket, true, "");
     }
 
     void cancel(String navId, String ticket) { Job j = find(navId, ticket); if (j != null) cancelJob(j); }
@@ -660,7 +724,9 @@ final class WallpaperTransferJobs implements AutoCloseable {
         File file = j.zip;
         if (!j.packageReady || file == null) throw new IOException("package");
         WallpaperActivity.validate(file, j.spec, () -> guard(j, op));
-        inspect(j, op); if (!j.connected) throw new IOException("route");
+        inspect(j, op);
+        if (!j.connected) { fail(j, op, "not_connected"); return; }
+        log(j, op, "route_verified", "success");
         final Route route = j.route;
         Socket socket = route.socket();
         synchronized (lock) { if (!current(j, op)) { socket.close(); return; } op.socket = socket; }

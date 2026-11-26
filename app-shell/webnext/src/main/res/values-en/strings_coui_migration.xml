@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cm_title">Welcome and migration</string>
+    <string name="cm_title">Backup and migration</string>
     <string name="cm_one_click">Migrate from the old app</string>
-    <string name="cm_scope">After you tap, request root to read accounts, native preferences, capacity calibration, battery history and charging records from the old panel. Switch to its active account automatically. Keep both apps’ data and deduplicate accounts and history.</string>
-    <string name="cm_safety_title">What can be migrated</string>
-    <string name="cm_safety">Requires the old panel in the same Android user and root access. The old app has no full export interface; ordinary permissions cannot read its private data. System permissions, widget placement and unsupported web preferences must be configured again. Existing preferences take priority. The old Android theme may exist only in WebView storage; without a native mirror, choose the theme again. Migrated theme changes apply when you reopen the app.</string>
+    <string name="cm_scope">Accounts, settings and battery records. Requires root. The old app stays unchanged.</string>
     <string name="cm_working">Reading, validating and migrating…</string>
-    <string name="cm_success">Migration complete: %1$d accounts, %2$d battery samples read, %3$d charging records after merging, and %4$d preferences migrated. Account switched; online refresh will check the session. The old app is unchanged.</string>
+    <string name="cm_success">Done: %1$d accounts, %2$d battery samples, %3$d merged charging records and %4$d settings.</string>
     <string name="cm_old_missing">The old panel is not installed for this Android user. Keep or install it, or choose an existing account backup.</string>
-    <string name="cm_root_unavailable">Root access was not granted. The Android sandbox prevents ordinary apps from reading the old app’s private data. Grant root and retry, or choose an existing account backup. Existing data is unchanged.</string>
+    <string name="cm_root_unavailable">Could not read the old app using root. Check root access or restore an account backup.</string>
     <string name="cm_source_changed">The old app changed its data while it was being read. Migration was cancelled. Stop using it briefly and retry; existing data is unchanged.</string>
     <string name="cm_source_empty">No valid signed-in account was found. Sign in to the old panel first and retry.</string>
+    <string name="cm_source_invalid">The old data failed validation. Keep the old app installed. You can restore an account backup separately.</string>
+    <string name="cm_write_failed">Could not save to the new app. Check available storage and try again.</string>
     <string name="cm_limit">The old data exceeds migration safety limits. Nothing was written. Keep the old app and its data.</string>
     <string name="cm_account_limit">Migration would exceed 20 accounts. Nothing was written. Review the accounts in the new app and retry.</string>
     <string name="cm_account_conflict">Account credentials conflict with user ownership. The entire migration was cancelled; existing data is unchanged.</string>
@@ -18,8 +18,7 @@
     <string name="cm_encrypted">Encrypted legacy battery history was detected. It requires a non-exportable Android Keystore key owned by the old app. Cross-package decryption is unavailable; the entire migration was cancelled. Keep the old data.</string>
     <string name="cm_recovery_required">Migration was interrupted and recovery has not finished. A private recovery copy is retained. Reopen the app to retry recovery; do not clear app data.</string>
     <string name="cm_failed">Migration validation or writing failed. The old app’s data and the new app’s original data are retained. Retry, and keep app data if it fails again.</string>
-    <string name="cm_backup_title">Without root: use an existing account backup</string>
-    <string name="cm_backup_scope">Choose a JSON backup already created by the old panel to restore accounts without pasting credentials. Account backups do not contain app preferences, battery history or charging records. If you have no backup yet, create one in the old app first. Full one-tap migration across app sandboxes is unavailable with ordinary permissions.</string>
-    <string name="cm_backup_pick">Choose an existing account backup</string>
+    <string name="cm_backup_scope">Select a JSON file exported by the old app. No root required.</string>
+    <string name="cm_backup_pick">Restore accounts from a file</string>
     <string name="cm_migration_status">Migration result</string>
 </resources>

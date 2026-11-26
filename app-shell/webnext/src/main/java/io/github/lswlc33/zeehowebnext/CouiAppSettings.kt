@@ -158,8 +158,7 @@ internal fun CouiAppSettingsSheet(
                 }
                 item {
                     ArrowPreference(
-                        title = stringResource(R.string.cr_common_recovery),
-                        summary = stringResource(R.string.cr_common_recovery_hint),
+                        title = stringResource(R.string.cm_title),
                         onClick = { pendingRoute = "recovery"; onDismiss() },
                     )
                 }

@@ -45,6 +45,7 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             if (args.getString("transparency") == "true") captures += transparency(directory)
             if (args.getString("followup") == "true") captures += followup(directory)
             if (args.getString("systemDialogs") == "true") captures += systemDialogs(directory)
+            if (args.getString("notificationsAccent") == "true") captures += notificationsAccent(directory)
             out.putString("stream", "PASS UI matrix: $captures screen captures; offline debug demo only; $directory")
             finish(0, out)
         } catch (failure: Throwable) { out.putString("stream", "FAIL UI matrix: $failure"); finish(1,out) }
@@ -155,10 +156,53 @@ class CouiUiPolishInstrumentation : Instrumentation() {
         return captures
     }
 
+    private fun notificationsAccent(directory: File): Int {
+        val page = launchProbe("navigation") { putExtra("empty", true) }
+        try {
+            tapProbe(page.probeText(R.string.home_topbar_messages))
+            Thread.sleep(650); waitForIdleSync()
+            tapProbe(page.probeText(R.string.cs_notify_history))
+            awaitProbe("History page not reachable from zero unread") {
+                probeNode(page.probeText(R.string.cs_notify_history)) != null &&
+                    probeNode(page.probeText(R.string.coui_back)) != null && probeNode(page.probeText(R.string.home_msg_refresh)) == null
+            }
+            saveProbeImage(directory, "home-zero-unread-history")
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            Thread.sleep(550); waitForIdleSync()
+            tapProbe(page.probeText(R.string.home_topbar_theme))
+            Thread.sleep(650); waitForIdleSync()
+            val prefs = page.getSharedPreferences("coui_ui", 0)
+            val key = prefs.getString("accent", "blue") ?: "blue"
+            val label = accentPresets.firstOrNull { it.first == key } ?: accentPresets.first()
+            tapProbe(page.probeText(label.second))
+            val next = if (key == "cyan") "blue" else "cyan"
+            val nextLabel = page.probeText(accentPresets.first { it.first == next }.second)
+            awaitProbe("Accent menu did not open") { probeNode(nextLabel) != null }
+            Thread.sleep(400); waitForIdleSync()
+            saveProbeImage(directory, "accent-menu")
+            tapProbe(nextLabel)
+            awaitProbe("Accent was not saved") { prefs.getString("accent", "") == next }
+            return 2
+        } finally { runOnMainSync { page.finish() } }
+    }
+
     private fun systemDialogs(directory: File): Int {
         var captures = 0
         for (dark in listOf(false, true)) {
             val suffix = if (dark) "dark" else "light"
+            val welcome = launchProbe("welcome", dark)
+            try {
+                val intro = welcome.probeText(R.string.cuu_welcome_body)
+                val confirm = welcome.probeText(R.string.cuu_welcome_continue)
+                awaitProbe("User statement is missing") { probeNode(intro) != null && probeNode(confirm) != null }
+                check(probeNode(welcome.probeText(R.string.cuu_permission_network)) != null)
+                sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                tapAt(welcome.resources.displayMetrics.widthPixels / 2, 32)
+                check(probeNode(confirm) != null && welcome.dialogResult == null) { "Welcome can be skipped" }
+                saveProbeImage(directory, "system-welcome-$suffix"); captures++
+                tapProbe(confirm)
+                awaitProbe("User statement did not confirm") { welcome.dialogResult == true }
+            } finally { runOnMainSync { welcome.finish() } }
             val notice = launchProbe("announcement", dark)
             try {
                 val remember = notice.probeText(R.string.cuu_notice_remember)
@@ -174,6 +218,9 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 tapProbe(line.probeText(R.string.cuu_source))
                 awaitProbe("Update channel list did not show both channels") {
                     probeNode(line.probeText(R.string.cuu_github)) != null && probeNode(line.probeText(R.string.cuu_cf)) != null
+                }
+                check(probeNodes().any { it.className?.toString()?.endsWith("RadioButton") == true && it.isChecked }) {
+                    "Active update channel is not marked with a radio button"
                 }
                 saveProbeImage(directory, "system-update-sources-$suffix"); captures++
                 sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)

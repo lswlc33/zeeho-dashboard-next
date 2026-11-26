@@ -347,14 +347,12 @@ fun CouiWallpaperPage(
             overlays = { WallpaperTransferConfirmation(transfer) }) {
             wallpaperTransferSteps(transfer, local = false, prepareEnabled = captured != null, onPrepare = {
                 if (captured != null) operationJob = scope.launch {
-                    transfer?.prepare {
+                    transfer?.prepare { home ->
                         val isCurrent = { wallCurrent(repository, captured) && transferRow == activeTransfer }
                         val detail = repository.call("wallpaper_detail", mapOf("wallpaperId" to activeTransfer.id), isCurrent = isCurrent)
                         val raw = requireNotNull(if (detail.ok) wallDetail(detail.data) else null)
                         check(isCurrent() && wallId(raw) == activeTransfer.id && wallAudit(raw) == 1)
-                        val home = repository.call("vehicle_home", isCurrent = isCurrent)
-                        check(isCurrent() && home.ok)
-                        WallpaperTransferInput(couiWallpaperNativeSpec(raw, home.obj(), captured.vin))
+                        WallpaperTransferInput(couiWallpaperNativeSpec(raw, home, captured.vin))
                     }
                 }
             })

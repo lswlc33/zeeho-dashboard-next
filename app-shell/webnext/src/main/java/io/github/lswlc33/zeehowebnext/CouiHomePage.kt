@@ -3,9 +3,9 @@ package io.github.lswlc33.zeehowebnext
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,10 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,7 +80,6 @@ import io.github.suqi8.coui.kmp.preference.CardInstructionPage
 import io.github.suqi8.coui.kmp.preference.CardInstructionPreference
 import io.github.suqi8.coui.kmp.preference.LoadingPreferenceCategory
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
-import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
@@ -103,6 +101,7 @@ import java.text.NumberFormat
 import java.util.Date
 import java.util.Locale
 import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
+import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -409,7 +408,7 @@ fun CouiHomePage(
     val anomalyCount = homeAnomalies(home, state, seatVisibility.hidesStatus).size
     // 只为实际出现的动作预留空间，车名尽量展开，且不会覆盖通知按钮。
     // 尺寸跟随 COUI 组件常量，不能把 40dp 按钮误算成 48dp。
-    val actionSlots = 2 + (if (anomalyCount > 0) 1 else 0) + (if (unreadCount > 0) 1 else 0)
+    val actionSlots = 3 + (if (anomalyCount > 0) 1 else 0)
     val titleActionInset = 16.dp + IconButtonDefaults.MinWidth * actionSlots +
         TopAppBarDefaults.ActionItemSpacing * (actionSlots - 1)
     // semantics 的 lambda 不是 @Composable，stringResource 必须先在外面取好再塞进去。
@@ -456,16 +455,13 @@ fun CouiHomePage(
         refreshing = refreshing,
         onRefresh = onPullRefresh,
         actions = {
-            // 警告/消息图标默认隐藏，仅在有异常 / 未读消息时出现，并在右上角显示数量。
-            // 数量在 CouiPage 之前已算好（动作区与车名留白要一致）。无未读时不渲染整颗图标。
+            // 消息入口常驻；未读数只控制角标。异常入口仍按实际车况显示。
             if (anomalyCount > 0) {
                 HomeBadgedIcon(icon = COUIIcons.Report, count = anomalyCount,
                     description = stringResource(R.string.chf_vehicle_anomalies)) { alertSheet = true }
             }
-            if (unreadCount > 0) {
-                HomeBadgedIcon(icon = COUIIcons.Email, count = unreadCount,
-                    description = stringResource(R.string.home_topbar_messages)) { messageSheet = true }
-            }
+            HomeBadgedIcon(icon = COUIIcons.Email, count = unreadCount,
+                description = stringResource(R.string.home_topbar_messages)) { messageSheet = true }
             IconButton(onClick = { themeSheet = true }) {
                 Icon(COUIIcons.Theme, stringResource(R.string.home_topbar_theme))
             }
@@ -539,6 +535,10 @@ fun CouiHomePage(
                 // 顶部两个批量动作（一键已读 / 一键清除）做成小号次要按钮。
                 val msgReply = state.obj("msg_list")
                 val rows = msgReply.optJSONArray("list")?.couiObjects().orEmpty()
+                ArrowPreference(title = stringResource(R.string.cs_notify_history), onClick = {
+                    messageSheet = false
+                    onOpen("notification_history")
+                })
                 // 批量动作按钮一直显示（空列表时也要能手动刷新，否则「未加载」永远点不动）。
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -640,18 +640,10 @@ fun CouiHomePage(
                 // 主题色改为下拉选择器（用户要求），10 个预设，选中即驱动 keyColor 全站换色。
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                     CardListGroup { item {
-                    OverlayDropdownPreference(
-                        items = accentPresets.map { stringResource(it.second) },
-                        selectedIndex = accentPresets.indexOfFirst { it.first == accentKey }.coerceAtLeast(0),
-                        title = stringResource(R.string.home_theme_color),
-                        onSelectedIndexChange = { index ->
-                            val picked = accentPresets[index].first
+                        CouiAccentDropdown(accentKey) { picked ->
                             preferences.edit().putString("accent", picked).apply()
                             onAccentChanged(picked)
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-
+                        }
                     } }
                 }
                 PreferenceCategory(title = stringResource(R.string.home_theme_personal))
@@ -877,7 +869,7 @@ fun CouiHomePage(
                     // 两者加起来 32dp 才是原版的文字起点。之前卡外 20 + 卡内 20 = 40dp，
                     // 在窄屏上比其它页明显往里缩（用户反馈「两边多出边距」）。
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         // 状态胶囊布局（用户要求）：左侧「在线 / 未充电」，最右「已关锁」，坐垫放右二（已关锁左边）。
                         // 用一条 Row + 中间 weight 撑开：左组靠左、右组靠右，窄屏也不会挤成竖条。
                         val onlineRaw = homeText(home, "onlineStatus").lowercase(Locale.ROOT)
@@ -917,46 +909,59 @@ fun CouiHomePage(
                             HomeStatusTag(text = stringResource(if (headLock) R.string.home_lock_on else R.string.home_lock_off),
                                 tone = if (headLock) HomeTagTone.Safe else HomeTagTone.Warn)
                         }
-                        // 有胎压时留出独立读数带；主读数只在剩余展台中居中，不和胎压重叠。
                         val front = tireRow("front")
                         val rear = tireRow("rear")
-                        val heroLayout = CouiHomeLayoutPolicy.hero(front != null || rear != null,
-                            androidx.compose.ui.platform.LocalDensity.current.fontScale)
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(heroLayout.stageHeight.dp).clipToBounds(),
-                            contentAlignment = Alignment.Center,
+                        val fontScale = LocalDensity.current.fontScale
+                        val heroLayout = CouiHomeLayoutPolicy.hero(front != null || rear != null, fontScale)
+                        val colors = COUITheme.colorScheme
+                        val batteryTint = when (CouiHomeLayoutPolicy.batteryTone(soc, charging)) {
+                            CouiHomeLayoutPolicy.BatteryTone.Unknown -> colors.labelTertiary
+                            CouiHomeLayoutPolicy.BatteryTone.Charging -> colors.azureVariant
+                            CouiHomeLayoutPolicy.BatteryTone.Normal -> colors.greenVariant
+                            CouiHomeLayoutPolicy.BatteryTone.Low -> colors.orangeVariant
+                            CouiHomeLayoutPolicy.BatteryTone.Critical -> colors.error
+                        }
+                        BoxWithConstraints(
+                            // 三段行距各收 2dp：4dp 给车图，2dp 给状态胶囊，卡片外高不变。
+                            modifier = Modifier.fillMaxWidth().height(heroLayout.stageHeight.dp + 4.dp).clipToBounds(),
                         ) {
-                            // 车图和主读数共用固定上半区，胎压迟到也只在其下方增高。
-                            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(heroLayout.readoutHeight.dp)) {
-                                Box(Modifier.align(Alignment.Center).fillMaxHeight().fillMaxWidth(0.70f),
-                                    contentAlignment = Alignment.Center) {
-                                    val heroStyle = styleChoice
-                                    val bitmap = image
-                                    when {
-                                        !styleResolved || imageLoading -> CompProgressIndicator(
-                                            type = CompProgressIndicatorType.LargeWithTextVertical,
-                                            text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f),
-                                        )
-                                        heroStyle != null && heroStyle.hasVisual -> CouiVehicleArtStage(
-                                            style = heroStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
-                                            contentDescription = vehicleName, showStatusOverlay = false,
-                                        )
-                                        bitmap != null -> Image(bitmap = bitmap.asImageBitmap(), contentDescription = vehicleName,
-                                            contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(12.dp))
-                                        else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
-                                            sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
-                                    }
+                            val artFraction = CouiHomeLayoutPolicy.heroArtWidthFraction(maxWidth.value, fontScale)
+                            val readoutWidth = (maxWidth / 2 - 4.dp).coerceAtLeast(0.dp)
+                            // 车图独立定高并在展台底部对齐：素材或胎压晚到都不移动展台。
+                            Box(Modifier.align(Alignment.TopCenter).height(heroLayout.artHeight.dp + 4.dp)
+                                .fillMaxWidth(artFraction), contentAlignment = Alignment.Center) {
+                                val heroStyle = styleChoice
+                                val bitmap = image
+                                when {
+                                    !styleResolved || imageLoading -> CompProgressIndicator(
+                                        type = CompProgressIndicatorType.LargeWithTextVertical,
+                                        text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f),
+                                    )
+                                    heroStyle != null && heroStyle.hasVisual -> CouiVehicleArtStage(
+                                        style = heroStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
+                                        contentDescription = vehicleName, showStatusOverlay = false,
+                                        framing = VehicleArtFraming.Hero,
+                                    )
+                                    bitmap != null -> VehicleArtBitmap(bitmap, vehicleName, VehicleArtFraming.Hero)
+                                    else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
+                                        sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
                                 }
-                                Column(Modifier.align(Alignment.CenterStart), horizontalAlignment = Alignment.Start) {
+                            }
+                            // 读数画在车图之上，并各占自己的半边；大字体时车图会先让位。
+                            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(heroLayout.readoutHeight.dp)) {
+                                Column(Modifier.align(Alignment.CenterStart).widthIn(max = readoutWidth),
+                                    horizontalAlignment = Alignment.Start) {
                                     Text(stringResource(R.string.home_soc), style = COUITheme.textStyles.bodyXS,
-                                        color = COUITheme.colorScheme.labelSecondary)
+                                        color = colors.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Row(verticalAlignment = Alignment.Bottom) {
                                         if (soc != null) {
-                                            if (soc % 1.0 == 0.0) RollingNumber(value = soc.toInt(), rollOnesDigit = true, style = COUITheme.textStyles.displayM)
-                                            else Text(homeFormat(soc), style = COUITheme.textStyles.displayM)
-                                            Text(stringResource(R.string.home_soc_unit), style = COUITheme.textStyles.bodyL,
-                                                modifier = Modifier.padding(bottom = 4.dp), color = COUITheme.colorScheme.labelSecondary)
-                                        } else Text("—", style = COUITheme.textStyles.displayM, color = COUITheme.colorScheme.labelTertiary)
+                                            val socStyle = if (soc % 1.0 == 0.0) COUITheme.textStyles.displayM else COUITheme.textStyles.displayS
+                                            if (soc % 1.0 == 0.0) RollingNumber(value = soc.toInt(), rollOnesDigit = true,
+                                                style = socStyle, color = batteryTint)
+                                            else Text(homeFormat(soc), style = socStyle, color = batteryTint, maxLines = 1)
+                                            Text(stringResource(R.string.home_soc_unit), style = COUITheme.textStyles.bodyS,
+                                                modifier = Modifier.padding(bottom = 4.dp), color = batteryTint)
+                                        } else Text("—", style = COUITheme.textStyles.displayM, color = colors.labelTertiary)
                                     }
                                 }
                                 val showRange = heroMetric == "range"
@@ -964,6 +969,7 @@ fun CouiHomePage(
                                 val metricLabel = stringResource(if (showRange) R.string.crp_title else R.string.home_voltage)
                                 Column(
                                     modifier = Modifier.align(Alignment.CenterEnd)
+                                        .widthIn(max = readoutWidth)
                                         .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
@@ -977,7 +983,8 @@ fun CouiHomePage(
                                     if (heroMetric == "hidden") {
                                         Text("···", style = COUITheme.textStyles.headlineM, color = COUITheme.colorScheme.labelTertiary)
                                     } else {
-                                        Text(metricLabel, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                                        Text(metricLabel, style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         val rangeText = when {
                                             showRange && rangeSnapshot.display.empty -> stringResource(R.string.cb_depleted)
                                             showRange && rangeSnapshot.display.low -> stringResource(R.string.cb_reserve)
@@ -1004,9 +1011,10 @@ fun CouiHomePage(
                             if (rear != null) TireBubble(rear, Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp)) { onOpen("tire") }
                         }
                         // 第一笔 SOC 还没到时保留位置，但不把未知误画成 0%。
-                        Box(Modifier.fillMaxWidth().height(6.dp)) {
+                        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
                             if (soc != null) LinearProgressIndicator(progress = (soc / 100.0).toFloat(),
-                                modifier = Modifier.fillMaxSize())
+                                modifier = Modifier.fillMaxSize(), height = 6.dp,
+                                colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = batteryTint))
                         }
                         // 底部 meta 行：总里程 · 信号 · 同步时间（原版 hero-meta）。
                         val receivedAt = homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
@@ -1084,10 +1092,11 @@ fun CouiHomePage(
             // ---- 车辆位置 + 最近骑行：原版 .duo 双列卡 ----
             item(key = "duo") {
                 val ride = state.obj("ride_home")
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                val cardWidth = ((maxWidth - 12.dp) / 2).coerceAtLeast(0.dp)
                 Row(
-                    // 两卡共享随字体缩放的高度，内部弹性分配地图和图表空间。
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
-                        .height((208 + (androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 2f) - 1f) * 100).dp),
+                    modifier = Modifier.fillMaxWidth()
+                        .height(CouiHomeLayoutPolicy.duoHeight(cardWidth.value, LocalDensity.current.fontScale).dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     HomeLocationCard(
@@ -1125,6 +1134,7 @@ fun CouiHomePage(
                         modifier = Modifier.weight(1f),
                         onClick = { onOpen("ride") },
                     )
+                }
                 }
             }
             // 首次充电的车况可能早于账本的首个采样，仍保留充电历史入口。
@@ -1212,7 +1222,7 @@ private fun HomeStatusTag(text: String, tone: HomeTagTone) {
     val content = if (tone == HomeTagTone.Neutral) colors.labelSecondary else colors.labelPrimary
     TagView(text = text, shape = CircleShape,
         colors = TagViewDefaults.tagViewColors(containerColor = container, contentColor = content),
-        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 3.dp))
+        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
 }
 
 @Composable
@@ -1372,7 +1382,7 @@ private fun TireBubble(reading: TireReading, modifier: Modifier = Modifier, onCl
 private fun HomeBadgedIcon(icon: ImageVector, count: Int, description: String, onClick: () -> Unit) {
     Box {
         IconButton(onClick = onClick) { Icon(icon, description) }
-        Box(
+        if (count > 0) Box(
             modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
                 .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
                 .clip(CircleShape)
@@ -1407,11 +1417,11 @@ private fun HomeControlButton(
             .clip(RoundedCornerShape(18.dp))
             .background(colors.cardBackground)
             .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
-            .padding(vertical = 14.dp),
+            .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(icon, null, Modifier.size(26.dp), tint = if (enabled) colors.primary else colors.labelTertiary)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(icon, null, Modifier.size(24.dp), tint = if (enabled) colors.labelPrimary else colors.labelTertiary)
             Text(title, style = COUITheme.textStyles.bodyS, maxLines = 1,
                 color = if (enabled) colors.labelPrimary else colors.labelTertiary)
         }
@@ -1463,7 +1473,7 @@ private fun HomeTile(k: String, v: String, unit: String? = null, modifier: Modif
     }
 }
 
-/** 车辆位置卡：卡头 + 96dp 地图占位块 + meta 行（原版 mapbox.sm）。 */
+/** 车辆位置卡：卡头 + 吃剩余高度的地图预览 + meta 行（原版 mapbox.sm）。 */
 @Composable
 private fun HomeLocationCard(
     title: String,

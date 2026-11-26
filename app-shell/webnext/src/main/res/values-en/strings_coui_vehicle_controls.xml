@@ -6,11 +6,10 @@
     <string name="cvs_seat_hide_status">Hide seat status</string>
     <string name="cvs_seat_hide_action">Hide seat release</string>
     <string name="cvs_seat_hide_all">Hide both</string>
-    <string name="cvs_save_local">Save on this device</string>
+    <string name="cvs_save_local">Save</string>
     <string name="cvs_seat_save_failed">Could not save the seat display setting. Try again.</string>
     <string name="cvs_speed_not_applicable">Not available for this model</string>
     <string name="cvs_speed_ae7_only">Currently available only on AE7</string>
-    <string name="cvs_speed_shared">Read-only for shared vehicles</string>
     <string name="cvs_ae4_title">AE4 controller settings</string>
     <string name="cvs_ae4_readonly">View available options</string>
     <string name="cvs_ae4_hint">These are options from the previous app, not current readings. This page does not write to the controller.</string>

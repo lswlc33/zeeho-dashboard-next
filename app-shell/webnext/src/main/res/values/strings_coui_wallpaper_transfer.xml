@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cwt_step_prepare">1. 准备主题包</string>
-    <string name="cwt_step_connect">2. 连接车机</string>
+    <string name="cwt_step_connect">2. 连接车机 Wi-Fi</string>
     <string name="cwt_step_send">3. 传输壁纸</string>
     <string name="cwt_build">制作主题包</string>
     <string name="cwt_download">下载主题包</string>
@@ -12,11 +12,14 @@
     <string name="cwt_wifi_settings">打开 Wi-Fi 设置</string>
     <string name="cwt_check">检查连接</string>
     <string name="cwt_connect">连接车机</string>
+    <string name="cwt_connect_now">立刻连接</string>
     <string name="cwt_connecting">正在连接车机…</string>
     <string name="cwt_p2p_verified">Wi-Fi Direct 已验证</string>
     <string name="cwt_wifi_verified">车机热点已验证</string>
     <string name="cwt_no_connection">尚未验证车机连接</string>
     <string name="cwt_prepare_first">请先准备主题包</string>
+    <string name="cwt_target_unavailable">暂未取得车机 Wi-Fi 资料</string>
+    <string name="cwt_target_changed">车机连接资料已变化，请重新打开此页。</string>
     <string name="cwt_ssid">Wi-Fi 名称</string>
     <string name="cwt_password">Wi-Fi 密码</string>
     <string name="cwt_copy_ssid">复制 Wi-Fi 名称</string>
@@ -26,7 +29,7 @@
     <string name="cwt_send_confirm">请确认车辆已停稳。继续将向当前车机传输并应用壁纸。</string>
     <string name="cwt_log">传输日志</string>
     <string name="cwt_log_empty">暂无操作记录</string>
-    <string name="cwt_log_init">读取主题包资料</string>
+    <string name="cwt_log_init">正在读取车机 Wi-Fi 资料…</string>
     <string name="cwt_log_build">正在制作主题包</string>
     <string name="cwt_log_download">正在下载原始主题包</string>
     <string name="cwt_log_ready">操作结束</string>

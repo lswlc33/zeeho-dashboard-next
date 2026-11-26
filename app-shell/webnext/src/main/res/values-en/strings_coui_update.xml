@@ -1,10 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cuu_welcome_body">This app is free. Do not pay for it. Use in-app updates or another trusted source and beware of paid download links.\n\nWelcome to Geometry Dashboard.</string>
+    <string name="cuu_welcome_body">A third-party vehicle control app focused on the user experience</string>
     <string name="cuu_welcome_continue">Continue</string>
+    <string name="cuu_welcome_exit">Exit app</string>
+    <string name="cuu_permission_network">Network</string>
+    <string name="cuu_permission_network_hint">Read vehicle status, sync data and check for updates</string>
+    <string name="cuu_permission_nearby">Nearby devices</string>
+    <string name="cuu_permission_nearby_hint">Bluetooth vehicle controls and vehicle Wi-Fi</string>
+    <string name="cuu_permission_location">Location</string>
+    <string name="cuu_permission_location_hint">Map positioning and nearby device discovery on older Android versions</string>
+    <string name="cuu_permission_notifications">Notifications</string>
+    <string name="cuu_permission_notifications_hint">Vehicle alerts and background sync notifications</string>
+    <string name="cuu_permission_projection">Screen capture</string>
+    <string name="cuu_permission_projection_hint">Requested only when using vehicle screen mirroring</string>
+    <string name="cuu_permission_microphone">Microphone</string>
+    <string name="cuu_permission_microphone_hint">Requested only when recording a custom sound</string>
     <string name="cuu_notice_remember">Do not remind me about this notice</string>
     <string name="cuu_notice_done">Got it</string>
-    <string name="cuu_selected_line">Current channel</string>
     <string name="cuu_download_percent">%1$d%% downloaded</string>
     <string name="cuu_home_available">An update is available</string>
     <string name="cuu_home_update">Update</string>

@@ -6,11 +6,10 @@
     <string name="cvs_seat_hide_status">隐藏坐垫状态</string>
     <string name="cvs_seat_hide_action">隐藏开坐桶入口</string>
     <string name="cvs_seat_hide_all">全部隐藏</string>
-    <string name="cvs_save_local">保存本机设置</string>
+    <string name="cvs_save_local">保存</string>
     <string name="cvs_seat_save_failed">未能保存坐垫显示设置，请重试。</string>
     <string name="cvs_speed_not_applicable">不适用于该车型</string>
     <string name="cvs_speed_ae7_only">暂只支持AE7</string>
-    <string name="cvs_speed_shared">共享车辆仅可查看</string>
     <string name="cvs_ae4_title">AE4 控制器设置</string>
     <string name="cvs_ae4_readonly">查看可用档位</string>
     <string name="cvs_ae4_hint">以下为旧版提供的档位，不是车辆当前参数。此页面不写入控制器。</string>

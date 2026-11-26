@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cwt_step_prepare">1. Prepare theme package</string>
-    <string name="cwt_step_connect">2. Connect to the vehicle</string>
+    <string name="cwt_step_connect">2. Connect to vehicle Wi-Fi</string>
     <string name="cwt_step_send">3. Transfer wallpaper</string>
     <string name="cwt_build">Build theme package</string>
     <string name="cwt_download">Download theme package</string>
@@ -12,11 +12,14 @@
     <string name="cwt_wifi_settings">Open Wi-Fi settings</string>
     <string name="cwt_check">Check connection</string>
     <string name="cwt_connect">Connect to vehicle</string>
+    <string name="cwt_connect_now">Connect now</string>
     <string name="cwt_connecting">Connecting to vehicle…</string>
     <string name="cwt_p2p_verified">Wi-Fi Direct verified</string>
     <string name="cwt_wifi_verified">Vehicle hotspot verified</string>
     <string name="cwt_no_connection">Vehicle connection not verified</string>
     <string name="cwt_prepare_first">Prepare the theme package first</string>
+    <string name="cwt_target_unavailable">Vehicle Wi-Fi details are unavailable</string>
+    <string name="cwt_target_changed">Vehicle connection details changed. Reopen this page.</string>
     <string name="cwt_ssid">Wi-Fi name</string>
     <string name="cwt_password">Wi-Fi password</string>
     <string name="cwt_copy_ssid">Copy Wi-Fi name</string>
@@ -26,7 +29,7 @@
     <string name="cwt_send_confirm">Make sure the vehicle is parked. Continuing will send and apply the wallpaper to the connected vehicle.</string>
     <string name="cwt_log">Transfer log</string>
     <string name="cwt_log_empty">No activity yet</string>
-    <string name="cwt_log_init">Reading theme package details</string>
+    <string name="cwt_log_init">Reading vehicle Wi-Fi details…</string>
     <string name="cwt_log_build">Building theme package</string>
     <string name="cwt_log_download">Downloading original theme package</string>
     <string name="cwt_log_ready">Operation finished</string>

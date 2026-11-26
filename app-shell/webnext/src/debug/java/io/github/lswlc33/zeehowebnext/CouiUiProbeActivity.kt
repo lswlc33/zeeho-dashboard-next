@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehowebnext
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ class CouiUiProbeActivity : ComponentActivity() {
         check(BuildConfig.DEBUG && packageName.endsWith(".uiprobe"))
         val route = intent.getStringExtra("screen").orEmpty()
         val dark = intent.getBooleanExtra("dark", false)
+        val showcase = route == "home_showcase"
         val scale = intent.getFloatExtra("font", 1f)
         val homePolish = intent.getBooleanExtra("polish", false)
         val authProbe = route == "auth_validation"
@@ -83,10 +85,20 @@ class CouiUiProbeActivity : ComponentActivity() {
                 vehicles = listOf(CouiVehicle("UI_FIXTURE_VIN", "离线界面样例", account.id)), selectedVin = "UI_FIXTURE_VIN")
         } else if (demo) CouiDemo.read(this) else CouiState()
         flow.value = state
-        if (intent.hasExtra("location")) kotlinx.coroutines.runBlocking {
+        if (showcase || route == "welcome") {
+            getSharedPreferences("coui_ui", MODE_PRIVATE).edit()
+                .putString("theme_mode", if (dark) "dark" else "light")
+                .putString("accent", if (showcase) "purple" else "blue").apply()
+        }
+        if (intent.hasExtra("location") || showcase) kotlinx.coroutines.runBlocking {
             PanelStore.put(this@CouiUiProbeActivity, "zeeho.map-visibility.v1", org.json.JSONObject().put("home", intent.getBooleanExtra("location", false)).toString())
         }
-        enableEdgeToEdge()
+        fun bars(useDark: Boolean) {
+            val style = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { useDark }
+            enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        }
+        bars(dark)
         setContent {
             val controller = rememberCouiThemeController(if (dark) "dark" else "light", accentColor("blue"))
             val density = LocalDensity.current
@@ -96,6 +108,8 @@ class CouiUiProbeActivity : ComponentActivity() {
                     val back = { finish(); Unit }
                     when (route) {
                         "navigation" -> CouiDashboard(repository, onDarkChanged = {})
+                        "home_showcase" -> CouiDashboard(repository, onDarkChanged = ::bars)
+                        "welcome" -> CouiWelcome(onContinue = { dialogResult = true; finish() }, onExit = back, onDarkChanged = ::bars)
                         "model_stage" -> {
                             val vin = "UI_MODEL_FIXTURE"
                             val fixture = java.io.File(getExternalFilesDir(null), "model-fixture.glb")

@@ -76,6 +76,7 @@ internal fun CouiVehicleArtStage(
     showStatusOverlay: Boolean = true,
     /** 完全没有任何素材时的占位；不传就画一句「图片未下发或加载失败」。 */
     emptyContent: (@Composable () -> Unit)? = null,
+    framing: VehicleArtFraming = VehicleArtFraming.Centered,
 ) {
     val modelUrl = style.modelUrl
     val use3d = style.use3d && modelUrl.isNotBlank()
@@ -94,11 +95,12 @@ internal fun CouiVehicleArtStage(
         if (!use3d) {
             val local = style.localPicFile
             when {
-                local != null -> LocalArtImage(file = local, contentDescription = contentDescription)
+                local != null -> LocalArtImage(file = local, contentDescription = contentDescription, framing = framing)
                 style.picUrl.isNotBlank() -> ModelArtImage(
                     url = style.picUrl,
                     contentDescription = contentDescription,
                     empty = emptyContent,
+                    framing = framing,
                 )
                 emptyContent != null -> emptyContent()
                 else -> Text(
@@ -115,9 +117,9 @@ internal fun CouiVehicleArtStage(
         if (status !is ModelStatus.Ready) {
             val local = style.localPicFile
             if (local != null) {
-                LocalArtImage(file = local, contentDescription = contentDescription)
+                LocalArtImage(file = local, contentDescription = contentDescription, framing = framing)
             } else if (style.picUrl.isNotBlank()) {
-                ModelArtImage(url = style.picUrl, contentDescription = contentDescription)
+                ModelArtImage(url = style.picUrl, contentDescription = contentDescription, framing = framing)
             }
         }
         ModelViewerHost(
@@ -135,6 +137,67 @@ internal fun CouiVehicleArtStage(
             )
         }
     }
+}
+
+internal enum class VehicleArtFraming { Centered, Hero }
+
+/** 首页仅去除透明画布留白，立绘设置页继续使用原本居中的完整画布。 */
+@Composable
+internal fun VehicleArtBitmap(
+    bitmap: Bitmap,
+    contentDescription: String?,
+    framing: VehicleArtFraming = VehicleArtFraming.Centered,
+) {
+    val hero = framing == VehicleArtFraming.Hero
+    var shown by remember(bitmap, hero) { mutableStateOf(bitmap.takeUnless { hero && it.hasAlpha() }) }
+    LaunchedEffect(bitmap, hero) {
+        // 不先画未裁的车图：裁边与解码一样在画面首次出现前完成，避免加载后再缩放一次。
+        if (hero && bitmap.hasAlpha()) shown = withContext(Dispatchers.Default) {
+            runCatching { trimVehicleArt(bitmap) }.getOrDefault(bitmap)
+        }
+    }
+    shown?.let {
+        Image(
+            bitmap = remember(it) { it.asImageBitmap() },
+            contentDescription = contentDescription,
+            alignment = if (hero) Alignment.BottomCenter else Alignment.Center,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().then(if (hero) Modifier.padding(bottom = 2.dp) else Modifier.padding(12.dp)),
+        )
+    }
+}
+
+private fun trimVehicleArt(bitmap: Bitmap): Bitmap {
+    val readable = if (bitmap.config == Bitmap.Config.HARDWARE) {
+        bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return bitmap
+    } else bitmap
+    val width = readable.width
+    val height = readable.height
+    val row = IntArray(width)
+    var left = width
+    var top = height
+    var right = -1
+    var bottom = -1
+    for (y in 0 until height) {
+        readable.getPixels(row, 0, width, 0, y, width, 1)
+        for (x in row.indices) {
+            // 忽略近乎透明的噪点和远处阴影，不让它们撑大立绘边界。
+            if (row[x] ushr 24 < 24) continue
+            left = minOf(left, x)
+            right = maxOf(right, x)
+            top = minOf(top, y)
+            bottom = y
+        }
+    }
+    if (right < left || bottom < top) return bitmap
+    // 留少量边缘给抗锯齿和紧贴车身的阴影。
+    val rim = (maxOf(width, height) / 100).coerceAtLeast(1)
+    left = (left - rim).coerceAtLeast(0)
+    top = (top - rim).coerceAtLeast(0)
+    right = (right + rim + 1).coerceAtMost(width)
+    bottom = (bottom + rim + 1).coerceAtMost(height)
+    if (left == 0 && top == 0 && right == width && bottom == height) return bitmap
+    return Bitmap.createBitmap(readable, left, top, right - left, bottom - top)
 }
 
 /**
@@ -206,6 +269,7 @@ internal fun ModelArtImage(
     url: String,
     contentDescription: String? = null,
     empty: (@Composable () -> Unit)? = null,
+    framing: VehicleArtFraming = VehicleArtFraming.Centered,
 ) {
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     var missing by remember(url) { mutableStateOf(false) }
@@ -218,12 +282,7 @@ internal fun ModelArtImage(
     }
     val image: Bitmap? = bitmap
     when {
-        image != null -> Image(
-            bitmap = image.asImageBitmap(),
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().padding(12.dp),
-        )
+        image != null -> VehicleArtBitmap(image, contentDescription, framing)
         (missing || url.isBlank()) && empty != null -> empty()
         missing || url.isBlank() -> Text(
             text = stringResource(R.string.vm_no_image),
@@ -240,7 +299,11 @@ internal fun ModelArtImage(
 
 /** 画本机自定义立绘：直接从私有目录解码（图片缓存只收 HTTPS，不走那条路）。 */
 @Composable
-internal fun LocalArtImage(file: java.io.File, contentDescription: String? = null) {
+internal fun LocalArtImage(
+    file: java.io.File,
+    contentDescription: String? = null,
+    framing: VehicleArtFraming = VehicleArtFraming.Centered,
+) {
     // 性能：decodeFile 是磁盘 IO + 解码，不能放在 remember{} 里同步跑（会在组合期卡主线程）。
     var bitmap by remember(file.absolutePath, file.lastModified()) { mutableStateOf<Bitmap?>(null) }
     // 解码还没结束就先报「无法读取」是错的：大图解码要几十毫秒到几百毫秒，
@@ -254,12 +317,7 @@ internal fun LocalArtImage(file: java.io.File, contentDescription: String? = nul
     }
     val bmp = bitmap
     when {
-        bmp != null -> Image(
-            bitmap = bmp.asImageBitmap(),
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().padding(12.dp),
-        )
+        bmp != null -> VehicleArtBitmap(bmp, contentDescription, framing)
         !settled -> CompProgressIndicator(
             type = CompProgressIndicatorType.LargeWithTextVertical,
             text = stringResource(R.string.vm_image_loading),

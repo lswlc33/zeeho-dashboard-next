@@ -82,10 +82,9 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     }
     val answer = result
     val available = answer?.optBoolean("ok") == true && answer.optBoolean("hasUpdate")
+    val lineIndex = lines.indexOf(line).coerceAtLeast(0)
     if (choosing) {
-        val currentLine = stringResource(R.string.cuu_selected_line)
-        CouiChoiceDialog(title = stringResource(R.string.cuu_source),
-            items = labels.mapIndexed { index, caption -> ListDialogItem(caption, currentLine.takeIf { lines[index] == line }) },
+        CouiUpdateLineDialog(items = labels.map { ListDialogItem(it) }, selectedIndex = lineIndex,
             onDismiss = { choosing = false },
             onSelect = select@ { index ->
                 choosing = false
@@ -107,9 +106,10 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
         PreferenceCategory(title = stringResource(R.string.cuu_title))
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             CardListGroup {
-                item { BasicComponent(title = stringResource(R.string.cuu_current), summary = current.ifBlank { BuildConfig.VERSION_NAME }) }
+                item { BasicComponent(title = stringResource(R.string.cuu_current),
+                    endActions = { CouiTrailingValue(current.ifBlank { BuildConfig.VERSION_NAME }) }) }
                 item { ArrowPreference(
-                    title = stringResource(R.string.cuu_source), summary = labels[lines.indexOf(line).coerceAtLeast(0)],
+                    title = stringResource(R.string.cuu_source), endActions = { CouiTrailingValue(labels[lineIndex]) },
                     enabled = !busy && !downloading, onClick = { choosing = true },
                 ) }
                 item {

@@ -103,12 +103,9 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
         val front = main.image
         val card = speed.image
         scope.launch {
-            transfer?.prepare {
-                val home = repository.state.value.obj("vehicle_home")
-                val selectedHome = if (home.optString("vinNo") == captured.vin && home.optString("wifiAddress").isNotBlank()) home
-                else repository.call("vehicle_home", isCurrent = { current(captured) }).let { require(it.ok); it.obj() }
+            transfer?.prepare { home ->
                 check(current(captured))
-                withContext(Dispatchers.IO) { couiWallpaperLocalInput(captured, size, selectedHome, slot, front, card) }
+                withContext(Dispatchers.IO) { couiWallpaperLocalInput(captured, size, home, slot, front, card) }
             }
         }
     }
@@ -119,7 +116,7 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
             CouiOverlayDialog(show = confirmPreparation, title = stringResource(R.string.cwt_build),
                 summary = stringResource(R.string.cwt_prepare_confirm), onDismissRequest = { confirmPreparation = false }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { confirmPreparation = false },
-                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = imagesReady && !locked) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = imagesReady && !locked, recommended = true) {
                         confirmPreparation = false
                         prepare()
                     })

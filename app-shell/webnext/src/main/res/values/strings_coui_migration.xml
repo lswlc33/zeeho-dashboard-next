@@ -1,25 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cm_title">欢迎与迁移</string>
+    <string name="cm_title">备份与迁移</string>
     <string name="cm_one_click">从旧 APP 一键迁移</string>
-    <string name="cm_scope">点击后申请 root，只读旧面板的账号、原生设置、电池容量标定、电量历史和充电记录，完成后自动切到旧版当前账号。旧版与新版已有数据都会保留，相同账号与历史会去重。</string>
-    <string name="cm_safety_title">迁移边界</string>
-    <string name="cm_safety">需要同一 Android 用户下安装旧面板，并授予 root。旧版没有完整导出接口，普通权限无法读取它的私有数据。系统权限、桌面小组件摆放和未适配的网页专属设置需要重新设置。新版已有偏好优先。旧 Android 版的网页主题可能仅存在 WebView 中；没有原生镜像时需重新选择主题，不能自动迁移。已迁移的主题在下次打开 APP 时生效。</string>
+    <string name="cm_scope">账号、设置和电池记录。需要 Root，不改动旧 App。</string>
     <string name="cm_working">正在读取、校验并迁移…</string>
-    <string name="cm_success">迁移完成：%1$d 个账号，读取 %2$d 条电量采样、合并后 %3$d 条充电记录，迁移 %4$d 项设置。已切换账号；登录有效性会随联网刷新核对，旧 APP 数据未改变。</string>
-    <string name="cm_old_missing">未在当前 Android 用户下找到旧面板。请保留并安装旧版，或选择已有账号备份。</string>
-    <string name="cm_root_unavailable">未获得 root 读取权限。Android 沙箱阻止普通应用读取旧版私有数据；请授予 root 后重试，或选择已有账号备份。现有数据未改动。</string>
+    <string name="cm_success">已完成：账号 %1$d 个，电量采样 %2$d 条，合并后充电记录 %3$d 条，设置 %4$d 项。</string>
+    <string name="cm_old_missing">当前 Android 用户下未找到旧 App。请确认安装位置，或从备份文件恢复账号。</string>
+    <string name="cm_root_unavailable">无法通过 Root 读取旧 App。请检查本应用的授权，或从备份文件恢复账号。</string>
     <string name="cm_source_changed">旧版数据在读取期间发生变化，已取消迁移。请暂时停止使用旧 APP 后重试，现有数据未改动。</string>
     <string name="cm_source_empty">旧版没有可校验的登录账号，请先在旧版登录后再试。</string>
+    <string name="cm_source_invalid">旧版数据未通过校验。请保留旧 App；也可单独恢复账号备份。</string>
+    <string name="cm_write_failed">未能写入新版。请检查剩余存储空间后重试。</string>
     <string name="cm_limit">旧数据超过迁移安全上限，未写入。请保留旧 APP 与数据。</string>
     <string name="cm_account_limit">迁移后会超过 20 个账号，未写入。请先整理新版账号后重试。</string>
     <string name="cm_account_conflict">账号凭据与用户归属冲突，已取消整批迁移，现有数据未改动。</string>
-    <string name="cm_backup_invalid">不是支持的旧版账号备份。支持仅含 token、userid 的账号数组，以及旧 token、userId 对象；最多 20 个账号、1 MiB。</string>
-    <string name="cm_encrypted">检测到旧版加密电量历史。它依赖旧 APP 无法导出的 Android Keystore 密钥，不能跨包解密；本次整批迁移已取消，请保留旧版数据。</string>
+    <string name="cm_backup_invalid">文件不是有效的账号备份，请选择旧 App 导出的 JSON 文件。</string>
+    <string name="cm_encrypted">旧版电量历史已加密，Root 也无法解密。未迁移任何数据，可从备份文件单独恢复账号。</string>
     <string name="cm_recovery_required">迁移被中断且恢复未完成。已保留私有恢复副本，请重新打开 APP 重试恢复，勿清除应用数据。</string>
     <string name="cm_failed">迁移校验或写入失败，已保留旧版数据与新版原数据。请重试；若仍失败，请保留应用数据。</string>
-    <string name="cm_backup_title">无 root：选择已有账号备份</string>
-    <string name="cm_backup_scope">选择旧面板已经生成的 JSON 备份即可恢复账号，无需粘贴凭据。旧版账号备份不含 APP 设置、电量历史和充电记录，因此此入口只恢复账号。没有已有备份时需先在旧版生成一次；普通权限无法实现完整跨包一键迁移。</string>
-    <string name="cm_backup_pick">选择已有账号备份</string>
+    <string name="cm_backup_scope">选择旧 App 导出的 JSON 文件，无需 Root。</string>
+    <string name="cm_backup_pick">从备份文件恢复账号</string>
     <string name="cm_migration_status">迁移结果</string>
 </resources>

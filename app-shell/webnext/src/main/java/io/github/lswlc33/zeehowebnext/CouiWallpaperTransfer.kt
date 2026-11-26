@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,17 +36,28 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
-import io.github.suqi8.coui.kmp.basic.TabRowWithContour
+import io.github.suqi8.coui.kmp.basic.SegmentButton
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Copy
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
@@ -59,12 +72,15 @@ internal class CouiWallpaperTransfer(
     private val host: WallpaperTransferJobs.NativeHost,
     private val active: AtomicBoolean,
     private val local: Boolean,
+    private val scope: CoroutineScope,
+    private val readHome: suspend () -> JSONObject,
 ) {
     private val jobs = WallpaperTransferJobs(context, host)
+    private val homeLock = Mutex()
     private var ticket = ""
     private var profile by mutableStateOf<WallpaperActivity.Spec?>(null)
-    private var preparing by mutableStateOf(false)
-    private var enqueueDownload = false
+    private var home: JSONObject? = null
+    private var working by mutableStateOf(false)
     private var verified = false
     var revision by mutableIntStateOf(0)
         private set
@@ -73,50 +89,116 @@ internal class CouiWallpaperTransfer(
     var error by mutableStateOf("")
         private set
     var confirm by mutableStateOf(false)
-    val busy get() = preparing || snapshot.optBoolean("busy")
-    val opened get() = profile != null
+    var manual by mutableStateOf(!host.allowAuto())
+    var loadingTarget by mutableStateOf(false)
+        private set
+    var sendHint by mutableIntStateOf(0)
+        private set
+    val busy get() = working || snapshot.optBoolean("busy")
     val packageReady get() = snapshot.optBoolean("packageReady")
     val terminal get() = snapshot.optString("status") == "done" || snapshot.optString("error") == "result_unknown"
-    val auto get() = profile?.autoAvailable == true && host.allowAuto()
-    val connected get() = snapshot.optBoolean("connected")
-    val canSend get() = !busy && !terminal && snapshot.optBoolean("canApply")
+    val canConfirm get() = !busy && !terminal && packageReady && (!local || snapshot.optBoolean("preparationConfirmed"))
     val ssid get() = profile?.profile?.ssid.orEmpty()
     val password get() = profile?.profile?.password.orEmpty()
 
-    suspend fun prepare(read: suspend () -> WallpaperTransferInput) {
-        if (busy || packageReady || !host.foreground() || !host.current()) return
-        error = ""
-        if (!local && opened && snapshot.optString("error") !in setOf("initialization_failed", "stale_session")) {
-            run("download")
-            return
-        }
-        preparing = true
+    private suspend fun target(): JSONObject = homeLock.withLock {
+        check(host.current())
+        home?.let { return@withLock it }
+        loadingTarget = true
         try {
-            val input = read()
-            if (!host.current()) return
-            val checked = if (local) WallpaperLocalPackage.parse(input.spec).spec else WallpaperActivity.Spec.parse(input.spec)
-            check(checked.profile != null)
-            if (ticket.isNotEmpty()) jobs.cancel(null, ticket)
-            ticket = if (local) jobs.beginLocal(null, frame.vin, frame.session.vehicleEpoch,
-                input.spec, input.mainPng.orEmpty(), input.speedPng.orEmpty())
-            else jobs.begin(null, frame.vin, frame.session.vehicleEpoch, input.spec)
-            check(ticket.isNotEmpty())
-            profile = checked
-            enqueueDownload = !local
-            snapshot = jobs.poll(null, ticket).let(::JSONObject)
-            revision++
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            error = "initialization_failed"
+            val captured = readHome()
+            check(host.current() && captured.optString("vinNo") == frame.vin)
+            val spec = JSONObject().put("wallpaperNum", "1").put("displayWallpaperSet", "1")
+                .put("wifiAddress", captured.get("wifiAddress") as String)
+            if (captured.has("mmiWifiIp") && !captured.isNull("mmiWifiIp")) spec.put("carIp", captured.get("mmiWifiIp"))
+            profile = WallpaperActivity.Spec.parse(spec.toString()).also { check(it.profile != null) }
+            captured.also { home = it }
         } finally {
-            preparing = false
+            loadingTarget = false
         }
     }
 
-    fun run(action: String) {
+    suspend fun loadTarget() {
+        try { target() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* 手动连接区显示资料不可用；显式操作可以重试。 */ }
+    }
+
+    private suspend fun ensureTicket() {
+        val spec = checkNotNull(profile)
+        check(host.current() && host.foreground())
+        if (ticket.isNotEmpty() && snapshot.optString("error") !in setOf("initialization_failed", "stale_session", "invalid_ticket")) return
+        if (ticket.isNotEmpty()) jobs.cancel(null, ticket)
+        val connectionSpec = JSONObject().put("wallpaperNum", "1").put("displayWallpaperSet", "1")
+            .put("wifiAddress", spec.wifiAddress).put("carIp", spec.carIp)
+        ticket = jobs.begin(null, frame.vin, frame.session.vehicleEpoch, connectionSpec.toString())
+        check(ticket.isNotEmpty())
+        revision++
+        val ready = withTimeoutOrNull(16_000) {
+            while (poll() && snapshot.optString("status") == "initializing") delay(60)
+            snapshot.optString("status") == "ready"
+        }
+        if (ready != true) {
+            jobs.cancel(null, ticket)
+            ticket = ""
+            snapshot = JSONObject()
+            check(false) { "wallpaper ticket initialization failed" }
+        }
+    }
+
+    private suspend fun startOperation(failure: String, operation: suspend (JSONObject) -> Unit) {
+        if (busy || terminal || !host.foreground() || !host.current()) return
+        error = ""
+        working = true
+        try {
+            val home = target()
+            ensureTicket()
+            operation(home)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            error = if (profile == null) "target_unavailable" else failure
+        } finally {
+            working = false
+        }
+    }
+
+    suspend fun prepare(read: suspend (JSONObject) -> WallpaperTransferInput) {
+        if (packageReady) return
+        sendHint = 0
+        startOperation(if (local) "preparation_failed" else "download_failed") { home ->
+            val input = read(home)
+            check(host.current())
+            receive(jobs.prepareNative(ticket, input.spec, if (local) input.mainPng.orEmpty() else null,
+                if (local) input.speedPng.orEmpty() else null))
+        }
+    }
+
+    fun connect() { scope.launch { startOperation("connection_failed") { run("connect") } } }
+
+    fun openWifiSettings() {
+        if (!host.current() || !host.foreground()) return
+        error = if (host.openWifiSettings()) "" else "wifi_settings_failed"
+    }
+
+    fun requestSend() {
+        if (busy || terminal) return
+        sendHint = if (!canConfirm) R.string.cwt_prepare_first else 0
+        confirm = canConfirm
+    }
+
+    fun send() {
+        confirm = false
+        if (canConfirm) run("apply", manual)
+    }
+
+    private fun run(action: String, manualApply: Boolean = false) {
         if (ticket.isEmpty() || !host.current() || !host.foreground()) return
-        val reply = JSONObject(jobs.action(null, ticket, action))
+        receive(jobs.action(null, ticket, action, manualApply))
+    }
+
+    private fun receive(result: String) {
+        val reply = JSONObject(result)
         error = if (reply.optBoolean("accepted")) "" else reply.optString("error")
         snapshot = JSONObject(jobs.poll(null, ticket))
     }
@@ -126,11 +208,8 @@ internal class CouiWallpaperTransfer(
         val next = JSONObject(jobs.poll(null, ticket))
         if (next.optString("ticket") != ticket) return false
         snapshot = next
-        if (enqueueDownload && next.optString("status") == "ready" && host.foreground()) {
-            enqueueDownload = false
-            run("download")
-        }
-        if (local && packageReady && !next.optBoolean("preparationConfirmed") && host.foreground()) run("confirm-preparation")
+        if (local && packageReady && !next.optBoolean("busy") && !next.optBoolean("preparationConfirmed") && host.foreground())
+            run("confirm-preparation")
         return true
     }
 
@@ -168,6 +247,7 @@ internal fun rememberCouiWallpaperTransfer(
 ): CouiWallpaperTransfer? {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
     val latestVerified by rememberUpdatedState(onVerified)
     var permissionResult by remember { mutableStateOf<Consumer<Boolean>?>(null) }
     var requested by remember { mutableStateOf("") }
@@ -200,7 +280,13 @@ internal fun rememberCouiWallpaperTransfer(
                         callback.accept(false)
                     }
                 }
-            }, active, local)
+            }, active, local, scope) {
+                val cached = repository.state.value.obj("vehicle_home")
+                if (cached.optString("vinNo") == frame.vin && cached.optString("wifiAddress").isNotBlank()) cached
+                else repository.call("vehicle_home", isCurrent = {
+                    active.get() && wallpaperIdentityCurrent(repository.state.value, frame)
+                }).also { check(it.ok) }.obj()
+            }
         }
     }
     DisposableEffect(transfer, lifecycle) {
@@ -208,6 +294,7 @@ internal fun rememberCouiWallpaperTransfer(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); transfer?.close() }
     }
+    LaunchedEffect(transfer) { transfer?.loadTarget() }
     LaunchedEffect(transfer, transfer?.revision) {
         while (transfer?.poll() == true) {
             if (transfer.takeVerified(wallpaperId)) latestVerified()
@@ -221,13 +308,13 @@ internal fun LazyListScope.wallpaperTransferSteps(
     transfer: CouiWallpaperTransfer?, local: Boolean, prepareEnabled: Boolean, onPrepare: () -> Unit,
 ) {
     item("package") {
+        PreferenceCategory(title = stringResource(R.string.cwt_step_prepare))
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
             CardListGroup {
-                item { BasicComponent(title = stringResource(R.string.cwt_step_prepare)) }
-                item { ArrowPreference(title = stringResource(if (local) R.string.cwt_build else R.string.cwt_download),
-                    enabled = prepareEnabled && transfer != null && !transfer.busy && !transfer.packageReady, onClick = onPrepare) }
-                if (transfer?.packageReady == true) item { BasicComponent(summary = stringResource(R.string.cwt_package_ready)) }
-                if (transfer?.snapshot?.optString("operation") == "download" && transfer.busy) item {
+                if (transfer?.packageReady == true) item { BasicComponent(title = stringResource(R.string.cwt_package_ready)) }
+                else item { WallpaperAction(if (local) R.string.cwt_build else R.string.cwt_download,
+                    enabled = prepareEnabled && transfer != null && !transfer.busy, onClick = onPrepare) }
+                if (transfer?.snapshot?.optString("operation") in setOf("download", "prepare") && transfer?.busy == true) item {
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         progress = transfer.snapshot.optInt("downloadProgress").takeIf { it > 0 }?.div(100f))
                 }
@@ -241,34 +328,27 @@ internal fun LazyListScope.wallpaperTransferSteps(
 
 @Composable
 private fun WallpaperConnectionStep(transfer: CouiWallpaperTransfer?) {
-    val auto = transfer?.auto == true
-    var manual by remember(transfer, auto) { mutableStateOf(!auto) }
-    val enabled = transfer != null && transfer.packageReady && !transfer.busy && !transfer.terminal
+    val manual = transfer?.manual == true
+    val enabled = transfer != null && !transfer.busy
+    PreferenceCategory(title = stringResource(R.string.cwt_step_connect))
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         CardListGroup {
-            item { BasicComponent(title = stringResource(R.string.cwt_step_connect)) }
-            if (transfer?.opened == true) {
-                if (auto) item {
-                    TabRowWithContour(tabs = listOf(stringResource(R.string.cwt_auto), stringResource(R.string.cwt_manual)),
-                        selectedTabIndex = if (manual) 1 else 0,
-                        onTabSelected = { if (!transfer.busy && !transfer.terminal) manual = it == 1 },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp))
-                } else item { BasicComponent(title = stringResource(R.string.cwt_manual), summary = stringResource(R.string.cwt_auto_unavailable)) }
-                if (manual) {
-                    item { WallpaperCredential(transfer, true) }
-                    item { WallpaperCredential(transfer, false) }
-                    item { ArrowPreference(title = stringResource(R.string.cwt_wifi_settings), enabled = enabled,
-                        onClick = { transfer.run("wifi-settings") }) }
-                }
-                item { ArrowPreference(title = stringResource(if (manual) R.string.cwt_check else R.string.cwt_connect),
-                    enabled = enabled, onClick = { transfer.run(if (manual) "check" else "connect") }) }
-                item { BasicComponent(summary = stringResource(when {
-                    transfer.snapshot.optBoolean("connecting") -> R.string.cwt_connecting
-                    transfer.connected && transfer.snapshot.optString("connectionMode") == "p2p" -> R.string.cwt_p2p_verified
-                    transfer.connected -> R.string.cwt_wifi_verified
-                    else -> R.string.cwt_no_connection
-                })) }
-            } else item { BasicComponent(summary = stringResource(R.string.cwt_prepare_first)) }
+            item {
+                SegmentButton(items = listOf(stringResource(R.string.cwt_auto), stringResource(R.string.cwt_manual)),
+                    selectedIndex = if (manual) 1 else 0, enabled = enabled,
+                    onSelectedIndexChange = { transfer?.manual = it == 1 },
+                    modifier = Modifier.fillMaxWidth().padding(16.dp))
+            }
+            if (manual) {
+                item { WallpaperCredential(transfer, true) }
+                item { WallpaperCredential(transfer, false) }
+                item { WallpaperAction(R.string.cwt_wifi_settings, enabled = enabled, onClick = transfer::openWifiSettings) }
+            } else item {
+                val connecting = transfer?.snapshot?.optBoolean("connecting") == true
+                WallpaperAction(if (connecting) R.string.cwt_connecting else R.string.cwt_connect_now,
+                    enabled = enabled && !transfer.terminal,
+                    onClick = { transfer?.connect() })
+            }
         }
     }
 }
@@ -276,23 +356,31 @@ private fun WallpaperConnectionStep(transfer: CouiWallpaperTransfer?) {
 @Composable
 private fun WallpaperCredential(transfer: CouiWallpaperTransfer, networkName: Boolean) {
     val label = stringResource(if (networkName) R.string.cwt_ssid else R.string.cwt_password)
-    var copied by remember(transfer, networkName) { mutableStateOf(false) }
-    BasicComponent(title = label, summary = if (networkName) transfer.ssid else transfer.password)
-    ArrowPreference(title = stringResource(when {
-        copied -> R.string.cwt_copied
-        networkName -> R.string.cwt_copy_ssid
-        else -> R.string.cwt_copy_password
-    }), onClick = { copied = transfer.copy(networkName, label) })
-    LaunchedEffect(copied) { if (copied) { delay(1600); copied = false } }
+    val value = if (networkName) transfer.ssid else transfer.password
+    val copyLabel = stringResource(if (networkName) R.string.cwt_copy_ssid else R.string.cwt_copy_password)
+    BasicComponent(title = label, summary = value.ifBlank {
+        stringResource(if (transfer.loadingTarget) R.string.cwt_log_init else R.string.cwt_target_unavailable)
+    }, endActions = {
+        IconButton(onClick = { transfer.copy(networkName, label) }, enabled = value.isNotEmpty(), material = false,
+            minWidth = 48.dp, minHeight = 48.dp) {
+            Icon(COUIIcons.Copy, contentDescription = copyLabel, modifier = Modifier.size(18.dp))
+        }
+    })
 }
 
 @Composable
 private fun WallpaperSendStep(transfer: CouiWallpaperTransfer?) {
+    PreferenceCategory(title = stringResource(R.string.cwt_step_send))
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         CardListGroup {
-            item { BasicComponent(title = stringResource(R.string.cwt_step_send)) }
-            item { ArrowPreference(title = stringResource(R.string.cwt_send), enabled = transfer?.canSend == true,
-                onClick = { transfer?.confirm = true }) }
+            item { WallpaperAction(R.string.cwt_send, enabled = transfer != null && !transfer.busy && !transfer.terminal,
+                onClick = { transfer?.requestSend() }) }
+            val sendHint = transfer?.sendHint ?: 0
+            if (sendHint != 0) item { BasicComponent(summary = stringResource(sendHint)) }
+            if (transfer?.snapshot?.optString("operation") == "apply" && !transfer.busy) {
+                val error = transfer.snapshot.optString("error")
+                if (error.isNotBlank()) item { BasicComponent(summary = stringResource(wallpaperLogLabel(error))) }
+            }
             if (transfer?.snapshot?.optString("operation") == "apply" && transfer.busy) item {
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp), progress = transfer.snapshot.optInt("sendProgress") / 100f)
             }
@@ -304,14 +392,21 @@ private fun WallpaperSendStep(transfer: CouiWallpaperTransfer?) {
 }
 
 @Composable
+private fun WallpaperAction(label: Int, enabled: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        minHeight = 44.dp, colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
+        Text(stringResource(label))
+    }
+}
+
+@Composable
 internal fun WallpaperTransferConfirmation(transfer: CouiWallpaperTransfer?) {
     CouiOverlayDialog(show = transfer?.confirm == true, title = stringResource(R.string.cwt_send),
         summary = stringResource(R.string.cwt_send_confirm), onDismissRequest = { transfer?.confirm = false }) {
         DialogButtonBar(
             negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { transfer?.confirm = false },
-            positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = transfer?.canSend == true) {
-                transfer?.confirm = false
-                transfer?.run("apply")
+            positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = transfer?.canConfirm == true, recommended = true) {
+                transfer?.send()
             },
         )
     }
@@ -359,6 +454,9 @@ private fun wallpaperLogLabel(code: String): Int = when (code) {
     "verified", "done" -> R.string.cwp_local_verified
     "permission_denied" -> R.string.cwt_error_permission
     "initialization_failed", "stale_session" -> R.string.cw_native_metadata
+    "target_unavailable" -> R.string.cwt_target_unavailable
+    "target_changed" -> R.string.cwt_target_changed
+    "package_not_ready", "preparation_not_confirmed" -> R.string.cwt_prepare_first
     "stale_navigation", "invalid_ticket" -> R.string.cwt_error_stale
     "auto_unavailable" -> R.string.cwt_auto_unavailable
     "internet_unavailable" -> R.string.cwt_error_internet

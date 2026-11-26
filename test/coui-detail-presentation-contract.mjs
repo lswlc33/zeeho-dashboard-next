@@ -11,6 +11,9 @@ const kotlin = name => readFileSync(path.join(main, 'java/io/github/lswlc33/zeeh
 const ride = kotlin('CouiRideDetailPage.kt');
 const system = kotlin('CouiSystemPage.kt');
 const firmware = kotlin('CouiInstrumentFirmwareInfo.kt');
+const details = kotlin('CouiDetails.kt');
+const dashboard = kotlin('CouiDashboard.kt');
+const catalog = kotlin('CouiFeatureCatalog.kt');
 
 assert.match(ride, /CouiMapPrivacyButton\(visibility = mapVisibility, track = true\)/);
 assert.match(ride, /if \(mapVisibility\.shown\) \{\s*val trajectory = record\.optString\("trajectory"\)\s*val points = remember\(trajectory\) \{ rideDetailTrack\(trajectory\) \}\s*RideTrackMap\(points = points\)\s*\}/);
@@ -23,10 +26,25 @@ assert.match(system, /val ids = listOf\(0\) \+ NativeStore\.widgetIds/);
 assert.match(widgetPage, /if \(snapshot\.widgets\.isEmpty\(\)\) item\(key = "widget_0"\)[\s\S]+snapshot\.widgets\.forEach \{ widget -> item\(key = "widget_\$\{widget\.id\}"\)[\s\S]+item\("pin"\)/);
 assert.doesNotMatch(widgetPage, /(?:animate)?[sS]crollToItem\(/, 'Loading must not override the user scroll');
 assert.doesNotMatch(firmware, /repository\.call|MeterOtaActivity|startActivity|Socket/);
+assert.match(details, /if \(id != "ota"\) item\(key = "status"\)/);
+const ota = details.slice(details.indexOf('            "ota" -> {'), details.indexOf('            "wallpapers" -> {'));
+assert.match(ota, /item\(key = "ota_check"\)\s*\{\s*Button\([\s\S]+onClick = \{ confirmAction = "ota_check" \}[\s\S]+ButtonDefaults\.buttonColorsPrimary\(\)/);
+assert.doesNotMatch(ota, /MeterOta|startNative|repository\.call|BasicComponent|ArrowPreference/);
+assert.match(details, /"ota_check" -> R\.string\.cf_ota_check_confirm/);
+assert.equal([...details.matchAll(/repository\.call\("ota_check_version"/g)].length, 1);
+assert.match(details, /repository\.call\("ota_check_version",\s*isCurrent = \{ featureIdentity\(repository\.state\.value\) == identity \}\)[\s\S]+if \(featureIdentity\(repository\.state\.value\) != identity\) return@launch/);
+assert.match(details, /when \(sent\.data\) \{\s*true -> R\.string\.cif_check_has_update\s*false -> R\.string\.cif_check_no_update\s*else -> R\.string\.cif_check_unknown/);
+assert.match(firmware, /reply\?\.ok != true -> R\.string\.cf_read_failed\s*instrumentFirmwareRecordsEmpty\(reply\.data\) -> R\.string\.cif_empty_records\s*else -> R\.string\.cif_unknown_records/);
+assert.match(details, /summary = text\.takeUnless \{ inTail \}/);
+assert.match(details, /endActions = if \(inTail\) \{ \{ CouiTrailingValue\(text\) \} \} else null/);
+assert.match(details, /CouiPropertyValueRow\(stringResource\(R\.string\.coui_vin\), state\.selectedVin, showBelow = true\)/);
+const propertyCard = dashboard.slice(dashboard.indexOf('item("vehicle_props")'), dashboard.indexOf('item("background_card")'));
+assert.equal([...propertyCard.matchAll(/CouiPropertyValueRow\(/g)].length, 4);
+assert.match(propertyCard, /title = stringResource\(R\.string\.coui_vin\), value = vehicle\.vin, showBelow = true/);
 const strings = locale => readFileSync(path.join(main, 'res', locale, 'strings_coui_instrument_firmware.xml'), 'utf8');
 const keys = source => [...source.matchAll(/(?:name="|R\.string\.)(cif_\w+)/g)].map(match => match[1]).sort();
 assert.deepEqual(keys(strings('values')), keys(strings('values-en')));
-assert.deepEqual(keys(strings('values')), [...keys(firmware), 'cif_summary'].sort());
+assert.deepEqual(keys(strings('values')), [...keys(firmware), ...keys(details), ...keys(catalog)].sort());
 
 function extract(source, start, end) {
   const from = source.indexOf(start);
@@ -55,7 +73,20 @@ fun main() {
         "upgradeStatus" to "SUCCEEDED"))) == InstrumentFirmwareInfo("1.2.3", "2.0.0", InstrumentFirmwareStatus.SUCCEEDED))
     check(readInstrumentFirmwareInfo(JSONObject(mapOf("softwareVersion" to JSONObject.NULL, "currentVersion" to 123,
         "targetVersion" to " 2 ", "status" to "future-status"))) == InstrumentFirmwareInfo("123", "2", InstrumentFirmwareStatus.UNKNOWN))
-    println("Ride privacy, widget initial anchor and read-only firmware projection contracts passed")
+    check(readInstrumentFirmwareInfo(JSONObject(mapOf("status" to 4))) ==
+        InstrumentFirmwareInfo("", "", InstrumentFirmwareStatus.UNKNOWN))
+    check(readInstrumentFirmwareRecord(JSONObject(mapOf("targetVersion" to "2.0.0", "status" to "success",
+        "createDate" to "2026-01-10", "finishTime" to "2026-01-11", "fileInfo" to "synthetic"))) ==
+        InstrumentFirmwareRecord("2.0.0", InstrumentFirmwareStatus.SUCCEEDED, "2026-01-11"))
+    check(readInstrumentFirmwareRecord(JSONObject(mapOf("status" to 4))) ==
+        InstrumentFirmwareRecord("", InstrumentFirmwareStatus.UNKNOWN, ""))
+    check(readInstrumentFirmwareRecord(JSONObject(mapOf("fileInfo" to "synthetic", "wifiAddress" to "synthetic"))) == null)
+    check(instrumentFirmwareRecordsEmpty(JSONArray(0)))
+    check(instrumentFirmwareRecordsEmpty(JSONObject(mapOf("records" to JSONArray(0)))))
+    check(!instrumentFirmwareRecordsEmpty(JSONArray(1)))
+    check(!instrumentFirmwareRecordsEmpty(JSONObject(emptyMap())))
+    check(!instrumentFirmwareRecordsEmpty(null))
+    println("Ride privacy, widget anchor, instrument update/history and vehicle property contracts passed")
 }
 `;
 
@@ -91,7 +122,8 @@ try {
   const jsonStub = `class JSONObject(private val values: Map<String, Any?>) {
     fun opt(key: String): Any? = values[key]
     companion object { val NULL = Any() }
-  }`;
+  }
+  class JSONArray(private val size: Int) { fun length(): Int = size }`;
   writeFileSync(source, [jsonStub, historyPoint, telemetry, number, payload, fixtures].join('\n'));
   run(['-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect',
     '-classpath', [stdlib, annotations].join(path.delimiter), '-d', classes, source]);

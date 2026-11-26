@@ -81,8 +81,12 @@ public final class AccountBackupCodec {
     }
 
     static Object parseStrict(String text, int limit) {
+        return parseStrict(text, limit, 100000);
+    }
+
+    static Object parseStrict(String text, int limit, int maxNodes) {
         utf8(text, limit);
-        Parser parser = new Parser(text);
+        Parser parser = new Parser(text, maxNodes);
         Object value = parser.value(0);
         parser.space();
         if (parser.at != text.length()) throw invalid("JSON");
@@ -120,13 +124,14 @@ public final class AccountBackupCodec {
 
     private static final class Parser {
         final String text;
+        final int maxNodes;
         int at, nodes;
-        Parser(String text) { this.text = text; }
+        Parser(String text, int maxNodes) { this.text = text; this.maxNodes = maxNodes; }
         void space() { while (at < text.length() && " \t\r\n".indexOf(text.charAt(at)) >= 0) at++; }
         boolean take(char ch) { space(); if (at < text.length() && text.charAt(at) == ch) { at++; return true; } return false; }
         void need(char ch) { if (!take(ch)) throw invalid("JSON"); }
         Object value(int depth) {
-            if (depth > 32 || ++nodes > 100000) throw invalid("SIZE");
+            if (depth > 32 || ++nodes > maxNodes) throw invalid("SIZE");
             space();
             if (at == text.length()) throw invalid("JSON");
             char ch = text.charAt(at);

@@ -83,7 +83,9 @@ internal object CouiMigrationStore {
             }
             // 旧版继续写入时不猜测快照是否完整：全部源文件再次只读核对，变化就整批重试。
             for ((full, hash) in hashes) if (sha(readPrivate(full)) != hash) fail("SOURCE_CHANGED")
-            return privatePlan(stage)
+            return try { privatePlan(stage) }
+            catch (expected: CouiMigrationFailure) { throw expected }
+            catch (_: Exception) { fail("SOURCE_INVALID") }
         } catch (error: Exception) {
             stage.deleteRecursively()
             if (error is CouiMigrationFailure) throw error
@@ -92,8 +94,11 @@ internal object CouiMigrationStore {
     }
 
     fun backupPlan(context: Context, uri: Uri): CouiMigrationPlan {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { readBounded(it, CouiAccountStorage.MAX_BACKUP_BYTES) }
-            ?: fail("BACKUP_INVALID")
+        return context.contentResolver.openInputStream(uri)?.use(::backupPlan) ?: fail("BACKUP_INVALID")
+    }
+
+    internal fun backupPlan(input: java.io.InputStream): CouiMigrationPlan {
+        val bytes = readBounded(input, CouiAccountStorage.MAX_BACKUP_BYTES)
         val rows = try { AccountBackupCodec.decode(utf8(bytes)) } catch (_: Exception) { fail("BACKUP_INVALID") }
         val accounts = rows.map { CouiAccount("a_" + UUID.randomUUID().toString().replace("-", ""), it.token, it.userid, "") }
         validateAccounts(accounts)
@@ -193,7 +198,13 @@ internal object CouiMigrationStore {
                         }
                         for (incoming in File(source, "charge-history").listFiles().orEmpty().sortedBy { it.name }) {
                             if (incoming.name == "floor.json") continue // 上面已完整校验，水位传入每一条账本。
-                            val ledger = strictObject(incoming, 2 * 1024 * 1024)
+                            // 旧格式每个采样点至少占六个节点；文件仍限 2 MiB，账号备份不放宽。
+                            val ledgerLimit = 2 * 1024 * 1024
+                            val text = utf8(incoming.inputStream().use { readBounded(it, ledgerLimit) })
+                            val ledger = try {
+                                AccountBackupCodec.parseStrict(text, ledgerLimit, 400_000)
+                                JSONObject(text)
+                            } catch (_: Exception) { fail("SOURCE_INVALID") }
                             val oldOwner = ledger.optString("ownerId")
                             val owner = plan.accounts.firstOrNull { it.id == oldOwner } ?: fail("SOURCE_INVALID")
                             if (ledger.optString("ownerUid") != owner.userid || ledger.optString("vin").length !in 1..128) fail("SOURCE_INVALID")
@@ -229,10 +240,11 @@ internal object CouiMigrationStore {
                         if (storage.load() != after) fail("WRITE_FAILED")
                         atomicWrite(File(transaction, "committed"), byteArrayOf(1))
                     } catch (failure: Exception) {
-                        try { restore(context, transaction, journal) } catch (_: Exception) { fail("RECOVERY_REQUIRED") }
+                        try { restore(context, transaction, journal); finishTransaction(transaction) }
+                        catch (_: Exception) { fail("RECOVERY_REQUIRED") }
                         throw failure
                     }
-                    transaction.deleteRecursively()
+                    finishTransaction(transaction)
                     CouiMigrationReport(plan.accounts.size, samples, charges, puts.length() - 1 + prefChanges.values.sumOf { it.length() })
                 } catch (failure: Exception) {
                     if (!File(transaction, "journal.json").exists()) transaction.deleteRecursively()
@@ -250,10 +262,15 @@ internal object CouiMigrationStore {
         if (!transaction.exists()) return
         if (Files.isSymbolicLink(transaction.toPath())) fail("RECOVERY_REQUIRED")
         if (File(transaction, "committed").exists() || !File(transaction, "journal.json").exists()) {
-            transaction.deleteRecursively(); return
+            finishTransaction(transaction); return
         }
         try { restore(context, transaction, strictObject(File(transaction, "journal.json"), 4 * 1024 * 1024)) }
         catch (_: Exception) { fail("RECOVERY_REQUIRED") }
+        finishTransaction(transaction)
+    }
+    private fun finishTransaction(transaction: File) {
+        // 恢复入口必须先撤销：即使清理备份时中断，也不能重放已结束的事务。
+        Files.deleteIfExists(File(transaction, "journal.json").toPath())
         transaction.deleteRecursively()
     }
     private fun restore(context: Context, transaction: File, journal: JSONObject) {

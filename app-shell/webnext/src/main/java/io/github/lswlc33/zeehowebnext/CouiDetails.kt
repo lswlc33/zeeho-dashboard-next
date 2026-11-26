@@ -8,6 +8,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,10 +23,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehowebnext.cast.ZeehoCastShell
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.DatePicker
@@ -92,13 +99,13 @@ fun CouiFeaturePage(
     val scope = rememberCoroutineScope()
     var results by remember(id, identity) { mutableStateOf<Map<String, CouiReply>>(emptyMap()) }
     var nativeData by remember(id, identity) { mutableStateOf(JSONObject()) }
-    var loading by remember(id, identity) { mutableStateOf(false) }
+    var loading by remember(id, identity) { mutableStateOf(id == "ota") }
     var writing by remember(id, identity) { mutableStateOf(false) }
     var feedback by remember(id, identity) { mutableIntStateOf(0) }
     var failure by remember(id, identity) { mutableStateOf("") }
     // 写入结论同时浮出提示，避免长列表底部操作后看不到顶部状态。
     LaunchedEffect(feedback, writing) {
-        if (feedback != 0 && !writing) {
+        if (id != "ota" && feedback != 0 && !writing) {
             android.widget.Toast.makeText(context, context.getString(feedback), android.widget.Toast.LENGTH_LONG).show()
         }
     }
@@ -363,11 +370,15 @@ fun CouiFeaturePage(
                                         R.string.cf_clear_all_verified else R.string.cf_write_unconfirmed
                                     refresh++
                                 } else if (action == "ota_check") {
-                                    val sent = repository.call("ota_check_version")
+                                    val sent = repository.call("ota_check_version",
+                                        isCurrent = { featureIdentity(repository.state.value) == identity })
                                     if (featureIdentity(repository.state.value) != identity) return@launch
-                                    feedback = if (sent.ok) R.string.cf_ota_checked else R.string.cf_read_failed
-                                    if (!sent.ok) failure = sent.message
-                                    refresh++
+                                    feedback = if (!sent.ok) R.string.cf_read_failed else when (sent.data) {
+                                        true -> R.string.cif_check_has_update
+                                        false -> R.string.cif_check_no_update
+                                        else -> R.string.cif_check_unknown
+                                    }
+                                    if (sent.ok) refresh++
                                 } else if (action == "logs") {
                                     val receipt = withContext(Dispatchers.IO) { AppLogExport.export(context) }
                                     feedback = if (receipt.isNullOrBlank()) R.string.cf_export_failed else R.string.cf_exported
@@ -381,7 +392,7 @@ fun CouiFeaturePage(
             }
         },
     ) {
-        item(key = "status") {
+        if (id != "ota") item(key = "status") {
             FeatureCard {
                 item {
                     BasicComponent(
@@ -492,16 +503,15 @@ fun CouiFeaturePage(
                         fun fw(key: String) = iot.firstOrNull { it.optString("identify") == key }
                             ?.optString("value").orEmpty()
                         FeatureCard {
-                            item { BasicComponent(title = stringResource(R.string.vp_meter), summary = fw("BMS_Firmware").ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.vp_ecu), summary = fw("ECU_Firmware").ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.vp_hmi), summary = fw("HMI_Firmware").ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.vp_ota_version), summary = home.optString("otaVersion").ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.vp_model),
-                                summary = home.optString("vehicleType").ifBlank { home.optString("type") }
-                                    .ifBlank { home.optString("typeName") }.ifBlank { "—" }) }
-                            item { BasicComponent(title = "VIN", summary = state.selectedVin.ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.vp_cloud_box), summary = fw("TBOX_Firmware").ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.vp_activated), summary = home.optString("activationDate").ifBlank { "—" }) }
+                            item { CouiPropertyValueRow(stringResource(R.string.vp_meter), fw("BMS_Firmware")) }
+                            item { CouiPropertyValueRow(stringResource(R.string.vp_ecu), fw("ECU_Firmware")) }
+                            item { CouiPropertyValueRow(stringResource(R.string.vp_hmi), fw("HMI_Firmware")) }
+                            item { CouiPropertyValueRow(stringResource(R.string.vp_ota_version), home.optString("otaVersion")) }
+                            item { CouiPropertyValueRow(stringResource(R.string.vp_model),
+                                home.optString("vehicleType").ifBlank { home.optString("type") }.ifBlank { home.optString("typeName") }) }
+                            item { CouiPropertyValueRow(stringResource(R.string.coui_vin), state.selectedVin, showBelow = true) }
+                            item { CouiPropertyValueRow(stringResource(R.string.vp_cloud_box), fw("TBOX_Firmware")) }
+                            item { CouiPropertyValueRow(stringResource(R.string.vp_activated), home.optString("activationDate")) }
                         }
                     }
                     item(key = "capabilities") {
@@ -532,16 +542,32 @@ fun CouiFeaturePage(
                 }
             }
             "ota" -> {
-                item(key = "ota_info") { CouiInstrumentFirmwareInfo(reply = results["ota_info"], loading = loading) }
-                item(key = "ota_records") { FeatureRecords(results["ota_records"]?.data, commonFields) }
-                item(key = "ota_tool") {
-                    // 旧的「打开原生仪表工具」入口已下线：那是早期 View 搭的本地升级页，
-                    // 与 COUI 页面并存时会跳到另一套界面，用户反馈这是过时入口，全项目不再保留。
-                    // 本页只保留纯查询：「检查更新」走 ota_check_version，结果看上面的版本与记录。
-                    FeatureCard {
-                        item { BasicComponent(title = stringResource(R.string.cf_ota_check), enabled = !busy && state.vehicle != null,
-                            onClick = { confirmAction = "ota_check" }) }
-                    }
+                val unavailable = when {
+                    state.account == null -> R.string.cf_need_account
+                    state.vehicle == null -> R.string.cf_need_vehicle
+                    else -> null
+                }
+                if (unavailable == null) item(key = "ota_info") {
+                    CouiInstrumentFirmwareInfo(reply = results["ota_info"], loading = loading)
+                } else item(key = "ota_unavailable") {
+                    FeatureCard { item { FeatureNotice(unavailable) } }
+                }
+                item(key = "ota_check") {
+                    Button(
+                        onClick = { confirmAction = "ota_check" },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                        enabled = !busy && unavailable == null,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        materialBackdrop = false,
+                    ) { Text(stringResource(if (writing) R.string.cif_checking else R.string.cf_ota_check)) }
+                }
+                if (feedback != 0) item(key = "ota_feedback") {
+                    FeatureCard { item { FeatureNotice(feedback) } }
+                }
+                if (unavailable == null) item(key = "ota_records") {
+                    val reply = results["ota_records"]
+                    CouiInstrumentFirmwareRecords(reply = reply, loading = loading,
+                        rows = featureRecords(reply?.takeIf { it.ok }?.data).take(50))
                 }
             }
             "wallpapers" -> {
@@ -664,6 +690,34 @@ private fun FeatureCard(content: io.github.suqi8.coui.kmp.basic.CardListGroupSco
 
 @Composable
 private fun FeatureNotice(text: Int) { BasicComponent(summary = stringResource(text)) }
+
+/** 短值用 COUI 行尾；窄窗口、大字体及长值仍显示完整的可换行正文。 */
+@Composable
+internal fun CouiPropertyValueRow(
+    title: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    showBelow: Boolean = false,
+    startAction: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val text = value.ifBlank { stringResource(R.string.cf_not_available) }
+    val style = COUITheme.textStyles.bodyS
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val width = with(LocalDensity.current) { (maxWidth * 0.43f).roundToPx().coerceAtLeast(0) }
+        val inTail = !showBelow && '\n' !in text && !measurer.measure(
+            text = text, style = style, maxLines = 1, softWrap = false, constraints = Constraints(maxWidth = width),
+        ).hasVisualOverflow
+        BasicComponent(
+            title = title,
+            summary = text.takeUnless { inTail },
+            startAction = startAction,
+            endActions = if (inTail) { { CouiTrailingValue(text) } } else null,
+            onClick = onClick,
+        )
+    }
+}
 
 @Composable
 private fun FeatureFields(data: Any?, fields: List<FeatureField>) {

@@ -113,6 +113,33 @@ private val couiNotifyHints = mapOf(
 )
 
 /** 0 表示从没记录过；不能把它格式化成 1970 年。 */
+@Composable
+internal fun CouiNotificationHistoryPage(demo: Boolean, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var rows by remember(demo) { mutableStateOf<List<org.json.JSONObject>?>(null) }
+    LaunchedEffect(demo) { rows = if (demo) emptyList() else withContext(Dispatchers.IO) { NotifyLog.read(context) } }
+    val snapshot = rows
+    val never = stringResource(R.string.cs_never)
+    CouiPage(title = stringResource(R.string.cs_notify_history), onBack = onBack, modifier = modifier) {
+        item {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                CardListGroup {
+                    if (snapshot.isNullOrEmpty()) item { BasicComponent(summary = stringResource(
+                        if (snapshot == null) R.string.cbg_loading else R.string.cs_notify_history_empty)) }
+                    else snapshot.forEachIndexed { i, row -> item(key = i) { NotificationHistoryRow(row, never) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationHistoryRow(row: org.json.JSONObject, never: String) {
+    BasicComponent(title = row.optString("title").ifBlank { row.optString("kind") },
+        summary = listOf(row.optString("text"), if (row.optBoolean("ok")) "" else row.optString("reason"),
+            couiSystemTime(row.optLong("at"), never)).filter(String::isNotBlank).joinToString(" · "))
+}
+
 private fun couiSystemTime(at: Long, never: String): String =
     if (at <= 0) never else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(at))
 
@@ -404,14 +431,7 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                         CardListGroup {
                             historyRows.forEachIndexed { index, row ->
                                 item(key = "${row.optLong("at")}_$index") {
-                                    BasicComponent(
-                                        title = row.optString("title").ifBlank { row.optString("kind") },
-                                        summary = listOf(
-                                            row.optString("text"),
-                                            if (row.optBoolean("ok")) "" else row.optString("reason"),
-                                            couiSystemTime(row.optLong("at"), never),
-                                        ).filter { it.isNotBlank() }.joinToString(" · ").takeIf { it.isNotBlank() },
-                                    )
+                                    NotificationHistoryRow(row, never)
                                 }
                             }
                         }

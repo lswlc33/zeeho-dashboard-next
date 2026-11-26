@@ -303,7 +303,7 @@ fun CouiVehicleSettingsPage(
     var writingKey by remember(vehicleIdentity) { mutableStateOf("") }
     var pending by remember(vehicleIdentity) { mutableStateOf<PendingVehicleWrite?>(null) }
     var status by remember(vehicleIdentity) { mutableStateOf("") }
-    // 状态在列表顶部也保留；浮层确保在任意滚动位置都能收到写入/回读结论。
+    // 读取失败与写入结果只用浮层反馈，不在列表顶部插入临时行。
     LaunchedEffect(status, writing) {
         if (status.isNotBlank() && !writing) snackbar.showSnackbar(status)
     }
@@ -740,22 +740,13 @@ fun CouiVehicleSettingsPage(
                 )
             }
         }) {
-        // 原版设置页顶部没有「刷新设置与能力」卡（刷新在顶栏），这里只在无车或写入状态时给一行提示。
-        if (state.vehicle == null || status.isNotBlank()) item("status") {
+        if (state.vehicle == null) item("no-vehicle") {
             Text(
-                text = if (state.vehicle == null) stringResource(R.string.cv_no_vehicle) else status,
+                text = stringResource(R.string.cv_no_vehicle),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
                 style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary,
             )
-        }
-        if (loading) item("loading") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup { item { BasicComponent(
-                    title = stringResource(R.string.cv_loading),
-                    startAction = { io.github.suqi8.coui.kmp.basic.CompProgressIndicator(type = io.github.suqi8.coui.kmp.basic.CompProgressIndicatorType.Small) },
-                ) } }
-            }
         }
         // 原网页 viewSettings 的分组是「默认全部收起、点开才展开」的 COUI 折叠组。
         // 注意这段在 CouiPage 的 LazyListScope 里、不是 Composable 上下文，所以用 context.getString
@@ -817,10 +808,11 @@ fun CouiVehicleSettingsPage(
                                     val denied = reported.isNotEmpty() && reported.all {
                                         it.opt("isSupport") == false || it.opt("isSupportSetting") == false
                                     }
+                                    val modelAllowed = state.demo || !spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(confirmedModel)
                                     val issue = CouiSettingDisplayPolicy.issue(
                                         shared = !state.demo && state.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true"),
                                         loaded = values != null || spec.bodyKind == "tire_band",
-                                        modelAllowed = state.demo || !spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(confirmedModel),
+                                        modelAllowed = modelAllowed,
                                         supported = usable || (missing && !denied),
                                         missingValue = missing,
                                         invalidValue = !actionOnly && raw.isNotBlank() && when (spec.control) {
@@ -847,15 +839,12 @@ fun CouiVehicleSettingsPage(
                                         spec.bodyKind == "chargePower" -> context.getString(R.string.csd_charge_power_hint)
                                         else -> null
                                     }
-                                    val descriptor = if (spec.bodyKind.startsWith("speed:")) {
-                                        val primary = when {
-                                            !state.demo && sharedVehicle -> context.getString(R.string.cvs_speed_shared)
-                                            loading -> null
-                                            !usable -> context.getString(R.string.cvs_speed_not_applicable)
-                                            else -> settingValueLabel(spec, raw, context)
-                                        }
-                                        listOfNotNull(primary, context.getString(R.string.cvs_speed_ae7_only)).joinToString("\n")
-                                    } else settingDescriptor(spec, raw, issue, explanation, context)
+                                    val descriptor = when {
+                                        spec.bodyKind.startsWith("speed:") -> if (usable) settingValueLabel(spec, raw, context)
+                                            else context.getString(R.string.cvs_speed_not_applicable)
+                                        !modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)
+                                        else -> settingDescriptor(spec, raw, issue, explanation, context)
+                                    }
                                     if (spec.bodyKind == "tire_band") {
                                         // 原版 local_tire_band：本机胎压警戒区间（不写车机）。
                                         // 交互按用户要求：行内只显示当前区间，点行展开底部面板，
@@ -1179,7 +1168,7 @@ private fun CouiVehicleSettingEditor(
         title = spec?.let { stringResource(it.title) },
         subtitle = when {
             spec?.noState == true -> stringResource(R.string.cvp_phone_unknown)
-            speed -> stringResource(R.string.cvs_speed_ae7_only) + "\n" + stringResource(R.string.cvp_speed_custom_hint)
+            speed -> stringResource(R.string.cvp_speed_custom_hint)
             else -> stringResource(R.string.cvp_button_test_warning)
         },
         onDismiss = onDismiss,
@@ -1461,7 +1450,7 @@ private fun CouiSeatVisibilitySheet(
         DialogButtonBar(
             negative = DialogButtonBarAction(stringResource(R.string.cv_cancel), enabled = !saving, onClick = onDismiss),
             positive = DialogButtonBarAction(stringResource(R.string.cvs_save_local),
-                enabled = edit != null && edit.mode != current && !saving, onClick = onSave),
+                enabled = edit != null && edit.mode != current && !saving, recommended = true, onClick = onSave),
         )
     }
 }

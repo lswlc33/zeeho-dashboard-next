@@ -86,6 +86,18 @@ assert control_strings[0].keys() == control_strings[1].keys()
 assert set(re.findall(r'R[.]string[.](cvs_[a-z0-9_]+)', PAGE)) == control_strings[0].keys()
 assert control_strings[0]['cvs_speed_not_applicable'] == '不适用于该车型'
 assert control_strings[0]['cvs_speed_ae7_only'] == '暂只支持AE7'
+assert [strings['cvs_save_local'] for strings in control_strings] == ['保存', 'Save']
+seat_sheet = PAGE[PAGE.index('private fun CouiSeatVisibilitySheet('):PAGE.index('private fun CouiAe4ControllerOptionsSheet(')]
+assert re.search(r'positive = DialogButtonBarAction\(stringResource\(R.string.cvs_save_local\),[^)]*recommended = true', seat_sheet)
+list_start = PAGE[PAGE.index('if (state.vehicle == null) item('):PAGE.index('val groupTitles =')]
+assert list_start.count('item(') == 1 and 'stringResource(R.string.cv_no_vehicle)' in list_start
+assert not re.search(r'R.string.cv_loading|item\("(?:loading|status)"\)', PAGE), 'Refresh and status must not insert top rows'
+assert 'snackbar.showSnackbar(status)' in PAGE and 'snackbarHostState = snackbar' in PAGE
+assert 'rememberCouiPullRefresh(loading || writing)' in PAGE
+assert re.search(r'spec.bodyKind.startsWith\("speed:"\) -> if \(usable\) settingValueLabel\(spec, raw, context\)\s*'
+    r'else context.getString\(R.string.cvs_speed_not_applicable\)', PAGE), 'Three speed rows must have a single fallback'
+assert PAGE.count('R.string.cvs_speed_ae7_only') == 1
+assert '!modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)' in PAGE
 print('PASS bilingual resources, production UI wiring and shared bottom spacing')
 
 with tempfile.TemporaryDirectory(prefix='coui-tire-speed-policy-') as folder:

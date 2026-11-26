@@ -41,7 +41,6 @@ import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.Theme
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.util.Locale
@@ -225,12 +224,7 @@ fun CouiCommonTopBarSheets(
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {
                 item {
-                    OverlayDropdownPreference(
-                        items = accentPresets.map { stringResource(it.second) },
-                        selectedIndex = accentPresets.indexOfFirst { it.first == accentKey }.coerceAtLeast(0),
-                        title = stringResource(R.string.home_theme_color),
-                        onSelectedIndexChange = { index -> onAccentChanged(accentPresets[index].first) },
-                    )
+                    CouiAccentDropdown(accentKey, onAccentChanged)
                 }
             }
         }

@@ -13,4 +13,12 @@
     <string name="cif_failed">Update failed</string>
     <string name="cif_cancelled">Cancelled</string>
     <string name="cif_unknown">Unknown status</string>
+    <string name="cif_checking">Checking…</string>
+    <string name="cif_check_has_update">The server reports an available update.</string>
+    <string name="cif_check_no_update">The server did not report an available update.</string>
+    <string name="cif_check_unknown">The server did not return a definite result.</string>
+    <string name="cif_records">Update history</string>
+    <string name="cif_loading_records">Loading update history…</string>
+    <string name="cif_empty_records">No update history.</string>
+    <string name="cif_unknown_records">The server response did not contain recognizable update records.</string>
 </resources>

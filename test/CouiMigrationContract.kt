@@ -61,6 +61,18 @@ fun main(args: Array<String>) {
         val local = account("valid", "uid-A")
         check(CouiAccountStorage.decodeBackup(CouiAccountStorage.encodeBackup(listOf(local))) == listOf(local.token to local.userid))
     }
+    scenario("official export and legacy single-account file use the same bounded import path") {
+        val a = account("A", "uid-A"); val b = account("B", "uid-B")
+        val export = AccountBackupCodec.encode(listOf(b, a).map { AccountBackupCodec.Entry(it.token, it.userid) })
+        CouiMigrationStore.backupPlan(export.byteInputStream()).use { p ->
+            check(p.accountOnly && p.source == null && p.active == p.accounts.first().id)
+            check(p.accounts.map { it.userid } == listOf(b.userid, a.userid))
+        }
+        val single = JSONObject().put("token", a.token).put("userId", a.userid).toString()
+        CouiMigrationStore.backupPlan(single.byteInputStream()).use { check(it.accounts.single().userid == a.userid) }
+        expectFailure("BACKUP_INVALID") { CouiMigrationStore.backupPlan("[{\"token\":0}]".byteInputStream()) }
+        expectFailure("SOURCE_LIMIT") { CouiMigrationStore.backupPlan(ByteArray(CouiAccountStorage.MAX_BACKUP_BYTES + 1).inputStream()) }
+    }
     scenario("duplicate UID keeps new-app credentials and maps old ID") {
         val local = account("new-id", "uid-A", "synthetic-current")
         val old = account("old-id", "uid-A", "synthetic-previous")
@@ -117,6 +129,21 @@ fun main(args: Array<String>) {
         check(result.getJSONArray("legacy").getJSONObject(0).getJSONArray("pts").length() == 1)
         check(result.isNull("current") && result.getInt("state") == -1)
         check(JSONObject(source.readText()).getJSONArray("segments").length() == 2)
+    }
+    scenario("bounded old charging ledger with 18000 samples survives migration") {
+        val context = Context(File(root, "dense-ledger")); val storage = CouiAccountStorage(context)
+        val source = File(root, "dense-ledger-source"); val old = account("old", "uid-A")
+        val sessions = JSONArray(); val start = System.currentTimeMillis() - 20000L
+        repeat(30) { n ->
+            val points = JSONArray(); repeat(600) { p -> points.put(point(start + n * 600 + p)) }
+            sessions.put(JSONObject().put("id", "fixture-$n").put("at", start + n * 600 + 599).put("pts", points))
+        }
+        val input = fixtureFile(File(source, "charge-history"), old.id, old.userid, ledger(old.id, old.userid).put("legacy", sessions))
+        check(input.length() < 2 * 1024 * 1024)
+        val merge = CouiAccountStorage.mergeMigration(storage.load(), listOf(old), old.id, "")
+        CouiMigrationStore.apply(context, plan(source, listOf(old)), merge.snapshot, merge.ids, storage)
+        val saved = JSONObject(File(context.filesDir, "charge-history/" + input.name).readText()).getJSONArray("legacy")
+        check(saved.length() == 30 && (0 until saved.length()).all { saved.getJSONObject(it).getJSONArray("pts").length() == 600 })
     }
     scenario("floor is validated even without charging ledgers") {
         val context = Context(File(root, "invalid-floor")); val storage = CouiAccountStorage(context)
@@ -216,6 +243,9 @@ fun main(args: Array<String>) {
         expectFailure { CouiMigrationStore.apply(context, plan(source, listOf(old)), merged.snapshot, merged.ids, storage) }
         check(files(context.filesDir) == before)
         check(storage.load() == snapshot(local))
+        val newer = snapshot(local.copy(name = "After rollback")); storage.save(newer)
+        CouiMigrationStore.recover(context)
+        check(storage.load() == newer) { "A finished rollback replayed over a later local edit" }
     }
     println("Migration contracts passed: " + count)
 }

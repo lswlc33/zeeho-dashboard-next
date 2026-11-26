@@ -20,6 +20,7 @@ import io.github.suqi8.coui.kmp.overlay.OverlayListDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayLoadingDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayProgressDialog
 import io.github.suqi8.coui.kmp.overlay.OverlaySecurityDialog
+import io.github.suqi8.coui.kmp.overlay.OverlaySingleChoiceDialog
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -151,6 +152,21 @@ internal fun CouiChoiceDialog(title: String, items: List<ListDialogItem>, onSele
     val blur = panelBlur(MaterialBlurDefaults::dialog)
     CouiOverlayLifetime {
         OverlayListDialog(show = true, title = title, summary = summary, items = items, onItemClick = onSelect,
+            onDismissRequest = onDismiss,
+            negative = DialogButtonBarAction(stringResource(android.R.string.cancel), onClick = onDismiss),
+            backgroundModifier = blur?.backgroundModifier ?: Modifier,
+            backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(), materialStroke = blur != null,
+        )
+    }
+}
+
+@Composable
+internal fun CouiUpdateLineDialog(items: List<ListDialogItem>, selectedIndex: Int,
+                                  onSelect: (Int) -> Unit, onDismiss: () -> Unit) {
+    val blur = panelBlur(MaterialBlurDefaults::dialog)
+    CouiOverlayLifetime {
+        OverlaySingleChoiceDialog(show = true, title = stringResource(R.string.cuu_source),
+            items = items, selectedIndex = selectedIndex, onSelectedIndexChange = onSelect,
             onDismissRequest = onDismiss,
             negative = DialogButtonBarAction(stringResource(android.R.string.cancel), onClick = onDismiss),
             backgroundModifier = blur?.backgroundModifier ?: Modifier,

@@ -167,6 +167,7 @@ fun CouiDashboard(
                 id == "audio_market" -> CouiAudioMarketPage(repository, { popRoute() }, modifier)
                 id == "audio" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier, onOpenMarket = { openRoute("audio_market") })
                 id == "cast" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier)
+                id == "notification_history" -> CouiNotificationHistoryPage(state.demo, { popRoute() }, modifier)
                 id in setOf("background", "notifications", "widgets") -> CouiSystemPage(id, repository, { popRoute() }, modifier)
                 id == "vehicle_share" -> CouiVehicleSharePage(repository, { popRoute() }, modifier)
                 id == "vehicle_nfc" -> CouiNfcPage(repository, { popRoute() }, modifier)
@@ -301,10 +302,11 @@ fun CouiDashboard(
             CouiNavigationMaterialHost(navigationBar = {
                 // 只有三 Tab 主界面显示悬浮底栏；作为录制层的同级，从背后页面取样。
                 if (route.isEmpty()) {
+                    val itemColors = FloatingNavigationBarDefaults.itemColors(selectedColor = COUITheme.colorScheme.primary)
                     FloatingNavigationBar(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
-                        FloatingNavigationBarItem(tab == 0, { tab = 0 }, COUIIcons.Home, stringResource(R.string.coui_home))
-                        FloatingNavigationBarItem(tab == 1, { tab = 1 }, COUIIcons.Settings, stringResource(R.string.coui_settings))
-                        FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(R.string.coui_me))
+                        FloatingNavigationBarItem(tab == 0, { tab = 0 }, COUIIcons.Home, stringResource(R.string.coui_home), colors = itemColors)
+                        FloatingNavigationBarItem(tab == 1, { tab = 1 }, COUIIcons.Settings, stringResource(R.string.coui_settings), colors = itemColors)
+                        FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(R.string.coui_me), colors = itemColors)
                     }
                 }
             }) {
@@ -651,11 +653,8 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
             fun fw(key: String) = firmware.firstOrNull { it.optString("identify") == key }?.optString("value").orEmpty()
             item("vehicle_props") {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // 用户要求：三个大卡片（车辆属性 / 后台任务 / 登录与账号）的标题不带图标，
-                        // 图标只保留在子选项行上。
-                        // 不能加 weight：外层是纵向 Column，LazyColumn 无界高度下会被压成 0 高。
-                        Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
                             Text(stringResource(R.string.me_vehicle_props), style = COUITheme.textStyles.headlineS)
                             Text(
                                 text = vehicle.name.ifBlank { vehicle.vin },
@@ -668,34 +667,38 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                         // 用户要求：车辆属性卡只保留下面 4 项（电量/控制器/仪表/OTA 版本那组已移除）。
                         // 车型 / VIN / 云盒版本 / 激活日期：字段来源与车辆属性页一致
                         //（typeName/type 来自 vehicle_home，云盒读 iotProperties 的 TBOX_Firmware）。
-                        BgEntryRow(
-                            icon = COUIIcons.Tune,
-                            title = stringResource(R.string.coui_model),
-                            summary = home.couiText("vehicleType", "type", "typeName", fallback = "—"),
-                            chip = null,
-                            onClick = { onOpen("vehicle_props") },
-                        )
-                        BgEntryRow(
-                            icon = COUIIcons.Contacts,
-                            title = stringResource(R.string.coui_vin),
-                            summary = vehicle.vin,
-                            chip = null,
-                            onClick = { onOpen("vehicle_props") },
-                        )
-                        BgEntryRow(
-                            icon = COUIIcons.Layers,
-                            title = stringResource(R.string.coui_cloud_box),
-                            summary = fw("TBOX_Firmware").ifBlank { "—" },
-                            chip = null,
-                            onClick = { onOpen("vehicle_props") },
-                        )
-                        BgEntryRow(
-                            icon = COUIIcons.Timer,
-                            title = stringResource(R.string.coui_activate_date),
-                            summary = home.couiText("activationDate", fallback = "—"),
-                            chip = null,
-                            onClick = { onOpen("vehicle_props") },
-                        )
+                        CardListGroup {
+                            item {
+                                CouiPropertyValueRow(
+                                    title = stringResource(R.string.coui_model),
+                                    value = home.couiText("vehicleType", "type", "typeName", fallback = "—"),
+                                    startAction = { Icon(COUIIcons.Tune, null, Modifier.size(24.dp)) },
+                                    onClick = { onOpen("vehicle_props") },
+                                )
+                            }
+                            item {
+                                CouiPropertyValueRow(
+                                    title = stringResource(R.string.coui_vin), value = vehicle.vin, showBelow = true,
+                                    startAction = { Icon(COUIIcons.Contacts, null, Modifier.size(24.dp)) },
+                                    onClick = { onOpen("vehicle_props") },
+                                )
+                            }
+                            item {
+                                CouiPropertyValueRow(
+                                    title = stringResource(R.string.coui_cloud_box), value = fw("TBOX_Firmware"),
+                                    startAction = { Icon(COUIIcons.Layers, null, Modifier.size(24.dp)) },
+                                    onClick = { onOpen("vehicle_props") },
+                                )
+                            }
+                            item {
+                                CouiPropertyValueRow(
+                                    title = stringResource(R.string.coui_activate_date),
+                                    value = home.couiText("activationDate", fallback = "—"),
+                                    startAction = { Icon(COUIIcons.Timer, null, Modifier.size(24.dp)) },
+                                    onClick = { onOpen("vehicle_props") },
+                                )
+                            }
+                        }
                     }
                 }
             }
