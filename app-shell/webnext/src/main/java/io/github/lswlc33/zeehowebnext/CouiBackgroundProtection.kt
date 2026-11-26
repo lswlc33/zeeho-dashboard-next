@@ -25,8 +25,7 @@ internal fun CouiBackgroundProtectionCards(
     onOverlay: (Boolean) -> Unit,
     onPermission: () -> Unit,
     onTile: () -> Unit,
-    onRoot: (Boolean) -> Unit,
-    onRootCheck: () -> Unit,
+    onRootRequest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val overlaySummary = when {
@@ -39,15 +38,25 @@ internal fun CouiBackgroundProtectionCards(
         overlay.state == "detached" -> R.string.cbg_overlay_detached
         else -> R.string.cbg_overlay_attaching
     }
-    val rootEnabled = root.optBoolean("enabled")
-    val rootSummary = when {
-        !rootEnabled -> R.string.cbg_disabled
-        root.optString("state") == "checking" -> R.string.cbg_root_checking
-        root.optBoolean("active") -> R.string.cbg_root_running
-        root.optBoolean("running") -> R.string.cbg_root_paused
-        root.optString("reason") == "unsupported_manager" -> R.string.cbg_root_unsupported
-        root.optBoolean("rootGranted") -> R.string.cbg_root_failed
-        else -> R.string.cbg_root_unavailable
+    val rootGranted = root.optBoolean("rootGranted")
+    val rootChecking = root.optString("state") == "checking"
+    val rootConnected = root.optBoolean("running")
+    val supervisorSummary = when {
+        rootChecking -> R.string.crp_connecting
+        rootConnected -> R.string.crp_connected
+        !rootGranted -> R.string.crp_waiting_grant
+        root.optString("reason") == "socket_failed" -> R.string.crp_socket_failed
+        root.optString("reason") == "handshake_timeout" -> R.string.crp_handshake_timeout
+        else -> R.string.crp_disconnected
+    }
+    val businessSummary = when {
+        !rootConnected -> R.string.crp_business_waiting
+        root.optString("reason") == "legacy_module" -> R.string.crp_business_legacy
+        root.optString("reason") == "background_disabled" -> R.string.crp_business_off
+        root.optString("reason") == "unconfigured" -> R.string.crp_business_unconfigured
+        root.optBoolean("coolingDown") -> R.string.crp_business_cooldown
+        root.optBoolean("monitorRunning") -> R.string.crp_business_running
+        else -> R.string.crp_business_ready
     }
     Column(modifier) {
         PreferenceCategory(title = stringResource(R.string.cbg_protection))
@@ -62,9 +71,10 @@ internal fun CouiBackgroundProtectionCards(
         PreferenceCategory(title = stringResource(R.string.cbg_root))
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             CardListGroup {
-                item { SwitchPreference(title = stringResource(R.string.cbg_root_switch), summary = stringResource(R.string.cbg_root_hint), checked = rootEnabled, enabled = loaded && !busy, onCheckedChange = onRoot) }
-                item { BasicComponent(title = stringResource(R.string.cbg_root_state), summary = if (loaded) stringResource(rootSummary) else stringResource(R.string.cbg_loading)) }
-                item { ArrowPreference(title = stringResource(R.string.cbg_root_check), enabled = loaded && rootEnabled, onClick = onRootCheck) }
+                item { BasicComponent(title = stringResource(R.string.crp_permission), summary = stringResource(if (rootGranted) R.string.crp_granted else R.string.crp_not_granted)) }
+                item { BasicComponent(title = stringResource(R.string.crp_supervisor), summary = if (loaded) stringResource(supervisorSummary) else stringResource(R.string.cbg_loading)) }
+                item { BasicComponent(title = stringResource(R.string.crp_business), summary = if (loaded) stringResource(businessSummary) else stringResource(R.string.cbg_loading)) }
+                item { ArrowPreference(title = stringResource(if (rootGranted) R.string.crp_retry else R.string.crp_request), summary = stringResource(R.string.crp_automatic), enabled = loaded && !busy && !rootChecking, onClick = onRootRequest) }
             }
         }
     }

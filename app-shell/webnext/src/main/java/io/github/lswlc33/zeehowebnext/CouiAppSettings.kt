@@ -53,12 +53,18 @@ internal fun CouiAppSettingsSheet(
     val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
     var detailAccount by remember { mutableStateOf<CouiAccount?>(null) }
     var pendingDelete by remember { mutableStateOf("") }
+    var pendingRoute by remember { mutableStateOf<String?>(null) }
 
     CouiBottomSheet(
         show = show,
         title = stringResource(R.string.home_topbar_settings),
         // 用户要求：整行副标题完全去掉（账号数量与当前账号在列表里都一目了然）。
         onDismiss = onDismiss,
+        onDismissFinished = {
+            val route = pendingRoute
+            pendingRoute = null
+            if (route != null) onOpen(route)
+        },
     ) {
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {
@@ -92,7 +98,7 @@ internal fun CouiAppSettingsSheet(
             }
         }
         Button(
-            onClick = { onDismiss(); onOpen("accounts") },
+            onClick = { pendingRoute = "accounts"; onDismiss() },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp),
             minHeight = 48.dp,
             colors = ButtonDefaults.buttonColors(
@@ -154,7 +160,7 @@ internal fun CouiAppSettingsSheet(
                     ArrowPreference(
                         title = stringResource(R.string.cr_common_recovery),
                         summary = stringResource(R.string.cr_common_recovery_hint),
-                        onClick = { onDismiss(); onOpen("recovery") },
+                        onClick = { pendingRoute = "recovery"; onDismiss() },
                     )
                 }
             }
@@ -260,8 +266,9 @@ internal fun CouiAppSettingsSheet(
         onDismissRequest = { pendingDelete = "" },
     ) {
         DialogButtonBar(
-            negative = DialogButtonBarAction(stringResource(R.string.home_cancel)) { pendingDelete = "" },
-            positive = DialogButtonBarAction(stringResource(R.string.coui_delete)) {
+            negative = null,
+            positive = DialogButtonBarAction(stringResource(R.string.home_cancel)) { pendingDelete = "" },
+            neutral = DialogButtonBarAction(stringResource(R.string.coui_delete)) {
                 val id = pendingDelete
                 pendingDelete = ""
                 if (id.isNotBlank()) scope.launch {

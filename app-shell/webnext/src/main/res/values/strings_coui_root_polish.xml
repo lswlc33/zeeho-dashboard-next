@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crp_permission">Root 授权</string>
+    <string name="crp_granted">已授权 · 自动启用</string>
+    <string name="crp_not_granted">尚未确认授权</string>
+    <string name="crp_supervisor">监督连接</string>
+    <string name="crp_connecting">正在验证 root 与监督握手</string>
+    <string name="crp_connected">已连接 · 已完成 root 身份与双向握手</string>
+    <string name="crp_waiting_grant">等待 root 授权；未启动监督程序</string>
+    <string name="crp_disconnected">已授予 root，监督程序尚未连接；请重试</string>
+    <string name="crp_socket_failed">本地监听失败，监督程序未连接</string>
+    <string name="crp_handshake_timeout">启动后未收到握手回执；请重试并检查启动日志</string>
+    <string name="crp_business">后台业务</string>
+    <string name="crp_business_waiting">监督尚未连接，暂不能确认后台保护</string>
+    <string name="crp_business_legacy">监督已连接；旧保活模块存在，未重复接管</string>
+    <string name="crp_business_off">监督已连接；后台更新未开启</string>
+    <string name="crp_business_unconfigured">监督已连接；请先配置账号与车辆</string>
+    <string name="crp_business_cooldown">监督已连接；后台服务处于重试冷却期</string>
+    <string name="crp_business_running">监督已连接；后台服务正在运行</string>
+    <string name="crp_business_ready">监督已连接；等待后台服务启动，尚未确认运行</string>
+    <string name="crp_retry">重新验证授权并连接</string>
+    <string name="crp_request">申请 root 授权</string>
+    <string name="crp_automatic">授予本 APP root 即自动启用，无需另开开关。撤销请在 root 管理器操作。</string>
+    <string name="crp_confirm">验证 root 授权</string>
+    <string name="crp_confirm_body">接下来可能显示 root 管理器授权窗口。授权后自动连接监督程序；账号、车辆和后台开关仍独立控制后台业务。首次安装不会自动申请 root。Magisk 首次需主动验证；此后自动复核，若授权被撤销、过期或改为每次询问，管理器可能再次弹窗。未知管理器仍需主动验证。</string>
+</resources>

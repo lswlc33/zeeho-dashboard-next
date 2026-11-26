@@ -168,6 +168,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                 }
             }
             val routeContent: @Composable (String) -> Unit = { id ->
+            androidx.compose.runtime.CompositionLocalProvider(LocalCouiBottomBarClearance provides if (id.isEmpty()) 86.dp else 0.dp) {
             when {
                 // 「登录与账号」整页已移除：这里只剩「添加账号」（token / 手机号 两个页签）。
                 id == "accounts" -> CouiAddAccountPage(repository, onBack = { route = "" }, modifier = modifier,
@@ -293,6 +294,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
                 }
             }
             }
+            }
             val navProvider = androidx.navigation3.runtime.entryProvider<androidx.navigation3.runtime.NavKey> {
                 entry<CouiRoute> { key -> routeContent(key.id) }
             }
@@ -352,7 +354,7 @@ fun CouiDashboard(repository: CouiRepository, backgroundRequest: Int = 0, onDark
 }
 
 @Composable
-private fun CouiProfileContent(state: CouiState, repository: CouiRepository, onOpen: (String) -> Unit, dark: Boolean, onDarkChange: (Boolean) -> Unit, onDemoChange: (Boolean) -> Unit, modifier: Modifier = Modifier, onSelectAccount: (String) -> Unit = {},
+internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, onOpen: (String) -> Unit, dark: Boolean, onDarkChange: (Boolean) -> Unit, onDemoChange: (Boolean) -> Unit, modifier: Modifier = Modifier, onSelectAccount: (String) -> Unit = {},
     themeMode: String = "system",
     accentKey: String = "blue",
     onThemeModeChanged: (String) -> Unit = {},
@@ -451,7 +453,6 @@ private fun CouiProfileContent(state: CouiState, repository: CouiRepository, onO
         if (state.demo) item(key = "me_demo") {
             TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp))
         }
-        item("app_update") { CouiUpdateCard() }
         // ---- 用户属性卡（按实际页面 1:1）----
         // 结构：金色「智能服务」胶囊 + 到期天数 / 头像 + SVIP 昵称 + 签名 + 「任务」按钮 /
         //       3×2 统计格（积分·签到·碳贡献 / 发帖·关注·粉丝）/ 右下角皇冠水印。
@@ -831,6 +832,7 @@ private fun CouiProfileContent(state: CouiState, repository: CouiRepository, onO
                 }
             }
         }
+        item("app_update") { CouiUpdateCard() }
     }
 }
 

@@ -1,6 +1,9 @@
 package io.github.lswlc33.zeehowebnext
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -93,20 +96,25 @@ fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifie
                 show = editShown,
                 title = stringResource(if (edit == null) R.string.cap_share_add else R.string.cap_share_permissions),
                 onDismissRequest = { editShown = false },
-            ) {
-                CardListGroup {
-                    item {
-                        if (edit == null) InputPreference(
-                            value = phone, onValueChange = { phone = it.filter { char -> char in '0'..'9' }.take(11) },
-                            title = stringResource(R.string.cap_phone), hint = stringResource(R.string.cap_phone_hint),
-                            maxCount = 11, enabled = !busy,
-                        ) else BasicComponent(title = couiMaskSharePhone(phone))
+                customContent = {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        CardListGroup {
+                            item {
+                                if (edit == null) InputPreference(
+                                    value = phone, onValueChange = { phone = it.filter { char -> char in '0'..'9' }.take(11) },
+                                    title = stringResource(R.string.cap_phone), hint = stringResource(R.string.cap_phone_hint),
+                                    maxCount = 11, enabled = !busy,
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone),
+                                ) else BasicComponent(title = couiMaskSharePhone(phone))
+                            }
+                            item { SwitchPreference(checked = positioning, onCheckedChange = { positioning = it },
+                                title = stringResource(R.string.cap_positioning), enabled = !busy) }
+                            item { SwitchPreference(checked = history, onCheckedChange = { history = it },
+                                title = stringResource(R.string.cap_ride_history), enabled = !busy) }
+                        }
                     }
-                    item { SwitchPreference(checked = positioning, onCheckedChange = { positioning = it },
-                        title = stringResource(R.string.cap_positioning), enabled = !busy) }
-                    item { SwitchPreference(checked = history, onCheckedChange = { history = it },
-                        title = stringResource(R.string.cap_ride_history), enabled = !busy) }
-                }
+                },
+            ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cap_cancel)) { editShown = false },
                     positive = DialogButtonBarAction(stringResource(R.string.cap_confirm), enabled = !busy && phone.matches(Regex("[0-9]{11}"))) {

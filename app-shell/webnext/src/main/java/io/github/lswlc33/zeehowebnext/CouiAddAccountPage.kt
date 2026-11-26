@@ -116,7 +116,7 @@ fun CouiAddAccountPage(
                     loadingText = stringResource(R.string.coui_verifying),
                     // 加载态由 isLoading 负责吞掉点击（LoadingButton 内部就是这样），
                     // enabled 不跟着 busy 走，否则加载时颜色会掉成禁用灰、看不到主按钮质感。
-                    enabled = token.isNotBlank(),
+                    enabled = busy || token.isNotBlank(),
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
             }

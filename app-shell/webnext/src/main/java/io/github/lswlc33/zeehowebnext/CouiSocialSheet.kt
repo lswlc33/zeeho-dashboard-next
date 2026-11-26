@@ -52,7 +52,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Delete
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -281,8 +281,9 @@ fun CouiSocialSheet(
         onDismissRequest = { confirmRow = null },
     ) {
         DialogButtonBar(
-            negative = DialogButtonBarAction(stringResource(R.string.coui_cancel)) { confirmRow = null },
-            positive = DialogButtonBarAction(stringResource(R.string.cp_post_delete_confirm),
+            negative = null,
+            positive = DialogButtonBarAction(stringResource(R.string.coui_cancel)) { confirmRow = null },
+            neutral = DialogButtonBarAction(stringResource(R.string.cp_post_delete_confirm),
                 enabled = deletingId.isBlank()) {
                 val target = pending ?: return@DialogButtonBarAction
                 confirmRow = null
@@ -315,15 +316,17 @@ fun CouiSocialSheet(
         show = previewUrl != null,
         title = stringResource(R.string.cp_post_image),
         onDismissRequest = { previewUrl = null },
+        customContent = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                previewUrl?.let { SocialPreviewImage(it) }
+            }
+        },
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            previewUrl?.let { SocialPreviewImage(it) }
-            DialogButtonBar(
-                negative = null,
-                positive = DialogButtonBarAction(stringResource(R.string.cp_close)) { previewUrl = null },
-            )
-        }
+        DialogButtonBar(
+            negative = null,
+            positive = DialogButtonBarAction(stringResource(R.string.cp_close)) { previewUrl = null },
+        )
     }
 }
 
@@ -899,9 +902,15 @@ private fun SocialAccountCard(state: CouiState) {
 @Composable
 private fun SocialPreviewImage(url: String) {
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
+    var failed by remember(url) { mutableStateOf(false) }
     LaunchedEffect(url) {
         if (bitmap != null) return@LaunchedEffect
-        bitmap = HomeVehicleImageCache.load(url)
+        if (url.isBlank()) { failed = true; return@LaunchedEffect }
+        try {
+            bitmap = HomeVehicleImageCache.load(url)
+            failed = bitmap == null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { failed = true }
     }
     val image = bitmap
     if (image != null) {
@@ -909,6 +918,13 @@ private fun SocialPreviewImage(url: String) {
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)
                 .clip(RoundedCornerShape(16.dp)))
+    } else if (failed) {
+        Text(
+            text = stringResource(R.string.cui_polish_image_failed),
+            style = COUITheme.textStyles.bodyS,
+            color = COUITheme.colorScheme.labelSecondary,
+            modifier = Modifier.padding(vertical = 24.dp),
+        )
     } else {
         CompProgressIndicator(
             type = CompProgressIndicatorType.Large,
@@ -938,32 +954,12 @@ private fun SocialBottomSheet(
     onDismissFinished: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val blur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::dialog)
-    OverlayBottomSheet(
+    CouiBottomSheet(
         show = show,
         title = title,
-        onDismissRequest = onDismissRequest,
+        subtitle = subtitle,
+        onDismiss = onDismissRequest,
         onDismissFinished = onDismissFinished,
-        showDragHandle = true,
-        draggable = true,
-        enablePullUp = true,
-        enableNestedScroll = true,
-        backgroundModifier = blur?.backgroundModifier ?: Modifier,
-        backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.DialogDefaults.backgroundColor(),
-        materialStroke = blur != null,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
-        ) {
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyS,
-                    color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondary,
-                )
-            }
-            content()
-        }
-    }
+        content = content,
+    )
 }

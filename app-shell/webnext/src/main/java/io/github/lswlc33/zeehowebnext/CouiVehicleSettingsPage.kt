@@ -523,60 +523,6 @@ fun CouiVehicleSettingsPage(
     // 去重用 rowKey：同一个车机字段（powerMode / chargingPower）在界面上是两个不同设置，不能合并。
     val allByGroup = vehicleSettings.map { resolveVehicleSetting(it, capabilities, chargeOptions, context) }
         .distinctBy(VehicleSetting::rowKey).groupBy(VehicleSetting::group)
-    // 胎压警戒区间面板：前轮 / 后轮各一个 RangeSlider（1.5–3.0 bar）+ 底部整宽保存按钮。
-    CouiBottomSheet(
-        show = tireBandSheet,
-        title = stringResource(R.string.cv_tire_band),
-        subtitle = stringResource(R.string.cv_tire_band_sub),
-        onDismiss = { tireBandSheet = false },
-    ) {
-        val savedFront = TireBandStore.read(context, state.selectedVin, front = true)
-        val savedRear = TireBandStore.read(context, state.selectedVin, front = false)
-        var frontRange by remember(tireBandSheet) {
-            mutableStateOf(savedFront.low.toFloat()..savedFront.high.toFloat())
-        }
-        var rearRange by remember(tireBandSheet) {
-            mutableStateOf(savedRear.low.toFloat()..savedRear.high.toFloat())
-        }
-        // 两条滑块放进同一张卡片里（原版面板里控件都在卡内，不裸摆在面板背景上）。
-        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                // 步进 0.1 bar：1.5–3.0 共 15 段 → steps = 14（不含两端）。
-                TireBandSlider(
-                    title = stringResource(R.string.cv_tire_band_front),
-                    range = frontRange,
-                    onRangeChange = { frontRange = it },
-                )
-                Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp)
-                        .background(COUITheme.colorScheme.divider.copy(alpha = 0.6f)),
-                )
-                TireBandSlider(
-                    title = stringResource(R.string.cv_tire_band_rear),
-                    range = rearRange,
-                    onRangeChange = { rearRange = it },
-                )
-            }
-        }
-        Button(
-            onClick = {
-                TireBandStore.write(context, state.selectedVin, front = true,
-                    low = frontRange.start.toDouble(), high = frontRange.endInclusive.toDouble())
-                TireBandStore.write(context, state.selectedVin, front = false,
-                    low = rearRange.start.toDouble(), high = rearRange.endInclusive.toDouble())
-                status = context.getString(R.string.cv_tire_band_saved)
-                tireBandSheet = false
-            },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 8.dp),
-            minHeight = 48.dp,
-            colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
-                color = COUITheme.colorScheme.primary,
-                contentColor = COUITheme.colorScheme.onPrimary,
-            ),
-        ) {
-            Text(stringResource(R.string.cv_tire_band_save), style = COUITheme.textStyles.bodyL)
-        }
-    }
     // 顶栏右侧：用户要求只保留三颗（消息通知 / 主题 / APP 设置），消息仍然有未读才出现。
     val topBar = rememberCouiCommonTopBarState()
     // 下拉刷新令牌：isRefreshing 一定能翻转，不会把页面卡在 Refreshing。
@@ -589,6 +535,60 @@ fun CouiVehicleSettingsPage(
         refreshing = pullRefreshing,
         onRefresh = onPullRefresh,
         overlays = {
+            // 胎压警戒区间面板：前轮 / 后轮各一个 RangeSlider（1.5–3.0 bar）+ 底部整宽保存按钮。
+            CouiBottomSheet(
+                show = tireBandSheet,
+                title = stringResource(R.string.cv_tire_band),
+                subtitle = stringResource(R.string.cv_tire_band_sub),
+                onDismiss = { tireBandSheet = false },
+            ) {
+                val savedFront = TireBandStore.read(context, state.selectedVin, front = true)
+                val savedRear = TireBandStore.read(context, state.selectedVin, front = false)
+                var frontRange by remember(tireBandSheet) {
+                    mutableStateOf(savedFront.low.toFloat()..savedFront.high.toFloat())
+                }
+                var rearRange by remember(tireBandSheet) {
+                    mutableStateOf(savedRear.low.toFloat()..savedRear.high.toFloat())
+                }
+                // 两条滑块放进同一张卡片里（原版面板里控件都在卡内，不裸摆在面板背景上）。
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        // 步进 0.1 bar：1.5–3.0 共 15 段 → steps = 14（不含两端）。
+                        TireBandSlider(
+                            title = stringResource(R.string.cv_tire_band_front),
+                            range = frontRange,
+                            onRangeChange = { frontRange = it },
+                        )
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp)
+                                .background(COUITheme.colorScheme.divider.copy(alpha = 0.6f)),
+                        )
+                        TireBandSlider(
+                            title = stringResource(R.string.cv_tire_band_rear),
+                            range = rearRange,
+                            onRangeChange = { rearRange = it },
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        TireBandStore.write(context, state.selectedVin, front = true,
+                            low = frontRange.start.toDouble(), high = frontRange.endInclusive.toDouble())
+                        TireBandStore.write(context, state.selectedVin, front = false,
+                            low = rearRange.start.toDouble(), high = rearRange.endInclusive.toDouble())
+                        status = context.getString(R.string.cv_tire_band_saved)
+                        tireBandSheet = false
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 8.dp),
+                    minHeight = 48.dp,
+                    colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
+                        color = COUITheme.colorScheme.primary,
+                        contentColor = COUITheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Text(stringResource(R.string.cv_tire_band_save), style = COUITheme.textStyles.bodyL)
+                }
+            }
             CouiCommonTopBarSheets(
                 state = state,
                 repository = repository,

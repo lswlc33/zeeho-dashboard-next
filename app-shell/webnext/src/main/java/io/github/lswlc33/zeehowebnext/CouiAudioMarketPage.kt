@@ -33,6 +33,8 @@ import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.ChipTabRow
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -129,7 +131,9 @@ fun CouiAudioMarketPage(
         }
     }
     val pageSize = 24
-    val pageItems = visible.drop((page - 1) * pageSize).take(pageSize)
+    val pageCount = ((visible.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+    val currentPage = page.coerceIn(1, pageCount)
+    val pageItems = visible.drop((currentPage - 1) * pageSize).take(pageSize)
 
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loadBusy || useBusy) { retryToken++ }
 
@@ -192,11 +196,11 @@ fun CouiAudioMarketPage(
             AudioMarketStatus(
                 ready = hiddenOk,
                 total = visible.size,
-                page = page,
-                hasPrev = page > 1,
-                hasNext = page * pageSize < visible.size,
-                onPrev = { page -= 1 },
-                onNext = { page += 1 },
+                page = currentPage,
+                hasPrev = currentPage > 1 && !loadBusy,
+                hasNext = currentPage < pageCount && !loadBusy,
+                onPrev = { page = (currentPage - 1).coerceAtLeast(1) },
+                onNext = { page = (currentPage + 1).coerceAtMost(pageCount) },
             )
         }
         if (categories.isNotEmpty()) item(key = "filters") {
@@ -314,11 +318,26 @@ private fun AudioMarketStatus(
                 style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallSecondaryButton(text = stringResource(R.string.am_prev), onClick = onPrev)
-                Text(stringResource(R.string.am_page, page), style = COUITheme.textStyles.bodyM,
-                    modifier = Modifier.padding(top = 6.dp))
-                SmallSecondaryButton(text = stringResource(R.string.am_next), onClick = onNext)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    text = stringResource(R.string.am_prev), onClick = onPrev, enabled = hasPrev,
+                    modifier = Modifier.weight(1f), minWidth = 0.dp,
+                    minHeight = ButtonDefaults.MinHeightSmall,
+                    insideMargin = ButtonDefaults.InsideMarginSmall,
+                    textStyle = ButtonDefaults.textStyleSmall(),
+                )
+                Text(stringResource(R.string.am_page, page), style = COUITheme.textStyles.bodyM)
+                TextButton(
+                    text = stringResource(R.string.am_next), onClick = onNext, enabled = hasNext,
+                    modifier = Modifier.weight(1f), minWidth = 0.dp,
+                    minHeight = ButtonDefaults.MinHeightSmall,
+                    insideMargin = ButtonDefaults.InsideMarginSmall,
+                    textStyle = ButtonDefaults.textStyleSmall(),
+                )
             }
         }
     }
@@ -377,7 +396,7 @@ private fun AudioMarketRow(
                     onClick = onUse,
                     isLoading = busy,
                     loadingText = stringResource(R.string.cfr_audio_processing),
-                    enabled = useEnabled,
+                    enabled = busy || useEnabled,
                     minWidth = 0.dp,
                     minHeight = 32.dp,
                     cornerRadius = 16.dp,

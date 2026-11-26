@@ -213,6 +213,9 @@ private class PageContentPadding(
     override fun calculateBottomPadding(): Dp = max(innerPadding.calculateBottomPadding(), navBottom)
 }
 
+/** 仅根页为实际悬浮导航预留空间，独立子页不留一整块空白。 */
+internal val LocalCouiBottomBarClearance = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
+
 /**
  * A [CouiPageScaffold] whose content is a lazy list with the page scroll behaviour and a scroll bar.
  *
@@ -240,6 +243,7 @@ fun CouiPage(
     onRefresh: (() -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
+    val bottomClearance = LocalCouiBottomBarClearance.current
     CouiPageScaffold(
         title = title,
         modifier = modifier,
@@ -271,8 +275,8 @@ fun CouiPage(
                     flingBehavior = rememberCOUIFlingBehavior(),
                 ) {
                     content()
-                    // 30dp 尾留白 + 悬浮底栏（约 75dp 高、10dp 下边距）→ 滚到最底时内容不被胶囊永久遮挡。
-                    item(key = "coui_page_tail") { Spacer(Modifier.height(110.dp)) }
+                    // 根页避开实际悬浮导航；二级页保留24dp自然尾距。
+                    item(key = "coui_page_tail") { Spacer(Modifier.height(24.dp + bottomClearance)) }
                 }
             }
             if (onRefresh != null) {

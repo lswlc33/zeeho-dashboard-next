@@ -10,5 +10,6 @@
         <activity android:name=".WidgetLayoutCheckActivity" android:exported="true" />
         <!-- 通知探针只在 debug 中供显式启动，release 不编译也不登记。 -->
         <activity android:name=".NotifyProbeActivity" android:exported="true" />
+        <activity android:name=".CouiUiProbeActivity" android:exported="false" />
     </application>
 </manifest>

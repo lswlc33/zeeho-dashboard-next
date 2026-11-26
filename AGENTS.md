@@ -13,6 +13,7 @@
 - 账号级身份与车辆属主身份分别捕获；换账号/车辆后丢弃迟到响应，写操作确认后才发送。
 - 私有源码仓库为 `lswlc33/zeeho-dashboard-next`，APP 名称“几何面板”，目前仅分发 Android APK。
 - 产物按用户授权发布到 `lswlc33/zeeho-3d-models` 的 `app/zhbnext.apk` 与 `app/version3.json`；不得覆盖旧 Android / iOS / 网页产物。更新日志沿用旧版三行模板。
+- 每轮交付实际软件改动均递增版本：不兼容或架构重大变更升主版本，新增功能升次版本，问题修复与界面完善升末位；本次同时纳入前轮新增功能，升至0.2.0。次位或末位到99立即向上一位进位并归零，低位同时清零；Android versionCode严格高于本机检查点与已发布高水位。通过 `node tools/android-version.mjs plan|bump patch|minor|major` 计算；必须读取已发布清单（`--published` 或 `COUI_PUBLISHED_MANIFEST`，默认兄弟产物目录，缺失即拒绝），不以源码升号代替发布确认。
 - 使用 `tools/release-android.mjs` 的独立 `.state/android-release.json` 高水位，检查、预约、正式签名构建、独立验签、移交和远端核对须在同一会话连续完成。既有正式密钥不入库、不更换，版本单源为 `app-shell/gradle.properties`。
 - 发布前执行 `tools/release-inspect.mjs`、清空数据首装检查、相关算法/迁移/后台回归和 Release 构建，确认 APK 无演示资产、测试组件、内置凭据或私钥。
 - 修改已有项目文件先检查 Git 状态；只暂存本任务或本轮明确纳入完整源码上传的文件，不覆盖其他会话。所有新提交使用“正文 / 动因 / 回归结果”三段记录。

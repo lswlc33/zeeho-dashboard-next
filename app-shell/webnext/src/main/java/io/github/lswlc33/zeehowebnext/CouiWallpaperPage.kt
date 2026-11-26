@@ -463,15 +463,17 @@ fun CouiWallpaperPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                 contentPadding = listPadding,
                 flingBehavior = rememberCOUIFlingBehavior(),
             ) {
-                item("refresh") { Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // 刷新只走顶栏图标 + 下拉手势：这里不再放「点一下刷新」的按钮，
-                        // 只留加载/进度/结果这类状态提示（页内多一个刷新入口就是重复）。
-                        if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = null)
-                        if (feedback != 0) BasicComponent(summary = if (feedback == R.string.cw_audit_rejected) context.getString(feedback, reason) else stringResource(feedback))
-                        if (progress != null || busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = progress)
+                if (loading || feedback != 0 || progress != null || busy) item("refresh") {
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // 刷新只走顶栏图标 + 下拉手势：这里不再放「点一下刷新」的按钮，
+                            // 只留加载/进度/结果这类状态提示（页内多一个刷新入口就是重复）。
+                            if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = null)
+                            if (feedback != 0) BasicComponent(summary = if (feedback == R.string.cw_audit_rejected) context.getString(feedback, reason) else stringResource(feedback))
+                            if (progress != null || busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), progress = progress)
+                        }
                     }
-                } }
+                }
                 if (state.demo) item("demo") { EmptyState(title = stringResource(R.string.cw_demo_readonly)) }
                 else if (state.vehicle == null) item("missing") { EmptyState(title = stringResource(R.string.cw_no_vehicle)) }
                 // ---- 新建壁纸编辑器（只有点工具栏「新建壁纸」才出现；上一版这里与常驻卡片重名会崩）----

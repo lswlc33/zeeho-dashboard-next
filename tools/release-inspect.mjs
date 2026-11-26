@@ -30,11 +30,11 @@ export function zipEntries(bytes) {
 }
 export function inspectApk(file, {buildTools='E:/Android/Sdk/build-tools/37.0.0'}={}) {
   const bytes=fs.readFileSync(file), entries=zipEntries(bytes);
-  const bad=[...entries.keys()].filter(n=>/coui_demo|backgroundprobe|fixture|\.jks$|\.keystore$|keystore\.properties|local\.properties|\.p12$|\.pem$|zeeho_dashboard_alive\.zip/i.test(n));
+  const bad=[...entries.keys()].filter(n=>/coui_demo|backgroundprobe|uiprobe|rootprobe|parityprobe|fixture|\.jks$|\.keystore$|keystore\.properties|local\.properties|\.p12$|\.pem$|zeeho_dashboard_alive\.zip/i.test(n));
   if(bad.length) throw Error('正式 APK 含测试/本机文件：'+bad.join(', '));
   const aapt=path.join(buildTools,process.platform==='win32'?'aapt2.exe':'aapt2');
   const manifest=command(aapt,['dump','xmltree',file,'--file','AndroidManifest.xml']);
-  if (/BackgroundFixtureActivity|backgroundprobe|testOnly.*0xffffffff|debuggable.*0xffffffff/.test(manifest)) throw Error('正式 APK 含测试组件或调试标志');
+  if (/BackgroundFixtureActivity|CouiUiProbeActivity|CouiUiPolishInstrumentation|RootSupervisorHandshakeInstrumentation|backgroundprobe|uiprobe|rootprobe|parityprobe|testOnly.*0xffffffff|debuggable.*0xffffffff/.test(manifest)) throw Error('正式 APK 含测试组件或调试标志');
   const badging=command(aapt,['dump','badging',file]);
   if (/application-debuggable/.test(badging)) throw Error('正式 APK 仍可调试');
   const m=badging.match(/package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/);

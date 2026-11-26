@@ -412,11 +412,11 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                     }),
                 )
             }
-            CouiOverlayDialog(show = confirmRoot, title = stringResource(R.string.cbg_root_confirm), summary = stringResource(R.string.cbg_root_body), onDismissRequest = { confirmRoot = false }) {
+            CouiOverlayDialog(show = confirmRoot, title = stringResource(R.string.crp_confirm), summary = stringResource(R.string.crp_confirm_body), onDismissRequest = { confirmRoot = false }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { confirmRoot = false }),
                     positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), onClick = {
-                        confirmRoot = false; RootSupervisor.setEnabled(context, true); revision++
+                        confirmRoot = false; RootSupervisor.request(context); revision++
                     }),
                 )
             }
@@ -489,8 +489,7 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                     overlay = overlay, root = snapshot.root, loaded = snapshot.loaded, busy = busy,
                     onOverlay = { if (it) confirmOverlay = true else { BackgroundProtection.setEnabled(context, false); revision++ } },
                     onPermission = { openOverlaySettings() }, onTile = { addTile() },
-                    onRoot = { if (it) confirmRoot = true else { RootSupervisor.setEnabled(context, false); revision++ } },
-                    onRootCheck = { RootSupervisor.check(context); revision++ },
+                    onRootRequest = { confirmRoot = true },
                 )
             }
             item("runtime") {

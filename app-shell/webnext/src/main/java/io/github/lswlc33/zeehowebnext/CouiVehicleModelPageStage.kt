@@ -455,10 +455,11 @@ private fun modelViewerHtml(rawUrl: String): String {
         <html><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <style>
-          html,body{margin:0;padding:0;width:100%;height:100%;background:#ECEFF4;overflow:hidden}
+          :root{color-scheme:light dark}
+          html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden}
           /* 关键：不能只写 width/height:100%。实测这台 WebView 里 html/body 的百分比高度解析成 0，
              model-viewer 因此拿到 0 高画布（状态 ready 但画面空白）；fixed 不依赖父级高度链。 */
-          model-viewer{position:fixed;left:0;top:0;background:#ECEFF4;--progress-bar-color:transparent}
+          model-viewer{position:fixed;left:0;top:0;background:transparent;--progress-bar-color:transparent}
         </style>
         </head><body>
         <model-viewer id="mv" src="$src" alt=""

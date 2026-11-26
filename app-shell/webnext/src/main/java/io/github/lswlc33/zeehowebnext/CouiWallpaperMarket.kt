@@ -48,6 +48,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.Badge
+import io.github.suqi8.coui.kmp.basic.BadgeBox
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
@@ -912,6 +914,7 @@ private class MarketUi {
     var menu by mutableStateOf<MarketItem?>(null)
     var preview by mutableStateOf<MarketItem?>(null)
     var pending by mutableStateOf<MarketPending?>(null)
+    var pendingDelete by mutableStateOf<MarketItem?>(null)
     var author by mutableStateOf<MarketAuthor?>(null)
     var replies by mutableStateOf<List<MarketReply>>(emptyList())
     var repliesUnread by mutableIntStateOf(0)
@@ -1420,12 +1423,8 @@ fun CouiWallpaperMarketTab(
             if (identity.isNotEmpty()) {
                 // 回复提醒入口：有未读时带角标，点开拉一次列表（原版 /me/replies）。
                 IconButton(onClick = { ui.repliesOpen = true; loadReplies() }) {
-                    Icon(COUIIcons.Email, stringResource(R.string.mk_replies))
-                    if (ui.repliesUnread > 0) {
-                        Box(
-                            Modifier.size(6.dp).clip(CircleShape)
-                                .background(COUITheme.colorScheme.primary),
-                        )
+                    BadgeBox(badge = { Badge(visible = ui.repliesUnread > 0) }) {
+                        Icon(COUIIcons.Email, stringResource(R.string.mk_replies))
                     }
                 }
                 IconButton(onClick = { ui.reload++ }) {
@@ -1437,6 +1436,23 @@ fun CouiWallpaperMarketTab(
         refreshing = pullRefreshing,
         onRefresh = onPullRefresh,
         overlays = {
+            val deleteTarget = ui.pendingDelete
+            CouiOverlayDialog(
+                show = deleteTarget != null,
+                title = stringResource(R.string.cui_polish_market_delete_title),
+                summary = deleteTarget?.let { stringResource(R.string.cui_polish_market_delete_body, it.name) },
+                onDismissRequest = { ui.pendingDelete = null },
+            ) {
+                DialogButtonBar(
+                    negative = null,
+                    positive = DialogButtonBarAction(stringResource(R.string.mk_cancel)) { ui.pendingDelete = null },
+                    neutral = DialogButtonBarAction(stringResource(R.string.coui_delete), enabled = !ui.saving) {
+                        val target = ui.pendingDelete
+                        ui.pendingDelete = null
+                        if (target != null) adminRemove(target)
+                    },
+                )
+            }
             // 长按菜单：预览 / 应用 / 收藏
             val menu = ui.menu
             CouiOverlayDialog(
@@ -1666,7 +1682,7 @@ fun CouiWallpaperMarketTab(
                     onReload = { ui.detailReload++ },
                     canDelete = currentDetail != null && api.isAdmin(api.base(),
                         repository.state.value.account?.token.orEmpty()),
-                    onDelete = { currentDetail?.let { adminRemove(it) } },
+                    onDelete = { ui.pendingDelete = currentDetail },
                     onAuthor = currentDetail?.authorId?.takeIf { it.isNotBlank() }?.let { id -> { openAuthor(id) } },
                 )
             }
@@ -1751,7 +1767,7 @@ fun CouiWallpaperMarketTab(
                         text = stringResource(R.string.mk_load_more),
                         loadingText = stringResource(R.string.mk_loading_more),
                         isLoading = ui.loadingMore,
-                        enabled = !ui.loadingMore,
+                        enabled = !ui.loading && !ui.saving,
                         onClick = { loadMoreItems() },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
                     )

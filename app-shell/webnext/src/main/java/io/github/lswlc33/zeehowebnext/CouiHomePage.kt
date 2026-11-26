@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1383,15 +1384,12 @@ private fun HomeCardHead(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 /** 指标格：上小标题、下大数值（原版 .tile）。 */
 @Composable
 private fun HomeTile(k: String, v: String, unit: String? = null, modifier: Modifier = Modifier,
-                     valueStyle: androidx.compose.ui.text.TextStyle = COUITheme.textStyles.headlineS) {
+                     valueStyle: androidx.compose.ui.text.TextStyle = COUITheme.textStyles.headlineXS) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(k, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(v, style = valueStyle, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (!unit.isNullOrBlank()) Text(unit, style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 1.dp, bottom = 2.dp))
-        }
+        // 半宽骑行卡再分两列时，单位放标签避免大字体把数值挤成276…。
+        Text(if (unit.isNullOrBlank()) k else if (unit.length >= 4) "$k\n$unit" else "$k · $unit", style = COUITheme.textStyles.bodyXS,
+            color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+        Text(v, style = valueStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1784,6 +1782,7 @@ internal data class CouiMapVisibility(
 
 /** 原版 mapPreference：home 与 ride 独立持久化；当前会话每条轨迹保留自己的覆盖。 */
 private object CouiLocationPrivacy {
+    val revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private const val KEY = "zeeho.map-visibility.v1"
     private val mutex = Mutex()
     private var initialRideShown: Boolean? = null
@@ -1811,7 +1810,10 @@ private object CouiLocationPrivacy {
                     else runCatching { JSONObject(snapshot.value) }.getOrNull() ?: return@withLock false
                 saved.put(kind, shown)
                 val ok = PanelStore.put(context, KEY, saved.toString())
-                if (ok && kind == "ride") rides[identity] = shown
+                if (ok) {
+                    if (kind == "ride") rides[identity] = shown
+                    revision.value += 1
+                }
                 ok
             }
         }
@@ -1824,7 +1826,8 @@ internal fun rememberCouiMapVisibility(kind: String, identity: List<String>): Co
     var shown by remember(kind, identity) { mutableStateOf(false) }
     var ready by remember(kind, identity) { mutableStateOf(false) }
     var saving by remember(kind, identity) { mutableStateOf(false) }
-    LaunchedEffect(kind, identity) {
+    val revision by CouiLocationPrivacy.revision.collectAsState()
+    LaunchedEffect(kind, identity, revision) {
         shown = CouiLocationPrivacy.read(context, kind, identity)
         ready = true
     }
@@ -1855,7 +1858,11 @@ internal fun CouiMapPrivacyButton(visibility: CouiMapVisibility, track: Boolean,
         visibility.shown -> R.string.cp_hide_location
         else -> R.string.cp_show_location
     })
-    IconButton(onClick = visibility.toggle, enabled = visibility.ready && !visibility.busy, modifier = modifier) {
-        Icon(if (visibility.shown) COUIIcons.Hide else COUIIcons.Show, label)
+    IconButton(
+        onClick = visibility.toggle, enabled = visibility.ready && !visibility.busy, modifier = modifier,
+        material = false, backgroundColor = androidx.compose.ui.graphics.Color.Transparent,
+        minWidth = 40.dp, minHeight = 40.dp,
+    ) {
+        Icon(if (visibility.shown) COUIIcons.Hide else COUIIcons.Show, label, Modifier.size(20.dp))
     }
 }

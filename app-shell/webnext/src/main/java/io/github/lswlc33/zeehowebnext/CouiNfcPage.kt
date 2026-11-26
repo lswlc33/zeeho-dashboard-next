@@ -1,6 +1,10 @@
 package io.github.lswlc33.zeehowebnext
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -127,9 +131,14 @@ fun CouiNfcPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifi
                 )
             }
             CouiOverlayDialog(show = rename != null, title = stringResource(R.string.cap_nfc_rename),
-                onDismissRequest = { rename = null }) {
-                InputPreference(value = draft, onValueChange = { draft = it.take(20) },
-                    title = stringResource(R.string.cap_nfc_name), maxCount = 20, enabled = !busy)
+                onDismissRequest = { rename = null },
+                customContent = {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        InputPreference(value = draft, onValueChange = { draft = it.take(20) },
+                            title = stringResource(R.string.cap_nfc_name), maxCount = 20, enabled = !busy)
+                    }
+                },
+            ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cap_cancel)) { rename = null },
                     positive = DialogButtonBarAction(stringResource(R.string.cap_confirm), enabled = !busy && draft.trim().isNotEmpty()) {

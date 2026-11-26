@@ -117,6 +117,7 @@ fun CouiCommonTopBarSheets(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var detail by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var pendingThemeRoute by remember { mutableStateOf<String?>(null) }
     // 消息列表不在默认刷新批次里：面板一打开就自己拉一次，否则这两个入口永远显示「还没取到消息」。
     LaunchedEffect(bar.messages, state.currentAccountId) {
         if (!bar.messages) return@LaunchedEffect
@@ -200,6 +201,11 @@ fun CouiCommonTopBarSheets(
         title = stringResource(R.string.home_topbar_theme),
         // 用户要求：去掉「深浅模式 · 主题色」这个多余副标题（下面已经有标题了）。
         onDismiss = { bar.theme = false },
+        onDismissFinished = {
+            val route = pendingThemeRoute
+            pendingThemeRoute = null
+            if (route != null) onOpen(route)
+        },
     ) {
         PreferenceCategory(title = stringResource(R.string.home_theme_mode))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -237,7 +243,7 @@ fun CouiCommonTopBarSheets(
         ArrowPreferenceCompat(
             title = stringResource(R.string.home_theme_vehicle_art),
             summary = stringResource(R.string.home_theme_vehicle_art_hint),
-            onClick = { bar.theme = false; onOpen("vehicle_model") },
+            onClick = { pendingThemeRoute = "vehicle_model"; bar.theme = false },
         )
     }
     // APP 设置：直接复用统一组件（与爱车页齿轮完全同一份）。

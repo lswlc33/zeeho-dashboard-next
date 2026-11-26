@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cui_polish_image_failed">Image failed to load. Close and try again.</string>
+    <string name="cui_polish_market_delete_title">Delete market wallpaper</string>
+    <string name="cui_polish_market_delete_body">Delete \"%1$s\"? This action cannot be undone.</string>
+</resources>

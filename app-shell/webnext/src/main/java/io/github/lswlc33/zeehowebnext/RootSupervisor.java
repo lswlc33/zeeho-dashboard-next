@@ -10,128 +10,203 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
 
-/** 只监督现有后台服务；记录、身份和通知仍在原应用进程里执行。 */
+/** 只监督现有后台服务；root 授权即启用，服务业务仍由原应用条件控制。 */
 final class RootSupervisor {
-    static final int PROTOCOL = 1;
-    static final long FRESH_MS = 90_000L;
+    static final int PROTOCOL = RootSupervisorProtocol.VERSION;
+    static final long FRESH_MS = RootSupervisorProtocol.FRESH_MS;
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "root-supervisor-check"); t.setDaemon(true); return t;
     });
-    private static volatile boolean initialized, rootGranted, checking, monitorRunning, active;
-    private static volatile long lastSeen, lastRecovery, nextProbe;
+    private static final CountDownLatch SERVER_READY = new CountDownLatch(1);
     private static final java.util.concurrent.atomic.AtomicBoolean CHECK_QUEUED = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final Object AUTH = new Object();
+    private static volatile boolean initialized, rootGranted, checking;
+    // 拒绝跨进程保留；握手只能证明 root 对端存在，不能清除管理器刚拒绝的结果。
+    private static boolean authorizationDenied, authorizationVerifying;
+    private static long authorizationEpoch, authorizationVerifiedAt;
+    private static volatile long lastSeen, lastRecovery, nextProbe;
     private static volatile String reason = "not_granted", cachedPolicy = "";
+    private static RootSupervisorProtocol.Commands commands = RootSupervisorProtocol::run;
     private static Context app;
     private static String instance;
-    private static LocalServerSocket server;
+    private static volatile LocalServerSocket server;
 
     static synchronized void initialize(Context context) {
         if (initialized) return;
-        initialized = true;
         app = context.getApplicationContext();
         instance = java.util.UUID.randomUUID().toString();
+        synchronized (AUTH) {
+            authorizationDenied = app.getSharedPreferences("root_supervisor", 0).getBoolean("authorizationDenied", false);
+        }
+        initialized = true;
         Thread listener = new Thread(() -> {
             try {
                 server = new LocalServerSocket(socketName(Process.myUid()));
+                SERVER_READY.countDown();
                 for (;;) {
                     try (LocalSocket socket = server.accept()) {
-                        socket.setSoTimeout(2500);
-                        // 本地 socket 名字公开；只接受真实 root 对端，不能用文件标记冒认运行中。
-                        if (socket.getPeerCredentials().getUid() != 0) continue;
+                        socket.setSoTimeout(3000);
+                        int peerUid = socket.getPeerCredentials().getUid();
+                        if (peerUid != 0) continue;
                         JSONObject hello = new JSONObject(readLine(socket.getInputStream()));
-                        if (hello.optInt("protocol") != PROTOCOL || !app.getApplicationInfo().sourceDir.equals(hello.optString("apk"))) continue;
-                        if (cachedPolicy.isEmpty()) continue;
-                        JSONObject policy = new JSONObject(cachedPolicy);
-                        long age = SystemClock.elapsedRealtime() - policy.optLong("elapsed", -1L);
-                        if (age < 0 || age >= FRESH_MS) continue;
-                        rootGranted = true;
-                        monitorRunning = policy.optBoolean("monitorRunning");
-                        active = policy.optBoolean("watch");
-                        reason = policy.optString("reason");
-                        writeLine(socket.getOutputStream(), policy.toString());
-                        lastSeen = SystemClock.elapsedRealtime();
-                        lastRecovery = hello.optLong("lastRecoveryAt", 0L);
-                    } catch (Exception ignored) { }
+                        JSONObject p = policy();
+                        if (!RootSupervisorProtocol.hello(hello, p, peerUid)) continue;
+                        synchronized (AUTH) {
+                            if (authorizationVerifying || p.optLong("authorizationEpoch", -1L) != authorizationEpoch) continue;
+                            if (p.optBoolean("enabled") && !RootSupervisorProtocol.sameAuthorization(hello, p)) continue;
+                        }
+                        p.put("challenge", java.util.UUID.randomUUID().toString());
+                        writeLine(socket.getOutputStream(), p.toString());
+                        // disabled 回复用于通知既有 daemon 退出，不接受它再回 ACK 解除拒绝。
+                        if (!p.optBoolean("enabled")) continue;
+                        if (!RootSupervisorProtocol.acknowledged(new JSONObject(readLine(socket.getInputStream())), p)) continue;
+                        synchronized (AUTH) {
+                            if (authorizationDenied || authorizationVerifying || p.optLong("authorizationEpoch", -1L) != authorizationEpoch) continue;
+                            cachedPolicy = p.toString();
+                            rootGranted = true;
+                            lastSeen = SystemClock.elapsedRealtime();
+                            lastRecovery = hello.optLong("lastRecoveryAt", 0L);
+                            reason = "";
+                            // 不刷新 authorizationVerifiedAt：心跳不能无限延长 su 授权复核。
+                            rememberGrant(true);
+                        }
+                    } catch (Exception failure) { android.util.Log.w("RootSupervisor", "handshake_failed", failure); }
                 }
-            } catch (IOException failure) { reason = "start_failed"; }
+            } catch (IOException failure) {
+                reason = "socket_failed";
+                android.util.Log.w("RootSupervisor", reason, failure);
+            } finally { SERVER_READY.countDown(); }
         }, "root-supervisor-link");
         listener.setDaemon(true); listener.start();
         IO.scheduleWithFixedDelay(() -> reconcile(false), 1, 30, TimeUnit.SECONDS);
     }
 
-    static String socketName(int uid) { return "zeeho.supervisor.app." + uid; }
-    static boolean enabled() { return app != null && app.getSharedPreferences("root_supervisor", 0).getBoolean("enabled", false); }
+    static String socketName(int uid) { return RootSupervisorProtocol.socketName(uid); }
+    static boolean enabled() { return rootGranted; }
 
-    static void check(Context context) {
+    /** 生命周期不首次申请 su；Magisk 仅在本 APP 曾实测成功后复核，撤销/过期仍可能由管理器询问。 */
+    static void check(Context context) { enqueue(context, false); }
+    /** 用户主动重验必须执行 su；既有新鲜连接也不能跳过。 */
+    static void request(Context context) { enqueue(context, true); }
+    private static void enqueue(Context context, boolean requested) {
         initialize(context);
-        if (CHECK_QUEUED.compareAndSet(false, true)) IO.execute(() -> {
-            try { reconcile(true); } finally { CHECK_QUEUED.set(false); }
-        });
+        if (requested) {
+            IO.execute(() -> reconcile(true));
+        } else if (CHECK_QUEUED.compareAndSet(false, true)) {
+            IO.execute(() -> { try { reconcile(false); } finally { CHECK_QUEUED.set(false); } });
+        }
     }
+    /** 保留旧桥接入口；授权事实没有单独的关闭开关。撤销权限应在 root 管理器完成。 */
+    static void setEnabled(Context context, boolean value) { if (value) request(context); else check(context); }
 
-    static void setEnabled(Context context, boolean enabled) {
-        initialize(context);
-        IO.execute(() -> {
-            if (!app.getSharedPreferences("root_supervisor", 0).edit().putBoolean("enabled", enabled).commit()) {
-                reason = "save_failed"; return;
-            }
-            reconcile(true);
-        });
+    private static void rememberGrant(boolean value) {
+        // 仅记录本 App 曾实测成功，不能替代当前管理器授权；调用者必须持有 AUTH。
+        app.getSharedPreferences("root_supervisor", 0).edit().putBoolean("enabled", value)
+            .putBoolean("confirmedGrant", value).apply();
     }
-
     private static JSONObject policy() throws Exception {
         boolean bg = NativeStore.backgroundEnabled(app);
         boolean configured = NativeStore.monitorConfigured(app);
         boolean legacy = KeepaliveModule.detect(app).optBoolean("installed");
-        boolean watching = enabled() && bg && configured && !legacy;
+        boolean allowed;
+        long epoch;
+        synchronized (AUTH) { allowed = !authorizationDenied; epoch = authorizationEpoch; }
+        long now = SystemClock.elapsedRealtime();
         return new JSONObject().put("protocol", PROTOCOL).put("instance", instance)
-            .put("enabled", enabled()).put("watch", watching)
-            .put("reason", !enabled() ? "disabled" : legacy ? "legacy_module" : !bg ? "background_disabled" : !configured ? "unconfigured" : "")
+            .put("package", app.getPackageName()).put("uid", Process.myUid()).put("apk", app.getApplicationInfo().sourceDir)
+            .put("authorizationEpoch", epoch).put("revision", java.util.UUID.randomUUID().toString())
+            // 未被拒绝的新 App 进程允许已有 daemon 重新握手；拒绝后只有新的 su 成功能解除。
+            .put("enabled", allowed).put("watch", allowed && bg && configured && !legacy)
+            .put("reason", !allowed ? "not_granted" : legacy ? "legacy_module" : !bg ? "background_disabled" : !configured ? "unconfigured" : "")
             .put("pid", Process.myPid()).put("monitorRunning", MonitorService.isRunning())
             .put("cooldownUntil", Math.max(MonitorService.supervisorRetryAt(), retryAt()))
-            .put("elapsed", SystemClock.elapsedRealtime()).put("at", System.currentTimeMillis());
+            .put("elapsed", now).put("expiresAt", now + RootSupervisorProtocol.POLICY_LEASE_MS).put("at", System.currentTimeMillis());
+    }
+    private static void publishPolicy() throws Exception {
+        JSONObject p = policy();
+        cachedPolicy = p.toString();
+        savePolicy(p);
+    }
+    private static void rejectAuthorization() throws Exception {
+        synchronized (AUTH) {
+            authorizationDenied = true;
+            authorizationVerifying = false;
+            authorizationEpoch++;
+            authorizationVerifiedAt = 0;
+            rootGranted = false;
+            lastSeen = 0;
+            reason = "not_granted";
+            // 同步落盘，进程重启也不能被旧 root hello 冲掉拒绝结果。
+            boolean saved = app.getSharedPreferences("root_supervisor", 0).edit().putBoolean("enabled", false)
+                .putBoolean("confirmedGrant", false).putBoolean("authorizationDenied", true).commit();
+            if (!saved) android.util.Log.w("RootSupervisor", "denial_persistence_failed", new IOException("preferences"));
+        }
+        publishPolicy();
     }
 
     private static void reconcile(boolean requested) {
         try {
-            JSONObject p = policy();
-            monitorRunning = p.optBoolean("monitorRunning");
-            active = p.optBoolean("watch");
-            cachedPolicy = p.toString();
-            savePolicy(p);
-            if (!enabled()) { reason = "disabled"; return; }
-            if (fresh()) return;
+            publishPolicy();
             long now = SystemClock.elapsedRealtime();
-            if (requested && !fresh() && !checking && now >= nextProbe - 14 * 60_000L) nextProbe = 0;
-            if (now < nextProbe || checking) return;
+            synchronized (AUTH) {
+                if (!requested && fresh() && RootSupervisorProtocol.authorizationFresh(now, authorizationVerifiedAt)) { reason = ""; return; }
+                if (!requested && authorizationDenied) return;
+            }
+            if (checking || (!requested && now < nextProbe)) return;
             checking = true;
-            // 未授权不循环申请；su 的提示行为由管理器决定，退出码和 UID 都要核对。
-            nextProbe = now + 15 * 60_000L;
-            // -v 只读取版本，不申请授权；未知/会弹授权框的管理器不做实际 su 探测。
-            String manager = run(new String[]{"su", "-v"}, 1500).toLowerCase(java.util.Locale.ROOT);
-            if (!(manager.contains("kernelsu") || manager.contains("ksu") || manager.contains("apatch"))) {
-                rootGranted = false; reason = "unsupported_manager"; return;
+            nextProbe = now + RootSupervisorProtocol.AUTH_FRESH_MS;
+            String manager = "";
+            try { manager = commands.run(new String[]{"su", "-v"}, 1500); }
+            catch (Exception missing) {
+                if (!requested) { if (!fresh()) { rootGranted = false; reason = "not_granted"; } return; }
             }
+            boolean confirmedBefore = app.getSharedPreferences("root_supervisor", 0).getBoolean("confirmedGrant", false);
+            if (!requested && !RootSupervisorProtocol.automaticProbe(manager, confirmedBefore)) {
+                if (!fresh()) { rootGranted = false; reason = "needs_request"; }
+                return;
+            }
+            synchronized (AUTH) { authorizationVerifying = true; authorizationEpoch++; }
             String granted;
-            try { granted = run(new String[]{"su", "-c", "id -u"}, 4000).trim(); }
-            catch (Exception denied) { rootGranted = false; reason = "not_granted"; return; }
-            if (!granted.equals("0")) {
-                rootGranted = false; reason = "not_granted"; return;
+            try { granted = commands.run(new String[]{"su", "-c", "id -u"}, requested ? 60_000L : 4000L).trim(); }
+            catch (Exception denied) { rejectAuthorization(); return; }
+            if (!"0".equals(granted)) { rejectAuthorization(); return; }
+            synchronized (AUTH) {
+                authorizationDenied = false;
+                authorizationVerifying = false;
+                authorizationVerifiedAt = SystemClock.elapsedRealtime();
+                rootGranted = true;
+                app.getSharedPreferences("root_supervisor", 0).edit().putBoolean("authorizationDenied", false).commit();
+                rememberGrant(true);
             }
-            rootGranted = true;
+            // su 等待期间后台条件可能变化；成功后刷新代次和租约，拒绝策略也只在此解除。
+            publishPolicy();
+            if (fresh()) { reason = ""; return; }
+            if (!SERVER_READY.await(1500, TimeUnit.MILLISECONDS) || server == null) { reason = "socket_failed"; return; }
             String apk = app.getApplicationInfo().sourceDir;
-            String command = "CLASSPATH=" + quote(apk) + " /system/bin/toybox nohup /system/bin/app_process /system/bin --nice-name=zeeho_supervisor_"
-                + Process.myUid() + " io.github.lswlc33.zeehowebnext.RootSupervisorDaemon "
-                + quote(app.getPackageName()) + " " + Process.myUid() + " " + quote(apk) + " "
-                + quote(controlFile().getAbsolutePath()) + " </dev/null >/dev/null 2>&1 &";
+            File log = new File(app.getNoBackupFilesDir(), "root-supervisor-start.log");
+            try (FileOutputStream out = new FileOutputStream(log)) { out.getFD().sync(); }
+            String command = RootSupervisorProtocol.launch(app.getPackageName(), Process.myUid(), apk,
+                controlFile().getAbsolutePath(), log.getAbsolutePath());
             reason = "start_failed";
-            run(new String[]{"su", "-c", command}, 4000);
-            // fork/命令退出不代表启动成功：必须等 root socket 握手再报告运行。
-            long deadline = SystemClock.elapsedRealtime() + 5000;
-            while (!fresh() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(100);
-            if (!fresh()) nextProbe = SystemClock.elapsedRealtime() + 60_000L;
-        } catch (Exception failure) { reason = "start_failed"; }
-        finally { checking = false; }
+            // 升级旧 daemon 或被拒绝的 daemon 可能仍短暂持锁；在同一握手窗口内重试启动。
+            long deadline = SystemClock.elapsedRealtime() + 7000, nextLaunch = 0;
+            while (!fresh() && SystemClock.elapsedRealtime() < deadline) {
+                long tick = SystemClock.elapsedRealtime();
+                if (tick >= nextLaunch) {
+                    try { commands.run(new String[]{"su", "-c", command}, 4000); }
+                    catch (Exception deniedDuringLaunch) { rejectAuthorization(); return; }
+                    nextLaunch = tick + 2000;
+                }
+                if (!fresh()) Thread.sleep(100);
+            }
+            if (!fresh()) reason = "handshake_timeout";
+        } catch (Exception failure) {
+            synchronized (AUTH) { if (!authorizationDenied) reason = "start_failed"; }
+            android.util.Log.w("RootSupervisor", reason, failure);
+        } finally {
+            synchronized (AUTH) { authorizationVerifying = false; }
+            checking = false;
+        }
     }
 
     private static File controlFile() { return new File(app.getNoBackupFilesDir(), "root-supervisor.json"); }
@@ -152,7 +227,6 @@ final class RootSupervisor {
         int boot = android.provider.Settings.Global.getInt(app.getContentResolver(), "boot_count", -1);
         return boot >= 0 && p.getInt("cooldownBoot", -2) == boot ? p.getLong("cooldownUntil", 0) : 0;
     }
-
     static void coolingDown(Context context, long until) {
         initialize(context);
         IO.execute(() -> {
@@ -161,46 +235,25 @@ final class RootSupervisor {
             reconcile(false);
         });
     }
-
-    private static boolean fresh() { long age = SystemClock.elapsedRealtime() - lastSeen; return lastSeen > 0 && age >= 0 && age < FRESH_MS; }
+    private static boolean fresh() { return lastSeen > 0 && RootSupervisorProtocol.fresh(SystemClock.elapsedRealtime(), lastSeen); }
     static String status(Context context) {
         initialize(context);
         try {
             boolean running = fresh();
-            return new JSONObject().put("supported", true).put("mode", "supervisor").put("enabled", enabled())
+            JSONObject p = cachedPolicy.isEmpty() ? new JSONObject() : new JSONObject(cachedPolicy);
+            boolean active = running && rootGranted && p.optBoolean("watch");
+            return new JSONObject().put("supported", true).put("mode", "supervisor").put("enabled", rootGranted)
                 .put("rootGranted", rootGranted).put("running", running).put("installed", running)
-                .put("active", running && active && enabled()).put("monitorRunning", monitorRunning)
+                .put("active", active).put("monitorRunning", MonitorService.isRunning())
+                .put("coolingDown", SystemClock.elapsedRealtime() < Math.max(MonitorService.supervisorRetryAt(), retryAt()))
                 .put("at", running ? System.currentTimeMillis() - (SystemClock.elapsedRealtime() - lastSeen) : 0)
-                .put("lastRecoveryAt", lastRecovery).put("reason", reason)
-                .put("state", !enabled() ? "disabled" : checking ? "checking" : running ? active ? "running" : "paused"
+                .put("lastRecoveryAt", lastRecovery).put("reason", running ? p.optString("reason") : reason)
+                .put("state", checking ? "checking" : running ? active ? "running" : "paused"
                     : rootGranted ? "failed" : "unavailable").toString();
         } catch (Exception ignored) { return "{}"; }
     }
-
-    static String readLine(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        for (int c; (c = in.read()) != -1;) {
-            if (c == '\n') return out.toString(StandardCharsets.UTF_8.name());
-            if (out.size() >= 4096) throw new IOException("oversize"); out.write(c);
-        }
-        throw new EOFException();
-    }
-    static void writeLine(OutputStream out, String text) throws IOException { out.write((text + "\n").getBytes(StandardCharsets.UTF_8)); out.flush(); }
-    static String quote(String text) { return "'" + text.replace("'", "'\\''") + "'"; }
-    static String run(String[] command, long timeout) throws Exception {
-        java.lang.Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        Thread reader = new Thread(() -> {
-            try (InputStream in = process.getInputStream()) {
-                byte[] chunk = new byte[512]; int n;
-                while ((n = in.read(chunk)) >= 0) if (bytes.size() < 4096) bytes.write(chunk, 0, Math.min(n, 4096 - bytes.size()));
-            } catch (IOException ignored) { }
-        }, "root-command-output"); reader.setDaemon(true); reader.start();
-        try {
-            if (!process.waitFor(timeout, TimeUnit.MILLISECONDS)) throw new IOException("timeout");
-            reader.join(500);
-            if (process.exitValue() != 0) throw new IOException("command_failed");
-            return bytes.toString(StandardCharsets.UTF_8.name());
-        } finally { process.destroy(); }
-    }
+    static String readLine(InputStream in) throws IOException { return RootSupervisorProtocol.readLine(in); }
+    static void writeLine(OutputStream out, String text) throws IOException { RootSupervisorProtocol.writeLine(out, text); }
+    static String quote(String text) { return RootSupervisorProtocol.quote(text); }
+    static String run(String[] command, long timeout) throws Exception { return RootSupervisorProtocol.run(command, timeout); }
 }

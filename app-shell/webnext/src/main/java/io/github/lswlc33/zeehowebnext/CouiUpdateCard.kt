@@ -15,7 +15,9 @@ import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.LoadingButton
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -63,9 +65,9 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     fun check() {
         val activity = host ?: return
         if (busy || downloading) return
+        busy = true
+        result = null
         scope.launch {
-            busy = true
-            result = null
             try {
                 val answer = withContext(Dispatchers.IO) { JSONObject(UpdateChecker.queryNativeCard(activity)) }
                 // 更新查询自身核对线路代次；页面只展示属于当前线路的结果。
@@ -88,8 +90,9 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                     onSelectedIndexChange = { index ->
                         val selected = lines.getOrNull(index) ?: return@OverlayDropdownPreference
                         val activity = host ?: return@OverlayDropdownPreference
+                        if (busy || downloading) return@OverlayDropdownPreference
+                        busy = true
                         scope.launch {
-                            busy = true
                             try {
                                 if (withContext(Dispatchers.IO) { UpdateChecker.setSoftwareLine(activity, selected) }) {
                                     line = selected
@@ -99,24 +102,44 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                         }
                     },
                 ) }
-                item { ArrowPreference(title = stringResource(R.string.cuu_check), enabled = host != null && !busy && !downloading,
-                    summary = when {
-                        busy -> stringResource(R.string.cuu_checking)
-                        downloading -> stringResource(R.string.cuu_busy)
-                        answer == null -> stringResource(R.string.cuu_idle)
-                        !answer.optBoolean("ok") -> stringResource(R.string.cuu_failed)
-                        available -> stringResource(R.string.cuu_available, answer.optString("latestName"))
-                        else -> stringResource(R.string.cuu_latest)
-                    }, onClick = { check() }) }
+                item {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                        Text(when {
+                            busy -> stringResource(R.string.cuu_checking)
+                            downloading -> stringResource(R.string.cuu_busy)
+                            answer == null -> stringResource(R.string.cuu_idle)
+                            !answer.optBoolean("ok") -> stringResource(R.string.cuu_failed)
+                            available -> stringResource(R.string.cuu_available, answer.optString("latestName"))
+                            else -> stringResource(R.string.cuu_latest)
+                        }, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        LoadingButton(
+                            text = stringResource(R.string.cuu_check), onClick = { check() },
+                            modifier = Modifier.fillMaxWidth(), isLoading = busy,
+                            loadingText = stringResource(R.string.cuu_checking),
+                            enabled = host != null && !downloading,
+                            colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false,
+                        )
+                    }
+                }
                 if (answer?.optBoolean("ok") == true && answer.optString("notes").isNotBlank()) {
                     item { Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                         Text(stringResource(R.string.cuu_notes), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary)
                         Text(answer.optString("notes"), Modifier.padding(top = 8.dp), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                     } }
                 }
-                if (available) {
-                    item { ArrowPreference(title = stringResource(R.string.cuu_download), enabled = !busy && !downloading, onClick = { host?.let { UpdateChecker.downloadLatest(it) } }) }
-                    item { ArrowPreference(title = stringResource(R.string.cuu_copy), enabled = !busy && !downloading, onClick = { host?.let { UpdateChecker.copyLatestLink(it) } }) }
+                if (available) item {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { host?.let { UpdateChecker.downloadLatest(it) } },
+                            modifier = Modifier.fillMaxWidth(), enabled = !busy && !downloading,
+                            colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false,
+                        ) { Text(stringResource(R.string.cuu_download)) }
+                        Button(onClick = { host?.let { UpdateChecker.copyLatestLink(it) } },
+                            modifier = Modifier.fillMaxWidth(), enabled = !busy && !downloading,
+                            materialBackdrop = false,
+                        ) { Text(stringResource(R.string.cuu_copy)) }
+                    }
                 }
             }
         }

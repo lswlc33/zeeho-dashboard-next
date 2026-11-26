@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crp_permission">Root permission</string>
+    <string name="crp_granted">Granted · enabled automatically</string>
+    <string name="crp_not_granted">Permission not confirmed</string>
+    <string name="crp_supervisor">Supervisor connection</string>
+    <string name="crp_connecting">Verifying root access and supervisor handshake</string>
+    <string name="crp_connected">Connected · root identity and handshake verified</string>
+    <string name="crp_waiting_grant">Waiting for root access; supervisor not started</string>
+    <string name="crp_disconnected">Root granted; supervisor has not connected. Retry to reconnect.</string>
+    <string name="crp_socket_failed">Local listener failed; supervisor is disconnected</string>
+    <string name="crp_handshake_timeout">No handshake acknowledgement after startup. Retry and check the startup log.</string>
+    <string name="crp_business">Background monitoring</string>
+    <string name="crp_business_waiting">Supervisor disconnected; background protection is unconfirmed</string>
+    <string name="crp_business_legacy">Supervisor connected; the existing keepalive module retains control</string>
+    <string name="crp_business_off">Supervisor connected; background updates are off</string>
+    <string name="crp_business_unconfigured">Supervisor connected; configure an account and vehicle first</string>
+    <string name="crp_business_cooldown">Supervisor connected; background service is in retry cooldown</string>
+    <string name="crp_business_running">Supervisor connected; background service is running</string>
+    <string name="crp_business_ready">Supervisor connected; waiting for the background service to start</string>
+    <string name="crp_retry">Verify permission and reconnect</string>
+    <string name="crp_request">Request root access</string>
+    <string name="crp_automatic">Grant this app root access to enable automatically. Revoke permission in your root manager.</string>
+    <string name="crp_confirm">Verify root access</string>
+    <string name="crp_confirm_body">Your root manager may show a permission prompt. Once granted, the supervisor connects automatically. Account, vehicle and background settings still control monitoring. A fresh installation never requests root automatically. Verify Magisk manually once; later launches recheck access. If permission is revoked, expires or requires a prompt each time, your manager may prompt again. Unknown managers still require manual verification.</string>
+</resources>

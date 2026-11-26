@@ -92,7 +92,7 @@ final class BackgroundProtection {
             appOps = app.getSystemService(AppOpsManager.class);
             appOps.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, app.getPackageName(), OP_LISTENER);
         } catch (RuntimeException ignored) { /* 部分系统不支持监听，授权返回和有限周期核对兜底。 */ }
-        if (app.getSharedPreferences("root_supervisor", 0).getBoolean("enabled", false)) RootSupervisor.initialize(app);
+        RootSupervisor.initialize(app);
         refresh(app);
     }
 
