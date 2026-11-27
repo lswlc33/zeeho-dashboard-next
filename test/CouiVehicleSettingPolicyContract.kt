@@ -26,9 +26,15 @@ fun main() {
     for (model in listOf("", "AE4", "AE4MAX2", "AE4MAX2+ Pro", "AE4SE", "AE4PRO2+", "AE7")) {
         expect(!policy.ae4ControllerSupported(model), "不按 AE4 家族或近似型号放行：$model")
     }
+    for (model in listOf("AE4 MAX2+", "AE4 SE+", "ae6", "AE6 2026", "AE6 昔涟", "昔涟")) {
+        expect(policy.controllerSupported(model), "用户开放车型入口高亮：$model")
+    }
+    for (model in listOf("", "AE4", "AE7", "AE4MAX2", "AE4SE")) {
+        expect(!policy.controllerSupported(model), "其他车型保持灰显调试入口：$model")
+    }
     equal(policy.ae4VoltageOptions, listOf(48, 60, 72), "旧版电压平台")
     equal(policy.ae4CurrentOptions, listOf(50, 60, 70, 80, 90, 100, 110, 120, null), "旧版电流档位和单独的原厂档")
-    println("PASS 四种坐垫显示档位、AE7 极速门禁及 AE4 只读参数选项")
+    println("PASS 四种坐垫显示档位、AE7 极速门禁及 AE4/AE6 控制器目标选项")
 
     // 2026-11-25 本车 7=TCS、13=动能回收，与本地 7=信息组、13=FCW 不同。
     val actions = policy.buttonActions(listOf(

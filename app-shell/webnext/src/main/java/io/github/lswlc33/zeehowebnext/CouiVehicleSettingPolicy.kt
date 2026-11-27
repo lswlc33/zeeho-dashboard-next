@@ -26,6 +26,12 @@ internal object CouiVehicleSettingPolicy {
         else -> false
     }
 
+    /** 用户指定开放 AE6 昔涟系列；这只控制入口样式，不代表实车兼容性已验证。 */
+    fun controllerSupported(model: String): Boolean {
+        val normalized = normalizedModel(model)
+        return ae4ControllerSupported(model) || normalized.startsWith("AE6") || normalized.startsWith("昔涟")
+    }
+
     // 旧版可选档位，不是设备当前参数；null 代表原厂档。
     val ae4VoltageOptions = listOf(48, 60, 72)
     val ae4CurrentOptions = (50..120 step 10).toList() + listOf(null)

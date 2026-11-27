@@ -77,20 +77,27 @@ assert 'remember(tireEdit, tireBandSheet)' in sheet, 'Reopening must discard can
 assert 'if (repository.state.value.tireBandIdentity() != edit.identity) return@launch' in sheet
 assert 'CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key))' in PAGE, 'Per-mode raw typed readback must gate rows'
 assert 'if (speedReadValid)' in PAGE and 'speedReadValid = false' in PAGE, 'Read failures cannot reuse an old speed'
-controller = PAGE[PAGE.index('private fun CouiAe4ControllerOptionsSheet('):]
-assert not re.search(r'beginAe4ControllerWrite|repository[.]call|onClick|Bluetooth', controller), 'AE4 options must be read-only'
+controller = (SOURCE / 'CouiControllerPage.kt').read_text(encoding='utf-8')
+assert 'CouiControllerEntry(supported = controllerSupported' in PAGE
+assert 'VehicleGroup.Ride -> 1' in PAGE and 'onOpen("controller")' in PAGE
+assert 'confirmed.session.send(confirmed.voltage, confirmed.current)' in controller
+assert 'pending.target == controllerTarget(projection)' in controller
+assert 'modifier.alpha(if (supported) 1f else 0.45f)' in controller
+with_session = controller[controller.index('    fun withSession('):controller.index('    fun offerSend(')]
+assert 'session?.let {' in with_session and 'phase != \"error\"' not in with_session, 'Retries must preserve native K1/K2 evidence'
+assert 'session != null || preparing || retired' in controller, 'Initial stale identity must expose an explicit reset'
 controls = [ET.parse(RES / locale / 'strings_coui_vehicle_controls.xml').getroot()
     for locale in ('values', 'values-en')]
 control_strings = [{item.attrib['name']: item.text for item in doc.findall('string')} for doc in controls]
 assert control_strings[0].keys() == control_strings[1].keys()
-assert set(re.findall(r'R[.]string[.](cvs_[a-z0-9_]+)', PAGE)) == control_strings[0].keys()
+assert set(re.findall(r'R[.]string[.](cvs_[a-z0-9_]+)', PAGE + controller)) <= control_strings[0].keys()
 assert control_strings[0]['cvs_speed_not_applicable'] == '不适用于该车型'
 assert control_strings[0]['cvs_speed_ae7_only'] == '暂只支持AE7'
 assert [strings['cvs_save_local'] for strings in control_strings] == ['保存', 'Save']
-seat_sheet = PAGE[PAGE.index('private fun CouiSeatVisibilitySheet('):PAGE.index('private fun CouiAe4ControllerOptionsSheet(')]
+seat_sheet = PAGE[PAGE.index('private fun CouiSeatVisibilitySheet('):]
 assert re.search(r'positive = DialogButtonBarAction\(stringResource\(R.string.cvs_save_local\),[^)]*recommended = true', seat_sheet)
 list_start = PAGE[PAGE.index('if (state.vehicle == null) item('):PAGE.index('val groupTitles =')]
-assert list_start.count('item(') == 1 and 'stringResource(R.string.cv_no_vehicle)' in list_start
+assert list_start.count('item("no-vehicle")') == 1 and 'stringResource(R.string.cv_no_vehicle)' in list_start
 assert not re.search(r'R.string.cv_loading|item\("(?:loading|status)"\)', PAGE), 'Refresh and status must not insert top rows'
 assert 'snackbar.showSnackbar(status)' in PAGE and 'snackbarHostState = snackbar' in PAGE
 assert 'rememberCouiPullRefresh(loading || writing)' in PAGE

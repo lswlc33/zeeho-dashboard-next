@@ -233,6 +233,7 @@ fun CouiDashboard(
                     themeMode = themeMode, accentKey = accentKey,
                     onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
                     onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
+                id == "controller" -> CouiControllerPage(repository, { popRoute() }, modifier)
                 id == "external_devices" -> CouiExternalDevicesPage(externalController, { popRoute() }, modifier)
                 id in setOf("battery", "battery_history") -> CouiBatteryPage(repository, { popRoute() }, modifier)
                 id == "ride" || rideDay != null -> CouiHistoryPage("ride", repository, { popRoute() }, modifier,

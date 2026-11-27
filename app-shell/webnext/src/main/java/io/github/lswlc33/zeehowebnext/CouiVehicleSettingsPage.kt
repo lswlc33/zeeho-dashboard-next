@@ -302,7 +302,6 @@ fun CouiVehicleSettingsPage(
     var seatVisibility by remember(vehicleIdentity) { mutableStateOf<CouiVehicleSettingPolicy.SeatVisibility?>(null) }
     var seatDraft by remember(vehicleIdentity) { mutableStateOf<SeatVisibilityEdit?>(null) }
     var seatSaving by remember(vehicleIdentity) { mutableStateOf(false) }
-    var ae4SheetOpen by remember(vehicleIdentity) { mutableStateOf(false) }
 
     var tireBandSheet by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandEdit by remember(vehicleIdentity) { mutableStateOf<TireBandEdit?>(null) }
@@ -346,7 +345,6 @@ fun CouiVehicleSettingsPage(
         // 极速入口只认本次成功回读，刷新失败后不得继续借用上次读数放行。
         speedReadValid = false
         home = null
-        ae4SheetOpen = false
         try {
             val (items, info, vehicleHome, powers) = coroutineScope {
                 val itemsRequest = async { repository.call("vehicle_set_items") }
@@ -395,8 +393,7 @@ fun CouiVehicleSettingsPage(
     }
 
     val confirmedModel = home?.optString("vehicleType").orEmpty()
-    val ae4Available = CouiTireSpeedPolicy.editable(localIdentity) &&
-        CouiVehicleSettingPolicy.ae4ControllerSupported(confirmedModel)
+    val controllerSupported = CouiVehicleSettingPolicy.controllerSupported(confirmedModel)
 
     fun supported(spec: VehicleSetting): Boolean {
         if (spec.bodyKind.startsWith("speed:")) return !state.demo && !sharedVehicle &&
@@ -621,8 +618,6 @@ fun CouiVehicleSettingsPage(
                     }
                 },
             )
-            CouiAe4ControllerOptionsSheet(show = ae4SheetOpen && ae4Available && !loading,
-                onDismiss = { ae4SheetOpen = false })
             val tireEdit = tireBandEdit
             var frontRange by remember(tireEdit, tireBandSheet) {
                 mutableStateOf((tireEdit?.front ?: CouiTireSpeedPolicy.defaultBand).let { it.low.toFloat()..it.high.toFloat() })
@@ -775,7 +770,7 @@ fun CouiVehicleSettingsPage(
         // （投屏/壁纸/固件、自定义音效），必须照常显示，否则这些二级入口会跟着消失。
         fun extraEntries(group: VehicleGroup): Int = when (group) {
             VehicleGroup.Key -> 1
-            VehicleGroup.Ride -> if (ae4Available) 1 else 0
+            VehicleGroup.Ride -> 1
             VehicleGroup.Meter -> 3
             VehicleGroup.Sound -> 1
             VehicleGroup.Smart -> 1
@@ -1005,16 +1000,9 @@ fun CouiVehicleSettingsPage(
                                             },
                                         )
                                     }
-                                    VehicleGroup.Ride -> if (ae4Available) item(key = "local-ae4-controller") {
-                                        ArrowPreference(
-                                            title = stringResource(R.string.cvs_ae4_title),
-                                            summary = stringResource(R.string.cvs_ae4_readonly),
-                                            enabled = !loading,
-                                            onClick = {
-                                                if (repository.state.value.tireBandIdentity() == localIdentity) ae4SheetOpen = true
-                                            },
-                                        )
-                                    } else Unit
+                                    VehicleGroup.Ride -> item(key = "local-controller") {
+                                        CouiControllerEntry(supported = controllerSupported, onOpen = { onOpen("controller") })
+                                    }
                                     VehicleGroup.Meter -> {
                                         item(key = "action-cast") { ArrowPreference(title = stringResource(R.string.cm_cast_title),
                                             summary = stringResource(R.string.cv_tool_cast_hint), onClick = { onOpen("cast") }) }
@@ -1527,28 +1515,5 @@ private fun CouiSeatVisibilitySheet(
             positive = DialogButtonBarAction(stringResource(R.string.cvs_save_local),
                 enabled = edit != null && edit.mode != current && !saving, recommended = true, onClick = onSave),
         )
-    }
-}
-
-/** 旧版只有 BLE 配置写入，没有已证实的参数回读；这里只迁移入口与已知档位。 */
-@Composable
-private fun CouiAe4ControllerOptionsSheet(show: Boolean, onDismiss: () -> Unit) {
-    CouiBottomSheet(show = show, title = stringResource(R.string.cvs_ae4_title),
-        subtitle = stringResource(R.string.cvs_ae4_hint), onDismiss = onDismiss) {
-        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            CardListGroup {
-                item(key = "voltage") {
-                    BasicComponent(title = stringResource(R.string.cvs_ae4_voltage),
-                        summary = CouiVehicleSettingPolicy.ae4VoltageOptions.joinToString(" / ") { "$it V" })
-                }
-                item(key = "current") {
-                    val factory = stringResource(R.string.cvs_ae4_factory)
-                    BasicComponent(title = stringResource(R.string.cvs_ae4_current),
-                        summary = CouiVehicleSettingPolicy.ae4CurrentOptions.joinToString(" / ") {
-                            if (it == null) factory else "$it A"
-                        })
-                }
-            }
-        }
     }
 }
