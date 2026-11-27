@@ -32,6 +32,8 @@ final class RideStore {
     private static final int MAX_FILES = 100, MAX_SAMPLES = 100_000, MAX_LINE = 4096;
     private static final long MAX_FILE_BYTES = 8 * 1024 * 1024L, MAX_OWNER_BYTES = 64 * 1024 * 1024L;
     private static final long MAX_PARSE_BYTES = 16 * 1024 * 1024L;
+    private static final Object MIGRATION_IO = new Object();
+    static <T> T migrationLocked(java.util.concurrent.Callable<T> work) throws Exception { synchronized (MIGRATION_IO) { return work.call(); } }
     private static final ArrayBlockingQueue<Runnable> QUEUE = new ArrayBlockingQueue<>(128);
     private static final Set<RideStore> WRITERS = new HashSet<>(); // 仅 worker 访问。
     private static final Set<RideStore> FINISHING = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -47,12 +49,14 @@ final class RideStore {
             while (true) {
                 try {
                     Runnable task = QUEUE.poll(1, java.util.concurrent.TimeUnit.SECONDS);
+                    synchronized (MIGRATION_IO) {
                     if (task != null) task.run();
                     for (RideStore store : new ArrayList<>(WRITERS)) store.sync(false);
                     // end 独立控制集合不占样本队列；等待所有已受理点写完再结束，绝不挤掉样本。
                     for (RideStore store : FINISHING) {
                         if (store.finished) { store.notifyFinished(); FINISHING.remove(store); }
                         else if (store.pendingSamples.get() == 0) store.finishWorker();
+                    }
                     }
                 } catch (InterruptedException ignored) { }
                 catch (RuntimeException ignored) { }

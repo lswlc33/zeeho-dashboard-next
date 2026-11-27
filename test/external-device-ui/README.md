@@ -14,11 +14,11 @@
 
 | 参数 route | 实际屏幕 | 数据来源 |
 | --- | --- | --- |
-| empty | CouiExternalDevicesPage + rememberCouiExternalDeviceController() | 新隔离包真实空态与真实生命周期；权限未声明，因此不会扫描 |
+| empty | CouiExternalDevicesPage + 显式 null VIN controller | 当前未选择车辆的正式空态；owner guard 为 false 且权限未声明，因此不会扫描 |
 | preview | CouiExternalTelemetryCard | 正式共享卡函数 + 六项合成值；没有 controller |
 | devices | CouiExternalDevicesPage | 非 foreground 真实 controller 的私有状态注入合成列表；系统 BACK 验证真实家族弹层 |
 
-默认矩阵为 light:1.0 与 dark:1.3（LocalDensity 字体倍率，不改系统字体/深浅色设置）。每组预期截图：empty 顶部与空列表，preview 六项，devices 列表/家族确认/BACK 后，共 12 张。六项 label、合成数值、真实空态、家族 dialog 系统返回不退出页面、外设偏好始终为空均有运行断言。
+默认矩阵为 light:1.0 与 dark:1.3（LocalDensity 字体倍率，不改系统字体/深浅色设置）。每组预期截图：empty 顶部与空列表，preview 六项，devices 列表/家族确认/BACK 后，共 12 张。preview 六项 label、合成数值、无 VIN 的真实空态、家族 dialog 系统返回不退出页面、外设偏好始终为空均有运行断言。
 
 controllerChecks 在主线程额外覆盖：初始空态；过期电压/电流/功率/charge 清空但保留新鲜压差和温度并 stale=true；disconnect 清掉六项、计时与 stale；断连后再次 expire 不产生 stale；手动断连后环境刷新/前台切换不重连；close 两次幂等。这些只操作内存，不调用 connect、connectGatt 或扫描。
 
@@ -64,6 +64,6 @@ Git Bash 下调用 adb 先设置 MSYS_NO_PATHCONV=1，避免改写设备路径�
 node test/external-device-ui/check-static.mjs
 ~~~
 
-静态检查覆盖源集隔离、双语 fixture 文案、禁止连接/权限自动化、主题/真实 remember 工厂、六项 label、矩阵/路由记录，并确认正式页面的匹配码仅 remember、不含 rememberSaveable/SavedStateHandle，dismiss 时清空。匹配码不落 savedstate 仅作源码静态确认；未输入/保存真实凭据，未测试 Keystore 持久化，不把这一点描述为动态进程恢复验证。
+静态检查覆盖源集隔离、双语 fixture 文案、禁止连接/权限自动化、主题/无 VIN 的真实 controller、六项 label、矩阵/路由记录，并确认正式页面的匹配码仅 remember、不含 rememberSaveable/SavedStateHandle，dismiss 时清空。匹配码不落 savedstate 仅作源码静态确认；未输入/保存真实凭据，未测试 Keystore 持久化，不把这一点描述为动态进程恢复验证。
 
 本探针不覆盖硬件 BLE、真实设备家族识别、GATT、通知订阅、协议读写、加密保存成功或真实账号。本轮编译、安装和运行结果见[验证记录](<../../docs/external-devices-verification.md>)；静态通过不等于 Android 验收通过。

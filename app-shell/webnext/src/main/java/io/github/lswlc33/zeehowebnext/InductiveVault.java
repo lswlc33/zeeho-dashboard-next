@@ -88,6 +88,21 @@ final class InductiveVault {
         }
     }
 
+    /** Prepare a fresh destination-key envelope without touching an existing vault. Imported ownership is untrusted until cloud refresh. */
+    static String prepareMigration(Context c, NativeStore.Session session, JSONObject row, File output) throws Exception {
+        synchronized (LOCK) {
+            Scope scope=scope(session);
+            JSONObject copy=new JSONObject(row.toString()).put("ownerId",scope.ownerId).put("ownerUid",scope.ownerUid)
+                .put("ownerVerified",false);
+            InductiveVehicle vehicle=InductiveVehicle.restore(copy,scope.vin,scope.ownerId,scope.ownerUid);
+            JSONObject record=new JSONObject().put("version",1).put("credentialDigest",scope.credentialDigest).put("vehicle",vehicle.storageJson());
+            byte[] plain=utf8(record.toString());
+            try { atomicWrite(output,Crypto.seal(key(true),scope.aad,plain)); }
+            finally { Arrays.fill(plain,(byte)0); }
+            return scope.fileName;
+        }
+    }
+
     static void forget(Context c, NativeStore.Session session) throws Exception {
         synchronized (LOCK) {
             File file = file(c, scope(session));

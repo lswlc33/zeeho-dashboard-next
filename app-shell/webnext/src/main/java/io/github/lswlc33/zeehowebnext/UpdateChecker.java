@@ -6,15 +6,18 @@ import android.app.ProgressDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
+import android.widget.Button;
 import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -348,6 +351,10 @@ public final class UpdateChecker {
         return metadata != null && alive(activity) && metadata.current(activity) && metadata.code > currentVersionCode(activity);
     }
 
+    static boolean hasUpdateSource(Metadata metadata, String sourceId) {
+        return sourceIndex(metadata.line, sourceId) >= 0;
+    }
+
     static void composeSelectSource(Activity activity, Metadata metadata, String sourceId, boolean copy) {
         if (!composeUpdateAvailable(activity, metadata) || downloading) return;
         int index = sourceIndex(metadata.line, sourceId);
@@ -463,11 +470,15 @@ public final class UpdateChecker {
             return out.toString();
         }
     }
-    /** 所有旧的无参下载入口先选来源；不会偷偷采用测速赢家。 */
-    static void downloadLatest(Activity activity) { latestAction(activity, false, null); }
-    static void downloadLatest(Activity activity, String sourceId) { latestAction(activity, false, sourceId); }
-    static void copyLatestLink(Activity activity) { latestAction(activity, true, null); }
-    static void copyLatestLink(Activity activity, String sourceId) { latestAction(activity, true, sourceId); }
+    /** 兼容网页入口与恢复页一致：先看更新说明，再明确选择来源与操作。 */
+    static void downloadLatest(Activity activity) {
+        final Metadata metadata = latestMetadata;
+        activity.runOnUiThread(() -> {
+            if (metadata == null || !metadata.current(activity)) { beginQuery(activity); toast(activity, activity.getString(R.string.update_check_first)); return; }
+            if (metadata.code <= currentVersionCode(activity)) { toast(activity, activity.getString(R.string.update_no_update)); return; }
+            showDialog(activity, metadata);
+        });
+    }
     static String sourcesJson(Context c) {
         RequestToken token = new RequestToken(c); JSONArray items = new JSONArray();
         try {
@@ -475,23 +486,6 @@ public final class UpdateChecker {
                 .put("id", RemoteSources.sourceId(token.line, i)).put("name", RemoteSources.sourceName(token.line, i)));
             return new JSONObject().put("line", token.line).put("epoch", token.epoch).put("sources", items).toString();
         } catch (Exception ignored) { return "{}"; }
-    }
-    private static void latestAction(Activity activity, boolean copy, String sourceId) {
-        final Metadata metadata = latestMetadata;
-        activity.runOnUiThread(() -> {
-            if (metadata == null || !metadata.current(activity)) { beginQuery(activity); toast(activity, activity.getString(R.string.update_check_first)); return; }
-            if (metadata.code <= currentVersionCode(activity)) { toast(activity, activity.getString(R.string.update_no_update)); return; }
-            if (sourceId == null) {
-                if (copy) showSourcePicker(activity, metadata, true, null);
-                else showDialog(activity, metadata);
-            }
-            else {
-                int index = sourceIndex(metadata.line, sourceId);
-                if (index < 0) { toast(activity, activity.getString(R.string.update_source_invalid)); return; }
-                String url = RemoteSources.sourceUrl(metadata.line, index, root(metadata.line), APK_REL);
-                if (copy) copyDownloadLink(activity, url); else download(activity, metadata, sourceId, url, null);
-            }
-        });
     }
     private static int sourceIndex(String line, String id) {
         for (int i = 0; i < RemoteSources.count(line); i++) if (RemoteSources.sourceId(line, i).equals(id)) return i;
@@ -534,7 +528,7 @@ public final class UpdateChecker {
         if (showDialog(activity, pending.metadata) && pendingRemote == pending) pendingRemote = null;
     }
     private static boolean showDialog(Activity activity, Metadata metadata) {
-        if (!metadata.current(activity)) return false;
+        if (!composeUpdateAvailable(activity, metadata) || downloading) return false;
         PendingDialog content = new PendingDialog(metadata);
         final boolean nativeFlow = nativeManualHost == activity;
         DialogCoordinator.Ticket ticket = acquireUpdate(activity, "update", interrupted -> {
@@ -551,40 +545,69 @@ public final class UpdateChecker {
             String message = activity.getString(R.string.update_message, versionName(activity) + " (" + currentVersionCode(activity) + ")",
                 metadata.name + " (" + metadata.code + ")", metadata.notes.isEmpty() ? activity.getString(R.string.update_no_notes) : metadata.notes);
             AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(activity.getString(R.string.update_title, metadata.name)).setMessage(message)
-                .setPositiveButton(R.string.update_now, (d, which) -> { if (metadata.current(activity) && DialogCoordinator.owns(ticket)) showSourcePicker(activity, metadata, false, ticket); })
-                .setNegativeButton(R.string.update_copy_link, (d, which) -> { if (metadata.current(activity) && DialogCoordinator.owns(ticket)) showSourcePicker(activity, metadata, true, ticket); }).create();
-            attachWindow(ticket, dialog); dialog.show(); return true;
+                .setPositiveButton(R.string.update_action_download, (d, which) -> {
+                    if (((AlertDialog) d).isShowing()) showSourcePicker(activity, metadata, ticket);
+                })
+                .setNegativeButton(android.R.string.cancel, null).create();
+            attachWindow(ticket, dialog); dialog.show();
+            emphasizeDownloadAction(dialog);
+            return true;
         } catch (RuntimeException unavailable) { failedWindow(ticket); return false; }
     }
-    /**
-     * 下载与复制共用单选列表；父子票据原子接棒，选择前不发起 APK 请求。
-     * 使用平台单选行，保留辅助功能的选中语义；点击哪个来源就使用哪个来源。
-     */
-    private static void showSourcePicker(Activity activity, Metadata metadata, boolean copy, DialogCoordinator.Ticket parent) {
-        if (!metadata.current(activity) || downloading) return;
+    /** 下载与复制共用单选窗口；点行只选择，执行时仍校验当前窗口和线路。 */
+    private static void showSourcePicker(Activity activity, Metadata metadata, DialogCoordinator.Ticket parent) {
+        if (!composeUpdateAvailable(activity, metadata) || downloading) return;
         DialogCoordinator.Interrupted interrupted = ticket -> { if (dialogTicket == ticket) { dialogTicket = null; dialogWindow = null; } };
-        DialogCoordinator.Ticket child = parent == null
-            ? acquireUpdate(activity, "update-source", interrupted)
-            : DialogCoordinator.transfer(activity, parent, "update-source", interrupted);
+        DialogCoordinator.Ticket child = DialogCoordinator.transfer(activity, parent, "update-source", interrupted);
         if (child == null) return;
         dialogTicket = child;
         try {
-            int n = RemoteSources.count(metadata.line); String[] names = new String[n]; String[] ids = new String[n]; String[] urls = new String[n];
-            for (int i = 0; i < n; i++) {
-                names[i] = RemoteSources.sourceName(metadata.line, i); ids[i] = RemoteSources.sourceId(metadata.line, i);
-                urls[i] = RemoteSources.sourceUrl(metadata.line, i, root(metadata.line), APK_REL);
-            }
+            int n = RemoteSources.count(metadata.line);
+            String[] names = new String[n];
+            for (int i = 0; i < n; i++) names[i] = RemoteSources.sourceName(metadata.line, i);
+            int[] selection = {-1};
+            DialogInterface.OnClickListener act = (d, which) -> {
+                if (selection[0] < 0 || !canUseSourcePicker(activity, metadata, child, (AlertDialog) d)) return;
+                int index = selection[0];
+                String id = RemoteSources.sourceId(metadata.line, index);
+                String url = RemoteSources.sourceUrl(metadata.line, index, root(metadata.line), APK_REL);
+                if (which == DialogInterface.BUTTON_NEGATIVE) {
+                    // 系统的 onDismiss 是异步回调；先消费票据，避免排队的旧点击重复复制。
+                    DialogCoordinator.release(child);
+                    d.dismiss();
+                    copyDownloadLink(activity, url);
+                } else {
+                    download(activity, metadata, id, url, child);
+                }
+            };
             AlertDialog picker = new AlertDialog.Builder(activity).setTitle(R.string.update_copy_link_pick)
                 .setSingleChoiceItems(names, -1, (d, which) -> {
-                    if (!metadata.current(activity) || !DialogCoordinator.owns(child) || which < 0 || which >= ids.length) { d.dismiss(); return; }
-                    if (copy) { copyDownloadLink(activity, urls[which]); d.dismiss(); }
-                    else {
-                        download(activity, metadata, ids[which], urls[which], child);
-                        if (activity instanceof CouiMainActivity) d.dismiss();
-                    }
-                }).setNegativeButton(android.R.string.cancel, null).create();
+                    if (!canUseSourcePicker(activity, metadata, child, (AlertDialog) d) || which < 0 || which >= n) return;
+                    selection[0] = which;
+                    setSourceActionsEnabled((AlertDialog) d, true);
+                })
+                .setNegativeButton(R.string.update_action_copy, act)
+                .setPositiveButton(R.string.update_action_download, act).create();
             attachWindow(child, picker); picker.show();
+            setSourceActionsEnabled(picker, false);
+            emphasizeDownloadAction(picker);
         } catch (RuntimeException unavailable) { failedWindow(child); }
+    }
+
+    private static boolean canUseSourcePicker(Activity activity, Metadata metadata, DialogCoordinator.Ticket ticket, AlertDialog picker) {
+        return picker.isShowing() && DialogCoordinator.owns(ticket) && DialogCoordinator.isResumed()
+            && !downloading && composeUpdateAvailable(activity, metadata);
+    }
+
+    private static void setSourceActionsEnabled(AlertDialog dialog, boolean enabled) {
+        dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setEnabled(enabled);
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setEnabled(enabled);
+    }
+
+    /** 恢复页使用系统弹窗，在主题原有的强调色上加粗主操作。 */
+    private static void emphasizeDownloadAction(AlertDialog dialog) {
+        Button button = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+        button.setTypeface(button.getTypeface(), Typeface.BOLD);
     }
     private static void attachWindow(DialogCoordinator.Ticket ticket, AlertDialog dialog) {
         dialogWindow = dialog;
@@ -622,7 +645,7 @@ public final class UpdateChecker {
         try {
             AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(R.string.update_failed).setMessage(error.error)
                 .setPositiveButton(R.string.update_reselect_source, (d, which) -> {
-                    if (error.metadata.current(activity) && DialogCoordinator.owns(ticket)) showSourcePicker(activity, error.metadata, false, ticket);
+                    if (((AlertDialog) d).isShowing()) showSourcePicker(activity, error.metadata, ticket);
                 }).setNegativeButton(android.R.string.cancel, null).create();
             attachWindow(ticket, dialog); dialog.show(); return true;
         } catch (RuntimeException unavailable) { failedWindow(ticket); return false; }

@@ -3,4 +3,5 @@
     <string name="cms_title">车辆消息（最近20条）</string>
     <string name="cms_refresh">刷新车辆消息</string>
     <string name="cms_refreshing">正在刷新</string>
+    <string name="cms_read_all">全部已读</string>
 </resources>

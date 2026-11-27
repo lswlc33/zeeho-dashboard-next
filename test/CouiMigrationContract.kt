@@ -30,6 +30,35 @@ private fun files(root: File): Map<String, List<Byte>> = if (!root.exists()) emp
 private fun plan(source: File?, rows: List<CouiAccount>, panel: JSONObject = JSONObject()) = CouiMigrationPlan(
     rows, rows.first().id, "VIN_FIXTURE", emptyList(), panel, JSONObject(), source, source == null)
 
+
+private fun fullArchive(root: File, owner: CouiAccount, extra: Map<String, ByteArray> = emptyMap(), prefs: JSONObject = JSONObject(),
+    web: JSONObject = JSONObject().put("version",1).put("localStorage",JSONObject()).put("databases",JSONObject().put("zeeho-vehicle-style",JSONArray()).put("zeeho-wallmarket-uploads",JSONArray())), scopes: JSONArray = JSONArray()): File {
+    val directory = File(root,"input-" + java.util.UUID.randomUUID()).apply { mkdirs() }
+    val row = JSONObject().put("id", owner.id).put("uid", owner.userid).put("token", owner.token).put("label", "Synthetic fixture").put("vin", "VIN_FIXTURE")
+    val panel = JSONObject().put(AccountPool.KEY, JSONObject().put("v",1).put("active",owner.id).put("mode","separate").put("accounts",JSONArray().put(row)).toString())
+        .put("zeeho.synthetic.preference", "source")
+    val values = linkedMapOf("panel.json" to panel.toString().toByteArray(), "preferences.json" to prefs.toString().toByteArray(),
+        "inductive.json" to "[]".toByteArray(), "ride-scopes.json" to scopes.toString().toByteArray(), "web-data.json" to web.toString().toByteArray())
+    values.putAll(extra)
+    val sources = java.util.LinkedHashMap<String,File>()
+    for ((path,bytes) in values) sources[path] = File(directory,path).apply { parentFile.mkdirs();writeBytes(bytes) }
+    return File(root,"archive-" + java.util.UUID.randomUUID() + ".zip").also { FullMigrationArchive.encodeFiles(sources,it,1) }
+}
+private fun syntheticPng(): ByteArray {
+    val out=java.io.ByteArrayOutputStream();out.write(byteArrayOf(-119,80,78,71,13,10,26,10))
+    fun chunk(name:String,data:ByteArray){val type=name.toByteArray();val crc=java.util.zip.CRC32().apply{update(type);update(data)}
+        java.io.DataOutputStream(out).apply{writeInt(data.size);write(type);write(data);writeInt(crc.value.toInt())}}
+    chunk("IHDR",java.nio.ByteBuffer.allocate(13).putInt(1).putInt(1).put(8).put(6).put(0).put(0).put(0).array())
+    val pixels=java.io.ByteArrayOutputStream();java.util.zip.DeflaterOutputStream(pixels).use{it.write(byteArrayOf(0,0,0,0,-1))}
+    chunk("IDAT",pixels.toByteArray());chunk("IEND",byteArrayOf());return out.toByteArray()
+}
+private fun typed(type: String, value: Any) = JSONObject().put("type",type).put("value",value)
+private fun corruptCentral(bytes: ByteArray, operation: (ByteArray,Int) -> Unit): ByteArray {
+    val copy=bytes.copyOf()
+    for(i in 0..copy.size-46) if(copy[i]==0x50.toByte() && copy[i+1]==0x4b.toByte() && copy[i+2]==1.toByte() && copy[i+3]==2.toByte()) { operation(copy,i);return copy }
+    error("missing central fixture")
+}
+
 fun main(args: Array<String>) {
     val root = File(args.single()).apply { mkdirs() }
     scenario("account file missing or mistyped accounts is rejected without rewriting") {
@@ -246,6 +275,170 @@ fun main(args: Array<String>) {
         val newer = snapshot(local.copy(name = "After rollback")); storage.save(newer)
         CouiMigrationStore.recover(context)
         check(storage.load() == newer) { "A finished rollback replayed over a later local edit" }
+    }
+    scenario("full ZIP preflights without writes and roundtrips rides images typed preferences and retained materials") {
+        val context=Context(File(root,"full-roundtrip"));val storage=CouiAccountStorage(context)
+        val local=account("local","uid-A");storage.save(snapshot(local))
+        context.getSharedPreferences("zeeho_cast",0).edit().putString("last_profile","local-value").commit()
+        val old=account("old","uid-A");val vin="VIN_FIXTURE"
+        val hash=FullMigrationArchive.scopeHash(old.id,old.userid,old.id,old.userid,vin)
+        val widget=FullMigrationArchive.sha(JSONArray().put(old.id).put(old.userid).put(vin).toString().toByteArray())
+        val scope=JSONObject().put("accountId",old.id).put("uid",old.userid).put("ownerId",old.id).put("ownerUid",old.userid).put("vin",vin).put("hash",hash).put("widgetHash",widget)
+        val id="00000000-0000-4000-8000-000000000001"
+        val ride=(JSONObject().put("type","header").put("version",1).put("recordingId",id).put("startedAt",1).toString()+"\n").toByteArray()
+        val png=syntheticPng()
+        val prefs=JSONObject().put("zeeho_cast",JSONObject().put("last_profile",typed("string","source-value")).put("fixture_set",typed("set",JSONArray().put("a").put("b"))))
+            .put("webnext_native",JSONObject().put("background",typed("boolean",true)).put("auto_on",typed("boolean",true)).put("widget_dark",typed("boolean",true)))
+            .put("root_supervisor",JSONObject().put("enabled",typed("boolean",true)))
+            .put("WebViewChromiumPrefs",JSONObject().put("platform_fixture",typed("boolean",true)))
+        val archive=fullArchive(root,old,mapOf("rides-v1/$hash/$id.jsonl" to ride,"widget_car_custom_$widget.png" to png,"app-log/journal.json" to "[]".toByteArray()),prefs,scopes=JSONArray().put(scope))
+        val before=files(context.filesDir);val commits=PanelStore.commits;val prefCommits=context.preferenceCommits()
+        CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+            check(p.preview.rides==1 && p.preview.images==1)
+            check(files(context.filesDir)==before && PanelStore.commits==commits && context.preferenceCommits()==prefCommits)
+            val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin)
+            CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+            val mapped=FullMigrationArchive.scopeHash(local.id,local.userid,local.id,local.userid,vin)
+            check(File(context.filesDir,"rides-v1/$mapped/$id.jsonl").readBytes().contentEquals(ride))
+            check(context.getSharedPreferences("zeeho_cast",0).getString("last_profile","")=="local-value")
+            check(context.getSharedPreferences("zeeho_cast",0).all["fixture_set"]==setOf("a","b"))
+            check(!context.getSharedPreferences("webnext_native",0).contains("background") && !context.getSharedPreferences("webnext_native",0).contains("auto_on"))
+            check(!context.getSharedPreferences("root_supervisor",0).contains("enabled"))
+            check(!context.getSharedPreferences("WebViewChromiumPrefs",0).contains("platform_fixture"))
+            check(File(context.filesDir,"migration-retained/"+p.bundleId+"/web-data.json").isFile)
+        }
+    }
+    scenario("full ZIP rollback restores additional files and typed preferences") {
+        val context=Context(File(root,"full-rollback"));val storage=CouiAccountStorage(context)
+        val local=account("local","uid-A");storage.save(snapshot(local))
+        val old=account("old","uid-B");val archive=fullArchive(root,old,mapOf("app-log/journal.json" to "[]".toByteArray()),
+            JSONObject().put("zeeho_cast",JSONObject().put("fixture",typed("long",9007199254740991L))))
+        val before=files(context.filesDir)
+        CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+            val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin)
+            PanelStore.failNext=true
+            expectFailure { CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage) }
+            check(files(context.filesDir)==before && storage.load()==snapshot(local))
+            check(!context.getSharedPreferences("zeeho_cast",0).contains("fixture"))
+        }
+        CouiMigrationStore.recover(context);check(files(context.filesDir)==before)
+    }
+    scenario("ZIP rejects central symlinks, duplicate aliases, paths, forged package and unknown categories") {
+        val context=Context(File(root,"malicious-archive"));val old=account("old","uid-A");val good=fullArchive(root,old).readBytes()
+        val before=files(context.filesDir)
+        val symlink=corruptCentral(good){bytes,at->bytes[at+40]=0;bytes[at+41]=0xa0.toByte()}
+        expectFailure { CouiFullMigration.plan(context,symlink.inputStream()) }
+        val mismatch=corruptCentral(good){bytes,at->bytes[at+46]='X'.code.toByte()}
+        expectFailure { CouiFullMigration.plan(context,mismatch.inputStream()) }
+        for(name in listOf("../outside","/outside","battery/../outside","unknown.json"))expectFailure { FullMigrationArchive.category(name) }
+        val stage=File(root,"forged-package").apply{mkdirs()}
+        val bundle=FullMigrationArchive.decodeFiles(good.inputStream(),stage)
+        val invalid=java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(invalid).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("manifest.json"));zip.write(bundle.manifest.put("sourcePackage","synthetic.invalid").toString().toByteArray());zip.closeEntry()
+            for((path,file)in bundle.entries){zip.putNextEntry(java.util.zip.ZipEntry(path));zip.write(file.readBytes());zip.closeEntry()}
+        }
+        expectFailure { CouiFullMigration.plan(context,invalid.toByteArray().inputStream()) }
+        check(files(context.filesDir)==before)
+    }
+    scenario("20 and 60 MiB user materials remain chunked and survive import without resuming uploads") {
+        for(mebibytes in listOf(20,60)){
+            val context=Context(File(root,"large-$mebibytes"));val storage=CouiAccountStorage(context);val old=account("old","uid-A")
+            val chunks=linkedMapOf<String,ByteArray>();val parts=JSONArray();val random=java.util.Random(42)
+            for(i in 1..mebibytes*4){val path="web-assets/blob-000001-part-"+i.toString().padStart(6,'0')+".bin";parts.put(path);chunks[path]=ByteArray(256*1024).also{random.nextBytes(it)}}
+            val blob=JSONObject().put("migrationBlob",1).put("parts",parts).put("size",mebibytes*1024*1024).put("mime","model/gltf-binary").put("name","synthetic.glb").put("lastModified",0)
+            val web=JSONObject().put("version",1).put("localStorage",JSONObject().put("zeeho.dash","{\"theme\":\"dark\",\"themeV\":2}"))
+                .put("databases",JSONObject().put("zeeho-vehicle-style",JSONArray().put(JSONObject().put("id","current").put("baseBlob",blob))).put("zeeho-wallmarket-uploads",JSONArray()))
+            val archive=fullArchive(root,old,chunks,web=web)
+            CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+                val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin)
+                CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+                val retained=File(context.filesDir,"migration-retained/"+p.bundleId+"/web-assets")
+                check(retained.listFiles()!!.sumOf{it.length()}==mebibytes*1024L*1024)
+                check(retained.listFiles()!!.all{it.length()<=256*1024})
+            }
+        }
+    }
+    scenario("late preference failure rolls back already-written data and all typed preference values") {
+        val context=Context(File(root,"late-pref-failure"));val storage=CouiAccountStorage(context)
+        val local=account("local","uid-A");storage.save(snapshot(local));val before=files(context.filesDir)
+        context.getSharedPreferences("zeeho_cast",0).edit().putStringSet("old_set",setOf("kept")).putLong("old_long",1234L).commit()
+        val incoming=JSONObject().put("zeeho_cast",JSONObject().put("new_set",typed("set",JSONArray().put("fixture"))).put("new_long",typed("long",42)))
+            .put("webnext_native",JSONObject().put("widget_dark",typed("boolean",true)))
+        val archive=fullArchive(root,account("old","uid-B"),mapOf("app-log/journal.json" to "[]".toByteArray()),incoming)
+        CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+            val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin)
+            context.failPreferenceCommit("zeeho_cast")
+            expectFailure { CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage) }
+            check(files(context.filesDir)==before && storage.load()==snapshot(local))
+            val restored=context.getSharedPreferences("zeeho_cast",0).all
+            check(restored["old_set"]==setOf("kept") && restored["old_long"]==1234L && !restored.containsKey("new_set") && !restored.containsKey("new_long"))
+            check(!context.getSharedPreferences("webnext_native",0).contains("widget_dark"))
+        }
+    }
+    scenario("startup recovery restores interrupted additional files private vault and typed prefs then cannot replay") {
+        val context=Context(File(root,"interrupt-recovery"));val storage=CouiAccountStorage(context);val local=account("local","uid-A");storage.save(snapshot(local))
+        val accountFile=File(context.filesDir,"coui_accounts_v1.json");val before=accountFile.readBytes()
+        val transaction=File(context.noBackupFilesDir,"coui-migration-transaction-v1").apply{mkdirs()}
+        File(transaction,"before-0").writeBytes(before)
+        val retained="migration-retained/"+"a".repeat(64)+"/web-assets/blob-000001-part-000001.bin"
+        File(context.filesDir,retained).apply{parentFile.mkdirs();writeBytes(byteArrayOf(1,2,3))}
+        val vault="inductive-"+"b".repeat(64)+".vault";File(context.noBackupFilesDir,vault).writeBytes(byteArrayOf(4,5,6))
+        accountFile.writeText("partially-overwritten")
+        context.getSharedPreferences("zeeho_cast",0).edit().putString("fixture","after").commit()
+        val journal=JSONObject().put("version",1).put("files",JSONArray()
+            .put(JSONObject().put("path","coui_accounts_v1.json").put("present",true).put("backup","before-0"))
+            .put(JSONObject().put("path",retained).put("present",false).put("backup","before-1"))
+            .put(JSONObject().put("path","private-vault/"+vault).put("present",false).put("backup","before-2")))
+            .put("panel",JSONObject()).put("prefs",JSONObject().put("zeeho_cast",JSONObject().put("fixture",typed("string","before"))))
+        File(transaction,"journal.json").writeText(journal.toString())
+        CouiMigrationStore.recover(context)
+        check(accountFile.readBytes().contentEquals(before) && !File(context.filesDir,retained).exists() && !File(context.noBackupFilesDir,vault).exists())
+        check(context.getSharedPreferences("zeeho_cast",0).getString("fixture","")=="before")
+        val later=snapshot(local.copy(name="later"));storage.save(later);CouiMigrationStore.recover(context);check(storage.load()==later)
+    }
+    scenario("source legacy charge and resealed key survive existing target collisions and repeated imports") {
+        val context=Context(File(root,"retained-collisions"));val storage=CouiAccountStorage(context);val local=account("local","uid-A");val old=account("old","uid-A");storage.save(snapshot(local))
+        val legacy=File(context.filesDir,"charge_log.json").apply{writeText("{\"local\":true}")}
+        val vault=File(context.noBackupFilesDir,"inductive-"+"b".repeat(64)+".vault").apply{writeText("local-key")}
+        val keys=JSONArray().put(JSONObject().put("ownerId",old.id).put("ownerUid",old.userid).put("vin","VIN_FIXTURE"))
+        val archive=fullArchive(root,old,mapOf("charge_log.json" to "{\"source\":true}".toByteArray(),"inductive.json" to keys.toString().toByteArray()))
+        repeat(2){CouiFullMigration.plan(context,archive.inputStream()).use{p->val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin);CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+            check(legacy.readText()=="{\"local\":true}" && vault.readText()=="local-key")
+            check(File(context.filesDir,"migration-retained/"+p.bundleId+"/charge_log.json").readText()=="{\"source\":true}")
+            check(File(context.noBackupFilesDir,"retained-"+p.bundleId+"-"+vault.name).readText()=="synthetic-resealed-vault")
+        }}
+    }
+    scenario("single 12 MiB diagnostic entity streams through commit rollback and repeated import") {
+        val context=Context(File(root,"large-native"));val storage=CouiAccountStorage(context);val old=account("old","uid-A")
+        val bytes=ByteArray(12*1024*1024).also{java.util.Random(71).nextBytes(it)}
+        val archive=fullArchive(root,old,mapOf("capture-diag.log" to bytes))
+        CouiFullMigration.plan(context,archive.inputStream()).use{p->val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin)
+            PanelStore.failNext=true;expectFailure{CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)}
+            check(!File(context.filesDir,"migration-retained/"+p.bundleId+"/capture-diag.log").exists())
+            repeat(2){CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)}
+            val retained=File(context.filesDir,"migration-retained/"+p.bundleId+"/capture-diag.log")
+            check(retained.length()==bytes.size.toLong() && FullMigrationArchive.sha(retained)==FullMigrationArchive.sha(bytes))
+        }
+    }
+    scenario("startup removes only captured abandoned UUID stages and preserves newly created work and recovery journal") {
+        val context=Context(File(root,"staging-cleanup"));val stale=File(context.cacheDir,"coui-migration-00000000-0000-4000-8000-000000000001").apply{mkdirs();File(this,"credential").writeText("synthetic")}
+        val export=File(context.cacheDir,"full-export-web-00000000-0000-4000-8000-000000000002").apply{mkdirs();File(this,"blob").writeBytes(byteArrayOf(1))}
+        val captures=FullMigrationArchive.staleStages(context.cacheDir)
+        val active=File(context.cacheDir,"coui-migration-00000000-0000-4000-8000-000000000003").apply{mkdirs()}
+        val journal=File(context.noBackupFilesDir,"coui-migration-transaction-v1").apply{mkdirs()}
+        check(FullMigrationArchive.clearStages(captures) && !stale.exists() && !export.exists() && active.exists() && journal.exists())
+        check(FullMigrationArchive.clearStages(captures))
+    }
+    scenario("source automation definitions remain inert even when target automation is already enabled") {
+        val context=Context(File(root,"inert-automation"));val storage=CouiAccountStorage(context);val old=account("old","uid-A")
+        context.getSharedPreferences("webnext_native",0).edit().putBoolean("auto_on",true).commit()
+        val source=JSONObject().put("webnext_native",JSONObject().put("auto_tasks",typed("string","synthetic-source-task")).put("auto_time",typed("string","12:34")))
+        val archive=fullArchive(root,old,prefs=source)
+        CouiFullMigration.plan(context,archive.inputStream()).use{p->val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin);CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+            val prefs=context.getSharedPreferences("webnext_native",0);check(prefs.all["auto_on"]==true && !prefs.contains("auto_tasks") && !prefs.contains("auto_time"))
+            check(File(context.filesDir,"migration-retained/"+p.bundleId+"/preferences.json").readText().contains("synthetic-source-task"))
+        }
     }
     println("Migration contracts passed: " + count)
 }

@@ -92,7 +92,7 @@ fun CouiDashboard(
     fun popRoute() { routeHistory = CouiRoutePolicy.back(routeHistory) }
     LaunchedEffect(backgroundRequest) { if (backgroundRequest > 0) openRoute("background") }
     val context = LocalContext.current
-    val externalController = rememberCouiExternalDeviceController(state.accountEpoch, state.vehicleEpoch)
+    val externalController = rememberCouiExternalDeviceController(state, repository)
     val externalDevices by externalController.state.collectAsState()
     val updates = remember(context) { updateActivity(context)?.let(::CouiUpdateDialogsState) }
     val updateTip = rememberCouiStartupUpdateTip(foregroundOpen, updates)

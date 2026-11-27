@@ -3,7 +3,8 @@
     <string name="rdv_expand_track">展开轨迹</string>
     <string name="rdv_collapse_track">收起轨迹</string>
     <string name="rdv_fullscreen_replay">全屏回放</string>
-    <string name="rdv_privacy_hidden">位置隐私已开启，轨迹与起终点已隐藏</string>
+    <string name="rdv_speed_soc_chart">速度与电量</string>
+    <string name="rdv_chart_hint">长按拖动查看真实记录。同一时刻缺少的读数显示为 —，缺测处断线。</string>
     <string name="rdv_preview_accessibility">行程轨迹预览，标有已载入范围的起点与终点</string>
     <string name="rdv_start_marker">起</string>
     <string name="rdv_end_marker">终</string>

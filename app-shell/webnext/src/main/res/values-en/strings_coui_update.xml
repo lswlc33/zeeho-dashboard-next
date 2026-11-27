@@ -30,7 +30,8 @@
     <string name="cuu_failed">Could not check. Try again later.</string>
     <string name="cuu_notes">Release notes</string>
     <string name="cuu_download">Download and install</string>
-    <string name="cuu_copy">Copy download link</string>
+    <string name="update_action_copy">Copy</string>
+    <string name="update_action_download">Download</string>
     <string name="cuu_source">Update source</string>
     <string name="cuu_github">GitHub / Mirrors</string>
     <string name="cuu_cf">CF</string>

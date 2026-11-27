@@ -23,9 +23,9 @@ check('opt_in_isolated_source_sets', () => {
   assert.ok(init.includes('java.setSrcDirs')); assert.ok(init.includes('kotlin.setSrcDirs'));
   assert.doesNotMatch(read(resolve(repo, 'app-shell/webnext/build.gradle.kts')), /external-device-ui|ExternalDeviceUi|coui-external-ui/);
 });
-check('guarded_real_remember_factory_and_coui_theme', () => {
+check('guarded_absent_vin_controller_and_coui_theme', () => {
   for (const text of ['BuildConfig.DEBUG && packageName.endsWith(".externalprobe")',
-    'val controller = rememberCouiExternalDeviceController()', 'rememberCouiThemeController(',
+    'ExternalDeviceController(this@ExternalDeviceUiProbeActivity, null) { false }', 'rememberCouiThemeController(',
     'COUITheme(controller = theme)', 'LocalDensity provides Density(density.density, probeFont)']) assert.ok(activity.includes(text), text);
 });
 check('isolated_application_no_ble_or_location_capability', () => {

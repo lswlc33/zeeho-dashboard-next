@@ -117,7 +117,8 @@ internal class CouiAccountStorage(context: Context) {
                 ids[item.id] = merged.id
             }
             if (accounts.size > MAX_ACCOUNTS) throw CouiMigrationFailure("ACCOUNT_LIMIT")
-            val target = ids[active] ?: throw CouiMigrationFailure("SOURCE_INVALID")
+            val target = if (incoming.isEmpty() && active.isEmpty()) current.activeId else ids[active]
+                ?: throw CouiMigrationFailure("SOURCE_INVALID")
             return MigrationMerge(Snapshot(accounts, target, vin.ifBlank { current.selectedVin }), ids)
         }
 

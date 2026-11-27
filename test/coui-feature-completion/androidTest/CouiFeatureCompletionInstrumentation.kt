@@ -17,9 +17,11 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
     private val report = StringBuilder()
     private var fixesOnly = false
     private var dualOnly = false
+    private var refactorOnly = false
     override fun onCreate(arguments: Bundle?) {
         fixesOnly = arguments?.getString("suite") == "fixes"
         dualOnly = arguments?.getString("suite") == "dual"
+        refactorOnly = arguments?.getString("suite") == "refactor"
         super.onCreate(arguments)
         start()
     }
@@ -27,6 +29,11 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
         var host: AppWidgetHost? = null
         try {
             check(targetContext.packageName == "io.github.lswlc33.zeehocoui.featureprobe")
+            if (refactorOnly) {
+                runRefactorProbes()
+                finish(0, Bundle().apply { putString("stream", report.toString()) })
+                return
+            }
             if (dualOnly) {
                 runDualProbes()
                 finish(0, Bundle().apply { putString("stream", report.toString()) })
@@ -113,6 +120,133 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
             finish(1, Bundle().apply { putString("stream", report.toString()) })
         } finally {
             host?.deleteHost()
+        }
+    }
+    private fun runRefactorProbes() {
+        val messagePrefs = targetContext.getSharedPreferences("coui_message_reads", 0)
+        val user = CouiFeatureCompletionActivity.SYNTHETIC_MESSAGE_USER
+        val previous = messagePrefs.getStringSet(user, null)?.toSet()
+        val visibilityKey = "zeeho.map-visibility.v1"
+        val visibilityBefore = PanelStore.get(targetContext, visibilityKey)
+        val realIds = setOf(CouiFeatureCompletionActivity.SYNTHETIC_MESSAGE_A, CouiFeatureCompletionActivity.SYNTHETIC_MESSAGE_B)
+        fun reads() = messagePrefs.getStringSet(user, emptySet())?.toSet().orEmpty()
+        fun clearReads() { check(messagePrefs.edit().remove(user).commit()) }
+        fun noEyes() {
+            check(allTexts().none { it == s(R.string.cp_show_track) || it == s(R.string.cp_hide_track) }) { "Ride retained an eye privacy control" }
+        }
+        try {
+            for (dark in listOf(false, true)) {
+                val mode = if (dark) "dark" else "light"
+                // Separate launches distinguish explicit mark-all from automatic close; neither can mask the other.
+                for (close in listOf("mark-all", "back", "unmount")) {
+                    clearReads()
+                    screen("refactor-messages", dark) { activity ->
+                        eventually { activity.actualDark == dark && activity.messageProbeRepository != null }
+                        waitForIdleSync()
+                        check(!activity.showMessages && activity.syntheticMessageLoads == 0) { "Message fixture opened before the explicit test action" }
+                        runOnMainSync { activity.showMessages = true }
+                        eventually { activity.syntheticMessageLoads > 0 &&
+                            activity.messageProbeRepository?.state?.value?.obj("msg_list")?.optJSONArray("list")?.length() == 3 }
+                        eventually(attempts = 100) {
+                            val visible = allTexts()
+                            listOf("SYNTHETIC MESSAGE A", "SYNTHETIC MESSAGE B").all { title ->
+                                visible.any { it.contains(title) }
+                            }
+                        }
+                        requireText(s(R.string.cms_read_all)); requireText(s(R.string.cms_refresh))
+                        val labels = listOf(s(R.string.cms_read_all), s(R.string.cms_title), s(R.string.cms_refresh))
+                        eventually {
+                            val snapshot = nodes()
+                            val bounds = labels.map { label -> snapshot.firstOrNull {
+                                it.isVisibleToUser && (it.text?.toString() ?: it.contentDescription?.toString()) == label
+                            }?.let { android.graphics.Rect().also(it::getBoundsInScreen) } }
+                            val (mark, title, refresh) = bounds
+                            mark != null && title != null && refresh != null &&
+                                mark.centerX() < title.centerX() && title.centerX() < refresh.centerX() &&
+                                kotlin.math.abs(mark.centerY() - refresh.centerY()) <= maxOf(mark.height(), refresh.height())
+                        }
+                        check(reads().isEmpty()) { "Messages became read before user interaction or closing" }
+                        capture("refactor-messages-header-" + close + "-" + mode)
+                        when (close) {
+                            "mark-all" -> click(s(R.string.cms_read_all))
+                            "back" -> sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                            else -> runOnMainSync { activity.mountMessages = false }
+                        }
+                        eventually { reads() == realIds }
+                        if (close == "back") eventually { !activity.showMessages }
+                        if (close == "mark-all") {
+                            check(activity.showMessages) { "Read-all unexpectedly dismissed message panel" }
+                            capture("refactor-messages-read-" + mode)
+                        }
+                        check(activity.unexpectedFixtureRequests.isEmpty()) { "Fixture attempted a non-read API: " + activity.unexpectedFixtureRequests }
+                    }
+                    check(reads() == realIds) { "Loaded real IDs were not durable after Activity exit; idless row must not create a fallback key" }
+                    report.append("PASS production message header left read-all, exact id/messageId durable after ").append(close).append("; no server mark-all\n")
+                }
+                screen("ride-chart", dark) { activity ->
+                    eventually { activity.actualDark == dark }
+                    val title = s(R.string.rdv_speed_soc_chart)
+                    val chart = targetContext.getString(R.string.ch_chart_accessibility, title, 6)
+                    requireText(chart)
+                    requireText(s(R.string.rd_speed_chart) + " (" + s(R.string.ch_kmh) + ")")
+                    requireText(s(R.string.rd_soc_chart) + " (" + s(R.string.ch_percent) + ")")
+                    check(nodes().count { it.contentDescription?.toString() == chart } == 1) { "Expected one combined speed/SOC canvas" }
+                    noEyes(); capture("refactor-ride-dual-axis-" + mode)
+                }
+                val visibility = "{\"home\":false,\"ride\":true}"
+                check(PanelStore.put(targetContext, visibilityKey, visibility))
+                screen("ride", dark) { activity ->
+                    eventually { activity.actualDark == dark }
+                    requireText(s(R.string.rd_mileage)); noEyes()
+                    capture("refactor-ride-initial-" + mode)
+                    scrollTo(s(R.string.rdv_expand_track))
+                    check(allTexts().none { it.contains("SYNTHETIC START") || it.contains("SYNTHETIC END") })
+                    noEyes(); capture("refactor-ride-collapsed-" + mode)
+                    click(s(R.string.rd_track))
+                    scrollTo(s(R.string.rdv_preview_accessibility))
+                    requireText(s(R.string.rdv_preview_accessibility)); noEyes()
+                    capture("refactor-ride-expanded-" + mode)
+                    scrollTo("SYNTHETIC END"); requireText("SYNTHETIC START")
+                    scrollTo(s(R.string.rdv_collapse_track), up = true)
+                    click(s(R.string.rd_track)); requireText(s(R.string.rdv_expand_track))
+                    eventually { allTexts().none { it == s(R.string.rdv_preview_accessibility) || it.contains("SYNTHETIC START") || it.contains("SYNTHETIC END") } }
+                    noEyes()
+                    check(PanelStore.get(targetContext, visibilityKey) == visibility) { "Ride expansion changed Home/global visibility" }
+                    report.append("PASS production ride combined chart, collapse/expand removes position subtree, no eyes; Home visibility untouched\n")
+                }
+                screen("migration", dark) { activity ->
+                    eventually { activity.actualDark == dark }
+                    requireText(s(R.string.cm_title)); scrollTo(s(R.string.cm_backup_pick))
+                    requireText(s(R.string.cm_backup_scope))
+                    check(allTexts().none { it.contains("root", ignoreCase = true) || it.contains("一键迁移") }) { "Migration still exposes Root migration" }
+                    capture("refactor-migration-saf-only-" + mode)
+                    // Intercept the actual platform SAF launch, cancel before any URI is supplied.
+                    val filter = android.content.IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); addDataType("*/*") }
+                    val monitor = addMonitor(filter, Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null), true)
+                    try {
+                        click(s(R.string.cm_backup_pick))
+                        eventually { monitor.hits == 1 }
+                    } finally { removeMonitor(monitor) }
+                    requireText(s(R.string.cm_backup_pick))
+                    check(activity.unexpectedFixtureRequests.isEmpty())
+                    report.append("PASS production migration ACTION_OPEN_DOCUMENT launch/cancel; no Root button, no import performed\n")
+                }
+                screen("external", dark) { activity ->
+                    eventually { activity.actualDark == dark && activity.externalProbe != null }
+                    requireText(s(R.string.cext_title)); requireText(s(R.string.cext_vehicle_required))
+                    val external = requireNotNull(activity.externalProbe).state.value
+                    check(!external.vehicleAvailable && !external.scanning && external.remembered == null && external.activeDevice == null)
+                    check(external.connection != ExternalConnectionState.CONNECTED && external.devices.isEmpty()) { "No-VIN fixture invented a device/connection" }
+                    check(allTexts().none { it == s(R.string.cext_connected) })
+                    capture("refactor-bluetooth-current-vin-empty-" + mode)
+                    report.append("PASS production Bluetooth no-VIN empty state; no scan, remembered device, or fabricated connection\n")
+                }
+            }
+        } finally {
+            val editor = messagePrefs.edit()
+            if (previous == null) editor.remove(user) else editor.putStringSet(user, previous)
+            check(editor.commit())
+            check(if (visibilityBefore == null) PanelStore.remove(targetContext, visibilityKey) else PanelStore.put(targetContext, visibilityKey, visibilityBefore))
         }
     }
     private fun runDualProbes() {
@@ -235,20 +369,28 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
                     runOnMainSync { activity.openSyntheticUpdate() }
                     requireText("SYNTHETIC NOTES END")
                     capture("fix-update-notes-" + mode)
-                    click(s(R.string.update_now))
+                    click(s(R.string.update_action_download))
                     requireText(s(R.string.update_copy_link_pick))
+                    requireText(s(R.string.update_action_copy)); requireText(s(R.string.update_action_download))
                     var choosing = false
-                    runOnMainSync { choosing = activity.updateDialogs.notes == null && activity.updateDialogs.choice != null }
-                    check(choosing) { "Notes confirmation did not transfer to source choice" }
+                    runOnMainSync { choosing = activity.updateDialogs.notes == null && activity.updateDialogs.choice != null && activity.updateDialogs.selectedSourceId == null }
+                    check(choosing) { "Notes confirmation did not transfer to an unselected source choice" }
                     capture("fix-update-singlechoice-" + mode)
-                    // Stop before any source selection: selecting a real download line sends a request.
-                    click(s(android.R.string.cancel))
-                    runOnMainSync { choosing = activity.updateDialogs.choice != null || activity.updateDialogs.notes != null }
-                    check(!choosing) { "Source cancellation retained update state" }
+                    // Choosing a line only updates local selection. Neither action button is activated here.
+                    val sources = JSONObject(UpdateChecker.sourcesJson(targetContext)).getJSONArray("sources")
+                    check(sources.length() > 0) { "Source picker has no configured choices" }
+                    val source = sources.getJSONObject(0)
+                    click(source.getString("name"))
+                    eventually { activity.updateDialogs.selectedSourceId == source.getString("id") }
+                    runOnMainSync { choosing = activity.updateDialogs.notes == null && activity.updateDialogs.choice != null && activity.updateDialogs.progress < -1f }
+                    check(choosing && !UpdateChecker.downloadInProgress()) { "Selecting a source started or dismissed the download flow" }
+                    capture("fix-update-selected-" + mode)
+                    sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                    eventually { activity.updateDialogs.choice == null && activity.updateDialogs.notes == null && activity.updateDialogs.selectedSourceId == null }
                     runOnMainSync { activity.openSyntheticUpdate() }
                     requireText("SYNTHETIC NOTES END")
                     click(s(android.R.string.cancel))
-                    report.append("PASS production notes -> source single-choice, cancel and reopen; no download\n")
+                    report.append("PASS production notes -> explicit source selection, Back cancellation and reopen; no copy/download action\n")
                 }
                 screen("ride", dark) {
                     // First viewport must contain primary metrics, before scrolling to the chart.
@@ -328,8 +470,27 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
         val activity = startActivitySync(Intent().setClassName(targetContext.packageName, CouiFeatureCompletionActivity::class.java.name)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("page", page).putExtra("dark", dark).putExtra("landscape", landscape)) as CouiFeatureCompletionActivity
         try { SystemClock.sleep(1600); body(activity); report.append("PASS ").append(page).append(if (dark) " dark" else " light").append('\n') }
-        catch (error: Throwable) { capture(page + "-failure"); report.append("VISIBLE ").append(allTexts().joinToString("; ")).append('\n'); throw error }
-        finally { runOnMainSync { activity.finish() }; SystemClock.sleep(200) }
+        catch (error: Throwable) {
+            if (page == "refactor-messages") {
+                val state = activity.messageProbeRepository?.state?.value
+                val reply = state?.responses?.get("msg_list")
+                report.append("MESSAGE DIAGNOSTIC loads=").append(activity.syntheticMessageLoads)
+                    .append(" cacheOk=").append(reply?.ok).append(" cacheCode=").append(reply?.code)
+                    .append(" rows=").append(reply?.obj()?.optJSONArray("list")?.length())
+                    .append(" shown=").append(activity.showMessages).append(" mounted=").append(activity.mountMessages)
+                    .append(" unexpected=").append(activity.unexpectedFixtureRequests).append('\n')
+            }
+            capture(page + "-failure"); report.append("VISIBLE ").append(allTexts().joinToString("; ")).append('\n'); throw error
+        }
+        finally {
+            runOnMainSync { activity.finish() }
+            if (refactorOnly) {
+                // An old panel disposal must complete before the next case clears its synthetic local reads.
+                waitForIdleSync()
+                eventually { activity.isDestroyed }
+                waitForIdleSync()
+            } else SystemClock.sleep(200)
+        }
     }
     private fun nodes(): List<AccessibilityNodeInfo> {
         val root = uiAutomation.rootInActiveWindow ?: return emptyList()
@@ -338,8 +499,8 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
         visit(root); return result
     }
     private fun allTexts() = nodes().mapNotNull { it.text?.toString() ?: it.contentDescription?.toString() }
-    private fun eventually(condition: () -> Boolean) {
-        repeat(30) { if (condition()) return; SystemClock.sleep(100) }
+    private fun eventually(attempts: Int = 30, condition: () -> Boolean) {
+        repeat(attempts) { if (condition()) return; SystemClock.sleep(100) }
         check(condition()) { "Timed out waiting for local state" }
     }
     private fun requireText(text: String) {
@@ -351,7 +512,7 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
             run {
                 val metrics = targetContext.resources.displayMetrics
                 // Ride charts own in-card gestures; scroll through the outer list gutter.
-                val x = if (fixesOnly) metrics.widthPixels * 0.025f else metrics.widthPixels / 2f
+                val x = if (fixesOnly || refactorOnly) metrics.widthPixels * 0.025f else metrics.widthPixels / 2f
                 val from = metrics.heightPixels * if (up) 0.28f else 0.78f
                 val to = metrics.heightPixels * if (up) 0.78f else 0.28f
                 val down = SystemClock.uptimeMillis()
@@ -409,6 +570,17 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
                 report.append("PASS rendered dark basemap notice background\n")
             }
         } finally { bitmap.recycle() }
+        if (refactorOnly) {
+            val tree = org.json.JSONArray()
+            nodes().forEach { node ->
+                val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                tree.put(JSONObject().put("text", node.text?.toString().orEmpty())
+                    .put("description", node.contentDescription?.toString().orEmpty())
+                    .put("visible", node.isVisibleToUser).put("clickable", node.isClickable)
+                    .put("enabled", node.isEnabled).put("bounds", bounds.flattenToString()))
+            }
+            File(target.parentFile, name + ".accessibility.json").writeText(tree.toString(2))
+        }
         report.append("SCREENSHOT ").append(target.name).append('\n')
     }
 }

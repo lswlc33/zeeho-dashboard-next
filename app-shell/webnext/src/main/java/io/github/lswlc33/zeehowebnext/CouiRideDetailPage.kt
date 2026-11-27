@@ -77,7 +77,7 @@ import kotlin.math.roundToInt
  *
  * 干嘛的：骑行记录页的「当日行程」列表点进来，1:1 复刻原版单次行程弹层，但已按真机反馈重排：
  *  · 顶部主/次指标合并成一格（里程 / 时长 / 最高车速 / 均速，统一字号），不再分两卡；
- *  · 速度与 SOC 使用独立原生图表卡；轨迹卡独立展开/收起，仅全局位置可见时创建静态预览；
+ *  · 速度与 SOC 共用真实毫秒时间轴；轨迹展开是本行程独立的展示意图，收起立即释放位置内容；
  *  · 全屏回放保留完整毫秒时间轴；列表预览不包含播放器；
  *  · 不再页面内自绘返回按钮：返回统一走顶栏 onBack；刷新走顶栏 onBack 旁的刷新图标。
  *
@@ -85,7 +85,7 @@ import kotlin.math.roundToInt
  *  · 行程本体 = `ride_track`（ridetrack_v2）里 `historyList` 的那一条，按 rideId 找；
  *    page 由列表页传入，否则第 2 页以后的行程会找不到；
  *  · 电量 = 本机 BatteryHistory 的原始采样（原版也只有 App 壳里有这个桥），
- *    取数窗口照原版 ensureTripSoc 的做法向两侧各扩 10 分钟，短行程两端才不会缺半截；
+ *    只绘制行程时间内的真实读数，不补齐缺测或借用窗外读数；
  *  · 轨迹点 = trajectory 字符串（`lng,lat,speed,ts,dist&...`）。
  */
 @Composable
@@ -100,7 +100,6 @@ fun CouiRideDetailPage(
     val context = LocalContext.current
     val state by repository.state.collectAsState()
     val identity = rideDetailIdentity(state)
-    val mapVisibility = rememberCouiMapVisibility("ride", listOf(state.demo.toString()) + identity + listOf(date, tripKey))
     // A new destination/owner starts at the top; refreshes and fullscreen replay keep this state.
     val listState = remember(date, tripKey, page, identity, state.demo) { LazyListState() }
     var trackExpanded by remember(date, tripKey, page, identity, state.demo) { mutableStateOf(false) }
@@ -173,22 +172,18 @@ fun CouiRideDetailPage(
         rideDetailClockLabel(start, sameDay), rideDetailClockLabel(end, sameDay))
     else stringResource(R.string.rd_title_fallback)
 
-    var trackOpen by remember(date, tripKey, page, identity) { mutableStateOf(false) }
-    LaunchedEffect(mapVisibility.shown) { if (!mapVisibility.shown) trackOpen = false }
-    if (trackOpen && mapVisibility.shown && record != null) {
-        BackHandler { trackOpen = false }
+    var trackOpen by remember(date, tripKey, page, identity, state.demo) { mutableStateOf(false) }
+    val collapseTrack = { trackOpen = false; trackExpanded = false }
+    if (trackOpen && trackExpanded && record != null) {
+        BackHandler(onBack = collapseTrack)
         val trajectory = record.optString("trajectory")
         CouiRideTrackPreview(
             trajectory = trajectory,
             sessionKey = identity + listOf(date, tripKey, page.toString()),
-            isCurrent = { trackOpen && mapVisibility.shown && rideDetailIdentity(repository.state.value) == identity &&
+            isCurrent = { trackOpen && trackExpanded && rideDetailIdentity(repository.state.value) == identity &&
                 repository.state.value.demo == state.demo },
             modifier = modifier,
-            onBack = { trackOpen = false },
-            actions = { CouiMapPrivacyButton(visibility = mapVisibility.copy(toggle = {
-                trackOpen = false
-                mapVisibility.toggle()
-            }), track = true) },
+            onBack = collapseTrack,
         )
         return
     }
@@ -231,10 +226,18 @@ fun CouiRideDetailPage(
         if (record != null) {
             item(key = "ride_speed") {
                 Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    CouiHistoryChart(title = stringResource(R.string.rd_speed_chart),
-                        unit = stringResource(R.string.ch_kmh), points = speedPoints,
-                        label = stringResource(R.string.rd_speed_chart), fixedMin = 0.0,
-                        maxGapMs = 10 * 60_000L)
+                    Column(Modifier.fillMaxWidth()) {
+                        CouiRideHistoryChart(speed = speedPoints, soc = socPoints)
+                        val sampled = socPoints.mapNotNull { it.value }
+                        val first = sampled.firstOrNull()
+                        val last = sampled.lastOrNull()
+                        if (first != null && last != null && sampled.size >= 2) {
+                            val legend = if (last <= first) stringResource(R.string.rd_soc_used,
+                                kotlin.math.round(first - last).toInt(), kotlin.math.round(first).toInt(), kotlin.math.round(last).toInt())
+                            else stringResource(R.string.rd_soc_change, kotlin.math.round(first).toInt(), kotlin.math.round(last).toInt())
+                            BasicComponent(summary = legend)
+                        }
+                    }
                 }
             }
             item(key = "ride_track") {
@@ -250,18 +253,15 @@ fun CouiRideDetailPage(
                                     onClick = { trackExpanded = !trackExpanded })
                             }
                         }
-                        // Privacy is global; expansion only controls this card. Hidden never parses
-                        // coordinates or composes a map, even during the collapse animation.
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-                            CouiMapPrivacyButton(visibility = mapVisibility, track = true)
-                        }
+                        // Expansion authorizes only this ride. Remove the position subtree immediately,
+                        // including during collapse animation; never change the Home privacy preference.
                         ExpandableGroupContent(expanded = trackExpanded) {
-                            if (mapVisibility.shown && trackExpanded) {
+                            if (trackExpanded) {
                                 val fromAddress = rideDetailAddress(record.optString("startAddr"))
                                 val toAddress = rideDetailAddress(record.optString("endAddr"))
                                 RideStaticTrackPreview(trajectory = record.optString("trajectory"),
                                     sessionKey = identity + listOf(date, tripKey, page.toString(), state.demo.toString()),
-                                    isCurrent = { mapVisibility.shown && trackExpanded && !trackOpen &&
+                                    isCurrent = { trackExpanded && !trackOpen &&
                                         rideDetailIdentity(repository.state.value) == identity && repository.state.value.demo == state.demo },
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                                 CardListGroup {
@@ -272,27 +272,7 @@ fun CouiRideDetailPage(
                                     item { ArrowPreference(title = stringResource(R.string.rdv_fullscreen_replay),
                                         summary = stringResource(R.string.ctr_open_summary), onClick = { trackOpen = true }) }
                                 }
-                            } else if (!mapVisibility.shown) {
-                                BasicComponent(summary = stringResource(R.string.rdv_privacy_hidden))
                             }
-                        }
-                    }
-                }
-            }
-            if (socPoints.isNotEmpty()) item(key = "ride_soc") {
-                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    Column {
-                        CouiHistoryChart(title = stringResource(R.string.rd_soc_chart), unit = stringResource(R.string.ch_percent),
-                            points = socPoints, label = stringResource(R.string.rd_soc_chart), fixedMin = 0.0, fixedMax = 100.0,
-                            maxGapMs = 10 * 60_000L)
-                        val sampled = socPoints.mapNotNull { it.value }
-                        val first = sampled.firstOrNull()
-                        val last = sampled.lastOrNull()
-                        if (first != null && last != null && sampled.size >= 2) {
-                            val legend = if (last <= first) stringResource(R.string.rd_soc_used,
-                                kotlin.math.round(first - last).toInt(), kotlin.math.round(first).toInt(), kotlin.math.round(last).toInt())
-                            else stringResource(R.string.rd_soc_change, kotlin.math.round(first).toInt(), kotlin.math.round(last).toInt())
-                            BasicComponent(summary = legend)
                         }
                     }
                 }
@@ -457,8 +437,8 @@ private fun rideDetailIdentity(state: CouiState): List<String> {
 }
 
 /**
- * 本段行程的电量采样（原版 ensureTripSoc）：本机 BatteryHistory 原始采样，
- * 时间窗按「行程起止 ± 10 分钟」取，短行程两端才不会缺采样。
+ * 本段行程的电量采样：只保留本机 BatteryHistory 在行程内的真实毫秒读数。
+ * 无效 SOC 保留为空点供绘图断线，不向行程边缘补点，也不重算双电 SOC。
  * 返回 null 表示本机读不到（没有车辆会话/记录不可用），空列表表示窗口内没有采样。
  */
 private suspend fun rideDetailSocSpan(
@@ -482,36 +462,22 @@ private suspend fun rideDetailSocSpan(
         ?: speedSamples.lastOrNull()?.timeMs
         ?: return@withContext null
     if (endMs <= startMs) return@withContext null
-    val pad = 10 * 60_000L
-    val report = runCatching { JSONObject(BatteryHistory.spanReport(context, session.vin, startMs - pad, endMs + pad)) }
+    val report = runCatching { JSONObject(BatteryHistory.spanReport(context, session.vin, startMs, endMs)) }
         .getOrNull() ?: return@withContext null
     if (!report.optBoolean("ok", false)) return@withContext null
     val rows = report.optJSONArray("points") ?: return@withContext listOf()
-    val samples = mutableListOf<Pair<Long, Double>>()
+    val samples = mutableListOf<CouiHistoryPoint>()
+    var gapBefore = false
     for (index in 0 until minOf(rows.length(), 10000)) {
-        val row = rows.optJSONObject(index) ?: continue
-        val time = rideDetailNumber(row.opt("t"))?.takeIf { it > 0 }?.toLong() ?: continue
-        val soc = rideDetailNumber(row.opt("soc"))?.takeIf { it in 0.0..100.0 } ?: continue
-        samples += time to soc
+        val row = rows.optJSONObject(index)
+        val time = rideDetailMillis(row?.opt("t"))
+        if (time == null) { gapBefore = true; continue }
+        val soc = rideDetailNumber(row?.opt("soc"))?.takeIf { it in 0.0..100.0 }
+        if (time in startMs..endMs) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore)
+        gapBefore = false
     }
     if (!NativeStore.sameVehicle(context, session)) return@withContext null
-    val ordered = samples.distinctBy { it.first }.sortedBy { it.first }
-    // 原版 speedChart：区间内至少两条真实采样才画线；区间外前后各取一条真实采样把两端顶到边缘，
-    // 但它们是「窗外读数」，只用于画线，不足以在中间伪造趋势。
-    val inRange = ordered.filter { it.first in startMs..endMs }
-    if (inRange.size < 2) return@withContext listOf()
-    val before = ordered.lastOrNull { it.first < startMs }
-    val after = ordered.firstOrNull { it.first > endMs }
-    val drawn = buildList {
-        if (before != null) add(before)
-        addAll(inRange)
-        if (after != null) add(after)
-    }
-    // 电量采样约 1 分钟一条，超过 10 分钟的空档按缺测画虚线，不硬连成实测。
-    drawn.mapIndexed { index, (time, soc) ->
-        val gap = index > 0 && time - drawn[index - 1].first > 10 * 60_000L
-        CouiHistoryPoint(time, soc, gapBefore = gap)
-    }
+    rideChartRows(samples, 0.0, 100.0)
 }
 
 /** 原版 model.js trips()：ridetrack_v2 的 data[].historyList[] 摊平成行程段，按开始时间倒序。 */

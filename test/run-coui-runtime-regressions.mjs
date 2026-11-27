@@ -97,6 +97,7 @@ public class Intent {
 }`,
   "android/content/DialogInterface.java": String.raw`package android.content;
 public interface DialogInterface {
+    int BUTTON_POSITIVE=-1, BUTTON_NEGATIVE=-2;
     void dismiss();
     interface OnClickListener { void onClick(DialogInterface dialog,int which); }
     interface OnDismissListener { void onDismiss(DialogInterface dialog); }
@@ -151,6 +152,16 @@ public class Service extends Context {
     public void onDestroy() {} public IBinder onBind(Intent intent) { return null; }
     public void onTimeout(int startId,int type) {} public void onTimeout(int startId) {}
 }`,
+  "android/graphics/Typeface.java": String.raw`package android.graphics;
+public class Typeface { public static final int BOLD=1; }`,
+  "android/widget/Button.java": String.raw`package android.widget;
+import android.graphics.Typeface;
+public class Button {
+    public boolean enabled=true; public int typefaceStyle;
+    public void setEnabled(boolean value) { enabled=value; }
+    public Typeface getTypeface() { return null; }
+    public void setTypeface(Typeface current,int style) { typefaceStyle=style; }
+}`,
   "android/app/AlertDialog.java": String.raw`package android.app;
 import android.content.*;
 public class AlertDialog implements DialogInterface {
@@ -158,6 +169,9 @@ public class AlertDialog implements DialogInterface {
     private DialogInterface.OnDismissListener dismiss;
     protected DialogInterface.OnCancelListener cancel;
     private boolean showing;
+    public boolean isShowing() { return showing; }
+    private final android.widget.Button positiveButton=new android.widget.Button(), negativeButton=new android.widget.Button();
+    public android.widget.Button getButton(int which) { return which==BUTTON_POSITIVE?positiveButton:negativeButton; }
     public void show() {
         if (failNextShow) { failNextShow=false; throw new IllegalStateException("fixture-window-rejected"); }
         showing=true; shows++;

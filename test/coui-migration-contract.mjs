@@ -68,7 +68,7 @@ import java.util.*;
 public interface SharedPreferences {
  Map<String,?> getAll(); boolean contains(String key); String getString(String key,String fallback);
  Editor edit();
- interface Editor { Editor putString(String k,String v); Editor putBoolean(String k,boolean v); Editor putInt(String k,int v); Editor putLong(String k,long v); Editor putFloat(String k,float v); Editor remove(String k); boolean commit(); }
+ interface Editor { Editor putStringSet(String k,java.util.Set<String> v); Editor putString(String k,String v); Editor putBoolean(String k,boolean v); Editor putInt(String k,int v); Editor putLong(String k,long v); Editor putFloat(String k,float v); Editor remove(String k); boolean commit(); }
 }
 `);
  put('android/content/Context.java',String.raw`package android.content;
@@ -81,15 +81,16 @@ public class Context {
  public SharedPreferences getSharedPreferences(String name,int flags){return values.computeIfAbsent(name,k->new Prefs());}
  public android.content.pm.PackageManager getPackageManager(){throw new UnsupportedOperationException();}
  public ContentResolver getContentResolver(){throw new UnsupportedOperationException();}
+ public void failPreferenceCommit(String name){((Prefs)getSharedPreferences(name,0)).failNext=true;}
  public int preferenceCommits(){return values.values().stream().mapToInt(p->p.commits).sum();}
  static final class Prefs implements SharedPreferences {
-  Map<String,Object> values=new LinkedHashMap<>();int commits;
+  Map<String,Object> values=new LinkedHashMap<>();int commits;boolean failNext;
   public Map<String,?> getAll(){return new LinkedHashMap<>(values);} public boolean contains(String k){return values.containsKey(k);}
   public String getString(String k,String d){Object v=values.get(k);return v instanceof String?(String)v:d;}
   public Editor edit(){return new Editor(){Map<String,Object> next=new LinkedHashMap<>(values);
-   public Editor putString(String k,String v){next.put(k,v);return this;}public Editor putBoolean(String k,boolean v){next.put(k,v);return this;}
+   public Editor putStringSet(String k,java.util.Set<String> v){next.put(k,v);return this;}public Editor putString(String k,String v){next.put(k,v);return this;}public Editor putBoolean(String k,boolean v){next.put(k,v);return this;}
    public Editor putInt(String k,int v){next.put(k,v);return this;}public Editor putLong(String k,long v){next.put(k,v);return this;}public Editor putFloat(String k,float v){next.put(k,v);return this;}
-   public Editor remove(String k){next.remove(k);return this;}public boolean commit(){values=next;commits++;return true;}
+   public Editor remove(String k){next.remove(k);return this;}public boolean commit(){values=next;commits++;boolean fail=failNext;failNext=false;return !fail;}
   };}
  }
 }
@@ -117,7 +118,8 @@ public class PanelStore {
   JSONArray removes=t.getJSONArray("removes");for(int i=0;i<removes.length();i++)data.remove(removes.getString(i));return true;}
 }
 `);
- put(pkg+'/AccountPool.java','package io.github.lswlc33.zeehowebnext; public class AccountPool { public static final String KEY="zeeho.accounts.v1"; }');
+ put(pkg+'/RideStore.java','package io.github.lswlc33.zeehowebnext; public class RideStore { public static <T>T migrationLocked(java.util.concurrent.Callable<T> c)throws Exception{return c.call();} }');
+  put(pkg+'/AccountPool.java','package io.github.lswlc33.zeehowebnext; public class AccountPool { public static final String KEY="zeeho.accounts.v1"; }');
  put(pkg+'/BatteryHistory.java',String.raw`package io.github.lswlc33.zeehowebnext;
 import java.io.*;import java.nio.file.*;import java.util.concurrent.*;
 public class BatteryHistory {
@@ -128,6 +130,10 @@ public class BatteryHistory {
  put(pkg+'/BatteryReading.java','package io.github.lswlc33.zeehowebnext; class BatteryReading { static double number(Object v){return v instanceof Number?((Number)v).doubleValue():Double.NaN;} static boolean complete(int soc,double v,double a){return soc>=0&&soc<=100&&Double.isFinite(v)&&Double.isFinite(a);} }');
  put(pkg+'/ApiClient.java', 'package io.github.lswlc33.zeehowebnext; public class ApiClient { public static final String APP_ID="fixture-app",APP_SECRET="fixture-app-secret",H5_APP_ID="fixture-h5",H5_SECRET="fixture-h5-secret"; public static String unlockSecret(String vin,int flag){return "fixture";} }');
  put(pkg+'/AccountBackupCodec.java',readFileSync(path.join(source,'AccountBackupCodec.java'),'utf8'));
+  put(pkg+'/FullMigrationArchive.java',readFileSync(path.join(source,'FullMigrationArchive.java'),'utf8'));
+  put(pkg+'/NativeStore.java','package io.github.lswlc33.zeehowebnext; public class NativeStore { static class Session { Session(String a,String b,String c,String d,String e,String f,String g,String h,long i,long j){} } }');
+  put(pkg+'/InductiveVehicle.java','package io.github.lswlc33.zeehowebnext; public class InductiveVehicle { static void restore(org.json.JSONObject r,String a,String b,String c){} }');
+  put(pkg+'/InductiveVault.java','package io.github.lswlc33.zeehowebnext; public class InductiveVault { static String prepareMigration(android.content.Context c,NativeStore.Session s,org.json.JSONObject r,java.io.File f) throws Exception { java.nio.file.Files.writeString(f.toPath(),"synthetic-resealed-vault");return "inductive-"+"b".repeat(64)+".vault"; } }');
  const charge=readFileSync(path.join(source,'ChargeLog.java'),'utf8');
  const methods=['static <T> T migrationLocked(', 'static String migrationName(', 'static JSONObject migrationFloor(', 'static int prepareMigration(',
  'private static long readFloor(', 'private static long readClearAllFloor(', 'private static long readFloorRevision(',
@@ -137,7 +143,7 @@ public class BatteryHistory {
 }
 `);
  run(javac,['-encoding','UTF-8','-cp',[gson,sdk].join(separator),'-d',classes,...sources]);
- const kotlin=['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiMigrationStore.kt'].map(name=>path.join(source,name));
+ const kotlin=['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiMigrationStore.kt','CouiFullMigration.kt'].map(name=>path.join(source,name));
  run(java,['-cp',compiler.join(separator),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',[classes,gson,sdk,std].join(separator),'-d',classes,...kotlin,path.join(root,'test/CouiMigrationContract.kt')]);
  run(java,['-cp',[classes,gson,std].join(separator),'io.github.lswlc33.zeehowebnext.CouiMigrationContractKt',path.join(temp,'fixtures')]);
 } finally {

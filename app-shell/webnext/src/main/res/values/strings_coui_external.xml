@@ -16,10 +16,10 @@
     <string name="cext_no_data">尚未收到外设数据</string>
     <string name="cext_stale">数据已过期，仅供参考</string>
     <string name="cext_last_data">最近数据：%1$s</string>
-    <string name="cext_remembered_title">记住的设备</string>
+    <string name="cext_remembered_title">当前车辆外设</string>
     <string name="cext_session_title">当前会话设备</string>
-    <string name="cext_remembered_empty">尚未记住设备</string>
-    <string name="cext_remembered_hint">选择下方设备，确认家族后连接并记住。</string>
+    <string name="cext_remembered_empty">当前车辆尚未配对外设</string>
+    <string name="cext_remembered_hint">每辆车仅记住一台外设，连接新设备会替换当前车辆的配对。</string>
     <string name="cext_family">设备家族</string>
     <string name="cext_remembered_tag">已记住</string>
     <string name="cext_active_tag">当前设备</string>
@@ -27,10 +27,10 @@
     <string name="cext_disconnect">断开连接</string>
     <string name="cext_forget">忘记设备</string>
     <string name="cext_forget_title">忘记这台设备？</string>
-    <string name="cext_forget_body">将清除本机记住的设备与加密匹配码，并断开当前连接。</string>
+    <string name="cext_forget_body">将清除当前车辆的外设配对与加密匹配码，并断开连接。</string>
     <string name="cext_keep">保留</string>
     <string name="cext_scan_title">附近蓝牙设备</string>
-    <string name="cext_scan_hint">仅在本页前台扫描；扫描结果不代表已连接或已读到电池数据。</string>
+    <string name="cext_scan_hint">仅显示有名称的设备；每轮扫描约 8 秒，间隔至少 30 秒。扫描结果不代表已连接。</string>
     <string name="cext_scanning">正在扫描附近设备…</string>
     <string name="cext_scan_stopped">扫描已停止</string>
     <string name="cext_start_scan">扫描设备</string>
@@ -43,7 +43,7 @@
     <string name="cext_location_hint">此 Android 版本的 BLE 扫描需要系统定位服务开启。</string>
     <string name="cext_unsupported_bluetooth">本机不支持蓝牙低功耗扫描</string>
     <string name="cext_no_devices">尚未发现设备</string>
-    <string name="cext_no_devices_hint">让外设靠近手机并保持可发现，再点击扫描。</string>
+    <string name="cext_no_devices_hint">让外设靠近手机并保持可发现，再点击扫描；无名称设备不显示。</string>
     <string name="cext_unnamed_device">未命名设备</string>
     <string name="cext_rssi">%1$d dBm</string>
     <string name="cext_services">广播服务与厂商</string>
@@ -52,7 +52,7 @@
     <string name="cext_none_advertised">未广播</string>
     <string name="cext_services_hint">扫描只显示广播信息；GATT 服务和特征将在连接后核验。</string>
     <string name="cext_connect_title">确认设备家族</string>
-    <string name="cext_connect_hint">请按设备实际协议确认家族。未知设备必须手动选择，识别结果不保证兼容。</string>
+    <string name="cext_connect_hint">请确认实际协议家族。连接后仅替换当前车辆的配对，不影响其他车辆。</string>
     <string name="cext_connect_remember">连接并记住</string>
     <string name="cext_select_family">请选择设备家族</string>
     <string name="cext_identify_only">仅识别，暂不支持连接</string>
@@ -96,4 +96,8 @@
     <string name="cext_family_xiaoha">小哈</string>
     <string name="cext_entry_hint">连接蓝牙电池外设，查看实时六项数据</string>
     <string name="cext_permission_settings">打开应用权限设置</string>
+    <string name="cext_vehicle_required">请先选择车辆，再连接外设</string>
+    <string name="cext_retry_short">重试</string>
+    <string name="cext_disconnect_short">断开</string>
+    <string name="cext_forget_short">忘记</string>
 </resources>

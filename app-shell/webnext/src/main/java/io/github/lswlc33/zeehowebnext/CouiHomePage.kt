@@ -967,6 +967,10 @@ fun CouiHomePage(
                     )
                 }
             }
+            if (externalDevices.telemetryDevice != null) item(key = "external_device") {
+                CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
+            }
             // ---- 正在充电卡（原版 charge-card）：只在 chargeState == "1" 时出现 ----
             // 用户要求的版式：算出预计充满时间时，标题只写「充电中」，
             // 预计时间与已充时间一起放到下面那行描述里；算不出来就只留「充电中 · 已充时间 X」。
@@ -1037,10 +1041,6 @@ fun CouiHomePage(
                     )
                 }
                 }
-            }
-            if (externalDevices.telemetryDevice != null) item(key = "external_device") {
-                CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
             }
             if (!charging && state.vehicle != null) item(key = "last_charge") {
                 CouiRecentChargeCard(repository, state, chargeLedger, onOpenHistory = { chargeHistorySheet = true })
@@ -1511,6 +1511,7 @@ internal fun maskToken(value: String): String = when {
 /** 消息面板副标题（原版 msgSheet 的 sub 口径）：未读数 / 最近条数 / 未取到，三者分开说。 */
 /** 主题色预设（id → 文案资源）。颜色值在 [accentColor] 里给，供根层 ThemeController 用。 */
 internal val accentPresets = listOf(
+    "monet" to R.string.home_accent_monet,
     "blue" to R.string.home_accent_blue,
     "cyan" to R.string.home_accent_cyan,
     "teal" to R.string.home_accent_teal,
@@ -1521,7 +1522,6 @@ internal val accentPresets = listOf(
     "red" to R.string.home_accent_red,
     "pink" to R.string.home_accent_pink,
     "purple" to R.string.home_accent_purple,
-    "monet" to R.string.home_accent_monet,
 )
 
 

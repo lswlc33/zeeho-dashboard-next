@@ -16,10 +16,10 @@
     <string name="cext_no_data">No device data received yet</string>
     <string name="cext_stale">Stale data · for reference only</string>
     <string name="cext_last_data">Last data: %1$s</string>
-    <string name="cext_remembered_title">Remembered device</string>
+    <string name="cext_remembered_title">Device for current vehicle</string>
     <string name="cext_session_title">Current session device</string>
-    <string name="cext_remembered_empty">No remembered device</string>
-    <string name="cext_remembered_hint">Select a device below, confirm its family, then connect and remember it.</string>
+    <string name="cext_remembered_empty">No device paired for this vehicle</string>
+    <string name="cext_remembered_hint">Each vehicle remembers one device. Connecting another device replaces this vehicle’s pairing.</string>
     <string name="cext_family">Device family</string>
     <string name="cext_remembered_tag">Remembered</string>
     <string name="cext_active_tag">Active device</string>
@@ -27,10 +27,10 @@
     <string name="cext_disconnect">Disconnect</string>
     <string name="cext_forget">Forget device</string>
     <string name="cext_forget_title">Forget this device?</string>
-    <string name="cext_forget_body">This removes the remembered device and encrypted matching code from this app and disconnects it.</string>
+    <string name="cext_forget_body">This removes only the current vehicle’s device pairing and encrypted matching code, then disconnects it.</string>
     <string name="cext_keep">Keep</string>
     <string name="cext_scan_title">Nearby Bluetooth devices</string>
-    <string name="cext_scan_hint">Scans run while this page is in the foreground. A scan result does not mean a connection or battery data is available.</string>
+    <string name="cext_scan_hint">Named devices only. Each scan lasts about 8 seconds, with at least 30 seconds between starts. Discovery does not mean connected.</string>
     <string name="cext_scanning">Scanning for nearby devices…</string>
     <string name="cext_scan_stopped">Scan stopped</string>
     <string name="cext_start_scan">Scan for devices</string>
@@ -43,7 +43,7 @@
     <string name="cext_location_hint">BLE scanning on this Android version requires system location services.</string>
     <string name="cext_unsupported_bluetooth">Bluetooth LE scanning is unavailable on this device</string>
     <string name="cext_no_devices">No devices found yet</string>
-    <string name="cext_no_devices_hint">Keep the device near your phone and discoverable, then start a scan.</string>
+    <string name="cext_no_devices_hint">Keep the device near your phone and discoverable, then scan. Unnamed devices are hidden.</string>
     <string name="cext_unnamed_device">Unnamed device</string>
     <string name="cext_rssi">%1$d dBm</string>
     <string name="cext_services">Advertised services and manufacturers</string>
@@ -52,7 +52,7 @@
     <string name="cext_none_advertised">Not advertised</string>
     <string name="cext_services_hint">Scans show advertisements only. GATT services and characteristics are checked after connecting.</string>
     <string name="cext_connect_title">Confirm device family</string>
-    <string name="cext_connect_hint">Confirm the family that matches the actual device protocol. Unknown devices require a manual choice; detection does not guarantee compatibility.</string>
+    <string name="cext_connect_hint">Confirm the actual protocol family. Connecting replaces only the current vehicle’s pairing; other vehicles are unaffected.</string>
     <string name="cext_connect_remember">Connect and remember</string>
     <string name="cext_select_family">Choose a device family</string>
     <string name="cext_identify_only">Identification only; connection is not supported yet</string>
@@ -96,4 +96,8 @@
     <string name="cext_family_xiaoha">Xiaoha</string>
     <string name="cext_entry_hint">Connect a Bluetooth battery device to view six live readings</string>
     <string name="cext_permission_settings">Open app permission settings</string>
+    <string name="cext_vehicle_required">Select a vehicle before connecting a device</string>
+    <string name="cext_retry_short">Retry</string>
+    <string name="cext_disconnect_short">Disconnect</string>
+    <string name="cext_forget_short">Forget</string>
 </resources>

@@ -223,11 +223,13 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     }
 
     /** 迁移只做本地完整性校验，联网刷新独立验证凭据，不因离线丢弃用户历史。 */
-    internal suspend fun importMigration(plan: CouiMigrationPlan): CouiMigrationReport {
+    internal suspend fun importMigration(plan: CouiMigrationPlan, expectedAccountEpoch: Long? = null, expectedVehicleEpoch: Long? = null): CouiMigrationReport {
         ensureInitialized()
         val report = mutation.withLock {
             mutex.withLock {
                 if (storageBroken) throw CouiMigrationFailure("RECOVERY_REQUIRED")
+                if (expectedAccountEpoch != null && (accountEpoch != expectedAccountEpoch || vehicleEpoch != expectedVehicleEpoch))
+                    throw CouiMigrationFailure("MIGRATION_IDENTITY_CHANGED")
                 val before = withContext(Dispatchers.IO) { storage.load() }
                 val merged = CouiAccountStorage.mergeMigration(before, plan.accounts, plan.active, plan.selectedVin)
                 commitCouiState {
@@ -778,7 +780,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     mutableState.value = next
                 } else mutableState.value = next
             }
-            reply
+            stored
         }
     }
 

@@ -79,12 +79,13 @@ class ExternalDeviceUiProbeActivity : ComponentActivity() {
 
     @Composable
     private fun RealEmptyPage() {
-        // Exercise the completed production remember/lifecycle session, with no BLE permissions.
-        val controller = rememberCouiExternalDeviceController()
+        // Explicitly absent VIN: production failclosed empty state, with no BLE permissions.
+        val controller = remember { ExternalDeviceController(this@ExternalDeviceUiProbeActivity, null) { false } }
+        DisposableEffect(controller) { onDispose { controller.close() } }
         CouiExternalDevicesPage(controller, onBack = { pageBackCalls.incrementAndGet() }, modifier = Modifier.fillMaxSize())
         SideEffect {
             currentController = controller
-            actualRoute = "empty/CouiExternalDevicesPage/rememberCouiExternalDeviceController"
+            actualRoute = "empty/CouiExternalDevicesPage/no-current-VIN"
             ready = true
         }
     }
@@ -114,7 +115,7 @@ class ExternalDeviceUiProbeActivity : ComponentActivity() {
     private fun SyntheticDevicesPage() {
         // Deliberately NOT the foreground/lifecycle remember factory on this fixture route.
         val context = this@ExternalDeviceUiProbeActivity
-        val controller = remember { ExternalDeviceController(context).also { it.disconnect() } }
+        val controller = remember { ExternalDeviceController(context, "SYNTHETIC-EXTERNAL-UI-VIN") { true }.also { it.disconnect() } }
         CouiExternalDevicesPage(controller, onBack = { pageBackCalls.incrementAndGet() }, modifier = Modifier.fillMaxSize())
         DisposableEffect(controller) { onDispose { controller.close() } }
         LaunchedEffect(controller) {

@@ -3,4 +3,5 @@
     <string name="cms_title">Vehicle messages (latest 20)</string>
     <string name="cms_refresh">Refresh vehicle messages</string>
     <string name="cms_refreshing">Refreshing</string>
+    <string name="cms_read_all">Read all</string>
 </resources>

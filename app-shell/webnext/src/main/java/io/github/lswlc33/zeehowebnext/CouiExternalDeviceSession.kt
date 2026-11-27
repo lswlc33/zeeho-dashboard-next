@@ -10,11 +10,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /** 外设由已接受欢迎说明的主界面持有；换页保留会话，后台释放GATT，回前台重连。 */
 @Composable
-internal fun rememberCouiExternalDeviceController(accountEpoch: Long, vehicleEpoch: Long): ExternalDeviceController {
+internal fun rememberCouiExternalDeviceController(state: CouiState, repository: CouiRepository): ExternalDeviceController {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // 身份切换创建空连接会话；旧 controller 的 GATT/扫描/迟到回调随 effect 释放。
-    val controller = remember(context, accountEpoch, vehicleEpoch) { ExternalDeviceController(context) }
+    val identity = state.accessIdentity()
+    val controller = remember(context, identity, state.accountEpoch, state.vehicleEpoch) {
+        val frame = NativeStore.receiptSnapshot()
+        ExternalDeviceController(context, identity?.vin) {
+            identity != null && frame != null && repository.state.value.accessIdentity() == identity &&
+                couiWidgetIdentityMatches(repository.state.value, frame) && NativeStore.sameVehicle(context, frame)
+        }
+    }
     DisposableEffect(controller, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             controller.setForeground(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -38,8 +37,6 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.CompProgressIndicator
-import io.github.suqi8.coui.kmp.basic.CompProgressIndicatorType
 import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
@@ -212,99 +209,87 @@ fun CouiExternalDevicesPage(
             ExternalTelemetrySurface(state, Modifier.fillMaxWidth().padding(horizontal = ExternalDevicesUiDefaults.Margin)
                 .padding(bottom = ExternalDevicesUiDefaults.Margin))
         }
-        item(key = "external_remembered") {
-            PreferenceCategory(title = stringResource(if (state.remembered == null && state.activeDevice != null)
-                R.string.cext_session_title else R.string.cext_remembered_title))
-            ExternalPreferenceCard {
-                item {
-                    BasicComponent(
-                        title = shownDevice?.name?.ifBlank { stringResource(R.string.cext_unnamed_device) }
-                            ?: stringResource(R.string.cext_remembered_empty),
-                        summary = shownDevice?.let {
-                            stringResource(externalFamilyLabel(it.family)) + " · " + it.id + "\n" +
-                                stringResource(externalConnectionLabel(state.connection))
-                        } ?: stringResource(R.string.cext_remembered_hint),
-                    )
-                }
-                if (state.remembered != null && state.connection in setOf(ExternalConnectionState.DISCONNECTED, ExternalConnectionState.RECONNECTING)) item {
-                    BasicComponent(title = stringResource(R.string.cext_retry), onClick = controller::retry)
-                }
-                if (state.connection != ExternalConnectionState.DISCONNECTED) item {
-                    BasicComponent(title = stringResource(R.string.cext_disconnect), onClick = controller::disconnect)
-                }
-                if (state.remembered != null) item {
-                    BasicComponent(title = stringResource(R.string.cext_forget), onClick = { forgetCandidate = state.remembered })
-                }
-            }
-        }
-        item(key = "external_scan_controls") {
-            PreferenceCategory(title = stringResource(R.string.cext_scan_title))
-            ExternalPreferenceCard {
-                item { BasicComponent(summary = stringResource(R.string.cext_scan_hint)) }
-                item {
-                    BasicComponent(
-                        title = stringResource(if (!state.bluetoothSupported) R.string.cext_unsupported_bluetooth
-                            else if (state.scanning) R.string.cext_scanning else R.string.cext_scan_stopped),
-                        summary = when {
-                            !state.permissionGranted -> stringResource(R.string.cext_permission_hint)
-                            Build.VERSION.SDK_INT < 31 && !state.locationEnabled -> stringResource(R.string.cext_location_hint)
-                            else -> null
-                        },
-                        endActions = { if (state.scanning) CompProgressIndicator(type = CompProgressIndicatorType.Small) },
-                    )
-                }
-                state.error?.let { error -> item {
-                    BasicComponent(title = stringResource(R.string.cext_error_title), summary = stringResource(externalErrorLabel(error)))
-                } }
-                item {
-                    BasicComponent(title = stringResource(scanActionLabel), enabled = state.bluetoothSupported,
-                        onClick = ::scanAction)
-                }
-                if (!state.permissionGranted && state.bluetoothSupported) item {
-                    BasicComponent(title = stringResource(R.string.cext_permission_settings), onClick = {
-                        try {
-                            locationSettings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", context.packageName, null)))
-                        } catch (_: ActivityNotFoundException) { controller.refreshEnvironment() }
-                    })
-                }
-            }
-        }
-        if (state.devices.isEmpty()) item(key = "external_empty") {
-            EmptyState(title = stringResource(R.string.cext_no_devices))
-            Text(stringResource(R.string.cext_no_devices_hint),
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
-                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-        }
-        items(state.devices, key = { "external_scan_" + it.id }) { device ->
-            ExternalPreferenceCard {
-                item {
-                    val labels = buildList {
-                        add(stringResource(externalFamilyLabel(device.family)))
-                        if (!device.family.supportsConnection && device.family != ExternalFamily.UNKNOWN) add(stringResource(R.string.cext_identify_only))
-                        if (state.remembered?.id == device.id) add(stringResource(R.string.cext_remembered_tag))
-                        if (state.activeDevice?.id == device.id) add(stringResource(R.string.cext_active_tag))
+        if (!state.vehicleAvailable) item(key = "external_vehicle_required") {
+            EmptyState(title = stringResource(R.string.cext_vehicle_required))
+        } else {
+            item(key = "external_remembered") {
+                PreferenceCategory(title = stringResource(R.string.cext_remembered_title))
+                ExternalPreferenceCard {
+                    item {
+                        BasicComponent(
+                            title = shownDevice?.name?.ifBlank { stringResource(R.string.cext_unnamed_device) }
+                                ?: stringResource(R.string.cext_remembered_empty),
+                            summary = shownDevice?.let {
+                                stringResource(externalFamilyLabel(it.family)) + " · " + it.id + "\n" +
+                                    stringResource(externalConnectionLabel(state.connection))
+                            } ?: stringResource(R.string.cext_remembered_hint),
+                            endActions = {
+                                if (state.remembered != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    val disconnected = state.connection == ExternalConnectionState.DISCONNECTED ||
+                                        state.connection == ExternalConnectionState.RECONNECTING
+                                    SmallSecondaryButton(stringResource(if (disconnected) R.string.cext_retry_short else R.string.cext_disconnect_short)) {
+                                        if (disconnected) controller.retry() else controller.disconnect()
+                                    }
+                                    SmallSecondaryButton(stringResource(R.string.cext_forget_short)) { forgetCandidate = state.remembered }
+                                }
+                            },
+                        )
                     }
-                    BasicComponent(
-                        title = device.name.ifBlank { stringResource(R.string.cext_unnamed_device) },
-                        summary = labels.joinToString(" · ") + "\n" + device.id,
-                        endActions = { Text(stringResource(R.string.cext_rssi, device.rssi),
-                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary) },
-                        onClick = { choose(device) },
-                    )
-                }
-                item {
-                    val none = stringResource(R.string.cext_none_advertised)
-                    BasicComponent(title = stringResource(R.string.cext_services), summary =
-                        stringResource(R.string.cext_service_list, device.serviceUuids.joinToString().ifBlank { none }) + "\n" +
-                            stringResource(R.string.cext_manufacturer_list,
-                                device.manufacturerIds.joinToString { String.format(Locale.ROOT, "0x%04X", it) }.ifBlank { none }))
                 }
             }
-        }
-        item(key = "external_gatt_note") {
-            Text(stringResource(R.string.cext_services_hint), modifier = Modifier.padding(horizontal = 24.dp),
-                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            item(key = "external_scan_controls") {
+                PreferenceCategory(title = stringResource(R.string.cext_scan_title))
+                ExternalPreferenceCard {
+                    item {
+                        BasicComponent(
+                            title = stringResource(if (!state.bluetoothSupported) R.string.cext_unsupported_bluetooth
+                                else if (state.scanning) R.string.cext_scanning else R.string.cext_scan_stopped),
+                            summary = when {
+                                !state.permissionGranted -> stringResource(R.string.cext_permission_hint)
+                                Build.VERSION.SDK_INT < 31 && !state.locationEnabled -> stringResource(R.string.cext_location_hint)
+                                else -> stringResource(R.string.cext_scan_hint)
+                            },
+                            endActions = {
+                                SmallSecondaryButton(stringResource(scanActionLabel), enabled = state.bluetoothSupported, onClick = ::scanAction)
+                            },
+                        )
+                    }
+                    state.error?.let { error -> item {
+                        BasicComponent(title = stringResource(R.string.cext_error_title), summary = stringResource(externalErrorLabel(error)))
+                    } }
+                    if (!state.permissionGranted && state.bluetoothSupported) item {
+                        BasicComponent(title = stringResource(R.string.cext_permission_settings), onClick = {
+                            try {
+                                locationSettings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null)))
+                            } catch (_: ActivityNotFoundException) { controller.refreshEnvironment() }
+                        })
+                    }
+                }
+            }
+            if (state.devices.isEmpty()) item(key = "external_empty") {
+                EmptyState(title = stringResource(R.string.cext_no_devices))
+                Text(stringResource(R.string.cext_no_devices_hint),
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
+                    style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            } else item(key = "external_scan_results") {
+                ExternalPreferenceCard {
+                    state.devices.forEach { device -> item {
+                        val labels = buildList {
+                            add(stringResource(externalFamilyLabel(device.family)))
+                            if (!device.family.supportsConnection && device.family != ExternalFamily.UNKNOWN) add(stringResource(R.string.cext_identify_only))
+                            if (state.remembered?.id == device.id) add(stringResource(R.string.cext_remembered_tag))
+                        }
+                        BasicComponent(
+                            title = device.name,
+                            summary = labels.joinToString(" · ") + "\n" + device.id,
+                            endActions = { Text(stringResource(R.string.cext_rssi, device.rssi),
+                                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary) },
+                            onClick = { choose(device) },
+                        )
+                    } }
+                }
+            }
         }
     }
 }
@@ -381,8 +366,7 @@ private fun ExternalTelemetrySurface(
 @Composable
 private fun ExternalPreferenceCard(content: io.github.suqi8.coui.kmp.basic.CardListGroupScope.() -> Unit) {
     Card(Modifier.fillMaxWidth().padding(horizontal = ExternalDevicesUiDefaults.Margin)
-        .padding(bottom = ExternalDevicesUiDefaults.Margin), cornerRadius = ExternalDevicesUiDefaults.Corner,
-        insideMargin = PaddingValues(0.dp)) {
+        .padding(bottom = ExternalDevicesUiDefaults.Margin)) {
         CardListGroup(content = content)
     }
 }

@@ -393,13 +393,20 @@ fun CouiBigMapPage(
                                 me = if (mode == MapMode.Car) null else me,
                                 onTransform = { centroid, pan, factor ->
                                     val size = viewport
-                                    if (size.width > 0 && size.height > 0 && factor.isFinite() && factor > 0f) {
+                                    if (size.width > 0 && size.height > 0 &&
+                                        centroid != Offset.Unspecified && pan != Offset.Unspecified &&
+                                        centroid.x.isFinite() && centroid.y.isFinite() &&
+                                        pan.x.isFinite() && pan.y.isFinite() && factor.isFinite() && factor > 0f
+                                    ) {
                                         val nextZoom = (zoom + log2(factor.toDouble()).toFloat()).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                                        center = mapZoomAround(center, zoom, nextZoom,
+                                        val nextCenter = mapZoomAround(center, zoom, nextZoom,
                                             centroid.x - size.width / 2.0, centroid.y - size.height / 2.0,
                                             pan.x.toDouble(), pan.y.toDouble())
-                                        zoom = nextZoom
-                                        manualCamera = true
+                                        if (nextCenter.lat.isFinite() && nextCenter.lon.isFinite() && nextZoom.isFinite()) {
+                                            center = nextCenter
+                                            zoom = nextZoom
+                                            manualCamera = true
+                                        }
                                     }
                                 },
                                 onCarTap = { if (car != null) actionsSheet = true },
@@ -717,7 +724,9 @@ private fun MapCanvas(
                 detectTapGestures(onDoubleTap = { tap -> latestTransform.value(tap, Offset.Zero, 2f) })
             })
 
-        if (viewport.width > 0 && viewport.height > 0) {
+        if (viewport.width > 0 && viewport.height > 0 &&
+            center.lat.isFinite() && center.lon.isFinite() && scale.isFinite()
+        ) {
             val originX = viewport.width / 2.0 - mapNormX(center.lon) * scale
             val originY = viewport.height / 2.0 - mapNormY(center.lat) * scale
             car?.let { point ->
@@ -1324,6 +1333,7 @@ private fun mapVisibleTiles(center: MapLatLng, scale: Double, tileZoom: Int, vie
     // 归一化坐标 0 对应的屏幕位置；再按 tilePx 换算成瓦片索引。
     val originX = viewport.width / 2.0 - mapNormX(center.lon) * scale
     val originY = viewport.height / 2.0 - mapNormY(center.lat) * scale
+    if (!originX.isFinite() || !originY.isFinite()) return emptyList()
     val x0 = floor((0.0 - originX) / tilePx).toInt()
     val x1 = floor((viewport.width - originX) / tilePx).toInt()
     val y0 = floor((0.0 - originY) / tilePx).toInt()
