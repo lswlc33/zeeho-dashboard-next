@@ -19,4 +19,7 @@
     <string name="cwp_prepare_timeout">准备超时，已取消；本次未下发车机</string>
     <string name="cwp_local_verified">车机已确认壁纸生效</string>
     <string name="cwp_cloud_pending">车机已确认壁纸生效，云端状态暂未同步</string>
+    <string name="cwp_align_speed">速度卡一键对齐整屏</string>
+    <string name="cwp_align_speed_hint">使用整屏的同一张原图和当前取景，替换速度卡。不会上传或发送。</string>
+    <string name="cwp_framing_reset">重置此层取景</string>
 </resources>

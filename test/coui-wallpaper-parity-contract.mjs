@@ -56,10 +56,11 @@ try {
  run(javac,['-J-Dfile.encoding=UTF-8','-encoding','UTF-8','--release','17','-cp',[classes,android,gson].join(path.delimiter),'-d',classes,...runtimeSources,path.join(contract,'WallpaperNativeContract.java')]);
  run(java,['-Dfile.encoding=UTF-8','-Djava.awt.headless=true','-cp',[classes,gson,android].join(path.delimiter),'io.github.lswlc33.zeehowebnext.WallpaperNativeContract',path.join(temp,'packages')]);
  const repo=put('CouiRepository.kt',repositoryFixture);
- const sources=['CouiModels.kt','CouiWallpaperCanvasPolicy.kt','CouiWallpaperIdentity.kt','CouiWallpaperCloudReceipt.kt'].map(n=>path.join(src,n));
+ const sources=['CouiModels.kt','CouiWallpaperCanvasPolicy.kt','WallpaperTransform.kt','CouiWallpaperIdentity.kt','CouiWallpaperCloudReceipt.kt'].map(n=>path.join(src,n));
  const classpath=[classes,android,gson,std,annotations,coroutines].join(path.delimiter);
- run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',classpath,'-d',classes,...sources,repo,path.join(contract,'CouiWallpaperContract.kt')]);
+ run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',classpath,'-d',classes,...sources,repo,path.join(contract,'CouiWallpaperContract.kt'),path.join(contract,'WallpaperTransformContract.kt')]);
  run(java,['-Dfile.encoding=UTF-8','-cp',classpath,'io.github.lswlc33.zeehowebnext.CouiWallpaperContractKt']);
+ run(java,['-Dfile.encoding=UTF-8','-cp',classpath,'io.github.lswlc33.zeehowebnext.WallpaperTransformContractKt']);
  // 只有 UI/生命周期接线用源码契约，算法/回执/协议/打包均执行上方生产代码。
  const market=readFileSync(path.join(src,'CouiWallpaperMarket.kt'),'utf8');
  const page=readFileSync(path.join(src,'CouiWallpaperPage.kt'),'utf8');

@@ -23,6 +23,17 @@ verify(page, /onDismissFinished = \{[\s\S]*transferRow = target/, 'Close the det
 verify(page, /indicatorPadding = page.contentPadding[\s\S]*contentPadding = page.contentPadding/, 'Only the refresh indicator and inner list receive insets');
 verify(page, /wallpaperTransferSteps\(transfer, local = false/, 'Owned wallpaper uses the staged native flow');
 verify(experimental, /wallpaperTransferSteps\(transfer, local = true/, 'Experimental wallpaper uses the same staged native flow');
+const alignBody = experimental.match(/    fun alignSpeed\(\) \{([\s\S]*?)\n    \}/)?.[1] ?? '';
+verify(alignBody, /speed\.select\(uri, mainFrame\.alignSpeed\(size\), size\)/, 'Align takes a new speed framing from the original full-screen source');
+assert.doesNotMatch(alignBody, /transfer\?*\.|prepare\(|upload\(|send\(|repository\.call\(/, 'Align only edits a local draft'); checks++;
+verify(experimental, /main\.uri == null \|\| main\.image != null[\s\S]*speed\.uri == null \|\| speed\.image != null/, 'Never prepare a partial package while a selected layer is pending or failed');
+verify(experimental, /if \(fresh\(\)\) \{ crop\.source = image\.sourceSize; crop\.image = image/, 'A stale image cannot replace newer framing');
+for (const locale of ['values', 'values-en']) {
+  const texts = readFileSync(new URL(`res/${locale}/strings_coui_wallpaper_parity.xml`, moduleRoot), 'utf8');
+  for (const key of ['cwp_align_speed', 'cwp_align_speed_hint', 'cwp_framing_reset']) {
+    verify(texts, new RegExp(`<string name="${key}">[^<]+</string>`), `Framing action must be labelled in ${locale}`);
+  }
+}
 verify(experimental, /BackHandler \{[\s\S]*else -> close\(\)/, 'System Back follows the supplied parent callback');
 verify(market, /MarketInstrumentPreview\(preview,[\s\S]*MarketInstrumentPreview\(item,/, 'Both market previews use the same instrument composition');
 verify(preview, /clip\(RoundedCornerShape[\s\S]*main\(Modifier.fillMaxSize\(\)\)[\s\S]*absoluteOffset\(x = maxWidth \*/, 'Speed is placed within the clipped instrument canvas');

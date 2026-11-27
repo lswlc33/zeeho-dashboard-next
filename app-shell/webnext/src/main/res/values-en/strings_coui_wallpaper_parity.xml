@@ -19,4 +19,7 @@
     <string name="cwp_prepare_timeout">Preparation timed out and was cancelled. Nothing was sent.</string>
     <string name="cwp_local_verified">Vehicle confirmed the wallpaper</string>
     <string name="cwp_cloud_pending">Vehicle confirmed the wallpaper. Cloud status has not synced yet.</string>
+    <string name="cwp_align_speed">Align speed card to full screen</string>
+    <string name="cwp_align_speed_hint">Replace the speed card using the same source image and current full-screen framing. Nothing is uploaded or sent.</string>
+    <string name="cwp_framing_reset">Reset framing for this layer</string>
 </resources>

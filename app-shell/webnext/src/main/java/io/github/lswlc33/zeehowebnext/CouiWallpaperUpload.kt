@@ -2,6 +2,10 @@ package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.BitmapFactory
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
@@ -32,7 +36,9 @@ internal object CouiWallpaperUpload {
     private const val UPLOAD_URL = "https://tapi.zeehoev.com/v1.0/app/cfmotoserverapp/vehicle/wallpaper/save"
     private val executor = Executors.newCachedThreadPool { task -> Thread(task, "CouiWallpaperUpload").apply { isDaemon = true } }
 
-    data class Image(val fileName: String, val bytes: ByteArray, val width: Int, val height: Int) {
+    data class Image(val fileName: String, val bytes: ByteArray, val width: Int, val height: Int,
+        val sourceSize: WallpaperSourceSize? = null,
+    ) {
         init { require(bytes.isNotEmpty() && bytes.size <= MAX_OUTPUT_BYTES) }
     }
     data class Outcome(val http: Int, val code: String, val message: String, val wallpaperId: String, val unknown: Boolean) {
@@ -41,10 +47,11 @@ internal object CouiWallpaperUpload {
     class Uncertain : Exception("UPLOAD_OUTCOME_UNKNOWN")
 
     /** 有界读取，按目标画布裁剪；实验页用 PNG，云上传用 JPEG。 */
-    fun crop(
+    private fun crop(
         context: Context, uri: Uri, width: Int, height: Int,
         png: Boolean = false, zoom: Float = 1f, panX: Float = 0f, panY: Float = 0f,
         isCurrent: () -> Boolean = { true }, inputChanged: (java.io.InputStream?) -> Unit = {},
+        framing: WallpaperFraming? = null,
     ): Image {
         require(width in 1..4096 && height in 1..4096)
         require(zoom.isFinite() && zoom in 1f..4f && panX in -1f..1f && panY in -1f..1f)
@@ -69,28 +76,45 @@ internal object CouiWallpaperUpload {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= MAX_PIXELS) { "INVALID_IMAGE_DIMENSIONS" }
-        val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, (width * zoom).toInt(), (height * zoom).toInt())
+        val sourceSize = WallpaperSourceSize(bounds.outWidth, bounds.outHeight)
+        val fit = framing?.fit(sourceSize)
+        val sample = if (fit == null) calculateInSampleSize(bounds.outWidth, bounds.outHeight, (width * zoom).toInt(), (height * zoom).toInt())
+            else Integer.highestOneBit((1.0 / fit.scale).toInt().coerceAtLeast(1))
         val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
         val decoded = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
         var cropped: Bitmap? = null
         return try {
             checkRead()
-            cropped = centerCrop(decoded, width, height, zoom, panX, panY)
+            cropped = if (fit == null) centerCrop(decoded, width, height, zoom, panX, panY)
+                else Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                    // 画整张采样原图，不先截整数源矩形；与取景/一键对齐共用仪表坐标。
+                    val canvas = Canvas(this)
+                    canvas.drawColor(Color.BLACK)
+                    canvas.drawBitmap(decoded, null, RectF(fit.left.toFloat(), fit.top.toFloat(),
+                        (fit.left + fit.drawWidth).toFloat(), (fit.top + fit.drawHeight).toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+                }
             val out = ByteArrayOutputStream()
             check(cropped.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 90, out))
             val encoded = out.toByteArray()
             require(encoded.size in 1..MAX_OUTPUT_BYTES) { "OUTPUT_TOO_LARGE" }
             checkRead()
-            Image("wallpaper-${width}x$height.${if (png) "png" else "jpg"}", encoded, width, height)
+            Image("wallpaper-${width}x$height.${if (png) "png" else "jpg"}", encoded, width, height, if (fit != null) sourceSize else null)
         } finally {
             if (cropped !== decoded) cropped?.recycle()
             decoded.recycle()
         }
     }
 
-    /** 编辑器取消/超时会立即关闭 content 流并取消 worker，迟到位图不能重新进入页面。 */
+    suspend fun renderEditorPng(context: Context, uri: Uri, framing: WallpaperFraming, isCurrent: () -> Boolean): Image =
+        readCrop(context, uri, framing.pixelWidth, framing.pixelHeight, 1f, 0f, 0f, isCurrent, true, framing)
+
     suspend fun cropLocal(context: Context, uri: Uri, width: Int, height: Int, zoom: Float, panX: Float, panY: Float,
         isCurrent: () -> Boolean, png: Boolean = true,
+    ): Image = readCrop(context, uri, width, height, zoom, panX, panY, isCurrent, png, null)
+
+    /** 编辑器取消/超时会立即关闭 content 流并取消 worker，迟到位图不能重新进入页面。 */
+    private suspend fun readCrop(context: Context, uri: Uri, width: Int, height: Int, zoom: Float, panX: Float, panY: Float,
+        isCurrent: () -> Boolean, png: Boolean, framing: WallpaperFraming?,
     ): Image = suspendCancellableCoroutine { continuation ->
         val input = AtomicReference<java.io.InputStream?>()
         val future = AtomicReference<Future<*>?>()
@@ -104,7 +128,7 @@ internal object CouiWallpaperUpload {
                     { continuation.isActive && isCurrent() }, { stream ->
                         input.set(stream)
                         if (!continuation.isActive) { input.getAndSet(null)?.close(); throw CancellationException() }
-                    })
+                    }, framing)
                 if (continuation.isActive) continuation.resume(image)
             } catch (failure: Exception) { if (continuation.isActive) continuation.resumeWithException(failure) }
             finally { runCatching { input.getAndSet(null)?.close() } }
