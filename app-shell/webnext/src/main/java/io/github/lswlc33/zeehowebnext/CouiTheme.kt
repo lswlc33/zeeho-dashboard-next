@@ -3,7 +3,6 @@ package io.github.lswlc33.zeehowebnext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import io.github.suqi8.coui.kmp.theme.COUIThemeColor
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
 
@@ -16,8 +15,9 @@ import io.github.suqi8.coui.kmp.theme.ThemeController
  * 这里把同一函数的结果按进程缓存一次，作为 lightColors/darkColors 注入普通的
  * System/Light/Dark 模式（themeColor 留空），色值与 Monet 模式逐项一致。
  *
- * 普通 Light/Dark/System 仍用 themeColor 生成强调色族，保留官方明暗中性色和面板色，
- * 避免把整页染成主题色。
+ * 预设色也交给库的 Monet TonalSpot 生成明暗色阶；fromColor 只复制 seed 和透明度，
+ * 不会生成深浅 tonal roles。带 keyColor 的官方 Monet 分支内部使用 remember，
+ * 仅在 seed/明暗变化时重建色板，不会逐帧读取系统或重建。
  */
 @Composable
 internal fun rememberCouiThemeController(themeMode: String, accentKey: String): ThemeController {
@@ -38,8 +38,12 @@ internal fun rememberCouiThemeController(themeMode: String, accentKey: String): 
             )
         } else {
             ThemeController(
-                colorSchemeMode = mode,
-                themeColor = COUIThemeColor.fromColor(accentColor(accentKey)),
+                colorSchemeMode = when (themeMode) {
+                    "light" -> ColorSchemeMode.MonetLight
+                    "dark" -> ColorSchemeMode.MonetDark
+                    else -> ColorSchemeMode.MonetSystem
+                },
+                keyColor = accentColor(accentKey),
             )
         }
     }

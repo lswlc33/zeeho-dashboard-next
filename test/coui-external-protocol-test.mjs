@@ -30,14 +30,17 @@ const dir = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/z
 try {
   const compile = spawnSync(java, ['-Dfile.encoding=UTF-8', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib', '-no-reflect', '-classpath', [std, annotations].join(path.delimiter), '-d', classes,
-    path.join(dir, 'ExternalDeviceModels.kt'), path.join(dir, 'ExternalDeviceProtocol.kt'), path.join(root, 'test/coui-external-protocol-contract.kt')],
+    path.join(dir, 'ExternalDeviceModels.kt'), path.join(dir, 'ExternalDeviceProtocol.kt'), path.join(root, 'test/coui-external-protocol-contract.kt'),
+    path.join(root, 'test/coui-external-connection-contract.kt')],
     {encoding:'utf8', timeout:90000, maxBuffer:2*1024*1024});
   if (compile.error) throw compile.error;
   process.stdout.write(compile.stdout || ''); process.stderr.write(compile.stderr || '');
   assert.equal(compile.status, 0, 'External protocol Kotlin compilation failed');
-  const run = spawnSync(java, ['-Dfile.encoding=UTF-8', '-cp', [classes,std].join(path.delimiter),
-    'io.github.lswlc33.zeehowebnext.Coui_external_protocol_contractKt'], {encoding:'utf8',timeout:30000,maxBuffer:2*1024*1024});
-  if (run.error) throw run.error;
-  process.stdout.write(run.stdout || ''); process.stderr.write(run.stderr || '');
-  assert.equal(run.status, 0, 'External protocol synthetic regression failed');
+  for (const entry of ['Coui_external_protocol_contractKt', 'Coui_external_connection_contractKt']) {
+    const run = spawnSync(java, ['-Dfile.encoding=UTF-8', '-cp', [classes,std].join(path.delimiter),
+      'io.github.lswlc33.zeehowebnext.' + entry], {encoding:'utf8',timeout:30000,maxBuffer:2*1024*1024});
+    if (run.error) throw run.error;
+    process.stdout.write(run.stdout || ''); process.stderr.write(run.stderr || '');
+    assert.equal(run.status, 0, 'External synthetic regression failed: ' + entry);
+  }
 } finally { rmSync(temp,{recursive:true,force:true}); }

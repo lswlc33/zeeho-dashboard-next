@@ -92,7 +92,7 @@ fun CouiDashboard(
     fun popRoute() { routeHistory = CouiRoutePolicy.back(routeHistory) }
     LaunchedEffect(backgroundRequest) { if (backgroundRequest > 0) openRoute("background") }
     val context = LocalContext.current
-    val externalController = rememberCouiExternalDeviceController()
+    val externalController = rememberCouiExternalDeviceController(state.accountEpoch, state.vehicleEpoch)
     val externalDevices by externalController.state.collectAsState()
     val updates = remember(context) { updateActivity(context)?.let(::CouiUpdateDialogsState) }
     val updateTip = rememberCouiStartupUpdateTip(foregroundOpen, updates)
@@ -452,22 +452,22 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
             TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp))
         }
         // ---- 用户属性卡（按实际页面 1:1）----
-        // 结构：金色「智能服务」胶囊 + 到期天数 / 头像 + SVIP 昵称 + 签名 + 「任务」按钮 /
+        // 结构：主题浅色「智能服务」胶囊 + 到期天数 / 头像 + SVIP 昵称 + 签名 + 「任务」按钮 /
         //       3×2 统计格（积分·签到·碳贡献 / 发帖·关注·粉丝）/ 右下角皇冠水印。
         if (account != null) item("user_card") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // 金色服务条
+                    // 官方浅主题容器，文字跟随明暗色板
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Row(
                             modifier = Modifier.clip(RoundedCornerShape(50))
-                                .background(Color(0xFFE8C25A)).padding(horizontal = 10.dp, vertical = 4.dp),
+                                .background(COUITheme.colorScheme.containerThemeHalftone).padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(COUIIcons.All, null, Modifier.size(14.dp), tint = Color(0xFF3B2E00))
+                            Icon(COUIIcons.All, null, Modifier.size(14.dp), tint = COUITheme.colorScheme.labelPrimary)
                             Text(stringResource(R.string.me_service), style = COUITheme.textStyles.bodyS,
-                                color = Color(0xFF3B2E00))
+                                color = COUITheme.colorScheme.labelPrimary)
                         }
                         Spacer(Modifier.weight(1f))
                         // 到期天数与日期取 service_recharge 的真实字段；取不到就如实显示「—」，
@@ -831,17 +831,15 @@ private fun BgEntryRow(
             }
         }
         if (!chip.isNullOrBlank()) {
-            // 用户要求：状态指示器用彩色表达具体状态——正常走主题色、需处理走红色、关闭走灰。
-            // 之前一律灰底灰字，三个 chip 长得完全一样，等于没显示状态。
-            val warn = Color(0xFFE05B5B)
+            // 正常状态用官方浅主题容器，需处理保留 error 文字，关闭使用中性色。
             val container = when (chipTone) {
-                BgChipTone.Ok -> COUITheme.colorScheme.primary.copy(alpha = 0.16f)
-                BgChipTone.Warn -> warn.copy(alpha = 0.16f)
-                BgChipTone.Off -> COUITheme.colorScheme.divider.copy(alpha = 0.45f)
+                BgChipTone.Ok -> COUITheme.colorScheme.containerThemeHalftone
+                BgChipTone.Warn -> COUITheme.colorScheme.container8
+                BgChipTone.Off -> COUITheme.colorScheme.container8
             }
             val content = when (chipTone) {
-                BgChipTone.Ok -> COUITheme.colorScheme.primary
-                BgChipTone.Warn -> warn
+                BgChipTone.Ok -> COUITheme.colorScheme.labelPrimary
+                BgChipTone.Warn -> COUITheme.colorScheme.error
                 BgChipTone.Off -> COUITheme.colorScheme.labelSecondary
             }
             Text(

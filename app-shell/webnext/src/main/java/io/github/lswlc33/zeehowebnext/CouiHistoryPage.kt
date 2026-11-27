@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehowebnext
 
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -329,8 +330,11 @@ fun CouiHistoryPage(
     val (pullBusy, onPullRefresh) = rememberCouiPullRefresh(
         loading || rideMonthLoading || rideYearLoading || rideTripsLoading, triggerRefresh,
     )
+    // Destination-scoped state starts a new day/month at the top without resetting on refresh.
+    val listState = remember(id, identity, state.demo, rideDate, rideView, rideMonth) { LazyListState() }
     CouiPage(
         title = title,
+        listState = listState,
         modifier = modifier,
         onBack = onBack,
         actions = {
@@ -507,24 +511,24 @@ fun CouiHistoryPage(
                 } else if (rideDay != null) {
                     // ---------------- 日视图（原版 renderRideDay） ----------------
                     // 不再画页面内的「返回 + 刷新」头：日期已进顶栏标题，返回与刷新统一走顶栏。
-                    if (dayRow != null) item(key = "ride_day_primary") {
+                    item(key = "ride_day_primary") {
                         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                RideMetricCell(stringResource(R.string.rd_mileage), rideFixed1(dayRow.mile),
+                                RideMetricCell(stringResource(R.string.rd_mileage), dayRow?.mile?.let(::rideFixed1) ?: stringResource(R.string.ch_no_value),
                                     stringResource(R.string.ch_km), Modifier.weight(1f), big = true)
-                                RideMetricCell(stringResource(R.string.rd_duration), rideMinutesShort(dayRow.minutes),
+                                RideMetricCell(stringResource(R.string.rd_duration), dayRow?.minutes?.let(::rideMinutesShort) ?: stringResource(R.string.ch_no_value),
                                     "", Modifier.weight(1f), big = true)
                             }
                         }
                     }
-                    if (dayRow != null) item(key = "ride_day_secondary") {
+                    item(key = "ride_day_secondary") {
                         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                RideMetricCell(stringResource(R.string.ch_max_speed), rideNumber(dayRow.maxSpeed),
+                                RideMetricCell(stringResource(R.string.ch_max_speed), rideNumber(dayRow?.maxSpeed),
                                     stringResource(R.string.ch_kmh), Modifier.weight(1f), accent = true)
                                 // 行程段数：这天没骑就是 0；分段还没回来时给「—」，不把 0 当结论。
                                 RideMetricCell(stringResource(R.string.ch_trip_segments),
-                                    if (dayRow.mile <= 0) "0" else if (rideTripsReady) rideTrips.size.toString() else "\u2014",
+                                    if (dayRow != null && dayRow.mile <= 0) "0" else if (rideTripsReady) rideTrips.size.toString() else "\u2014",
                                     stringResource(R.string.ch_segments_unit), Modifier.weight(1f), accent = true)
                             }
                         }
@@ -708,7 +712,7 @@ private fun HistoryMetricSelector(selected: String, onSelect: (String) -> Unit) 
 
 private fun historyIdentity(state: CouiState): List<String> {
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
-    return listOf(state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(), state.selectedVin,
+    return listOf(state.demo.toString(), state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(), state.selectedVin,
         state.vehicle?.ownerAccountId.orEmpty(), owner?.token.orEmpty(), owner?.userid.orEmpty())
 }
 

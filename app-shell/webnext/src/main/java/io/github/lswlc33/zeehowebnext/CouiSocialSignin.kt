@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.Text
@@ -37,23 +39,20 @@ internal fun SigninCalendar(days: List<Triple<String, String, Int?>>) {
             days.chunked(7).forEach { week ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     week.forEach { (_, day, state) ->
-                        // 五态口径照原版 signDayClass：
-                        // 2 未签到（灰）/ 3 已签到（绿）/ 4 可补签（蓝）/ 0、1 已签有盲盒（金）/ 其余未知（浅灰）。
-                        val tone = when (state) {
-                            2 -> COUITheme.colorScheme.container8
-                            3 -> Color(0xFF3EAE6B)
-                            4 -> Color(0xFF4A9EFF)
-                            0, 1 -> Color(0xFFE8C25A)
-                            else -> COUITheme.colorScheme.container8.copy(alpha = 0.5f)
-                        }
+                        // 浅主题容器与中性文字跟随明暗色板；五态另有符号和朗读标签，不依赖色相区分。
+                        val stateLabel = stringResource(signinStateLabel(state))
                         Box(
                             modifier = Modifier.weight(1f).height(34.dp)
-                                .clip(RoundedCornerShape(8.dp)).background(tone),
+                                .clip(RoundedCornerShape(8.dp)).background(signTone(state))
+                                .semantics { contentDescription = "$day $stateLabel" },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(day, style = COUITheme.textStyles.bodyS,
-                                color = if (state == 2 || state == null) COUITheme.colorScheme.labelSecondary
-                                else COUITheme.colorScheme.onPrimary)
+                                color = if (state in 0..4) COUITheme.colorScheme.labelPrimary
+                                else COUITheme.colorScheme.labelSecondary)
+                            Text(signinStateMark(state), style = COUITheme.textStyles.bodyXS,
+                                color = COUITheme.colorScheme.labelSecondary,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(end = 2.dp))
                         }
                     }
                     repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
@@ -66,6 +65,31 @@ internal fun SigninCalendar(days: List<Triple<String, String, Int?>>) {
             )
         }
     }
+}
+
+/** 日历与图例共用官方语义槽；不把预设 seed 或固定绿蓝金用作格子底色。 */
+@Composable
+internal fun signTone(statue: Int?): Color = when (statue) {
+    3 -> COUITheme.colorScheme.containerThemeHalftone
+    0, 1 -> COUITheme.colorScheme.secondaryContainer
+    2, 4 -> COUITheme.colorScheme.container8
+    else -> COUITheme.colorScheme.surface
+}
+
+internal fun signinStateMark(statue: Int?): String = when (statue) {
+    3 -> "✓"
+    0, 1 -> "☆"
+    4 -> "+"
+    2 -> "−"
+    else -> "?"
+}
+
+private fun signinStateLabel(statue: Int?): Int = when (statue) {
+    3 -> R.string.cp_legend_signed
+    0, 1 -> R.string.cp_legend_gift
+    4 -> R.string.cp_legend_supplement
+    2 -> R.string.cp_legend_missed
+    else -> R.string.cp_legend_unknown
 }
 
 /**

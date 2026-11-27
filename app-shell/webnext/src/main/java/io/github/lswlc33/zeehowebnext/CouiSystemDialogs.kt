@@ -2,6 +2,14 @@ package io.github.lswlc33.zeehowebnext
 
 import android.app.Activity
 import android.content.SharedPreferences
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,23 +35,54 @@ import org.json.JSONObject
 
 internal class CouiUpdateDialogsState(private val host: Activity) {
     data class Choice(val metadata: UpdateChecker.Metadata, val copy: Boolean)
+    var notes by mutableStateOf<Choice?>(null)
+        private set
     var choice by mutableStateOf<Choice?>(null)
+        private set
     var progress by mutableStateOf(-2f)
     var error by mutableStateOf("")
+    private var ticket: DialogCoordinator.Ticket? = null
     private var lastDownload: Choice? = null
 
     fun choose(metadata: UpdateChecker.Metadata? = UpdateChecker.composeLatest(host), copy: Boolean = false) {
-        if (metadata != null && !UpdateChecker.downloadInProgress() && UpdateChecker.composeUpdateAvailable(host, metadata)) {
-            choice = Choice(metadata, copy)
-        }
+        if (metadata == null || ticket != null || error.isNotEmpty() || UpdateChecker.downloadInProgress() ||
+            !UpdateChecker.composeUpdateAvailable(host, metadata)) return
+        ticket = DialogCoordinator.acquireWithoutPage(host, if (copy) "update-source" else "update", {
+            dispose()
+        }) ?: return
+        val candidate = Choice(metadata, copy)
+        if (copy) choice = candidate else notes = candidate
+    }
+
+    fun confirm(candidate: Choice, copy: Boolean = false) {
+        if (notes !== candidate) return
+        if (!UpdateChecker.composeUpdateAvailable(host, candidate.metadata)) { dispose(); return }
+        ticket = DialogCoordinator.transfer(host, ticket, "update-source", { dispose() }) ?: return
+        notes = null
+        choice = Choice(candidate.metadata, copy)
+    }
+
+    fun dismiss(candidate: Choice) {
+        if (notes === candidate || choice === candidate) dispose()
     }
 
     fun select(candidate: Choice, sourceId: String) {
-        if (choice !== candidate) return
+        if (choice !== candidate || !DialogCoordinator.owns(ticket)) return
+        if (!UpdateChecker.composeUpdateAvailable(host, candidate.metadata)) { dispose(); return }
+        if (!candidate.copy) {
+            ticket = DialogCoordinator.transfer(host, ticket, "update-download", { cancel(); dispose() }) ?: return
+            lastDownload = candidate
+        }
         choice = null
-        if (!candidate.copy) lastDownload = candidate
         UpdateChecker.composeSelectSource(host, candidate.metadata, sourceId, candidate.copy)
         poll()
+    }
+
+    fun dispose() {
+        notes = null
+        choice = null
+        DialogCoordinator.release(ticket)
+        ticket = null
     }
 
     fun cancel() {
@@ -57,8 +96,11 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
     }
 
     fun poll() {
+        val candidate = notes ?: choice
+        if (candidate != null && !candidate.metadata.current(host)) dispose()
         progress = UpdateChecker.composeDownloadProgress(host)
         UpdateChecker.composeDownloadError(host).takeIf { it.isNotBlank() }?.let { error = it }
+        if (notes == null && choice == null && progress < -1f) dispose()
     }
 }
 
@@ -99,17 +141,23 @@ internal fun CouiSystemDialogs(updates: CouiUpdateDialogsState?, foregroundOpen:
         }
     }
     if (updates != null && host != null) {
+        DisposableEffect(updates) { onDispose { updates.dispose() } }
+        val notes = updates.notes
+        if (notes != null) CouiUpdateNotesDialog(notes.metadata,
+            onConfirm = { updates.confirm(notes) }, onCopy = { updates.confirm(notes, copy = true) },
+            onDismiss = { updates.dismiss(notes) })
         val selected = updates.choice
         LaunchedEffect(softwareLine) {
-            if (updates.choice?.metadata?.current(host) == false) updates.choice = null
+            updates.poll()
         }
         if (selected != null) {
             val sources = remember(selected) { JSONObject(UpdateChecker.sourcesJson(host)).optJSONArray("sources") }
             val entries = (0 until (sources?.length() ?: 0)).mapNotNull { sources?.optJSONObject(it) }
-            CouiChoiceDialog(
-                title = stringResource(R.string.update_copy_link_pick), items = entries.map { ListDialogItem(it.optString("name")) },
+            CouiUpdateLineDialog(
+                title = stringResource(R.string.update_copy_link_pick), selectedIndex = -1,
+                items = entries.map { ListDialogItem(it.optString("name")) },
                 onSelect = { i -> entries.getOrNull(i)?.let { updates.select(selected, it.optString("id")) } },
-                onDismiss = { updates.choice = null },
+                onDismiss = { updates.dismiss(selected) },
             )
         }
         CouiDownloadDialog(updates.progress, onCancel = updates::cancel)
@@ -120,12 +168,33 @@ internal fun CouiSystemDialogs(updates: CouiUpdateDialogsState?, foregroundOpen:
         )
     }
     val incoming = notice?.takeUnless { it === dismissedNotice || it !== Notices.composeNotice(context) }
-    if (incoming != null && updates?.choice == null && (updates?.progress ?: -2f) < -1f && updates?.error.isNullOrBlank()) {
+    if (incoming != null && updates?.notes == null && updates?.choice == null && (updates?.progress ?: -2f) < -1f && updates?.error.isNullOrBlank()) {
         fun close(remember: Boolean) {
             Notices.dismissComposeNotice(context, incoming, remember)
             dismissedNotice = incoming
         }
         CouiAnnouncementDialog(incoming, onConfirm = ::close, onClose = { close(false) })
+    }
+}
+
+@Composable
+private fun CouiUpdateNotesDialog(metadata: UpdateChecker.Metadata, onConfirm: () -> Unit,
+                                  onCopy: () -> Unit, onDismiss: () -> Unit) {
+    val message = stringResource(R.string.update_message,
+        "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+        "${metadata.name} (${metadata.code})",
+        metadata.notes.ifBlank { stringResource(R.string.update_no_notes) })
+    CouiOverlayDialog(show = true, title = stringResource(R.string.update_title, metadata.name),
+        onDismissRequest = onDismiss,
+        customContent = {
+            Text(message, Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+        }) {
+        DialogButtonBar(
+            negative = DialogButtonBarAction(stringResource(android.R.string.cancel), onClick = onDismiss),
+            positive = DialogButtonBarAction(stringResource(R.string.update_now), onClick = onConfirm),
+            neutral = DialogButtonBarAction(stringResource(R.string.update_copy_link), onClick = onCopy),
+        )
     }
 }
 
@@ -162,10 +231,11 @@ internal fun CouiChoiceDialog(title: String, items: List<ListDialogItem>, onSele
 
 @Composable
 internal fun CouiUpdateLineDialog(items: List<ListDialogItem>, selectedIndex: Int,
-                                  onSelect: (Int) -> Unit, onDismiss: () -> Unit) {
+                                  onSelect: (Int) -> Unit, onDismiss: () -> Unit,
+                                  title: String = stringResource(R.string.cuu_source)) {
     val blur = panelBlur(MaterialBlurDefaults::dialog)
     CouiOverlayLifetime {
-        OverlaySingleChoiceDialog(show = true, title = stringResource(R.string.cuu_source),
+        OverlaySingleChoiceDialog(show = true, title = title,
             items = items, selectedIndex = selectedIndex, onSelectedIndexChange = onSelect,
             onDismissRequest = onDismiss,
             negative = DialogButtonBarAction(stringResource(android.R.string.cancel), onClick = onDismiss),

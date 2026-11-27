@@ -49,6 +49,7 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     var busy by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<JSONObject?>(null) }
+    var metadata by remember { mutableStateOf<UpdateChecker.Metadata?>(null) }
     var choosing by remember { mutableStateOf(false) }
     val lines = listOf("github", "cf")
     val labels = listOf(stringResource(R.string.cuu_github), stringResource(R.string.cuu_cf))
@@ -70,18 +71,26 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
         if (busy || downloading) return
         busy = true
         result = null
+        metadata = null
         scope.launch {
             try {
                 val answer = withContext(Dispatchers.IO) { JSONObject(UpdateChecker.queryNativeCard(activity)) }
                 // 更新查询自身核对线路代次；页面只展示属于当前线路的结果。
-                if (answer.optString("line", line) == line) result = answer
+                if (answer.optString("line", line) == line) {
+                    result = answer
+                    metadata = UpdateChecker.composeLatest(activity)?.takeIf {
+                        it.line == answer.optString("line") && it.epoch == answer.optLong("epoch", -1) &&
+                            it.code == answer.optLong("latestCode")
+                    }
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { result = JSONObject().put("ok", false) }
             finally { busy = false }
         }
     }
     val answer = result
-    val available = answer?.optBoolean("ok") == true && answer.optBoolean("hasUpdate")
+    val available = answer?.optBoolean("ok") == true && answer.optBoolean("hasUpdate") &&
+        host != null && metadata?.current(host) == true
     val lineIndex = lines.indexOf(line).coerceAtLeast(0)
     if (choosing) {
         CouiUpdateLineDialog(items = labels.map { ListDialogItem(it) }, selectedIndex = lineIndex,
@@ -97,6 +106,7 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                         if (withContext(Dispatchers.IO) { UpdateChecker.setSoftwareLine(activity, selected) }) {
                             line = selected
                             result = null
+                            metadata = null
                         }
                     } finally { busy = false }
                 }
@@ -141,11 +151,11 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                 if (available) item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp),
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { updateDialogs?.choose() },
+                        Button(onClick = { updateDialogs?.choose(metadata) },
                             modifier = Modifier.fillMaxWidth(), enabled = !busy && !downloading,
                             colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false,
                         ) { Text(stringResource(R.string.cuu_download)) }
-                        Button(onClick = { updateDialogs?.choose(copy = true) },
+                        Button(onClick = { updateDialogs?.choose(metadata, copy = true) },
                             modifier = Modifier.fillMaxWidth(), enabled = !busy && !downloading,
                             materialBackdrop = false,
                         ) { Text(stringResource(R.string.cuu_copy)) }

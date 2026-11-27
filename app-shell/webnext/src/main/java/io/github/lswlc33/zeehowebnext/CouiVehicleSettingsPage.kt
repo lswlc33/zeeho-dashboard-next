@@ -406,8 +406,7 @@ fun CouiVehicleSettingsPage(
             }, valueOf(spec))
         // 演示模式保留全部行供查看，实际写入仍由确认与仓库门禁拒绝。
         if (state.demo) return true
-        // 分享车 / 非属主：整页只读（能力表照常显示，但一律置灰）。
-        if (sharedVehicle) return false
+        // 共享车辆的普通设置同样按本车能力与回读开放；请求仍由捕获身份和服务端鉴权。
         // 仍属 AE7 专属的双电动力、灯效等行保留车型门禁，充电不限车型。
         // 注意不再据此「整行隐藏」——用户要求全显后置灰。
         if (spec.modelAe7 && !CouiVehicleSettingPolicy.isAe7(confirmedModel)) return false
@@ -830,7 +829,7 @@ fun CouiVehicleSettingsPage(
                                     }
                                     val modelAllowed = state.demo || !spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(confirmedModel)
                                     val issue = CouiSettingDisplayPolicy.issue(
-                                        shared = !state.demo && state.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true"),
+                                        shared = !state.demo && sharedVehicle && spec.bodyKind in setOf("share", "nfc"),
                                         loaded = values != null || spec.bodyKind == "tire_band",
                                         modelAllowed = modelAllowed,
                                         supported = usable || (missing && !denied),

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_title">New version %1$s available</string>
+    <string name="update_message">Current version: %1$s\nLatest version: %2$s\n\n%3$s</string>
+    <string name="update_no_notes">Bug fixes and improvements.</string>
+    <string name="update_now">Update now</string>
+    <string name="update_copy_link">Copy download link</string>
+</resources>

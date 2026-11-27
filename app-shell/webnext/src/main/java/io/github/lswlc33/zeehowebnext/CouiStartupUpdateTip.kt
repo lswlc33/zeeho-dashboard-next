@@ -39,7 +39,7 @@ internal fun rememberCouiStartupUpdateTip(foregroundOpen: Int, updates: CouiUpda
         val result = runInterruptible(Dispatchers.IO) { UpdateChecker.queryStartupTip(host) }
         update = result?.takeIf { it.line == line && it.current(host) }
     }
-    val candidate = update?.takeIf { it.line == line && it.code != dismissedVersion }
+    val candidate = update?.takeIf { it.line == line && it.current(host) && it.code != dismissedVersion }
     return if (host != null && candidate != null) {
         {
             CouiStartupUpdateBanner(

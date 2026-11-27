@@ -172,6 +172,7 @@ public class AlertDialog implements DialogInterface {
         public Builder setPositiveButton(int label,DialogInterface.OnClickListener listener) { return this; }
         public Builder setNegativeButton(int label,DialogInterface.OnClickListener listener) { return this; }
         public Builder setAdapter(Object adapter,DialogInterface.OnClickListener listener) { return this; }
+        public Builder setSingleChoiceItems(String[] items,int selected,DialogInterface.OnClickListener listener) { return this; }
         public AlertDialog create() { return new AlertDialog(); }
     }
 }`,

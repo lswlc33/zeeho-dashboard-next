@@ -381,7 +381,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                             Text(stringResource(R.string.cat_task_sign_status), style = COUITheme.textStyles.headlineS)
                             Spacer(Modifier.width(8.dp))
                             Text(known, style = COUITheme.textStyles.bodyM,
-                                color = if (signed) COUITheme.colorScheme.success else COUITheme.colorScheme.labelSecondary)
+                                color = if (signed) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelSecondary)
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(

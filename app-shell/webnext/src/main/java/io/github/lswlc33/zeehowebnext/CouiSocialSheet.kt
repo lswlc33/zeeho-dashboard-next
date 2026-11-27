@@ -29,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -637,21 +636,11 @@ private fun SigninSection(state: CouiState, minHeight: Dp = 0.dp) {
     }
 }
 
-/** 签到状态 -> 颜色。与 [SigninCalendar] 里的五态口径必须一致（同一套枚举：0/1 盲盒、2 未签、3 已签、4 可补签）。 */
-@Composable
-private fun signTone(statue: Int?): Color = when (statue) {
-    2 -> io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.container8
-    3 -> Color(0xFF3EAE6B)
-    4 -> Color(0xFF4A9EFF)
-    0, 1 -> Color(0xFFE8C25A)
-    else -> io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.container8.copy(alpha = 0.5f)
-}
-
 @Composable
 private fun LegendDot(statue: Int?, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(signTone(statue)))
-        Text(label, style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyXS,
+        Text("${signinStateMark(statue)} $label", style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyXS,
             color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondary)
     }
 }
@@ -739,7 +728,7 @@ private fun IntegralRow(row: JSONObject, fallbackAvatar: String) {
             if (score != null) Text(
                 text = (if (score >= 0) "+" else "") + String.format(java.util.Locale.US, "%.0f", score),
                 style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyM,
-                color = if (score >= 0) colors.primary else Color(0xFFE05A5A),
+                color = colors.labelPrimary,
             )
         },
     )

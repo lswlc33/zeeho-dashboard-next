@@ -208,7 +208,7 @@ fun CouiExternalDevicesPage(
             }
         },
     ) {
-        item(key = "external_telemetry") {
+        if (state.telemetryDevice != null) item(key = "external_telemetry") {
             ExternalTelemetrySurface(state, Modifier.fillMaxWidth().padding(horizontal = ExternalDevicesUiDefaults.Margin)
                 .padding(bottom = ExternalDevicesUiDefaults.Margin))
         }
@@ -316,7 +316,7 @@ fun CouiExternalTelemetryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ExternalTelemetrySurface(state, modifier, onClick)
+    if (state.telemetryDevice != null) ExternalTelemetrySurface(state, modifier, onClick)
 }
 
 @Composable
@@ -343,7 +343,9 @@ private fun ExternalTelemetrySurface(
     Card(modifier = modifier, cornerRadius = ExternalDevicesUiDefaults.Corner,
         insideMargin = PaddingValues(14.dp), onClick = onClick) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-            Text(stringResource(R.string.cext_telemetry_title), modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyM)
+            Text(state.telemetryDevice?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cext_unnamed_device),
+                modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyM,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(stringResource(externalConnectionLabel(state.connection)), modifier = Modifier.weight(1f),
                 style = COUITheme.textStyles.bodyXS, textAlign = TextAlign.End,
                 color = COUITheme.colorScheme.labelSecondary, maxLines = 2)

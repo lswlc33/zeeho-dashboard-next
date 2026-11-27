@@ -25,25 +25,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** 仅本机外设会话，不共享车辆钥匙、车控 GATT、云端车况或登录凭据。 */
-data class ExternalScanDevice(
-    val id: String, val name: String, val rssi: Int,
-    val serviceUuids: List<String> = emptyList(), val manufacturerIds: List<Int> = emptyList(),
-    val family: ExternalFamily = ExternalFamily.UNKNOWN, val seenAtMs: Long = 0,
-)
-data class ExternalRememberedDevice(val id: String, val name: String, val family: ExternalFamily)
-enum class ExternalConnectionState { DISCONNECTED, CONNECTING, DISCOVERING, SUBSCRIBING, WAITING_DATA, CONNECTED, RECONNECTING }
-enum class ExternalError { PERMISSION, BLUETOOTH_OFF, LOCATION_OFF, SCAN_FAILED, CONNECT_FAILED,
-    UNSUPPORTED_GATT, NOTIFY_FAILED, WRITE_FAILED, DATA_TIMEOUT, UNSUPPORTED_FAMILY, INVALID_SECRET, STORAGE_FAILED }
-data class ExternalDevicesState(
-    val devices: List<ExternalScanDevice> = emptyList(), val remembered: ExternalRememberedDevice? = null,
-    val connection: ExternalConnectionState = ExternalConnectionState.DISCONNECTED,
-    val activeDevice: ExternalRememberedDevice? = null, val reading: ExternalReading = ExternalReading(),
-    val lastDataAtMs: Long = 0, val scanning: Boolean = false, val permissionGranted: Boolean = false,
-    val bluetoothEnabled: Boolean = false, val bluetoothSupported: Boolean = true, val locationEnabled: Boolean = true,
-    val error: ExternalError? = null, val stale: Boolean = false,
-)
-
 /** 所有状态在主线程串行变更；每轮 GATT/扫描都以对象身份隔离迟到回调。 */
 @SuppressLint("MissingPermission")
 class ExternalDeviceController(context: Context) {
@@ -108,7 +89,7 @@ class ExternalDeviceController(context: Context) {
                     state.value.remembered?.let { beginConnection(it, retrying = true) }
                 }
                 if (scanCallback != null && now - scanStartedAt >= 12_000) stopScanner()
-                if (pageVisible && scanWanted && canScan()) {
+                if (wantsScanner() && canScan()) {
                     if (scanCallback == null && now >= nextScanAt && !handshaking()) startScanner()
                 }
             }
@@ -120,6 +101,7 @@ class ExternalDeviceController(context: Context) {
         foreground = value
         if (!value) {
             stopScanner()
+            records.clear(); publishDevices()
             closeGatt()
             mutableState.value = state.value.copy(connection = ExternalConnectionState.DISCONNECTED,
                 activeDevice = null, reading = ExternalReading(), lastDataAtMs = 0, stale = false)
@@ -153,6 +135,7 @@ class ExternalDeviceController(context: Context) {
             error = environmentError ?: before.error?.takeUnless { it in listOf(ExternalError.PERMISSION, ExternalError.BLUETOOTH_OFF, ExternalError.LOCATION_OFF) })
         if (!permission || !enabled || !location) stopScanner()
         if (!permission || !enabled) {
+            records.clear(); publishDevices()
             if (gatt != null) {
                 closeGatt()
                 mutableState.value = state.value.copy(connection = ExternalConnectionState.DISCONNECTED,
@@ -184,7 +167,8 @@ class ExternalDeviceController(context: Context) {
         try { store.save(remembered, code.takeIf { family == ExternalFamily.LANBAO }) }
         catch (_: Exception) { setError(ExternalError.STORAGE_FAILED); return }
         this.secret = code.takeIf { family == ExternalFamily.LANBAO }
-        manuallyDisconnected = false; failures = 0; profileIndex = 0
+        manuallyDisconnected = false; scanWanted = true; failures = 0; profileIndex = 0
+        closeGatt()
         mutableState.value = state.value.copy(remembered = remembered, error = null)
         refreshEnvironment()
         if (foreground && canConnect()) beginConnection(remembered, retrying = false)
@@ -203,7 +187,7 @@ class ExternalDeviceController(context: Context) {
         mutableState.value = state.value.copy(remembered = null)
     }
     fun retry() {
-        manuallyDisconnected = false; failures = 0; profileIndex = 0
+        manuallyDisconnected = false; scanWanted = true; failures = 0; profileIndex = 0
         refreshEnvironment()
         if (foreground && canConnect()) state.value.remembered?.let { beginConnection(it, retrying = true) }
     }
@@ -215,6 +199,8 @@ class ExternalDeviceController(context: Context) {
 
     private fun canConnect() = foreground && !closed && state.value.permissionGranted && state.value.bluetoothEnabled
     private fun canScan() = canConnect() && state.value.locationEnabled
+    private fun wantsScanner() = scanWanted && (pageVisible ||
+        (!manuallyDisconnected && gatt == null && state.value.remembered != null))
     private fun handshaking() = gatt != null && state.value.connection in listOf(ExternalConnectionState.CONNECTING,
         ExternalConnectionState.DISCOVERING, ExternalConnectionState.SUBSCRIBING, ExternalConnectionState.RECONNECTING)
     private fun setError(error: ExternalError) { mutableState.value = state.value.copy(error = error) }
@@ -226,7 +212,7 @@ class ExternalDeviceController(context: Context) {
         if (devices != state.value.devices) mutableState.value = state.value.copy(devices = devices)
     }
     private fun startScanner() {
-        if (closed || scanCallback != null || !foreground || !pageVisible || !scanWanted || !canScan() || handshaking() || SystemClock.elapsedRealtime() < nextScanAt) return
+        if (closed || scanCallback != null || !foreground || !wantsScanner() || !canScan() || handshaking() || SystemClock.elapsedRealtime() < nextScanAt) return
         val scanner = runCatching { adapter?.bluetoothLeScanner }.getOrNull() ?: return
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) { main.post { acceptScan(this, result) } }
@@ -244,7 +230,7 @@ class ExternalDeviceController(context: Context) {
         catch (_: Exception) { scanCallback = null; nextScanAt = SystemClock.elapsedRealtime() + 30_000; setError(ExternalError.SCAN_FAILED) }
     }
     private fun acceptScan(callback: ScanCallback, result: ScanResult) {
-        if (scanCallback !== callback || !foreground || !pageVisible || !state.value.permissionGranted) return
+        if (scanCallback !== callback || !foreground || !wantsScanner() || !state.value.permissionGranted) return
         try {
             val record = result.scanRecord
             val name = record?.deviceName?.takeIf { it.isNotBlank() } ?: result.device.name.orEmpty()
@@ -271,6 +257,13 @@ class ExternalDeviceController(context: Context) {
 
     private fun beginConnection(device: ExternalRememberedDevice, retrying: Boolean) {
         if (!canConnect() || !device.family.supportsConnection) return
+        val discovered = externalFreshDiscovery(records[device.id], device.id, SystemClock.elapsedRealtime())
+        if (discovered == null) {
+            // 自动重连同样先扫描；getRemoteDevice/已保存列表不算真实发现。
+            reconnectAt = SystemClock.elapsedRealtime() + 1_000
+            if (canScan()) startScanner()
+            return
+        }
         closeGatt(); stopScanner(); reconnectAt = 0
         val token = generation
         val loadedSecret = try { if (device.family == ExternalFamily.LANBAO) secret ?: store.secret(device.id) else null }
@@ -282,7 +275,8 @@ class ExternalDeviceController(context: Context) {
         if (decoder == null) { setError(ExternalError.UNSUPPORTED_FAMILY); return }
         protocol = decoder
         lastLiveAt = 0; waitingSince = 0; metricTimes.fill(0)
-        mutableState.value = state.value.copy(activeDevice = device, connection = if (retrying) ExternalConnectionState.RECONNECTING else ExternalConnectionState.CONNECTING,
+        mutableState.value = state.value.copy(activeDevice = device.copy(name = discovered.name), discoveredDevice = discovered,
+            connection = if (retrying) ExternalConnectionState.RECONNECTING else ExternalConnectionState.CONNECTING,
             reading = ExternalReading(), lastDataAtMs = 0, error = null, stale = false)
         try {
             val remote = adapter?.getRemoteDevice(device.id) ?: throw IllegalStateException()
@@ -297,6 +291,9 @@ class ExternalDeviceController(context: Context) {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) { main.post {
             if (g !== gatt) return@post
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                val active = state.value.activeDevice ?: return@post
+                if (active.id != g.device.address || state.value.discoveredDevice?.id != active.id) return@post
+                mutableState.value = state.value.copy(connectedDevice = active)
                 connectionJob?.cancel()
                 val token = generation
                 connectionJob = scope.launch { configure(g, token) }
@@ -428,6 +425,9 @@ class ExternalDeviceController(context: Context) {
         connectionJob?.cancel(); connectionJob = null
         servicesWaiter?.cancel(); servicesWaiter = null; descriptorWaiter?.cancel(); descriptorWaiter = null; writeWaiter?.cancel(); writeWaiter = null
         val old = gatt; gatt = null; writeTarget = null; notifyTarget = null
+        state.value.activeDevice?.id?.let(records::remove)
+        mutableState.value = state.value.withoutConnection()
+        publishDevices()
         protocol?.reset(); protocol = null
         lastLiveAt = 0; waitingSince = 0; metricTimes.fill(0)
         runCatching { old?.disconnect() }; runCatching { old?.close() }

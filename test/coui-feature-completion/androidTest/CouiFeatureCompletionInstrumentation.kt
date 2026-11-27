@@ -14,11 +14,21 @@ import java.io.File
 /** 显式启用的隔离包；仅本地合成轨迹/空账号/临时小组件，无正式数据。 */
 class CouiFeatureCompletionInstrumentation : Instrumentation() {
     private val report = StringBuilder()
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    private var fixesOnly = false
+    override fun onCreate(arguments: Bundle?) {
+        fixesOnly = arguments?.getString("suite") == "fixes"
+        super.onCreate(arguments)
+        start()
+    }
     override fun onStart() {
         var host: AppWidgetHost? = null
         try {
             check(targetContext.packageName == "io.github.lswlc33.zeehocoui.featureprobe")
+            if (fixesOnly) {
+                runFixProbes()
+                finish(0, Bundle().apply { putString("stream", report.toString()) })
+                return
+            }
             host = AppWidgetHost(targetContext, 20261127)
             val manager = AppWidgetManager.getInstance(targetContext)
             val small = host.allocateAppWidgetId()
@@ -97,6 +107,121 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
             host?.deleteHost()
         }
     }
+    private fun runFixProbes() {
+        val preferences = targetContext.getSharedPreferences("coui_ui", 0)
+        val previousProvider = preferences.getString("map_provider", null)
+        try {
+            for (dark in listOf(false, true)) {
+                val mode = if (dark) "dark" else "light"
+                screen("signin", dark) { activity ->
+                    eventually { activity.actualDark == dark }
+                    listOf(R.string.cp_legend_signed, R.string.cp_legend_gift, R.string.cp_legend_supplement,
+                        R.string.cp_legend_missed, R.string.cp_legend_unknown).forEach { requireText(s(it)) }
+                    capture("fix-signin-five-states-" + mode)
+                    report.append("PASS production theme controller isDark=").append(dark).append('\n')
+                }
+                screen("messages", dark) {
+                    requireText(s(R.string.cms_title)); requireText(s(R.string.cms_refresh))
+                    val title = visibleBounds(s(R.string.cms_title))
+                    val refresh = visibleBounds(s(R.string.cms_refresh))
+                    check(refresh.centerY() in title.top - title.height()..title.bottom + title.height()) {
+                        "Message refresh did not stay beside header"
+                    }
+                    click(s(R.string.cms_refresh)); requireText(s(R.string.home_msg_empty))
+                    capture("fix-message-header-" + mode)
+                }
+                screen("updates", dark) { activity ->
+                    runOnMainSync { activity.openSyntheticUpdate() }
+                    requireText("SYNTHETIC NOTES END")
+                    capture("fix-update-notes-" + mode)
+                    click(s(R.string.update_now))
+                    requireText(s(R.string.update_copy_link_pick))
+                    var choosing = false
+                    runOnMainSync { choosing = activity.updateDialogs.notes == null && activity.updateDialogs.choice != null }
+                    check(choosing) { "Notes confirmation did not transfer to source choice" }
+                    capture("fix-update-singlechoice-" + mode)
+                    // Stop before any source selection: selecting a real download line sends a request.
+                    click(s(android.R.string.cancel))
+                    runOnMainSync { choosing = activity.updateDialogs.choice != null || activity.updateDialogs.notes != null }
+                    check(!choosing) { "Source cancellation retained update state" }
+                    runOnMainSync { activity.openSyntheticUpdate() }
+                    requireText("SYNTHETIC NOTES END")
+                    click(s(android.R.string.cancel))
+                    report.append("PASS production notes -> source single-choice, cancel and reopen; no download\n")
+                }
+                screen("ride", dark) {
+                    // First viewport must contain primary metrics, before scrolling to the chart.
+                    requireText(s(R.string.rd_mileage)); visibleBounds(s(R.string.rd_mileage))
+                    capture("fix-ride-initial-top-" + mode)
+                    scrollTo(s(R.string.rd_speed_chart))
+                    requireText(targetContext.getString(R.string.ch_chart_accessibility, s(R.string.rd_speed_chart), 6))
+                    capture("fix-ride-speed-independent-" + mode)
+                    scrollTo(s(R.string.rdv_expand_track)); requireText(s(R.string.rdv_expand_track))
+                    check(allTexts().none { it.contains("SYNTHETIC START") || it.contains("SYNTHETIC END") })
+                    capture("fix-ride-default-collapsed-" + mode)
+                    // Exercise production privacy toggle; fixture has only synthetic coordinates.
+                    if (allTexts().any { it == s(R.string.cp_show_track) }) click(s(R.string.cp_show_track))
+                    requireText(s(R.string.cp_hide_track))
+                    click(s(R.string.rd_track)); scrollTo("SYNTHETIC START")
+                    requireText("SYNTHETIC END"); capture("fix-ride-expanded-" + mode)
+                    scrollTo(s(R.string.rdv_collapse_track), up = true); click(s(R.string.rd_track))
+                    requireText(s(R.string.rdv_expand_track))
+                    report.append("PASS synthetic ride metrics initially visible, independent speed chart, collapsed/expanded track\n")
+                }
+                screen("map", dark) {
+                    requireText(s(R.string.map_mode_car))
+                    for (source in listOf("amap", "amap2")) {
+                        // Same mounted production map observes source changes; no Activity recreation.
+                        runOnMainSync { check(preferences.edit().putString("map_provider", source).commit()) }
+                        SystemClock.sleep(2200)
+                        capture("fix-map-" + source + "-before-" + mode)
+                        dragMap("fix-map-" + source + "-held-" + mode)
+                        check(preferences.getString("map_provider", null) == source) { "Drag switched map provider" }
+                        capture("fix-map-" + source + "-released-" + mode)
+                        report.append("PASS ").append(source).append(" drag kept source; visual style/inertia requires screenshot review\n")
+                    }
+                }
+            }
+        } finally {
+            runOnMainSync {
+                val edit = preferences.edit()
+                if (previousProvider == null) edit.remove("map_provider") else edit.putString("map_provider", previousProvider)
+                edit.commit()
+            }
+        }
+    }
+    private fun visibleBounds(text: String): android.graphics.Rect {
+        val node = nodes().firstOrNull { it.isVisibleToUser &&
+            (it.text?.toString() ?: it.contentDescription?.toString()).orEmpty().contains(text) }
+            ?: error("Missing visible control: " + text)
+        return android.graphics.Rect().also(node::getBoundsInScreen).also { bounds ->
+            check(!bounds.isEmpty && bounds.top >= 0 && bounds.bottom <= targetContext.resources.displayMetrics.heightPixels) {
+                "Control clipped: " + text
+            }
+        }
+    }
+    private fun dragMap(heldScreenshot: String) {
+        val metrics = targetContext.resources.displayMetrics
+        val fromX = metrics.widthPixels * 0.3f
+        val toX = metrics.widthPixels * 0.65f
+        val y = metrics.heightPixels * 0.38f
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float) {
+            val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { sendPointerSync(event) } finally { event.recycle() }
+        }
+        send(android.view.MotionEvent.ACTION_DOWN, fromX)
+        try {
+            repeat(14) { step ->
+                SystemClock.sleep(20)
+                send(android.view.MotionEvent.ACTION_MOVE, fromX + (toX - fromX) * (step + 1) / 14f)
+            }
+            SystemClock.sleep(150)
+            capture(heldScreenshot)
+        } finally { send(android.view.MotionEvent.ACTION_UP, toX) }
+        SystemClock.sleep(1000)
+    }
     private fun s(id: Int) = targetContext.getString(id)
     private fun screen(page: String, dark: Boolean, landscape: Boolean = false, body: (CouiFeatureCompletionActivity) -> Unit) {
         val activity = startActivitySync(Intent().setClassName(targetContext.packageName, CouiFeatureCompletionActivity::class.java.name)
@@ -119,12 +244,15 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
     private fun requireText(text: String) {
         eventually { allTexts().any { it.contains(text) } }
     }
-    private fun scrollTo(text: String) {
+    private fun scrollTo(text: String, up: Boolean = false) {
         repeat(12) {
             if (nodes().any { (it.text?.toString() ?: it.contentDescription?.toString()).orEmpty().contains(text) && android.graphics.Rect().also(it::getBoundsInScreen).let { bounds -> !bounds.isEmpty && bounds.centerY() in 100..(targetContext.resources.displayMetrics.heightPixels - 150) } }) return
             run {
                 val metrics = targetContext.resources.displayMetrics
-                val x = metrics.widthPixels / 2f; val from = metrics.heightPixels * 0.78f; val to = metrics.heightPixels * 0.28f
+                // Ride charts own in-card gestures; scroll through the outer list gutter.
+                val x = if (fixesOnly) metrics.widthPixels * 0.025f else metrics.widthPixels / 2f
+                val from = metrics.heightPixels * if (up) 0.28f else 0.78f
+                val to = metrics.heightPixels * if (up) 0.78f else 0.28f
                 val down = SystemClock.uptimeMillis()
                 fun send(action: Int, y: Float) {
                     val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)

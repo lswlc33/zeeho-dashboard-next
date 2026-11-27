@@ -76,6 +76,7 @@ fun CouiBottomSheet(
     heightFraction: Float? = null,
     startAction: (@Composable () -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState(),
+    endAction: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
@@ -85,6 +86,7 @@ fun CouiBottomSheet(
             modifier = if (heightFraction == null) Modifier else Modifier.fillMaxHeight(heightFraction),
             title = title,
             startAction = startAction,
+            endAction = endAction,
             onDismissRequest = onDismiss,
             onDismissFinished = onDismissFinished,
             showDragHandle = true,

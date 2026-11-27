@@ -1,10 +1,8 @@
 package io.github.lswlc33.zeehowebnext
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,11 +23,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BadgeDefaults
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.SegmentButton
@@ -38,6 +40,7 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Email
+import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.Theme
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
@@ -211,14 +214,26 @@ internal fun CouiTopBarMessageSheet(
     val unread = vehicleUnreadCount(state.obj("msg_unread").optInt("noRead", reply.optInt("noRead", -1)), rows, read)
     CouiBottomSheet(
         show = show,
-        title = stringResource(R.string.home_topbar_messages),
+        title = stringResource(R.string.cms_title),
         subtitle = messageSubtitle(reply, rows.size, unread),
         onDismiss = { if (detailShown) detailShown = false else onDismiss() },
         heightFraction = TopBarMessageHeightFraction,
+        endAction = {
+            val refreshLabel = stringResource(R.string.cms_refresh)
+            val refreshingLabel = stringResource(R.string.cms_refreshing)
+            IconButton(
+                onClick = ::refresh,
+                enabled = !refreshing,
+                modifier = Modifier.semantics {
+                    contentDescription = refreshLabel
+                    if (refreshing) stateDescription = refreshingLabel
+                },
+            ) {
+                if (refreshing) CircularProgressIndicator(size = 24.dp)
+                else Icon(COUIIcons.Refresh, null, Modifier.size(24.dp))
+            }
+        },
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-            SmallSecondaryButton(text = stringResource(R.string.home_msg_refresh), enabled = !refreshing, onClick = ::refresh)
-        }
         if (rows.isEmpty()) {
             Text(
                 text = if (reply.length() == 0) stringResource(R.string.home_msg_not_loaded)
@@ -228,8 +243,6 @@ internal fun CouiTopBarMessageSheet(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
             )
         } else {
-            Text(stringResource(R.string.home_msg_section), style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 CardListGroup {
                     rows.forEach { row ->
@@ -315,13 +328,13 @@ private fun ArrowPreferenceCompat(title: String, summary: String, onClick: () ->
     }
 }
 
-/** 与爱车页相同的消息口径；用资源区分未加载、未读以及最近条数。 */
+/** 标题已说明最近条数；这里只补充未加载与未读状态。 */
 @Composable
-private fun messageSubtitle(reply: JSONObject, messageCount: Int, unread: Int): String {
+private fun messageSubtitle(reply: JSONObject, messageCount: Int, unread: Int): String? {
     return when {
         messageCount == 0 && reply.length() == 0 -> stringResource(R.string.chf_messages_pending)
         messageCount == 0 && unread > 0 -> stringResource(R.string.chf_messages_pending_unread, unread)
         unread > 0 -> stringResource(R.string.chf_messages_unread, unread)
-        else -> stringResource(R.string.chf_messages_recent, messageCount)
+        else -> null
     }
 }

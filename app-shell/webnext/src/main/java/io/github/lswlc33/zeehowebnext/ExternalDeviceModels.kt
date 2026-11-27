@@ -21,6 +21,46 @@ package io.github.lswlc33.zeehowebnext
 
 import java.util.Locale
 
+/** 仅本机外设会话，不共享车辆钥匙、车控 GATT、云端车况或登录凭据。 */
+data class ExternalScanDevice(
+    val id: String, val name: String, val rssi: Int,
+    val serviceUuids: List<String> = emptyList(), val manufacturerIds: List<Int> = emptyList(),
+    val family: ExternalFamily = ExternalFamily.UNKNOWN, val seenAtMs: Long = 0,
+)
+data class ExternalRememberedDevice(val id: String, val name: String, val family: ExternalFamily)
+enum class ExternalConnectionState { DISCONNECTED, CONNECTING, DISCOVERING, SUBSCRIBING, WAITING_DATA, CONNECTED, RECONNECTING }
+enum class ExternalError { PERMISSION, BLUETOOTH_OFF, LOCATION_OFF, SCAN_FAILED, CONNECT_FAILED,
+    UNSUPPORTED_GATT, NOTIFY_FAILED, WRITE_FAILED, DATA_TIMEOUT, UNSUPPORTED_FAMILY, INVALID_SECRET, STORAGE_FAILED }
+data class ExternalDevicesState(
+    val devices: List<ExternalScanDevice> = emptyList(), val remembered: ExternalRememberedDevice? = null,
+    val connection: ExternalConnectionState = ExternalConnectionState.DISCONNECTED,
+    val activeDevice: ExternalRememberedDevice? = null, val reading: ExternalReading = ExternalReading(),
+    val lastDataAtMs: Long = 0, val scanning: Boolean = false, val permissionGranted: Boolean = false,
+    val bluetoothEnabled: Boolean = false, val bluetoothSupported: Boolean = true, val locationEnabled: Boolean = true,
+    val error: ExternalError? = null, val stale: Boolean = false,
+    val discoveredDevice: ExternalScanDevice? = null,
+    val connectedDevice: ExternalRememberedDevice? = null,
+)
+
+/** 记忆、选中或收到旧样本不等于本轮已发现并连接；指标未知不影响连接资格。 */
+internal val ExternalDevicesState.telemetryDevice: ExternalRememberedDevice?
+    get() = connectedDevice?.takeIf {
+        permissionGranted && bluetoothEnabled && bluetoothSupported &&
+            connection in setOf(ExternalConnectionState.WAITING_DATA, ExternalConnectionState.CONNECTED) &&
+            it.id == activeDevice?.id && it.id == discoveredDevice?.id
+    }
+
+/** 只接纳近期真实扫描记录；保存的名称和地址不能制造发现证据。 */
+internal fun externalFreshDiscovery(device: ExternalScanDevice?, id: String, now: Long): ExternalScanDevice? =
+    device?.takeIf { it.id == id && it.seenAtMs > 0 && now >= it.seenAtMs && now - it.seenAtMs <= 30_000 }
+
+internal fun ExternalDevicesState.withoutConnection(): ExternalDevicesState = copy(
+    connection = ExternalConnectionState.DISCONNECTED, activeDevice = null,
+    discoveredDevice = null, connectedDevice = null,
+    reading = ExternalReading(), lastDataAtMs = 0, stale = false,
+)
+
+
 /** 家族识别只是候选提示；有效响应与完整校验才建立可用会话。 */
 enum class ExternalFamily(val supportsConnection: Boolean) {
     ANT(true), YANYANG(true), JBD(true), JIKONG(true), YADI(false), MINGTANG(false),

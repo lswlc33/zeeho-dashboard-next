@@ -52,6 +52,7 @@ const javaRoot = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc
 const detail = readFileSync(path.join(javaRoot,'CouiRideDetailPage.kt'),'utf8');
 const player = readFileSync(path.join(javaRoot,'CouiRideTrackPlayer.kt'),'utf8');
 const map = readFileSync(path.join(javaRoot,'CouiRideTrackMap.kt'),'utf8');
+const mapSource = readFileSync(path.join(javaRoot,'CouiMapTileSource.kt'),'utf8');
 assert.match(detail,/if \(trackOpen && mapVisibility\.shown && record != null\) \{\s*BackHandler \{ trackOpen = false \}\s*val trajectory = record\.optString\("trajectory"\)\s*CouiRideTrackPreview\(/);
 assert.match(detail,/isCurrent = \{ trackOpen && mapVisibility\.shown && rideDetailIdentity\(repository\.state\.value\) == identity/);
 const speedOnly = detail.slice(detail.indexOf('private fun rideDetailSpeedSamples'),detail.indexOf('private fun rideDetailTripKey'));
@@ -66,9 +67,9 @@ assert.match(player,/Lifecycle\.State\.RESUMED/);
 assert.match(player,/if \(!resumed\) playing = false/);
 assert.match(player,/RideTrackPolicy\.advance\(startMs, now - started, activeRate, track\.endMs\)/);
 assert.match(player,/playing = false\s*cursorMs = RideTrackPolicy\.seek/);
-assert.match(map,/LaunchedEffect\(view, size, provider, dark\)/);
+assert.match(map,/LaunchedEffect\(view, size, provider, dark, retry\)/);
 assert.doesNotMatch(map,/cursorMs|withFrameNanos/);
-assert.match(map,/invokeOnCancellation \{ connection\?\.disconnect\(\) \}/);
+assert.match(mapSource,/invokeOnCancellation \{ connection\?\.disconnect\(\) \}/);
 for (const locale of ['values','values-en']) {
   const xml = readFileSync(path.join(root,'app-shell/webnext/src/main/res',locale,'strings_coui_track.xml'),'utf8');
   for (const key of [...player.matchAll(/R\.string\.(ctr_\w+)/g),...map.matchAll(/R\.string\.(ctr_\w+)/g)].map(m=>m[1])) assert.ok(xml.includes('name="'+key+'"'),locale+' missing '+key);

@@ -224,9 +224,9 @@ internal object RideTrackPolicy {
             (view.y + dy / view.scale - (dy + panY) / nextScale).coerceIn(0.0, 1.0), nextZoom)
     }
 
-    fun tiles(view: RideTrackViewport, width: Int, height: Int): List<RideTrackTile> {
+    fun tiles(view: RideTrackViewport, width: Int, height: Int, maxZoom: Int = 18, minZoom: Int = 1): List<RideTrackTile> {
         if (width <= 0 || height <= 0) return emptyList()
-        val zoom = view.zoom.roundToInt().coerceIn(1, 18)
+        val zoom = view.zoom.roundToInt().coerceIn(minZoom, maxZoom)
         val count = 1 shl zoom
         val tilePx = view.scale / count
         val originX = width / 2.0 - view.x * view.scale

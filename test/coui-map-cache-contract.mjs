@@ -33,21 +33,23 @@ const put = (file,text) => { const target=path.join(temp,file);mkdirSync(path.di
 const javaFiles = Object.entries(jsonStubs).map(([file,text])=>put(file,text));
 javaFiles.push(put('androidx/annotation/WorkerThread.java','package androidx.annotation; public @interface WorkerThread {}'));
 const images = put('MapBoundary.kt',String.raw`package android.graphics
-class Bitmap
-object BitmapFactory { @JvmStatic fun decodeStream(input:java.io.InputStream):Bitmap?=null }
+class Bitmap(val width:Int=256,val height:Int=256) { fun recycle() {} }
+object BitmapFactory { @JvmStatic fun decodeStream(input:java.io.InputStream):Bitmap? { val size=input.readBytes().toString(Charsets.UTF_8).toIntOrNull() ?: return null; return Bitmap(size,size) } }
 `);
 const identity = put('IdentityBoundary.kt',String.raw`package io.github.lswlc33.zeehowebnext
+fun mapDarkenedCopy(src:android.graphics.Bitmap)=android.graphics.Bitmap(src.width,src.height)
 object AmapIdentity { @JvmStatic fun read()="""{"ok":true,"key":"fixture-key","identity":"fixture-identity"}""" }
 `);
 const sourceDir = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const source = process.env.COUI_MAP_SOURCE || path.join(sourceDir,'CouiAmapRegeo.kt');
 const map = readFileSync(path.join(sourceDir, 'CouiBigMapPage.kt'), 'utf8').replace(/\r\n/g, '\n');
 const canvas = map.slice(map.indexOf('private fun MapCanvas('), map.indexOf('private fun MapMarker('));
-assert.match(canvas, /staticShot by remember\(provider, center, zoom, viewport, dark, retry\)/);
-assert.match(canvas, /LaunchedEffect\(provider, center, zoom, viewport, dark, retry\)\s*\{[\s\S]*?delay\(STATIC_DEBOUNCE_MS\)[\s\S]*?staticShot = withContext/);
-assert.match(canvas, /val shotCovers =[^\n]*\{\s+mapStaticCovers\(/);
-assert.match(canvas, /if \(shotCovers && shotBounds != null && shotImage != null\)/);
-assert.doesNotMatch(canvas, /staticFailed|rememberUpdatedState\(center\)/);
+assert.doesNotMatch(canvas, /staticShot|AmapStaticMap|STATIC_DEBOUNCE/);
+assert.ok(canvas.includes('CouiMapTileGeometry.zoom(provider, zoom)'));
+assert.ok(canvas.includes('CouiMapTileRequest(provider, tile.z, tile.x, tile.y, dark)'));
+assert.match(canvas, /couiMapGestures/);
+const providerSource=readFileSync(path.join(sourceDir,'CouiMapTiles.kt'),'utf8');
+const provider=put('MapProvider.kt', 'package io.github.lswlc33.zeehowebnext\n'+providerSource.slice(providerSource.indexOf('object CouiMapProvider {'),providerSource.indexOf('/**\n * 读取并订阅地图源')));
 const coordinates = map.match(/private fun mapNormX\([\s\S]*?(?=\n\/\*\*\n \* 两点都装进视野)/)?.[0];
 assert.ok(coordinates, 'Missing production Mercator helpers');
 const geometry = put('MapViewportContract.kt', `package io.github.lswlc33.zeehowebnext
@@ -82,7 +84,26 @@ internal fun testMapViewport() {
     check(!mapStaticCovers(0, 1, 1090, 1810, 1080f, 1800f))
     check(!mapStaticCovers(-8, 0, 1080, 1800, 1080f, 1800f))
     check(!mapStaticCovers(0, -8, 1080, 1800, 1080f, 1800f))
-    println("PASS map viewport: pinch anchor, cumulative drag, latitude bound, full static coverage")
+    for (source in listOf("amap", "amap2")) {
+        check(CouiMapTileGeometry.zoom(source, 20f) == if(source == "amap2") 17 else 18)
+        check(CouiMapTileGeometry.zoom(source, 1f) == 3)
+        val z=CouiMapTileGeometry.zoom(source,17f)
+        val n=1 shl z; val x=n/2+170; val y=n/2-93
+        val tileCenter=CouiMapTileGeometry.center(z,x,y)
+        val tiles=CouiMapTileGeometry.viewport(source,tileCenter.lat,tileCenter.lon,z,256,256,false)
+        check(tiles.size==1 && tiles.single().request.x==x && tiles.single().request.y==y)
+        check(tiles.single().left==0 && tiles.single().top==0)
+        // Fractional camera is anchored exactly; moving half a tile shifts the tile edge by 128px.
+        val shifted=CouiMapTileGeometry.viewport(source,tileCenter.lat,tileCenter.lon+180.0/n,z,256,256,false)
+        check(shifted.any { it.request.x==x && it.left == -128 })
+    }
+    val one=CouiMapTileRequest("amap",16,1,2,false)
+    check(one != one.copy(provider="amap2") && one != one.copy(dark=true))
+    val queue=CouiMapTileQueue<CouiMapTileRequest>(1)
+    val owner=Any(); check(queue.replace(owner,listOf(one))==listOf(one))
+    check(queue.replace(owner,listOf(one.copy(provider="amap2"))).isEmpty())
+    check(queue.complete(one)==listOf(one.copy(provider="amap2")))
+    println("PASS map viewport: pinch anchor, cumulative drag, latitude bound, provider keys and double-density tile geometry")
 }
 `);
 function run(executable,args) {
@@ -95,7 +116,7 @@ try {
   run(javac,['-J-Duser.language=en','-J-Duser.country=US','-encoding','UTF-8','-cp',gson,'-d',classes,...javaFiles]);
   const runtime=[classes,std,annotations,coroutines,gson].join(path.delimiter);
   run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',runtime,'-d',classes,
-    source,images,identity,geometry,path.join(sourceDir,'CouiMapTileQueue.kt'),path.join(root,'test/CouiMapCacheContract.kt')]);
+    source,images,identity,geometry,provider,path.join(sourceDir,'CouiMapTileGeometry.kt'),path.join(sourceDir,'CouiMapInertia.kt'),path.join(sourceDir,'CouiMapTileSource.kt'),path.join(sourceDir,'CouiMapTileQueue.kt'),path.join(root,'test/CouiMapCacheContract.kt')]);
   run(java,['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiMapCacheContractKt']);
 } finally {
   const resolved=path.resolve(temp);

@@ -301,7 +301,7 @@ public final class UpdateChecker {
                 publish(metadata, activity);
                 out.put("ok", true).put("currentCode", currentVersionCode(activity)).put("currentName", versionName(activity))
                     .put("latestCode", metadata.code).put("latestName", metadata.name).put("notes", metadata.notes)
-                    .put("hasUpdate", metadata.code > currentVersionCode(activity)).put("line", metadata.line);
+                    .put("hasUpdate", metadata.code > currentVersionCode(activity)).put("line", metadata.line).put("epoch", metadata.epoch);
             }
         } catch (Exception failure) {
             try { out.put("ok", false).put("error", token.current() ? activity.getString(R.string.update_check_failed) : activity.getString(R.string.update_line_changed)); }
@@ -481,7 +481,10 @@ public final class UpdateChecker {
         activity.runOnUiThread(() -> {
             if (metadata == null || !metadata.current(activity)) { beginQuery(activity); toast(activity, activity.getString(R.string.update_check_first)); return; }
             if (metadata.code <= currentVersionCode(activity)) { toast(activity, activity.getString(R.string.update_no_update)); return; }
-            if (sourceId == null) showSourcePicker(activity, metadata, copy, null);
+            if (sourceId == null) {
+                if (copy) showSourcePicker(activity, metadata, true, null);
+                else showDialog(activity, metadata);
+            }
             else {
                 int index = sourceIndex(metadata.line, sourceId);
                 if (index < 0) { toast(activity, activity.getString(R.string.update_source_invalid)); return; }
@@ -554,11 +557,8 @@ public final class UpdateChecker {
         } catch (RuntimeException unavailable) { failedWindow(ticket); return false; }
     }
     /**
-     * 下载与复制共用同一张列表；父子票据原子接棒，列表只显示简称。
-     *
-     * <p>2026-11-08：每行右侧带测速读数。**菜单一出现就并发对所有源发起探针**，
-     * 谁先回来谁先填数字（测速逻辑在 {@link UpdateSourceList#start}）。
-     * 读数只作展示，点哪个下哪个——不自动挑最快的，也不把读数当可用性判据。
+     * 下载与复制共用单选列表；父子票据原子接棒，选择前不发起 APK 请求。
+     * 使用平台单选行，保留辅助功能的选中语义；点击哪个来源就使用哪个来源。
      */
     private static void showSourcePicker(Activity activity, Metadata metadata, boolean copy, DialogCoordinator.Ticket parent) {
         if (!metadata.current(activity) || downloading) return;
@@ -574,19 +574,16 @@ public final class UpdateChecker {
                 names[i] = RemoteSources.sourceName(metadata.line, i); ids[i] = RemoteSources.sourceId(metadata.line, i);
                 urls[i] = RemoteSources.sourceUrl(metadata.line, i, root(metadata.line), APK_REL);
             }
-            UpdateSourceList rows = new UpdateSourceList(activity, names, urls, "cf".equals(metadata.line));
             AlertDialog picker = new AlertDialog.Builder(activity).setTitle(R.string.update_copy_link_pick)
-                .setAdapter(rows, (d, which) -> {
+                .setSingleChoiceItems(names, -1, (d, which) -> {
                     if (!metadata.current(activity) || !DialogCoordinator.owns(child) || which < 0 || which >= ids.length) { d.dismiss(); return; }
                     if (copy) { copyDownloadLink(activity, urls[which]); d.dismiss(); }
-                    else download(activity, metadata, ids[which], urls[which], child);
+                    else {
+                        download(activity, metadata, ids[which], urls[which], child);
+                        if (activity instanceof CouiMainActivity) d.dismiss();
+                    }
                 }).setNegativeButton(android.R.string.cancel, null).create();
             attachWindow(child, picker); picker.show();
-            // 探针在 show() 之后才起：窗口没挂上时刷 adapter 是白刷，
-            // 而且 show 抛异常（走 failedWindow）时不该留下还在跑的测速线程。
-            // 单独 try 包住：窗口已经显示成功，测速失败不能把它判成弹窗失败。
-            try { rows.start(UI, () -> DialogCoordinator.owns(child) && alive(activity)); }
-            catch (RuntimeException ignored) { /* 拿不到读数不影响选源 */ }
         } catch (RuntimeException unavailable) { failedWindow(child); }
     }
     private static void attachWindow(DialogCoordinator.Ticket ticket, AlertDialog dialog) {

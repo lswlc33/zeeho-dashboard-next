@@ -108,7 +108,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -299,17 +298,13 @@ fun CouiHomePage(
     // 车控只保留三键：寻车（短按普通 / 长按高声）、开关锁（按当前锁车状态二选一）、开坐垫。
     // headLock/headLockState 为真表示整车已关锁，此时应提供「解锁」；否则提供「上锁」。
     val locked = homeTruthy(home, "headLock", "headLockState")
-    val hornAllowed = homeTruthy(home, "loudlySearchCar") || homeCapability(state, "LOUDLY_SEARCH_CAR")
-    val lockAllowed = homeTruthy(home, "supportNetworkUnlock", "supportUnlock") || homeCapability(state, "ON_AND_OFF")
     val seatVisibility = rememberHomeSeatVisibility(vehicle?.vin.orEmpty(), state.demo)
-    val seatAllowed = !seatVisibility.hidesOpenAction && homeTruthy(home, "openCushionFlag")
-    // 演示模式是只读样例：车控一律置灰，避免「点了只换来一句指令失败」。
-    val controlWritable = !state.demo
-    val hornCommand = HomeCommand("horn", R.string.home_horn, COUIIcons.SearchDevice, hornAllowed && controlWritable)
-    val loudCommand = HomeCommand("loud", R.string.home_loud, COUIIcons.VolumeUp, hornAllowed && controlWritable)
-    val lockCommand = if (locked) HomeCommand("unlock", R.string.home_unlock, COUIIcons.Unlock, lockAllowed && controlWritable)
-        else HomeCommand("lock", R.string.home_lock, COUIIcons.Lock, lockAllowed && controlWritable)
-    val seatCommand = HomeCommand("seat", R.string.home_seat, COUIIcons.Layers, seatAllowed && controlWritable)
+    val controls = CouiRemoteControlPolicy.evaluate(state, busy, seatVisibility.hidesOpenAction)
+    val hornCommand = HomeCommand("horn", R.string.home_horn, COUIIcons.SearchDevice, controls.horn)
+    val loudCommand = HomeCommand("loud", R.string.home_loud, COUIIcons.VolumeUp, controls.horn)
+    val lockCommand = if (locked) HomeCommand("unlock", R.string.home_unlock, COUIIcons.Unlock, controls.lock)
+        else HomeCommand("lock", R.string.home_lock, COUIIcons.Lock, controls.lock)
+    val seatCommand = HomeCommand("seat", R.string.home_seat, COUIIcons.Layers, controls.seat)
 
     /** 从 tires 结果里取一条轮子读数；缺 pressure 就不画那个气泡（原版同样 return ''）。 */
     fun tireRow(pos: String): TireReading? {
@@ -445,7 +440,7 @@ fun CouiHomePage(
             // 消息入口常驻；未读数只控制角标。异常入口仍按实际车况显示。
             if (anomalyCount > 0) {
                 HomeBadgedIcon(icon = COUIIcons.Report, count = anomalyCount,
-                    description = stringResource(R.string.chf_vehicle_anomalies)) { alertSheet = true }
+                    description = stringResource(R.string.chf_vehicle_anomalies), warning = true) { alertSheet = true }
             }
             HomeBadgedIcon(icon = COUIIcons.Email, count = unreadCount,
                 description = stringResource(R.string.home_topbar_messages)) { messageSheet = true }
@@ -710,7 +705,8 @@ fun CouiHomePage(
                                         NativeStore.sameVehicle(context, pending.session) && homeNativeMatches(now, currentState) &&
                                         (pending.command.action != "seat" || !NativeStore.hideSeatCushionFor(context, now.vin))
                                 }
-                                if (!matches || pending.identity != homeIdentity(repository.state.value)) {
+                                if (!matches || pending.identity != homeIdentity(repository.state.value) ||
+                                    !CouiRemoteControlPolicy.evaluate(repository.state.value).allows(pending.command.action)) {
                                     snackbar.showSnackbar(context.getString(R.string.home_control_stale))
                                     return@launch
                                 }
@@ -818,9 +814,9 @@ fun CouiHomePage(
                         val colors = COUITheme.colorScheme
                         val batteryTint = when (CouiHomeLayoutPolicy.batteryTone(soc, charging)) {
                             CouiHomeLayoutPolicy.BatteryTone.Unknown -> colors.labelTertiary
-                            CouiHomeLayoutPolicy.BatteryTone.Charging -> colors.azureVariant
-                            CouiHomeLayoutPolicy.BatteryTone.Normal -> colors.greenVariant
-                            CouiHomeLayoutPolicy.BatteryTone.Low -> colors.orangeVariant
+                            CouiHomeLayoutPolicy.BatteryTone.Charging -> colors.primary
+                            CouiHomeLayoutPolicy.BatteryTone.Normal -> colors.primary
+                            CouiHomeLayoutPolicy.BatteryTone.Low -> colors.error
                             CouiHomeLayoutPolicy.BatteryTone.Critical -> colors.error
                         }
                         BoxWithConstraints(
@@ -1038,7 +1034,7 @@ fun CouiHomePage(
                 }
                 }
             }
-            item(key = "external_device") {
+            if (externalDevices.telemetryDevice != null) item(key = "external_device") {
                 CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
             }
@@ -1077,25 +1073,21 @@ private fun HomeEntranceIcon(image: ImageVector) {
     Icon(image, contentDescription = null, modifier = Modifier.size(28.dp), tint = COUITheme.colorScheme.primary)
 }
 
-/**
- * 状态胶囊使用 COUI 语义色：安全绿、充电蓝、警示橙、未知中性色。
- *
- * 用户反馈「状态球一律灰色」：原来的布尔 active 只有「主题色 / 灰」两态，
- * 离线、未锁这类该报警的状态也只能是主题色，看不出问题。
- */
+/** 正常和充电状态跟随主题主色，警示使用错误色，未知状态使用中性色。 */
 private enum class HomeTagTone { Safe, Charging, Warn, Neutral }
 
 @Composable
 private fun HomeStatusTag(text: String, tone: HomeTagTone) {
     val colors = COUITheme.colorScheme
-    val tint = when (tone) {
-        HomeTagTone.Safe -> colors.greenVariant
-        HomeTagTone.Charging -> colors.azureVariant
-        HomeTagTone.Warn -> colors.orangeVariant
-        HomeTagTone.Neutral -> colors.labelPrimary
+    val container = when (tone) {
+        HomeTagTone.Safe, HomeTagTone.Charging -> colors.containerThemeHalftone
+        HomeTagTone.Warn, HomeTagTone.Neutral -> colors.container8
     }
-    val container = tint.copy(alpha = if (colors.isDark) 0.24f else 0.12f)
-    val content = if (tone == HomeTagTone.Neutral) colors.labelSecondary else colors.labelPrimary
+    val content = when (tone) {
+        HomeTagTone.Warn -> colors.error
+        HomeTagTone.Neutral -> colors.labelSecondary
+        else -> colors.labelPrimary
+    }
     TagView(text = text, shape = CircleShape,
         colors = TagViewDefaults.tagViewColors(containerColor = container, contentColor = content),
         insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
@@ -1132,20 +1124,6 @@ private fun homeNativeMatches(session: NativeStore.Session, state: CouiState): B
     return session.vehicleReady() && session.accountId == state.currentAccountId && session.token == state.account?.token &&
         session.uid == state.account?.userid && session.vin == state.selectedVin && session.vehicleAccountId == owner.id &&
         session.vehicleToken == owner.token && session.vehicleUid == owner.userid
-}
-private fun homeCapability(state: CouiState, code: String): Boolean {
-    fun search(value: Any?, depth: Int): Boolean {
-        if (depth > 6) return false
-        if (value is JSONObject) {
-            if (homeText(value, "functionCode") == code) {
-                return value.opt("isSupport") == true && value.opt("isSupportSetting") != false
-            }
-            val keys = value.keys()
-            while (keys.hasNext()) if (search(value.opt(keys.next()), depth + 1)) return true
-        } else if (value is JSONArray) for (i in 0 until minOf(value.length(), 500)) if (search(value.opt(i), depth + 1)) return true
-        return false
-    }
-    return state.responses["vehicle_set_items"]?.takeIf { it.ok }?.data?.let { search(it, 0) } == true
 }
 
 /** 内存图片缓存上限 12 MiB；HTTPS 公网、3 MiB 响应上限，无登录头/无自动重试。 */
@@ -1234,8 +1212,8 @@ private data class TireReading(val pressure: Double, val temp: Double?, val leve
 private fun TireBubble(reading: TireReading, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val colors = COUITheme.colorScheme
     val tone = when (reading.level) {
-        "warn", "bad" -> colors.orangeVariant
-        else -> colors.greenVariant
+        "warn", "bad" -> colors.error
+        else -> colors.primary
     }
     Row(
         modifier = modifier
@@ -1255,21 +1233,22 @@ private fun TireBubble(reading: TireReading, modifier: Modifier = Modifier, onCl
 
 /** 顶栏带数量的图标按钮：默认只在有异常/未读时才由外部条件渲染，数量叠在图标右上角。 */
 @Composable
-private fun HomeBadgedIcon(icon: ImageVector, count: Int, description: String, onClick: () -> Unit) {
+private fun HomeBadgedIcon(icon: ImageVector, count: Int, description: String, warning: Boolean = false, onClick: () -> Unit) {
+    val colors = COUITheme.colorScheme
     Box {
         IconButton(onClick = onClick) { Icon(icon, description) }
         if (count > 0) Box(
             modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
                 .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
                 .clip(CircleShape)
-                .background(Color(0xFFE5484D))
+                .background(if (warning) colors.error else colors.primary)
                 .padding(horizontal = 3.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = if (count > 99) "99+" else count.toString(),
                 style = COUITheme.textStyles.bodyXS,
-                color = Color.White,
+                color = if (warning) colors.onError else colors.onPrimary,
                 maxLines = 1,
             )
         }

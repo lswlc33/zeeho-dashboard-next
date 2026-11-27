@@ -502,22 +502,22 @@ private fun CaptureStepCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier.size(22.dp).clip(CircleShape)
-                        .background(COUITheme.colorScheme.primary.copy(alpha = 0.16f)),
+                        .background(COUITheme.colorScheme.containerThemeHalftone),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(index.toString(), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.primary)
+                    Text(index.toString(), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelPrimary)
                 }
                 Text(title, style = COUITheme.textStyles.headlineS, maxLines = 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (!badge.isNullOrBlank()) {
-                    // 状态徽标：正常态主题色，异常/关闭态灰。
-                    val tone = if (badgeOk) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary
+                    // 状态徽标：普通态浅主题容器配主文字，关闭态中性容器配次文字。
+                    val tone = if (badgeOk) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelSecondary
                     Text(
                         badge,
                         style = COUITheme.textStyles.bodyXS,
                         color = tone,
                         modifier = Modifier.clip(CircleShape)
-                            .background(tone.copy(alpha = 0.14f))
+                            .background(if (badgeOk) COUITheme.colorScheme.containerThemeHalftone else COUITheme.colorScheme.container8)
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
@@ -526,7 +526,7 @@ private fun CaptureStepCard(
                 Text(hint, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
             }
             if (!error.isNullOrBlank()) {
-                Text(error, style = COUITheme.textStyles.bodyXS, color = androidx.compose.ui.graphics.Color(0xFFE05B5B))
+                Text(error, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.error)
             }
             content()
         }

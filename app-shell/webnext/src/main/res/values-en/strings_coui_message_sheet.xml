@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cms_title">Vehicle messages (latest 20)</string>
+    <string name="cms_refresh">Refresh vehicle messages</string>
+    <string name="cms_refreshing">Refreshing</string>
+</resources>
