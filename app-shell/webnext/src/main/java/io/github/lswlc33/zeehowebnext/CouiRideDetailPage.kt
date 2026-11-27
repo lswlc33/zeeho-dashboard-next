@@ -166,6 +166,8 @@ fun CouiRideDetailPage(
     // 均速照原版：时长 > 0 才算，否则给「—」而不是 0。
     val avgSpeed = if (minutes != null && minutes > 0 && miles != null) miles / (minutes / 60.0) else null
     val speedPoints = remember(speedSamples) { speedSamples.sortedBy { it.timeMs } }
+    val tripBounds = remember(start, end, speedPoints) { rideDetailBounds(start, end, speedPoints) }
+    val energyUsed = remember(socPoints, tripBounds) { tripBounds?.let { rideChartEnergyUsed(socPoints, it) } }
     // 原版 tripTitle：单次行程通常同一天，只显示 HH:mm；跨天才带完整日期。
     val sameDay = start != null && end != null && start.toLocalDate() == end.toLocalDate()
     val title = if (start != null && end != null) stringResource(R.string.rd_time_range,
@@ -227,15 +229,24 @@ fun CouiRideDetailPage(
             item(key = "ride_speed") {
                 Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     Column(Modifier.fillMaxWidth()) {
-                        CouiRideHistoryChart(speed = speedPoints, soc = socPoints)
-                        val sampled = socPoints.mapNotNull { it.value }
-                        val first = sampled.firstOrNull()
-                        val last = sampled.lastOrNull()
-                        if (first != null && last != null && sampled.size >= 2) {
-                            val legend = if (last <= first) stringResource(R.string.rd_soc_used,
-                                kotlin.math.round(first - last).toInt(), kotlin.math.round(first).toInt(), kotlin.math.round(last).toInt())
-                            else stringResource(R.string.rd_soc_change, kotlin.math.round(first).toInt(), kotlin.math.round(last).toInt())
-                            BasicComponent(summary = legend)
+                        CouiRideHistoryChart(speed = speedPoints, soc = socPoints) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                RideMetricValue(
+                                    label = stringResource(R.string.rd_avg_speed),
+                                    value = avgSpeed?.let { couiHistoryNumber(it, 1) } ?: stringResource(R.string.ch_no_value),
+                                    unit = if (avgSpeed == null) "" else stringResource(R.string.ch_kmh),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                RideMetricValue(
+                                    label = stringResource(R.string.rd_trip_energy),
+                                    value = energyUsed?.let { couiHistoryNumber(it, 1) } ?: stringResource(R.string.ch_no_value),
+                                    unit = if (energyUsed == null) "" else stringResource(R.string.ch_percent),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -271,23 +282,6 @@ fun CouiRideDetailPage(
                                         summary = toAddress.ifBlank { stringResource(R.string.rd_no_address) }) }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-            if (socPoints.isNotEmpty()) item(key = "ride_soc") {
-                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    Column {
-                        CouiHistoryChart(title = stringResource(R.string.rd_soc_chart), unit = stringResource(R.string.ch_percent),
-                            points = socPoints, label = stringResource(R.string.rd_soc_chart), fixedMin = 0.0, fixedMax = 100.0,
-                            maxGapMs = 10 * 60_000L)
-                        val sampled = socPoints.mapNotNull { it.value }
-                        if (sampled.size >= 2) {
-                            val energyUsed = (sampled.first() - sampled.last()).coerceAtLeast(0.0)
-                            RideMetricCard(cells = listOf(
-                                Triple(stringResource(R.string.rd_avg_speed), avgSpeed?.let { couiHistoryNumber(it, 1) } ?: stringResource(R.string.ch_no_value), stringResource(R.string.ch_kmh)),
-                                Triple(stringResource(R.string.rd_trip_energy), couiHistoryNumber(energyUsed, 0), stringResource(R.string.ch_percent)),
-                            ))
                         }
                     }
                 }
@@ -413,6 +407,18 @@ private fun RideStaticTrackPreview(
 
 /** 原版 ride-primary-grid / ride-secondary-two：2 列指标格，上小标题下大数值 + 单位。 */
 @Composable
+private fun RideMetricValue(label: String, value: String, unit: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+        }
+    }
+}
+
+@Composable
 private fun RideMetricCard(cells: List<Triple<String, String, String>>) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -452,8 +458,8 @@ private fun rideDetailIdentity(state: CouiState): List<String> {
 }
 
 /**
- * 本段行程的电量采样：只保留本机 BatteryHistory 在行程内的真实毫秒读数。
- * 无效 SOC 保留为空点供绘图断线，不向行程边缘补点，也不重算双电 SOC。
+ * 本段行程的电量采样：读取行程起止前后各 10 分钟的本机真实毫秒读数。
+ * 扩展窗口只补充已有采样，不插值、不合成、不重算双电 SOC；无效值仍作为断点。
  * 返回 null 表示本机读不到（没有车辆会话/记录不可用），空列表表示窗口内没有采样。
  */
 private suspend fun rideDetailSocSpan(
@@ -470,14 +476,12 @@ private suspend fun rideDetailSocSpan(
     // 起止时间优先用接口给的本地墙钟；接口没给才退回轨迹首末点的毫秒时间戳。
     val clockStart = rideDetailClock(record.optString("startTime"))
     val clockEnd = rideDetailClock(record.optString("endTime"))
-    val startMs = clockStart?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-        ?: speedSamples.firstOrNull()?.timeMs
-        ?: return@withContext null
-    val endMs = clockEnd?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
-        ?: speedSamples.lastOrNull()?.timeMs
-        ?: return@withContext null
-    if (endMs <= startMs) return@withContext null
-    val report = runCatching { JSONObject(BatteryHistory.spanReport(context, session.vin, startMs, endMs)) }
+    val bounds = rideDetailBounds(clockStart, clockEnd, speedSamples) ?: return@withContext null
+    val tripStartMs = bounds.first
+    val tripEndMs = bounds.last
+    val windowStartMs = (tripStartMs - 10 * 60_000L).coerceAtLeast(1L)
+    val windowEndMs = tripEndMs + 10 * 60_000L
+    val report = runCatching { JSONObject(BatteryHistory.spanReport(context, session.vin, windowStartMs, windowEndMs)) }
         .getOrNull() ?: return@withContext null
     if (!report.optBoolean("ok", false)) return@withContext null
     val rows = report.optJSONArray("points") ?: return@withContext listOf()
@@ -488,11 +492,18 @@ private suspend fun rideDetailSocSpan(
         val time = rideDetailMillis(row?.opt("t"))
         if (time == null) { gapBefore = true; continue }
         val soc = rideDetailNumber(row?.opt("soc"))?.takeIf { it in 0.0..100.0 }
-        if (time in startMs..endMs) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore)
+        if (time in windowStartMs..windowEndMs) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore)
         gapBefore = false
     }
     if (!NativeStore.sameVehicle(context, session)) return@withContext null
-    rideChartRows(samples, 0.0, 100.0)
+    rideChartEdgeSamples(rideChartRows(samples, 0.0, 100.0), bounds)
+}
+
+private fun rideDetailBounds(start: LocalDateTime?, end: LocalDateTime?, speed: List<CouiHistoryPoint>): LongRange? {
+    val zone = ZoneId.systemDefault()
+    val from = start?.atZone(zone)?.toInstant()?.toEpochMilli() ?: speed.minOfOrNull { it.timeMs } ?: return null
+    val to = end?.atZone(zone)?.toInstant()?.toEpochMilli() ?: speed.maxOfOrNull { it.timeMs } ?: return null
+    return (from..to).takeIf { to > from }
 }
 
 /** 原版 model.js trips()：ridetrack_v2 的 data[].historyList[] 摊平成行程段，按开始时间倒序。 */

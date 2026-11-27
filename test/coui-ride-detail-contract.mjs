@@ -39,15 +39,20 @@ assert.match(detail, /CouiRideHistoryChart\(speed = speedPoints, soc = socPoints
 assert.doesNotMatch(detail, /item\(key = "ride_soc"\)/);
 assert.match(chart, /speedValues.isEmpty\(\) && socValues.isEmpty\(\)/);
 assert.match(chart, /rideChartRows\(soc, 0.0, 100.0\)/);
-assert.match(chart, /drawSeries\(plottedSoc, socColor, 100.0, dashed = true\)/);
+assert.ok(chart.includes('drawSeries(plottedSoc, socColor, 100.0)'));
+assert.ok(chart.includes('drawChartFit(segment.map'));
+assert.ok(!chart.includes('dashPathEffect'));
 assert.match(chart, /speedSegments.map \{ downsample\(it, budget\) \}/);
 assert.match(chart, /socSegments.map \{ downsample\(it, budget\) \}/);
 assert.match(chart, /RideChartLegend\(speedLabel, speedUnit, speedColor\)/);
-assert.match(chart, /RideChartLegend\(socLabel, socUnit, socColor, dashed = true\)/);
+assert.ok(chart.includes('RideChartLegend(socLabel, socUnit, socColor)'));
 const socProjection = slice(detail, 'private suspend fun rideDetailSocSpan(', '/** 原版 model.js trips()');
-assert.match(socProjection, /BatteryHistory.spanReport\(context, session.vin, startMs, endMs\)/);
+assert.ok(socProjection.includes('BatteryHistory.spanReport(context, session.vin, windowStartMs, windowEndMs)'));
+assert.ok(socProjection.includes('tripStartMs - 10 * 60_000L'));
+assert.ok(socProjection.includes('tripEndMs + 10 * 60_000L'));
 assert.match(socProjection, /rideDetailMillis\(row\?\.opt\("t"\)\)/);
-assert.match(socProjection, /if \(time in startMs\.\.endMs\) samples \+= CouiHistoryPoint\(time, soc, gapBefore = gapBefore\)/);
+assert.ok(socProjection.includes('if (time in windowStartMs..windowEndMs) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore)'));
+assert.ok(socProjection.includes('rideChartEdgeSamples(rideChartRows(samples, 0.0, 100.0), bounds)'));
 assert.doesNotMatch(socProjection, /val before|val after|inRange.size|soc \/ 2|soc \* 2/);
 assert.match(privacy, /zeeho.map-visibility.v1/);
 const preview = slice(detail, 'private fun RideStaticTrackPreview(', '/** 原版 ride-primary-grid');
@@ -87,6 +92,17 @@ const fixtures = [
   '    CouiHistoryPoint(epoch + 3500, null), CouiHistoryPoint(epoch + 4500, 80.0), CouiHistoryPoint(epoch + 5500, 101.0)), 0.0, 100.0)',
   '  check(battery.map { it.value } == listOf(82.0, 81.5, null, 80.0, null)) // raw dual-battery SOC remains unchanged',
   '  val times = rideChartTimes(speed, battery)',
+  '  val bounds = (epoch + 500)..(epoch + 2500)',
+  '  val extended = listOf(5L, 10L, 15L).map { CouiHistoryPoint(epoch + it, 95.0) } + battery',
+  '  val chartRows = rideChartEdgeSamples(extended, bounds)',
+  '  check(chartRows.map { it.timeMs - epoch } == listOf(10L, 15L, 500L, 2500L, 3500L, 4500L))',
+  '  check(rideChartEnergyUsed(chartRows, bounds) == 0.5)',
+  '  check(rideChartEnergyUsed(chartRows, (epoch + 500)..(epoch + 500)) == null)',
+  '  val sparse = listOf(CouiHistoryPoint(epoch + 1, 84.0), CouiHistoryPoint(epoch + 2, 83.0), CouiHistoryPoint(epoch + 3, null)) + battery + CouiHistoryPoint(epoch + 6000, 79.0)',
+  '  check(rideChartEdgeSamples(sparse, bounds).map { it.timeMs - epoch } == listOf(1L, 2L, 3L, 500L, 2500L, 3500L, 4500L, 5500L, 6000L))',
+  '  check(rideChartEnergyUsed(sparse, (epoch + 500)..(epoch + 4500)) == null)',
+  '  check(rideChartEnergyUsed(chartRows, (epoch + 500)..(epoch + 400000)) == null)',
+  '  check(rideChartEnergyUsed(listOf(CouiHistoryPoint(epoch + 500, 80.0), CouiHistoryPoint(epoch + 2500, 82.0)), bounds) == null)',
   '  check(times == listOf(epoch, epoch + 500, epoch + 1750, epoch + 2500, epoch + 3500, epoch + 4500, epoch + 5500))',
   '  check(rideChartTimeFraction(epoch + 1750, epoch, epoch + 5500) == 1750.0 / 5500.0)',
   '  check(rideChartTimeFraction(epoch, epoch, epoch) == 0.5)',

@@ -18,10 +18,14 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
     private var fixesOnly = false
     private var dualOnly = false
     private var refactorOnly = false
+    private var rideChartOnly = false
+    private var batteryChartOnly = false
     override fun onCreate(arguments: Bundle?) {
         fixesOnly = arguments?.getString("suite") == "fixes"
         dualOnly = arguments?.getString("suite") == "dual"
         refactorOnly = arguments?.getString("suite") == "refactor"
+        rideChartOnly = arguments?.getString("suite") == "ride-chart"
+        batteryChartOnly = arguments?.getString("suite") == "battery-chart"
         super.onCreate(arguments)
         start()
     }
@@ -29,6 +33,11 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
         var host: AppWidgetHost? = null
         try {
             check(targetContext.packageName == "io.github.lswlc33.zeehocoui.featureprobe")
+            if (rideChartOnly || batteryChartOnly) {
+                if (rideChartOnly) runRideChartProbes() else runBatteryChartProbes()
+                finish(0, Bundle().apply { putString("stream", report.toString()) })
+                return
+            }
             if (refactorOnly) {
                 runRefactorProbes()
                 finish(0, Bundle().apply { putString("stream", report.toString()) })
@@ -122,6 +131,130 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
             host?.deleteHost()
         }
     }
+    private fun runRideChartProbes() {
+        val chartTitle = s(R.string.rdv_speed_soc_chart)
+        val energy = s(R.string.rd_trip_energy)
+        val average = s(R.string.rd_avg_speed)
+        val preview = s(R.string.rdv_preview_accessibility)
+        val elapsedStart = targetContext.getString(R.string.ctr_elapsed, "0:00:00", "0:01:00")
+        fun rate(value: Double) = targetContext.getString(R.string.ctr_rate_value, couiHistoryNumber(value, 1))
+        fun chart(count: Int) = targetContext.getString(R.string.ch_chart_accessibility, chartTitle, count)
+        for (dark in listOf(false, true)) {
+            val mode = if (dark) "dark" else "light"
+            for (missing in listOf(false, true)) {
+                val variant = if (missing) "missing" else "duplicate"
+                screen(if (missing) "ride-soc-missing" else "ride-soc", dark) { activity ->
+                    // Six speeds; two SOC edge samples on each side plus five valid in-trip times.
+                    val desc = chart(if (missing) 6 else 15)
+                    scrollTo(desc)
+                    requireText(desc)
+                    requireText(s(R.string.rd_soc_chart) + " (" + s(R.string.ch_percent) + ")")
+                    capture("ride-chart-" + variant + "-" + mode)
+                    scrollTo(energy)
+                    val energyBounds = visibleBounds(energy)
+                    val averages = nodes().filter { it.isVisibleToUser && it.text?.toString() == average }
+                    check(averages.any { node ->
+                        val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                        bounds.right < energyBounds.left && kotlin.math.abs(bounds.centerY() - energyBounds.centerY()) < bounds.height()
+                    }) { "Expected Average speed beside Trip energy used, under the chart" }
+                    val expected = if (missing) s(R.string.ch_no_value) else couiHistoryNumber(4.0, 1)
+                    check(nodes().any { node ->
+                        val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+                        node.isVisibleToUser && node.text?.toString() == expected &&
+                            bounds.left == energyBounds.left && bounds.top in energyBounds.bottom..energyBounds.bottom + energyBounds.height() * 2
+                    }) { "Wrong trip energy for " + variant + "; visible=" + allTexts().joinToString("; ") }
+                    capture("ride-summary-" + variant + "-" + mode)
+                    if (!missing) {
+                        scrollTo(s(R.string.rdv_expand_track))
+                        click(s(R.string.rdv_expand_track))
+                        scrollTo(preview)
+                        val expectedHeight = (200 * targetContext.resources.displayMetrics.density).toInt()
+                        var stableBounds: android.graphics.Rect? = null
+                        var stableFrames = 0
+                        eventually {
+                            val bounds = runCatching { visibleBounds(preview) }.getOrNull()
+                                ?.takeIf { it.height() >= expectedHeight - 2 }
+                            stableFrames = if (bounds != null && bounds == stableBounds) stableFrames + 1 else 0
+                            stableBounds = bounds
+                            stableFrames >= 3
+                        }
+                        val map = checkNotNull(stableBounds)
+                        // The lower part may contain the tile retry control; tap the route surface itself.
+                        tapAt(map.exactCenterX(), map.top + map.height() * 0.25f)
+                        requireText(s(R.string.ctr_title))
+                        requireText(elapsedStart)
+                        requireText(s(R.string.ctr_play))
+                        scrollTo(rate(1.0), inReplayPanel = true)
+                        tap(rate(1.0))
+                        requireText(rate(1.5))
+                        capture("ride-rate-menu-" + mode)
+                        tap(rate(1.5))
+                        eventually { allTexts().contains(rate(1.5)) && !allTexts().contains(rate(0.5)) }
+                        scrollTo(s(R.string.ctr_replay), up = true, inReplayPanel = true)
+                        tap(s(R.string.ctr_replay))
+                        requireText(s(R.string.ctr_pause))
+                        eventually { allTexts().none { it.contains(elapsedStart) } }
+                        tap(s(R.string.ctr_pause))
+                        requireText(s(R.string.ctr_play))
+                        capture("ride-replay-" + mode)
+                        check(activity.unexpectedFixtureRequests.isEmpty())
+                    }
+                }
+            }
+            report.append("PASS real ride SOC duplicate/missing, inline average/energy, preview tap, rate popup and replay ").append(mode).append('\n')
+        }
+    }
+
+    private fun runBatteryChartProbes() {
+        fun number(value: Double, digits: Int = 1) = couiHistoryNumber(value, digits)
+        fun fitted(soc: Int, voltage: Double) = targetContext.getString(R.string.cb_ocv_probe, soc.toString(), number(voltage))
+        val idle = s(R.string.cb_ocv_soc_axis)
+        val cell = targetContext.getString(R.string.cb_ocv_cell, number(3.75, 3))
+        screen("battery-ocv", false) { activity ->
+            scrollTo(idle)
+            requireText(fitted(20, 64.0))
+            requireText(fitted(50, 75.0))
+            requireText(fitted(70, 75.0))
+            requireText(fitted(90, 84.0))
+            capture("battery-ocv-fit")
+            val lo = visibleBounds(number(64.0) + " V")
+            // Axis labels occupy a row below the plot. The two fitted points share one X coordinate.
+            val axis = nodes().filter { it.isVisibleToUser && it.text?.toString() == number(84.0) + " V" }
+                .map { android.graphics.Rect().also(it::getBoundsInScreen) }
+                .first { it.top == lo.top }
+            val density = targetContext.resources.displayMetrics.density
+            val inset = 6f * density
+            val x = lo.left + inset + 0.55f * (axis.right - lo.left - 2 * inset)
+            val bottom = lo.top - inset
+            val height = 180f * density - 2 * inset
+            val from = bottom - height * 0.50f
+            val to = bottom - height * 0.70f
+            val down = SystemClock.uptimeMillis()
+            fun pointer(action: Int, y: Float) {
+                val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                try { sendPointerSync(event) } finally { event.recycle() }
+            }
+            pointer(android.view.MotionEvent.ACTION_DOWN, from)
+            try {
+                requireText(fitted(50, 75.0) + cell)
+                capture("battery-ocv-long-press")
+                repeat(10) {
+                    SystemClock.sleep(25)
+                    pointer(android.view.MotionEvent.ACTION_MOVE, from + (to - from) * (it + 1) / 10f)
+                }
+                requireText(fitted(70, 75.0) + cell)
+                capture("battery-ocv-drag")
+            } finally { pointer(android.view.MotionEvent.ACTION_UP, to) }
+            requireText(idle)
+            check(activity.unexpectedFixtureRequests.isEmpty())
+        }
+        screen("charge-chart", false) {
+            requireText(targetContext.getString(R.string.ch_chart_accessibility, "SOC", 7))
+            capture("charge-chart-narrow-portrait")
+        }
+    }
+
     private fun runRefactorProbes() {
         val messagePrefs = targetContext.getSharedPreferences("coui_message_reads", 0)
         val user = CouiFeatureCompletionActivity.SYNTHETIC_MESSAGE_USER
@@ -504,17 +637,23 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
         check(condition()) { "Timed out waiting for local state" }
     }
     private fun requireText(text: String) {
-        eventually { allTexts().any { it.contains(text) } }
+        repeat(30) {
+            if (allTexts().any { it.contains(text) }) return
+            SystemClock.sleep(100)
+        }
+        check(allTexts().any { it.contains(text) }) { "Expected text: " + text }
     }
-    private fun scrollTo(text: String, up: Boolean = false) {
+    private fun scrollTo(text: String, up: Boolean = false, inReplayPanel: Boolean = false) {
         repeat(12) {
             if (nodes().any { (it.text?.toString() ?: it.contentDescription?.toString()).orEmpty().contains(text) && android.graphics.Rect().also(it::getBoundsInScreen).let { bounds -> !bounds.isEmpty && bounds.centerY() in 100..(targetContext.resources.displayMetrics.heightPixels - 150) } }) return
             run {
                 val metrics = targetContext.resources.displayMetrics
                 // Ride charts own in-card gestures; scroll through the outer list gutter.
-                val x = if (fixesOnly || refactorOnly) metrics.widthPixels * 0.025f else metrics.widthPixels / 2f
-                val from = metrics.heightPixels * if (up) 0.28f else 0.78f
-                val to = metrics.heightPixels * if (up) 0.78f else 0.28f
+                val x = if (inReplayPanel) metrics.widthPixels * 0.50f else if (fixesOnly || refactorOnly || rideChartOnly || batteryChartOnly) metrics.widthPixels * 0.025f else metrics.widthPixels / 2f
+                val top = if (inReplayPanel) 0.60f else 0.28f
+                val bottom = if (inReplayPanel) 0.88f else 0.78f
+                val from = metrics.heightPixels * if (up) top else bottom
+                val to = metrics.heightPixels * if (up) bottom else top
                 val down = SystemClock.uptimeMillis()
                 fun send(action: Int, y: Float) {
                     val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
@@ -543,6 +682,21 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
         }
         SystemClock.sleep(400)
     }
+    private fun tap(text: String) {
+        val bounds = visibleBounds(text)
+        tapAt(bounds.exactCenterX(), bounds.exactCenterY())
+    }
+    private fun tapAt(x: Float, y: Float) {
+        val down = SystemClock.uptimeMillis()
+        for (action in intArrayOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                x, y, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { sendPointerSync(event) } finally { event.recycle() }
+            SystemClock.sleep(50)
+        }
+        SystemClock.sleep(350)
+    }
     private fun capture(name: String) {
         val target = File(targetContext.getExternalFilesDir(null), "feature-completion/" + name + ".png")
         target.parentFile?.mkdirs()
@@ -570,7 +724,7 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
                 report.append("PASS rendered dark basemap notice background\n")
             }
         } finally { bitmap.recycle() }
-        if (refactorOnly) {
+        if (refactorOnly || rideChartOnly || batteryChartOnly) {
             val tree = org.json.JSONArray()
             nodes().forEach { node ->
                 val bounds = android.graphics.Rect().also(node::getBoundsInScreen)

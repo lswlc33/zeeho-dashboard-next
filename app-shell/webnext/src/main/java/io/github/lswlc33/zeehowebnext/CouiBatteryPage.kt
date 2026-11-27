@@ -1,8 +1,7 @@
 package io.github.lswlc33.zeehowebnext
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,10 +19,11 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.abs
 
 /** 电池详情：电池健康、电量历史、OCV、逐次充电，顺序与旧面板一致。 */
 @Composable
@@ -186,7 +186,13 @@ internal fun couiBatteryPoints(array: JSONArray?, key: String, bucketed: Boolean
 private fun BatteryOcvCard(result: JSONObject?, limited: Boolean, series: Int) {
     BatteryCard {
         BatteryHeading(stringResource(R.string.cb_ocv), stringResource(R.string.cb_ocv_sub))
-        val curve = result?.optJSONArray("curve")?.couiObjects().orEmpty()
+        val curve = remember(result) {
+            result?.optJSONArray("curve")?.couiObjects().orEmpty().mapNotNull { row ->
+                val voltage = historyNumber(row.opt("fitV")) ?: historyNumber(row.opt("v")) ?: return@mapNotNull null
+                val soc = historyNumber(row.opt("soc"))?.takeIf { it in 0.0..100.0 } ?: return@mapNotNull null
+                BatteryOcvPoint(soc, voltage)
+            }
+        }
         if (curve.isEmpty()) Text(stringResource(R.string.cb_ocv_wait), style = COUITheme.textStyles.bodyS)
         else {
             BatteryOcvChart(curve, series)
@@ -203,67 +209,124 @@ private fun BatteryOcvCard(result: JSONObject?, limited: Boolean, series: Int) {
     }
 }
 
-@Composable
-private fun BatteryOcvChart(curve: List<JSONObject>, series: Int) {
-    // 与原版 OCV 图一致：横轴整包电压、纵轴 SOC，优先显示单调拟合值。
-    val valid = curve.mapNotNull { row ->
-        val v = historyNumber(row.opt("fitV")) ?: historyNumber(row.opt("v")) ?: return@mapNotNull null
-        val soc = historyNumber(row.opt("soc"))?.takeIf { it in 0.0..100.0 } ?: return@mapNotNull null
-        JSONObject(row.toString()).put("v", v).put("soc", soc)
-    }
-    if (valid.isEmpty()) return
-    val colors = COUITheme.colorScheme
-    var selected by remember(curve) { mutableStateOf<Int?>(null) }
-    val values = valid.map { it.optDouble("v") }
-    val low = values.minOrNull() ?: 0.0
-    val high = values.maxOrNull() ?: low
-    val pad = maxOf(0.5, (high - low) * 0.12)
-    val lo = low - pad
-    val hi = high + pad
-    val point = selected?.let { valid.getOrNull(it) }
-    if (point != null) Text(
-        stringResource(R.string.cb_ocv_probe, point.batteryValue("soc", 0), point.batteryValue("v", 1)) +
-            if (series > 0) stringResource(R.string.cb_ocv_cell, couiHistoryNumber(point.optDouble("v") / series, 3)) else "",
-        style = COUITheme.textStyles.bodyS,
-        color = colors.labelSecondary,
-    )
-    Canvas(Modifier.fillMaxWidth().height(180.dp)
-        .pointerInput(valid) { detectTapGestures(onPress = { pos ->
-            selected = valid.indices.minByOrNull { abs((valid[it].optDouble("v") - lo) / (hi - lo) * size.width - pos.x) }
-            tryAwaitRelease(); selected = null
-        }) }
-        .pointerInput(valid) { detectDragGestures(onDragStart = { pos ->
-            selected = valid.indices.minByOrNull { abs((valid[it].optDouble("v") - lo) / (hi - lo) * size.width - pos.x) }
-        }, onDragEnd = { selected = null }, onDragCancel = { selected = null }) { change, _ ->
-            selected = valid.indices.minByOrNull { abs((valid[it].optDouble("v") - lo) / (hi - lo) * size.width - change.position.x) }
-        } }) {
-        for (i in 0..4) {
-            val y = size.height * i / 4
-            drawLine(colors.divider, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+private data class BatteryOcvPoint(val soc: Double, val voltage: Double)
+
+private fun batteryOcvIntegerPoints(curve: List<BatteryOcvPoint>): List<BatteryOcvPoint> = buildList {
+    curve.zipWithNext().forEach { (a, b) ->
+        for (soc in kotlin.math.ceil(a.soc).toInt() until kotlin.math.ceil(b.soc).toInt()) {
+            if (soc <= a.soc || soc >= b.soc) continue
+            val fraction = (soc - a.soc) / (b.soc - a.soc)
+            // Invert the SOC coordinate of the same cubic that is drawn below.
+            var low = 0.0
+            var high = 1.0
+            repeat(22) {
+                val t = (low + high) / 2.0
+                if (t * t * (3.0 - 2.0 * t) < fraction) low = t else high = t
+            }
+            val t = (low + high) / 2.0
+            val u = 1.0 - t
+            add(BatteryOcvPoint(soc.toDouble(), a.voltage + (b.voltage - a.voltage) * (1.5 * u * t + t * t * t)))
         }
-        val positions = valid.map { Offset(((it.optDouble("v") - lo) / (hi - lo) * size.width).toFloat(),
-            (size.height * (1 - it.optDouble("soc") / 100)).toFloat()) }
+    }
+}
+
+@Composable
+private fun BatteryOcvPoint.label(): String = stringResource(
+    R.string.cb_ocv_probe, couiHistoryNumber(soc, 0), couiHistoryNumber(voltage, 1),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColumnScope.BatteryOcvChart(curve: List<BatteryOcvPoint>, series: Int) {
+    val colors = COUITheme.colorScheme
+    val haptic by rememberUpdatedState(rememberCouiHaptic())
+    var selected by remember(curve) { mutableStateOf<Int?>(null) }
+    val low = curve.minOf { it.voltage }
+    val high = curve.maxOf { it.voltage }
+    // 仅在电压全相同时扩展量程，让点居中并避免零宽量程。
+    val lo = if (low == high) low - 0.1 else low
+    val hi = if (low == high) high + 0.1 else high
+    val markerInset = 6.dp
+    val integerPoints = remember(curve) { batteryOcvIntegerPoints(curve) }
+    val probePoints = remember(curve, integerPoints) { curve + integerPoints }
+
+    fun positions(values: List<BatteryOcvPoint>, width: Float, height: Float, inset: Float): List<Offset> {
+        val xInset = inset.coerceAtMost(width / 2f)
+        val yInset = inset.coerceAtMost(height / 2f)
+        return values.map { point ->
+            Offset(
+                xInset + ((point.voltage - lo) / (hi - lo)).toFloat() * (width - 2f * xInset),
+                yInset + (1 - point.soc / 100).toFloat() * (height - 2f * yInset),
+            )
+        }
+    }
+
+    Canvas(
+        Modifier.fillMaxWidth().height(180.dp).pointerInput(probePoints) {
+            fun pick(position: Offset) {
+                val points = positions(probePoints, size.width.toFloat(), size.height.toFloat(), markerInset.toPx())
+                // 单调拟合可能让多个 SOC 桶共用同一电压，按二维距离选择。
+                selected = points.indices.minByOrNull { (points[it] - position).getDistanceSquared() }
+            }
+            detectDragGesturesAfterLongPress(
+                onDragStart = { position ->
+                    pick(position)
+                    haptic(CouiHapticEffect.Switch)
+                },
+                onDrag = { change, _ -> pick(change.position) },
+                onDragEnd = { selected = null },
+                onDragCancel = { selected = null },
+            )
+        },
+    ) {
+        val inset = markerInset.toPx()
+        val left = inset.coerceAtMost(size.width / 2f)
+        val right = size.width - left
+        val top = inset.coerceAtMost(size.height / 2f)
+        val bottom = size.height - top
+        for (i in 0..4) {
+            val y = top + (bottom - top) * i / 4f
+            drawLine(colors.divider, Offset(left, y), Offset(right, y), 1.dp.toPx())
+        }
+        val points = positions(curve, size.width, size.height, inset)
         val line = Path().apply {
-            moveTo(positions.first().x, positions.first().y)
-            positions.zipWithNext().forEach { (a, b) ->
+            moveTo(points.first().x, points.first().y)
+            points.zipWithNext().forEach { (a, b) ->
                 val middle = (a.x + b.x) / 2
                 cubicTo(middle, a.y, middle, b.y, b.x, b.y)
             }
         }
         drawPath(line, colors.primary, style = Stroke(2.dp.toPx()))
-        // 每个真实拟合点都保留可见标记，便于读取现有 5% SOC 桶的具体值。
-        positions.forEach { p -> drawCircle(colors.primary.copy(alpha = 0.72f), 2.5.dp.toPx(), p) }
-        selected?.let { positions.getOrNull(it) }?.let { p ->
-            drawLine(colors.labelTertiary, Offset(p.x, 0f), Offset(p.x, size.height), 1.dp.toPx())
-            drawCircle(colors.primary, 4.dp.toPx(), p)
+        val integerMarks = positions(integerPoints, size.width, size.height, inset)
+        val probe = selected?.let { if (it < points.size) points[it] else integerMarks.getOrNull(it - points.size) }
+        if (probe != null) drawLine(colors.labelTertiary, Offset(probe.x, top), Offset(probe.x, bottom), 1.dp.toPx())
+        integerMarks.forEach { point -> drawCircle(colors.primary, radius = 1.25.dp.toPx(), center = point) }
+        points.forEach { point ->
+            drawCircle(colors.primary, radius = 3.5.dp.toPx(), center = point)
+            drawCircle(colors.surface, radius = 2.dp.toPx(), center = point)
         }
+        if (probe != null) drawCircle(colors.primary, radius = 5.dp.toPx(), center = probe)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(couiHistoryNumber(lo, 1) + " V", style = COUITheme.textStyles.bodyS)
         Text(couiHistoryNumber(hi, 1) + " V", style = COUITheme.textStyles.bodyS)
     }
-    Text(stringResource(R.string.cb_ocv_soc_axis), style = COUITheme.textStyles.bodyS,
-        color = colors.labelSecondary)
+    // 探针读数在画布下方，避免手势开始时改变图表位置。
+    val probe = selected?.let { probePoints.getOrNull(it) }
+    val caption = if (probe == null) stringResource(R.string.cb_ocv_soc_axis) else {
+        probe.label() + if (series > 0) stringResource(R.string.cb_ocv_cell, couiHistoryNumber(probe.voltage / series, 3)) else ""
+    }
+    Text(caption, style = COUITheme.textStyles.bodyS, color = if (probe == null) colors.labelSecondary else colors.primary)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        curve.forEachIndexed { index, point ->
+            Text(point.label(), style = COUITheme.textStyles.bodyS,
+                color = if (index == selected) colors.primary else colors.labelSecondary)
+        }
+    }
 }
 
 internal fun JSONObject.batteryValue(key: String, digits: Int = 1): String = historyNumber(opt(key))?.let { couiHistoryNumber(it, digits) } ?: "—"

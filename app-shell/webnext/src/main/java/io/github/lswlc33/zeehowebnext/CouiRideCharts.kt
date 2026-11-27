@@ -18,7 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -42,6 +41,7 @@ internal fun CouiRideHistoryChart(
     speed: List<CouiHistoryPoint>,
     soc: List<CouiHistoryPoint>,
     modifier: Modifier = Modifier,
+    summary: @Composable () -> Unit,
 ) {
     val speedRows = remember(speed) { rideChartRows(speed, 0.0) }
     val socRows = remember(soc) { rideChartRows(soc, 0.0, 100.0) }
@@ -66,7 +66,7 @@ internal fun CouiRideHistoryChart(
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             RideChartLegend(speedLabel, speedUnit, speedColor)
-            RideChartLegend(socLabel, socUnit, socColor, dashed = true)
+            RideChartLegend(socLabel, socUnit, socColor)
         }
         if (speedValues.isEmpty() && socValues.isEmpty()) {
             BasicComponent(summary = stringResource(R.string.ch_no_samples))
@@ -80,14 +80,14 @@ internal fun CouiRideHistoryChart(
             val density = LocalDensity.current
             val labelStyle = androidx.compose.ui.text.TextStyle(fontSize = COUITheme.textStyles.bodyXS.fontSize)
             val measurer = rememberTextMeasurer()
-            val leftPad = speedTicks.maxOf { measurer.measure(it, labelStyle).size.width }.toFloat() + with(density) { 10.dp.toPx() }
-            val rightPad = socTicks.maxOf { measurer.measure(it, labelStyle).size.width }.toFloat() + with(density) { 10.dp.toPx() }
+            val leftPad = speedTicks.maxOf { measurer.measure(it, labelStyle).size.width }.toFloat() + with(density) { 6.dp.toPx() }
+            val rightPad = socTicks.maxOf { measurer.measure(it, labelStyle).size.width }.toFloat() + with(density) { 6.dp.toPx() }
             var canvasSize by remember { mutableStateOf(IntSize.Zero) }
             val budget = max(8, canvasSize.width)
             // Split first: a downsampling bucket must never erase null/gap boundaries.
             val plottedSpeed = remember(speedSegments, budget) { speedSegments.map { downsample(it, budget) } }
             val plottedSoc = remember(socSegments, budget) { socSegments.map { downsample(it, budget) } }
-            Canvas(Modifier.fillMaxWidth().height(230.dp).padding(horizontal = 12.dp)
+            Canvas(Modifier.fillMaxWidth().height(230.dp)
                 .onSizeChanged { canvasSize = it }
                 .semantics { contentDescription = description }
                 .pointerInput(times, canvasSize, leftPad, rightPad) {
@@ -117,27 +117,18 @@ internal fun CouiRideHistoryChart(
                     drawLine(colors.divider, Offset(left, py), Offset(right, py), strokeWidth = 1.dp.toPx())
                     paint.textAlign = Paint.Align.RIGHT
                     paint.color = speedColor.toArgb()
-                    drawContext.canvas.nativeCanvas.drawText(speedTicks[step], left - 6.dp.toPx(), py + 4.dp.toPx(), paint)
+                    drawContext.canvas.nativeCanvas.drawText(speedTicks[step], left - 3.dp.toPx(), py + 4.dp.toPx(), paint)
                     paint.textAlign = Paint.Align.LEFT
                     paint.color = socColor.toArgb()
-                    drawContext.canvas.nativeCanvas.drawText(socTicks[step], right + 6.dp.toPx(), py + 4.dp.toPx(), paint)
+                    drawContext.canvas.nativeCanvas.drawText(socTicks[step], right + 3.dp.toPx(), py + 4.dp.toPx(), paint)
                 }
-                fun drawSeries(segments: List<List<CouiHistoryPoint>>, color: Color, high: Double, dashed: Boolean) {
-                    val dash = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 3.dp.toPx())) else null
+                fun drawSeries(segments: List<List<CouiHistoryPoint>>, color: Color, high: Double) {
                     segments.forEach { segment ->
-                        if (segment.size == 1) {
-                            val point = segment.single()
-                            drawCircle(color, 2.5.dp.toPx(), Offset(x(point.timeMs), y(point.value!!, high)))
-                        }
-                        segment.zipWithNext().forEach { (before, point) ->
-                            drawLine(color, Offset(x(before.timeMs), y(before.value!!, high)),
-                                Offset(x(point.timeMs), y(point.value!!, high)),
-                                strokeWidth = 2.dp.toPx(), pathEffect = dash)
-                        }
+                        drawChartFit(segment.map { Offset(x(it.timeMs), y(it.value!!, high)) }, color)
                     }
                 }
-                drawSeries(plottedSpeed, speedColor, speedHigh, dashed = false)
-                drawSeries(plottedSoc, socColor, 100.0, dashed = true)
+                drawSeries(plottedSpeed, speedColor, speedHigh)
+                drawSeries(plottedSoc, socColor, 100.0)
                 selectedTime?.let { time ->
                     val px = x(time)
                     drawLine(colors.labelSecondary.copy(alpha = 0.6f), Offset(px, top), Offset(px, bottom), strokeWidth = 1.dp.toPx())
@@ -151,18 +142,15 @@ internal fun CouiRideHistoryChart(
                     }
                 }
                 paint.color = colors.labelSecondary.toArgb()
-                paint.textAlign = Paint.Align.LEFT
-                drawContext.canvas.nativeCanvas.drawText(couiHistoryTime(from, short = true), left, size.height - 8.dp.toPx(), paint)
-                if (to != from) {
-                    paint.textAlign = Paint.Align.RIGHT
-                    drawContext.canvas.nativeCanvas.drawText(couiHistoryTime(to, short = true), right, size.height - 8.dp.toPx(), paint)
-                }
+                drawChartTimes(paint, from, to, left, right)
             }
-            val time = selectedTime
-            // At a probe time show only readings recorded at that exact millisecond, never a nearby SOC as simultaneous.
-            val speedValue = if (time == null) speedValues.takeIf { it.isNotEmpty() }?.average() else rideChartValueAt(speedRows, time)
-            val socValue = if (time == null) socValues.takeIf { it.isNotEmpty() }?.average() else rideChartValueAt(socRows, time)
-            BasicComponent(title = time?.let { couiHistoryTime(it) } ?: stringResource(R.string.ch_chart_average),
+        }
+        val time = selectedTime
+        if (time == null) summary() else {
+            // Probe readouts are original observations at the selected timestamp.
+            val speedValue = rideChartValueAt(speedRows, time)
+            val socValue = rideChartValueAt(socRows, time)
+            BasicComponent(title = couiHistoryTime(time),
                 summary = "$speedLabel " + (speedValue?.let { couiHistoryNumber(it, 1) } ?: noValue) + " $speedUnit · $socLabel " +
                     (socValue?.let { couiHistoryNumber(it, 1) } ?: noValue) + " $socUnit")
         }
@@ -170,11 +158,10 @@ internal fun CouiRideHistoryChart(
 }
 
 @Composable
-private fun RideChartLegend(label: String, unit: String, color: Color, modifier: Modifier = Modifier, dashed: Boolean = false) {
+private fun RideChartLegend(label: String, unit: String, color: Color, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Canvas(Modifier.width(18.dp).height(12.dp)) {
-            drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 2.dp.toPx(),
-                pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 3.dp.toPx())) else null)
+            drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 2.dp.toPx())
         }
         Text("$label ($unit)", style = COUITheme.textStyles.bodyXS, color = color)
     }
@@ -218,3 +205,20 @@ internal fun rideChartTimeFraction(timeMs: Long, from: Long, to: Long): Double =
 /** Exact timestamp lookup: missing observations remain unknown in synchronized probe readouts. */
 internal fun rideChartValueAt(rows: List<CouiHistoryPoint>, timeMs: Long): Double? =
     rows.firstOrNull { it.timeMs == timeMs }?.value?.takeIf { it.isFinite() }
+
+internal fun rideChartEdgeSamples(rows: List<CouiHistoryPoint>, trip: LongRange): List<CouiHistoryPoint> {
+    val before = rows.asReversed().filter { it.timeMs < trip.first && it.value?.isFinite() == true }.take(2)
+    val after = rows.filter { it.timeMs > trip.last && it.value?.isFinite() == true }.take(2)
+    // Keep missing rows *between* selected samples so the plot cannot bridge a known gap.
+    val from = before.lastOrNull()?.timeMs ?: trip.first
+    val to = after.lastOrNull()?.timeMs ?: trip.last
+    return rows.filter { it.timeMs in from..to }
+}
+
+internal fun rideChartEnergyUsed(rows: List<CouiHistoryPoint>, trip: LongRange): Double? {
+    val endpointToleranceMs = 5 * 60_000L
+    val inTrip = rideChartSegments(rows.filter { it.timeMs in trip }, endpointToleranceMs).singleOrNull() ?: return null
+    if (inTrip.size < 2 || inTrip.first().timeMs - trip.first > endpointToleranceMs ||
+        trip.last - inTrip.last().timeMs > endpointToleranceMs) return null
+    return (inTrip.first().value!! - inTrip.last().value!!).takeIf { it >= 0.0 }
+}

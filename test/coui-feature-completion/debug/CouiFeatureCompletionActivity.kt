@@ -10,6 +10,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +25,10 @@ import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** 仅 -I 显式启用的独立包测试；空仓库不 initialize，轨迹完全合成。 */
 class CouiFeatureCompletionActivity : ComponentActivity() {
@@ -43,6 +48,44 @@ class CouiFeatureCompletionActivity : ComponentActivity() {
     @Volatile var actualDark = false
         private set
     internal lateinit var updateDialogs: CouiUpdateDialogsState
+    private val rideChartCase get() = intent.getStringExtra("page")?.takeIf { it == "ride-soc" || it == "ride-soc-missing" }
+    // The history reader drops old/future samples. Keep the synthetic route and native samples on the same clock.
+    private val fixtureStart by lazy { (System.currentTimeMillis() / 60_000 - 120) * 60_000 }
+    private val batteryChart get() = intent.getStringExtra("page") == "battery-ocv"
+    private val chartVin get() = when {
+        batteryChart -> "SYNTHETIC-OCV"
+        rideChartCase == "ride-soc-missing" -> "SYNTHETIC-SOC-MISSING"
+        else -> "SYNTHETIC-SOC"
+    }
+
+    private fun rideClock(time: Long): String = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", java.util.Locale.ROOT)
+        .format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))
+
+    private fun seedChartHistory() {
+        val prefs = getSharedPreferences("webnext_native", MODE_PRIVATE)
+        check(prefs.edit().putString("account_id", RIDE_ACCOUNT).putString("vehicle_account_id", RIDE_ACCOUNT)
+            .putString("uid", RIDE_ACCOUNT).putString("vehicle_uid", RIDE_ACCOUNT)
+            .putString("token", RIDE_TOKEN).putString("vehicle_token", RIDE_TOKEN).putString("vin", chartVin).commit())
+        val points = when {
+            batteryChart -> listOf(20 to 64.0, 50 to 78.0, 70 to 72.0, 90 to 84.0).mapIndexed { index, (soc, voltage) ->
+                BatteryHistory.Rec(fixtureStart + index * 60_000L, voltage, 3.0, voltage * 3,
+                    soc, 23, 0, 1, -1, -1)
+            }
+            rideChartCase == "ride-soc-missing" -> emptyList()
+            else -> listOf(-40 to 99, -20 to 94, 0 to 83, 10 to 82, 10 to 82, 20 to 82,
+                45 to 81, 60 to 79, 70 to 77, 90 to 70, 100 to 65).map { (offset, soc) ->
+                BatteryHistory.Rec(fixtureStart + offset * 1000L, 72.0, 3.0, 216.0, soc, 23, 0, 1, -1, -1)
+            }
+        }
+        if (batteryChart) check(PanelStore.put(this, "zeeho.cap.v1.series", JSONObject().put(chartVin, 20).toString()))
+        // Reuse the real encoder but bypass the recorder's rate limit and side effects.
+        val fileFor = BatteryHistory::class.java.getDeclaredMethod("fileFor", android.content.Context::class.java, String::class.java)
+            .apply { isAccessible = true }
+        val rewrite = BatteryHistory::class.java.getDeclaredMethod("rewrite", File::class.java, List::class.java)
+            .apply { isAccessible = true }
+        rewrite.invoke(null, fileFor.invoke(null, this, chartVin), points)
+    }
+
     fun openSyntheticUpdate() {
         check(packageName.endsWith(".featureprobe"))
         updateDialogs.choose(UpdateChecker.Metadata(BuildConfig.VERSION_CODE.toLong() + 1L,
@@ -61,13 +104,14 @@ class CouiFeatureCompletionActivity : ComponentActivity() {
         }
         // Real callers open this panel after their Scaffold has mounted. The runner does the same.
         if (intent.getStringExtra("page") == "refactor-messages") showMessages = false
-        val fixturePage = intent.getStringExtra("page") in setOf("signin", "messages", "ride", "map", "updates", "refactor-messages", "migration")
+        val fixturePage = rideChartCase != null || batteryChart || intent.getStringExtra("page") in setOf("signin", "messages", "ride", "map", "updates", "refactor-messages", "migration")
         // This transport can never fall through to credentials, account APIs or vehicle control.
         val repository by lazy { if (fixturePage) syntheticRepository() else CouiRepository(this) }
-        if (intent.getStringExtra("page") == "ride") {
+        if (intent.getStringExtra("page") == "ride" || rideChartCase != null) {
             // Isolated package only: prove default collapse independently of global privacy hiding.
             check(PanelStore.put(this, "zeeho.map-visibility.v1", "{\"home\":false,\"ride\":true}"))
         }
+        if (rideChartCase != null || batteryChart) seedChartHistory()
         if (intent.getStringExtra("page") == "updates") {
             // Register only the test host; no production update query is invoked.
             getSharedPreferences("webnext", 0).edit().putBoolean("startup_notice_seen", true).apply()
@@ -112,11 +156,24 @@ class CouiFeatureCompletionActivity : ComponentActivity() {
                                             CouiHistoryPoint(1700000020000, null), CouiHistoryPoint(1700000030000, 20.0)),
                                         soc = listOf(CouiHistoryPoint(1700000000000, 80.0), CouiHistoryPoint(1700000010000, 79.0),
                                             CouiHistoryPoint(1700000020000, null), CouiHistoryPoint(1700000030000, 77.0)),
+                                        summary = {},
                                     )
                                 } }
                             }
                             "updates" -> CouiSystemDialogs(updateDialogs, foregroundOpen = 0)
                             "ride" -> CouiRideDetailPage("2023-11-14", "synthetic-trip", repository, { finish() })
+                            "ride-soc", "ride-soc-missing" -> CouiRideDetailPage(rideClock(fixtureStart).take(10),
+                                "synthetic-trip", repository, { finish() })
+                            "battery-ocv" -> CouiBatteryPage(repository, { finish() })
+                            "charge-chart" -> CouiPage(title = getString(R.string.ch_charge_title), onBack = { finish() }) {
+                                item {
+                                    Column(Modifier.padding(start = 16.dp)) {
+                                        CouiHistoryChart(title = "SOC", unit = "%", points = (0..6).map {
+                                            CouiHistoryPoint(fixtureStart + it * 8 * 3_600_000L, 20.0 + it * 11)
+                                        }, modifier = Modifier.width(260.dp), fixedMin = 0.0, fixedMax = 100.0)
+                                    }
+                                }
+                            }
                             // No vehicle_home coordinates: public production default center, no regeo or locate.
                             "map" -> CouiBigMapPage(repository.state.value, repository, { finish() })
                             "gauge" -> CouiGaugePage(repository, { finish() })
@@ -181,15 +238,24 @@ class CouiFeatureCompletionActivity : ComponentActivity() {
                 }
             }
         })
+        val chartFixture = rideChartCase != null || batteryChart
+        val track = if (rideChartCase == null) SYNTHETIC_TRACK else SYNTHETIC_TRACK.split('&').joinToString("&") { row ->
+            row.split(',').toMutableList().apply { this[3] = (this[3].toLong() - 1700000000000L + fixtureStart).toString() }
+                .joinToString(",")
+        }
         val record = JSONObject().put("rideId", "synthetic-trip")
-            .put("startTime", "2023-11-14 22:13:20").put("endTime", "2023-11-14 22:14:20")
+            .put("startTime", if (chartFixture) rideClock(fixtureStart) else "2023-11-14 22:13:20")
+            .put("endTime", if (chartFixture) rideClock(fixtureStart + 60_000) else "2023-11-14 22:14:20")
             .put("rideMileage", 0.647).put("ridingTimeUnitMinute", 1).put("maxSpeed", 30)
             .put("startAddr", JSONObject().put("name", "SYNTHETIC START").toString())
-            .put("endAddr", JSONObject().put("name", "SYNTHETIC END").toString()).put("trajectory", SYNTHETIC_TRACK)
+            .put("endAddr", JSONObject().put("name", "SYNTHETIC END").toString()).put("trajectory", track)
         val reply = CouiReply(ok = true, data = JSONArray().put(JSONObject().put("historyList", JSONArray().put(record))))
         val fixture = CouiState(
-            vehicles = listOf(CouiVehicle("SYNTHETIC-NOT-A-VIN", "Synthetic fixture", "")),
-            selectedVin = "SYNTHETIC-NOT-A-VIN", demo = true,
+            accounts = if (chartFixture) listOf(CouiAccount(RIDE_ACCOUNT, RIDE_TOKEN, RIDE_ACCOUNT)) else emptyList(),
+            currentAccountId = if (chartFixture) RIDE_ACCOUNT else "",
+            vehicles = listOf(CouiVehicle(if (chartFixture) chartVin else "SYNTHETIC-NOT-A-VIN", "Synthetic fixture",
+                if (chartFixture) RIDE_ACCOUNT else "")),
+            selectedVin = if (chartFixture) chartVin else "SYNTHETIC-NOT-A-VIN", demo = !batteryChart,
             responses = mapOf("ride_track" to reply, "msg_list" to CouiReply(ok = true,
                 data = JSONObject().put("list", JSONArray())), "msg_unread" to CouiReply(ok = true,
                 data = JSONObject().put("noRead", 0))),
@@ -208,6 +274,8 @@ class CouiFeatureCompletionActivity : ComponentActivity() {
         return repository
     }
     companion object {
+        private const val RIDE_ACCOUNT = "SYNTHETIC-RIDE-ACCOUNT"
+        private const val RIDE_TOKEN = "SYNTHETIC-RIDE-NON-CREDENTIAL"
         const val SYNTHETIC_MESSAGE_ACCOUNT = "SYNTHETIC-MESSAGE-ACCOUNT"
         const val SYNTHETIC_MESSAGE_USER = "SYNTHETIC-MESSAGE-USER"
         const val SYNTHETIC_MESSAGE_A = "SYNTHETIC-MESSAGE-ID-A"
