@@ -175,7 +175,7 @@ internal fun couiBatteryPoints(array: JSONArray?, key: String, bucketed: Boolean
         val gap = skipped || row.optBoolean("gap") || row.optBoolean("healthGap") ||
             bucketed && bucket != null && previousBucket != null && bucket > previousBucket!! + 1
         val value = historyNumber(row.opt(key))?.takeUnless { key == "soc" && it !in 0.0..100.0 }
-            ?.let { if (key == "a" || key == "w") it * scale else it }
+            ?.let { batteryDisplayValue(it, key, scale) }
         skipped = false
         if (bucket != null) previousBucket = bucket
         CouiHistoryPoint(time, value, gapBefore = gap)
@@ -310,13 +310,13 @@ internal fun CouiChargeRecords(data: CouiBatteryData, loading: Boolean, showHead
                 if (visibleSessions.isEmpty()) item { BasicComponent(summary = stringResource(
                     if (loading) R.string.cb_loading else if (data.error) R.string.cb_read_error else R.string.cb_no_records)) }
                 visibleSessions.forEach { session -> item(key = session.id) {
-                    val summary = data.summaries[session.id]
+                    val summary = data.displaySummaries[session.id]
                     val duration = historyNumber(summary?.opt("durMin")) ?: session.minutes
                     val soc = if (session.socStart != null && session.socEnd != null) "${session.socStart}% → ${session.socEnd}%" else ""
                     ArrowPreference(title = couiHistoryTime(session.fromMs), summary = listOfNotNull(
                         if (!session.ended) stringResource(R.string.cb_active) else null,
                         soc.takeIf { it.isNotBlank() }, duration?.let { homeDuration(it) },
-                        (historyNumber(summary?.optJSONObject("energy")?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh")))?.let { couiHistoryNumber(it * data.scale, 3) + " kWh" },
+                        (historyNumber(summary?.optJSONObject("energy")?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh")))?.let { couiHistoryNumber(it, 3) + " kWh" },
                     ).joinToString(" · "), onClick = { onOpen(session) })
                 } }
             }
@@ -333,7 +333,7 @@ private fun CouiChargeSessionSheet(show: Boolean, session: ChargeSession?, data:
 
 @Composable
 internal fun CouiChargeSessionContent(session: ChargeSession, data: CouiBatteryData) {
-    val summary = data.summaries[session.id]
+    val summary = data.displaySummaries[session.id]
     val energy = summary?.optJSONObject("energy")
     val repaired = (historyNumber(energy?.opt("estimatedMin")) ?: 0.0) > 0
     BatteryCard {
@@ -342,7 +342,7 @@ internal fun CouiChargeSessionContent(session: ChargeSession, data: CouiBatteryD
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             val kwh = historyNumber(energy?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh"))
             BatteryStat(stringResource(if (repaired) R.string.cb_energy_estimated else R.string.cb_energy_measured),
-                kwh?.let { couiHistoryNumber(it * data.scale, 3) } ?: "—", if (kwh != null) "kWh" else "", Modifier.weight(1f))
+                kwh?.let { couiHistoryNumber(it, 3) } ?: "—", if (kwh != null) "kWh" else "", Modifier.weight(1f))
             val duration = historyNumber(summary?.opt("durMin")) ?: session.minutes
             BatteryStat(stringResource(R.string.cb_duration), duration?.let { homeDuration(it) } ?: "—", modifier = Modifier.weight(1f))
         }

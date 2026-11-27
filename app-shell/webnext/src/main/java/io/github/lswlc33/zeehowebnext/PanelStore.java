@@ -59,6 +59,37 @@ final class PanelStore {
     private static final String DUAL_BATTERY_KEY = "zeeho.cap.v1.dual";
     // 绘制经常已持身份锁，不能再读盘/等待私有库锁；只发布成功落盘的同一份偏好。
     private static volatile BatteryDisplay batteryDisplay = new BatteryDisplay(null, null, Collections.emptySet());
+    private static final java.util.concurrent.CopyOnWriteArrayList<Runnable> batteryDisplayListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private static final java.util.concurrent.CopyOnWriteArrayList<Runnable> batteryConfigListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final AtomicLong batteryConfigRevision = new AtomicLong();
+    private static Context batteryConfigContext;
+    private static List<String> batteryConfigValues;
+
+    static long batteryConfigRevision() { return batteryConfigRevision.get(); }
+    static void addBatteryConfigListener(Runnable listener) { batteryConfigListeners.addIfAbsent(listener); }
+    static void removeBatteryConfigListener(Runnable listener) { batteryConfigListeners.remove(listener); }
+
+    private static void publishBatteryConfig(Context c, JSONObject current) {
+        List<String> values = java.util.Arrays.asList(current.optString(DUAL_BATTERY_KEY, null),
+            current.optString("zeeho.cap.v1.nominal", null), current.optString("zeeho.cap.v1.series", null));
+        if (batteryConfigContext == c.getApplicationContext() && values.equals(batteryConfigValues)) return;
+        batteryConfigContext = c.getApplicationContext();
+        batteryConfigValues = values;
+        batteryConfigRevision.incrementAndGet();
+        for (Runnable listener : batteryConfigListeners) {
+            try { listener.run(); } catch (RuntimeException ignored) { /* 页面失效不能阻断持久化。 */ }
+        }
+    }
+
+    static void addBatteryDisplayListener(Runnable listener) { batteryDisplayListeners.addIfAbsent(listener); }
+    static void removeBatteryDisplayListener(Runnable listener) { batteryDisplayListeners.remove(listener); }
+
+    private static void batteryDisplayChanged() {
+        for (Runnable listener : batteryDisplayListeners) {
+            try { listener.run(); } catch (RuntimeException ignored) { /* 单个页面不能阻断设置提交。 */ }
+        }
+    }
 
     private static final class BatteryDisplay {
         final Context context;
@@ -77,6 +108,7 @@ final class PanelStore {
             try { publishBatteryDisplay(c, load(c)); }
             catch (Exception unavailable) {
                 batteryDisplay = new BatteryDisplay(c.getApplicationContext(), null, Collections.emptySet());
+                batteryDisplayChanged();
             }
         }
     }
@@ -96,7 +128,10 @@ final class PanelStore {
         String raw = current.optString(DUAL_BATTERY_KEY, null);
         BatteryDisplay previous = batteryDisplay;
         if (previous.context == c.getApplicationContext()
-            && (raw == null ? previous.raw == null : raw.equals(previous.raw))) return;
+            && (raw == null ? previous.raw == null : raw.equals(previous.raw))) {
+            publishBatteryConfig(c, current);
+            return;
+        }
         Set<String> vins = new HashSet<>();
         try {
             JSONObject map = new JSONObject(raw == null ? "{}" : raw);
@@ -106,6 +141,8 @@ final class PanelStore {
             }
         } catch (Exception malformed) { vins.clear(); }
         batteryDisplay = new BatteryDisplay(c.getApplicationContext(), raw, Collections.unmodifiableSet(vins));
+        batteryDisplayChanged();
+        publishBatteryConfig(c, current);
     }
 
     private PanelStore() {

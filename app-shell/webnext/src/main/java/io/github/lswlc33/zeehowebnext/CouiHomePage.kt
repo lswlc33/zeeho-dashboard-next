@@ -187,14 +187,17 @@ fun CouiHomePage(
     val soc = homeNumber(home, "bmssoc")?.takeIf { it in 0.0..100.0 }
     val voltage = homeNumber(battery, "voltage", "bmsVoltage")?.takeIf { it > 0 }
         ?: homeNumber(home, "voltage", "bmsVoltage")?.takeIf { it > 0 }
-    val current = homeNumber(battery, "current")
+    val displayScale = rememberCouiBatteryScale(state)
+    val rawCurrent = homeNumber(battery, "current")
+    val current = batteryDisplayValue(rawCurrent, "a", displayScale)
     // ---- 充电卡口径（原版 MODEL.powerWatt / currentAmp / chargeState）----
     // 充电判据只认 chargeState == "1"：实测停着的车会报 "0" + 正电流，按电流判会误判成在充电。
     val charging = homeText(home, "chargeState") == "1"
     val chargedForMinutes = chargeChargedMinutes(home)
     val declaredWatt = homeNumber(battery, "power") ?: homeNumber(home, "batteryPower")
-    val chargePowerW = chargeWatt(voltage, current, declaredWatt)
-    val chargeCurrentA = chargeAmp(voltage, current, declaredWatt)
+    // 先按原始值校正功率/电流，再统一投影一次，避免 V×已翻倍电流与自报功率混算。
+    val chargePowerW = batteryDisplayValue(chargeWatt(voltage, rawCurrent, declaredWatt), "w", displayScale)
+    val chargeCurrentA = batteryDisplayValue(chargeAmp(voltage, rawCurrent, declaredWatt), "a", displayScale)
     // 电池温度：车机没上报时写 "0"（实测未充电时如此），0 ℃ 不是有效读数，按没上报处理。
     val batteryTemp = listOfNotNull(
         homeNumber(battery, "batteryTemp", "temp"),
@@ -679,6 +682,7 @@ fun CouiHomePage(
                     chargedForMinutes = chargedForMinutes,
                     soc = soc,
                     onOpenHistory = { openHistoryAfterChargeSheet = true; chargeSheet = false },
+                    displayScale = displayScale,
                 )
             }
             // 充电记录与电池详情分开：此处只有充电历史及单次记录，不掺健康/OCV。

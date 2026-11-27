@@ -297,6 +297,7 @@ internal fun CouiChargeSheetContent(
     chargedForMinutes: Double?,
     soc: Double?,
     onOpenHistory: () -> Unit,
+    displayScale: Int = 1,
 ) {
     val current = ledger.current
     val eta = current?.let { chargeEta(it.points) }
@@ -377,7 +378,7 @@ internal fun CouiChargeSheetContent(
                         CouiChartSeries(
                             label = stringResource(metric.title),
                             unit = stringResource(metric.unit),
-                            points = chargeCurvePoints(current.points, metric.field),
+                            points = chargeCurvePoints(current.points, metric.field, displayScale),
                             colorIndex = metric.colorIndex,
                         )
                     }
@@ -414,11 +415,11 @@ private data class ChargeMetric(val title: Int, val unit: Int, val key: String, 
 }
 
 /** 采样点 → 曲线点：缺读数留空（曲线断开），不用 0 补。 */
-private fun chargeCurvePoints(points: List<JSONObject>, field: String): List<CouiHistoryPoint> {
+internal fun chargeCurvePoints(points: List<JSONObject>, field: String, scale: Int = 1): List<CouiHistoryPoint> {
     var gap = false
     return points.mapNotNull { p ->
         val time = historyNumber(p.opt("t"))?.toLong()?.takeIf { it > 0 } ?: return@mapNotNull null
-        val value = when (field) {
+        val rawValue = when (field) {
             "soc" -> p.optInt("soc", -1).takeIf { it in 0..100 }?.toDouble()
             "v" -> historyNumber(p.opt("v"))?.takeIf { it > 0 }
             "a" -> historyNumber(p.opt("a"))?.takeIf { it >= 0 }
@@ -427,6 +428,7 @@ private fun chargeCurvePoints(points: List<JSONObject>, field: String): List<Cou
                 ?: chargeWatt(historyNumber(p.opt("v")), historyNumber(p.opt("a")), null)
             else -> null
         }
+        val value = batteryDisplayValue(rawValue, field, scale)
         if (value == null) gap = true
         CouiHistoryPoint(time, value, gapBefore = p.optBoolean("gap") || gap).also { if (value != null) gap = false }
     }.sortedBy { it.timeMs }
@@ -582,7 +584,7 @@ internal fun CouiRecentChargeCard(
                 val last = (data.ledger.latestEnded ?: ledger.latestEnded)?.takeIf {
                     it.points.size >= 2 && it.toMs > it.fromMs && it.toMs <= System.currentTimeMillis()
                 }
-                val summary = last?.let { data.summaries[it.id] }
+                val summary = last?.let { data.displaySummaries[it.id] }
                 val energy = summary?.optJSONObject("energy")
                 val estimated = (historyNumber(energy?.opt("estimatedMin")) ?: 0.0) > 0
                 val kwh = historyNumber(energy?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh"))
@@ -608,7 +610,7 @@ internal fun CouiRecentChargeCard(
                             remaining != null -> stringResource(R.string.crp_approx, couiHistoryNumber(remaining, 1)); else -> "—"
                         }, if (remaining != null && !low && !empty) "km" else ""))
                         if (kwh != null) add(Triple(stringResource(if (estimated) R.string.cb_energy_estimated else R.string.cb_energy_measured),
-                            couiHistoryNumber(kwh * data.scale, 3), "kWh"))
+                            couiHistoryNumber(kwh, 3), "kWh"))
                         (historyNumber(summary?.opt("durMin")) ?: last.minutes)?.takeIf { it > 0 }?.let {
                             add(Triple(stringResource(R.string.cb_duration), homeDuration(it), ""))
                         }

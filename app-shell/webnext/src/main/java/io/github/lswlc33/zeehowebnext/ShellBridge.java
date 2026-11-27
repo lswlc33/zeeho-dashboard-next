@@ -861,13 +861,26 @@ final class ShellBridge {
             PanelStore.warmBatteryDisplay(app);
             ShellBridge bridge = owner.get();
             if (bridge != null) bridge.invalidateWidgetPreview();
-            Notify.refreshBatteryDisplay(app);
-            // updateAll 顺带调任务调度器；显示偏好只重绘四个 provider，不触发任务或网络。
-            android.appwidget.AppWidgetManager manager = android.appwidget.AppWidgetManager.getInstance(app);
-            for (Class<? extends BaseWidget> type : WidgetProviders.allClasses()) {
-                BaseWidget.updateProvider(app, manager, type);
-            }
+            redrawBatteryDisplay(app);
         });
+    }
+
+    /** 原生设置保存成功后共用仅重绘路径，不触发任务、请求或权限申请。 */
+    static void refreshNativeBatteryDisplay(android.content.Context context) {
+        final android.content.Context app = context.getApplicationContext();
+        BATTERY_DISPLAY_IO.execute(() -> {
+            PanelStore.warmBatteryDisplay(app);
+            redrawBatteryDisplay(app);
+        });
+    }
+
+    private static void redrawBatteryDisplay(android.content.Context app) {
+        Notify.refreshBatteryDisplay(app);
+        // updateAll 顺带调任务调度器；显示偏好只重绘四个 provider，不触发任务或网络。
+        android.appwidget.AppWidgetManager manager = android.appwidget.AppWidgetManager.getInstance(app);
+        for (Class<? extends BaseWidget> type : WidgetProviders.allClasses()) {
+            BaseWidget.updateProvider(app, manager, type);
+        }
     }
 
     private static final MainActivity.LatestWork BATTERY_DISPLAY_IO = new MainActivity.LatestWork("battery-display");

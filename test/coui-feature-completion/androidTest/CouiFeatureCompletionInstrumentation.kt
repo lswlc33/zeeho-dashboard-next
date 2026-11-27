@@ -10,13 +10,16 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import java.io.File
+import org.json.JSONObject
 
 /** 显式启用的隔离包；仅本地合成轨迹/空账号/临时小组件，无正式数据。 */
 class CouiFeatureCompletionInstrumentation : Instrumentation() {
     private val report = StringBuilder()
     private var fixesOnly = false
+    private var dualOnly = false
     override fun onCreate(arguments: Bundle?) {
         fixesOnly = arguments?.getString("suite") == "fixes"
+        dualOnly = arguments?.getString("suite") == "dual"
         super.onCreate(arguments)
         start()
     }
@@ -24,6 +27,11 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
         var host: AppWidgetHost? = null
         try {
             check(targetContext.packageName == "io.github.lswlc33.zeehocoui.featureprobe")
+            if (dualOnly) {
+                runDualProbes()
+                finish(0, Bundle().apply { putString("stream", report.toString()) })
+                return
+            }
             if (fixesOnly) {
                 runFixProbes()
                 finish(0, Bundle().apply { putString("stream", report.toString()) })
@@ -106,6 +114,99 @@ class CouiFeatureCompletionInstrumentation : Instrumentation() {
         } finally {
             host?.deleteHost()
         }
+    }
+    private fun runDualProbes() {
+        val key = "zeeho.cap.v1.dual"
+        val a = CouiFeatureCompletionActivity.SYNTHETIC_DUAL_A
+        val b = CouiFeatureCompletionActivity.SYNTHETIC_DUAL_B
+        val previous = PanelStore.get(targetContext, key)
+        fun put(aValue: Any, bValue: Any = false) {
+            val raw = JSONObject().put(a, aValue).put(b, bValue).toString()
+            // This is the production durable write, not a fake listener or remembered scale.
+            check(PanelStore.put(targetContext, key, raw)) { "Canonical dual preference did not persist" }
+            check(PanelStore.get(targetContext, key) == raw) { "Canonical dual readback mismatch" }
+        }
+        try {
+            verifyChargeCurveProjection()
+            for (dark in listOf(false, true)) {
+                val mode = if (dark) "dark" else "light"
+                put(false)
+                screen("dual", dark) { activity ->
+                    eventually { activity.actualDark == dark && activity.dualMount != null }
+                    val mount = requireNotNull(activity.dualMount)
+                    fun verify(vin: String, scale: Int, evidence: String) {
+                        eventually {
+                            val texts = allTexts().toSet()
+                            val expected = listOf("vin=" + vin, "scale=" + scale,
+                                "a=" + scale, "w=" + scale, "ah=" + scale, "kwh=" + scale,
+                                "soc=50", "v=72", "temp=25", "cycles=7",
+                                "unknown-a=—", "unknown-w=—", "unknown-ah=—", "unknown-kwh=—")
+                            expected.all { it in texts }
+                        }
+                        check(!activity.isFinishing && activity.dualMount === mount) { "Dual page remounted during preference/VIN change" }
+                        // Reject stale projected values coexisting in the accessibility tree.
+                        val stale = if (scale == 2) 1 else 2
+                        check(allTexts().none { it in listOf("scale=" + stale, "a=" + stale, "w=" + stale,
+                            "ah=" + stale, "kwh=" + stale) }) { "Stale battery projection retained" }
+                        capture("dual-" + evidence + "-" + mode)
+                    }
+                    verify(a, 1, "initial-off")
+                    put(true)
+                    verify(a, 2, "on")
+                    put(false)
+                    verify(a, 1, "off")
+                    report.append("PASS mounted production Compose canonical PanelStore.put 1 -> 2 -> 1; unknown remains dash ").append(mode).append('\n')
+                    put(true)
+                    verify(a, 2, "a-on")
+                    runOnMainSync { activity.dualVin = b }
+                    verify(b, 1, "b-isolated")
+                    // A's setting stays true while B is explicitly toggled on then off.
+                    put(true, true)
+                    verify(b, 2, "b-on")
+                    put(true, false)
+                    verify(b, 1, "b-off")
+                    runOnMainSync { activity.dualVin = a }
+                    verify(a, 2, "a-restored")
+                    put("true")
+                    verify(a, 1, "string-true-rejected")
+                    put(true)
+                    verify(a, 2, "boolean-true-restored")
+                    put(false)
+                    verify(a, 1, "final-off")
+                    report.append("PASS exact VIN A/B isolation, same composition, string true rejected, boolean true accepted ").append(mode).append('\n')
+                }
+            }
+        } finally {
+            check(if (previous == null) PanelStore.remove(targetContext, key) else PanelStore.put(targetContext, key, previous)) {
+                "Could not restore isolated dual preference"
+            }
+        }
+    }
+    private fun verifyChargeCurveProjection() {
+        val points = listOf(
+            JSONObject().put("t", 1000L).put("w", 12.0).put("a", 2.0).put("v", 8.0).put("soc", 20),
+            JSONObject().put("t", 2000L).put("a", 5.0).put("v", 8.0).put("soc", 50),
+            JSONObject().put("t", 3000L).put("w", JSONObject.NULL).put("a", JSONObject.NULL)
+                .put("v", JSONObject.NULL).put("soc", JSONObject.NULL),
+            JSONObject().put("t", 4000L).put("w", 0.0).put("a", 0.0).put("v", 8.0).put("soc", 100),
+        )
+        val before = points.map { it.toString() }
+        for (scale in listOf(1, 2, 1)) {
+            val expected = mapOf(
+                "w" to listOf(12.0 * scale, 40.0 * scale, null, 0.0),
+                "a" to listOf(2.0 * scale, 5.0 * scale, null, 0.0),
+                "soc" to listOf(20.0, 50.0, null, 100.0),
+                "v" to listOf(8.0, 8.0, null, 8.0),
+            )
+            for ((field, values) in expected) {
+                val result = chargeCurvePoints(points, field, scale)
+                check(result.map { it.timeMs } == listOf(1000L, 2000L, 3000L, 4000L)) { "Curve time changed: " + field }
+                check(result.map { it.value } == values) { "Production curve projection mismatch: " + field + " scale=" + scale }
+                check(result[2].value == null && result[2].gapBefore && result[3].gapBefore) { "Unknown curve gap lost: " + field }
+                check(points.map { it.toString() } == before) { "Production curve mutated raw JSON: " + field }
+            }
+        }
+        report.append("PASS production chargeCurvePoints explicit w, v*a fallback, a scaling, unchanged soc/v, null gap, zero and immutable raw JSON; scales 1/2/1\n")
     }
     private fun runFixProbes() {
         val preferences = targetContext.getSharedPreferences("coui_ui", 0)
