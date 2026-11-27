@@ -32,6 +32,7 @@ fun main() {
     equal(ids("Sound").first(), "soundEffectSetting.soundSize", "音量在只读音效前")
     equal(ids("Light").first(), "lightEffectSetting.lowBeamLight", "常用灯光开关优先")
     equal(ids("Battery").take(2), listOf("chargePower", "batteryInfo"), "调节充电功率在只读信息前，保留同字段两行")
+    equal(ids("Shortcut").first(), "ckMode", "独立/组合模式行在自定义按键组首行")
     equal(ids("Shortcut").last(), "buttonTest", "试验入口在正式按键之后")
     equal(ids("Ride").takeLast(2), listOf("maximumSpeed", "nitro"), "性能相关项目后置")
     equal(row("automaticParking").group.name, "Assist", "自动驻车与辅助驾驶同组")
@@ -88,7 +89,8 @@ fun main() {
     equal(settingValueLabel(speed, "54", context), "54 km/h", "真实自定义车速不因超出预设丢失")
     equal(settingValueLabel(speed, "999", context), context.getString(R.string.cv_unlimited), "无限制仍有用户文案")
     val color = row("lightEffectSetting.ecoColor").copy(options = listOf("7" to 0, "24" to 0))
-    equal(optionLabel(color, "24", context), context.getString(R.string.csd_light_style, 2), "颜色按方案序号展示，不泄露内部色码")
+    // 2026-11-27 灯色改为官方 6×4 色板后按格子色号展示（官方 App 无色名，页面注释明示不编造颜色名）。
+    equal(optionLabel(color, "24", context), context.getString(R.string.cv_color_id, 24), "颜色按官方色板色号展示，不编造颜色名")
     equal(settingValueLabel(row("buttonTest"), "777", context), "777", "主动按键测试确认必须保留用户输入")
     equal(settingValueLabel(row("lowPowerPhoneReminder"), "1", context), context.getString(R.string.cv_switch_on), "无状态电话提醒的目标值仍明确")
     equal(settingValueLabel(row("soundEffectSetting.soundSize"), "50", context), "50%", "音量用用户单位")
