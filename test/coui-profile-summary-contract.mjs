@@ -8,7 +8,8 @@ import { spawnSync } from 'node:child_process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceDir = path.join(root, 'app-shell/webnext/src/main');
 const dashboard = readFileSync(path.join(sourceDir, 'java/io/github/lswlc33/zeehowebnext/CouiDashboard.kt'), 'utf8');
-const reader = dashboard.slice(dashboard.indexOf('private fun readProfileBackgroundSnapshot'), dashboard.indexOf('private fun profileGuardSummary'));
+const reader = dashboard.slice(dashboard.indexOf('private fun readProfileBackgroundSnapshot'), dashboard.indexOf('private fun daysBetween'));
+assert.ok(dashboard.includes('item("background_card")') && dashboard.includes('CouiProfileBackgroundCard('), 'The Profile tab must render the background status card');
 for (const source of ['NativeStore.autoTime(context)', 'NativeStore.autoTaskPool(context)', 'NativeStore.autoTaskSettings(context, it.id)',
   'NativeStore.notifyGroupIds()', 'NativeStore.notifyOn(context, group)', 'BackgroundProtection.snapshot(context)',
   'RootSupervisor.status(context)', 'root?.opt("rootGranted") as? Boolean', 'Notify.allowed(context)',
@@ -18,10 +19,16 @@ for (const source of ['NativeStore.autoTime(context)', 'NativeStore.autoTaskPool
 }
 assert.ok(reader.includes('root?.optString("state") == "checking") null'), 'Pending root checks must remain unverified');
 assert.ok(!reader.includes('RootSupervisor.request'), 'Reading a summary must not request root');
-const card = dashboard.slice(dashboard.indexOf('item("background_card")'), dashboard.indexOf('// ---- 登录与账号卡'));
+const card = readFileSync(path.join(sourceDir, 'java/io/github/lswlc33/zeehowebnext/CouiProfileBackgroundCard.kt'), 'utf8');
 assert.ok(card.includes('CardListGroup'), 'Use existing COUI grouped preferences');
-assert.equal((card.match(/ArrowPreference\(/g) || []).length, 3, 'Keep three background entry rows');
-assert.ok(!card.includes('chip ='), 'Do not duplicate enable states as chips');
+assert.equal((card.match(/BackgroundPreference\(/g) || []).length - 1, 3, 'Keep three background entry rows');
+assert.ok(card.includes('endActions = { BackgroundStatusTag(status) }'), 'Each row needs its right-aligned status');
+assert.ok(card.includes('tint = Color.White'), 'Background feature glyphs must be white');
+for (const expected of ['R.drawable.ic_background_sync', 'COUIIcons.Tasks', 'COUIIcons.Alarm',
+  'guardIndicator(guard)', 'taskIndicator(tasks)', 'notificationIndicator(notifications, notificationsAllowed)',
+  'onOpen("background")', 'onOpen("automation")', 'onOpen("notifications")']) {
+  assert.ok(card.includes(expected), 'Background card lost: ' + expected);
+}
 const localeStrings = ['values', 'values-en'].map(locale => {
   const xml = readFileSync(path.join(sourceDir, 'res', locale, 'strings_coui_profile_summary.xml'), 'utf8');
   return new Map([...xml.matchAll(/<string name="([^"]+)">([\s\S]*?)<\/string>/g)].map(match => [match[1], match[2]]));
@@ -31,7 +38,14 @@ for (const key of localeStrings[0].keys()) {
   const formats = localeStrings.map(strings => (strings.get(key).match(/%[1-9]\$[ds]/g) || []).sort());
   assert.deepEqual(formats[0], formats[1], 'Bilingual format arguments must match: ' + key);
 }
-for (const match of dashboard.matchAll(/R\.string\.(cps_\w+)/g)) assert.ok(localeStrings[0].has(match[1]), 'Missing summary resource: ' + match[1]);
+for (const match of (dashboard + card).matchAll(/R\.string\.(cps_\w+)/g)) assert.ok(localeStrings[0].has(match[1]), 'Missing summary resource: ' + match[1]);
+for (const locale of ['values', 'values-en']) {
+  const dir = path.join(sourceDir, 'res', locale);
+  const resources = readdirSync(dir).filter(file => file.endsWith('.xml')).map(file => readFileSync(path.join(dir, file), 'utf8')).join('\n');
+  for (const match of card.matchAll(/R\.string\.(\w+)/g)) {
+    assert.ok(resources.includes(`name="${match[1]}"`), `Missing ${locale} label: ${match[1]}`);
+  }
+}
 console.log('PASS Profile 接线及中英资源契约');
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
 function jar(group, artifact, version) {

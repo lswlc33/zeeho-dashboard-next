@@ -5,6 +5,30 @@ internal object CouiProfileSummary {
     enum class GuardStatus { UNKNOWN, OFF, STOPPED, ROOT_ENHANCED, OPTIMIZE, ON }
     enum class Runtime { UNKNOWN, PAUSED, RUNNING, SCHEDULED, STOPPED }
     enum class TaskStatus { UNKNOWN, OFF, NO_SCOPE, SCHEDULED }
+    enum class BackgroundIndicator { UNKNOWN, OFF, STOPPED, RUNNING, PERIODIC, NEEDS_SETUP, ENABLED, BLOCKED }
+
+    fun guardIndicator(summary: GuardSummary): BackgroundIndicator = when (summary.runtime) {
+        Runtime.UNKNOWN -> BackgroundIndicator.UNKNOWN
+        Runtime.PAUSED -> BackgroundIndicator.OFF
+        Runtime.RUNNING -> BackgroundIndicator.RUNNING
+        Runtime.SCHEDULED -> BackgroundIndicator.PERIODIC
+        Runtime.STOPPED -> BackgroundIndicator.STOPPED
+    }
+
+    fun taskIndicator(summary: TaskSummary): BackgroundIndicator = when (summary.status) {
+        TaskStatus.UNKNOWN -> BackgroundIndicator.UNKNOWN
+        TaskStatus.OFF -> BackgroundIndicator.OFF
+        TaskStatus.NO_SCOPE -> BackgroundIndicator.NEEDS_SETUP
+        TaskStatus.SCHEDULED -> BackgroundIndicator.ENABLED
+    }
+
+    fun notificationIndicator(summary: NotificationSummary?, allowed: Boolean?): BackgroundIndicator = when {
+        allowed == false -> BackgroundIndicator.BLOCKED
+        summary == null || summary.total == 0 -> BackgroundIndicator.UNKNOWN
+        summary.enabled == 0 && summary.unknown == 0 -> BackgroundIndicator.OFF
+        allowed == true && summary.enabled > 0 -> BackgroundIndicator.ENABLED
+        else -> BackgroundIndicator.UNKNOWN
+    }
 
     data class GuardFacts(
         val background: Boolean? = null,

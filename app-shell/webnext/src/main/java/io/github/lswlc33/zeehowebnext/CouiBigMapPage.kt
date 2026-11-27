@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,7 +52,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -108,7 +111,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.math.PI
@@ -133,7 +135,7 @@ import kotlin.math.tan
  *
  * 为什么不用 [MapTiles]：那个函数只会拼一张以固定坐标为中心的 3×3 瓦片，既不能拖动也不能缩放，
  * 而原版这块是 Leaflet 全屏交互地图。这里按同一套 Web Mercator 公式自己排瓦片，
- * 手势走 `detectTransformGestures`（单指拖动 + 双指缩放），瓦片仍取原版那套 autonavi 接口。
+ * 单指拖动、双指缩放和双击由地图画布统一处理。
  *
  * 坐标系口径与网页版一致：车辆坐标直接当 GCJ-02 用（高德瓦片就是 GCJ-02，原版也是这么贴的）；
  * 本机定位来自系统 WGS-84，必须先转 GCJ-02 再上屏，否则会偏 50~500 米。
@@ -168,8 +170,8 @@ fun CouiBigMapPage(
 
     // 逆地理地址：按坐标查一次，换车/挪动超过一个坐标格才重查（缓存由 CouiAmapRegeo 管）。
     // 失败不显示错误、也不清空——继续用接口兜底地址或坐标，避免页面上出现「地址获取失败」。
-    var regeoAddress by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(car?.lat, car?.lon) {
+    var regeoAddress by remember(state.vehicleEpoch, car) { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.vehicleEpoch, car) {
         val target = car ?: return@LaunchedEffect
         regeoAddress = CouiAmapRegeo.address(target.lat, target.lon)
     }
@@ -177,10 +179,11 @@ fun CouiBigMapPage(
 
     var modeIndex by rememberSaveable { mutableIntStateOf(MapMode.Car.ordinal) }
     val mode = MapMode.entries[modeIndex.coerceIn(0, MapMode.entries.lastIndex)]
-    var center by remember { mutableStateOf(car ?: DEFAULT_CENTER) }
+    var center by remember(state.vehicleEpoch) { mutableStateOf(car ?: DEFAULT_CENTER) }
     // 默认 17 级：16 级下一屏能装下好几个街区，用户反馈「看不清车到底在哪」；
     // 17 级刚好能辨认周边街道与路口，又不至于只剩几栋楼。
-    var zoom by remember { mutableStateOf(DEFAULT_ZOOM) }
+    var zoom by remember(state.vehicleEpoch) { mutableStateOf(DEFAULT_ZOOM) }
+    var manualCamera by remember(mode, state.vehicleEpoch) { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
 
     // 「我的位置」缓存 5 分钟：手机挪了几公里后还画旧点会让直线距离完全不对（原版 ME_TTL_MS）。
@@ -191,14 +194,14 @@ fun CouiBigMapPage(
     var locateToken by remember { mutableIntStateOf(0) }
 
     // 本机位置同样查逆地理（用户要求两处都用高德结果）。me 已经是 GCJ-02，可直接查。
-    var meAddress by remember { mutableStateOf<String?>(null) }
+    var meAddress by remember(me) { mutableStateOf<String?>(null) }
     LaunchedEffect(me?.lat, me?.lon) {
         val target = me ?: return@LaunchedEffect
         meAddress = CouiAmapRegeo.address(target.lat, target.lon)
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
             locateToken++
         } else {
             meLoading = false
@@ -208,7 +211,9 @@ fun CouiBigMapPage(
 
     fun requestLocate() {
         meError = null
-        if (mapHasFinePermission(context)) locateToken++ else permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (mapHasFinePermission(context)) locateToken++ else permissionLauncher.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+        ))
     }
 
     // 车控确认：与原版 carCmdSheet 一样先问一句，再走 repository.control，并且身份变了就丢弃结果。
@@ -238,7 +243,8 @@ fun CouiBigMapPage(
         if (mode != MapMode.Car && !mapMeFresh(me, meAt) && !meLoading) requestLocate()
     }
 
-    LaunchedEffect(mode, car, me, viewport) {
+    LaunchedEffect(mode, state.vehicleEpoch, car, me, viewport) {
+        if (manualCamera) return@LaunchedEffect
         if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
         // 视野跟随点集：原版每次重渲染都会按当前点集重新 fitBounds，这里保持同一行为。
         when (mode) {
@@ -265,8 +271,7 @@ fun CouiBigMapPage(
     // 原版 mapVehiclePanel 会按车辆的「隐藏座桶」设置整格去掉，而不是置灰：
     // 有些车主（扶手箱版）根本没这个机构，留一格按不动的按钮只会误导。
     val hideSeat = state.selectedVin.isNotEmpty() && NativeStore.hideSeatCushionFor(context, state.selectedVin)
-    val commands = remember(state.selectedVin, home.length(), hideSeat) {
-        listOfNotNull(
+    val commands = listOfNotNull(
             MapCommand("unlock", R.string.map_action_unlock, COUIIcons.Unlock,
                 mapTruthy(home, "supportNetworkUnlock", "supportUnlock") || mapCapability(state, "ON_AND_OFF")),
             MapCommand("lock", R.string.map_action_lock, COUIIcons.Lock,
@@ -275,8 +280,7 @@ fun CouiBigMapPage(
                 mapTruthy(home, "loudlySearchCar") || mapCapability(state, "LOUDLY_SEARCH_CAR")),
             if (hideSeat) null else MapCommand("seat", R.string.map_action_seat, COUIIcons.Layers,
                 mapTruthy(home, "openCushionFlag")),
-        )
-    }
+    )
     val busy = state.busy || preparing || sending
 
     /** 打开确认框前先按原版口径核对身份；不再用点击瞬间的身份去发指令。 */
@@ -328,7 +332,7 @@ fun CouiBigMapPage(
             MapLocateError.NoService -> stringResource(R.string.map_locate_no_service)
             MapLocateError.Unsupported -> stringResource(R.string.map_locate_unsupported)
             is MapLocateError.Timeout -> stringResource(R.string.map_locate_timeout, error.seconds)
-            is MapLocateError.Other -> stringResource(R.string.map_locate_error, error.message)
+            MapLocateError.Other -> stringResource(R.string.map_locate_error)
         }
     }
 
@@ -381,7 +385,17 @@ fun CouiBigMapPage(
                             // 原版的点集是按模式筛的：只看我时不画车辆，只看车时不画我。
                             car = if (mode == MapMode.Me) null else car,
                             me = if (mode == MapMode.Car) null else me,
-                            onViewportChange = { nextCenter, nextZoom -> center = nextCenter; zoom = nextZoom },
+                            onTransform = { centroid, pan, factor ->
+                                val size = viewport
+                                if (size.width > 0 && size.height > 0 && factor.isFinite() && factor > 0f) {
+                                    val nextZoom = (zoom + log2(factor.toDouble()).toFloat()).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                    center = mapZoomAround(center, zoom, nextZoom,
+                                        centroid.x - size.width / 2.0, centroid.y - size.height / 2.0,
+                                        pan.x.toDouble(), pan.y.toDouble())
+                                    zoom = nextZoom
+                                    manualCamera = true
+                                }
+                            },
                             onCarTap = { if (car != null) actionsSheet = true },
                             modifier = Modifier.fillMaxSize().onSizeChanged { viewport = it },
                         )
@@ -575,8 +589,12 @@ fun CouiBigMapPage(
                                 return@launch
                             }
                             if (!reply.ok || reply.data == false) {
-                                snackbar.showSnackbar(context.getString(R.string.home_control_failed,
-                                    reply.message.ifBlank { context.getString(R.string.home_control_unknown_result) }))
+                                val message = when {
+                                    reply.auth -> R.string.map_control_sign_in
+                                    reply.data == false -> R.string.map_control_rejected
+                                    else -> R.string.home_control_unknown_result
+                                }
+                                snackbar.showSnackbar(context.getString(message))
                                 return@launch
                             }
                             val before = repository.state.value.responses["vehicle_home"]
@@ -621,7 +639,7 @@ private fun MapCanvas(
     viewport: IntSize,
     car: MapLatLng?,
     me: MapLatLng?,
-    onViewportChange: (MapLatLng, Float) -> Unit,
+    onTransform: (Offset, Offset, Float) -> Unit,
     onCarTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -635,55 +653,39 @@ private fun MapCanvas(
     // 地图源做成可观察状态：用户切源后这里立刻重组并重新取图（以前写 SharedPreferences 但地图不读）。
     val provider = rememberMapProvider()
     val staticMode = provider == CouiMapProvider.AMAP2
-    // 静态图模式下的「当前这张图」：拖动/缩放期间它保持不变，靠下面的偏移公式跟手，
-    // 只有手势停下 300ms 才去请求新的——静态图接口不适合每帧调用。
-    var staticShot by remember(provider) { mutableStateOf<AmapStaticMapShot?>(null) }
-    // 静态图请求失败（没网/额度/key 异常）时回退瓦片，保证地图不会整块空掉或发黑。
-    var staticFailed by remember(provider) { mutableStateOf(false) }
-    // 瓦片始终作为「底层补位」：静态图还在路上、拖动跑出旧图范围、或者静态图请求失败时，
-    // 底下永远有东西撑着，地图不会出现空白/黑块。瓦片本身走全局 LruCache，来回拖不重复下载。
+    var staticShot by remember(provider, center, zoom, viewport, dark) { mutableStateOf<AmapStaticMapShot?>(null) }
     val tiles = remember(center.lat, center.lon, zoom, tileZoom, viewport) {
         mapVisibleTiles(center, scale, tileZoom, viewport)
     }
-    LaunchedEffect(tiles, dark) { BigMapTileCache.ensure(tiles, dark) }
+    val tileOwner = remember { Any() }
+    val tileRequests = remember(tiles, viewport, dark) {
+        tiles.sortedBy { tile ->
+            val dx = tile.left + tile.width / 2.0 - viewport.width / 2.0
+            val dy = tile.top + tile.height / 2.0 - viewport.height / 2.0
+            dx * dx + dy * dy
+        }.map { tile -> MapTileRequest(tile.z, tile.x, tile.y, dark) }.distinct()
+    }
+    LaunchedEffect(tileOwner, tileRequests) { BigMapTileCache.ensure(tileOwner, tileRequests) }
+    DisposableEffect(tileOwner) { onDispose { BigMapTileCache.release(tileOwner) } }
 
-    // 静态图取图时机统一收敛在这里：进入页面/切源/定位跳转/拖动停手后的静默期。
-    // LaunchedEffect 的 key 一变就取消上一个、重新计时，天然就是「停手 300ms」的防抖。
-    LaunchedEffect(provider, center.lat, center.lon, zoom, viewport, dark) {
+    LaunchedEffect(provider, center, zoom, viewport, dark) {
         if (!staticMode || viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
-        // 首张图（进页面/刚切到 amap2）不等：用户盯着空白地图等 300ms 会以为坏了。
-        if (staticShot != null) delay(STATIC_DEBOUNCE_MS)
-        val request = AmapStaticMap.request(zoom, viewport.width, viewport.height)
-        // 整体切 IO：取图与逐像素暗化都不能占主线程。取消（手势继续）会以 CancellationException
-        // 传播出去，effect 直接结束——不会被误判成「请求失败」而闪回瓦片。
-        val next = withContext(Dispatchers.IO) {
+        delay(STATIC_DEBOUNCE_MS)
+        val request = AmapStaticMap.request(zoom, viewport.width + 16, viewport.height + 16)
+        staticShot = withContext(Dispatchers.IO) {
             AmapStaticMap.shot(center.lat, center.lon, request.zoom, request.widthPx, request.heightPx, dark)
         }
-        if (next != null) {
-            staticShot = next
-            staticFailed = false
-        } else if (staticShot == null) {
-            // 真失败（没网/额度/key 异常）且连一张旧图都没有：回退瓦片，不让地图空着。
-            staticFailed = true
-        }
-        // 已有旧图时失败就静静留着旧图，等下次手势或切源再试，避免样式来回跳。
     }
 
-    val latestCenter = rememberUpdatedState(center)
-    val latestZoom = rememberUpdatedState(zoom)
-    val latestViewport = rememberUpdatedState(viewport)
-    val latestOnChange = rememberUpdatedState(onViewportChange)
+    val latestTransform = rememberUpdatedState(onTransform)
 
     Box(modifier) {
         // 高德栅格瓦片只有白天样式。深色下的原版用 CSS filter 反相（invert + hue-rotate(180deg)
         // + 压亮度/对比度/饱和度）。Compose 的 ColorFilter 在目标机型上不稳定（用户实测无效），
         // 所以改由 BigMapTileCache / AmapStaticMap 在下载后逐像素处理，这里只画处理好的位图。
         val shot = staticShot
-        // 位图包装只做一次：拖动时每帧都 asImageBitmap() 会白白多分配对象。
         val shotImage = remember(shot) { shot?.bitmap?.asImageBitmap() }
-        // 绘制顺序：底色 → 瓦片（补位）→ 静态图（静态模式且取到图时）。两层叠着画，
-        // 静态图还在路上或被防抖挡住时看到的是瓦片，永远不会出现空白/黑块。
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize().clipToBounds()) {
             drawRect(if (dark) MAP_BACKGROUND_DARK else MAP_BACKGROUND)
             // 在绘制期读一次版本号：新瓦片到达时只重绘，不重组整页。
             @Suppress("UNUSED_EXPRESSION")
@@ -698,8 +700,7 @@ private fun MapCanvas(
                     dstSize = IntSize(tile.width, tile.height),
                 )
             }
-            // 静态图叠在瓦片之上（静态模式且取到图时），失败就当它不存在，直接露出瓦片。
-            if (staticMode && shot != null && shotImage != null && !staticFailed) {
+            if (shot != null && shotImage != null) {
                 val shotScale = TILE_PX * 2.0.pow(shot.zoom.toDouble())
                 // 这张图的地理中心落在屏幕的哪里（当前位置已包含拖动/缩放后的 center）。
                 val shotScreenX = size.width / 2f +
@@ -711,53 +712,29 @@ private fun MapCanvas(
                 val zoomRatio = scale / shotScale
                 val dstW = (shot.widthPx * zoomRatio).roundToInt()
                 val dstH = (shot.heightPx * zoomRatio).roundToInt()
-                drawImage(
-                    image = shotImage,
-                    srcOffset = IntOffset.Zero,
-                    srcSize = IntSize(shot.bitmap.width, shot.bitmap.height),
-                    dstOffset = IntOffset((shotScreenX - dstW / 2f).roundToInt(), (shotScreenY - dstH / 2f).roundToInt()),
-                    dstSize = IntSize(dstW, dstH),
-                )
+                val left = (shotScreenX - dstW / 2f).roundToInt()
+                val top = (shotScreenY - dstH / 2f).roundToInt()
+                if (mapStaticCovers(left, top, dstW, dstH, size.width, size.height)) {
+                    drawImage(
+                        image = shotImage,
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(shotImage.width, shotImage.height),
+                        dstOffset = IntOffset(left, top),
+                        dstSize = IntSize(dstW, dstH),
+                    )
+                }
             }
         }
 
-        // 手势层在地图之上、标记之下：拖动/缩放不会被标记挡住，标记又优先吃掉自己的点击。
-        Box(
-            Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTransformGestures(panZoomLock = true) { centroid, pan, gestureZoom, _ ->
-                        val currentCenter = latestCenter.value
-                        val currentZoom = latestZoom.value
-                        val size = latestViewport.value
-                        if (size.width <= 0 || size.height <= 0) return@detectTransformGestures
-                        val oldScale = TILE_PX * 2.0.pow(currentZoom.toDouble())
-                        // 内容跟手走，所以中心点朝反方向移动。
-                        val panned = MapLatLng(
-                            lat = mapLatOfNorm(mapNormY(currentCenter.lat) - pan.y / oldScale),
-                            lon = mapLonOfNorm(mapNormX(currentCenter.lon) - pan.x / oldScale),
-                        )
-                        val nextZoom = (currentZoom + log2(gestureZoom.toDouble()).toFloat()).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                        latestOnChange.value(
-                            mapZoomAround(panned, currentZoom, nextZoom, centroid.x - size.width / 2.0, centroid.y - size.height / 2.0),
-                            nextZoom,
-                        )
-                    }
+        Box(Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                detectTransformGestures(panZoomLock = true) { anchor, pan, factor, _ ->
+                    latestTransform.value(anchor, pan, factor)
                 }
-                .pointerInput(Unit) {
-                    detectTapGestures(onDoubleTap = { tap ->
-                        val currentCenter = latestCenter.value
-                        val currentZoom = latestZoom.value
-                        val size = latestViewport.value
-                        if (size.width <= 0 || size.height <= 0) return@detectTapGestures
-                        val nextZoom = min(currentZoom + 1f, MAX_ZOOM)
-                        latestOnChange.value(
-                            mapZoomAround(currentCenter, currentZoom, nextZoom, tap.x - size.width / 2.0, tap.y - size.height / 2.0),
-                            nextZoom,
-                        )
-                    })
-                },
-        )
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = { tap -> latestTransform.value(tap, Offset.Zero, 2f) })
+            })
 
         if (viewport.width > 0 && viewport.height > 0) {
             val originX = viewport.width / 2.0 - mapNormX(center.lon) * scale
@@ -1112,7 +1089,7 @@ private sealed interface MapLocateError {
     data object NoService : MapLocateError
     data object Unsupported : MapLocateError
     data class Timeout(val seconds: Int) : MapLocateError
-    data class Other(val message: String) : MapLocateError
+    data object Other : MapLocateError
 }
 
 private sealed interface MapLocateResult {
@@ -1179,10 +1156,10 @@ private suspend fun mapAwaitFix(manager: LocationManager, providers: List<String
             if (resumed.compareAndSet(false, true)) {
                 continuation.resume(MapLocateResult.Failed(MapLocateError.Permission))
             }
-        } catch (error: Exception) {
+        } catch (_: Exception) {
             runCatching { manager.removeUpdates(listener) }
             if (resumed.compareAndSet(false, true)) {
-                continuation.resume(MapLocateResult.Failed(MapLocateError.Other(error.message ?: error.javaClass.simpleName)))
+                continuation.resume(MapLocateResult.Failed(MapLocateError.Other))
             }
         }
     }
@@ -1216,14 +1193,19 @@ private fun mapLatOfNorm(y: Double): Double {
 }
 
 /** 以 [dx]/[dy]（相对屏幕中心）为锚点缩放：锚点下的地理位置在缩放前后保持不动。 */
-private fun mapZoomAround(center: MapLatLng, zoom: Float, newZoom: Float, dx: Double, dy: Double): MapLatLng {
+private fun mapZoomAround(
+    center: MapLatLng, zoom: Float, newZoom: Float, dx: Double, dy: Double, panX: Double, panY: Double,
+): MapLatLng {
     val oldScale = TILE_PX * 2.0.pow(zoom.toDouble())
     val newScale = TILE_PX * 2.0.pow(newZoom.toDouble())
     return MapLatLng(
-        lat = mapLatOfNorm(mapNormY(center.lat) + dy / oldScale - dy / newScale),
-        lon = mapLonOfNorm(mapNormX(center.lon) + dx / oldScale - dx / newScale),
+        lat = mapLatOfNorm((mapNormY(center.lat) + dy / oldScale - (dy + panY) / newScale).coerceIn(0.0, 1.0)),
+        lon = mapLonOfNorm(mapNormX(center.lon) + dx / oldScale - (dx + panX) / newScale),
     )
 }
+
+private fun mapStaticCovers(left: Int, top: Int, width: Int, height: Int, viewportWidth: Float, viewportHeight: Float): Boolean =
+    left <= 0 && top <= 0 && left.toLong() + width >= viewportWidth && top.toLong() + height >= viewportHeight
 
 /**
  * 两点都装进视野：横竖各留 78% / 70%（地图现在占满整页，不必再给底部卡片让大量空间）。
@@ -1366,14 +1348,15 @@ private fun mapVisibleTiles(center: MapLatLng, scale: Double, tileZoom: Int, vie
  * 深浅两版分开存：切主题时深色版若不在这里，就从**已缓存的白天原图**现算（[mapDarkenedCopy]），
  * 不会再走一次网络——用户抱怨过切深色后地图还是白天的，重下还会白等一轮。
  */
+private data class MapTileRequest(val z: Int, val x: Int, val y: Int, val dark: Boolean)
+
 private object BigMapTileCache {
     private const val MAX_BYTES = 48 * 1024 * 1024
-    private val cache = object : LruCache<String, ImageBitmap>(MAX_BYTES) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    private val cache = object : LruCache<MapTileRequest, ImageBitmap>(MAX_BYTES) {
+        override fun sizeOf(key: MapTileRequest, value: ImageBitmap): Int = value.width * value.height * 4
     }
-    private val inflight = ConcurrentHashMap.newKeySet<String>()
-    private val failedAt = ConcurrentHashMap<String, Long>()
-    // 应用级下载协程：任务量由可见范围决定，不必每次重组新建 scope。
+    private val failedAt = LruCache<MapTileRequest, Long>(256)
+    private val queue = CouiMapTileQueue<MapTileRequest>(parallelism = 4)
     private val loader = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loaded = mutableIntStateOf(0)
 
@@ -1381,31 +1364,33 @@ private object BigMapTileCache {
     fun version(): Int = loaded.intValue
 
     fun peek(z: Int, x: Int, y: Int, dark: Boolean): ImageBitmap? =
-        cache.get(mapTileKey(z, x, y, dark))
+        cache.get(MapTileRequest(z, x, y, dark))
 
-    fun ensure(tiles: List<MapTile>, dark: Boolean) {
+    fun ensure(owner: Any, requests: List<MapTileRequest>) {
         val now = SystemClock.elapsedRealtime()
-        for (tile in tiles) {
-            val key = mapTileKey(tile.z, tile.x, tile.y, dark)
-            if (cache.get(key) != null || !inflight.add(key)) continue
-            // 刚失败过的瓦片先别重试，否则一次网络抖动会被每次重组放大成请求风暴。
-            val failed = failedAt[key]
-            if (failed != null && now - failed < TILE_RETRY_MS) {
-                inflight.remove(key)
-                continue
-            }
+        launchRequests(queue.replace(owner, requests.filter { request ->
+            cache.get(request) == null && failedAt.get(request)?.let { now - it < TILE_RETRY_MS } != true
+        }))
+    }
+
+    fun release(owner: Any) = queue.clear(owner)
+
+    private fun launchRequests(requests: List<MapTileRequest>) {
+        for (request in requests) {
             loader.launch {
                 try {
-                    val bitmap = mapResolveTile(tile.z, tile.x, tile.y, dark)
+                    if (cache.get(request) != null) return@launch
+                    if (failedAt.get(request)?.let { SystemClock.elapsedRealtime() - it < TILE_RETRY_MS } == true) return@launch
+                    val bitmap = mapResolveTile(request)
                     if (bitmap != null) {
-                        cache.put(key, bitmap)
-                        failedAt.remove(key)
-                        loaded.intValue++
+                        cache.put(request, bitmap)
+                        failedAt.remove(request)
+                        withContext(Dispatchers.Main.immediate) { loaded.intValue++ }
                     } else {
-                        failedAt[key] = SystemClock.elapsedRealtime()
+                        failedAt.put(request, SystemClock.elapsedRealtime())
                     }
                 } finally {
-                    inflight.remove(key)
+                    launchRequests(queue.complete(request))
                 }
             }
         }
@@ -1414,21 +1399,18 @@ private object BigMapTileCache {
     /**
      * 取一片可绘制的瓦片：深色版优先复用已缓存的白天原图，只做像素变换；没有原图才下载。
      */
-    private fun mapResolveTile(z: Int, x: Int, y: Int, dark: Boolean): ImageBitmap? {
-        val light = cache.get(mapTileKey(z, x, y, dark = false))
-        if (!dark) return light ?: mapFetchTile(z, x, y)
+    private fun mapResolveTile(request: MapTileRequest): ImageBitmap? {
+        val lightKey = request.copy(dark = false)
+        val light = cache.get(lightKey)
+        if (!request.dark) return light ?: mapFetchTile(request.z, request.x, request.y)
         if (light != null) return mapDarkenedCopy(light.asAndroidBitmap()).asImageBitmap()
         // 深色优先、但白天版从没下载过：直接下原图，顺手把白天版也塞进缓存，
         // 用户切回浅色时不用再等网络。
-        val raw = mapFetchTile(z, x, y) ?: return null
-        cache.put(mapTileKey(z, x, y, dark = false), raw)
+        val raw = mapFetchTile(request.z, request.x, request.y) ?: return null
+        cache.put(lightKey, raw)
         return mapDarkenedCopy(raw.asAndroidBitmap()).asImageBitmap()
     }
 }
-
-/** 深浅两版位图分键存：切主题时立刻能取到对应那版，不会出现「暖色瓦片配深色底」。 */
-private fun mapTileKey(z: Int, x: Int, y: Int, dark: Boolean): String =
-    "$z/$x/$y/" + (if (dark) "d" else "l")
 
 /** 与原版 amapTileUrl 同一套接口与参数（子域 1~4 轮换）。
  *  不要加 scl=2：那版是没中文地名的纯底图；去掉才有地名标识（用户反馈看不到地名）。 */
@@ -1446,8 +1428,12 @@ private fun mapFetchTile(z: Int, x: Int, y: Int): ImageBitmap? = try {
         readTimeout = 8_000
         setRequestProperty("User-Agent", "okhttp/4.9.2")
     }
-    val raw: Bitmap? = connection.inputStream.use { BitmapFactory.decodeStream(it) }
-    raw?.asImageBitmap()
+    try {
+        val raw: Bitmap? = connection.inputStream.use { BitmapFactory.decodeStream(it) }
+        raw?.asImageBitmap()
+    } finally {
+        connection.disconnect()
+    }
 } catch (_: Exception) {
     null
 }

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="coui_add_account">Add account</string>
+    <string name="coui_back">Back</string>
+    <string name="coui_confirm">Confirm</string>
+    <string name="coui_demo">Demo mode</string>
+    <string name="coui_demo_readonly">Demo mode is read-only. No request was sent.</string>
+    <string name="coui_home">My vehicle</string>
+    <string name="coui_location">Vehicle location</string>
+    <string name="coui_me">Me</string>
+    <string name="coui_no_data">No data yet</string>
+    <string name="coui_open_map">View on map</string>
+    <string name="coui_remove_account">Remove this account?</string>
+    <string name="coui_remove_hint">Removes the account from this app only. Your Zeeho account will not be deleted.</string>
+    <string name="coui_request_failed">Request not completed. Check your connection and sign-in.</string>
+    <string name="coui_search_empty">No matching features</string>
+    <string name="coui_settings">Vehicle settings</string>
+    <string name="coui_widgets">Home screen widgets</string>
+    <string name="native_blindbox_points_name">Points reward box</string>
+    <string name="native_blindbox_prize_name">Mystery box prize</string>
+    <string name="notice_title">Announcements</string>
+    <string name="update_copy_link_pick">Choose download source</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_failed">Update failed</string>
+    <string name="update_reselect_source">Choose another source</string>
+</resources>

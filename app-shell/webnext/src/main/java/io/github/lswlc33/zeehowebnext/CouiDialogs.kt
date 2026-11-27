@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
@@ -70,18 +71,22 @@ fun CouiBottomSheet(
     subtitle: String? = null,
     onDismiss: () -> Unit,
     onDismissFinished: (() -> Unit)? = null,
+    heightFraction: Float? = null,
     content: @Composable () -> Unit,
 ) {
     val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
     CouiOverlayLifetime {
         io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet(
             show = show,
+            modifier = if (heightFraction == null) Modifier else Modifier.fillMaxHeight(heightFraction),
             title = title,
             onDismissRequest = onDismiss,
             onDismissFinished = onDismissFinished,
             showDragHandle = true,
+            showInMaxHeight = heightFraction != null,
+            dismissOnClickOutside = true,
             draggable = true,
-            enablePullUp = true,
+            enablePullUp = heightFraction == null,
             enableNestedScroll = true,
             backgroundModifier = blur?.backgroundModifier ?: Modifier,
             backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.BottomSheetDefaults.backgroundColor(),

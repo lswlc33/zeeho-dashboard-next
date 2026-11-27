@@ -130,7 +130,6 @@ import io.github.suqi8.coui.kmp.preference.ButtonPreference
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
-import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.All
 import io.github.suqi8.coui.kmp.basic.SegmentButton
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -170,7 +169,8 @@ fun CouiHomePage(
     val displayMode = remember(preferences, uiRevision) {
         preferences.getString("acc_mode", "separate").orEmpty()
     }
-    val snackbar = remember { SnackbarHostState() }
+    val appFeedback = LocalCouiAppFeedback.current
+    val snackbar = appFeedback ?: remember { SnackbarHostState() }
     val homeReply = state.responses["vehicle_home"]?.takeIf { it.ok }
     val home = homeReply?.obj() ?: JSONObject()
     val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj() ?: JSONObject()
@@ -179,7 +179,6 @@ fun CouiHomePage(
     val account = state.account
     val owner = state.accounts.firstOrNull { it.id == vehicle?.ownerAccountId }
     val identity = homeIdentity(state)
-    val messageIdentity = listOf(state.currentAccountId, account?.token.orEmpty(), account?.userid.orEmpty())
     val vehicleName = vehicle?.name?.ifBlank { homeText(home, "vehicleName") }?.ifBlank { vehicle.vin }
         ?: stringResource(R.string.home_vehicle)
     // 账号名统一走 homeAccountLabel：用户名优先，不显示账号 ID / 内部「测试账号」备注。
@@ -229,23 +228,14 @@ fun CouiHomePage(
             homeFormat(longitude, 5), homeFormat(latitude, 5)) else context.getString(R.string.home_location_missing)
     }
     val imageUrl = homeText(home, "vehiclePicUrl").ifBlank { vehicle?.raw?.let { homeText(it, "vehiclePicUrl") }.orEmpty() }
-    // 车辆立绘 / 3D 模型：设置页写的选择由 CouiVehicleStyle 解析成「现在该显示什么」。
-    // key 里带 updatedAt 是为了让选择页保存后（它自己触发一次 refresh）主页立刻重算。
-    // 选择写在同一份 coui_vehicle_style 里，订阅变更 → 从设置页返回、甚至不刷新也会立刻生效。
     val styleRevision = rememberVehicleStyleRevision()
-    // resolve 会读 prefs + 最多 4 次 File stat；放在 remember 里等于每 30 秒静默刷新都在主线程重算。
-    // 改成 IO 计算后写回状态（依赖 vin / 车况更新时间 / 选择变更）。
+    val officialAssets = remember(homeReply, imageUrl) { CouiVehicleStyle.officialAssets(home, imageUrl) }
     var styleChoice by remember(identity) { mutableStateOf<CouiVehicleStyle.Style?>(null) }
     var styleResolved by remember(identity) { mutableStateOf(false) }
-    LaunchedEffect(identity, state.updatedAt, styleRevision, homeReply, imageUrl) {
+    LaunchedEffect(identity, styleRevision, officialAssets) {
         val target = vehicle ?: return@LaunchedEffect
-        val homeJson = JSONObject(home.toString())
-        // 把列表兜底按官方立绘的优先级归一，让 2D 和 3D 加载占位共用这张图。
-        val officialPic = sequenceOf(homeText(home, "vehicleScalePicUrl"), homeText(home, "scalePic"), imageUrl)
-            .map(CouiVehicleStyle::usableImageAddress).firstOrNull { it.isNotBlank() }
-        if (officialPic != null) homeJson.put("vehicleScalePicUrl", officialPic)
         styleChoice = withContext(Dispatchers.IO) {
-            runCatching { CouiVehicleStyle.resolve(context, target.vin, homeJson) }.getOrNull()
+            runCatching { CouiVehicleStyle.resolve(context, target.vin, officialAssets) }.getOrNull()
         }
         styleResolved = true
     }
@@ -271,11 +261,6 @@ fun CouiHomePage(
     var themeSheet by remember(repository) { mutableStateOf(false) }
     var pendingThemeRoute by remember(repository) { mutableStateOf<String?>(null) }
     var appSettingsSheet by remember(repository) { mutableStateOf(false) }
-    var messageDetail by remember(repository, messageIdentity) { mutableStateOf<org.json.JSONObject?>(null) }
-    // 消息列表不在默认刷新批次里，打开面板时必须自己拉一次，否则永远停在「未加载」。
-    LaunchedEffect(messageSheet, messageIdentity) {
-        if (messageSheet) runCatching { repository.call("msg_list"); repository.call("msg_unread") }
-    }
     // 未读数决定顶栏消息角标是否出现：冷启动时 uid 可能还没就绪，这里在身份就绪后补拉一次，
     // 保证「有未读就一定出现图标 + 数量」（用户要求）。
     LaunchedEffect(identity) { runCatching { repository.call("msg_unread") } }
@@ -450,7 +435,7 @@ fun CouiHomePage(
                 }
             }
         },
-        snackbarHostState = snackbar,
+        snackbarHostState = snackbar.takeIf { appFeedback == null },
         // 首页三页（爱车 / 车辆设置 / 我的）都要能下拉刷新：爱车刷云端车况，另外两页刷各自的数据。
         refreshing = refreshing,
         onRefresh = onPullRefresh,
@@ -494,7 +479,7 @@ fun CouiHomePage(
                                         repository.call("vehicle_set_info")
                                         if (homeIdentity(repository.state.value) != captured) return@launch
                                         snackbar.showSnackbar(context.getString(R.string.cui_home_speed_enabled))
-                                    } else snackbar.showSnackbar(answer.message.ifBlank { context.getString(R.string.cui_home_speed_failed) })
+                                    } else snackbar.showSnackbar(context.getString(R.string.cui_home_speed_failed))
                                 }
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) {
@@ -525,90 +510,14 @@ fun CouiHomePage(
                     }
                 }
             }
-            CouiBottomSheet(
+            CouiTopBarMessageSheet(
                 show = messageSheet,
-                title = stringResource(R.string.home_topbar_messages),
-                subtitle = messageSubtitle(state),
+                state = state,
+                repository = repository,
                 onDismiss = { messageSheet = false },
-            ) {
-                // 原版 msgSheet：分组标题 + 未读红点 + 标题 + 时间 + 行尾箭头；
-                // 顶部两个批量动作（一键已读 / 一键清除）做成小号次要按钮。
-                val msgReply = state.obj("msg_list")
-                val rows = msgReply.optJSONArray("list")?.couiObjects().orEmpty()
-                ArrowPreference(title = stringResource(R.string.cs_notify_history), onClick = {
-                    messageSheet = false
-                    onOpen("notification_history")
-                })
-                // 批量动作按钮一直显示（空列表时也要能手动刷新，否则「未加载」永远点不动）。
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (rows.isNotEmpty()) {
-                        SmallSecondaryButton(
-                            text = stringResource(R.string.home_msg_read_all),
-                            onClick = {
-                                // 用户要求：点「一键已读」后面板自动收起——先关面板再发请求，
-                                // 这样即使请求慢/失败，面板也已经退出，不会停在一个「看起来没反应」的面板里。
-                                messageSheet = false
-                                scope.launch {
-                                    try {
-                                        val read = repository.call("msg_read_all")
-                                        val readOk = read.ok && read.data != false
-                                        // 回读失败不应吞掉批量操作本身的结果。
-                                        try { repository.call("msg_unread"); repository.call("msg_list") }
-                                        catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (_: Exception) { }
-                                        snackbar.showSnackbar(context.getString(if (readOk)
-                                            R.string.chf_messages_read else R.string.chf_messages_read_failed))
-                                    } catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.chf_messages_read_failed)) }
-                                }
-                            },
-                        )
-                    }
-                    SmallSecondaryButton(
-                        text = stringResource(R.string.home_msg_refresh),
-                        onClick = {
-                            scope.launch { runCatching { repository.call("msg_list"); repository.call("msg_unread") } }
-                        },
-                    )
-                }
-                if (rows.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.home_msg_section),
-                        style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary,
-                        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 4.dp),
-                    )
-                }
-                if (rows.isEmpty()) {
-                    Text(
-                        text = if (msgReply.length() == 0) stringResource(R.string.home_msg_not_loaded)
-                        else stringResource(R.string.home_msg_empty),
-                        style = COUITheme.textStyles.bodyM,
-                        color = COUITheme.colorScheme.labelSecondary,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-                    )
-                } else {
-                    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                        CardListGroup {
-                            rows.forEach { row ->
-                                item {
-                                    val unread = row.opt("unread") == true || row.couiText("unread").lowercase(Locale.ROOT) in setOf("1", "true")
-                                    BasicComponent(
-                                        title = row.couiText("title", "msgTitle", fallback = stringResource(R.string.home_msg_untitled)),
-                                        summary = row.couiText("time", "createDate", fallback = ""),
-                                        startBadge = unread,
-                                        endIcon = { Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelTertiary) },
-                                        onClick = { messageDetail = row },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                onOpenHistory = { onOpen("notification_history") },
+                pageFeedback = snackbar,
+            )
             CouiBottomSheet(
                 show = themeSheet,
                 title = stringResource(R.string.home_topbar_theme),
@@ -669,17 +578,6 @@ fun CouiHomePage(
                 onDismiss = { appSettingsSheet = false },
                 onOpen = onOpen,
             )
-            // 消息正文用普通对话框展开（用户明确要求：消息详情走对话框，不是面板）。
-            val detail = messageDetail
-            CouiOverlayDialog(
-                show = detail != null,
-                title = detail?.couiText("title", "msgTitle", fallback = context.getString(R.string.home_msg_untitled)),
-                summary = detail?.couiText("detail", "content", "msgContent", "body", fallback = ""),
-                onDismissRequest = { messageDetail = null },
-            ) {
-                DialogButtonBar(negative = null,
-                    positive = DialogButtonBarAction(stringResource(R.string.cv_confirm)) { messageDetail = null })
-            }
             // 顶栏车辆切换弹出的选择框（原网页 vswitch → 车辆列表弹层）。
             // 列表内容按「车辆显示」偏好过滤（APP 设置里选）：
             //  · 分离模式（separate，默认）：只列当前账号自己的车；
@@ -818,8 +716,7 @@ fun CouiHomePage(
                                     return@launch
                                 }
                                 if (!reply.ok || reply.data == false) {
-                                    snackbar.showSnackbar(context.getString(R.string.home_control_failed,
-                                        reply.message.ifBlank { context.getString(R.string.home_control_unknown_result) }))
+                                    snackbar.showSnackbar(context.getString(R.string.coui_request_failed))
                                     return@launch
                                 }
                                 val before = repository.state.value.responses["vehicle_home"]
@@ -840,7 +737,6 @@ fun CouiHomePage(
             }
         },
     ) {
-        if (topTip != null) item("app_update_tip") { topTip() }
         if (state.demo) item(key = "demo_label") {
             TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
         }
@@ -1031,6 +927,9 @@ fun CouiHomePage(
                     }
                 }
             }
+        }
+        if (topTip != null) item(key = "app_update_tip") { topTip() }
+        if (account != null && vehicle != null) {
             item(key = "vehicle_controls") {
                 // 三键车控：寻车（短按普通 / 长按高声）、开关锁（按当前状态二选一）、开坐垫。
                 // 不再显示「车辆控制」标题和「部分操作需…」说明（用户明确要求去掉）。
@@ -1191,14 +1090,6 @@ fun CouiHomePage(
 @Composable
 private fun HomeEntranceIcon(image: ImageVector) {
     Icon(image, contentDescription = null, modifier = Modifier.size(28.dp), tint = COUITheme.colorScheme.primary)
-}
-
-@Composable
-private fun HomeMetric(title: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(title, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-        Text(value, style = COUITheme.textStyles.headlineXS, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
 }
 
 /**
@@ -1606,37 +1497,6 @@ internal fun homeDuration(minutes: Double): String {
     else stringResource(R.string.chf_duration_hours_minutes, h, m)
 }
 
-/** 上次充电摘要（来自本机原生充电账本，不是云端字段）。 */
-private data class ChargeSummary(val kwh: Double?, val minutes: Double?, val detail: String?)
-
-/**
- * 从 ChargeLog 的完整账本里取最近一段充电，算出充入电量与时长。
- *
- * 为什么读原生账本：原网页的「上次充电」卡数据来自 CHG.lastSession()（本机充电记录），
- * 云端 vehicle_home 里并没有这些字段；按接口名去猜只会永远显示不出来。
- * 账本结构：{ sessions: [{ id, at, pts: [{t, soc, ...}] }] }，pts 只含 state==1 的采样。
- */
-private fun readLastCharge(context: android.content.Context): ChargeSummary? {
-    val captured = NativeStore.snapshot(context)
-    if (!captured.vehicleReady()) return null
-    val raw = runCatching { ChargeLog.historySnapshot(context, captured) }.getOrNull() ?: return null
-    val root = runCatching { org.json.JSONObject(raw) }.getOrNull() ?: return null
-    if (!root.optBoolean("ok", true) && root.has("error")) return null
-    val sessions = root.optJSONArray("sessions") ?: return null
-    val latest = (0 until sessions.length()).mapNotNull(sessions::optJSONObject)
-        .maxByOrNull { it.optLong("at", 0) } ?: return null
-    val pts = latest.optJSONArray("pts") ?: return null
-    if (pts.length() < 2) return null
-    val first = pts.optJSONObject(0) ?: return null
-    val last = pts.optJSONObject(pts.length() - 1) ?: return null
-    val soc0 = first.optInt("soc", -1).takeIf { it in 0..100 }
-    val soc1 = last.optInt("soc", -1).takeIf { it in 0..100 }
-    val minutes = ((last.optLong("t", 0) - first.optLong("t", 0)) / 60000.0).takeIf { it > 0 }
-    // 电量增量 × 估算容量得到的 kWh 只是参考值，不冒充电表读数；没有容量数据就不填。
-    val detail = if (soc0 != null && soc1 != null) "$soc0% → $soc1%" else null
-    return ChargeSummary(kwh = null, minutes = minutes, detail = detail)
-}
-
 /**
  * 顶栏「数据更新延迟 / 异常」面板的内容（原版 openStaleData / openAnomaly）。
  *
@@ -1672,14 +1532,6 @@ private fun homeAnomalies(home: org.json.JSONObject, state: CouiState, hideSeatS
 }
 
 
-/** 账号行副标题（原版 accSub）：账号 ID 打码 / 车辆数。 */
-@Composable
-private fun accountDetailSummary(account: CouiAccount, state: CouiState): String {
-    // 用户要求：账号行不显示账号 ID，只给车辆数（没有车就留空副标题）。
-    val count = state.vehicles.count { it.ownerAccountId == account.id }
-    return if (count > 0) stringResource(R.string.home_settings_vehicle_count, count) else ""
-}
-
 /** token / 账号 ID 打码：保留头 8 位与尾 4 位（原版 accSub / 账号详情同一口径）。 */
 internal fun maskToken(value: String): String = when {
     value.isBlank() -> "—"
@@ -1689,20 +1541,6 @@ internal fun maskToken(value: String): String = when {
 
 
 /** 消息面板副标题（原版 msgSheet 的 sub 口径）：未读数 / 最近条数 / 未取到，三者分开说。 */
-@Composable
-private fun messageSubtitle(state: CouiState): String {
-    val reply = state.obj("msg_list")
-    val rows = reply.optJSONArray("list")?.couiObjects().orEmpty()
-    val noRead = state.obj("msg_unread").optInt("noRead", -1)
-    return when {
-        rows.isEmpty() && reply.length() == 0 -> stringResource(R.string.chf_messages_pending)
-        rows.isEmpty() && noRead > 0 -> stringResource(R.string.chf_messages_pending_unread, noRead)
-        noRead > 0 -> stringResource(R.string.chf_messages_unread, noRead)
-        else -> stringResource(R.string.chf_messages_recent, rows.size)
-    }
-}
-
-
 /** 主题色预设（id → 文案资源）。颜色值在 [accentColor] 里给，供根层 ThemeController 用。 */
 internal val accentPresets = listOf(
     "blue" to R.string.home_accent_blue,
@@ -1932,6 +1770,11 @@ private object CouiLocationPrivacy {
 internal fun rememberCouiMapVisibility(kind: String, identity: List<String>): CouiMapVisibility {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
+    val appFeedback = LocalCouiAppFeedback.current
+    fun notifySaveFailure() {
+        if (appFeedback != null) scope.launch { appFeedback.showSnackbar(context.getString(R.string.cp_save_failed)) }
+        else android.widget.Toast.makeText(context, R.string.cp_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+    }
     var shown by remember(kind, identity) { mutableStateOf(false) }
     var ready by remember(kind, identity) { mutableStateOf(false) }
     var saving by remember(kind, identity) { mutableStateOf(false) }
@@ -1949,10 +1792,10 @@ internal fun rememberCouiMapVisibility(kind: String, identity: List<String>): Co
             scope.launch {
                 try {
                     if (CouiLocationPrivacy.write(context, kind, identity, target)) shown = target
-                    else android.widget.Toast.makeText(context, R.string.cp_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                    else notifySaveFailure()
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) {
-                    android.widget.Toast.makeText(context, R.string.cp_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+                    notifySaveFailure()
                 } finally { saving = false }
             }
         }

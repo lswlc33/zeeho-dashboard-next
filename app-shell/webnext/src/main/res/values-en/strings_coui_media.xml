@@ -16,7 +16,7 @@
     <string name="cm_cast_open_failed">Could not open vehicle casting. Please try again.</string>
     <string name="cm_cast_guide">Park first and open the casting page on the vehicle. Paste and validate your vehicle QR text, or connect to the vehicle Wi-Fi. Grant nearby-device and screen-capture access, then confirm start.</string>
     <string name="cm_cast_confirm">Confirm full-screen casting</string>
-    <string name="cm_cast_privacy">The existing native casting service will send the phone screen. Notifications and account data may appear, so close private pages first. Connect only to your own vehicle. A start request does not prove the vehicle is displaying the image; stop with this page or the system notification.</string>
+    <string name="cm_cast_privacy">Your screen is sent to the vehicle and may show notifications or account details. Connect only to your own vehicle and close private screens first. Starting does not confirm the display is working. Stop from the app or system notification.</string>
     <string name="cm_cast_requested">Start requested; use the real connection phase and frame statistics.</string>
     <string name="cm_cast_failed">The casting service did not accept the start request. Check permissions and the vehicle connection.</string>
     <string name="cm_stop_requested">Stop requested; waiting for the service to release resources.</string>
@@ -26,7 +26,7 @@
     <string name="cm_pairing_validate">Validate pairing data</string>
     <string name="cm_pairing_invalid">Pairing data is incomplete, invalid, or uses an unsupported connection mode.</string>
     <string name="cm_pairing_valid">Pairing data validated</string>
-    <string name="cm_pairing_optional">Pairing credentials stay in this page\'s memory only and are not logged or backed up. Without QR text, the service only tries a connected vehicle Wi-Fi route that passes native checks.</string>
+    <string name="cm_pairing_optional">Pairing details are kept temporarily on this page, not in logs or backups. Without a QR code, only an already connected, verified vehicle Wi-Fi network is tried.</string>
     <string name="cm_permissions">System permissions</string>
     <string name="cm_request_permissions">Request casting permissions</string>
     <string name="cm_permissions_ready">Required system permissions are granted.</string>
@@ -48,7 +48,7 @@
     <string name="cm_sent_bytes">Bytes sent</string>
     <string name="cm_fps">Average FPS</string>
     <string name="cm_error_code">Service error</string>
-    <string name="cm_status_notice">This page reads the native service snapshot every second. Sent frames and connection state do not prove the vehicle display is correct; verify on the vehicle. Leaving this page does not stop an active session.</string>
+    <string name="cm_status_notice">A connection or sent frames do not prove the display is working. Check the vehicle. Leaving this page does not stop casting.</string>
     <string name="cm_phase_idle">Idle</string>
     <string name="cm_phase_provisioning">Provisioning</string>
     <string name="cm_phase_handshaking">Handshaking</string>
@@ -76,20 +76,20 @@
     <string name="cm_delete_title">Confirm audio deletion</string>
     <string name="cm_delete_body">This will really delete “%1$s”. It cannot be undone. The audio list will be read again afterward.</string>
     <string name="cm_delete_failed">The server did not accept deletion. Refresh to check.</string>
-    <string name="cm_delete_verified">Read-back confirmed that this audio is no longer in the current list.</string>
-    <string name="cm_delete_unconfirmed">Deletion was requested but not confirmed by read-back. Refresh before trying again.</string>
+    <string name="cm_delete_verified">Verified: this sound is no longer in the list.</string>
+    <string name="cm_delete_unconfirmed">Delete request sent, but not confirmed. Refresh the list first.</string>
     <string name="cm_stale">The account or vehicle changed. The old operation result was discarded; reopen the page.</string>
     <string name="cm_volume">Vehicle volume</string>
     <string name="cm_current_volume">Current server volume</string>
     <string name="cm_volume_value">Target volume</string>
     <string name="cm_volume_hint">Enter an integer from 0 to 100</string>
     <string name="cm_volume_apply">Confirm volume change</string>
-    <string name="cm_volume_contract">Uses the captured soundSize endpoint. The current value is checked before writing and read back up to three times afterward; a match confirms the server value only.</string>
+    <string name="cm_volume_contract">The volume is checked before sending and up to three times after. This verifies the online setting, not what the vehicle has applied.</string>
     <string name="cm_volume_confirm_title">Confirm vehicle volume write</string>
-    <string name="cm_volume_confirm_body">Change vehicle volume from %1$d to %2$d. A real setting will be sent and is confirmed only when server read-back matches.</string>
+    <string name="cm_volume_confirm_body">Change volume from %1$d to %2$d? Confirm to send and check the setting online.</string>
     <string name="cm_volume_changed">The server volume changed. Nothing was sent; confirm again.</string>
     <string name="cm_volume_failed">The volume setting was not accepted. Refresh to check.</string>
-    <string name="cm_volume_verified">Server read-back confirmed the target volume.</string>
+    <string name="cm_volume_verified">The volume setting was verified online.</string>
     <string name="cm_volume_unconfirmed">The command is not confirmed. Refresh to check; this does not mean the vehicle applied it.</string>
     <string name="cm_upload">Local audio file</string>
     <string name="cm_choose_audio">Choose local audio</string>
@@ -97,11 +97,11 @@
     <string name="cm_audio_name_hint">1–30 characters</string>
     <string name="cm_file_info">File size: %1$d bytes; duration: %2$d seconds</string>
     <string name="cm_file_invalid">The file must be valid audio, no larger than 200000 bytes, and no longer than 60 seconds.</string>
-    <string name="cm_upload_contract_blocked">The system picker and real file checks are connected. Upload stays disabled because the legacy multipart file-part name is explicitly marked for packet-capture calibration; this page does not send guessed fields or fake success.</string>
-    <string name="cm_upload_requires_contract">Waiting for a verified native multipart upload contract.</string>
+    <string name="cm_upload_contract_blocked">You can choose and check a file, but uploading is not available here yet.</string>
+    <string name="cm_upload_requires_contract">Uploading is not available here yet.</string>
     <string name="cm_quality_auto">Auto (recommended)</string><string name="cm_step_wifi">Join vehicle Wi-Fi</string><string name="cm_step_projection">Allow screen capture</string><string name="cm_step_display">Vehicle shows the frame</string><string name="cm_diagnostics">Diagnostics</string><string name="cm_forget">Forget this vehicle</string>
     <string name="cm_profile_forgotten">Pairing info cleared for this page</string><string name="cm_diag_shown">Diagnostics refreshed</string>
-    <string name="cm_upload_hint">Pick an audio file (max 200 KB), name it, then upload to the vehicle</string><string name="cm_upload_send">Upload sound</string><string name="cm_upload_once_hint">Only one attempt per file and name; if the result is unknown refresh the list instead of retrying</string><string name="cm_upload_stale">Account or vehicle changed; this upload was discarded</string><string name="cm_upload_failed">The server did not accept this upload</string><string name="cm_upload_unknown">Upload result unknown; refresh the list before retrying</string><string name="cm_upload_verified">Uploaded; the sound is now in the list</string><string name="cm_upload_unconfirmed">Submitted, but the sound is not readable yet; refresh later to confirm</string>
+    <string name="cm_upload_hint">Pick an audio file (max 200 KB), name it, then upload to the vehicle</string><string name="cm_upload_send">Upload sound</string><string name="cm_upload_once_hint">Only one attempt per file and name; if the result is unknown refresh the list instead of retrying</string><string name="cm_upload_stale">Account or vehicle changed; this upload was discarded</string><string name="cm_upload_failed">The server did not accept this upload</string><string name="cm_upload_unknown">Upload result unknown; refresh the list before retrying</string><string name="cm_upload_verified">Uploaded; the sound is now in the list</string><string name="cm_upload_unconfirmed">Submitted. The sound is not in the list yet; refresh later.</string>
     <string name="cm_clip_start">Clip start</string><string name="cm_clip_end">Clip end</string><string name="cm_clip_apply">Re-encode this range</string><string name="cm_clip_hint">Up to %1$d seconds; if the result exceeds 200 KB the failure is reported honestly</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">Could not encode this range (over 200 KB or unsupported codec); the current file was kept</string><string name="cm_record_start">Record a clip</string><string name="cm_record_stop">Stop recording</string><string name="cm_record_hint">Record a live phrase; it becomes the file to upload</string><string name="cm_record_failed">Recording failed or the file is invalid (too short, over 200 KB, or unsupported codec); nothing was used</string>
     <string name="am_use_downloading">Downloading…</string>
     <string name="am_retry_hint">Tap to retry</string>

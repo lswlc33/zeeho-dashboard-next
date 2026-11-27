@@ -106,7 +106,6 @@ fun CouiSettingsResults(
 @Composable
 private fun settingFeatureSummary(feature: CouiFeatureEntry): String? {
     val resource = when (feature.id) {
-        "vehicle_props" -> R.string.csd_feature_props
         "ota" -> R.string.csd_feature_ota
         "wallpapers" -> R.string.csd_feature_wallpapers
         "logs" -> R.string.csd_feature_logs

@@ -23,8 +23,8 @@
     <string name="cap_keep">保留</string>
     <string name="cap_share_cancel">取消分享</string>
     <string name="cap_share_cancel_confirm">取消后，%1$s 将立即失去这台车的权限。</string>
-    <string name="cap_share_saved">分享已保存，权限已回读</string>
-    <string name="cap_share_cancelled">分享已取消，列表已回读</string>
+    <string name="cap_share_saved">已保存并核对分享权限</string>
+    <string name="cap_share_cancelled">已取消分享并刷新列表</string>
     <string name="cap_loading">正在读取…</string>
     <string name="cap_refresh">刷新列表</string>
     <string name="cap_share_list">已授权用户</string>
@@ -37,10 +37,10 @@
     <string name="cap_start">开始学习</string>
     <string name="cap_nfc_rename">重命名</string>
     <string name="cap_nfc_name">卡片名称</string>
-    <string name="cap_nfc_renamed">卡片已重命名，列表已回读</string>
+    <string name="cap_nfc_renamed">卡片已重命名</string>
     <string name="cap_nfc_delete">删除卡片</string>
     <string name="cap_nfc_delete_confirm">确认从车辆删除“%1$s”？此操作按卡槽号执行。</string>
-    <string name="cap_nfc_deleted">删除指令已受理，列表已回读</string>
+    <string name="cap_nfc_deleted">删除请求已受理，列表已刷新</string>
     <string name="cap_vehicle_offline">车辆不在线，请先开机</string>
     <string name="cap_learn_starting">正在进入写卡模式…</string>
     <string name="cap_learn_waiting">等待贴卡…</string>

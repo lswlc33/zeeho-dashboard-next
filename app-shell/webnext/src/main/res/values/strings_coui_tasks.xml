@@ -6,7 +6,7 @@
     -->
     <string name="cat_task_none_short">未选账号</string>
     <string name="cat_task_quick">一键完成</string>
-    <string name="cat_task_quick_confirm">将先签到，再按未完成的主动任务发布一条真实动态、点赞广场动态、分享并领取积分；最后以官方任务状态回读确认。发布内容可能短暂公开，仅在证据唯一匹配时删除，无法确认时保留并提示。写操作不自动重试，被动任务不会假装完成。</string>
+    <string name="cat_task_quick_confirm">将先签到，再尝试完成待办任务：发动态、点赞、分享和领积分。动态可能公开，只有能确认是本次发布的才会删除，否则会保留并提示。操作不会自动重试；完成状态以极核为准，不会把需手动完成的任务标为完成。</string>
     <string name="cat_task_content_optional">本次动态正文（可留空）</string>
     <string name="cat_task_action_complete">完成</string>
     <string name="cat_task_section_active">主动任务 · 未完成</string>

@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class CastFramePuller {
 
     private static final String TAG = "ZeehoCastFrames";
+    private static final int CASTING_IDLE_TIMEOUTS = 3;
 
     /** 一次拉帧最多等这么久拿编码帧（r1.R0 的 {@code x(25L)}）。 */
     public static final long PULL_WAIT_MS = 25L;
@@ -102,7 +103,14 @@ public final class CastFramePuller {
     /** 阻塞服务一条 10920 连接。 */
     public void serve(Socket socket, long sessionId) {
         this.socket = socket;
+        if (!isActive(sessionId)) {
+            this.socket = null;
+            try { socket.close(); } catch (IOException ignored) { }
+            closeQuietly("session_replaced");
+            return;
+        }
         if (host.isCasting()) setCastingTimeout();
+        int idleTimeouts = 0;
         String reason = "closed";
         try {
             InputStream input = socket.getInputStream();
@@ -112,7 +120,10 @@ public final class CastFramePuller {
                 try {
                     request = CastWire.MediaFrame.read(input);
                 } catch (SocketTimeoutException timeout) {
-                    // 10920 的 SO_TIMEOUT 只是“这一轮没拉到命令”，车机节奏由它自己定
+                    if (host.isCasting() && ++idleTimeouts >= CASTING_IDLE_TIMEOUTS) {
+                        reason = "data_pull_timeout";
+                        break;
+                    }
                     continue;
                 } catch (IOException error) {
                     reason = "data_frame_invalid";
@@ -126,6 +137,7 @@ public final class CastFramePuller {
                     Log.i(TAG, "unexpected command on 10920: " + request.command);
                     continue;
                 }
+                idleTimeouts = 0;
                 if (!writeFrame(output, sessionId)) {
                     reason = "peer_gone";
                     break;

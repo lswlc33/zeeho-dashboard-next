@@ -18,7 +18,7 @@
     <string name="mk_refresh">Refresh</string>
     <string name="mk_empty_shared">No shared wallpapers yet. Create one and publish the first plan.</string>
     <string name="mk_empty_category">No wallpapers in this category yet. Check back later.</string>
-    <string name="mk_empty_favorites">No favorites yet. Tap the heart next to a wallpaper to save it.</string>
+    <string name="mk_empty_favorites">No favorites yet. Tap the heart to save a wallpaper.</string>
     <string name="mk_load_more">Load more</string>
     <string name="mk_loading_more">Loading…</string>
     <string name="mk_need_login">Sign in with a complete ZEEHO ID to use the wallpaper market</string>
@@ -57,21 +57,21 @@
     <string name="mk_save_plan">Save plan</string>
     <string name="mk_apply_to_car">Apply to vehicle</string>
     <string name="mk_save_confirm_title">Confirm saving the plan</string>
-    <string name="mk_save_confirm_body">「%1$s」 will be downloaded from the market and uploaded to the current vehicle owner account. The upload is sent once; when the network result is unknown it must not be retried automatically. Refresh “My wallpapers” to confirm.</string>
+    <string name="mk_save_confirm_body">Download “%1$s” and upload it to the current vehicle owner account. It is sent once. If the result is unknown, check My wallpapers first.</string>
     <string name="mk_apply_confirm_title">Confirm save and apply</string>
-    <string name="mk_apply_confirm_body">「%1$s」 will be downloaded, uploaded to the current vehicle owner account, then applied to the vehicle. The upload is sent once; when the network result is unknown it must not be retried automatically. Refresh “My wallpapers” to confirm.</string>
+    <string name="mk_apply_confirm_body">Download “%1$s”, upload it to the current vehicle owner account, then apply it to the vehicle display. The upload is sent once. If the result is unknown, check My wallpapers first.</string>
     <string name="mk_downloading">Downloading plan…</string>
     <string name="mk_uploading">Uploading to ZEEHO official…</string>
     <string name="mk_apply_submitting">Submitting the apply request…</string>
     <string name="mk_saved">Plan saved</string>
     <string name="mk_saved_audit">Plan saved; it can be applied after the official review passes</string>
-    <string name="mk_audit_rejected">Official review rejected it: %1$s</string>
+    <string name="mk_audit_rejected">The wallpaper did not pass official review.</string>
     <string name="mk_audit_unknown">Plan saved but the review state is unconfirmed; apply it from “My wallpapers” after it passes</string>
     <string name="mk_need_audit">This plan has not passed the official review yet, so it cannot be applied</string>
     <string name="mk_need_vehicle">Select a verified vehicle before saving a plan</string>
     <string name="mk_shared_car">This vehicle is shared with you and has no cloud save permission; applying market plans is unavailable.</string>
     <string name="mk_upload_unknown">The upload result is unknown. Refresh “My wallpapers” to confirm; do not upload again.</string>
-    <string name="mk_upload_failed">Upload failed: %1$s</string>
+    <string name="mk_upload_failed">Could not upload the wallpaper.</string>
     <string name="mk_apply_accepted">The server accepted the apply request; reading meter progress</string>
     <string name="mk_progress">Meter progress: %1$d%%</string>
     <string name="mk_progress_success">Applied successfully</string>
@@ -87,15 +87,15 @@
     <string name="mk_close">Close</string>
     <string name="mk_cancel">Cancel</string>
     <string name="mk_confirm">Confirm</string>
-    <string name="mk_err_session">The market session expired; reopen the market</string>
+    <string name="mk_err_session">Your market session expired. Reopen the market.</string>
     <string name="mk_err_busy">Too many operations; try again shortly</string>
     <string name="mk_err_server">The wallpaper market is temporarily unavailable; try again later</string>
     <string name="mk_err_request">Market request failed; try again later</string>
     <string name="mk_err_network">Network unavailable; check the connection and retry</string>
-    <string name="am_title">Sound market</string><string name="am_all">All</string><string name="am_count">%1$d sounds</string><string name="am_page">Page %1$d</string><string name="am_prev">Previous</string><string name="am_next">Next</string><string name="am_preview">Preview</string><string name="am_stop">Stop</string><string name="am_use">Use</string><string name="am_unnamed">Untitled sound</string><string name="am_empty">No matching sounds; try another category or keyword</string><string name="am_unavailable">Sound market unavailable</string><string name="am_unavailable_hint">Takedown list not loaded, so the catalogue stays hidden for safety</string><string name="am_play_failed">Cannot play this sound</string><string name="am_url_rejected">Sound URL is not a safe HTTPS link and was rejected</string><string name="am_use_blocked">Using it needs downloading then uploading to the vehicle; the multipart fields are not yet captured, so nothing is sent</string>
+    <string name="am_title">Sound market</string><string name="am_all">All</string><string name="am_count">%1$d sounds</string><string name="am_page">Page %1$d</string><string name="am_prev">Previous</string><string name="am_next">Next</string><string name="am_preview">Preview</string><string name="am_stop">Stop</string><string name="am_use">Use</string><string name="am_unnamed">Untitled sound</string><string name="am_empty">No matching sounds; try another category or keyword</string><string name="am_unavailable">Sound market unavailable</string><string name="am_unavailable_hint">Takedown list not loaded, so the catalogue stays hidden for safety</string><string name="am_play_failed">Cannot play this sound</string><string name="am_url_rejected">Sound URL is not a safe HTTPS link and was rejected</string><string name="am_use_blocked">Nothing was sent this time. Refresh the vehicle sound list first to avoid duplicate uploads.</string>
     <string name="am_entry_hint">Browse ringtones and sounds shared by riders</string>
     <string name="mk_admin_delete">Delete this wallpaper (admin)</string><string name="mk_admin_only">This account is not a community-market admin</string><string name="mk_admin_deleted">Deleted; refreshing the list</string><string name="mk_admin_delete_failed">Delete failed: %1$s</string>
-    <string name="am_use_confirm_title">Use this sound</string><string name="am_use_confirm_body">“%1$s” will be downloaded and uploaded to the current vehicle. Each file is submitted once. Continue?</string><string name="am_use_need_vehicle">Select and verify a vehicle first</string><string name="am_use_ok">Uploaded to the vehicle</string><string name="am_use_unknown">Upload result unknown; refresh the vehicle sound list before retrying</string><string name="am_use_failed">Upload failed: %1$s</string><string name="am_use_download_failed">Could not download this sound; nothing was uploaded</string>
+    <string name="am_use_confirm_title">Use this sound</string><string name="am_use_confirm_body">“%1$s” will be downloaded and uploaded to the current vehicle. Each file is submitted once. Continue?</string><string name="am_use_need_vehicle">Select and verify a vehicle first</string><string name="am_use_ok">Uploaded to the vehicle</string><string name="am_use_unknown">Upload result unknown; refresh the vehicle sound list before retrying</string><string name="am_use_failed">Could not upload the sound.</string><string name="am_use_download_failed">Could not download this sound; nothing was uploaded</string>
     <string name="am_use_too_large">This sound exceeds the 200 KB upload cap and must be transcoded first; audio transcoding is not available in this build, so nothing was uploaded</string>
     <string name="mk_author_failed">Could not load author: %1$s</string><string name="mk_author_title">Author</string><string name="mk_author_followers">Followers</string><string name="mk_author_likes">Likes</string><string name="mk_follow">Follow</string><string name="mk_followed">Following</string><string name="mk_unfollow">Unfollow</string><string name="mk_unfollowed">Unfollowed</string><string name="mk_replies">Replies</string><string name="mk_replies_empty">No replies yet</string><string name="mk_replies_unread">%1$d unread</string>
     <string name="am_use_compress_failed">This sound exceeds 200 KB and could not be compressed on this device (unsupported audio codec); nothing was uploaded</string>

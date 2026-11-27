@@ -149,7 +149,10 @@ fun CouiAudioMarketPage(
             CouiOverlayDialog(
                 show = action != null,
                 title = stringResource(R.string.am_use_confirm_title),
-                summary = action?.let { context.getString(R.string.am_use_confirm_body, it.item.optString("name")) },
+                summary = action?.let {
+                    val name = it.item.optString("name").trim().take(30).ifBlank { context.getString(R.string.am_unnamed) }
+                    context.getString(R.string.am_use_confirm_body, name)
+                },
                 onDismissRequest = { if (!useBusy) useAction = null },
             ) {
                 DialogButtonBar(
@@ -181,10 +184,9 @@ fun CouiAudioMarketPage(
                                         outcome.unknown -> R.string.am_use_unknown
                                         else -> R.string.am_use_failed
                                     },
-                                    outcome.message.ifBlank { outcome.code },
                                 ))
                             } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (failure: Exception) { snackbar.showSnackbar(failure.message ?: context.getString(R.string.am_use_failed, "")) }
+                            catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.am_use_unknown)) }
                             finally { useBusy = false; useTargetId = "" }
                         }
                     },

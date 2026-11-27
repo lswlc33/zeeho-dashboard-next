@@ -225,7 +225,7 @@ internal fun CouiAuthProgress.authMessage(): Int = when (this) {
 
 internal fun Context.authFeedback(error: Exception, fallback: String): String =
     if (error is CouiAuthRequestException) getString(error.messageId)
-    else error.message?.takeIf(String::isNotBlank) ?: fallback
+    else fallback
 
 @Composable
 internal fun AuthValidationNotice(busy: Boolean, progress: CouiAuthProgress, onCancel: () -> Unit,

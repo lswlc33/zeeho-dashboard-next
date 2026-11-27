@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cbs_background_title">Background protection</string>
-    <string name="cbs_background_summary">Background sync, root supervision and system battery policies</string>
+    <string name="cbs_background_summary">Background sync, root protection, and battery settings</string>
     <string name="cbs_notifications_title">Message notifications</string>
     <string name="cbs_notifications_summary">Notification permission, categories and history</string>
     <string name="cbs_notification_permission">Notification permission</string>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cat_login_title">手机号登录</string>
-    <string name="cat_login_notice">登录会向极核官方服务发送手机号、验证码与实际滑动轨迹，并可能让官方 App 的会话失效。仅在你确认后发送；登录成功后仍会验证账号与车辆。</string>
+    <string name="cat_login_notice">确认后会向极核发送手机号、验证码和真实拖动轨迹，官方 App 可能因此退出登录。登录后仍需验证账号和车辆。</string>
     <string name="cat_phone">中国大陆手机号</string>
     <!-- InputView 的卡片内标题（与 cat_phone 的写法区分，避免改动别人已有的 key）。 -->
     <string name="cat_phone_title">手机号</string>
@@ -34,7 +34,7 @@
     <string name="cat_task_signin">手动签到</string>
     <string name="cat_task_signin_confirm">确认向极核官方服务提交当前账号的签到？请求只发送一次。</string>
     <string name="cat_task_run">执行真实每日任务</string>
-    <string name="cat_task_run_confirm">将为当前账号签到，并按未完成任务发布一条真实动态、点赞广场动态、分享并领取积分。发布内容可能短暂公开；仅在证据唯一匹配时删除本次动态，无法确认时保留并提示。写操作不自动重试，未适配任务不会假装完成。</string>
+    <string name="cat_task_run_confirm">将为此账号签到，并尝试完成待办任务：发动态、点赞、分享和领取积分。动态可能公开；只有能确认是本次发布的才会删除，否则会保留并提示。操作不会自动重试，不支持的任务不会标记为完成。</string>
     <string name="cat_task_content">本次动态正文</string>
     <string name="cat_task_content_hint">动态正文将真实公开；建议使用不含个人信息的内容。</string>
     <string name="cat_task_default_post">今日骑行打卡</string>
@@ -67,10 +67,10 @@
     <string name="cat_task_post_deleted">已唯一确认并删除本次动态</string>
     <string name="cat_task_post_retained">无法安全确认或删除本次动态，请在官方 App 的“我的动态”检查</string>
     <string name="cat_task_square_failed">无法确认广场动态，未发送点赞或分享</string>
-    <string name="cat_task_verified">已按官方任务状态回读</string>
-    <string name="cat_task_verify_failed">官方任务回读未确认全部操作完成</string>
+    <string name="cat_task_verified">已向极核核对任务状态</string>
+    <string name="cat_task_verify_failed">极核尚未确认所有任务完成</string>
     <string name="cat_task_failed">任务中断，请刷新查看实际状态</string>
     <string name="cat_task_gate_failed">无法保存发布去重记录，未发布动态</string>
     <string name="cat_task_running">正在执行，请勿重复提交</string>
-    <string name="cat_task_rules">仅执行真实接口支持的签到、发帖、点赞和分享；以服务端 completeFlag 为准。此页不会开启后台自动任务。</string>
+    <string name="cat_task_rules">支持签到、发动态、点赞和分享。完成状态以极核为准；此页不会开启自动任务。</string>
 </resources>

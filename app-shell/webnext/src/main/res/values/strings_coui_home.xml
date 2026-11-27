@@ -46,7 +46,7 @@
     <string name="home_seat">开坐垫</string>
     <string name="home_loud">高声寻车</string>
     <string name="home_control_confirm">确认对车辆执行“%1$s”</string>
-    <string name="home_control_body">车辆：%1$s\n账号：%2$s\n车辆属主账号：%3$s\n\n将发送真实车辆指令。只有请求成功且刷新后的真实状态可用时才显示结果。</string>
+    <string name="home_control_body">车辆：%1$s\n账号：%2$s\n车辆属主账号：%3$s\n\n确认后将向车辆发送指令，并刷新车况核对结果。</string>
     <string name="home_control_sent">指令已发送，正在刷新真实车况。</string>
     <string name="home_control_verified">车况已刷新，请以当前状态为准。</string>
     <string name="home_control_failed">指令未成功：%1$s</string>
@@ -80,10 +80,10 @@
     <string name="home_number_unit">%1$s %2$s</string>
     <string name="home_battery_summary">电压 %1$s · 电流 %2$s</string>
     <string name="home_ride_summary">最近 %1$s · %2$s</string>
-    <string name="home_control_unconfirmed">指令已受理，但新车况尚未成功读回；请刷新核对，不能据此确认车辆已执行。</string>
+    <string name="home_control_unconfirmed">请求已受理，尚未确认车辆执行。请刷新车况。</string>
     <string name="home_control_readback">指令已受理并重新读回车况；受理不等于车辆已执行。</string>
     <string name="home_control_unknown_result">请求结果未知，请刷新核对，不会自动重发。</string>
-    <string name="home_snapshot_notice">显示云端最近一次返回的状态，在线与充电标记不代表实时链路已验证。</string>
+    <string name="home_snapshot_notice">显示上次同步的车况，可能不是实时状态。</string>
     <string name="home_location_coordinates">经度 %1$s · 纬度 %2$s</string>
     <string name="home_current">电流</string>
     <string name="home_unit_a">A</string>
@@ -121,6 +121,17 @@
     <string name="home_charge_remaining_hint">按当前增速 %1$s %%/小时 算的，超过 12 小时，仅供参考。</string>
     <string name="home_charge_finish_at">约 %1$s 充满 · 增速 %2$s %%/小时（近 %3$s %4$d 条）</string>
     <string name="home_charge_curve">本段电量曲线</string>
+    <string name="home_charge_tomorrow">明天 %1$s</string>
+    <string name="home_charge_just_now">刚刚</string>
+    <plurals name="home_charge_minutes_ago">
+        <item quantity="other">%1$d 分钟前</item>
+    </plurals>
+    <plurals name="home_charge_hours_ago">
+        <item quantity="other">%1$d 小时前</item>
+    </plurals>
+    <plurals name="home_charge_days_ago">
+        <item quantity="other">%1$d 天前</item>
+    </plurals>
     <string name="home_charge_samples">采样点</string>
     <string name="home_charge_samples_value">%1$d 条 · 跨度 %2$s</string>
     <string name="home_charge_open_history">查看完整充电记录</string>

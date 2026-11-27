@@ -55,6 +55,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.*
+private object LocalCouiAppFeedback { val current: ReviewFeedback? = null }
+private class ReviewFeedback { suspend fun showSnackbar(message: String) {} }
 ${visibility}
 ${declaration(input, 'internal fun rememberCouiMapVisibility(')}
 ${declaration(input, 'private fun homeIdentity(')}

@@ -9,7 +9,7 @@
     <string name="cp_post_deleted">Deleted; the server may take a moment to drop it from the community</string>
     <string name="cp_post_delete_failed">Delete failed: %1$s</string>
     <string name="cp_post_image">Post image</string>
-    <string name="cp_posts_hint">Tap an image to enlarge. Deleting asks once more and cannot be undone.</string>
+    <string name="cp_posts_hint">Tap an image to enlarge it. Deletion requires confirmation and cannot be undone.</string>
 
     <string name="cp_mutual_follow">Mutual</string>
     <string name="cp_followed">Following</string>

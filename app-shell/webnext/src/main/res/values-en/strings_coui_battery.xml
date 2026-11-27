@@ -50,7 +50,7 @@
     <string name="cb_coverage">Observed %1$s · missing %2$s</string>
     <string name="cb_curve">Charging curves</string>
     <string name="cb_samples">%1$d samples</string>
-    <string name="cb_spec_note">Enter the whole-pack specifications from the label. Dual-pack mode scales displayed statistics while retaining original samples.</string>
+    <string name="cb_spec_note">Use the full pack specifications from the label. Dual-pack mode changes displayed statistics, not stored samples.</string>
     <string name="cb_rated_voltage">Rated voltage (V)</string>
     <string name="cb_rated_capacity">Rated capacity (Ah)</string>
     <string name="cb_series">Series cell count (1–40, optional)</string>
@@ -72,7 +72,7 @@
     <string name="cb_driven">Distance since charge</string>
     <string name="cb_used">Charge used since charge</string>
     <string name="cb_per10">Distance per 10%% charge</string>
-    <string name="cb_range_note" formatted="false">Range is estimated from distance per 10% charge since the last session, with a 5% reserve.</string>
+    <string name="cb_range_note" formatted="false">Estimated from distance traveled per 10% battery since the last charge, with 5% held in reserve.</string>
     <string name="cb_open_records">View charging history</string>
     <string name="cb_ocv_soc_axis">Vertical axis: charge 0–100%</string>
 </resources>

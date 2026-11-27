@@ -45,15 +45,6 @@ android {
     buildTypes {
         // debug 保持可调试：隔离验证包（.uiprobe/.materialprobe）和 CouiDemo 都依赖 BuildConfig.DEBUG。
         debug { }
-        // 交付包：AGP 对 debuggable=true 的包禁用 R8 优化与混淆，只剩一半收益（20 MB → 10 MB）。
-        // 因此单独用不可调试、debug 签名的 ship 变体拿完整 R8（→ 4 MB），包名/签名与已装版本一致，
-        // 可直接覆盖升级；不含 debug 源集的探针与演示资产。
-        create("ship") {
-            signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-        }
         release {
             if (hasSigning) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true

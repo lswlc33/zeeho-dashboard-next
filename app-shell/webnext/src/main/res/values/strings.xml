@@ -1031,8 +1031,8 @@
     <string name="cw_exp_step_prepare">第 1 步 · 准备本地图片</string>
     <string name="cw_exp_step_prepare_body">图片由本地传输页裁剪并打包，全程不经过云端账号，也不会上传任何图片。</string>
     <string name="cw_exp_step_pairing">第 2 步 · 核对车机配对</string>
-    <string name="cw_exp_step_pairing_body">配对资料由车况接口下发；缺项或解析失败时先刷新车况，再继续下一步。</string>
+    <string name="cw_exp_step_pairing_body">缺少有效配对信息时，请先刷新车况。</string>
     <string name="cw_exp_step_send">第 3 步 · 直连下发</string>
-    <string name="cw_exp_step_send_body">点下方入口进入本地传输页：选择图片 → 生成本地包 → 连接车机 10950 端口发送。只有车机校验通过才算成功。</string>
+    <string name="cw_exp_step_send_body">选择图片、准备壁纸包，再连接车机发送。成功以车机校验为准。</string>
     <string name="cw_exp_open_hint">在本机选图、打包并发送到当前车辆</string>
 </resources>

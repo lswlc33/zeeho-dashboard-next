@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cat_login_title">Phone login</string>
-    <string name="cat_login_notice">Login sends your phone number, verification code, and actual drag track to Zeeho\'s official service. It may invalidate the official app session. Requests are sent only after your confirmation; the account and vehicle are verified before saving.</string>
+    <string name="cat_login_notice">After you confirm, Zeeho receives your phone number, verification code, and actual slider movement. The official app may sign out. Your account and vehicle are then verified.</string>
     <string name="cat_phone">Mainland China mobile number</string>
     <string name="cat_phone_title">Phone number</string>
     <string name="cat_phone_placeholder">Enter an 11-digit +86 mobile number</string>
@@ -33,7 +33,7 @@
     <string name="cat_task_signin">Sign in now</string>
     <string name="cat_task_signin_confirm">Submit a sign-in for the current account to Zeeho\'s official service? This request is sent once.</string>
     <string name="cat_task_run">Run real daily tasks</string>
-    <string name="cat_task_run_confirm">This signs in and, for incomplete tasks, may publish a real post, like a plaza post, share it, and claim points. The post may be publicly visible. It is deleted only when evidence uniquely identifies it; otherwise it is retained with a warning. Writes are never retried automatically; unsupported tasks are not reported as completed.</string>
+    <string name="cat_task_run_confirm">This tries to check in and carry out pending tasks: posting, liking, sharing, and claiming points. The post may be public. It is deleted only if we can identify it with certainty; otherwise, it is kept and you are notified. Actions are not retried automatically. Unsupported tasks are not marked complete.</string>
     <string name="cat_task_content">Post content for this run</string>
     <string name="cat_task_content_hint">This content will be published publicly. Avoid personal information.</string>
     <string name="cat_task_default_post">Ride check-in for today</string>
@@ -65,10 +65,10 @@
     <string name="cat_task_post_deleted">The new post was uniquely identified and deleted.</string>
     <string name="cat_task_post_retained">The post could not be safely identified or deleted. Check My Posts in the official app.</string>
     <string name="cat_task_square_failed">Could not confirm a plaza post; no like or share was sent.</string>
-    <string name="cat_task_verified">Status checked against the official task list.</string>
-    <string name="cat_task_verify_failed">The official task list did not confirm every action.</string>
+    <string name="cat_task_verified">Task status checked with Zeeho</string>
+    <string name="cat_task_verify_failed">Zeeho has not confirmed all tasks are complete</string>
     <string name="cat_task_failed">Task run stopped. Refresh to inspect actual status.</string>
     <string name="cat_task_gate_failed">Could not save the post de-duplication record. No post was sent.</string>
     <string name="cat_task_running">Tasks are running. Do not submit again.</string>
-    <string name="cat_task_rules">Only supported real actions are run: sign-in, post, like, and share. Completion follows the server\'s completeFlag. This page does not enable background automation.</string>
+    <string name="cat_task_rules">Check in, post, like, or share. Zeeho determines completion. This page does not enable automatic tasks.</string>
 </resources>

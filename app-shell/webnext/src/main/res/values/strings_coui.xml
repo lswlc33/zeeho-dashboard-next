@@ -69,7 +69,6 @@
     <string name="coui_profile">用户资料与积分</string>
     <string name="coui_tasks">签到与每日任务</string>
     <string name="coui_services">智能服务</string>
-    <string name="coui_vehicle_props">车辆属性</string>
     <string name="coui_background">后台与通知</string>
     <string name="coui_widgets">桌面小组件</string>
     <string name="coui_logs">应用日志</string>

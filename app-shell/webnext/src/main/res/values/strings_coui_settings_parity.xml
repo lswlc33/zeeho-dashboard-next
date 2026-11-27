@@ -5,7 +5,7 @@
     <string name="cvp_easy_two">简易骑行 2</string>
     <string name="cvp_phone_reminder">超低电量电话提醒</string>
     <string name="cvp_button_test">自定义按键测试</string>
-    <string name="cvp_button_test_hint">手填 0–9999 的整数，确认后发送并回读</string>
+    <string name="cvp_button_test_hint">输入 0–9999 的整数。确认后发送并核对。</string>
     <string name="cvp_button_test_warning">测试值可能改变按键功能，车机也可能拒绝；请在安全停车后操作。</string>
     <string name="cvp_button_unknown">功能 %1$d</string>
     <string name="cvp_watts">%1$d W</string>
@@ -14,7 +14,7 @@
     <string name="cvp_custom">自定义</string>
     <string name="cvp_choose_preset">选择预设车速</string>
     <string name="cvp_custom_speed">自定义车速（km/h）</string>
-    <string name="cvp_speed_custom_hint">预设按本车能力表提供，仅作推荐；自定义允许 0–999，是否接受以车机应答和回读为准。</string>
+    <string name="cvp_speed_custom_hint">预设值仅供参考；可自定义 0–999，结果以车辆返回值为准。</string>
     <string name="cvp_speed_outside">当前值 %1$s 不在预设范围内，可在“自定义”中重新下发。</string>
     <string name="cvp_test_value">下发数值</string>
     <string name="cvp_speed_input_hint">请输入 0–999 的整数</string>
@@ -23,8 +23,8 @@
     <string name="cvp_button_invalid">请输入 0–9999 的整数</string>
     <string name="cvp_phone_unknown">车机未提供可靠的当前开关状态；可选择开启或关闭，将保留现有提醒时段。</string>
     <string name="cvp_phone_state">当前状态未知 · 提醒时段 %1$s–%2$s</string>
-    <string name="cvp_phone_accepted">服务器已接受电话提醒设置；已请求刷新资料，当前开关状态没有可靠回读来源，请以车辆实际表现为准。</string>
-    <string name="cvp_phone_confirm">车辆：%1$s\n设置：%2$s\n当前值：%3$s\n目标值：%4$s\n将保留现有提醒时段并发送一次。此接口没有可靠的开关回读，服务器接受不能证明车辆已经生效。</string>
+    <string name="cvp_phone_accepted">请求已受理，无法确认车辆是否生效。请在车上检查。</string>
+    <string name="cvp_phone_confirm">车辆：%1$s\n设置：%2$s\n当前：%3$s\n修改为：%4$s\n\n保留现有提醒时段，仅发送一次。请求受理不代表车辆已生效，请在车上确认。</string>
     <string name="cvp_choose_value">选择设置值</string>
     <string name="cvp_nfc_hint">管理车辆 NFC 卡片与学习模式</string>
 </resources>

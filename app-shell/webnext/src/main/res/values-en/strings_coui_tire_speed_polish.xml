@@ -8,7 +8,7 @@
     <string name="ctsp_tire_range_value">%1$.1f – %2$.1f bar</string>
     <string name="ctsp_tire_invalid">Low must be below high. Check the limits for both wheels.</string>
     <string name="ctsp_tire_read_only">The current session is view only. Saving is unavailable.</string>
-    <string name="ctsp_tire_save_failed">Saving failed. Please retry. A successful write has not been confirmed.</string>
+    <string name="ctsp_tire_save_failed">Save not confirmed. Refresh and check before retrying.</string>
     <string name="ctsp_tire_read_failed">Could not read local tire pressure warning limits. Please retry.</string>
     <string name="ctsp_tire_saving">Saving…</string>
 </resources>

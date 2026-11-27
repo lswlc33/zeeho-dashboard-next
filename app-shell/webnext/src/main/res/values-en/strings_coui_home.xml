@@ -46,7 +46,7 @@
     <string name="home_seat">Open seat</string>
     <string name="home_loud">Loud find</string>
     <string name="home_control_confirm">Confirm “%1$s” for this vehicle</string>
-    <string name="home_control_body">Vehicle: %1$s\nAccount: %2$s\nVehicle owner account: %3$s\n\nA real vehicle command will be sent. The result is shown only after a fresh real status refresh.</string>
+    <string name="home_control_body">Vehicle: %1$s\nAccount: %2$s\nVehicle owner account: %3$s\n\nConfirm to send a command to the vehicle and refresh its status to check the result.</string>
     <string name="home_control_sent">Command sent. Refreshing real vehicle status.</string>
     <string name="home_control_verified">Vehicle status refreshed. Use the current state as the source of truth.</string>
     <string name="home_control_failed">Command failed: %1$s</string>
@@ -80,10 +80,10 @@
     <string name="home_number_unit">%1$s %2$s</string>
     <string name="home_battery_summary">Voltage %1$s · current %2$s</string>
     <string name="home_ride_summary">Latest ride %1$s · %2$s</string>
-    <string name="home_control_unconfirmed">The command was accepted, but fresh vehicle status has not been read back. Refresh to check; this does not prove the vehicle executed it.</string>
+    <string name="home_control_unconfirmed">Request accepted, but execution is not confirmed. Refresh vehicle status.</string>
     <string name="home_control_readback">The command was accepted and vehicle status was read again. Acceptance does not prove execution.</string>
     <string name="home_control_unknown_result">The result is unknown. Refresh to check; the command will not be resent automatically.</string>
-    <string name="home_snapshot_notice">Shows the latest vehicle status returned by the cloud. Online and charging badges do not prove a live link.</string>
+    <string name="home_snapshot_notice">Shows the last synced status, which may not reflect the vehicle now.</string>
     <string name="home_location_coordinates">Longitude %1$s · latitude %2$s</string>
     <string name="home_current">Current</string>
     <string name="home_unit_a">A</string>
@@ -139,4 +139,18 @@
     <string name="home_settings_count">%1$d accounts</string>
     <string name="home_topbar_anomaly">Vehicle alerts</string>
     <string name="home_msg_read_failed">Could not mark all as read, please retry</string>
+    <string name="home_charge_tomorrow">Tomorrow at %1$s</string>
+    <string name="home_charge_just_now">Just now</string>
+    <plurals name="home_charge_minutes_ago">
+        <item quantity="one">%1$d minute ago</item>
+        <item quantity="other">%1$d minutes ago</item>
+    </plurals>
+    <plurals name="home_charge_hours_ago">
+        <item quantity="one">%1$d hour ago</item>
+        <item quantity="other">%1$d hours ago</item>
+    </plurals>
+    <plurals name="home_charge_days_ago">
+        <item quantity="one">%1$d day ago</item>
+        <item quantity="other">%1$d days ago</item>
+    </plurals>
 </resources>

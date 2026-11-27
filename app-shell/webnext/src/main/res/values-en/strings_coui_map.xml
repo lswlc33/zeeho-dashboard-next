@@ -12,11 +12,13 @@
     <string name="map_here">Current device location</string>
     <string name="map_locating">Locating…</string>
     <string name="map_locate_failed">Location failed</string>
-    <string name="map_locate_permission">Location permission not granted: allow “%1$s” to use your location in system settings, then try again.</string>
-    <string name="map_locate_no_service">Location services are off: turn on “Location” and retry.</string>
+    <string name="map_locate_permission">Allow “%1$s” to use your location in Android settings, then retry.</string>
+    <string name="map_locate_no_service">Turn on location services and retry.</string>
     <string name="map_locate_unsupported">This device has no system location service</string>
-    <string name="map_locate_timeout">Location timed out (%1$d s). This happens indoors or with a weak signal; try again near a window.</string>
-    <string name="map_locate_error">Location failed: %1$s</string>
+    <string name="map_locate_timeout">Location timed out (%1$d s). Try again somewhere with a stronger signal.</string>
+    <string name="map_locate_error">Could not get your location. Check location settings and retry.</string>
+    <string name="map_control_sign_in">Your session expired. Sign in again.</string>
+    <string name="map_control_rejected">Vehicle command not accepted. Refresh vehicle status first.</string>
     <string name="map_relocate">Locate again</string>
     <string name="map_open_settings">System settings</string>
     <string name="map_distance_meters">Straight-line distance %1$s m</string>
@@ -35,5 +37,5 @@
     <string name="map_nav_tencent">Tencent Maps</string>
     <string name="map_nav_google">Google Maps</string>
     <string name="map_nav_no_position">No valid position</string>
-    <string name="map_nav_unavailable">Could not open a map app, and the web directions did not open either</string>
+    <string name="map_nav_unavailable">Could not open a map or web directions.</string>
 </resources>

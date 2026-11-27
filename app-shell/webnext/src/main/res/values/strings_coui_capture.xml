@@ -40,7 +40,7 @@
     <string name="ccap_step3">3. 在极核里进入「我的」→「签到」：签到页那条 h5 请求里就带着 token。</string>
     <string name="ccap_step4">4. 回到本页，token 会打码显示，点「导入为账号」保存并切换。</string>
     <string name="ccap_how_title">关于这个抓包方式</string>
-    <string name="ccap_how_body">不需要 root，也不用装证书：极核的 h5 页面把 token 放在明文请求里，本地代理只读这一次请求就够。抓包期间系统会建立临时 VPN，把本机流量导进本地转发（只解析 h5.zeehoev.com 的明文请求，其他流量原样直通，内容不会被修改，也不会上传任何数据）；抓到或失败后 VPN 会自动拆除，你也可以随时点「停止抓包」立刻恢复网络。</string>
+    <string name="ccap_how_body">无需 Root 或证书。临时 VPN 在本机转发流量，只读取极核签到请求，不修改其他流量，也不会上传抓取内容。结束或失败后自动关闭，也可手动停止。</string>
     <string name="ccap_diag">诊断日志</string>
     <string name="ccap_diag_view">查看诊断日志</string>
     <string name="ccap_diag_hint">日志只记录连接与请求结构，不含 token 原文</string>
@@ -53,7 +53,7 @@
     <string name="ccap_vpn_denied">你拒绝了 VPN 授权</string>
     <string name="ccap_vpn_unavailable">无法打开 VPN 授权界面</string>
     <string name="ccap_not_installed">未安装极核 App（com.cfmoto）</string>
-    <string name="ccap_intro">抓取原理：极核的签到页加载失败时，失败地址里就带着 token。抓取期间 VPN 会短暂接管全部网络（只解析极核的签到请求），结束或确认后自动恢复。</string>
+    <string name="ccap_intro">可从极核签到页导入登录凭据。临时 VPN 会转发本机流量，只读取极核签到请求，结束后自动关闭。</string>
     <string name="ccap_step1_title">打开极核 App，进入「我的」</string>
     <string name="ccap_step2_title">开 VPN，在极核里点「签到」</string>
     <string name="ccap_step2_hint">停在出现的「网页无法打开」页面，长按复制里面的地址。</string>

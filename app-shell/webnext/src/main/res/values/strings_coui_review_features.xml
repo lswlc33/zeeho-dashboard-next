@@ -4,11 +4,11 @@
     <string name="cfr_task_prize_claiming">领取中…</string>
     <string name="cfr_task_prize_claimed">盲盒领取成功</string>
     <string name="cfr_task_prize_result">盲盒领取成功：%1$s</string>
-    <string name="cfr_task_prize_already">今日盲盒已经领取，不会重复提交</string>
-    <string name="cfr_task_prize_failed">盲盒领取失败或结果未确认，请刷新后重试</string>
+    <string name="cfr_task_prize_already">今天已领取，不会重复领取。</string>
+    <string name="cfr_task_prize_failed">尚未确认领取结果，请刷新核对后再试。</string>
     <string name="cfr_task_prize_unavailable">未能确认今日盲盒资格，请刷新后重试</string>
     <string name="cfr_task_prize_not_today">服务端没有今天的待领盲盒，本次未发起领取</string>
-    <string name="cfr_task_prize_day_changed">已跨过北京时间零点，请刷新后重新确认盲盒资格</string>
+    <string name="cfr_task_prize_day_changed">北京时间已进入新一天，请刷新后再领取。</string>
     <string name="cfr_audio_loading">正在加载音效市场…</string>
     <string name="cfr_audio_processing">处理中…</string>
 </resources>

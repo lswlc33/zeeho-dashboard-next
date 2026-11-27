@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -252,6 +253,42 @@ public final class CastProtocolRegression {
         check(Boolean.FALSE.equals(result) && bytes.size() == 0, "取帧过程中会话被替换后旧请求不能再写包");
     }
 
+    private static void idleAndReplacedData() {
+        AtomicLong serial = new AtomicLong(1);
+        List<String> reasons = new ArrayList<>();
+        CastFramePuller.Host host = new CastFramePuller.Host() {
+            public boolean isCasting() { return true; }
+            public CastEncoder.Frame pollFrame(long timeout) { throw new AssertionError("No pull request"); }
+            public void requestKeyFrame() { }
+            public void onFrameSent(int count, boolean key) { throw new AssertionError("Unexpected frame"); }
+            public void onEmptyPull() { throw new AssertionError("Unexpected empty frame"); }
+            public void onDataClosed(String reason) { reasons.add(reason); }
+        };
+        AtomicLong reads = new AtomicLong();
+        Socket silent = new Socket() {
+            public InputStream getInputStream() {
+                return new InputStream() {
+                    public int read() throws SocketTimeoutException {
+                        if (reads.incrementAndGet() > 3) throw new AssertionError("Streaming read did not stop");
+                        throw new SocketTimeoutException();
+                    }
+                };
+            }
+            public OutputStream getOutputStream() { return new ByteArrayOutputStream(); }
+            public void setSoTimeout(int value) { }
+        };
+        new CastFramePuller(host, serial).serve(silent, 1);
+        check(reads.get() == 3 && silent.isClosed(), "连续拉帧超时必须收尾，也不能首个超时就断开");
+        check(reasons.equals(List.of("data_pull_timeout")), "向现有会话收尾报告拉帧超时");
+
+        CastFramePuller replaced = new CastFramePuller(host, serial);
+        replaced.closeQuietly("replaced");
+        Socket lateWorkerSocket = new Socket();
+        replaced.serve(lateWorkerSocket, 1);
+        check(lateWorkerSocket.isClosed(), "被替换后才调度的 worker 也必须关闭自己的 socket");
+        check(reasons.equals(List.of("data_pull_timeout", "replaced")), "被替换的 worker 不重复回调");
+    }
+
     private static void unsupportedCodec() throws Exception {
         CastService service = service(CastService.PHASE_READY);
         try {
@@ -271,7 +308,8 @@ public final class CastProtocolRegression {
         List<String> failures = new ArrayList<>();
         Case[] cases = {CastProtocolRegression::speedQuery, CastProtocolRegression::queueRecovery,
                 CastProtocolRegression::queueLimits, CastProtocolRegression::firstFrame, CastProtocolRegression::lateDataConnection,
-                CastProtocolRegression::lostMedia, CastProtocolRegression::stalePull, CastProtocolRegression::unsupportedCodec};
+                CastProtocolRegression::lostMedia, CastProtocolRegression::stalePull,
+                CastProtocolRegression::idleAndReplacedData, CastProtocolRegression::unsupportedCodec};
         for (Case test : cases) {
             try { test.run(); }
             catch (Exception | AssertionError error) { failures.add(error.toString()); }

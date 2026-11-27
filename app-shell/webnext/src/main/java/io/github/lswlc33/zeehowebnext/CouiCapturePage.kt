@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.CardListGroupScope
 import io.github.suqi8.coui.kmp.basic.LoadingButton
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.Text
@@ -531,14 +530,6 @@ private fun CaptureStepCard(
             }
             content()
         }
-    }
-}
-
-/** 页面卡片：与工具页一致（16dp 外边距 + 底部 16dp 间隔）。 */
-@Composable
-private fun CaptureCard(content: CardListGroupScope.() -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-        CardListGroup(content = content)
     }
 }
 

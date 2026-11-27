@@ -44,6 +44,11 @@ class CouiUiProbeActivity : ComponentActivity() {
         val homePolish = intent.getBooleanExtra("polish", false)
         val authProbe = route == "auth_validation"
         val liveFixture = intent.getBooleanExtra("fixture", false)
+        val messageCount = intent.getIntExtra("messageCount", 0).coerceIn(0, 30)
+        val messages = JSONObject().put("list", org.json.JSONArray().apply {
+            repeat(messageCount) { index -> put(JSONObject().put("title", "Offline message ${index + 1}")
+                .put("content", "Offline details ${index + 1}")) }
+        })
         val demo = !intent.getBooleanExtra("empty", false) && !liveFixture && !authProbe && route !in setOf("background", "notifications", "widgets", "logs", "cache", "automation")
         val repository = CouiRepository(applicationContext, CouiTransport { request ->
             val data: Any? = when (request.endpoint.id) {
@@ -53,6 +58,7 @@ class CouiUiProbeActivity : ComponentActivity() {
                 } else null
                 "account_uid_like" -> if (authProbe) JSONObject().put("ps0004_01_004_VO", JSONObject().put("id", "ui_auth_fixture")) else null
                 "msg_unread" -> if (homePolish) org.json.JSONObject().put("noRead", if (intent.getIntExtra("icons", 2) > 0) 3 else 0) else null
+                "msg_list" -> if (messageCount > 0) messages else null
                 "car_share_list" -> org.json.JSONArray().put(org.json.JSONObject().put("id", "ui_share").put("sharePhone", "13800138000").put("shareUserId", "ui_recipient").put("shareName", "离线界面样例").put("positioning", "1").put("rideHistory", "0"))
                 "nfc_list" -> org.json.JSONArray().put(org.json.JSONObject().put("id", "ui_nfc").put("nfcNo", "1").put("nfcName", "较长的NFC卡片名称用于布局检查").put("createDate", "2026-11-26"))
                 else -> null
@@ -84,11 +90,18 @@ class CouiUiProbeActivity : ComponentActivity() {
             CouiState(accounts = listOf(account), currentAccountId = account.id,
                 vehicles = listOf(CouiVehicle("UI_FIXTURE_VIN", "离线界面样例", account.id)), selectedVin = "UI_FIXTURE_VIN")
         } else if (demo) CouiDemo.read(this) else CouiState()
-        flow.value = state
+        flow.value = state.copy(
+            error = intent.getStringExtra("feedback").orEmpty(),
+            responses = if (messageCount > 0) state.responses + ("msg_list" to CouiReply(ok = true, data = messages)) else state.responses,
+        )
         if (showcase || route == "welcome") {
             getSharedPreferences("coui_ui", MODE_PRIVATE).edit()
                 .putString("theme_mode", if (dark) "dark" else "light")
                 .putString("accent", if (showcase) "purple" else "blue").apply()
+        }
+        if (route == "big_map" && intent.hasExtra("mapProvider")) {
+            getSharedPreferences("coui_ui", MODE_PRIVATE).edit()
+                .putString(CouiMapProvider.KEY, CouiMapProvider.normalize(intent.getStringExtra("mapProvider"))).apply()
         }
         if (intent.hasExtra("location") || showcase) kotlinx.coroutines.runBlocking {
             PanelStore.put(this@CouiUiProbeActivity, "zeeho.map-visibility.v1", org.json.JSONObject().put("home", intent.getBooleanExtra("location", false)).toString())

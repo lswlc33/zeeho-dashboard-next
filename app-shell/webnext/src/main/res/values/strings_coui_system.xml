@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cs_background_enabled">后台同步</string>
-    <string name="cs_background_hint">使用已有的原生轮询与记录服务。系统仍可能限制后台运行。</string>
+    <string name="cs_background_hint">定期同步车辆并保存记录。系统可能限制后台运行。</string>
     <string name="cs_enable_confirm">开启后台同步？</string>
     <string name="cs_enable_body">开启后会定期读取车辆与消息，并记录本应用的电池及充电历史。可随时关闭。</string>
     <string name="cs_service_state">服务状态</string>
@@ -42,21 +42,21 @@
     <string name="cs_notify_capture">登录信息导入</string>
     <string name="cs_notify_action">车控结果</string>
     <!-- 通知分组说明：原版 NOTIFY_GROUPS 的 desc，写清"什么时候会提交通知"。 -->
-    <string name="cs_notify_service_desc">未挂桌面小组件时用于建立前台保障的低优先级通知。关闭后退出前台保障，服务存活时仍轮询，但更易被系统结束。</string>
-    <string name="cs_notify_message_desc">未读消息数变多或来了新消息时提醒（轮询发现）。</string>
+    <string name="cs_notify_service_desc">未添加桌面小组件时，常驻通知有助于后台同步。关闭后仍会尝试同步，但服务更容易被系统停止。</string>
+    <string name="cs_notify_message_desc">有新消息或未读数增加时提醒。</string>
     <string name="cs_notify_charge_start_desc">检测到插枪开始充电时提醒一次。</string>
-    <string name="cs_notify_charge_progress_desc">充电期间挂着的一条进度通知（电量百分比与剩余时间）。</string>
-    <string name="cs_notify_charge_full_desc">服务端明确报告已充满时提醒一次；不会仅凭电量 100％ 推断充满。</string>
+    <string name="cs_notify_charge_progress_desc">充电时显示电量和剩余时间。</string>
+    <string name="cs_notify_charge_full_desc">仅在云端确认充满时提醒一次；电量显示 100％ 不会单独触发。</string>
     <string name="cs_notify_charge_stop_desc">没充满就拔枪或停止充电时提醒一次。</string>
     <string name="cs_notify_task_desc">每日自动任务执行完成后告知成功或失败。</string>
     <string name="cs_notify_low_desc">电量不高于 20％ 且没在充电时提醒一次。</string>
     <string name="cs_notify_offline_desc">车辆从在线变成离线时提醒一次。</string>
     <string name="cs_notify_tire_desc">胎压过低或车机报异常时提醒一次。</string>
-    <string name="cs_notify_auth_desc">token 过期或被顶号时提醒重新登录。</string>
+    <string name="cs_notify_auth_desc">登录失效时提醒重新登录。</string>
     <string name="cs_notify_capture_desc">抓取 token 的等待、成功或失败通知。</string>
     <string name="cs_notify_action_desc">桌面快捷方式执行车控后的结果提示。</string>
-    <string name="cs_notify_service_blocked">已挂桌面小组件：常驻通知不发，同时退出前台保障；系统更容易结束服务，周期任务也可能延后。小组件仅展示最近采样。</string>
-    <string name="cs_notify_denied_hint">系统通知权限未允许，下面这些开关即使打开也不会响。</string>
+    <string name="cs_notify_service_blocked">已添加桌面小组件，常驻通知和前台保护暂停。同步可能延迟；小组件仅显示最近记录。</string>
+    <string name="cs_notify_denied_hint">请先在系统设置中允许通知，否则以下提醒不会发送。</string>
     <string name="cs_notify_allowed">已允许</string>
     <string name="cs_notify_denied">未允许</string>
     <!-- 运行详情与系统权限 -->
@@ -72,7 +72,7 @@
     <string name="cs_battery_ignoring">已允许不优化</string>
     <string name="cs_battery_not_ignoring">还未豁免，锁屏后可能被限制</string>
     <string name="cs_exact_alarm">精确闹钟</string>
-    <string name="cs_exact_allowed">已允许，定时任务可穿 Doze 准时执行</string>
+    <string name="cs_exact_allowed">已允许精确定时，系统仍可能延迟任务。</string>
     <string name="cs_exact_denied">未允许，定时任务可能被推迟</string>
     <string name="cs_exact_not_required">当前系统版本无需授权</string>
     <string name="cs_settings_failed">无法打开系统设置，请按应用信息页手动查找</string>
@@ -84,14 +84,14 @@
     <string name="cs_widget_follow_current">跟随当前车辆</string>
     <string name="cs_widget_fixed">固定车辆</string>
     <string name="cs_widget_fixed_vin">固定车辆 · 尾号 %1$s</string>
-    <string name="cs_widget_default_summary">新实例的默认配置 · ID 0。已有单独配置的实例不受影响。</string>
+    <string name="cs_widget_default_summary">用于新小组件，不影响已有的单独设置。</string>
     <string name="cs_widget_default_size_4x4">4 × 4 底部六格</string>
     <string name="cs_widget_default_size_4x2">4 × 2 中间两格</string>
     <string name="cs_widget_no_slots">这个尺寸没有可替换的数据位。</string>
     <string name="cs_widget_reset">恢复默认</string>
     <string name="cs_widget_reset_hint">仅清除本地配置覆盖，不会移除桌面小组件</string>
     <string name="cs_widget_reset_confirm">恢复默认配置？</string>
-    <string name="cs_widget_reset_body">只清除这个位置在本地保存的覆盖配置（清完会继承上一级默认值）。桌面上的小组件实例不会被删除。</string>
+    <string name="cs_widget_reset_body">清除此处的自定义设置并恢复默认值，不会移除桌面小组件。</string>
     <string name="cs_widget_reset_done">已恢复默认，桌面实例仍保留</string>
     <!-- 统计格自定义 -->
     <string name="cs_stat_bottom_six">底部六格</string>

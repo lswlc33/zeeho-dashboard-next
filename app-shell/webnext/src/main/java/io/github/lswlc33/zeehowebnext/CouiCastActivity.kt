@@ -152,6 +152,12 @@ class CouiCastActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 独立投屏页恢复前台时也要读取新的系统配色。
+        CouiSystemPaletteStore.invalidate()
+    }
+
     override fun onResume() {
         super.onResume()
         syncVehicle()

@@ -50,6 +50,11 @@ internal fun CouiAppSettingsSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val appFeedback = LocalCouiAppFeedback.current
+    fun notifyUser(message: Int) {
+        if (appFeedback != null) scope.launch { appFeedback.showSnackbar(context.getString(message)) }
+        else Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
     val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
     var detailAccount by remember { mutableStateOf<CouiAccount?>(null) }
     var pendingDelete by remember { mutableStateOf("") }
@@ -188,7 +193,7 @@ internal fun CouiAppSettingsSheet(
                     }
                     item {
                         BasicComponent(
-                            title = "token",
+                            title = stringResource(R.string.coui_login_credential),
                             summary = maskToken(shown.token),
                             endActions = {
                                 SmallSecondaryButton(
@@ -196,7 +201,7 @@ internal fun CouiAppSettingsSheet(
                                     onClick = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                         cm?.setPrimaryClip(ClipData.newPlainText("token", shown.token))
-                                        Toast.makeText(context, R.string.coui_copied_token, Toast.LENGTH_SHORT).show()
+                                        notifyUser(R.string.coui_copied_token)
                                     },
                                 )
                             },
@@ -272,7 +277,7 @@ internal fun CouiAppSettingsSheet(
                 pendingDelete = ""
                 if (id.isNotBlank()) scope.launch {
                     runCatching { repository.removeAccount(id) }
-                        .onFailure { Toast.makeText(context, R.string.coui_request_failed, Toast.LENGTH_SHORT).show() }
+                        .onFailure { notifyUser(R.string.coui_request_failed) }
                 }
             },
         )

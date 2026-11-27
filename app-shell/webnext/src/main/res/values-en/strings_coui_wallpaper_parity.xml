@@ -3,8 +3,8 @@
     <string name="cwp_canvas">Vehicle canvas</string>
     <string name="cwp_canvas_unknown">No reliable wallpaper dimensions yet. Refresh vehicle data.</string>
     <string name="cwp_manual_mode">Connect manually</string>
-    <string name="cwp_manual_hint">Connect to the vehicle hotspot first. The exact Wi-Fi name and local vehicle route must match. Shared vehicles allow local operations only.</string>
-    <string name="cwp_auto_hint">Prepare local images, then connect and confirm delivery on the native screen.</string>
+    <string name="cwp_manual_hint">Connect to the vehicle hotspot first. The app checks the Wi-Fi name and vehicle connection. Shared vehicles support local operations only.</string>
+    <string name="cwp_auto_hint">Prepare the image, then connect to the vehicle and confirm transfer.</string>
     <string name="cwp_connection">Local connection</string>
     <string name="cwp_connection_missing">Refresh this vehicle’s pairing data. A valid hotspot name and supported vehicle address are required.</string>
     <string name="cwp_package_confirm">Package and review delivery</string>

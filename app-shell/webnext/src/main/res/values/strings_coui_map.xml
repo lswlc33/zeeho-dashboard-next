@@ -12,11 +12,13 @@
     <string name="map_here">本机当前位置</string>
     <string name="map_locating">正在定位…</string>
     <string name="map_locate_failed">定位失败</string>
-    <string name="map_locate_permission">没给定位权限：请在系统设置里允许「%1$s」使用位置，再回来点一次。</string>
-    <string name="map_locate_no_service">系统定位服务已关闭：请打开「位置信息」后重试。</string>
+    <string name="map_locate_permission">请在系统设置中允许“%1$s”使用位置，然后重试。</string>
+    <string name="map_locate_no_service">请打开系统定位后重试。</string>
     <string name="map_locate_unsupported">这个设备不支持系统定位</string>
-    <string name="map_locate_timeout">定位超时（%1$d 秒）：室内或信号弱时会这样，可以到窗边重试。</string>
-    <string name="map_locate_error">定位失败：%1$s</string>
+    <string name="map_locate_timeout">定位超时（%1$d 秒），请到信号较好的地方重试。</string>
+    <string name="map_locate_error">无法定位，请检查定位设置后重试。</string>
+    <string name="map_control_sign_in">登录已失效，请重新登录。</string>
+    <string name="map_control_rejected">车控请求未被接受，请先刷新车况。</string>
     <string name="map_relocate">重新定位</string>
     <string name="map_open_settings">去系统设置</string>
     <string name="map_distance_meters">直线距离 %1$s 米</string>
@@ -35,5 +37,5 @@
     <string name="map_nav_tencent">腾讯地图</string>
     <string name="map_nav_google">Google 地图</string>
     <string name="map_nav_no_position">暂无有效位置</string>
-    <string name="map_nav_unavailable">没能打开地图应用，也没能打开网页版导航</string>
+    <string name="map_nav_unavailable">无法打开地图或网页导航。</string>
 </resources>

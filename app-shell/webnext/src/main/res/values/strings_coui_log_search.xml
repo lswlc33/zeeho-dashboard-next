@@ -4,5 +4,5 @@
     <string name="clog_search_count">已扫描 %2$d 条，匹配 %1$d 条</string>
     <string name="clog_search_limit">已达到本机 %1$d 条扫描上限；更早的记录不在本次结果中。</string>
     <string name="clog_search_failed">搜索中断，当前仅为部分结果；请刷新重试。</string>
-    <string name="clog_search_changed">日志已清空或分页已失效，已丢弃旧结果；请刷新重搜。</string>
+    <string name="clog_search_changed">日志已变更，请刷新后重新搜索。</string>
 </resources>
