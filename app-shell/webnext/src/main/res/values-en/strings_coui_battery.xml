@@ -34,7 +34,6 @@
     <string name="cb_ocv_series">Enter the series cell count to display cell voltage.</string>
     <string name="cb_ocv_probe">%1$s%% · %2$s V</string>
     <string name="cb_ocv_cell"> · cell %1$s V</string>
-    <string name="cb_ocv_touch">Press and hold to inspect estimates at recorded charge levels</string>
     <string name="cb_ocv_voltage_range">Pack voltage %1$s–%2$s V</string>
     <string name="cb_records">Charging history</string>
     <string name="cb_session">Charging session</string>

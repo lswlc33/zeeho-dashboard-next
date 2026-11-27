@@ -128,7 +128,6 @@
     <string name="home_charge_records_empty">No finished charging session recorded locally yet.</string>
     <string name="home_charge_watt">W</string>
     <string name="home_charge_ampere">A</string>
-    <string name="home_charge_chart_hint">Press and hold the chart to read each metric at that moment; every curve uses its own scale.</string>
     <string name="home_charge_charging_sub">Charging, %1$s elapsed</string>
     <string name="home_charge_charging_sub_plain">Charging</string>
     <string name="home_charge_eta_sub">Full around %1$s</string>

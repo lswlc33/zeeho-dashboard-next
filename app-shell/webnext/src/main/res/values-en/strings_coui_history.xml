@@ -42,7 +42,6 @@
     <string name="ch_sample_count">Real sample count</string>
     <string name="ch_coverage">Sample coverage</string>
     <string name="ch_measured_energy">Integrated energy in confirmed charging intervals</string>
-    <string name="ch_chart_hint">Touch and hold, then drag to inspect recorded points. Gaps are not filled.</string>
     <string name="ch_chart_accessibility">%1$s, %2$d valid sample points</string>
     <string name="ch_sessions">Locally recorded charging segments</string>
     <string name="ch_session_number">Charging segment %1$d</string>

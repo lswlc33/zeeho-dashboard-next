@@ -5,7 +5,7 @@
     <string name="rd_title_fallback">某次骑行记录</string>
     <string name="rd_mileage">里程</string>
     <string name="rd_duration">时长</string>
-    <string name="rd_avg_speed">均速</string>
+    <string name="rd_avg_speed">平均速度</string>
     <string name="rd_track">轨迹</string>
     <string name="rd_speed_chart">速度曲线</string>
     <string name="rd_no_speed">这一段没有可用的速度采样。</string>
@@ -23,6 +23,7 @@
     <string name="rd_refresh">重新读取这一段行程</string>
     <string name="rd_soc_used">行程耗电 %1$d%%（%2$d%%-%3$d%%）</string>
     <string name="rd_soc_change">电量 %1$d%%→%2$d%%</string>
+    <string name="rd_trip_energy">行程耗电</string>
 
     <!-- 骑行记录：月 / 年 / 日三层（原版 public/js/app/ride.js） -->
     <string name="ch_ride_tab_month">按月</string>

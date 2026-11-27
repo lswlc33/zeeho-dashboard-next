@@ -221,9 +221,12 @@ private fun BatteryOcvChart(curve: List<JSONObject>, series: Int) {
     val lo = low - pad
     val hi = high + pad
     val point = selected?.let { valid.getOrNull(it) }
-    Text(if (point != null) stringResource(R.string.cb_ocv_probe, point.batteryValue("soc", 0), point.batteryValue("v", 1)) +
-        if (series > 0) stringResource(R.string.cb_ocv_cell, couiHistoryNumber(point.optDouble("v") / series, 3)) else ""
-        else stringResource(R.string.cb_ocv_touch), style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
+    if (point != null) Text(
+        stringResource(R.string.cb_ocv_probe, point.batteryValue("soc", 0), point.batteryValue("v", 1)) +
+            if (series > 0) stringResource(R.string.cb_ocv_cell, couiHistoryNumber(point.optDouble("v") / series, 3)) else "",
+        style = COUITheme.textStyles.bodyS,
+        color = colors.labelSecondary,
+    )
     Canvas(Modifier.fillMaxWidth().height(180.dp)
         .pointerInput(valid) { detectTapGestures(onPress = { pos ->
             selected = valid.indices.minByOrNull { abs((valid[it].optDouble("v") - lo) / (hi - lo) * size.width - pos.x) }
@@ -248,7 +251,8 @@ private fun BatteryOcvChart(curve: List<JSONObject>, series: Int) {
             }
         }
         drawPath(line, colors.primary, style = Stroke(2.dp.toPx()))
-        if (positions.size == 1) drawCircle(colors.primary, 3.dp.toPx(), positions.first())
+        // 每个真实拟合点都保留可见标记，便于读取现有 5% SOC 桶的具体值。
+        positions.forEach { p -> drawCircle(colors.primary.copy(alpha = 0.72f), 2.5.dp.toPx(), p) }
         selected?.let { positions.getOrNull(it) }?.let { p ->
             drawLine(colors.labelTertiary, Offset(p.x, 0f), Offset(p.x, size.height), 1.dp.toPx())
             drawCircle(colors.primary, 4.dp.toPx(), p)

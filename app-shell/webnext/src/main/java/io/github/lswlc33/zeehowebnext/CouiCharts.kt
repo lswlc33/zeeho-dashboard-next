@@ -146,19 +146,17 @@ internal fun CouiHistoryChart(
             val tickLabels = remember(tickValues) { tickValues.map { couiHistoryNumber(it) } }
             val labelStyle = androidx.compose.ui.text.TextStyle(fontSize = captionSize)
             val density = androidx.compose.ui.platform.LocalDensity.current
-            val gapPx = with(density) { 12.dp.toPx() }
             val leftPad = remember(tickLabels) {
                 val widest = tickLabels.maxOfOrNull { label -> measurer.measure(label, labelStyle).size.width } ?: 0
-                widest + gapPx
+                widest + with(density) { 8.dp.toPx() }
             }
             // 右侧：有第二序列就要标右轴刻度，留得下多一点；否则只留一点点呼吸。
-            val rightPad = with(density) { (if (secondValid.isEmpty()) 10.dp else 26.dp).toPx() }
+            val rightPad = with(density) { (if (secondValid.isEmpty()) 8.dp else 22.dp).toPx() }
             Canvas(
-                modifier = Modifier.fillMaxWidth().height(230.dp).padding(horizontal = 12.dp)
+                modifier = Modifier.fillMaxWidth().height(230.dp)
                     .onSizeChanged { size = it }
                     .semantics { contentDescription = description }
-                    // 长按后拖动：按住图表可以直接横向滑动continuous 预览每个点，
-                    // 不需要反复点一下松一下（用户反馈）；抬手即退出预览。
+                    // 探针手势：按住图表并横向拖动可连续预览采样点，抬手即退出。
                     .pointerInput(rows, size, leftPad, rightPad) {
                         fun pick(x: Float) {
                             val left = leftPad
@@ -261,9 +259,7 @@ internal fun CouiHistoryChart(
                     drawContext.canvas.nativeCanvas.drawText(couiHistoryTime(to, short = true), right, size.height - 8.dp.toPx(), paint)
                 }
             }
-            // 读数块常显（用户要求：不选中时显示平均值，且不能隐藏，否则页面会来回跳动）。
-            //  · 按住拖动 → 显示该时刻的主/副读数；
-            //  · 没按住 → 显示整段的主/副平均值。
+            // 读数块常显：探针期间显示该时刻读数，否则显示整段平均值。
             val secondChosen = if (probing && chosen != null) {
                 secondValid.minByOrNull { abs(it.timeMs - chosen.timeMs) }
             } else null
@@ -294,7 +290,6 @@ internal fun CouiHistoryChart(
                     else context.getString(R.string.ch_chart_average),
                 summary = readoutText.ifBlank { context.getString(R.string.ch_no_samples) },
             )
-            BasicComponent(summary = context.getString(R.string.ch_chart_hint))
         }
     }
 }
@@ -525,16 +520,16 @@ internal fun CouiMultiSeriesChart(
         if (prepared.size > 1) axisLabels(prepared[1].second) else emptyList()
     }
     fun widthOf(texts: List<String>): Float = with(density) {
-        (texts.maxOfOrNull { measurer.measure(it, labelStyle).size.width } ?: 0) + 12.dp.toPx()
+        (texts.maxOfOrNull { measurer.measure(it, labelStyle).size.width } ?: 0) + 8.dp.toPx()
     }
     val leftPad = remember(leftLabels) { widthOf(leftLabels) }
     val rightPad = remember(rightLabels) {
-        if (rightLabels.isEmpty()) with(density) { 12.dp.toPx() } else widthOf(rightLabels)
+        if (rightLabels.isEmpty()) with(density) { 8.dp.toPx() } else widthOf(rightLabels)
     }
     Canvas(
-        modifier = modifier.fillMaxWidth().height(height).padding(horizontal = 12.dp)
+        modifier = modifier.fillMaxWidth().height(height)
             .onSizeChanged { size = it }
-            // 长按后拖动连续预览（与折线图同一套手势），抬手退出。
+            // 探针手势：按住图表并横向拖动连续预览，抬手退出。
             .pointerInput(prepared, size) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset -> probeX = offset.x },
@@ -630,7 +625,6 @@ internal fun CouiMultiSeriesChart(
         }
     }
     BasicComponent(title = readout.first, summary = readout.second)
-    BasicComponent(summary = context.getString(R.string.home_charge_chart_hint))
 }
 
 /** 读数块的一行：有名字就写「胎压 2.0 bar」，没名字只写「2.0 bar」。 */

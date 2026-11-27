@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +65,7 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Location
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.preference.SliderPreference
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -264,10 +266,20 @@ internal fun CouiRideTrackPlayer(
                                     playing = !playing
                                 }
                             }, Modifier.weight(1.35f), enabled = track.playable && resumed, primary = true)
-                            RideTrackButton(stringResource(R.string.ctr_rate_value, couiHistoryNumber(rate, 1)), {
-                                replayEpoch++
-                                rate = RideTrackPolicy.rates[(RideTrackPolicy.rates.indexOf(rate) + 1) % RideTrackPolicy.rates.size]
-                            }, Modifier.weight(1f))
+                            Spacer(Modifier.weight(1f))
+                        }
+                        CardListGroup {
+                            item {
+                                OverlayDropdownPreference(
+                                    title = stringResource(R.string.ctr_rate_value, couiHistoryNumber(rate, 1)),
+                                    items = RideTrackPolicy.rates.map { stringResource(R.string.ctr_rate_value, couiHistoryNumber(it, 1)) },
+                                    selectedIndex = RideTrackPolicy.rates.indexOf(rate).coerceAtLeast(0),
+                                    onSelectedIndexChange = { index ->
+                                        rate = RideTrackPolicy.rates.getOrNull(index) ?: 1.0
+                                        replayEpoch++
+                                    },
+                                )
+                            }
                         }
                         val notice = when {
                             !track.playable -> stringResource(R.string.ctr_no_timeline)

@@ -381,7 +381,7 @@ internal fun CouiChargeSheetContent(
                             colorIndex = metric.colorIndex,
                         )
                     }
-                CouiMultiSeriesChart(series = series, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+                CouiMultiSeriesChart(series = series, modifier = Modifier.fillMaxWidth())
             }
         }
     }

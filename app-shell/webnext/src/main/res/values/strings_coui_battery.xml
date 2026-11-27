@@ -34,7 +34,6 @@
     <string name="cb_ocv_series">填写电芯串数可显示单体电压。</string>
     <string name="cb_ocv_probe">%1$s%% · %2$s V</string>
     <string name="cb_ocv_cell"> · 单体 %1$s V</string>
-    <string name="cb_ocv_touch">按住曲线查看真实电量档位估算值</string>
     <string name="cb_ocv_voltage_range">总电压 %1$s–%2$s V</string>
     <string name="cb_records">充电记录</string>
     <string name="cb_session">单次充电详情</string>

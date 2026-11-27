@@ -42,7 +42,6 @@
     <string name="ch_sample_count">真实采样数</string>
     <string name="ch_coverage">采样覆盖</string>
     <string name="ch_measured_energy">确认充电区间的积分电量</string>
-    <string name="ch_chart_hint">长按并左右拖动查看记录点。缺少记录处不会补点。</string>
     <string name="ch_chart_accessibility">%1$s，%2$d 个有效采样点</string>
     <string name="ch_sessions">本机已记录充电片段</string>
     <string name="ch_session_number">充电片段 %1$d</string>

@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehowebnext
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
@@ -13,7 +14,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -263,14 +263,12 @@ fun CouiRideDetailPage(
                                     sessionKey = identity + listOf(date, tripKey, page.toString(), state.demo.toString()),
                                     isCurrent = { mapVisibility.shown && trackExpanded && !trackOpen &&
                                         rideDetailIdentity(repository.state.value) == identity && repository.state.value.demo == state.demo },
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable { trackOpen = true })
                                 CardListGroup {
                                     item { BasicComponent(title = stringResource(R.string.ch_start),
                                         summary = fromAddress.ifBlank { stringResource(R.string.rd_no_address) }) }
                                     item { BasicComponent(title = stringResource(R.string.ch_end),
                                         summary = toAddress.ifBlank { stringResource(R.string.rd_no_address) }) }
-                                    item { ArrowPreference(title = stringResource(R.string.rdv_fullscreen_replay),
-                                        summary = stringResource(R.string.ctr_open_summary), onClick = { trackOpen = true }) }
                                 }
                             } else if (!mapVisibility.shown) {
                                 BasicComponent(summary = stringResource(R.string.rdv_privacy_hidden))
@@ -286,13 +284,12 @@ fun CouiRideDetailPage(
                             points = socPoints, label = stringResource(R.string.rd_soc_chart), fixedMin = 0.0, fixedMax = 100.0,
                             maxGapMs = 10 * 60_000L)
                         val sampled = socPoints.mapNotNull { it.value }
-                        val first = sampled.firstOrNull()
-                        val last = sampled.lastOrNull()
-                        if (first != null && last != null && sampled.size >= 2) {
-                            val legend = if (last <= first) stringResource(R.string.rd_soc_used,
-                                kotlin.math.round(first - last).toInt(), kotlin.math.round(first).toInt(), kotlin.math.round(last).toInt())
-                            else stringResource(R.string.rd_soc_change, kotlin.math.round(first).toInt(), kotlin.math.round(last).toInt())
-                            BasicComponent(summary = legend)
+                        if (sampled.size >= 2) {
+                            val energyUsed = (sampled.first() - sampled.last()).coerceAtLeast(0.0)
+                            RideMetricCard(cells = listOf(
+                                Triple(stringResource(R.string.rd_avg_speed), avgSpeed?.let { couiHistoryNumber(it, 1) } ?: stringResource(R.string.ch_no_value), stringResource(R.string.ch_kmh)),
+                                Triple(stringResource(R.string.rd_trip_energy), couiHistoryNumber(energyUsed, 0), stringResource(R.string.ch_percent)),
+                            ))
                         }
                     }
                 }

@@ -140,7 +140,6 @@
     <string name="home_charge_records_empty">本机还没有已结束的充电记录。</string>
     <string name="home_charge_watt">W</string>
     <string name="home_charge_ampere">A</string>
-    <string name="home_charge_chart_hint">按住图表可查看该时刻各指标的读数；每条曲线按自己的量程绘制。</string>
     <string name="home_charge_charging_sub">充电中，已充时间 %1$s</string>
     <string name="home_charge_charging_sub_plain">充电中</string>
     <string name="home_charge_eta_sub">预计 %1$s 充满</string>
