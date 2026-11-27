@@ -74,8 +74,6 @@
     <!-- 方案 3：需要能看到/拉起官方极核 App（Android 11+ 包可见性） -->
     <queries>
         <package android:name="com.cfmoto" />
-        <!-- 一键迁移只探测旧面板是否安装，不增加任何导出的数据接口。 -->
-        <package android:name="io.github.lswlc33.zeehowebnext" />
         <!-- 仅对 vivo 原生桌面调整微件尺寸；第三方桌面仍用原比例。 -->
         <intent>
             <action android:name="android.intent.action.MAIN" />

@@ -27,7 +27,6 @@ internal suspend fun PointerInputScope.couiMapGestures(transform: (Offset, Offse
         var multiple = false
         var pan = Offset.Zero
         var zoom = 1f
-        var anchor = down.position
         do {
             val event = awaitPointerEvent()
             if (event.changes.any { it.isConsumed }) { cancelled = true; break }
@@ -43,7 +42,7 @@ internal suspend fun PointerInputScope.couiMapGestures(transform: (Offset, Offse
                     abs(1f - zoom) * event.calculateCentroidSize(useCurrent = false) > viewConfiguration.touchSlop
             }
             if (dragged) {
-                anchor = event.calculateCentroid(useCurrent = false)
+                val anchor = event.calculateCentroid(useCurrent = false)
                 if (anchor != Offset.Unspecified && (delta != Offset.Zero || factor != 1f)) transform(anchor, delta, factor)
                 event.changes.forEach { if (it.pressed) it.consume() }
             }
@@ -59,7 +58,8 @@ internal suspend fun PointerInputScope.couiMapGestures(transform: (Offset, Offse
                     val dt = ((now - previous) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     previous = now
                     val decay = CouiMapInertia.decay(dt)
-                    transform(anchor, Offset(CouiMapInertia.distance(vx, decay), CouiMapInertia.distance(vy, decay)), 1f)
+                    // The final UP has no centroid. A pure pan needs no zoom pivot.
+                    transform(Offset.Zero, Offset(CouiMapInertia.distance(vx, decay), CouiMapInertia.distance(vy, decay)), 1f)
                     vx *= decay; vy *= decay
                 }
             }

@@ -6,10 +6,12 @@ import android.app.Application
 class CouiApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        val migrationStale = FullMigrationArchive.staleStages(cacheDir)
         AppLog.initialize(this)
         Notify.ensureChannels(this)
         BackgroundProtection.initialize(this)
         Thread({
+            if (!FullMigrationArchive.clearStages(migrationStale)) android.util.Log.w("Migration", "Private staging cleanup incomplete")
             PanelStore.warmBatteryDisplay(this)
             NativeStore.snapshot(this)
         }, "coui-init").start()

@@ -117,6 +117,7 @@ fun CouiHistoryPage(
     val context = LocalContext.current
     val state by repository.state.collectAsState()
     val identity = historyIdentity(state)
+    val displayScale = rememberCouiBatteryScale(state)
     var range by remember(id, identity) { mutableStateOf("24h") }
     var metricId by remember(id, identity) { mutableStateOf("soc") }
     var selectedSession by remember(id, identity) { mutableStateOf("") }
@@ -415,7 +416,7 @@ fun CouiHistoryPage(
                         cells = listOf(
                             Triple(stringResource(R.string.ch_soc_max), historyNumber(summary?.opt("socMax"))?.let { couiHistoryNumber(it) } ?: "—", "%"),
                             Triple(stringResource(R.string.ch_soc_min), historyNumber(summary?.opt("socMin"))?.let { couiHistoryNumber(it) } ?: "—", "%"),
-                            Triple(stringResource(R.string.ch_measured_energy), historyNumber(summary?.opt("chargeKwh"))?.let { couiHistoryNumber(it, 2) } ?: "—", "kWh"),
+                            Triple(stringResource(R.string.ch_measured_energy), historyNumber(summary?.opt("chargeKwh"))?.let { couiHistoryNumber(it * displayScale, 2) } ?: "—", "kWh"),
                             Triple(stringResource(R.string.ch_charge_duration), historyNumber(summary?.opt("chargeMin"))?.let { homeDuration(it) } ?: "—", ""),
                         ),
                     )
@@ -431,7 +432,7 @@ fun CouiHistoryPage(
                 }
                 item(key = "metrics") { HistoryMetricSelector(metricId) { metricId = it } }
                 item(key = "battery_chart") {
-                    val points = remember(data.battery, metricId) { batteryPoints(data.battery.optJSONArray("points"), metricId, bucketed = true) }
+                    val points = remember(data.battery, metricId, displayScale) { batteryPoints(data.battery.optJSONArray("points"), metricId, bucketed = true).map { it.copy(value = batteryDisplayValue(it.value, metricId, displayScale)) } }
                     HistoryChartCard {
                         CouiHistoryChart(title = stringResource(metric.title), unit = stringResource(metric.unit), points = points,
                             fixedMin = if (metricId == "soc") 0.0 else null, fixedMax = if (metricId == "soc") 100.0 else null)
@@ -442,7 +443,7 @@ fun CouiHistoryPage(
                 // 原版充电页顶部先给汇总：段数 / 总充电量 / 总时长 / 最近一次。
                 item(key = "charge_summary") {
                     val all = data.charge.optJSONArray("sessions")?.couiObjects().orEmpty()
-                    val totalKwh = all.sumOf { historyNumber(it.opt("kwh")) ?: 0.0 }
+                    val totalKwh = all.sumOf { historyNumber(it.opt("kwh")) ?: 0.0 } * displayScale
                     val totalMin = all.sumOf { historyNumber(it.opt("durMin")) ?: 0.0 }
                     val lastAt = all.maxByOrNull { historyMilliseconds(it.opt("to")) ?: 0L }?.let { historyMilliseconds(it.opt("to")) }
                     HistoryStatGrid(
@@ -472,7 +473,7 @@ fun CouiHistoryPage(
                 if (session != null) {
                     item(key = "charge_metric") { HistoryMetricSelector(metricId) { metricId = it } }
                     item(key = "charge_chart") {
-                        val points = remember(session, metricId) { batteryPoints(session.optJSONArray("pts"), metricId, bucketed = false) }
+                        val points = remember(session, metricId, displayScale) { batteryPoints(session.optJSONArray("pts"), metricId, bucketed = false).map { it.copy(value = batteryDisplayValue(it.value, metricId, displayScale)) } }
                         HistoryChartCard {
                             if (session.optBoolean("truncated")) BasicComponent(summary = stringResource(R.string.ch_truncated))
                             CouiHistoryChart(title = stringResource(metric.title), unit = stringResource(metric.unit), points = points,

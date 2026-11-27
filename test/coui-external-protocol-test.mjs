@@ -31,12 +31,12 @@ try {
   const compile = spawnSync(java, ['-Dfile.encoding=UTF-8', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib', '-no-reflect', '-classpath', [std, annotations].join(path.delimiter), '-d', classes,
     path.join(dir, 'ExternalDeviceModels.kt'), path.join(dir, 'ExternalDeviceProtocol.kt'), path.join(root, 'test/coui-external-protocol-contract.kt'),
-    path.join(root, 'test/coui-external-connection-contract.kt')],
+    path.join(root, 'test/coui-external-connection-contract.kt'), path.join(root, 'test/coui-external-scan-contract.kt')],
     {encoding:'utf8', timeout:90000, maxBuffer:2*1024*1024});
   if (compile.error) throw compile.error;
   process.stdout.write(compile.stdout || ''); process.stderr.write(compile.stderr || '');
   assert.equal(compile.status, 0, 'External protocol Kotlin compilation failed');
-  for (const entry of ['Coui_external_protocol_contractKt', 'Coui_external_connection_contractKt']) {
+  for (const entry of ['Coui_external_protocol_contractKt', 'Coui_external_connection_contractKt', 'Coui_external_scan_contractKt']) {
     const run = spawnSync(java, ['-Dfile.encoding=UTF-8', '-cp', [classes,std].join(path.delimiter),
       'io.github.lswlc33.zeehowebnext.' + entry], {encoding:'utf8',timeout:30000,maxBuffer:2*1024*1024});
     if (run.error) throw run.error;

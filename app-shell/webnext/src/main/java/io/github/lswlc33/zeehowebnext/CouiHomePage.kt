@@ -187,14 +187,17 @@ fun CouiHomePage(
     val soc = homeNumber(home, "bmssoc")?.takeIf { it in 0.0..100.0 }
     val voltage = homeNumber(battery, "voltage", "bmsVoltage")?.takeIf { it > 0 }
         ?: homeNumber(home, "voltage", "bmsVoltage")?.takeIf { it > 0 }
-    val current = homeNumber(battery, "current")
+    val displayScale = rememberCouiBatteryScale(state)
+    val rawCurrent = homeNumber(battery, "current")
+    val current = batteryDisplayValue(rawCurrent, "a", displayScale)
     // ---- 充电卡口径（原版 MODEL.powerWatt / currentAmp / chargeState）----
     // 充电判据只认 chargeState == "1"：实测停着的车会报 "0" + 正电流，按电流判会误判成在充电。
     val charging = homeText(home, "chargeState") == "1"
     val chargedForMinutes = chargeChargedMinutes(home)
     val declaredWatt = homeNumber(battery, "power") ?: homeNumber(home, "batteryPower")
-    val chargePowerW = chargeWatt(voltage, current, declaredWatt)
-    val chargeCurrentA = chargeAmp(voltage, current, declaredWatt)
+    // 先按原始值校正功率/电流，再统一投影一次，避免 V×已翻倍电流与自报功率混算。
+    val chargePowerW = batteryDisplayValue(chargeWatt(voltage, rawCurrent, declaredWatt), "w", displayScale)
+    val chargeCurrentA = batteryDisplayValue(chargeAmp(voltage, rawCurrent, declaredWatt), "a", displayScale)
     // 电池温度：车机没上报时写 "0"（实测未充电时如此），0 ℃ 不是有效读数，按没上报处理。
     val batteryTemp = listOfNotNull(
         homeNumber(battery, "batteryTemp", "temp"),
@@ -679,6 +682,7 @@ fun CouiHomePage(
                     chargedForMinutes = chargedForMinutes,
                     soc = soc,
                     onOpenHistory = { openHistoryAfterChargeSheet = true; chargeSheet = false },
+                    displayScale = displayScale,
                 )
             }
             // 充电记录与电池详情分开：此处只有充电历史及单次记录，不掺健康/OCV。
@@ -963,6 +967,10 @@ fun CouiHomePage(
                     )
                 }
             }
+            if (externalDevices.telemetryDevice != null) item(key = "external_device") {
+                CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
+            }
             // ---- 正在充电卡（原版 charge-card）：只在 chargeState == "1" 时出现 ----
             // 用户要求的版式：算出预计充满时间时，标题只写「充电中」，
             // 预计时间与已充时间一起放到下面那行描述里；算不出来就只留「充电中 · 已充时间 X」。
@@ -1033,10 +1041,6 @@ fun CouiHomePage(
                     )
                 }
                 }
-            }
-            if (externalDevices.telemetryDevice != null) item(key = "external_device") {
-                CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
             }
             if (!charging && state.vehicle != null) item(key = "last_charge") {
                 CouiRecentChargeCard(repository, state, chargeLedger, onOpenHistory = { chargeHistorySheet = true })
@@ -1507,6 +1511,7 @@ internal fun maskToken(value: String): String = when {
 /** 消息面板副标题（原版 msgSheet 的 sub 口径）：未读数 / 最近条数 / 未取到，三者分开说。 */
 /** 主题色预设（id → 文案资源）。颜色值在 [accentColor] 里给，供根层 ThemeController 用。 */
 internal val accentPresets = listOf(
+    "monet" to R.string.home_accent_monet,
     "blue" to R.string.home_accent_blue,
     "cyan" to R.string.home_accent_cyan,
     "teal" to R.string.home_accent_teal,
@@ -1517,7 +1522,6 @@ internal val accentPresets = listOf(
     "red" to R.string.home_accent_red,
     "pink" to R.string.home_accent_pink,
     "purple" to R.string.home_accent_purple,
-    "monet" to R.string.home_accent_monet,
 )
 
 

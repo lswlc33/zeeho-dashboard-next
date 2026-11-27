@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BadgeDefaults
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
@@ -37,6 +39,7 @@ import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.SegmentButton
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Email
@@ -183,20 +186,30 @@ internal fun CouiTopBarMessageSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val identity = state.messageIdentity()
+    val identity = state.messageReadIdentity()
     val (read, markRead) = rememberCouiMessageReads(state)
-    var detail by remember(repository, identity) { mutableStateOf<JSONObject?>(null) }
-    var detailShown by remember(repository, identity) { mutableStateOf(false) }
-    var refreshing by remember(repository, identity) { mutableStateOf(false) }
+    val session = remember(repository, identity, show) { CouiMessageReadSession(identity) }
+    var reply by remember(session) { mutableStateOf(JSONObject()) }
+    var detail by remember(session) { mutableStateOf<JSONObject?>(null) }
+    var detailShown by remember(session) { mutableStateOf(false) }
+    var refreshing by remember(session) { mutableStateOf(false) }
+    fun isCurrent() = show && !session.closed && repository.state.value.messageReadIdentity() == identity
+    // 也覆盖父层直接收起和导航卸载；详情对话框的关闭不等于退出消息面板。
+    DisposableEffect(session) {
+        onDispose { session.close(repository.state.value.messageReadIdentity(), markRead) }
+    }
     fun refresh() {
-        if (refreshing) return
+        if (refreshing || !isCurrent()) return
         refreshing = true
         scope.launch {
             try {
                 kotlinx.coroutines.withTimeoutOrNull(15_000) {
                     kotlinx.coroutines.coroutineScope {
-                        launch { repository.call("msg_list", isCurrent = { repository.state.value.messageIdentity() == identity }) }
-                        launch { repository.call("msg_unread", isCurrent = { repository.state.value.messageIdentity() == identity }) }
+                        launch {
+                            val loaded = repository.call("msg_list", isCurrent = ::isCurrent)
+                            if (session.accept(loaded, repository.state.value.messageReadIdentity())) reply = loaded.obj()
+                        }
+                        launch { repository.call("msg_unread", isCurrent = ::isCurrent) }
                     }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -209,15 +222,36 @@ internal fun CouiTopBarMessageSheet(
     LaunchedEffect(repository, show, identity) {
         if (show) refresh() else detailShown = false
     }
-    val reply = state.obj("msg_list")
-    val rows = reply.optJSONArray("list")?.couiObjects().orEmpty()
-    val unread = vehicleUnreadCount(state.obj("msg_unread").optInt("noRead", reply.optInt("noRead", -1)), rows, read)
+    // 后台响应可能先写入仓库再完成面板重组；首帧优先显示同一身份的已归一化缓存。
+    val cachedReply = state.obj("msg_list")
+    val visibleReply = if (reply.optJSONArray("list") == null && cachedReply.optJSONArray("list") != null) cachedReply else reply
+    val rows = visibleReply.optJSONArray("list")?.couiObjects().orEmpty()
+    val unread = vehicleUnreadCount(state.obj("msg_unread").optInt("noRead", visibleReply.optInt("noRead", -1)), rows, read)
     CouiBottomSheet(
         show = show,
         title = stringResource(R.string.cms_title),
-        subtitle = messageSubtitle(reply, rows.size, unread),
-        onDismiss = { if (detailShown) detailShown = false else onDismiss() },
+        subtitle = messageSubtitle(visibleReply, rows.size, unread),
+        onDismiss = {
+            if (isCurrent()) {
+                if (detailShown) detailShown = false
+                else {
+                    session.close(repository.state.value.messageReadIdentity(), markRead)
+                    onDismiss()
+                }
+            }
+        },
         heightFraction = TopBarMessageHeightFraction,
+        startAction = {
+            TextButton(
+                text = stringResource(R.string.cms_read_all),
+                onClick = { session.markAll(repository.state.value.messageReadIdentity(), markRead) },
+                enabled = show && !session.closed && rows.any { it.vehicleMessageUnread() && it.vehicleMessageId() !in read },
+                minWidth = 0.dp,
+                minHeight = ButtonDefaults.MinHeightSmall,
+                insideMargin = ButtonDefaults.InsideMarginSmall,
+                textStyle = ButtonDefaults.textStyleSmall(),
+            )
+        },
         endAction = {
             val refreshLabel = stringResource(R.string.cms_refresh)
             val refreshingLabel = stringResource(R.string.cms_refreshing)
@@ -236,7 +270,7 @@ internal fun CouiTopBarMessageSheet(
     ) {
         if (rows.isEmpty()) {
             Text(
-                text = if (reply.length() == 0) stringResource(R.string.home_msg_not_loaded)
+                text = if (visibleReply.length() == 0) stringResource(R.string.home_msg_not_loaded)
                 else stringResource(R.string.home_msg_empty),
                 style = COUITheme.textStyles.bodyM,
                 color = COUITheme.colorScheme.labelSecondary,
@@ -259,8 +293,8 @@ internal fun CouiTopBarMessageSheet(
                                 startBadge = pending,
                                 endIcon = { Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelTertiary) },
                                 onClick = {
-                                    if (repository.state.value.messageIdentity() == identity) {
-                                        markRead(row.vehicleMessageId())
+                                    if (isCurrent()) {
+                                        session.markOne(row.vehicleMessageId(), repository.state.value.messageReadIdentity(), markRead)
                                         detail = row
                                         detailShown = true
                                     }
@@ -274,8 +308,6 @@ internal fun CouiTopBarMessageSheet(
     }
     detail?.let { VehicleMessageDialog(it, show && detailShown) { detailShown = false } }
 }
-
-private fun CouiState.messageIdentity() = listOf(currentAccountId, account?.token.orEmpty(), account?.userid.orEmpty(), accountEpoch)
 
 @Composable
 private fun VehicleMessageDialog(row: JSONObject, show: Boolean, onClose: () -> Unit) {

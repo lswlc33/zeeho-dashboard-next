@@ -7,24 +7,129 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const temp=mkdtempSync(path.join(tmpdir(),'coui-update-flow-'));
-const dialogs=readFileSync(path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiSystemDialogs.kt'),'utf8');
+const sourceDir=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
+const source=name=>readFileSync(path.join(sourceDir,name),'utf8');
+const dialogs=source('CouiSystemDialogs.kt');
 const state=dialogs.slice(dialogs.indexOf('internal class CouiUpdateDialogsState'),dialogs.indexOf('internal val LocalCouiUpdateDialogs'));
 assert.ok(state.includes('fun confirm('),'missing production confirmation stage');
+const notesUi=dialogs.split('private fun CouiUpdateNotesDialog(')[1].split('@Composable')[0];
+assert.equal((notesUi.match(/DialogButtonBarAction\(/g)||[]).length,2);
+assert.match(notesUi,/negative = DialogButtonBarAction\(stringResource\(android\.R\.string\.cancel\), onClick = onDismiss\)/);
+assert.match(notesUi,/positive = DialogButtonBarAction\(stringResource\(R\.string\.update_action_download\), recommended = true, onClick = onDownload\)/);
+const pickerUi=dialogs.split('val selectedIndex = entries.indexOfFirst')[1].split('CouiDownloadDialog(')[0];
+assert.match(pickerUi,/onSelect = .*updates\.selectSource/);
+assert.match(pickerUi,/negative = DialogButtonBarAction\(stringResource\(R\.string\.update_action_copy\).*\n\s*updates\.actOnSource\(selected, copy = true\)/);
+assert.match(pickerUi,/positive = DialogButtonBarAction\(stringResource\(R\.string\.update_action_download\),\s*enabled = selectedIndex >= 0, recommended = true\) \{\s*updates\.actOnSource\(selected, copy = false\)/);
+assert.ok(/updateDialogs\?\.choose\(metadata\)/.test(source('CouiUpdateCard.kt')), 'update card must open notes with captured metadata');
+assert.match(source('CouiStartupUpdateTip.kt'),/updates\?\.choose\(candidate\)/);
+assert.match(source('ShellBridge.java'),/UpdateChecker\.downloadLatest\(/);
+assert.match(source('RecoveryActivity.java'),/UpdateChecker\.checkNative\(/);
 let runner=readFileSync(path.join(root,'test/run-coui-runtime-regressions.mjs'),'utf8');
 function replace(before,after) { assert.ok(runner.includes(before),'fixture anchor missing: '+before); runner=runner.replace(before,after); }
 replace("import jsonStubs from './CouiMigrationJsonStubs.mjs';",'import jsonStubs from '+JSON.stringify(new URL('./CouiMigrationJsonStubs.mjs',import.meta.url).href)+';');
 replace("const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');",'const root = '+JSON.stringify(root)+';');
-replace('    private DialogInterface.OnDismissListener dismiss;','    public DialogInterface.OnClickListener positive, selection; public boolean single;\n    private DialogInterface.OnDismissListener dismiss;');
+replace('    private DialogInterface.OnDismissListener dismiss;',String.raw
+`    public DialogInterface.OnClickListener positive, negative, selection;
+    public int positiveLabel, negativeLabel, selectedIndex;
+    public void click(int which) {
+        if (!showing || !getButton(which).enabled) return;
+        var listener=which==BUTTON_POSITIVE?positive:negative;
+        if(listener!=null) listener.onClick(this,which);
+        dismiss();
+    }
+    private DialogInterface.OnDismissListener dismiss;`);
+replace('    public void dismiss() { if (showing) { showing=false; if(dismiss!=null) dismiss.onDismiss(this); } }',String.raw`
+    public static boolean deferDismissCallback;
+    public void dismiss() {
+        if (!showing) return;
+        showing=false;
+        if(dismiss==null) return;
+        if(deferDismissCallback) new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> dismiss.onDismiss(this));
+        else dismiss.onDismiss(this);
+    }`);
 replace('        public Builder(Activity activity) {}','        private final AlertDialog dialog=new AlertDialog();\n        public Builder(Activity activity) {}');
-replace('public Builder setPositiveButton(int label,DialogInterface.OnClickListener listener) { return this; }','public Builder setPositiveButton(int label,DialogInterface.OnClickListener listener) { dialog.positive=listener; return this; }');
-// The lead may also add this API to the shared boundary; replace it if already present.
-const single='public Builder setSingleChoiceItems(String[] items,int selected,DialogInterface.OnClickListener listener) { dialog.single=true; dialog.selection=listener; return this; }';
-if(/public Builder setSingleChoiceItems[^\n]+/.test(runner)) runner=runner.replace(/public Builder setSingleChoiceItems[^\n]+/,single);
-else replace('        public AlertDialog create()','        '+single+'\n        public AlertDialog create()');
+for (const slot of ['Positive','Negative']) {
+  const prop=slot.toLowerCase();
+  replace('public Builder set'+slot+'Button(int label,DialogInterface.OnClickListener listener) { return this; }',
+    'public Builder set'+slot+'Button(int label,DialogInterface.OnClickListener listener) { dialog.'+prop+'=listener; dialog.'+prop+'Label=label; return this; }');
+}
+replace('public Builder setSingleChoiceItems(String[] items,int selected,DialogInterface.OnClickListener listener) { return this; }',
+  'public Builder setSingleChoiceItems(String[] items,int selected,DialogInterface.OnClickListener listener) { dialog.selectedIndex=selected; dialog.selection=listener; return this; }');
 replace('public AlertDialog create() { return new AlertDialog(); }','public AlertDialog create() { return dialog; }');
-replace('public class ClipboardManager { public void setPrimaryClip(ClipData data) {} }','public class ClipboardManager { public static int copies; public void setPrimaryClip(ClipData data) { copies++; } }');
-replace('    static void updateTests() throws Exception {',"    static void updateTests() throws Exception {\n        test(\"updates/fallback notes then single-choice; copy only\",()->{\n            resetUpdates(); Activity host=recoveryHost(); update(\"latestMetadata\",metadata(2));\n            Method action=UpdateChecker.class.getDeclaredMethod(\"latestAction\",Activity.class,boolean.class,String.class); action.setAccessible(true);\n            action.invoke(null,host,false,null);\n            AlertDialog notes=(AlertDialog)update(\"dialogWindow\");\n            check(notes!=null&&!notes.single&&!UpdateChecker.downloadInProgress(),\"notes first, no download\");\n            notes.positive.onClick(notes,1);\n            AlertDialog picker=(AlertDialog)update(\"dialogWindow\");\n            check(picker!=notes&&picker.single&&DialogCoordinator.showing(\"update-source\"),\"atomic single-choice transfer\");\n            check(!UpdateChecker.downloadInProgress(),\"picker does not download\"); dismiss();\n            int copies=android.content.ClipboardManager.copies; action.invoke(null,host,true,null);\n            picker=(AlertDialog)update(\"dialogWindow\"); check(picker.single,\"copy picker\");\n            picker.selection.onClick(picker,0);\n            check(android.content.ClipboardManager.copies==copies+1&&!UpdateChecker.downloadInProgress(),\"copy only\");\n            check(!DialogCoordinator.busy(),\"copy releases slot\");\n        });\n");
+replace('public static ClipData newPlainText(String label,String text) { return new ClipData(); }',
+  'public String text; public static ClipData newPlainText(String label,String text) { var data=new ClipData(); data.text=text; return data; }');
+replace('public class ClipboardManager { public void setPrimaryClip(ClipData data) {} }',
+  'public class ClipboardManager { public static int copies; public static String lastText; public void setPrimaryClip(ClipData data) { copies++; lastText=data.text; } }');
+replace('static int count(String line) { return 1; } static String sourceId(String line,int index) { return line; }',
+  'static int count(String line) { return 2; } static String sourceId(String line,int index) { return index==0?line:"mirror"; }');
+replace('static String sourceUrl(String line,int index,String root,String relative) { return root+relative; }',
+  'static String sourceUrl(String line,int index,String root,String relative) { return "https://fixture.invalid/"+sourceId(line,index)+"/"+relative; }');
+replace('throw new AssertionError("不得准备下载目录");','throw new IllegalStateException("offline fixture: stop before cache or network I/O");');
+replace('    static void updateTests() throws Exception {',String.raw`
+    static AlertDialog updateWindow() throws Exception { return (AlertDialog)update("dialogWindow"); }
+    static final int POS=android.content.DialogInterface.BUTTON_POSITIVE, NEG=android.content.DialogInterface.BUTTON_NEGATIVE;
+    static void requireDownloadButton(AlertDialog dialog) {
+        check(dialog.positiveLabel==R.string.update_action_download &&
+            dialog.getButton(POS).typefaceStyle==android.graphics.Typeface.BOLD,"right recommended Download");
+    }
+    static void updateTests() throws Exception {
+        test("updates/compatibility entry and recovery use notes then single choice",()->{
+            resetUpdates(); Activity host=recoveryHost();
+            var metadata=metadata(2); update("latestMetadata",metadata);
+            UpdateChecker.downloadLatest(host);
+            AlertDialog notes=updateWindow(); requireDownloadButton(notes);
+            check(notes.negativeLabel==android.R.string.cancel&&notes.selection==null,"notes contain only Cancel and Download");
+            UpdateChecker.downloadLatest(host);
+            check(updateWindow()==notes&&!UpdateChecker.downloadInProgress(),"repeat cannot re-enter");
+            notes.click(NEG); check(updateWindow()==null&&!DialogCoordinator.busy(),"Cancel closes notes");
+            notes.positive.onClick(notes,POS); check(updateWindow()==null,"stale notes cannot transition");
+            pending(metadata); wake();
+            notes=updateWindow(); requireDownloadButton(notes);
+            notes.click(POS); AlertDialog picker=updateWindow(); requireDownloadButton(picker);
+            check(picker!=notes&&picker.negativeLabel==R.string.update_action_copy&&picker.selection!=null&&picker.selectedIndex==-1
+                &&DialogCoordinator.showing("update-source"),"notes Download atomically opens single choice with Copy/Download");
+            int copies=android.content.ClipboardManager.copies;
+            check(!picker.getButton(NEG).enabled&&!picker.getButton(POS).enabled,"buttons disabled before selection");
+            picker.negative.onClick(picker,NEG); picker.positive.onClick(picker,POS);
+            check(android.content.ClipboardManager.copies==copies&&!UpdateChecker.downloadInProgress(),"no action before choice");
+            picker.selection.onClick(picker,0); picker.selection.onClick(picker,1);
+            check(picker.getButton(NEG).enabled&&picker.getButton(POS).enabled&&updateWindow()==picker&&
+                android.content.ClipboardManager.copies==copies&&!UpdateChecker.downloadInProgress(),"row changes selection only");
+            AlertDialog.deferDismissCallback=true; picker.click(NEG);
+            check(android.content.ClipboardManager.copies==copies+1&&
+                android.content.ClipboardManager.lastText.endsWith("/mirror/app/zhbnext.apk"),"Copy targets last chosen source");
+            picker.negative.onClick(picker,NEG);
+            check(android.content.ClipboardManager.copies==copies+1&&!UpdateChecker.downloadInProgress()&&!DialogCoordinator.busy(),"copy consumes ticket before onDismiss");
+            AlertDialog.deferDismissCallback=false; Handler.drain();
+        });
+        test("updates/recovery Back, stale source, download identity and retry",()->{
+            resetUpdates(); Activity host=recoveryHost(); update("latestMetadata",metadata(2));
+            int copies=android.content.ClipboardManager.copies;
+            UpdateChecker.downloadLatest(host); updateWindow().click(POS);
+            AlertDialog picker=updateWindow(); picker.selection.onClick(picker,1);
+            AlertDialog.deferDismissCallback=true; picker.dismiss();
+            picker.positive.onClick(picker,POS); check(!UpdateChecker.downloadInProgress(),"Back blocks a queued Download before onDismiss");
+            AlertDialog.deferDismissCallback=false; Handler.drain();
+            check(!DialogCoordinator.busy(),"Back releases the ticket");
+            UpdateChecker.downloadLatest(host); updateWindow().click(POS);
+            picker=updateWindow(); picker.selection.onClick(picker,1); RemoteSources.epoch++;
+            picker.negative.onClick(picker,NEG);
+            check(android.content.ClipboardManager.copies==copies,"changed line cannot copy from old choice"); picker.dismiss();
+            update("latestMetadata",metadata(2)); UpdateChecker.downloadLatest(host); updateWindow().click(POS);
+            picker=updateWindow(); picker.selection.onClick(picker,1); picker.click(POS);
+            Object token=update("activeDownload");
+            check(token!=null&&DialogCoordinator.showing("update-download"),"Download atomically enters progress");
+            check(get(token.getClass(),token,"sourceId").equals("mirror")&&
+                  ((String)get(token.getClass(),token,"url")).endsWith("/mirror/app/zhbnext.apk"),"Download targets selected source");
+            picker.positive.onClick(picker,POS); UpdateChecker.downloadLatest(host);
+            check(update("activeDownload")==token&&android.content.ClipboardManager.copies==copies,"duplicate Download has no effect");
+            Thread worker=(Thread)get(token.getClass().getSuperclass(),token,"thread");
+            worker.join(3000); check(!worker.isAlive(),"offline worker stops before I/O"); Handler.drain();
+            check(DialogCoordinator.showing("update-error"),"failed source opens retry");
+            updateWindow().click(POS); picker=updateWindow();
+            check(picker.selection!=null&&picker.selectedIndex==-1&&!picker.getButton(POS).enabled,"retry opens a fresh picker"); dismiss();
+        });
+`);
 
 const boundary='package androidx.compose.runtime\nimport kotlin.reflect.KProperty\nclass MutableState<T>(var value:T)\nfun <T> mutableStateOf(value:T)=MutableState(value)\noperator fun <T> MutableState<T>.getValue(owner:Any?,property:KProperty<*>):T=value\noperator fun <T> MutableState<T>.setValue(owner:Any?,property:KProperty<*>,next:T) { value=next }\n';
 const injected = [
@@ -46,6 +151,7 @@ const injected = [
 ].join('\n');
 const anchor="  run(java, ['-Dfile.encoding=UTF-8'";
 replace(anchor,injected+'\n'+anchor);
+const temp=mkdtempSync(path.join(tmpdir(),'coui-update-flow-'));
 try {
   const file=path.join(temp,'runner.mjs'); writeFileSync(file,runner);
   const result=spawnSync(process.execPath,[file,'--group','updates'],{encoding:'utf8',timeout:90_000,maxBuffer:3*1024*1024});

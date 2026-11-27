@@ -27,12 +27,12 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** 所有状态在主线程串行变更；每轮 GATT/扫描都以对象身份隔离迟到回调。 */
 @SuppressLint("MissingPermission")
-class ExternalDeviceController(context: Context) {
+class ExternalDeviceController internal constructor(context: Context, vin: String?, private val ownerCurrent: () -> Boolean) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val store = ExternalDeviceStore(app)
-    private val mutableState = MutableStateFlow(ExternalDevicesState(remembered = store.read()))
+    private val store = ExternalDeviceStore(app, externalVehicleSlot(vin))
+    private val mutableState = MutableStateFlow(ExternalDevicesState(remembered = store.read(), vehicleAvailable = externalVehicleSlot(vin) != null))
     val state: StateFlow<ExternalDevicesState> = mutableState.asStateFlow()
     private val manager = app.getSystemService(BluetoothManager::class.java)
     private val adapter get() = manager?.adapter
@@ -44,6 +44,7 @@ class ExternalDeviceController(context: Context) {
     private var scanStartedAt = 0L
     private var nextScanAt = 0L
     private var scanWanted = true
+    private var pageScanRequested = false
     private var gatt: BluetoothGatt? = null
     private var generation = 0L
     private var connectionJob: Job? = null
@@ -73,7 +74,7 @@ class ExternalDeviceController(context: Context) {
         scope.launch {
             while (isActive) {
                 delay(1_000)
-                if (!foreground || closed) continue
+                if (!current() || !foreground) continue
                 refreshEnvironment()
                 val now = SystemClock.elapsedRealtime()
                 records.entries.removeAll { now - it.value.seenAtMs > 30_000 }
@@ -88,7 +89,9 @@ class ExternalDeviceController(context: Context) {
                 if (gatt == null && !manuallyDisconnected && reconnectAt > 0 && now >= reconnectAt && canConnect()) {
                     state.value.remembered?.let { beginConnection(it, retrying = true) }
                 }
-                if (scanCallback != null && now - scanStartedAt >= 12_000) stopScanner()
+                if (scanCallback != null && now - scanStartedAt >= ExternalScanPolicy.WINDOW_MS) {
+                    pageScanRequested = false; stopScanner()
+                }
                 if (wantsScanner() && canScan()) {
                     if (scanCallback == null && now >= nextScanAt && !handshaking()) startScanner()
                 }
@@ -97,7 +100,7 @@ class ExternalDeviceController(context: Context) {
     }
 
     fun setForeground(value: Boolean) {
-        if (closed || foreground == value) return
+        if (!current() || foreground == value) return
         foreground = value
         if (!value) {
             stopScanner()
@@ -113,13 +116,14 @@ class ExternalDeviceController(context: Context) {
     }
 
     fun setPageVisible(value: Boolean) {
+        if (!current()) return
         pageVisible = value
         if (!value) stopScanner()
-        else { scanWanted = true; refreshEnvironment(); if (foreground && canScan() && !handshaking()) startScanner() }
+        else { scanWanted = true; pageScanRequested = true; refreshEnvironment(); if (foreground && canScan() && !handshaking()) startScanner() }
     }
 
     fun refreshEnvironment() {
-        if (closed) return
+        if (!current()) return
         val permission = missingPermissions(app).isEmpty()
         val supported = adapter != null && app.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
         val enabled = permission && supported && runCatching { adapter?.isEnabled == true }.getOrDefault(false)
@@ -146,7 +150,8 @@ class ExternalDeviceController(context: Context) {
     }
 
     fun startScan() {
-        scanWanted = true
+        if (!current()) return
+        scanWanted = true; pageScanRequested = true
         refreshEnvironment()
         when {
             !state.value.permissionGranted -> setError(ExternalError.PERMISSION)
@@ -155,10 +160,12 @@ class ExternalDeviceController(context: Context) {
             foreground && !handshaking() -> startScanner()
         }
     }
-    fun stopScan() { scanWanted = false; stopScanner() }
+    fun stopScan() { if (!current()) return; scanWanted = false; pageScanRequested = false; stopScanner() }
 
     /** 用户在确认框选定家族后调用；先成功保存，才开始首次连接。 */
     fun connect(device: ExternalScanDevice, family: ExternalFamily, secret: String = "") {
+        if (!current() || !state.value.vehicleAvailable) return
+        if (externalFreshDiscovery(records[device.id], device.id, SystemClock.elapsedRealtime()) == null) { setError(ExternalError.CONNECT_FAILED); return }
         if (!family.supportsConnection || ExternalDeviceIdentity.excludesController(device.name)) { setError(ExternalError.UNSUPPORTED_FAMILY); return }
         val code = secret.trim().replace(" ", "")
         if (family == ExternalFamily.LANBAO && !validSecret(code)) { setError(ExternalError.INVALID_SECRET); return }
@@ -175,18 +182,21 @@ class ExternalDeviceController(context: Context) {
     }
 
     fun disconnect() {
+        if (!current()) return
         manuallyDisconnected = true; reconnectAt = 0
         closeGatt()
         mutableState.value = state.value.copy(connection = ExternalConnectionState.DISCONNECTED, activeDevice = null,
             reading = ExternalReading(), lastDataAtMs = 0, stale = false, error = null)
     }
     fun forget() {
+        if (!current()) return
         disconnect()
         if (!store.clear()) { setError(ExternalError.STORAGE_FAILED); return }
         secret = null
         mutableState.value = state.value.copy(remembered = null)
     }
     fun retry() {
+        if (!current()) return
         manuallyDisconnected = false; scanWanted = true; failures = 0; profileIndex = 0
         refreshEnvironment()
         if (foreground && canConnect()) state.value.remembered?.let { beginConnection(it, retrying = true) }
@@ -194,12 +204,21 @@ class ExternalDeviceController(context: Context) {
     fun close() {
         if (closed) return
         closed = true; stopScanner(); closeGatt(); scope.cancel()
+        records.clear(); secret = null
+        mutableState.value = ExternalDevicesState(vehicleAvailable = false)
         runCatching { app.unregisterReceiver(receiver) }
     }
 
-    private fun canConnect() = foreground && !closed && state.value.permissionGranted && state.value.bluetoothEnabled
+    /** 先核对同步身份再接纳回调；不能等 Compose 释放旧 controller。 */
+    private fun current(): Boolean {
+        if (closed) return false
+        if (ownerCurrent()) return true
+        close()
+        return false
+    }
+    private fun canConnect() = current() && state.value.vehicleAvailable && foreground && state.value.permissionGranted && state.value.bluetoothEnabled
     private fun canScan() = canConnect() && state.value.locationEnabled
-    private fun wantsScanner() = scanWanted && (pageVisible ||
+    private fun wantsScanner() = scanWanted && (pageVisible && pageScanRequested ||
         (!manuallyDisconnected && gatt == null && state.value.remembered != null))
     private fun handshaking() = gatt != null && state.value.connection in listOf(ExternalConnectionState.CONNECTING,
         ExternalConnectionState.DISCOVERING, ExternalConnectionState.SUBSCRIBING, ExternalConnectionState.RECONNECTING)
@@ -207,51 +226,50 @@ class ExternalDeviceController(context: Context) {
 
     private fun publishDevices() {
         val remembered = state.value.remembered?.id
-        val devices = records.values.sortedWith(compareByDescending<ExternalScanDevice> { it.id == remembered }
-            .thenByDescending { it.family.supportsConnection }.thenByDescending { it.rssi }).take(80)
+        val devices = externalVisibleDevices(records.values, remembered)
         if (devices != state.value.devices) mutableState.value = state.value.copy(devices = devices)
     }
     private fun startScanner() {
-        if (closed || scanCallback != null || !foreground || !wantsScanner() || !canScan() || handshaking() || SystemClock.elapsedRealtime() < nextScanAt) return
+        if (!current() || scanCallback != null || !foreground || !wantsScanner() || !canScan() || handshaking() || SystemClock.elapsedRealtime() < nextScanAt) return
         val scanner = runCatching { adapter?.bluetoothLeScanner }.getOrNull() ?: return
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) { main.post { acceptScan(this, result) } }
             override fun onBatchScanResults(results: MutableList<ScanResult>) { main.post { results.forEach { acceptScan(this, it) } } }
             override fun onScanFailed(errorCode: Int) { main.post {
-                if (scanCallback === this) { stopScanner(); nextScanAt = SystemClock.elapsedRealtime() + 30_000; setError(ExternalError.SCAN_FAILED) }
+                if (current() && scanCallback === this) { stopScanner(); nextScanAt = SystemClock.elapsedRealtime() + 30_000; setError(ExternalError.SCAN_FAILED) }
             } }
         }
+        records.clear(); publishDevices()
         scanCallback = callback
         try {
-            scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
+            scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(), callback)
             scanStartedAt = SystemClock.elapsedRealtime()
             mutableState.value = state.value.copy(scanning = true, error = state.value.error?.takeUnless { it == ExternalError.SCAN_FAILED || it == ExternalError.LOCATION_OFF })
         } catch (_: SecurityException) { scanCallback = null; setError(ExternalError.PERMISSION) }
         catch (_: Exception) { scanCallback = null; nextScanAt = SystemClock.elapsedRealtime() + 30_000; setError(ExternalError.SCAN_FAILED) }
     }
     private fun acceptScan(callback: ScanCallback, result: ScanResult) {
-        if (scanCallback !== callback || !foreground || !wantsScanner() || !state.value.permissionGranted) return
+        if (!current() || scanCallback !== callback || !foreground || !wantsScanner() || !state.value.permissionGranted) return
         try {
             val record = result.scanRecord
-            val name = record?.deviceName?.takeIf { it.isNotBlank() } ?: result.device.name.orEmpty()
-            if (ExternalDeviceIdentity.excludesController(name)) return
+            val name = externalScanName(record?.deviceName, result.device.name) ?: return
             val id = result.device.address
             val old = records[id]
             val services = record?.serviceUuids?.map { it.uuid.toString().uppercase() }.orEmpty().ifEmpty { old?.serviceUuids.orEmpty() }
             val manufacturers = record?.manufacturerSpecificData?.let { data -> (0 until data.size()).map { data.keyAt(it) } }.orEmpty().ifEmpty { old?.manufacturerIds.orEmpty() }
-            val effectiveName = name.ifBlank { old?.name.orEmpty() }
+            val effectiveName = name
             records[id] = ExternalScanDevice(id, effectiveName, result.rssi, services, manufacturers,
                 ExternalDeviceIdentity.matchName(effectiveName), SystemClock.elapsedRealtime())
             // 持续广播很多时也限制缓存；保留最近见到的设备，不把实时RSSI写磁盘。
             if (records.size > 120) records.entries.minByOrNull { it.value.seenAtMs }?.key?.let(records::remove)
-            publishDevices()
+            // 列表由一秒节拍合并发布，不随每个广播重组。
         } catch (_: SecurityException) { refreshEnvironment() }
     }
     private fun stopScanner() {
         val callback = scanCallback ?: return
         scanCallback = null
         runCatching { adapter?.bluetoothLeScanner?.stopScan(callback) }
-        nextScanAt = maxOf(nextScanAt, SystemClock.elapsedRealtime() + 2_000)
+        nextScanAt = maxOf(nextScanAt, scanStartedAt + ExternalScanPolicy.COOLDOWN_MS)
         mutableState.value = state.value.copy(scanning = false)
     }
 
@@ -289,7 +307,7 @@ class ExternalDeviceController(context: Context) {
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) { main.post {
-            if (g !== gatt) return@post
+            if (!current() || g !== gatt) return@post
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
                 val active = state.value.activeDevice ?: return@post
                 if (active.id != g.device.address || state.value.discoveredDevice?.id != active.id) return@post
@@ -300,13 +318,13 @@ class ExternalDeviceController(context: Context) {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) fail(ExternalError.CONNECT_FAILED)
         } }
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) { main.post {
-            if (g === gatt) servicesWaiter?.complete(status == BluetoothGatt.GATT_SUCCESS)
+            if (current() && g === gatt) servicesWaiter?.complete(status == BluetoothGatt.GATT_SUCCESS)
         } }
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) { main.post {
-            if (g === gatt && descriptor.characteristic === notifyTarget && descriptor.uuid == CCCD) descriptorWaiter?.complete(status == BluetoothGatt.GATT_SUCCESS)
+            if (current() && g === gatt && descriptor.characteristic === notifyTarget && descriptor.uuid == CCCD) descriptorWaiter?.complete(status == BluetoothGatt.GATT_SUCCESS)
         } }
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) { main.post {
-            if (g === gatt && characteristic === writeTarget) writeWaiter?.complete(status == BluetoothGatt.GATT_SUCCESS)
+            if (current() && g === gatt && characteristic === writeTarget) writeWaiter?.complete(status == BluetoothGatt.GATT_SUCCESS)
         } }
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
             val copy = value.copyOf(); main.post { acceptNotification(g, characteristic, copy) }
@@ -321,11 +339,12 @@ class ExternalDeviceController(context: Context) {
     }
 
     private suspend fun configure(g: BluetoothGatt, token: Long) {
+        if (!current() || g !== gatt || token != generation) return
         try {
             mutableState.value = state.value.copy(connection = ExternalConnectionState.DISCOVERING)
             val discovered = CompletableDeferred<Boolean>(); servicesWaiter = discovered
             if (!g.discoverServices() || !withTimeout(10_000) { discovered.await() }) { fail(ExternalError.UNSUPPORTED_GATT); return }
-            if (g !== gatt || token != generation) return
+            if (!current() || g !== gatt || token != generation) return
             val family = state.value.activeDevice?.family ?: return
             val candidates = ExternalDeviceIdentity.gattProfiles(family).mapNotNull { profile ->
                 val service = g.getService(uuid(profile.serviceUuid)) ?: return@mapNotNull null
@@ -345,7 +364,7 @@ class ExternalDeviceController(context: Context) {
             val accepted = if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(descriptor, bytes) == BluetoothStatusCodes.SUCCESS
                 else { @Suppress("DEPRECATION") descriptor.value = bytes; @Suppress("DEPRECATION") g.writeDescriptor(descriptor) }
             if (!accepted || !withTimeout(5_000) { subscribed.await() }) { fail(ExternalError.NOTIFY_FAILED); return }
-            if (g !== gatt || token != generation) return
+            if (!current() || g !== gatt || token != generation) return
             waitingSince = SystemClock.elapsedRealtime()
             mutableState.value = state.value.copy(connection = ExternalConnectionState.WAITING_DATA)
             val decoder = protocol ?: return
@@ -380,7 +399,7 @@ class ExternalDeviceController(context: Context) {
     }
 
     private fun acceptNotification(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, bytes: ByteArray) {
-        if (g !== gatt || characteristic !== notifyTarget || !foreground || bytes.isEmpty() || bytes.size > 4096) return
+        if (!current() || g !== gatt || characteristic !== notifyTarget || !foreground || bytes.isEmpty() || bytes.size > 4096) return
         val readings = runCatching { protocol?.onNotification(bytes).orEmpty() }.getOrDefault(emptyList())
         val now = SystemClock.elapsedRealtime()
         for (r in readings) {
@@ -411,6 +430,7 @@ class ExternalDeviceController(context: Context) {
             stale = now - lastLiveAt > 15_000)
     }
     private fun fail(error: ExternalError) {
+        if (!current()) return
         // 首帧前的通道失败才切换已知GATT候选；物理断连和权限变化不改变协议。
         if (lastLiveAt == 0L && error in listOf(ExternalError.NOTIFY_FAILED, ExternalError.WRITE_FAILED, ExternalError.DATA_TIMEOUT)) profileIndex++
         closeGatt()
@@ -443,31 +463,38 @@ class ExternalDeviceController(context: Context) {
 }
 
 /** 匹配码以Android Keystore AES-GCM加密，MAC/名称/家族仅存应用私有偏好。 */
-private class ExternalDeviceStore(context: Context) {
+internal class ExternalDeviceStore(context: Context, private val slot: String?) {
     private val prefs = context.getSharedPreferences("coui_external_device_v1", Context.MODE_PRIVATE)
+    private fun field(name: String) = "vehicle.$slot.$name"
     fun read(): ExternalRememberedDevice? = runCatching {
-        val id = prefs.getString("id", null) ?: return null
-        val family = ExternalFamily.valueOf(prefs.getString("family", "UNKNOWN")!!)
+        if (slot == null) return null
+        val id = prefs.getString(field("id"), null) ?: return null
+        val family = ExternalFamily.valueOf(prefs.getString(field("family"), "UNKNOWN")!!)
         if (!BluetoothAdapter.checkBluetoothAddress(id) || !family.supportsConnection) return null
-        ExternalRememberedDevice(id, prefs.getString("name", "").orEmpty(), family)
+        ExternalRememberedDevice(id, prefs.getString(field("name"), "").orEmpty(), family)
     }.getOrNull()
     fun save(device: ExternalRememberedDevice, secret: String?) {
+        check(slot != null)
         val encrypted = secret?.let {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key())
             Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(cipher.doFinal(it.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
         }
-        check(prefs.edit().putString("id", device.id).putString("name", device.name).putString("family", device.family.name)
-            .putString("secret", encrypted).commit())
+        check(prefs.edit().putString(field("id"), device.id).putString(field("name"), device.name).putString(field("family"), device.family.name)
+            .putString(field("secret"), encrypted).commit())
     }
     fun secret(id: String): String? {
-        if (prefs.getString("id", null) != id) return null
-        val parts = prefs.getString("secret", null)?.split(':', limit = 2) ?: return null
+        if (slot == null) return null
+        if (prefs.getString(field("id"), null) != id) return null
+        val parts = prefs.getString(field("secret"), null)?.split(':', limit = 2) ?: return null
         require(parts.size == 2)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
         return String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
     }
-    fun clear() = prefs.edit().clear().commit()
+    fun clear(): Boolean {
+        if (slot == null) return false
+        return prefs.edit().remove(field("id")).remove(field("name")).remove(field("family")).remove(field("secret")).commit()
+    }
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }

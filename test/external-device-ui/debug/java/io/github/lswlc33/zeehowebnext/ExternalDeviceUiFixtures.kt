@@ -26,6 +26,11 @@ object ExternalDeviceUiFixtures {
 
     fun previewState() = ExternalDevicesState(
         connection = ExternalConnectionState.CONNECTED,
+        // Explicit synthetic display proof only; no controller/transport connection is created.
+        activeDevice = ExternalRememberedDevice("synthetic://external-ui/preview", "Synthetic preview", ExternalFamily.ANT),
+        connectedDevice = ExternalRememberedDevice("synthetic://external-ui/preview", "Synthetic preview", ExternalFamily.ANT),
+        discoveredDevice = ExternalScanDevice("synthetic://external-ui/preview", "Synthetic preview", -50),
+        permissionGranted = true, bluetoothEnabled = true,
         reading = ExternalReading(voltage = 76.8, current = 4.2, power = 322.56,
             deltaVoltage = 0.018, temperature = 29.5, chargeState = ExternalChargeState.DISCHARGING),
         lastDataAtMs = 1_800_000_000_000L,
@@ -60,7 +65,7 @@ object ExternalDeviceUiFixtures {
         onMain()
         requireIsolated(context)
         val checks = mutableListOf<String>()
-        val controller = ExternalDeviceController(context)
+        val controller = ExternalDeviceController(context, "SYNTHETIC-EXTERNAL-UI-VIN") { true }
         try {
             check(controller.state.value.remembered == null && controller.state.value.reading == ExternalReading())
             checks += "initial_empty_store_and_reading"

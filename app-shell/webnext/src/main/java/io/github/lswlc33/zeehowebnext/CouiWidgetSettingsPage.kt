@@ -107,6 +107,13 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
         val now = repository.state.value
         return alive.get() && identity == CouiWidgetSettingsOwner(now.currentAccountId, now.selectedVin, now.accountEpoch, now.vehicleEpoch)
     }
+    val batteryScale = rememberCouiBatteryScale(state)
+    val batteryConfigRevision = rememberCouiBatteryConfigRevision(state)
+    LaunchedEffect(renderer, batteryScale, batteryConfigRevision) {
+        renderer?.configurationChanged()
+        revision++
+    }
+
     fun invalidateTarget() {
         generation.incrementAndGet()
         statTarget = null

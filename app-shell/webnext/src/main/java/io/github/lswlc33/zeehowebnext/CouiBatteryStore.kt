@@ -25,6 +25,7 @@ internal data class CouiBatteryData(
     val scale: Int = 1,
     val error: Boolean = false,
     val limited: Boolean = false,
+    val displaySummaries: Map<String, JSONObject> = emptyMap(),
 )
 
 internal fun couiBatteryIdentity(state: CouiState): String = listOf(
@@ -79,13 +80,18 @@ internal object CouiBatteryStore {
                     .put(keys[0], specs.toString()).put(keys[1], strings.toString()).put(keys[2], doubles.toString()))
                     .put("removes", JSONArray()).put("expected", expected).toString(), revision)
             } && saved
-        }.getOrDefault(false)
+        }.getOrDefault(false).also { saved ->
+            if (saved) ShellBridge.refreshNativeBatteryDisplay(context)
+        }
     }
 
     suspend fun load(context: Context, state: CouiState, range: String, force: Boolean = false): CouiBatteryData {
         if (state.demo || state.selectedVin.isBlank()) return CouiBatteryData()
         return cacheLock.withLock {
-            val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
+            val captured = withContext(Dispatchers.IO) {
+                PanelStore.warmBatteryDisplay(context)
+                NativeStore.snapshot(context)
+            }
             if (!captured.vehicleReady() || captured.vin != state.selectedVin || captured.accountId != state.currentAccountId ||
                 captured.vehicleAccountId != state.vehicle?.ownerAccountId || NativeStore.receiptState(captured) != 1)
                 return@withLock CouiBatteryData(error = true)
@@ -111,7 +117,7 @@ internal object CouiBatteryStore {
                 val rawOcv = JSONObject(BatteryHistory.ocvReport(context, captured.vin))
                 val ledger = readChargeLedger(context)
                 val nominal = nominal(context, captured.vin)
-                val scale = if (objectValue(context, "zeeho.cap.v1.dual").optBoolean(captured.vin)) 2 else 1
+                val scale = PanelStore.batteryDisplayScale(context, captured.vin)
                 arrayOf(history, rawOcv, ledger, nominal, scale)
             }
             currentCoroutineContext().ensureActive()
@@ -133,9 +139,11 @@ internal object CouiBatteryStore {
             if (NativeStore.receiptState(captured) != 1 || key.generation != BatteryHistory.generation() ||
                 key.panelRevision != PanelStore.revision()) return@withLock CouiBatteryData(error = true)
             val rows = calculated.optJSONObject("summaries") ?: JSONObject()
+            val displayRows = calculated.optJSONObject("displaySummaries") ?: JSONObject()
             val data = CouiBatteryData(ledger, history, rows.keys().asSequence().associateWith { rows.getJSONObject(it) },
                 calculated.optJSONObject("capacity"), calculated.optJSONObject("health"), calculated.optJSONObject("ocv"),
-                nominal, scale, !history.optBoolean("ok", true) || !rawOcv.optBoolean("ok", true) || calculated.optBoolean("error"), limited)
+                nominal, scale, !history.optBoolean("ok", true) || !rawOcv.optBoolean("ok", true) || calculated.optBoolean("error"), limited,
+                displayRows.keys().asSequence().associateWith { displayRows.getJSONObject(it) })
             if (!data.error) {
                 // 失败不入缓存；换范围只读相应时间桶，不重建健康/OCV与每场摘要。
                 cache.keys.removeAll { it.identity == key.identity }
@@ -184,11 +192,10 @@ private object CouiBatteryCalculator {
                 val samples = ocv.optJSONArray("samples") ?: JSONArray()
                 val opts = JSONObject().put("truncated", ocv.optBoolean("truncated")).put("degraded", ocv.optString("degraded").isNotBlank())
                 val source = "(function(){const all=Object.values(__batterySummaries), ended=all.filter(s=>s.ended);" +
-                    "let capacity=CHG.aggregateHealth(ended);if(capacity&&$scale===2){capacity={...capacity};" +
-                    "for(const k of ['ah','observedAh','estimatedAh','chargedAh','lowerAh','upperAh','ahLower','ahUpper'])" +
-                    "if(Number.isFinite(capacity[k]))capacity[k]*=2;}" +
+                    "const capacity=CHG.projectDisplay(CHG.aggregateHealth(ended),$scale);" +
+                    "const displaySummaries=Object.fromEntries(Object.entries(__batterySummaries).map(([id,s])=>[id,CHG.projectDisplay(s,$scale)]));" +
                     "const nominal=${nominal};const points=${samples}.map(p=>({t:p[0],soc:p[1],v:p[2],a:p[3],state:p[4],pwr:p[5]}));" +
-                    "return JSON.stringify({summaries:__batterySummaries,capacity,health:CAPBOOK.healthEstimate(capacity,nominal)," +
+                    "return JSON.stringify({summaries:__batterySummaries,displaySummaries,capacity,health:CAPBOOK.healthEstimate(capacity,nominal)," +
                     "ocv:OCV.estimate(points,nominal.series||null,${opts})});})()"
                 val encoded = view.batteryEvaluate(source)
                 val decoded = JSONArray("[$encoded]").optString(0, "{}")
@@ -219,10 +226,12 @@ private object CouiBatteryCalculator {
 internal fun rememberCouiBatteryData(repository: CouiRepository, state: CouiState, range: String = "24h", refresh: Int = 0): Pair<CouiBatteryData, Boolean> {
     val context = LocalContext.current
     val identity = couiBatteryIdentity(state)
-    var data by remember(identity, range) { mutableStateOf(CouiBatteryData()) }
+    val displayScale = rememberCouiBatteryScale(state)
+    val configRevision = rememberCouiBatteryConfigRevision(state)
+    var data by remember(identity, range, displayScale, configRevision) { mutableStateOf(CouiBatteryData()) }
     var loading by remember(identity, range) { mutableStateOf(false) }
     var handledRefresh by remember(identity) { mutableIntStateOf(0) }
-    LaunchedEffect(identity, range, refresh, state.updatedAt) {
+    LaunchedEffect(identity, range, refresh, state.updatedAt, displayScale, configRevision) {
         loading = true
         try {
             val force = refresh != handledRefresh

@@ -40,12 +40,13 @@ data class ExternalDevicesState(
     val error: ExternalError? = null, val stale: Boolean = false,
     val discoveredDevice: ExternalScanDevice? = null,
     val connectedDevice: ExternalRememberedDevice? = null,
+    val vehicleAvailable: Boolean = true,
 )
 
 /** 记忆、选中或收到旧样本不等于本轮已发现并连接；指标未知不影响连接资格。 */
 internal val ExternalDevicesState.telemetryDevice: ExternalRememberedDevice?
     get() = connectedDevice?.takeIf {
-        permissionGranted && bluetoothEnabled && bluetoothSupported &&
+        vehicleAvailable && permissionGranted && bluetoothEnabled && bluetoothSupported &&
             connection in setOf(ExternalConnectionState.WAITING_DATA, ExternalConnectionState.CONNECTED) &&
             it.id == activeDevice?.id && it.id == discoveredDevice?.id
     }
@@ -60,6 +61,29 @@ internal fun ExternalDevicesState.withoutConnection(): ExternalDevicesState = co
     reading = ExternalReading(), lastDataAtMs = 0, stale = false,
 )
 
+
+/** VIN 单槽：不读取无归属的旧全局配置，也不把 VIN 作为明文键。 */
+internal fun externalVehicleSlot(vin: String?): String? = vin?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
+    java.security.MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+/** 只接纳扫描到的有名称设备；允许使用 Android 蓝牙栈提供的设备名，不使用应用保存的名称补齐。 */
+internal fun externalScanName(advertised: String?, cached: String?): String? =
+    (advertised?.trim()?.takeIf { it.isNotEmpty() } ?: cached?.trim()?.takeIf { it.isNotEmpty() })
+        ?.takeUnless(ExternalDeviceIdentity::excludesController)
+
+/** RSSI 变化不重排列表；相同地址只保留一行，当前车已记忆设备置顶。 */
+internal fun externalVisibleDevices(records: Collection<ExternalScanDevice>, remembered: String?): List<ExternalScanDevice> =
+    records.filter { it.name.isNotBlank() && !ExternalDeviceIdentity.excludesController(it.name) }
+        .distinctBy { it.id }
+        .sortedWith(compareByDescending<ExternalScanDevice> { it.id == remembered }
+            .thenBy { it.name.lowercase(Locale.ROOT) }.thenBy { it.id }).take(40)
+
+internal object ExternalScanPolicy {
+    const val WINDOW_MS = 8_000L
+    const val COOLDOWN_MS = 30_000L
+}
 
 /** 家族识别只是候选提示；有效响应与完整校验才建立可用会话。 */
 enum class ExternalFamily(val supportsConnection: Boolean) {

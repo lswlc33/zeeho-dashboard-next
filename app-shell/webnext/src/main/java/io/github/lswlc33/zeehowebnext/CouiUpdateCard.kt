@@ -149,17 +149,11 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                     } }
                 }
                 if (available) item {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { updateDialogs?.choose(metadata) },
-                            modifier = Modifier.fillMaxWidth(), enabled = !busy && !downloading,
-                            colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false,
-                        ) { Text(stringResource(R.string.cuu_download)) }
-                        Button(onClick = { updateDialogs?.choose(metadata, copy = true) },
-                            modifier = Modifier.fillMaxWidth(), enabled = !busy && !downloading,
-                            materialBackdrop = false,
-                        ) { Text(stringResource(R.string.cuu_copy)) }
-                    }
+                    Button(onClick = { updateDialogs?.choose(metadata) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp),
+                        enabled = !busy && !downloading,
+                        colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false,
+                    ) { Text(stringResource(R.string.cuu_download)) }
                 }
             }
         }

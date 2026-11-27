@@ -17,7 +17,41 @@ internal fun vehicleUnreadCount(serverCount: Int, rows: List<JSONObject>, readId
     else (serverCount - rows.asSequence().filter { it.vehicleMessageUnread() }
         .map { it.vehicleMessageId() }.distinct().count { it in readIds }).coerceAtLeast(0)
 
-/** 已确认的接口只有整类已读；阅读单条只覆盖该账号的本机显示。 */
+/** 账号与车辆分开捕获；切走再切回也不能接收旧面板的请求或关闭回调。 */
+internal fun CouiState.messageReadIdentity(): List<Any> = listOf(
+    currentAccountId, account?.token.orEmpty(), account?.userid.orEmpty(), accountEpoch,
+    selectedVin, vehicle?.ownerAccountId.orEmpty(), vehicleEpoch, demo,
+)
+
+/** 只登记本次打开后成功加载的记录，不调用会覆盖未加载消息的整类已读接口。 */
+internal class CouiMessageReadSession(private val identity: List<Any>) {
+    private val loadedIds = linkedSetOf<String>()
+    var closed: Boolean = false
+        private set
+
+    fun accept(reply: CouiReply, current: List<Any>): Boolean {
+        if (closed || current != identity || !reply.ok) return false
+        val rows = (reply.data as? JSONObject)?.optJSONArray("list")?.couiObjects() ?: return false
+        loadedIds += rows.map { it.vehicleMessageId() }.filter { it.isNotBlank() && it.length <= 256 }
+        return true
+    }
+
+    fun markAll(current: List<Any>, markRead: (String) -> Unit) {
+        if (!closed && current == identity) loadedIds.forEach(markRead)
+    }
+
+    fun markOne(id: String, current: List<Any>, markRead: (String) -> Unit) {
+        if (!closed && current == identity && id in loadedIds) markRead(id)
+    }
+
+    fun close(current: List<Any>, markRead: (String) -> Unit) {
+        if (closed) return
+        markAll(current, markRead)
+        closed = true
+    }
+}
+
+/** 已确认的接口只有整类已读；阅读消息只覆盖该账号的本机持久显示。 */
 @Composable
 internal fun rememberCouiMessageReads(state: CouiState): Pair<Set<String>, (String) -> Unit> {
     val context = LocalContext.current

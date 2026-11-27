@@ -34,53 +34,73 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 internal class CouiUpdateDialogsState(private val host: Activity) {
-    data class Choice(val metadata: UpdateChecker.Metadata, val copy: Boolean)
+    class Choice(val metadata: UpdateChecker.Metadata)
     var notes by mutableStateOf<Choice?>(null)
         private set
     var choice by mutableStateOf<Choice?>(null)
         private set
+    var selectedSourceId by mutableStateOf<String?>(null)
+        private set
     var progress by mutableStateOf(-2f)
     var error by mutableStateOf("")
     private var ticket: DialogCoordinator.Ticket? = null
-    private var lastDownload: Choice? = null
+    private var lastDownload: UpdateChecker.Metadata? = null
 
-    fun choose(metadata: UpdateChecker.Metadata? = UpdateChecker.composeLatest(host), copy: Boolean = false) {
-        if (metadata == null || ticket != null || error.isNotEmpty() || UpdateChecker.downloadInProgress() ||
-            !UpdateChecker.composeUpdateAvailable(host, metadata)) return
-        ticket = DialogCoordinator.acquireWithoutPage(host, if (copy) "update-source" else "update", {
-            dispose()
-        }) ?: return
-        val candidate = Choice(metadata, copy)
-        if (copy) choice = candidate else notes = candidate
+    fun choose(metadata: UpdateChecker.Metadata? = UpdateChecker.composeLatest(host)) {
+        if (metadata != null) open(metadata, sourcePicker = false)
     }
 
-    fun confirm(candidate: Choice, copy: Boolean = false) {
+    private fun open(metadata: UpdateChecker.Metadata, sourcePicker: Boolean) {
+        if (ticket != null || error.isNotEmpty() || UpdateChecker.downloadInProgress() ||
+            !UpdateChecker.composeUpdateAvailable(host, metadata)) return
+        ticket = DialogCoordinator.acquireWithoutPage(host, if (sourcePicker) "update-source" else "update", {
+            dispose()
+        }) ?: return
+        val candidate = Choice(metadata)
+        if (sourcePicker) choice = candidate else notes = candidate
+    }
+
+    fun confirm(candidate: Choice) {
         if (notes !== candidate) return
         if (!UpdateChecker.composeUpdateAvailable(host, candidate.metadata)) { dispose(); return }
         ticket = DialogCoordinator.transfer(host, ticket, "update-source", { dispose() }) ?: return
         notes = null
-        choice = Choice(candidate.metadata, copy)
+        choice = Choice(candidate.metadata)
     }
 
     fun dismiss(candidate: Choice) {
         if (notes === candidate || choice === candidate) dispose()
     }
 
-    fun select(candidate: Choice, sourceId: String) {
-        if (choice !== candidate || !DialogCoordinator.owns(ticket)) return
-        if (!UpdateChecker.composeUpdateAvailable(host, candidate.metadata)) { dispose(); return }
-        if (!candidate.copy) {
+    fun selectSource(candidate: Choice, sourceId: String) {
+        if (canUsePicker(candidate) && UpdateChecker.hasUpdateSource(candidate.metadata, sourceId)) {
+            selectedSourceId = sourceId
+        }
+    }
+
+    fun actOnSource(candidate: Choice, copy: Boolean) {
+        if (!canUsePicker(candidate) || UpdateChecker.downloadInProgress()) return
+        val sourceId = selectedSourceId ?: return
+        if (!copy) {
             ticket = DialogCoordinator.transfer(host, ticket, "update-download", { cancel(); dispose() }) ?: return
-            lastDownload = candidate
+            lastDownload = candidate.metadata
         }
         choice = null
-        UpdateChecker.composeSelectSource(host, candidate.metadata, sourceId, candidate.copy)
+        selectedSourceId = null
+        UpdateChecker.composeSelectSource(host, candidate.metadata, sourceId, copy)
         poll()
+    }
+
+    private fun canUsePicker(candidate: Choice): Boolean {
+        if (choice !== candidate || !DialogCoordinator.owns(ticket) || !DialogCoordinator.isResumed()) return false
+        if (!UpdateChecker.composeUpdateAvailable(host, candidate.metadata)) { dispose(); return false }
+        return true
     }
 
     fun dispose() {
         notes = null
         choice = null
+        selectedSourceId = null
         DialogCoordinator.release(ticket)
         ticket = null
     }
@@ -92,7 +112,7 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
 
     fun retry() {
         error = ""
-        lastDownload?.let { choose(it.metadata) }
+        lastDownload?.let { open(it, sourcePicker = true) }
     }
 
     fun poll() {
@@ -144,20 +164,30 @@ internal fun CouiSystemDialogs(updates: CouiUpdateDialogsState?, foregroundOpen:
         DisposableEffect(updates) { onDispose { updates.dispose() } }
         val notes = updates.notes
         if (notes != null) CouiUpdateNotesDialog(notes.metadata,
-            onConfirm = { updates.confirm(notes) }, onCopy = { updates.confirm(notes, copy = true) },
+            onDownload = { updates.confirm(notes) },
             onDismiss = { updates.dismiss(notes) })
         val selected = updates.choice
         LaunchedEffect(softwareLine) {
             updates.poll()
         }
         if (selected != null) {
-            val sources = remember(selected) { JSONObject(UpdateChecker.sourcesJson(host)).optJSONArray("sources") }
-            val entries = (0 until (sources?.length() ?: 0)).mapNotNull { sources?.optJSONObject(it) }
+            val entries = remember(selected) {
+                val sources = JSONObject(UpdateChecker.sourcesJson(host)).optJSONArray("sources")
+                (0 until (sources?.length() ?: 0)).mapNotNull { sources?.optJSONObject(it) }
+            }
+            val selectedIndex = entries.indexOfFirst { it.optString("id") == updates.selectedSourceId }
             CouiUpdateLineDialog(
-                title = stringResource(R.string.update_copy_link_pick), selectedIndex = -1,
+                title = stringResource(R.string.update_copy_link_pick), selectedIndex = selectedIndex,
                 items = entries.map { ListDialogItem(it.optString("name")) },
-                onSelect = { i -> entries.getOrNull(i)?.let { updates.select(selected, it.optString("id")) } },
+                onSelect = { i -> entries.getOrNull(i)?.let { updates.selectSource(selected, it.optString("id")) } },
                 onDismiss = { updates.dismiss(selected) },
+                negative = DialogButtonBarAction(stringResource(R.string.update_action_copy), enabled = selectedIndex >= 0) {
+                    updates.actOnSource(selected, copy = true)
+                },
+                positive = DialogButtonBarAction(stringResource(R.string.update_action_download),
+                    enabled = selectedIndex >= 0, recommended = true) {
+                    updates.actOnSource(selected, copy = false)
+                },
             )
         }
         CouiDownloadDialog(updates.progress, onCancel = updates::cancel)
@@ -178,8 +208,7 @@ internal fun CouiSystemDialogs(updates: CouiUpdateDialogsState?, foregroundOpen:
 }
 
 @Composable
-private fun CouiUpdateNotesDialog(metadata: UpdateChecker.Metadata, onConfirm: () -> Unit,
-                                  onCopy: () -> Unit, onDismiss: () -> Unit) {
+private fun CouiUpdateNotesDialog(metadata: UpdateChecker.Metadata, onDownload: () -> Unit, onDismiss: () -> Unit) {
     val message = stringResource(R.string.update_message,
         "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
         "${metadata.name} (${metadata.code})",
@@ -192,8 +221,7 @@ private fun CouiUpdateNotesDialog(metadata: UpdateChecker.Metadata, onConfirm: (
         }) {
         DialogButtonBar(
             negative = DialogButtonBarAction(stringResource(android.R.string.cancel), onClick = onDismiss),
-            positive = DialogButtonBarAction(stringResource(R.string.update_now), onClick = onConfirm),
-            neutral = DialogButtonBarAction(stringResource(R.string.update_copy_link), onClick = onCopy),
+            positive = DialogButtonBarAction(stringResource(R.string.update_action_download), recommended = true, onClick = onDownload),
         )
     }
 }
@@ -230,15 +258,20 @@ internal fun CouiChoiceDialog(title: String, items: List<ListDialogItem>, onSele
 }
 
 @Composable
-internal fun CouiUpdateLineDialog(items: List<ListDialogItem>, selectedIndex: Int,
-                                  onSelect: (Int) -> Unit, onDismiss: () -> Unit,
-                                  title: String = stringResource(R.string.cuu_source)) {
+internal fun CouiUpdateLineDialog(
+    items: List<ListDialogItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    title: String = stringResource(R.string.cuu_source),
+    negative: DialogButtonBarAction = DialogButtonBarAction(stringResource(android.R.string.cancel), onClick = onDismiss),
+    positive: DialogButtonBarAction? = null,
+) {
     val blur = panelBlur(MaterialBlurDefaults::dialog)
     CouiOverlayLifetime {
         OverlaySingleChoiceDialog(show = true, title = title,
             items = items, selectedIndex = selectedIndex, onSelectedIndexChange = onSelect,
-            onDismissRequest = onDismiss,
-            negative = DialogButtonBarAction(stringResource(android.R.string.cancel), onClick = onDismiss),
+            onDismissRequest = onDismiss, negative = negative, positive = positive,
             backgroundModifier = blur?.backgroundModifier ?: Modifier,
             backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(), materialStroke = blur != null,
         )

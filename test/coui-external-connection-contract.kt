@@ -27,6 +27,7 @@ fun main() {
     expect(waiting.copy(discoveredDevice = null).telemetryDevice == null, "saved connection without discovery hidden")
     expect(waiting.copy(discoveredDevice = scan.copy(id = "synthetic://external/other")).telemetryDevice == null, "other device scan rejected")
     expect(waiting.copy(activeDevice = saved.copy(id = "synthetic://external/other")).telemetryDevice == null, "other active device rejected")
+    expect(waiting.copy(vehicleAvailable = false).telemetryDevice == null, "vehicle loss hides even real old connection proof")
     expect(waiting.copy(permissionGranted = false).telemetryDevice == null, "permission loss hidden")
     expect(waiting.copy(bluetoothEnabled = false).telemetryDevice == null, "Bluetooth off hidden")
     expect(waiting.copy(bluetoothSupported = false).telemetryDevice == null, "unsupported Bluetooth hidden")

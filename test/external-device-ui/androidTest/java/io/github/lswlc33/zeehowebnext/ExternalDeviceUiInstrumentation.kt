@@ -89,22 +89,22 @@ class ExternalDeviceUiInstrumentation : Instrumentation() {
         try {
             await("render route " + route) { activity.ready && activity.actualRoute.startsWith(route + "/") }
             settle()
-            if (route == "empty" || route == "preview") {
+            if (route == "preview") {
                 sixLabels(activity)
                 assertions.put(route + "/six_labels/" + styleTag(activity))
             }
             if (route == "empty") {
                 main {
                     val state = checkNotNull(activity.currentController).state.value
-                    check(state.remembered == null && state.activeDevice == null && state.devices.isEmpty())
+                    check(!state.vehicleAvailable && state.remembered == null && state.activeDevice == null && state.devices.isEmpty())
                     check(state.reading == ExternalReading() && !state.scanning)
                     ExternalDeviceUiFixtures.assertNoRadio(checkNotNull(activity.currentController))
                 }
-                checkVisible(activity.getString(R.string.cext_no_data))
+                checkVisible(activity.getString(R.string.cext_vehicle_required))
                 capture(route, "top")
-                reveal(activity.getString(R.string.cext_no_devices))
+                reveal(activity.getString(R.string.cext_vehicle_required))
                 capture(route, "empty-list")
-                assertions.put("real_remember_factory_empty_no_scan/" + styleTag(activity))
+                assertions.put("real_no_vehicle_empty_no_scan/" + styleTag(activity))
             } else if (route == "preview") {
                 listOf("76.80", "4.20", "323", "18", "29.5", activity.getString(R.string.cext_discharging)).forEach(::checkVisible)
                 capture(route, "six-values")

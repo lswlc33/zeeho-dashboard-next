@@ -30,7 +30,8 @@
     <string name="cuu_failed">检查失败，请稍后重试</string>
     <string name="cuu_notes">更新日志</string>
     <string name="cuu_download">下载并安装</string>
-    <string name="cuu_copy">复制下载地址</string>
+    <string name="update_action_copy">复制</string>
+    <string name="update_action_download">下载</string>
     <string name="cuu_source">更新线路</string>
     <string name="cuu_github">GitHub 官方 / 镜像</string>
     <string name="cuu_cf">CF 线路</string>

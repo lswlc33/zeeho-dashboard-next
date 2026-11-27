@@ -78,7 +78,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Called only from the map-visibility shown branch; removal cancels parsing, playback and tile IO. */
+/** Called only while this ride is expanded for replay; removal cancels parsing, playback and tile IO. */
 @Composable
 internal fun CouiRideTrackPreview(
     trajectory: String,

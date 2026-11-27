@@ -322,15 +322,7 @@ append("""out.totalKwh === null || out.avgW === null
   /** 旧历史按仍在的完整原始点惰性重算；降样曲线只能保留当时生成的计划。 */
   const projectedSessions = new WeakMap();
   function projectEnergy(value, scale) {
-    if (!value) return null;
-    const out = { ...value };
-    for (const key of ['observedKwh', 'estimatedKwh', 'totalKwh', 'avgW']) {
-      if (Number.isFinite(out[key])) out[key] *= scale;
-    }
-    out.repairs = (value.repairs || []).map(r => ({ ...r, estimatedKwh: r.estimatedKwh * scale,
-      start: { ...r.start, a: r.start.a * scale, w: r.start.w * scale },
-      end: { ...r.end, a: r.end.a * scale, w: r.end.w * scale } }));
-    return out;
+    return value ? projectDisplay(value, scale) : null;
   }
   function energyOf(session) {
     if (!session || typeof session !== 'object') return null;
@@ -339,7 +331,7 @@ append("""out.totalKwh === null || out.avgW === null
     if (projection) {
       const raw = projection.raw;
       const base = energyOf(raw);
-      return projection.scale !== 1 && raw && !Array.isArray(raw.pts) ? projectEnergy(base, projection.scale) : base;
+      return projection.scale === 2 ? projectEnergy(base, 2) : base;
     }
     const pts = session.pts;
     const full = Array.isArray(pts) && pts.length >= 2 && session.curveOnly !== true
@@ -691,6 +683,26 @@ append(""" integrate(list);
     };
   }
 
+  /** 显示投影只复制明确的电流/功率/容量/能量槽，绝不改原始证据或手填整包规格。 */
+  function projectDisplay(value, scale = 1) {
+    if (!value || typeof value !== 'object') return value;
+    const raw = projectedSessions.get(value)?.raw || value;
+    const rate = scale === 2 ? 2 : 1, out = { ...raw };
+    for (const key of ['a', 'w', 'ah', 'kwh', 'avgW', 'peakW', 'observedKwh', 'estimatedKwh', 'totalKwh',
+      'observedAh', 'estimatedAh', 'chargedAh', 'lowerAh', 'upperAh', 'ahLower', 'ahUpper', 'residual']) {
+      if (Number.isFinite(raw[key])) out[key] = raw[key] * rate;
+    }
+    if (Array.isArray(raw.currentRange)) out.currentRange = raw.currentRange.map(a => Number.isFinite(a) ? a * rate : a);
+    for (const key of ['health', 'energy', 'energyRepair', 'curveRepair', 'start', 'end']) {
+      if (raw[key] && typeof raw[key] === 'object') out[key] = projectDisplay(raw[key], rate);
+    }
+    for (const key of ['repairs', 'blocks']) {
+      if (Array.isArray(raw[key])) out[key] = raw[key].map(row => projectDisplay(row, rate));
+    }
+    projectedSessions.set(out, { raw, scale: rate });
+    return out;
+  }
+
   function usageOf(session, home, battery, now = Date.now()) {
     const e = num(session?.e), soc1 = num(session?.soc1), odo1 = num(session?.odo1);
     const valid = e !== null && e > 0 && e <= now;
@@ -713,7 +725,7 @@ append(""" integrate(list);
       minutes: valid && num(session?.durMin) > 0 ? num(session.durMin) : null };
   }
 
-return {summarize,aggregateHealth,energyOf,usageOf,HEALTH_VERSION,HEALTH_POLICY};})();
+return {summarize,aggregateHealth,energyOf,projectDisplay,usageOf,HEALTH_VERSION,HEALTH_POLICY};})();
 // 电池 OCV 经验估算：只消费真实电量采样，不把动态电压当成实测开路电压。
 // OCV = open-circuit voltage。这里的「静置」来自采样状态推断，不能替代实验室静置测量。
 window.OCV = (() => {
