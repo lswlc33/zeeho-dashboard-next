@@ -22,8 +22,9 @@ assert.ok(!reader.includes('RootSupervisor.request'), 'Reading a summary must no
 const card = readFileSync(path.join(sourceDir, 'java/io/github/lswlc33/zeehowebnext/CouiProfileBackgroundCard.kt'), 'utf8');
 assert.ok(card.includes('CardListGroup'), 'Use existing COUI grouped preferences');
 assert.equal((card.match(/BackgroundPreference\(/g) || []).length - 1, 3, 'Keep three background entry rows');
-assert.ok(card.includes('endActions = { BackgroundStatusTag(status) }'), 'Each row needs its right-aligned status');
-assert.ok(card.includes('tint = Color.White'), 'Background feature glyphs must be white');
+assert.ok(card.includes('endActions = { BackgroundStatusTag(status, label) }'), 'Each row needs its right-aligned status');
+assert.ok(card.includes('Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelPrimary)'), 'Use bare, theme-tinted feature icons');
+assert.ok(!card.includes('.background('), 'Do not draw a background behind feature icons');
 for (const expected of ['R.drawable.ic_background_sync', 'COUIIcons.Tasks', 'COUIIcons.Alarm',
   'guardIndicator(guard)', 'taskIndicator(tasks)', 'notificationIndicator(notifications, notificationsAllowed)',
   'onOpen("background")', 'onOpen("automation")', 'onOpen("notifications")']) {
@@ -37,6 +38,11 @@ assert.deepEqual([...localeStrings[0].keys()].sort(), [...localeStrings[1].keys(
 for (const key of localeStrings[0].keys()) {
   const formats = localeStrings.map(strings => (strings.get(key).match(/%[1-9]\$[ds]/g) || []).sort());
   assert.deepEqual(formats[0], formats[1], 'Bilingual format arguments must match: ' + key);
+}
+assert.equal(localeStrings[0].get('cps_guard_root'), 'root');
+assert.equal(localeStrings[1].get('cps_guard_root'), 'root');
+for (const key of ['cps_guard_unknown_short', 'cps_guard_running', 'cps_guard_scheduled']) {
+  assert.equal([...localeStrings[0].get(key)].length, 3, 'Compact Chinese guard status: ' + key);
 }
 for (const match of (dashboard + card).matchAll(/R\.string\.(cps_\w+)/g)) assert.ok(localeStrings[0].has(match[1]), 'Missing summary resource: ' + match[1]);
 for (const locale of ['values', 'values-en']) {

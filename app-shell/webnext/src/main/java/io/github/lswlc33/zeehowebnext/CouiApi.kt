@@ -1,9 +1,8 @@
 package io.github.lswlc33.zeehowebnext
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -12,14 +11,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** One-shot signed HTTP transport. Cancellation disconnects the active socket; no retry path exists. */
-internal class CouiApi : CouiTransport {
+internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
     data class Request(
         val endpoint: CouiEndpoint,
         val path: String,
@@ -29,14 +31,28 @@ internal class CouiApi : CouiTransport {
         val basicAuth: Boolean = false,
     )
 
-    override suspend fun execute(request: Request): CouiReply = suspendCancellableCoroutine { continuation ->
+    override suspend fun execute(request: Request): CouiReply =
+        withTimeoutOrNull(deadlineMs) { executeOnce(request) } ?: transportFailure(java.net.SocketTimeoutException())
+
+    private suspend fun executeOnce(request: Request): CouiReply = suspendCancellableCoroutine { continuation ->
         val active = AtomicReference<HttpURLConnection?>(null)
         val future = AtomicReference<Future<*>?>(null)
-        continuation.invokeOnCancellation {
-            active.getAndSet(null)?.disconnect()
-            future.getAndSet(null)?.cancel(true)
+        fun cancelWorker() {
+            future.getAndSet(null)?.let { task ->
+                task.cancel(true)
+                (task as? Runnable)?.let(executor::remove)
+            }
         }
-        future.set(executor.submit {
+        continuation.invokeOnCancellation {
+            cancelWorker()
+            // disconnect 也可能阻塞；绝不能占住取消者（主线程或 repository mutex）。
+            if (active.get() != null) try {
+                cleanup.execute { active.getAndSet(null)?.disconnectQuietly() }
+            } catch (_: RejectedExecutionException) {
+                // 清理队列满时仍保留连接所有权，工作线程在 finally 中清理。
+            }
+        }
+        try { future.set(executor.submit {
             try {
                 val reply = perform(request, active) { !continuation.isActive }
                 if (continuation.isActive) continuation.resume(reply)
@@ -45,11 +61,15 @@ internal class CouiApi : CouiTransport {
             } catch (failure: Exception) {
                 if (continuation.isActive) continuation.resume(transportFailure(failure))
             } finally {
-                active.getAndSet(null)?.disconnect()
+                active.getAndSet(null)?.disconnectQuietly()
             }
-        })
-        if (!continuation.isActive) future.getAndSet(null)?.cancel(true)
+        }) } catch (_: RejectedExecutionException) {
+            if (continuation.isActive) continuation.resume(CouiReply(code = "NETWORK_BUSY", message = "请求较多，请稍后重试"))
+        }
+        if (!continuation.isActive) cancelWorker()
     }
+
+    private fun HttpURLConnection.disconnectQuietly() { runCatching { disconnect() } }
 
     private fun perform(request: Request, active: AtomicReference<HttpURLConnection?>, isCancelled: () -> Boolean): CouiReply {
         fun checkActive() { if (isCancelled()) throw CancellationException("HTTP request cancelled") }
@@ -175,8 +195,11 @@ internal class CouiApi : CouiTransport {
         private const val CONNECT_TIMEOUT = 10_000
         private const val READ_TIMEOUT = 20_000
         private const val MAX_RESPONSE_BYTES = 512 * 1024
-        private val executor = Executors.newCachedThreadPool { runnable ->
-            Thread(runnable, "CouiApi").apply { isDaemon = true }
-        }
+        private fun pool(threads: Int, queue: Int, name: String) = ThreadPoolExecutor(
+            threads, threads, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(queue),
+            { runnable -> Thread(runnable, name).apply { isDaemon = true } },
+        ).apply { allowCoreThreadTimeOut(true) }
+        private val executor = pool(8, 48, "CouiApi")
+        private val cleanup = pool(2, 48, "CouiApiCleanup")
     }
 }

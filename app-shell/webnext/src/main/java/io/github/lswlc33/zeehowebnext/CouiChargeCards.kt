@@ -281,56 +281,6 @@ private fun ChargeMetricCell(title: String, value: String, unit: String, modifie
     }
 }
 
-/**
- * 「电池信息」卡是充电历史入口；首次充电没有可用统计时，仅显示充电状态与入口。
- */
-@Composable
-internal fun HomeBatteryInfoCard(
-    cells: List<Triple<String, String, String>>,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    chargingInProgress: Boolean = false,
-) {
-    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        Column(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.home_battery_info_card), style = COUITheme.textStyles.headlineS,
-                    modifier = Modifier.weight(1f))
-                SmallSecondaryButton(text = stringResource(R.string.cui_home_charge_history), onClick = onClick)
-            }
-            if (chargingInProgress) {
-                Text(stringResource(R.string.home_charging), style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelSecondary)
-            }
-            if (cells.isNotEmpty()) {
-                cells.chunked(2).forEach { rowCells ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        rowCells.forEach { (label, value, unit) ->
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(label, style = COUITheme.textStyles.bodyS,
-                                    color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-                                Row(verticalAlignment = Alignment.Bottom) {
-                                    Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                    if (unit.isNotBlank()) {
-                                        Text(unit, style = COUITheme.textStyles.bodyS,
-                                            color = COUITheme.colorScheme.labelSecondary,
-                                            modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
-                                    }
-                                }
-                            }
-                        }
-                        // 奇数格时补一个空占位，避免最后一格被拉成整行。
-                        if (rowCells.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * 充电详情面板（原版 chargeSheet）：结论 + 电量曲线 + 读数三格 + 完整记录入口。
@@ -601,43 +551,46 @@ internal fun CouiRecentChargeCard(
     repository: CouiRepository,
     state: CouiState,
     ledger: ChargeLedger,
+    onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val identity = couiBatteryIdentity(state)
-    val prefs = remember { context.getSharedPreferences("coui_battery_ui", 0) }
-    val key = remember(state.currentAccountId, state.selectedVin, state.vehicle?.ownerAccountId) { "recent_" + java.security.MessageDigest.getInstance("SHA-256")
-        .digest(listOf(state.currentAccountId, state.selectedVin, state.vehicle?.ownerAccountId).joinToString("|").toByteArray()).joinToString("") { "%02x".format(it) } }
-    var expanded by remember(identity) { mutableStateOf(prefs.getBoolean(key, false)) }
-    var history by remember(identity) { mutableStateOf(false) }
-    val (data, _) = rememberCouiBatteryData(repository, state)
-    val rangeLedger = data.ledger.takeIf { it.sessions.isNotEmpty() } ?: ledger
-    val range = rememberCouiRangeSnapshot(state, rangeLedger)
-    val last = rangeLedger.latestEnded
-    val home = state.obj("vehicle_home")
-    if (state.demo || last == null || home.optString("chargeState") == "1" || last.points.size < 2 ||
-        last.toMs <= last.fromMs || last.toMs > System.currentTimeMillis()) return
-    val summary = data.summaries[last.id]
+    var expanded by remember(identity) { mutableStateOf(false) }
+    val range = rememberCouiRangeSnapshot(state, ledger)
     val usage = range.usage
     val used = usage.used
     val km = usage.km
     val per10 = usage.per10
     val days = usage.days
-    val energy = summary?.optJSONObject("energy")
-    val estimated = (historyNumber(energy?.opt("estimatedMin")) ?: 0.0) > 0
-    val kwh = historyNumber(energy?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh"))
     val dayText = days?.let { if (it == 0) stringResource(R.string.cb_less_day) else stringResource(R.string.cb_days, it) }
     val short = listOfNotNull(dayText, km?.let { couiHistoryNumber(it, 1) + " km" }).joinToString(" · ")
     Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column {
             // 标题行是一整块可点控件；打开记录始终是独立 bottom sheet。
             BasicComponent(title = stringResource(R.string.cb_charge_info),
-                summary = stringResource(R.string.cb_since_charge) + if (short.isNotBlank()) " · $short" else "",
-                onClick = { expanded = !expanded; prefs.edit().putBoolean(key, expanded).apply() },
+                summary = short.takeIf { it.isNotBlank() }?.let { stringResource(R.string.cb_since_charge) + " · $it" },
+                onClick = { expanded = !expanded },
                 endActions = { Icon(COUIIcons.ExpandMore,
                     stringResource(if (expanded) R.string.cb_collapse else R.string.cb_expand), Modifier.size(20.dp).rotate(if (expanded) 180f else 0f)) })
-            androidx.compose.animation.AnimatedVisibility(visible = expanded) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = expanded,
+                modifier = Modifier.fillMaxWidth(),
+                enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top) + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top) + androidx.compose.animation.fadeOut(),
+            ) {
+                val (data, loading) = rememberCouiBatteryData(repository, state)
+                val last = (data.ledger.latestEnded ?: ledger.latestEnded)?.takeIf {
+                    it.points.size >= 2 && it.toMs > it.fromMs && it.toMs <= System.currentTimeMillis()
+                }
+                val summary = last?.let { data.summaries[it.id] }
+                val energy = summary?.optJSONObject("energy")
+                val estimated = (historyNumber(energy?.opt("estimatedMin")) ?: 0.0) > 0
+                val kwh = historyNumber(energy?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh"))
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (last == null) {
+                        Text(stringResource(if (loading) R.string.cb_loading else if (data.error) R.string.cb_read_error else R.string.cb_no_records),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    } else {
                     Text(listOf(couiHistoryTime(last.fromMs), couiHistoryTime(last.toMs)).joinToString(" – ") +
                         if (last.socStart != null && last.socEnd != null) " · ${last.socStart}% → ${last.socEnd}%" else "",
                         style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
@@ -668,14 +621,17 @@ internal fun CouiRecentChargeCard(
                         pair.forEach { (label, value, unit) -> BatteryStat(label, value, unit, Modifier.weight(1f)) }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     } }
-                    if (estimated) Text(stringResource(R.string.cb_repaired), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                     if (range.preferences.mode == "estimated" && remaining != null) Text(stringResource(R.string.cb_range_note), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        SmallSecondaryButton(stringResource(R.string.cb_open_records)) { history = true }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (last != null) Text(stringResource(R.string.cb_charge_estimate_note), Modifier.weight(1f),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        else Spacer(Modifier.weight(1f))
+                        SmallSecondaryButton(stringResource(R.string.cb_records), onClick = onOpenHistory)
                     }
                 }
             }
         }
     }
-    CouiChargeHistorySheet(repository, history) { history = false }
 }

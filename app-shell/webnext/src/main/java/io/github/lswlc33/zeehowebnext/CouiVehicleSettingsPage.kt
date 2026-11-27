@@ -758,6 +758,15 @@ fun CouiVehicleSettingsPage(
                 color = COUITheme.colorScheme.labelSecondary,
             )
         }
+        // 外设是手机本地能力；没有云端车辆时仍可从智能外设进入。
+        if (state.vehicle == null) item(key = "local-smart-peripherals") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { ArrowPreference(title = stringResource(R.string.cext_title),
+                        summary = stringResource(R.string.cext_entry_hint), onClick = { onOpen("external_devices") }) }
+                }
+            }
+        }
         // 原网页 viewSettings 的分组是「默认全部收起、点开才展开」的 COUI 折叠组。
         // 注意这段在 CouiPage 的 LazyListScope 里、不是 Composable 上下文，所以用 context.getString
         // 取标题（不能用 stringResource），否则编译期就会报 @Composable invocation 错误。
@@ -770,6 +779,7 @@ fun CouiVehicleSettingsPage(
             VehicleGroup.Ride -> if (ae4Available) 1 else 0
             VehicleGroup.Meter -> 3
             VehicleGroup.Sound -> 1
+            VehicleGroup.Smart -> 1
             else -> 0
         }
         for (group in orderedGroups) {
@@ -1013,6 +1023,10 @@ fun CouiVehicleSettingsPage(
                                             summary = stringResource(R.string.cv_tool_wallpaper_hint), onClick = { onOpen("wallpapers") }) }
                                         item(key = "action-firmware") { ArrowPreference(title = stringResource(R.string.cv_tool_firmware),
                                             summary = stringResource(R.string.cv_tool_firmware_hint), onClick = { onOpen("ota") }) }
+                                    }
+                                    VehicleGroup.Smart -> item(key = "local-external-device") {
+                                        ArrowPreference(title = stringResource(R.string.cext_title),
+                                            summary = stringResource(R.string.cext_entry_hint), onClick = { onOpen("external_devices") })
                                     }
                                     else -> Unit
                                 }

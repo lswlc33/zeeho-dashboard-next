@@ -43,12 +43,25 @@ class CouiUiProbeActivity : ComponentActivity() {
         val scale = intent.getFloatExtra("font", 1f)
         val homePolish = intent.getBooleanExtra("polish", false)
         val authProbe = route == "auth_validation"
-        val liveFixture = intent.getBooleanExtra("fixture", false)
+        val rideFixture = intent.getBooleanExtra("rideFixture", false)
         val messageCount = intent.getIntExtra("messageCount", 0).coerceIn(0, 30)
-        val messages = JSONObject().put("list", org.json.JSONArray().apply {
-            repeat(messageCount) { index -> put(JSONObject().put("title", "Offline message ${index + 1}")
-                .put("content", "Offline details ${index + 1}")) }
+        val liveFixture = intent.getBooleanExtra("fixture", false) || messageCount > 0 || rideFixture
+        val messageImageUrl = "https://ui-fixture.invalid/message-thumbnail.png"
+        val fixtureUser = intent.getStringExtra("messageFixtureUser") ?: "ui_fixture_uid"
+        val messages = JSONObject().put("noRead", if (messageCount > 0) 1 else 0).put("messageVOList", org.json.JSONArray().apply {
+            repeat(messageCount) { index -> put(JSONObject().put("messageId", "message-$index")
+                .put("content", "Offline message ${index + 1}").put("unread", if (index == 0) 1 else if (index == 1) 0 else 1)
+                .put("extra", JSONObject().put("detail", "Offline details ${index + 1}")
+                    .put("addressThumbnail", if (index == 1) messageImageUrl else "").toString())) }
         })
+        if (messageCount > 1) {
+            val field = HomeVehicleImageCache::class.java.getDeclaredField("cache").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val cache = field.get(HomeVehicleImageCache) as android.util.LruCache<String, android.graphics.Bitmap>
+            cache.put(messageImageUrl, android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888)
+                .apply { eraseColor(android.graphics.Color.rgb(76, 135, 188)) })
+        }
+        val rideDay = java.time.LocalDate.now().withDayOfMonth(1).toString()
         val demo = !intent.getBooleanExtra("empty", false) && !liveFixture && !authProbe && route !in setOf("background", "notifications", "widgets", "logs", "cache", "automation")
         val repository = CouiRepository(applicationContext, CouiTransport { request ->
             val data: Any? = when (request.endpoint.id) {
@@ -59,6 +72,13 @@ class CouiUiProbeActivity : ComponentActivity() {
                 "account_uid_like" -> if (authProbe) JSONObject().put("ps0004_01_004_VO", JSONObject().put("id", "ui_auth_fixture")) else null
                 "msg_unread" -> if (homePolish) org.json.JSONObject().put("noRead", if (intent.getIntExtra("icons", 2) > 0) 3 else 0) else null
                 "msg_list" -> if (messageCount > 0) messages else null
+                "ride_month" -> if (rideFixture) JSONObject().put("rideRecordList", org.json.JSONArray().put(
+                    JSONObject().put("date", rideDay).put("rideMileage", 7.0).put("ridingTimeDayUnitMinute", 12))) else null
+                "analyse" -> if (rideFixture) JSONObject().put("rideMileage", 7.0) else null
+                "ride_track" -> if (rideFixture) org.json.JSONArray().put(JSONObject().put("historyList", org.json.JSONArray().put(
+                    JSONObject().put("rideId", "ui/test:ride").put("rideMileage", 7.0).put("ridingTimeUnitMinute", 12)
+                        .put("startTime", "$rideDay 08:00:00").put("endTime", "$rideDay 08:12:00")
+                        .put("trajectory", "121.47,31.23,25,1750000000,0&121.48,31.24,26,1750000100,150")))) else null
                 "car_share_list" -> org.json.JSONArray().put(org.json.JSONObject().put("id", "ui_share").put("sharePhone", "13800138000").put("shareUserId", "ui_recipient").put("shareName", "离线界面样例").put("positioning", "1").put("rideHistory", "0"))
                 "nfc_list" -> org.json.JSONArray().put(org.json.JSONObject().put("id", "ui_nfc").put("nfcNo", "1").put("nfcName", "较长的NFC卡片名称用于布局检查").put("createDate", "2026-11-26"))
                 else -> null
@@ -86,13 +106,13 @@ class CouiUiProbeActivity : ComponentActivity() {
                         else CouiReply(ok = true, data = org.json.JSONObject()),
                     "msg_unread" to CouiReply(ok = true, data = org.json.JSONObject().put("noRead", if (icons > 0) 3 else 0))))
         } else if (liveFixture) {
-            val account = CouiAccount("ui_fixture", "ui_fixture_token", "ui_fixture_uid", "离线界面样例")
+            val account = CouiAccount("ui_fixture", "ui_fixture_token", fixtureUser, "离线界面样例")
             CouiState(accounts = listOf(account), currentAccountId = account.id,
                 vehicles = listOf(CouiVehicle("UI_FIXTURE_VIN", "离线界面样例", account.id)), selectedVin = "UI_FIXTURE_VIN")
         } else if (demo) CouiDemo.read(this) else CouiState()
         flow.value = state.copy(
             error = intent.getStringExtra("feedback").orEmpty(),
-            responses = if (messageCount > 0) state.responses + ("msg_list" to CouiReply(ok = true, data = messages)) else state.responses,
+            responses = state.responses,
         )
         if (showcase || route == "welcome") {
             getSharedPreferences("coui_ui", MODE_PRIVATE).edit()
@@ -145,6 +165,16 @@ class CouiUiProbeActivity : ComponentActivity() {
                         "profile" -> CouiProfileContent(state, repository, {}, dark, {}, {}, modifier)
                         "settings" -> CouiVehicleSettingsPage(repository, back, modifier)
                         "battery" -> CouiBatteryPage(repository, back, modifier)
+                        "charge_panel" -> {
+                            var open by remember { mutableStateOf(true) }
+                            val record = remember {
+                                val now = System.currentTimeMillis()
+                                ChargeSession("probe-charge", now - 7_200_000, now - 3_600_000, true, 20, 80, 60.0, emptyList())
+                            }
+                            CouiPage(probeText(R.string.cb_charge_info), modifier, onBack = back, overlays = {
+                                CouiChargeHistoryPanel(CouiBatteryData(ledger = ChargeLedger(listOf(record))), false, open) { open = false }
+                            }) { }
+                        }
                         "ride", "charge", "tire" -> CouiHistoryPage(route, repository, back, modifier)
                         "ride_detail" -> CouiRideDetailPage("2026-11-26", "ui-probe", repository, back, modifier)
                         "background", "notifications", "widgets" -> CouiSystemPage(route, repository, back, modifier)

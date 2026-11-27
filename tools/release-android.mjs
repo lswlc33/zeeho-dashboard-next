@@ -4,7 +4,9 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {acquireSequenceLock,reserveSequenceCheckpoint} from './release-sequence-lock.mjs';
 import {ROOT,command,inspectApk,inspectSource} from './release-inspect.mjs';
-export const NOTES='解决了一些已知问题。\n\n目前软件处于快速更新迭代中，请及时更新并反馈问题';
+export const NOTES=fs.readFileSync(path.join(ROOT,'app-shell/release-notes-android.txt'),'utf8').replace(/\r\n/g,'\n').trim();
+// 此校验只约束 COUI 安卓通道：逐行写清用户可见的变化，避免恢复成泛化模板。
+if(!NOTES || NOTES.split('\n').some(line => line!==line.trim() || [...line].length>24 || !/^(新增|修复|优化|完善|调整|支持|移除|更新|提升)\s*[^。！？]+。$/u.test(line))) throw Error('COUI 安卓更新说明须每行一句简短动宾句，约 12 字，以句号结尾');
 const CERT='98ec534d668f192ebbafd210dad28ef84c673da9efe9e7d754cf4399d7bf32ea';
 const mode=process.argv[2] || 'check', artifacts=path.resolve(process.argv[3] || '../zeeho-3d-models');
 const checkpoint=path.resolve(process.env.COUI_RELEASE_CHECKPOINT || path.join(ROOT,'.state/android-release.json'));
@@ -18,7 +20,7 @@ if(published?.packageName && published.packageName!=='io.github.lswlc33.zeehocou
 const floor=Math.max(previous?.apkCode||0,published?.versionCode||0);
 const sourceCommit=command('git',['rev-parse','HEAD'],{cwd:ROOT}).trim();
 if(mode==='check') {
-  console.log(JSON.stringify({channel:'version3',source:{versionCode,versionName},checkpoint:previous?{sequence:previous.sequence,apkCode:previous.apkCode,versionName:previous.versionName,state:previous.state}:null,published:published?{versionCode:published.versionCode,versionName:published.versionName}:null,nextVersionCodeAtLeast:floor+1},null,2));
+  console.log(JSON.stringify({channel:'version3',source:{versionCode,versionName},checkpoint:previous?{sequence:previous.sequence,apkCode:previous.apkCode,versionName:previous.versionName,state:previous.state}:null,published:published?{versionCode:published.versionCode,versionName:published.versionName}:null,nextVersionCodeAtLeast:floor+1,notes:NOTES},null,2));
 } else if(mode==='reserve') {
   inspectSource();
   if(command('git',['status','--porcelain'],{cwd:ROOT}).trim())throw Error('发布源码须先提交，不能预约未固定的工作树');

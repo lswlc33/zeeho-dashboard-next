@@ -29,6 +29,14 @@ final class WidgetWallpaper {
 
     private WidgetWallpaper() {}
 
+    /** Settings returned from the system wallpaper picker: do not keep the old five-minute color. */
+    static synchronized void invalidate() {
+        readAt = 0;
+        retryAt = 0;
+        hasColor = false;
+        cachedWallpaperId = Integer.MIN_VALUE;
+    }
+
     /**
      * 卡片上该用浅色文字吗。
      *

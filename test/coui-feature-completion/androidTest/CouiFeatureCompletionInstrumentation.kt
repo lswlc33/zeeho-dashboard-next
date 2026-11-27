@@ -1,0 +1,185 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.app.Instrumentation
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import java.io.File
+
+/** 显式启用的隔离包；仅本地合成轨迹/空账号/临时小组件，无正式数据。 */
+class CouiFeatureCompletionInstrumentation : Instrumentation() {
+    private val report = StringBuilder()
+    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    override fun onStart() {
+        var host: AppWidgetHost? = null
+        try {
+            check(targetContext.packageName == "io.github.lswlc33.zeehocoui.featureprobe")
+            host = AppWidgetHost(targetContext, 20261127)
+            val manager = AppWidgetManager.getInstance(targetContext)
+            val small = host.allocateAppWidgetId()
+            val large = host.allocateAppWidgetId()
+            check(manager.bindAppWidgetIdIfAllowed(small, ComponentName(targetContext, requireNotNull(WidgetProviders.classForSize("4x2")))))
+            check(manager.bindAppWidgetIdIfAllowed(large, ComponentName(targetContext, requireNotNull(WidgetProviders.classForSize("4x4")))))
+            NativeStore.clearWidgetConfig(targetContext, 0)
+            screen("gauge", false) { capture("gauge-light"); requireText(s(R.string.cg_unknown)) }
+            screen("widgets", false) {
+                requireText(s(R.string.cws_preview_sample))
+                capture("widgets-light")
+                scrollTo(s(R.string.cs_widget_name))
+                click(s(R.string.cs_widget_name))
+                eventually { !NativeStore.widgetShowName(targetContext, 0) }
+                check(!NativeStore.widgetShowName(targetContext, small) && !NativeStore.widgetShowName(targetContext, large)) { "Global defaults did not reach unmodified instances" }
+                capture("widget-options")
+            }
+            screen("widgets", false) {
+                click(s(R.string.cws_target))
+                click(targetContext.getString(R.string.cws_instance, small, "4×2"))
+                scrollTo(s(R.string.cs_widget_name))
+                click(s(R.string.cs_widget_name))
+                eventually { NativeStore.widgetShowName(targetContext, small) }
+                check(!NativeStore.widgetShowName(targetContext, 0) && !NativeStore.widgetShowName(targetContext, large))
+                report.append("PASS real widget global/instance write-readback isolation\n")
+            }
+            screen("widgets", true) { requireText(s(R.string.cws_preview_sample)); capture("widgets-dark") }
+            screen("tracks", false) { activity ->
+                val play = s(R.string.ctr_play); val pause = s(R.string.ctr_pause)
+                requireText(s(R.string.ctr_title)); requireText(s(R.string.coui_back))
+                requireText(play)
+                click(play); requireText(pause)
+                SystemClock.sleep(400)
+                val slider = nodes().firstOrNull { it.rangeInfo != null && it.actionList.any { action -> action.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id } }
+                    ?: error("No accessible progress slider")
+                check(slider.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, Bundle().apply {
+                    val range = requireNotNull(slider.rangeInfo)
+                    putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, (range.min + range.max) / 2f)
+                }))
+                requireText(play); requireText("00:30")
+                capture("track-preview")
+                click(targetContext.getString(R.string.ctr_rate_value, "1"))
+                requireText(targetContext.getString(R.string.ctr_rate_value, "1.5"))
+                click(s(R.string.ctr_zoom_in)); click(s(R.string.ctr_fit))
+                capture("track-rate")
+                click(s(R.string.ctr_replay)); requireText(pause)
+                runOnMainSync { activity.showTrack = false }
+                eventually { allTexts().none { it == play || it == pause } }
+                runOnMainSync { activity.showTrack = true }
+                requireText(play)
+                report.append("PASS playback, seek-pauses, rate, zoom/fit, replay and composition disposal\n")
+            }
+            screen("tracks", true) { requireText(s(R.string.ctr_title)); requireText(s(R.string.ctr_play)); capture("track-dark") }
+            screen("tracks-landscape", false, landscape = true) { activity ->
+                requireText(s(R.string.ctr_title))
+                listOf(R.string.ctr_zoom_in, R.string.ctr_fit, R.string.ctr_zoom_out, R.string.ctr_play).forEach { id ->
+                    requireText(s(id))
+                    check(nodes().any { node ->
+                        (node.text?.toString() ?: node.contentDescription?.toString()) == s(id) &&
+                            node.isVisibleToUser && android.graphics.Rect().also(node::getBoundsInScreen).let { bounds ->
+                                !bounds.isEmpty && bounds.top >= 0 && bounds.bottom <= targetContext.resources.displayMetrics.heightPixels
+                            }
+                    }) { "Landscape control clipped: " + s(id) }
+                }
+                click(s(R.string.ctr_zoom_out)); click(s(R.string.ctr_fit))
+                click(s(R.string.ctr_play)); requireText(s(R.string.ctr_pause))
+                capture("track-landscape")
+                click(s(R.string.coui_back)); eventually { activity.isFinishing }
+                report.append("PASS landscape controls and toolbar back\n")
+            }
+            finish(0, Bundle().apply { putString("stream", report.toString()) })
+        } catch (error: Throwable) {
+            report.append("FAIL ").append(error.stackTraceToString()).append('\n')
+            finish(1, Bundle().apply { putString("stream", report.toString()) })
+        } finally {
+            host?.deleteHost()
+        }
+    }
+    private fun s(id: Int) = targetContext.getString(id)
+    private fun screen(page: String, dark: Boolean, landscape: Boolean = false, body: (CouiFeatureCompletionActivity) -> Unit) {
+        val activity = startActivitySync(Intent().setClassName(targetContext.packageName, CouiFeatureCompletionActivity::class.java.name)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("page", page).putExtra("dark", dark).putExtra("landscape", landscape)) as CouiFeatureCompletionActivity
+        try { SystemClock.sleep(1600); body(activity); report.append("PASS ").append(page).append(if (dark) " dark" else " light").append('\n') }
+        catch (error: Throwable) { capture(page + "-failure"); report.append("VISIBLE ").append(allTexts().joinToString("; ")).append('\n'); throw error }
+        finally { runOnMainSync { activity.finish() }; SystemClock.sleep(200) }
+    }
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        val root = uiAutomation.rootInActiveWindow ?: return emptyList()
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo) { result += node; repeat(node.childCount) { node.getChild(it)?.let(::visit) } }
+        visit(root); return result
+    }
+    private fun allTexts() = nodes().mapNotNull { it.text?.toString() ?: it.contentDescription?.toString() }
+    private fun eventually(condition: () -> Boolean) {
+        repeat(30) { if (condition()) return; SystemClock.sleep(100) }
+        check(condition()) { "Timed out waiting for local state" }
+    }
+    private fun requireText(text: String) {
+        eventually { allTexts().any { it.contains(text) } }
+    }
+    private fun scrollTo(text: String) {
+        repeat(12) {
+            if (nodes().any { (it.text?.toString() ?: it.contentDescription?.toString()).orEmpty().contains(text) && android.graphics.Rect().also(it::getBoundsInScreen).let { bounds -> !bounds.isEmpty && bounds.centerY() in 100..(targetContext.resources.displayMetrics.heightPixels - 150) } }) return
+            run {
+                val metrics = targetContext.resources.displayMetrics
+                val x = metrics.widthPixels / 2f; val from = metrics.heightPixels * 0.78f; val to = metrics.heightPixels * 0.28f
+                val down = SystemClock.uptimeMillis()
+                fun send(action: Int, y: Float) {
+                    val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                    try { sendPointerSync(event) } finally { event.recycle() }
+                }
+                send(android.view.MotionEvent.ACTION_DOWN, from)
+                repeat(12) { step -> SystemClock.sleep(20); send(android.view.MotionEvent.ACTION_MOVE, from + (to - from) * (step + 1) / 12f) }
+                send(android.view.MotionEvent.ACTION_UP, to)
+            }
+            SystemClock.sleep(250)
+        }
+        capture("widgets-scroll-failure"); error("Could not scroll to " + text + "; visible=" + allTexts().joinToString("; "))
+    }
+    private fun click(text: String) {
+        val action = nodes().asSequence().filter { (it.text?.toString() ?: it.contentDescription?.toString()) == text }
+            .mapNotNull { node -> generateSequence(node) { it.parent }.firstOrNull { it.isClickable } }.firstOrNull()
+            ?: error("Missing clickable control: " + text + "; visible=" + allTexts().joinToString("; "))
+        if (!action.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            val node = nodes().firstOrNull { it.isVisibleToUser && (it.text?.toString() ?: it.contentDescription?.toString()) == text } ?: error("Control is not visible: " + text)
+            val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+            val down = SystemClock.uptimeMillis()
+            for (type in intArrayOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), type, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                try { sendPointerSync(event) } finally { event.recycle() }; SystemClock.sleep(50)
+            }
+        }
+        SystemClock.sleep(400)
+    }
+    private fun capture(name: String) {
+        val target = File(targetContext.getExternalFilesDir(null), "feature-completion/" + name + ".png")
+        target.parentFile?.mkdirs()
+        val bitmap = uiAutomation.takeScreenshot() ?: error("Screenshot unavailable")
+        target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        try {
+            if (name == "track-dark") {
+                // 手势画布会遮挡下层文字的辅助语义，直接检查其屏幕边界内的底部提示区域。
+                val mapLabel = targetContext.getString(R.string.ctr_map_accessibility, 6)
+                val mapNode = nodes().firstOrNull { it.contentDescription?.toString() == mapLabel }
+                    ?: error("Missing accessible synthetic map")
+                val bounds = android.graphics.Rect().also(mapNode::getBoundsInScreen)
+                check(!bounds.isEmpty && bounds.left >= 0 && bounds.top >= 0 && bounds.right <= bitmap.width && bounds.bottom <= bitmap.height)
+                val inset = bounds.width() / 10
+                bounds.left += inset; bounds.right -= inset
+                bounds.top = bounds.bottom - (bounds.height() / 20).coerceAtLeast(1)
+                var bright = 0; var total = 0
+                for (y in bounds.top until bounds.bottom step (bounds.height() / 12).coerceAtLeast(1)) {
+                    for (x in bounds.left until bounds.right step (bounds.width() / 60).coerceAtLeast(1)) {
+                        if (android.graphics.Color.luminance(bitmap.getPixel(x, y)) > 0.6f) bright++
+                        total++
+                    }
+                }
+                check(bright < total / 2) { "Dark basemap notice rendered with a light background" }
+                report.append("PASS rendered dark basemap notice background\n")
+            }
+        } finally { bitmap.recycle() }
+        report.append("SCREENSHOT ").append(target.name).append('\n')
+    }
+}

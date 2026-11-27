@@ -1,18 +1,13 @@
 package io.github.lswlc33.zeehowebnext
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
@@ -54,6 +49,14 @@ internal fun CouiProfileBackgroundCard(
                         summary = guardDetail(guard),
                         icon = painterResource(R.drawable.ic_background_sync),
                         status = CouiProfileSummary.guardIndicator(guard),
+                        label = if (guard.status == CouiProfileSummary.GuardStatus.ROOT_ENHANCED) R.string.cps_guard_root
+                            else when (guard.runtime) {
+                                CouiProfileSummary.Runtime.UNKNOWN -> R.string.cps_guard_unknown_short
+                                CouiProfileSummary.Runtime.PAUSED -> R.string.me_bg_chip_off
+                                CouiProfileSummary.Runtime.RUNNING -> R.string.cps_guard_running
+                                CouiProfileSummary.Runtime.SCHEDULED -> R.string.cps_guard_scheduled
+                                CouiProfileSummary.Runtime.STOPPED -> R.string.cs_stopped
+                            },
                         onClick = { onOpen("background") },
                     )
                 }
@@ -81,27 +84,18 @@ internal fun CouiProfileBackgroundCard(
 }
 
 @Composable
-private fun BackgroundPreference(title: String, summary: String?, icon: Painter, status: BackgroundIndicator, onClick: () -> Unit) {
-    val colors = COUITheme.colorScheme
+private fun BackgroundPreference(title: String, summary: String?, icon: Painter, status: BackgroundIndicator, label: Int? = null, onClick: () -> Unit) {
     ArrowPreference(
         title = title,
         summary = summary,
-        startAction = {
-            Box(
-                modifier = Modifier.size(28.dp)
-                    .background(if (colors.isDark) colors.background else colors.labelPrimary, RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, null, Modifier.size(18.dp), tint = Color.White)
-            }
-        },
-        endActions = { BackgroundStatusTag(status) },
+        startAction = { Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelPrimary) },
+        endActions = { BackgroundStatusTag(status, label) },
         onClick = onClick,
     )
 }
 
 @Composable
-private fun BackgroundStatusTag(status: BackgroundIndicator) {
+private fun BackgroundStatusTag(status: BackgroundIndicator, labelResource: Int?) {
     val colors = COUITheme.colorScheme
     val resource = when (status) {
         BackgroundIndicator.UNKNOWN -> R.string.cf_unknown
@@ -122,7 +116,7 @@ private fun BackgroundStatusTag(status: BackgroundIndicator) {
             colors.divider.copy(alpha = 0.12f) to colors.labelSecondary
     }
     TagView(
-        text = stringResource(resource),
+        text = stringResource(labelResource ?: resource),
         shape = CircleShape,
         colors = TagViewDefaults.tagViewColors(containerColor = fill, contentColor = label),
         insideMargin = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -131,15 +125,11 @@ private fun BackgroundStatusTag(status: BackgroundIndicator) {
 
 @Composable
 private fun guardDetail(summary: CouiProfileSummary.GuardSummary): String? {
-    val protections = when {
+    return when {
         summary.unknown == summary.total -> null
         summary.unknown > 0 -> stringResource(R.string.cps_protections_unknown, summary.optimized, summary.total, summary.unknown)
         else -> stringResource(R.string.cps_protections, summary.optimized, summary.total)
     }
-    return if (summary.status == CouiProfileSummary.GuardStatus.ROOT_ENHANCED) {
-        listOfNotNull(stringResource(R.string.cps_guard_root), protections)
-            .joinToString(stringResource(R.string.cps_detail_separator))
-    } else protections
 }
 
 @Composable

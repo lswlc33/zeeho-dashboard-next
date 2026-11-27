@@ -1,0 +1,52 @@
+package io.github.lswlc33.zeehowebnext;
+
+import org.json.JSONObject;
+
+/** 展示策略只接收已解码的真实样本；连接/回执/样本是三个不同事实。 */
+final class CouiGaugePolicy {
+    static final long FRESH_MS = 5_000L;
+    private CouiGaugePolicy() { }
+
+    static boolean linked(JSONObject value) {
+        return value != null && value.optBoolean("connected") && value.optBoolean("authenticated")
+            && value.optBoolean("authorizationFresh");
+    }
+
+    /** FD 和 F3 各按字段时间判旧，绝不让新电量帧复活旧车速。 */
+    static Double metric(JSONObject value, String key, long now) {
+        if (!linked(value)) return null;
+        boolean dash = key.equals("speedKph") || key.equals("powerDeltaRaw")
+            || key.equals("modeRaw") || key.equals("odometerRaw");
+        if (!value.optBoolean(dash ? "dashRunning" : "telemetryRunning")) return null;
+        JSONObject values = value.optJSONObject("telemetry"), times = value.optJSONObject("telemetryTimes");
+        if (values == null || times == null) return null;
+        Object sample = values.opt(key), timestamp = times.opt(key);
+        if (!(sample instanceof Number) || !(timestamp instanceof Number)) return null;
+        double number = ((Number) sample).doubleValue();
+        long at = ((Number) timestamp).longValue();
+        if (!Double.isFinite(number) || at <= 0 || now < at || now - at > FRESH_MS) return null;
+        switch (key) {
+            case "speedKph": return number >= 0 && number <= 300 ? number : null;
+            case "socPercent": return number >= 0 && number <= 100 ? number : null;
+            case "voltageV": return number >= 0 && number <= 200 ? number : null;
+            case "tempC": return number >= -50 && number <= 150 ? number : null;
+            // 仅展示零点偏移的原数；倍率和正负物理含义尚未验证，不输出 W 或回充判断。
+            case "powerDeltaRaw": return number >= -1500 && number <= 98500 ? number : null;
+            case "modeRaw": case "odometerRaw": return number >= 0 && number <= 0xffffffffL ? number : null;
+            default: return null;
+        }
+    }
+
+    static String status(JSONObject value, long now) {
+        if (value == null) return "idle";
+        String state = value.optString("state");
+        if (state.equals("stale_session")) return "stale_session";
+        if (value.optBoolean("busy")) return state;
+        if (!linked(value)) return state.equals("error") ? "error" : "disconnected";
+        if (metric(value, "speedKph", now) != null) return "live";
+        if (value.optBoolean("dashSeen")) return "expired";
+        if (value.optBoolean("dashConfirmed")) return "awaiting_sample";
+        if (value.optBoolean("dashRunning")) return "unconfirmed";
+        return "connected";
+    }
+}

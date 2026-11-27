@@ -74,5 +74,6 @@
     <string name="cb_per10">Distance per 10%% charge</string>
     <string name="cb_range_note" formatted="false">Estimated from distance traveled per 10% battery since the last charge, with 5% held in reserve.</string>
     <string name="cb_open_records">View charging history</string>
+    <string name="cb_charge_estimate_note">Estimated from charging data, for reference only</string>
     <string name="cb_ocv_soc_axis">Vertical axis: charge 0–100%</string>
 </resources>

@@ -92,7 +92,13 @@ fun CouiFeaturePage(
     repository: CouiRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpen: ((String) -> Unit)? = null,
 ) {
+    var showGauge by remember(id) { mutableStateOf(false) }
+    if (id == "gauge" || showGauge) {
+        CouiGaugePage(repository, onBack = { if (showGauge) showGauge = false else onBack() }, modifier = modifier)
+        return
+    }
     val context = LocalContext.current
     val state by repository.state.collectAsState()
     val identity = featureIdentity(state)
@@ -592,16 +598,16 @@ fun CouiFeaturePage(
                 }
             }
             "inductive" -> {
-                // 原版 inductive 页有两个模式：配对（感应解锁 2.0）与孪生仪表。这里补上双入口
-                // 与配对状态摘要；完整蓝牙配对流程走原生 InductiveKeyActivity（已在跑）。
+                // 配对保留原生管理页；孪生仪表独立压栈，只复用只读 BLE1 认证与遥测。
                 item(key = "inductive") {
                     FeatureCard {
                         item { BasicComponent(title = stringResource(R.string.ind_pair_mode),
                             summary = stringResource(R.string.ind_pair_hint),
                             enabled = !busy && state.vehicle != null, onClick = { startNative("keys") }) }
-                        item { BasicComponent(title = stringResource(R.string.ind_twin_mode),
-                            summary = stringResource(R.string.ind_twin_hint),
-                            enabled = !busy && state.vehicle != null, onClick = { startNative("keys") }) }
+                        item { BasicComponent(title = stringResource(R.string.cg_title),
+                            summary = stringResource(R.string.cg_entry_note),
+                            enabled = !busy && state.vehicle != null && !state.demo,
+                            onClick = { if (onOpen != null) onOpen("gauge") else showGauge = true }) }
                         item { BasicComponent(title = stringResource(R.string.cf_open_inductive_diagnostics),
                             enabled = !busy, onClick = { startNative("diagnostics") }) }
                         item { BasicComponent(summary = stringResource(R.string.ind_note)) }

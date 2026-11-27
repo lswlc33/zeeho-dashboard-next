@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ctr_preparing">正在准备轨迹…</string>
+    <string name="ctr_map_accessibility">行程轨迹，共 %1$d 个有效点，可双指缩放或拖动平移</string>
+    <string name="ctr_map_hint">双指缩放、拖动平移；虚线表示缺测，圆点为起点与终点。</string>
+    <string name="ctr_zoom_out">缩小</string>
+    <string name="ctr_fit">全程</string>
+    <string name="ctr_zoom_in">放大</string>
+    <string name="ctr_play">播放</string>
+    <string name="ctr_pause">暂停</string>
+    <string name="ctr_replay">重播</string>
+    <string name="ctr_rate_value">%1$s× 倍速</string>
+    <string name="ctr_progress">回放进度</string>
+    <string name="ctr_elapsed">%1$s / %2$s</string>
+    <string name="ctr_preview_only">轨迹预览</string>
+    <string name="ctr_gap">此时段缺少有效定位</string>
+    <string name="ctr_interpolated">当前时刻（相邻采样间插值）</string>
+    <string name="ctr_observed">当前采样</string>
+    <string name="ctr_time">时间：%1$s</string>
+    <string name="ctr_speed">速度：%1$s km/h</string>
+    <string name="ctr_distance">累计距离：%1$s m</string>
+    <string name="ctr_no_timeline">有效毫秒时间不足，仍可缩放和平移预览；不会按点数模拟回放。</string>
+    <string name="ctr_incomplete">部分时间缺失、倒序、重复或定位异常；虚线段不推算位置，缺少的指标保持未知。</string>
+    <string name="ctr_simplified">共 %1$d 个有效点；预览简化为 %2$d 个顶点，回放仍保留完整有效时间轴。</string>
+    <string name="ctr_truncated">轨迹超出安全读取上限，当前仅显示已读取的 %1$d 个有效点。</string>
+    <string name="ctr_map_loading">正在加载底图 · 本地轨迹可用</string>
+    <string name="ctr_map_offline">底图暂不可用 · 本地轨迹仍可缩放回放</string>
+    <string name="ctr_title">轨迹回放</string>
+    <string name="ctr_open_summary">打开全屏地图，预览路线与回放行程</string>
+    <string name="ctr_time_label">当前时间</string>
+    <string name="ctr_speed_label">当前速度</string>
+    <string name="ctr_distance_label">累计距离</string>
+    <string name="ctr_meters">%1$s m</string>
+</resources>

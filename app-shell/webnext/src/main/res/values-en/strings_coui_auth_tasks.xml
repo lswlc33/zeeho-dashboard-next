@@ -8,9 +8,15 @@
     <string name="cat_phone_invalid">Enter a valid 11-digit mobile number</string>
     <string name="cat_captcha_get">Get slider captcha</string>
     <string name="cat_captcha_refresh">Get another captcha</string>
-    <string name="cat_captcha_hint">Hold the slider, drag the puzzle to the gap, then release. Only your real drag is recorded.</string>
+    <string name="cat_captcha_hint">Align the puzzle with the gap. This visual challenge has no audio mode.</string>
     <string name="cat_captcha_drag">Hold and drag right</string>
     <string name="cat_captcha_image">Slider captcha</string>
+    <string name="cat_captcha_position">Horizontal puzzle position</string>
+    <string name="cat_captcha_position_value">%1$d / %2$d</string>
+    <string name="cat_captcha_step_left">Move slightly left</string>
+    <string name="cat_captcha_step_right">Move slightly right</string>
+    <string name="cat_captcha_adjust">Adjust without dragging</string>
+    <string name="cat_captcha_submit">Submit puzzle</string>
     <string name="cat_captcha_failed">Could not load the captcha. Please try again.</string>
     <string name="cat_sms_failed">Captcha verification or SMS delivery failed. Get a new captcha and try again.</string>
     <string name="cat_sms_sent">SMS sent. Enter the verification code.</string>

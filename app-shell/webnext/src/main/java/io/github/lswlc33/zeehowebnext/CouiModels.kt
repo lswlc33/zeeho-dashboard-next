@@ -52,6 +52,11 @@ data class CouiState(
     fun obj(id: String): JSONObject = responses[id]?.obj() ?: JSONObject()
 }
 
+internal fun JSONObject.vehicleMessageUnread(): Boolean = when (val value = opt("unread")) {
+    is Boolean -> value
+    else -> value?.toString() == "0"
+}
+
 fun JSONObject.couiText(vararg keys: String, fallback: String = "—"): String {
     for (key in keys) {
         val value = opt(key)

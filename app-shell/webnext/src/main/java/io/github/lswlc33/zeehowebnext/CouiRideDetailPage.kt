@@ -1,5 +1,7 @@
 package io.github.lswlc33.zeehowebnext
 
+import androidx.activity.compose.BackHandler
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -78,7 +80,7 @@ import kotlin.math.tan
  *
  * 干嘛的：骑行记录页的「当日行程」列表点进来，1:1 复刻原版单次行程弹层，但已按真机反馈重排：
  *  · 顶部主/次指标合并成一格（里程 / 时长 / 最高车速 / 均速，统一字号），不再分两卡；
- *  · 「轨迹」区块用真实瓦片底图（[MapTiles]）叠加轨迹折线，速度与电量叠加在同一张双轴折线图
+ *  · 「轨迹」区块按隐私开关惰性创建原生预览/毫秒时间轴回放，速度与电量叠加在同一张双轴折线图
  *    （各自图例），不再拆成两张丑图；
  *  · 不再页面内自绘返回按钮：返回统一走顶栏 onBack；刷新走顶栏 onBack 旁的刷新图标。
  *
@@ -171,6 +173,26 @@ fun CouiRideDetailPage(
         rideDetailClockLabel(start, sameDay), rideDetailClockLabel(end, sameDay))
     else stringResource(R.string.rd_title_fallback)
 
+    var trackOpen by remember(date, tripKey, page, identity) { mutableStateOf(false) }
+    LaunchedEffect(mapVisibility.shown) { if (!mapVisibility.shown) trackOpen = false }
+    if (trackOpen && mapVisibility.shown && record != null) {
+        BackHandler { trackOpen = false }
+        val trajectory = record.optString("trajectory")
+        CouiRideTrackPreview(
+            trajectory = trajectory,
+            sessionKey = identity + listOf(date, tripKey, page.toString()),
+            isCurrent = { trackOpen && mapVisibility.shown && rideDetailIdentity(repository.state.value) == identity &&
+                repository.state.value.demo == state.demo },
+            modifier = modifier,
+            onBack = { trackOpen = false },
+            actions = { CouiMapPrivacyButton(visibility = mapVisibility.copy(toggle = {
+                trackOpen = false
+                mapVisibility.toggle()
+            }), track = true) },
+        )
+        return
+    }
+
     // 下拉刷新令牌：isRefreshing 一定能翻转，不会把页面卡在 Refreshing。
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading) { refresh++ }
 
@@ -218,9 +240,8 @@ fun CouiRideDetailPage(
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         // 收起地图及轨迹几何，不留占位；不含坐标的速度/电量曲线照常可看。
                         if (mapVisibility.shown) {
-                            val trajectory = record.optString("trajectory")
-                            val points = remember(trajectory) { rideDetailTrack(trajectory) }
-                            RideTrackMap(points = points)
+                            ArrowPreference(title = stringResource(R.string.ctr_title),
+                                summary = stringResource(R.string.ctr_open_summary), onClick = { trackOpen = true })
                         }
                         if (speedPoints.size >= 2 || socPoints.size >= 2) {
                             RideCombinedChart(speed = speedPoints, soc = socPoints)
@@ -315,82 +336,6 @@ private fun RideMetricCard(cells: List<Triple<String, String, String>>) {
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * 轨迹地图：真实高德瓦片底图（[MapTiles]，以轨迹包围盒中心为中心）+ 叠加轨迹折线。
- *
- * 为什么自己算投影：MapTiles 只拼一张以给定坐标为中心的 3×3 瓦片（1536×1536 位图），
- * 再按 cover 缩放居中裁切，并不暴露内部变换。这里用与它完全相同的 Web Mercator 公式
- * 反推每个轨迹点落在 1536 位图上的像素，再套同一套 cover 变换，折线就能严丝合缝压在地图上。
- * 起点主色、终点灰点，缺口用虚线表达缺测。
- */
-@Composable
-private fun RideTrackMap(points: List<CouiTrackPoint>, modifier: Modifier = Modifier) {
-    val colors = COUITheme.colorScheme
-    val valid = remember(points) {
-        points.filter {
-            it.longitude.isFinite() && it.latitude.isFinite() &&
-                it.longitude in -180.0..180.0 && it.latitude in -85.0..85.0
-        }
-    }
-    // 所有 remember 放在分支之前、数量恒定，避免轨迹从空到有数据时槽位错位。
-    val centerLat = remember(valid) { if (valid.isEmpty()) 0.0 else (valid.minOf { it.latitude } + valid.maxOf { it.latitude }) / 2.0 }
-    val centerLon = remember(valid) { if (valid.isEmpty()) 0.0 else (valid.minOf { it.longitude } + valid.maxOf { it.longitude }) / 2.0 }
-    val zoom = remember(valid) { if (valid.size < 2) 16 else rideTrackZoom(valid) }
-    val mapHeight = 200.dp
-    val dark = colors.isDark
-    var box by remember { mutableStateOf(IntSize.Zero) }
-    if (valid.isEmpty()) {
-        Box(modifier.fillMaxWidth().height(mapHeight)
-            .clip(RoundedCornerShape(16.dp)).background(colors.container8)) {
-            Text(stringResource(R.string.ch_no_track), style = COUITheme.textStyles.bodyS,
-                color = colors.labelSecondary, modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp))
-        }
-        return
-    }
-    Box(modifier.fillMaxWidth().height(mapHeight).clip(RoundedCornerShape(16.dp)).background(colors.container8)) {
-        // 底图铺满整个盒子；轨迹折线用同一套 cover 变换叠在 Canvas 上。
-        MapTiles(latitude = centerLat, longitude = centerLon, height = mapHeight, zoom = zoom, dark = dark)
-        val primary = colors.primary
-        val secondary = colors.labelSecondary
-        Canvas(Modifier.fillMaxSize().onSizeChanged { box = it }) {
-            if (box.width <= 0 || box.height <= 0) return@Canvas
-            val n = 1 shl zoom
-            val cx = floor(rideTileX(centerLon, n)).toInt()
-            val cy = floor(rideTileY(centerLat, n)).toInt()
-            val bmpSize = 512f * 3f
-            // 与 MapTiles 相同的 cover：短边铺满、居中裁切，比例不变形。
-            val scale = max(size.width / bmpSize, size.height / bmpSize)
-            val drawW = bmpSize * scale
-            val drawH = bmpSize * scale
-            val left = (size.width - drawW) / 2f
-            val top = (size.height - drawH) / 2f
-            fun screen(p: CouiTrackPoint): Offset {
-                val px = ((rideTileX(p.longitude, n) - (cx - 1)) * 512.0).toFloat()
-                val py = ((rideTileY(p.latitude, n) - (cy - 1)) * 512.0).toFloat()
-                return Offset(left + px * scale, top + py * scale)
-            }
-            val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx()))
-            for (index in 1 until valid.size) {
-                val previous = valid[index - 1]
-                val current = valid[index]
-                val timeGap = previous.timeMs != null && current.timeMs != null &&
-                    (current.timeMs - previous.timeMs !in 1..300_000L)
-                val missing = current.gapBefore || timeGap
-                drawLine(
-                    color = if (missing) secondary else primary,
-                    start = screen(previous),
-                    end = screen(current),
-                    strokeWidth = if (missing) 1.dp.toPx() else 3.dp.toPx(),
-                    pathEffect = if (missing) dash else null,
-                    cap = StrokeCap.Round,
-                )
-            }
-            drawCircle(primary, 5.dp.toPx(), screen(valid.first()))
-            drawCircle(secondary, 5.dp.toPx(), screen(valid.last()))
         }
     }
 }
@@ -571,34 +516,6 @@ private fun rideNiceSpeedTop(value: Double): Double = when {
     else -> ceil(value / 10.0) * 10.0
 }
 
-/**
- * 底图缩放级别：让轨迹包围盒落在 3×3 瓦片区域约 70% 内。
- * 经纬跨度换算到 Web Mercator 归一化空间取较大者，再反解 2^zoom。
- */
-private fun rideTrackZoom(points: List<CouiTrackPoint>): Int {
-    if (points.size < 2) return 17
-    val minLon = points.minOf { it.longitude }; val maxLon = points.maxOf { it.longitude }
-    val minLat = points.minOf { it.latitude }; val maxLat = points.maxOf { it.latitude }
-    fun merc(lat: Double): Double {
-        val rad = lat * PI / 180.0
-        return (1.0 - ln(tan(rad) + 1.0 / cos(rad)) / PI) / 2.0
-    }
-    val spanX = (maxLon - minLon) / 360.0
-    val spanY = abs(merc(maxLat) - merc(minLat))
-    val span = max(max(spanX, spanY), 1e-9)
-    val zoom = floor(log2(2.1 / span)).toInt()
-    return zoom.coerceIn(12, 17)
-}
-
-/** 经度 → 瓦片 X 坐标（浮点，含小数），n = 2^zoom。 */
-private fun rideTileX(longitude: Double, n: Int): Double = (longitude + 180.0) / 360.0 * n
-
-/** 纬度 → 瓦片 Y 坐标（浮点，含小数），与 MapTiles/TileLoader 同一套 Web Mercator。 */
-private fun rideTileY(latitude: Double, n: Int): Double {
-    val rad = latitude * PI / 180.0
-    return (1.0 - ln(tan(rad) + 1.0 / cos(rad)) / PI) / 2.0 * n
-}
-
 /** 本页身份快照：换账号/车辆后丢弃迟到响应（和 CouiHistoryPage 同一口径）。 */
 private fun rideDetailIdentity(state: CouiState): List<String> {
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
@@ -673,25 +590,6 @@ private fun rideDetailTrips(data: Any?): List<JSONObject> {
         for (index in 0 until minOf(rows.length(), 200)) rows.optJSONObject(index)?.let { records += it }
     }
     return records.sortedByDescending { rideDetailText(it, "startTime") }
-}
-
-/** 原版 model.js parseTrajectory：`lng,lat,speed,ts,dist&...`，非法段跳过并标缺口。 */
-private fun rideDetailTrack(text: String?): List<CouiTrackPoint> {
-    if (text.isNullOrBlank()) return emptyList()
-    val result = mutableListOf<CouiTrackPoint>()
-    var skipped = false
-    for (row in text.splitToSequence('&').take(20000)) {
-        val fields = row.split(',')
-        val longitude = fields.getOrNull(0)?.toDoubleOrNull()
-        val latitude = fields.getOrNull(1)?.toDoubleOrNull()
-        if (longitude == null || latitude == null || !longitude.isFinite() || !latitude.isFinite() ||
-            longitude !in -180.0..180.0 || latitude !in -85.0..85.0) { skipped = true; continue }
-        result += CouiTrackPoint(longitude, latitude, rideDetailMillis(fields.getOrNull(3)),
-            rideDetailNumber(fields.getOrNull(2))?.takeIf { it >= 0 },
-            rideDetailNumber(fields.getOrNull(4))?.takeIf { it >= 0 }, skipped)
-        skipped = false
-    }
-    return result
 }
 
 /** 曲线只读时间与车速。地图隐藏时不解析经纬度，也不构造轨迹点。 */

@@ -74,5 +74,6 @@
     <string name="cb_per10">每 10%% 电量行驶</string>
     <string name="cb_range_note" formatted="false">按上次充电后每 10% 电量行驶的里程估算，预留 5% 电量。</string>
     <string name="cb_open_records">查看充电记录</string>
+    <string name="cb_charge_estimate_note">根据充电估算，仅供参考</string>
     <string name="cb_ocv_soc_axis">纵轴电量：0–100%</string>
 </resources>

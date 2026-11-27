@@ -40,12 +40,6 @@ fun main() {
     expect(CouiHomeLayoutPolicy.batteryTone(null, true) == CouiHomeLayoutPolicy.BatteryTone.Unknown)
     expect(CouiHomeLayoutPolicy.batteryTone(Double.NaN, false) == CouiHomeLayoutPolicy.BatteryTone.Unknown)
     expect(CouiHomeLayoutPolicy.batteryTone(101.0, false) == CouiHomeLayoutPolicy.BatteryTone.Unknown)
-    for (hasLocalSessions in listOf(false, true)) {
-        for (charging in listOf(false, true)) {
-            expect(CouiHomeLayoutPolicy.showBatteryInfo(false, hasLocalSessions, charging) == (hasLocalSessions || charging))
-            expect(!CouiHomeLayoutPolicy.showBatteryInfo(true, hasLocalSessions, charging))
-        }
-    }
     var stack = listOf("")
     for (route in listOf("tasks", "automation", "logs")) stack = CouiRoutePolicy.open(stack, route)
     expect(stack == listOf("", "tasks", "automation", "logs"))
@@ -58,5 +52,20 @@ fun main() {
     expect(CouiRoutePolicy.open(listOf("", "accounts", "capture"), "") == listOf(""))
     expect(CouiRoutePolicy.open(emptyList(), "battery") == listOf("", "battery"))
     expect(CouiRoutePolicy.back(emptyList()) == listOf(""))
+    val date = "2026-11-01"
+    val tripKey = "trip/1:2"
+    val day = CouiRoutePolicy.rideDay(date)
+    val trip = CouiRoutePolicy.rideTrip(date, tripKey)
+    expect(CouiRoutePolicy.rideDayArgs(day) == date)
+    expect(CouiRoutePolicy.rideTripArgs(trip) == (date to tripKey))
+    expect(CouiRoutePolicy.rideTripArgs(day) == null)
+    expect(CouiRoutePolicy.rideDayArgs(trip) == null)
+    val monthStack = listOf("", "ride")
+    val dayStack = CouiRoutePolicy.open(monthStack, day)
+    val tripStack = CouiRoutePolicy.open(dayStack, trip)
+    expect(tripStack == listOf("", "ride", day, trip))
+    expect(CouiRoutePolicy.back(tripStack) == dayStack)
+    expect(CouiRoutePolicy.back(dayStack) == monthStack)
+    expect(CouiRoutePolicy.open(tripStack, trip) == tripStack)
     println("PASS $checks production home layout/navigation assertions")
 }

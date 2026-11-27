@@ -16,6 +16,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
@@ -266,16 +268,34 @@ internal fun JSONObject.batteryValue(key: String, digits: Int = 1): String = his
 internal fun CouiChargeHistorySheet(repository: CouiRepository, show: Boolean, onDismiss: () -> Unit) {
     val state by repository.state.collectAsState()
     val identity = couiBatteryIdentity(state)
-    var selected by remember(identity) { mutableStateOf<String?>(null) }
     val loaded = if (show) rememberCouiBatteryData(repository, state) else CouiBatteryData() to false
+    key(identity) { CouiChargeHistoryPanel(loaded.first, loaded.second, show, onDismiss) }
+}
+
+@Composable
+internal fun CouiChargeHistoryPanel(data: CouiBatteryData, loading: Boolean, show: Boolean, onDismiss: () -> Unit) {
+    var selected by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(show) { if (!show) selected = null }
-    CouiBottomSheet(show = show, title = stringResource(if (selected == null) R.string.cb_records else R.string.cb_session), onDismiss = onDismiss) {
-        val data = loaded.first
-        val session = data.ledger.sessions.firstOrNull { it.id == selected }
-        if (session == null) CouiChargeRecords(data, loaded.second, showHeading = false) { selected = it.id }
-        else {
-            SmallSecondaryButton(stringResource(R.string.cb_back_records)) { selected = null }
-            CouiChargeSessionContent(session, data)
+    val session = data.ledger.sessions.firstOrNull { it.id == selected }
+    val recordsScroll = rememberScrollState()
+    val detailScroll = key(session?.id) { rememberScrollState() }
+    val backAction: (@Composable () -> Unit)? = session?.let {
+        {
+            IconButton(onClick = { selected = null }) {
+                Icon(COUIIcons.Back, stringResource(R.string.cb_back_records))
+            }
+        }
+    }
+    CouiBottomSheet(
+        show = show,
+        title = stringResource(if (session == null) R.string.cb_records else R.string.cb_session),
+        onDismiss = { if (session == null) onDismiss() else selected = null },
+        startAction = backAction,
+        scrollState = if (session == null) recordsScroll else detailScroll,
+    ) {
+        androidx.compose.runtime.key(session?.id) {
+            if (session == null) CouiChargeRecords(data, loading, showHeading = false) { selected = it.id }
+            else CouiChargeSessionContent(session, data)
         }
     }
 }

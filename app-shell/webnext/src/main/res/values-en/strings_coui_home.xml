@@ -139,6 +139,8 @@
     <string name="home_settings_count">%1$d accounts</string>
     <string name="home_topbar_anomaly">Vehicle alerts</string>
     <string name="home_msg_read_failed">Could not mark all as read, please retry</string>
+    <string name="home_msg_read_row">Read</string>
+    <string name="home_msg_unread_row">Unread</string>
     <string name="home_charge_tomorrow">Tomorrow at %1$s</string>
     <string name="home_charge_just_now">Just now</string>
     <plurals name="home_charge_minutes_ago">

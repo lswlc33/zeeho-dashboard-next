@@ -37,6 +37,4 @@ internal object CouiHomeLayoutPolicy {
         else -> BatteryTone.Critical
     }
 
-    fun showBatteryInfo(demo: Boolean, hasLocalSessions: Boolean, charging: Boolean): Boolean =
-        !demo && (hasLocalSessions || charging)
 }

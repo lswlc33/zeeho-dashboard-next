@@ -26,6 +26,8 @@
     <string name="map_address_return">Back to the vehicle</string>
     <string name="map_no_points">No valid location point</string>
     <string name="map_vehicle_actions">Vehicle actions</string>
+    <string name="map_basemap_unavailable">The basemap could not load. Existing location markers are unchanged.</string>
+    <string name="map_basemap_retry">Retry loading map</string>
     <string name="map_action_navigate">Navigate</string>
     <string name="map_action_horn">Horn</string>
     <string name="map_action_unlock">Unlock</string>

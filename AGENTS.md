@@ -75,9 +75,10 @@ node test/run-coui-runtime-regressions.mjs
 
 ## 版本与发布
 
-- 版本源为 `app-shell/gradle.properties`。用户约定每轮交付软件改动需递增版本：修复/界面完善升 patch，新能力升 minor，破坏兼容或重大架构变化升 major；低位到 99 时按项目规则进位。文档-only 修改不升级应用版本。
+- 版本源为 `app-shell/gradle.properties`。仅在本会话已获授权发布产物时递增版本：修复/界面完善升 patch，新能力升 minor，破坏兼容或重大架构变化升 major；低位到 99 时按项目规则进位。源码提交、测试构建和文档修改均不单独升号。
 - 版本规划前必须核对当前线上发布清单和本机预约高水位。用 `node tools/android-version.mjs plan|bump patch|minor|major`；显式提供 `--published` 或配置 `COUI_PUBLISHED_MANIFEST`。缺清单即停止，不猜测，不绕过校验。
 - 源码仓库为私有仓库 `lswlc33/zeeho-dashboard-next`。APK 分发到 `lswlc33/zeeho-3d-models` 的 `app/zhbnext.apk` 与 `app/version3.json`；不得覆盖旧 Android、iOS 或网页产物。只有用户明确授权发布时才进行产物操作。
 - 正式发布在同一会话连续完成检查、预约、签名构建、独立验签、移交和远端核对，使用 `tools/release-android.mjs` 与独立 `.state/android-release.json` 高水位。预约消耗的版本号不能复用；不允许只升号后搁置。
 - 发布前执行 `node tools/release-inspect.mjs`、清空数据首装检查、相关算法/迁移/后台回归、Release 构建和 APK 材料扫描。核对 package/version、签名证书、APK SHA-256、线上清单与下载字节；任何一步未做都如实记录。
-- 更新说明沿用旧版三行模板。提交说明按“正文 / 动因 / 回归结果”三段组织；不因本任务自动提交、推送或发布。
+- COUI 安卓更新说明维护在 `app-shell/release-notes-android.txt`，发布脚本校验后原样写入 `app/version3.json`。每行一句，使用“新增 / 修复 / 优化”等简短动宾句，每行约 12 个汉字，直接说明用户可见的变化。此格式仅适用于 COUI 安卓通道。
+- 提交说明按“正文 / 动因 / 回归结果”三段组织；提交、推送与发布遵循用户当次授权。

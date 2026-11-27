@@ -3,7 +3,10 @@
     <string name="cps_guard_unknown">Status unverified</string>
     <string name="cps_guard_off">Not enabled</string>
     <string name="cps_guard_stopped">Not running; check settings</string>
-    <string name="cps_guard_root">root enhanced mode</string>
+    <string name="cps_guard_root">root</string>
+    <string name="cps_guard_scheduled">Queued</string>
+    <string name="cps_guard_unknown_short">Unknown</string>
+    <string name="cps_guard_running">Running</string>
     <string name="cps_guard_optimize">Enabled; improvements available</string>
     <string name="cps_guard_on">Enabled</string>
     <string name="cps_runtime_unknown">Sync status unverified</string>

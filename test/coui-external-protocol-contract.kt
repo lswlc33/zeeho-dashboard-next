@@ -1,0 +1,170 @@
+package io.github.lswlc33.zeehowebnext
+
+import kotlin.math.abs
+
+private var assertions = 0
+private fun ok(value: Boolean, label: String) { assertions++; check(value) { label } }
+private fun near(actual: Double?, expected: Double, label: String) = ok(actual != null && abs(actual - expected) < 0.00001, label + ": " + actual)
+private fun ByteArray.put16(at: Int, value: Int, be: Boolean = false) { this[at] = (if (be) value ushr 8 else value).toByte(); this[at + 1] = (if (be) value else value ushr 8).toByte() }
+private fun ByteArray.put32(at: Int, value: Int, be: Boolean = false) { if (be) { put16(at, value ushr 16, true); put16(at + 2, value, true) } else { put16(at, value); put16(at + 2, value ushr 16) } }
+private fun checksum(bytes: ByteArray, from: Int = 0, to: Int = bytes.size, polynomial: Int = 0xA001): Int {
+    var value = 0xFFFF
+    for (at in from until to) { value = value xor (bytes[at].toInt() and 255); repeat(8) { value = if (value and 1 != 0) (value ushr 1) xor polynomial else value ushr 1 } }
+    return value and 0xFFFF
+}
+private fun modbus(payload: ByteArray, slave: Int = 1): ByteArray = ByteArray(payload.size + 5).also {
+    it[0] = slave.toByte(); it[1] = 3; it[2] = payload.size.toByte(); payload.copyInto(it, 3)
+    it.put16(it.size - 2, checksum(it, 0, it.size - 2))
+}
+private fun jbd(command: Int, payload: ByteArray, status: Int = 0): ByteArray = ByteArray(payload.size + 7).also {
+    it[0] = 0xDD.toByte(); it[1] = command.toByte(); it[2] = status.toByte(); it[3] = payload.size.toByte(); payload.copyInto(it, 4)
+    val sum = (2 until it.size - 3).sumOf { i -> it[i].toInt() and 255 }
+    it.put16(it.size - 3, -sum and 0xFFFF, true); it[it.lastIndex] = 0x77
+}
+private fun jk(command: Int, body: ByteArray = ByteArray(300)): ByteArray = body.copyOf().also {
+    byteArrayOf(0x55, 0xAA.toByte(), 0xEB.toByte(), 0x90.toByte()).copyInto(it); it[4] = command.toByte()
+    it[it.lastIndex] = ((0 until it.lastIndex).sumOf { i -> it[i].toInt() and 255 } and 255).toByte()
+}
+private fun ant(payload: ByteArray): ByteArray = ByteArray(payload.size + 10).also {
+    it[0] = 0x7E; it[1] = 0xA1.toByte(); it[2] = 0x11; it[5] = payload.size.toByte(); payload.copyInto(it, 6)
+    it.put16(it.size - 4, checksum(it, 1, it.size - 4)); it[it.size - 2] = 0xAA.toByte(); it[it.lastIndex] = 0x55
+}
+private fun lanbao(payload: ByteArray, echo: Int = 1): ByteArray = ByteArray(payload.size + 19).also {
+    it[0] = 0xFA.toByte(); it[1] = 0x50; it[4] = 0x15; it[13] = echo.toByte(); payload.copyInto(it, 16)
+    it.put16(it.size - 3, checksum(it, 0, it.size - 3, 0xC328), true); it[it.lastIndex] = 0xE5.toByte()
+}
+private fun protocol(family: ExternalFamily, secret: String? = null) = ExternalDeviceProtocol.forFamily(family, secret)!!
+private fun one(protocol: ExternalDeviceProtocol, frame: ByteArray): ExternalReading = protocol.onNotification(frame).single()
+private fun fragmented(protocol: ExternalDeviceProtocol, frame: ByteArray): List<ExternalReading> = frame.flatMap { protocol.onNotification(byteArrayOf(it)) }
+private fun corrupt(frame: ByteArray): ByteArray = frame.copyOf().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 0x40).toByte() }
+
+fun main() {
+    ok(ExternalDeviceIdentity.matchName("BlueBabe synthetic") == ExternalFamily.LANBAO, "blue meter")
+    ok(ExternalDeviceIdentity.matchName("EM2APP synthetic") == ExternalFamily.LUXING, "luxing")
+    ok(ExternalDeviceIdentity.matchName("BT37") == ExternalFamily.YANYANG, "numeric BT")
+    ok(ExternalDeviceIdentity.matchName("BT audio") == ExternalFamily.UNKNOWN, "generic BT")
+    ok(ExternalDeviceIdentity.matchName("HBB123SOC100") == ExternalFamily.XIAOHA, "xiaoha valid synthetic")
+    ok(ExternalDeviceIdentity.matchName("HBB123SOC101") == ExternalFamily.UNKNOWN, "invalid SOC")
+    ok(ExternalDeviceIdentity.excludesController("CJ01 synthetic"), "controller excluded")
+    ok(ExternalDeviceIdentity.matchName("CJ01 synthetic") == ExternalFamily.UNKNOWN, "controller not BMS")
+    ok(ExternalDeviceIdentity.serviceHints(listOf("FFE0")).isEmpty(), "shared UUID not brand")
+    ok(ExternalDeviceIdentity.serviceHints(listOf("FFE0"), listOf(0x0B65)) == setOf(ExternalFamily.JIKONG), "JK manufacturer hint")
+    ok(ExternalDeviceIdentity.serviceHints(listOf("0000ff00-0000-1000-8000-00805f9b34fb")) == setOf(ExternalFamily.JBD), "full UUID hint")
+    for (family in ExternalFamily.entries) {
+        ok((ExternalDeviceProtocol.forFamily(family) != null) == family.supportsConnection, "supported factory " + family)
+        if (!family.supportsConnection) ok(ExternalDeviceIdentity.gattProfiles(family).isEmpty(), "unsupported no GATT")
+        if (family.supportsConnection) {
+            val p = protocol(family, "102938") // synthetic test-only match bytes, not a device credential.
+            val queries = p.initialFrames() + (1..12).flatMap { p.nextPollFrames() }
+            ok(queries.all { it.size <= 20 }, "default MTU request " + family)
+            for (query in queries) when (family) {
+                ExternalFamily.ANT -> ok(query.joinToString("") { "%02x".format(it.toInt() and 255) } == "7ea1010000f55862aa55", "ant exact read")
+                ExternalFamily.LANBAO -> ok(query.size == 19 && query[4].toInt() == 0x15 && query[13].toInt() in 1..2, "lan readonly tables")
+                ExternalFamily.LUXING, ExternalFamily.YANYANG -> ok(query.size == 8 && query[1].toInt() == 3 && checksum(query, 0, 6) == ((query[6].toInt() and 255) or ((query[7].toInt() and 255) shl 8)), "modbus readonly CRC")
+                ExternalFamily.JBD -> ok(query.size == 7 && query[1] == 0xA5.toByte() && query[2].toInt() in 3..4, "jbd reads only")
+                ExternalFamily.JIKONG -> ok(query.size == 20 && (query[4].toInt() and 255) in setOf(0x96, 0x97), "jk reads only")
+                else -> error("Unsupported family issued packet")
+            }
+        }
+    }
+    val meter = protocol(ExternalFamily.LANBAO, "102938")
+    ok(protocol(ExternalFamily.LANBAO).nextPollFrames().isEmpty(), "missing secret does not send")
+    ok(protocol(ExternalFamily.LANBAO, "invalid").nextPollFrames().isEmpty(), "invalid secret does not send")
+    val lanQuery = meter.nextPollFrames().single()
+    ok(lanQuery.size == 19 && checksum(lanQuery, 0, 16, 0xC328) == ((lanQuery[16].toInt() and 255) shl 8 or (lanQuery[17].toInt() and 255)), "lan request CRC")
+    val table = ByteArray(111).also { it.put16(0, 6800, true); it.put32(2, 250, true); it[14] = 29; it.put32(19, 170, true); it.put16(86, 0, true) }
+    val lan = lanbao(table, 2) // Echo table id intentionally differs: actual validated size determines table.
+    val reading = fragmented(meter, lan).single()
+    near(reading.voltage, 68.0, "lan voltage"); near(reading.current, -2.5, "lan current normalized"); near(reading.power, -170.0, "lan power normalized")
+    near(reading.deltaVoltage, 0.0, "lan zero difference"); near(reading.temperature, 29.0, "lan temperature")
+    ok(reading.chargeState == ExternalChargeState.CHARGING, "lan state")
+    ok(meter.onNotification(corrupt(lan)).isEmpty(), "lan CRC reject")
+    ok(meter.onNotification(lanbao(ByteArray(134))).isEmpty(), "lan info not fake live")
+    ok(meter.onNotification(byteArrayOf(0xFA.toByte(), 0x50, 0, 0, 0x15) + lan + lan).size == 2, "lan noise concat recovery")
+    meter.onNotification(lan.copyOfRange(0, 40)); meter.reset()
+    ok(meter.onNotification(lan.copyOfRange(40, lan.size)).isEmpty(), "lan reset fragment")
+    val lux = protocol(ExternalFamily.LUXING)
+    val data = ByteArray(108).also {
+        it[0] = 2; it[7] = 2; it[8] = 65; it[9] = 70
+        it.put16(20, -200); it.put32(22, 64000); it.put32(26, -300)
+        it.put16(30, 3200); it.put16(32, 3210); it.put16(92, 3210); it.put16(94, 3200)
+    }
+    val luxFrame = modbus(data)
+    val luxReading = fragmented(lux, luxFrame).single()
+    near(luxReading.voltage, 64.0, "lux voltage"); near(luxReading.current, 3.0, "lux current"); near(luxReading.power, 200.0, "lux power")
+    near(luxReading.deltaVoltage, 0.01, "lux delta"); near(luxReading.temperature, 30.0, "lux max temperature")
+    ok(luxReading.chargeState == ExternalChargeState.DISCHARGING, "lux state")
+    ok(lux.onNotification(corrupt(luxFrame)).isEmpty(), "lux CRC reject")
+    ok(lux.onNotification(byteArrayOf(1, 3, 178.toByte()) + luxFrame + luxFrame).size == 2, "lux fake long prefix and merged frames")
+    val exception = byteArrayOf(1, 0x83.toByte(), 2, 0, 0).also { it.put16(3, checksum(it, 0, 3)) }
+    ok(lux.onNotification(exception).isEmpty(), "lux exception not data")
+    val sentinel = data.copyOf().also { it.put32(22, -1); it.put32(26, Int.MAX_VALUE); it.put16(20, 0x7FFF); it[7] = 0; it.put16(92, 0xFFFF); it.put16(94, 0xFFFF) }
+    val noValue = one(lux, modbus(sentinel))
+    ok(noValue.voltage == null && noValue.current == null && noValue.power == null && noValue.temperature == null && noValue.chargeState == null, "lux missing not zero/idle")
+    ok(lux.onNotification(modbus(ByteArray(90))).isEmpty(), "lux relay info not total voltage")
+    val a = protocol(ExternalFamily.ANT)
+    val live = ByteArray(104).also {
+        it[1] = 2; it[2] = 1; it[3] = 2; it.put16(28, 3300); it.put16(30, 3301); it.put16(32, 28)
+        it.put16(34, -40); it.put16(36, -40); it.put16(38, 6600); it.put16(40, -20); it.put32(62, -132); it.put16(82, 1)
+    }
+    val ar = fragmented(a, ant(live)).single()
+    near(ar.voltage, 66.0, "ant voltage"); near(ar.current, -2.0, "ant signed current"); near(ar.power, -132.0, "ant signed power")
+    near(ar.deltaVoltage, 0.001, "ant delta"); near(ar.temperature, 28.0, "ant sensor")
+    ok(ar.chargeState == ExternalChargeState.CHARGING, "ant state code")
+    ok(a.onNotification(corrupt(ant(live))).isEmpty(), "ant CRC reject")
+    ok(a.onNotification(byteArrayOf(0x7E, 0xA1.toByte(), 0x11, 0, 0, 245.toByte()) + ant(live) + ant(live)).size == 2, "ant fake long prefix and merged frames")
+    ok(a.onNotification(ant(live.copyOf(25))).isEmpty(), "ant truncation reject")
+    ok(a.onNotification(ant(live.also { it[1] = 5 })).single().chargeState == null, "ant fault not idle")
+    val j = protocol(ExternalFamily.JBD)
+    val basic = ByteArray(25).also { it.put16(0, 6400, true); it.put16(2, 100, true); it[21] = 2; it[22] = 1; it.put16(23, 2981, true) }
+    val jr = fragmented(j, jbd(3, basic)).single()
+    near(jr.current, -1.0, "jbd signed current"); near(jr.power, -64.0, "jbd calculated power"); near(jr.temperature, 25.0, "jbd kelvin")
+    ok(jr.deltaVoltage == null, "jbd delta not known yet")
+    val cellData = ByteArray(4).also { it.put16(0, 3200, true); it.put16(2, 3209, true) }
+    val cellsOnly = one(j, jbd(4, cellData))
+    near(cellsOnly.deltaVoltage, 0.009, "jbd cell delta")
+    ok(cellsOnly.voltage == null && cellsOnly.current == null && cellsOnly.power == null && cellsOnly.temperature == null && cellsOnly.chargeState == null, "jbd cells patch cannot refresh cached live metrics")
+    val noBasic = protocol(ExternalFamily.JBD)
+    val cellOnlyAfterReset = one(noBasic, jbd(4, cellData))
+    near(cellOnlyAfterReset.deltaVoltage, 0.009, "jbd cells useful without basic")
+    ok(cellOnlyAfterReset.voltage == null && cellOnlyAfterReset.current == null && cellOnlyAfterReset.temperature == null, "jbd cells never fabricate live data")
+    ok(j.onNotification(jbd(3, basic, 0x80)).isEmpty(), "jbd nonzero status")
+    ok(j.onNotification(corrupt(jbd(3, basic))).isEmpty(), "jbd checksum reject")
+    ok(j.onNotification(byteArrayOf(0xDD.toByte(), 3, 0, 240.toByte()) + jbd(3, basic) + jbd(3, basic)).size == 2, "jbd fake long prefix and merged frames")
+    j.reset(); ok(one(j, jbd(4, cellData)).voltage == null, "jbd no stale basic across reset")
+    val y = protocol(ExternalFamily.YANYANG)
+    ok(y.onNotification(modbus(ByteArray(2), 4)).isEmpty(), "yy address not fake live")
+    val summary = ByteArray(158).also { it[2] = 0x12; it[3] = 0x34; it[103] = 1; it[148] = 2; it.put32(124, 0x4D444253); it.put32(150, 65000); it.put32(154, 200) }
+    val summaryReading = one(y, modbus(summary, 4))
+    near(summaryReading.current, 2.0, "yy summary current")
+    ok(summaryReading.deltaVoltage == null && summaryReading.temperature == null, "yy summary patch only live block fields")
+    val status = ByteArray(160).also { it.put16(2, 3200); it.put16(4, 3210); it[66] = 65; it.put32(144, 1 shl 26) }
+    val yr = fragmented(y, modbus(status, 4)).single()
+    ok(yr.voltage == null && yr.current == null && yr.power == null, "yy status patch cannot refresh cached live metrics")
+    near(yr.temperature, 25.0, "yy temp"); near(yr.deltaVoltage, 0.01, "yy delta")
+    ok(yr.chargeState == ExternalChargeState.CHARGING, "yy state")
+    val yyNextLive = one(y, modbus(summary, 4))
+    near(yyNextLive.current, -2.0, "yy next measured current directed by confirmed state")
+    near(yyNextLive.power, -130.0, "yy next measured power")
+    ok(yyNextLive.temperature == null && yyNextLive.deltaVoltage == null, "yy live never refreshes status fields")
+    ok(y.onNotification(modbus(summary, 5)).isEmpty(), "yy wrong slave")
+    ok(y.onNotification(modbus(summary.copyOf().also { it.put32(124, 0) }, 4)).isEmpty(), "yy magic required")
+    ok(y.onNotification(corrupt(modbus(status, 4))).isEmpty(), "yy CRC reject")
+    val k = protocol(ExternalFamily.JIKONG)
+    val info = ByteArray(300).also { "JK synthetic".encodeToByteArray().copyInto(it, 6); "V14.0".encodeToByteArray().copyInto(it, 30) }
+    val klive = ByteArray(300).also { it.put16(6, 3200); it.put16(8, 3210); it.put32(70, 3); it.put32(150, 6410); it.put32(158, 2000); it[214] = 1; it.put16(144, 280) }
+    ok(k.onNotification(jk(2, klive)).isEmpty(), "jk requires info")
+    ok(k.onNotification(jk(3, info)).isEmpty(), "jk info not fake live")
+    val kr = fragmented(k, jk(2, klive)).single()
+    near(kr.voltage, 6.41, "jk voltage"); near(kr.current, -2.0, "jk current"); near(kr.power, -12.82, "jk power"); near(kr.temperature, 28.0, "jk temperature"); near(kr.deltaVoltage, 0.01, "jk delta")
+    ok(k.onNotification(corrupt(jk(2, klive))).isEmpty(), "jk checksum reject")
+    ok(k.onNotification(byteArrayOf(0x55, 0xAA.toByte(), 0xEB.toByte(), 0x90.toByte(), 2) + jk(2, klive) + jk(2, klive)).size == 2, "jk partial prefix and merged frames")
+    k.reset(); k.onNotification(jk(3, info))
+    val jk04 = ByteArray(300).also { it.put32(6, 3.2f.toRawBits()); it.put32(10, 3.21f.toRawBits()) }
+    val balancer = one(k, jk(2, jk04))
+    ok(balancer.current == null && balancer.power == null && balancer.temperature == null && balancer.chargeState == null, "jk04 absent fields stay unknown")
+    near(balancer.voltage, 6.41, "jk04 sum")
+    // 有效帧前的伪长帧/超长垃圾不应累积或永久卡死解析器。
+    for (family in listOf(ExternalFamily.ANT, ExternalFamily.LUXING, ExternalFamily.JBD, ExternalFamily.JIKONG)) protocol(family).onNotification(ByteArray(20000) { 0x7E })
+    println("external protocol contract: " + assertions + " assertions passed (synthetic; no Bluetooth hardware)")
+}

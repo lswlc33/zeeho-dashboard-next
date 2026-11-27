@@ -1,0 +1,64 @@
+// Offline synthetic policy/actor contract; no Gradle, hardware, account or network access.
+import assert from 'node:assert/strict';
+import {existsSync,readdirSync,mkdtempSync,mkdirSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
+import {homedir,tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import jsonStubs from './CouiMigrationJsonStubs.mjs';
+import boundaries from './coui-gauge-boundaries.mjs';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const source=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
+const cache=path.join(process.env.GRADLE_USER_HOME||path.join(homedir(),'.gradle'),'caches/modules-2/files-2.1');
+const artifact=path.join(cache,'com.google.code.gson','gson');
+let gson;
+for(const version of readdirSync(artifact).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}))) {
+ for(const hash of readdirSync(path.join(artifact,version))) {
+  const candidate=path.join(artifact,version,hash,'gson-'+version+'.jar');
+  if(existsSync(candidate)){gson=candidate;break;}
+ }
+ if(gson)break;
+}
+assert.ok(gson,'An existing cached Gson jar is required; no dependency downloads');
+const executable=name=>process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,'bin',name+(process.platform==='win32'?'.exe':'')):name;
+const ui=readFileSync(path.join(source,'CouiGaugePage.kt'),'utf8');
+const details=readFileSync(path.join(source,'CouiDetails.kt'),'utf8');
+assert.ok(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(ui),'No accidental control characters');
+assert.ok(details.includes('id == "gauge" || showGauge') && details.includes('onOpen("gauge")'),'Feature route exposes native gauge');
+assert.ok(ui.includes('LifecycleEventObserver') && ui.includes('if (!resumed) stop()'),'Background transition stops session');
+assert.ok(ui.includes('onDispose { lifecycle.removeObserver(observer); stop() }'),'Disposal retires subscription');
+assert.ok(ui.includes('serial != attempt') && ui.includes('NativeStore.receiptState(frame)'),'Late snapshot and callbacks are identity bound');
+assert.ok(ui.includes('couiWidgetIdentityMatches(current, frame)'),'Existing account and vehicle owner guard reused');
+assert.ok(ui.includes('ActivityResultContracts.RequestPermission()') && ui.includes('ACTION_REQUEST_ENABLE'),'Permission and Bluetooth entry are actionable');
+assert.ok(!ui.includes('optDouble(') && !ui.includes('optInt('),'UI cannot default a missing sensor to zero');
+assert.equal((ui.match(/held[.]start[(][)]/g)||[]).length,1,'One explicit connection startup site');
+assert.ok(ui.includes('onClick = { if (linked || busy) stop() else connect() }'),'Connect action is user initiated');
+assert.ok(ui.includes('RequestPermission()) { environmentRevision++ }') && ui.includes('StartActivityForResult()) { environmentRevision++ }'),'Permission results never auto-connect');
+const resource=locale=>readFileSync(path.join(root,'app-shell/webnext/src/main/res',locale,'strings_coui_gauge.xml'),'utf8');
+const keys=text=>[...text.matchAll(/<string name="([^"]+)"/g)].map(x=>x[1]);
+const cn=keys(resource('values')),en=keys(resource('values-en'));
+assert.equal(new Set(cn).size,cn.length,'No duplicate strings');
+assert.deepEqual([...cn].sort(),[...en].sort(),'Bilingual resources are complete');
+for(const [,key] of ui.matchAll(/R[.]string[.](cg_\w+)/g)) assert.ok(cn.includes(key),'Missing gauge string '+key);
+const temp=mkdtempSync(path.join(tmpdir(),'coui-gauge-contract-'));
+const classes=path.join(temp,'classes');mkdirSync(classes);
+try {
+ const fixtures=[];
+ for(const [file,text] of Object.entries({...jsonStubs,...boundaries})) {
+  const full=path.join(temp,file);mkdirSync(path.dirname(full),{recursive:true});writeFileSync(full,text);fixtures.push(full);
+ }
+ const commands=[
+  {command:executable('javac'),args:['-encoding','UTF-8','-cp',gson,'-d',classes,...fixtures,
+   path.join(source,'CouiGaugePolicy.java'),path.join(source,'CouiGaugeSession.java'),path.join(root,'test/CouiGaugeContract.java')]},
+  {command:executable('java'),args:['-Dfile.encoding=UTF-8','-cp',[classes,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiGaugeContract']}
+ ];
+ for(const {command,args} of commands) {
+  const result=spawnSync(command,args,{encoding:'utf8',timeout:60000,maxBuffer:4*1024*1024});
+  if(result.error)throw result.error;
+  if(result.stdout)process.stdout.write(result.stdout);if(result.stderr)process.stderr.write(result.stderr);
+  assert.equal(result.status,0,'Gauge contract failed');
+ }
+ console.log('COUI gauge route/lifecycle/bilingual source contracts PASS ('+cn.length+' strings per locale)');
+} finally {
+ assert.ok(path.resolve(temp).startsWith(path.resolve(tmpdir())+path.sep));rmSync(temp,{recursive:true,force:true});
+}

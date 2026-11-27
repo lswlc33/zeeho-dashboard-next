@@ -48,6 +48,8 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             if (followup) captures += followup(directory)
             if (args.getString("navigationFeedback") == "true") captures += navigationFeedback(directory)
             if (args.getString("messageSheet") == "true") captures += messageSheet(directory)
+            if (args.getString("rideNavigation") == "true") captures += rideNavigation(directory)
+            if (args.getString("chargePanel") == "true") captures += chargePanel(directory)
             if (args.getString("profileCards") == "true") captures += profileCards(directory)
             if (args.getString("mapGestures") == "true") captures += mapGestures(directory)
             if (args.getString("systemDialogs") == "true") captures += systemDialogs(directory)
@@ -126,45 +128,104 @@ class CouiUiPolishInstrumentation : Instrumentation() {
     }
 
     private fun messageSheet(directory: File): Int {
-        for (count in listOf(1, 20)) {
-            val page = launchProbe("navigation") { putExtra("messageCount", count) }
-            try {
-                val messageButton = page.probeText(R.string.home_topbar_messages)
-                val history = page.probeText(R.string.cs_notify_history)
-                tapProbe(messageButton)
-                val metrics = page.resources.displayMetrics
-                val settledTop = metrics.heightPixels / 5..metrics.heightPixels / 2
-                awaitProbe("Message sheet did not leave a quarter-screen scrim") {
-                    probeNode(history)?.let { bounds(it).top in settledTop } == true
-                }
-                tapProbe("Offline message 1")
-                awaitProbe("Message detail did not open") { probeNode("Offline details 1") != null }
-                uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-                awaitProbe("Back should return to the message list") { probeNode("Offline details 1") == null && probeNode(history) != null }
-                saveProbeImage(directory, "message-sheet-$count")
-                if (count > 1) {
-                    val x = metrics.widthPixels / 2
-                    val height = metrics.heightPixels
-                    repeat(6) {
-                        if (probeNode("Offline message $count") == null) {
-                            android.os.ParcelFileDescriptor.AutoCloseInputStream(
-                                uiAutomation.executeShellCommand("input swipe $x ${height * 9 / 10} $x ${height * 2 / 5} 400"),
-                            ).use { it.readBytes() }
-                        }
-                    }
-                    awaitProbe("Message sheet cannot scroll to the last item") { probeNode("Offline message $count") != null }
-                }
-                tapAt(metrics.widthPixels / 2, metrics.heightPixels / 8)
-                awaitProbe("Tapping outside did not close the sheet") {
-                    probeNode(history) == null && probeNode("Offline message $count") == null
-                }
-            } finally { runOnMainSync { page.finish() } }
+        val user = "ui_messages_${SystemClock.elapsedRealtime()}"
+        fun open(name: String) = launchProbe("navigation") {
+            putExtra("messageCount", 3)
+            putExtra("messageFixtureUser", name)
         }
+        val page = open(user)
+        val openSheet = { tapProbe(page.probeText(R.string.home_topbar_messages)) }
+        val unread = page.probeText(R.string.home_msg_unread_row)
+        val read = page.probeText(R.string.home_msg_read_row)
+        val confirm = page.probeText(R.string.coui_confirm)
+        fun hasBoth() = probeNode(read) != null && probeNode(unread) != null
+        try {
+            openSheet()
+            awaitProbe("Read / unread rows are not distinct", 7000) { hasBoth() }
+            check(probeNode(page.probeText(R.string.cs_notify_history)) == null)
+            saveProbeImage(directory, "vehicle-messages")
+            tapProbe("Offline message 1")
+            awaitProbe("Plain message did not open") { probeNode("Offline details 1") != null && probeNode(confirm) != null }
+            saveProbeImage(directory, "vehicle-message-text")
+            tapProbe(confirm)
+            awaitProbe("Confirm should dismiss only the dialog") { probeNode("Offline details 1") == null && hasBoth() }
+            tapProbe("Offline message 2")
+            awaitProbe("Image message or its image did not appear") {
+                probeNode("Offline details 2") != null && probeNodes().any { it.contentDescription?.toString() == "Offline message 2" } && probeNode(confirm) != null
+            }
+            saveProbeImage(directory, "vehicle-message-guide")
+            tapProbe(confirm)
+            awaitProbe("Opening the unread message did not clear its unread label") { probeNode("Offline details 2") == null && !hasBoth() }
+        } finally { runOnMainSync { page.finish() } }
+        for ((name, expectedUnread) in listOf(user to false, "$user-other" to true)) {
+            val reopened = open(name)
+            try {
+                tapProbe(reopened.probeText(R.string.home_topbar_messages))
+                awaitProbe("Single-message read state leaked or was lost on reopen", 7000) {
+                    probeNode("Offline message 2") != null && (probeNode(unread) != null) == expectedUnread
+                }
+            } finally { runOnMainSync { reopened.finish() } }
+        }
+        return 3
+    }
+
+    private fun rideNavigation(directory: File): Int {
+        val page = launchProbe("navigation") { putExtra("rideFixture", true) }
+        try {
+            tapProbe(page.probeText(R.string.home_recent_ride))
+            val month = page.probeText(R.string.ch_ride_title)
+            val day = java.time.LocalDate.now().withDayOfMonth(1)
+            val dayTitle = java.time.format.DateTimeFormatter.ofPattern("MM.dd EEE").format(day)
+            val tripList = page.probeText(R.string.ch_ride_trips)
+            val track = page.probeText(R.string.rd_track)
+            awaitProbe("Ride month did not load") { probeNode(month) != null }
+            tapProbe(dayTitle)
+            awaitProbe("Ride day should be a separate page") { probeNode(tripList) != null && probeNode(month) == null }
+            saveProbeImage(directory, "ride-day-entry")
+            tapProbe("08:00–08:12")
+            awaitProbe("Ride track did not load in its own destination") { probeNode(track) != null && probeNode(tripList) == null }
+            saveProbeImage(directory, "ride-trip-entry")
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            awaitProbe("System back did not restore the day page") { probeNode(tripList) != null && probeNode(track) == null }
+            tapProbe(page.probeText(R.string.coui_back))
+            awaitProbe("Toolbar back did not restore the month page") { probeNode(month) != null }
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            awaitProbe("Month did not return to Home") { probeNode(page.probeText(R.string.coui_home)) != null }
+        } finally { runOnMainSync { page.finish() } }
         return 2
     }
 
+    private fun chargePanel(directory: File): Int {
+        val page = launchProbe("charge_panel")
+        try {
+            val records = page.probeText(R.string.cb_records)
+            val detail = page.probeText(R.string.cb_session)
+            val back = page.probeText(R.string.cb_back_records)
+            awaitProbe("Charge history did not open") { probeNode(records) != null }
+            Thread.sleep(850) // 底部面板完成弹入后再取点击坐标。
+            val row = probeNodes().first { it.text?.toString()?.contains("20% → 80%") == true }
+            var target: AccessibilityNodeInfo? = row
+            while (target != null && !target.isClickable) target = target.parent
+            val tap = bounds(checkNotNull(target))
+            tapAt(tap.centerX(), tap.centerY())
+            try {
+                awaitProbe("Charge detail did not expose header back") { probeNode(back) != null && probeNode(detail) != null }
+            } catch (failure: IllegalStateException) {
+                saveProbeImage(directory, "charge-history-header-failed")
+                throw IllegalStateException("${failure.message}: ${probeNodes().mapNotNull { it.text ?: it.contentDescription }.take(25)}", failure)
+            }
+            check(bounds(checkNotNull(probeNode(back))).intersect(bounds(checkNotNull(probeNode(detail))).apply {
+                left = 0; right = page.resources.displayMetrics.widthPixels
+            })) { "Charge back and title are not aligned" }
+            saveProbeImage(directory, "charge-history-header-back")
+            tapProbe(back)
+            awaitProbe("Header back did not restore charge history") { probeNode(records) != null && probeNode(detail) == null }
+        } finally { runOnMainSync { page.finish() } }
+        return 1
+    }
+
     private fun mapGestures(directory: File): Int {
-        val sources = listOf(CouiMapProvider.AMAP2, CouiMapProvider.AMAP, CouiMapProvider.TIANDITU)
+        val sources = listOf(CouiMapProvider.AMAP2, CouiMapProvider.AMAP, CouiMapProvider.normalize("tianditu")).distinct()
         for (provider in sources) {
             val page = launchProbe("big_map") { putExtra("mapProvider", provider) }
             try {
@@ -349,12 +410,11 @@ class CouiUiPolishInstrumentation : Instrumentation() {
         try {
             tapProbe(page.probeText(R.string.home_topbar_messages))
             Thread.sleep(650); waitForIdleSync()
-            tapProbe(page.probeText(R.string.cs_notify_history))
-            awaitProbe("History page not reachable from zero unread") {
-                probeNode(page.probeText(R.string.cs_notify_history)) != null &&
-                    probeNode(page.probeText(R.string.coui_back)) != null && probeNode(page.probeText(R.string.home_msg_refresh)) == null
+            awaitProbe("Messages not reachable from zero unread") {
+                probeNode(page.probeText(R.string.cs_notify_history)) == null &&
+                    probeNode(page.probeText(R.string.home_msg_refresh)) != null
             }
-            saveProbeImage(directory, "home-zero-unread-history")
+            saveProbeImage(directory, "home-zero-unread-messages")
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             Thread.sleep(550); waitForIdleSync()
             tapProbe(page.probeText(R.string.home_topbar_theme))
@@ -636,7 +696,11 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); Thread.sleep(450)
                 var historyOpened = false
                 for (attempt in 0..8) {
-                    if (click(activity.getString(R.string.cui_home_charge_history))) { historyOpened = true; break }
+                    if (click(activity.getString(R.string.home_charging), true)) {
+                        Thread.sleep(550)
+                        historyOpened = click(activity.getString(R.string.home_charge_open_history))
+                        break
+                    }
                     if (!scroll()) break
                     Thread.sleep(200)
                 }

@@ -1,0 +1,31 @@
+// Opt-in only: standard builds never add these sources or the isolated runner.
+// In app-shell: gradlew.bat -I ../test/coui-external-ui.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
+beforeProject { p ->
+    if (p.path == ':webnext') {
+        // Shared source checkout can have concurrent standard builds; never share their outputs.
+        p.layout.buildDirectory.set(new File(p.rootDir, 'build/external-device-ui/webnext'))
+        p.pluginManager.withPlugin('com.android.application') {
+            p.extensions.getByName('androidComponents').finalizeDsl { dsl ->
+                def probe = new File(p.rootDir.parentFile, 'test/external-device-ui')
+                def suffix = dsl.buildTypes.debug.applicationIdSuffix
+                if (suffix && suffix != '.externalprobe') {
+                    throw new GradleException('Use coui-external-ui.init.gradle alone; another probe suffix is active: ' + suffix)
+                }
+                dsl.buildTypes.debug.applicationIdSuffix = '.externalprobe'
+                dsl.defaultConfig.testApplicationId = 'io.github.lswlc33.zeehocoui.externalprobe.test'
+                dsl.defaultConfig.testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.ExternalDeviceUiInstrumentation'
+                // Replace, do not extend, the pre-existing dirty debug/androidTest probes.
+                ['debug', 'androidTest', 'androidTestDebug'].each { name ->
+                    def source = dsl.sourceSets.maybeCreate(name)
+                    def root = new File(probe, name)
+                    source.java.setSrcDirs([new File(root, 'java')])
+                    source.kotlin.setSrcDirs([new File(root, 'java')])
+                    source.res.setSrcDirs([new File(root, 'res')])
+                    source.assets.setSrcDirs([new File(root, 'assets')])
+                    source.resources.setSrcDirs([new File(root, 'resources')])
+                    source.manifest.srcFile(new File(root, 'AndroidManifest.xml'))
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,102 @@
+/*
+ * Protocol layouts and portions adapted from 麻衣BMS (ant_bms_open).
+ * MIT License — Copyright (c) 2026 lswlc33
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+package io.github.lswlc33.zeehowebnext
+
+import java.util.Locale
+
+/** 家族识别只是候选提示；有效响应与完整校验才建立可用会话。 */
+enum class ExternalFamily(val supportsConnection: Boolean) {
+    ANT(true), YANYANG(true), JBD(true), JIKONG(true), YADI(false), MINGTANG(false),
+    LANBAO(true), LUXING(true), XINGHENG(false), ZHIBA(false), SHANCHONG(false), XIAOHA(false), UNKNOWN(false),
+}
+
+enum class ExternalChargeState { CHARGING, DISCHARGING, IDLE }
+
+/** 本帧更新量（非缓存快照）：V / A / W / V / 摄氏度。电流与功率为放电正、充电负。null 不刷新该字段，0 是有效读数；由会话按字段计时过期。 */
+data class ExternalReading(
+    val voltage: Double? = null,
+    val current: Double? = null,
+    val power: Double? = null,
+    val deltaVoltage: Double? = null,
+    val temperature: Double? = null,
+    val chargeState: ExternalChargeState? = null,
+)
+
+data class ExternalGattProfile(val serviceUuid: String, val writeUuid: String, val notifyUuid: String)
+
+/** 参考麻衣 BMS 的名称/通道事实；不包含设备地址、序列号或配对凭据。 */
+object ExternalDeviceIdentity {
+    private val prefixes = listOf(
+        "ANT" to ExternalFamily.ANT,
+        "YYBMS" to ExternalFamily.YANYANG, "YY-" to ExternalFamily.YANYANG, "彦阳" to ExternalFamily.YANYANG,
+        "JBD" to ExternalFamily.JBD, "SP" to ExternalFamily.JBD, "DB" to ExternalFamily.JBD, "嘉佰达" to ExternalFamily.JBD,
+        "XIAOXIANG" to ExternalFamily.JBD, "DP04S" to ExternalFamily.JBD, "GJ-" to ExternalFamily.JBD,
+        "JK-" to ExternalFamily.JIKONG, "JK_" to ExternalFamily.JIKONG, "极空" to ExternalFamily.JIKONG,
+        "亚迪智电" to ExternalFamily.YADI, "明唐" to ExternalFamily.MINGTANG, "MINGTANG" to ExternalFamily.MINGTANG,
+        "星恒星蓝" to ExternalFamily.XINGHENG, "星恒" to ExternalFamily.XINGHENG, "XINGHENG" to ExternalFamily.XINGHENG,
+        "智霸锂电" to ExternalFamily.ZHIBA, "智霸" to ExternalFamily.ZHIBA, "闪充智行" to ExternalFamily.SHANCHONG,
+        "小哈锂电" to ExternalFamily.XIAOHA, "小哈智电" to ExternalFamily.XIAOHA,
+        "BLUEBABE" to ExternalFamily.LANBAO, "BLUE" to ExternalFamily.LANBAO, "LB" to ExternalFamily.LANBAO,
+        "EM2APP" to ExternalFamily.LUXING,
+    ).sortedByDescending { it.first.length }
+
+    fun excludesController(name: String?): Boolean = normalized(name).startsWith("CJ01")
+
+    fun matchName(name: String?): ExternalFamily {
+        val value = normalized(name)
+        if (value.isEmpty() || excludesController(value)) return ExternalFamily.UNKNOWN
+        if (Regex("FD[0-9A-F]{6,}").matches(value)) return ExternalFamily.YADI
+        val soc = Regex("HBB[0-9]+SOC([0-9]{3})").matchEntire(value)?.groupValues?.get(1)?.toIntOrNull()
+        if (soc != null && soc in 0..100) return ExternalFamily.XIAOHA
+        if (Regex("BT[0-9]+").matches(value)) return ExternalFamily.YANYANG
+        if (Regex("AP2[0-9]S.*").matches(value)) return ExternalFamily.JBD
+        return prefixes.firstOrNull { value.startsWith(it.first) }?.second ?: ExternalFamily.UNKNOWN
+    }
+
+    /** 通用 FFE0 / Nordic UART 不能独自证明品牌；返回候选而不是自动选中设备。 */
+    fun serviceHints(serviceUuids: List<String>, manufacturerIds: List<Int> = emptyList()): Set<ExternalFamily> {
+        val services = serviceUuids.map { uuid(it) }.toSet()
+        return buildSet {
+            if (uuid("FF00") in services) add(ExternalFamily.JBD)
+            if (uuid("FEE9") in services) add(ExternalFamily.YANYANG)
+            if (uuid("FA00") in services) add(ExternalFamily.MINGTANG)
+            if (uuid("FFE0") in services && manufacturerIds.any { it == 0x0B65 || it == 0x4B4A }) add(ExternalFamily.JIKONG)
+        }
+    }
+
+    fun gattProfiles(family: ExternalFamily): List<ExternalGattProfile> = when (family) {
+        ExternalFamily.ANT, ExternalFamily.JIKONG -> listOf(profile("FFE0", "FFE1", "FFE1"))
+        ExternalFamily.LANBAO, ExternalFamily.LUXING -> listOf(profile("FFE0", "FFE2", "FFE1"))
+        ExternalFamily.JBD -> listOf(profile("FF00", "FF02", "FF01"), profile("FFE0", "FFE1", "FFE1"))
+        ExternalFamily.YANYANG -> listOf(
+            profile("FFE0", "FFE2", "FFE1"),
+            profile("FEE9", "D44BC439-ABFD-45A2-B575-925416129600", "FEE1"),
+            profile("FEE9", "8EC90001-F315-4F60-9FB8-838830DAEA50", "8EC90002-F315-4F60-9FB8-838830DAEA50"),
+            profile("FFE0", "FFE1", "FFE1"),
+        )
+        else -> emptyList()
+    }
+
+    private fun normalized(value: String?): String = value?.trim()?.uppercase(Locale.ROOT).orEmpty()
+    private fun uuid(value: String): String = normalized(value).let {
+        when (it.length) { 4 -> "0000" + it + "-0000-1000-8000-00805F9B34FB"; 8 -> it + "-0000-1000-8000-00805F9B34FB"; else -> it }
+    }
+    private fun profile(service: String, write: String, notify: String) = ExternalGattProfile(uuid(service), uuid(write), uuid(notify))
+}

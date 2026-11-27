@@ -148,19 +148,16 @@ fun MapTiles(
  * 为什么单独搞一层：设置页只负责把值写进 SharedPreferences，而地图渲染必须**订阅**这个值，
  * 否则切换后要等页面重建才生效（用户反馈的「换了地图源没反应」就是这个）。
  *
- * 取值约定：`amap` = 高德免 key 瓦片（默认）、`amap2` = 高德静态地图、`tianditu` = 天地图。
- * 天地图需要自己的 token，项目里没有可用 token，所以它目前仍走瓦片，见 [rememberMapProvider] 的说明。
+ * 取值约定：`amap` = 高德免 key 瓦片（默认）、`amap2` = 高德静态地图。
+ * 旧值 `tianditu` 实际也走高德瓦片，读取时回退为 `amap`，不再作为独立来源显示。
  */
 object CouiMapProvider {
     const val KEY = "map_provider"
     const val AMAP = "amap"
     const val AMAP2 = "amap2"
-    const val TIANDITU = "tianditu"
-
-    /** 只认这三个值；其它（含空串、老版本脏数据）一律当默认的 amap，不要让地图整块消失。 */
+    /** 未知或过期的值回退为默认高德瓦片，不改写用户设置。 */
     fun normalize(value: String?): String = when (value) {
         AMAP2 -> AMAP2
-        TIANDITU -> TIANDITU
         else -> AMAP
     }
 }
@@ -264,7 +261,15 @@ internal object AmapStaticMap {
      *
      * 缓存键 = 坐标格 + zoom + size + dark（深浅两版分开存，切主题不会串色）。
      */
-    suspend fun shot(lat: Double, lon: Double, zoom: Int, widthPx: Int, heightPx: Int, dark: Boolean): AmapStaticMapShot? {
+    suspend fun shot(
+        lat: Double,
+        lon: Double,
+        zoom: Int,
+        widthPx: Int,
+        heightPx: Int,
+        dark: Boolean,
+        retryFailed: Boolean = false,
+    ): AmapStaticMapShot? {
         val z = zoom.coerceIn(3, 17)
         val w = widthPx.coerceIn(1, MAX_SIZE)
         val h = heightPx.coerceIn(1, MAX_SIZE)
@@ -282,7 +287,7 @@ internal object AmapStaticMap {
         }
         val now = System.currentTimeMillis()
         val failed = failedAt[key]
-        if (failed != null && now - failed < RETRY_MS) return null
+        if (!retryFailed && failed != null && now - failed < RETRY_MS) return null
         val raw = CouiAmapRegeo.staticMap(grid.lat, grid.lon, z, w, h)
         if (raw == null) {
             failedAt[key] = now

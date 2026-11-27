@@ -159,6 +159,7 @@ fun CouiHomePage(
     onAccentChanged: (String) -> Unit = {},
     active: Boolean = true,
     topTip: (@Composable () -> Unit)? = null,
+    externalDevices: ExternalDevicesState = ExternalDevicesState(),
 ) {
     val context = LocalContext.current
     // 主题/深色偏好与「我的」页共用同一份 coui_ui，避免两处开关不同步。
@@ -279,8 +280,9 @@ fun CouiHomePage(
         if (ledger != null && homeIdentity(repository.state.value) == identity) chargeLedger = ledger
     }
     // 充电中保留曲线面板，电池详情为独立页；历史记录另用专属面板。
-    var chargeSheet by remember(repository) { mutableStateOf(false) }
+    var chargeSheet by remember(identity) { mutableStateOf(false) }
     var chargeHistorySheet by remember(identity) { mutableStateOf(false) }
+    var openHistoryAfterChargeSheet by remember(identity) { mutableStateOf(false) }
     val rangeSnapshot = rememberCouiRangeSnapshot(state, chargeLedger)
     var heroMetric by remember(preferences) { mutableStateOf(CouiHomeInteractionPolicy.metric(preferences.getString("hero_metric", "voltage"))) }
     var versionTaps by remember(identity) { mutableStateOf(CouiVersionTapState()) }
@@ -389,7 +391,7 @@ fun CouiHomePage(
     }
     // 顶栏右侧究竟会出现几颗按钮：警告/消息两颗只在真有异常/未读时才画（无未读时整颗都不渲染），
     // 主题/设置两颗恒在。这里在 CouiPage 之前算好，动作区和标题区共用同一份判断。
-    val unreadCount = state.obj("msg_unread").optInt("noRead", 0).coerceAtLeast(0)
+    val unreadCount = couiVisibleMessageUnread(state)
     val anomalyCount = homeAnomalies(home, state, seatVisibility.hidesStatus).size
     // 只为实际出现的动作预留空间，车名尽量展开，且不会覆盖通知按钮。
     // 尺寸跟随 COUI 组件常量，不能把 40dp 按钮误算成 48dp。
@@ -515,8 +517,6 @@ fun CouiHomePage(
                 state = state,
                 repository = repository,
                 onDismiss = { messageSheet = false },
-                onOpenHistory = { onOpen("notification_history") },
-                pageFeedback = snackbar,
             )
             CouiBottomSheet(
                 show = themeSheet,
@@ -669,6 +669,12 @@ fun CouiHomePage(
                 title = stringResource(R.string.home_charging),
                 subtitle = chargedForMinutes?.let { stringResource(R.string.home_charged_for, homeDuration(it)) },
                 onDismiss = { chargeSheet = false },
+                onDismissFinished = {
+                    if (openHistoryAfterChargeSheet) {
+                        openHistoryAfterChargeSheet = false
+                        chargeHistorySheet = true
+                    }
+                },
             ) {
                 CouiChargeSheetContent(
                     ledger = chargeLedger,
@@ -677,7 +683,7 @@ fun CouiHomePage(
                     currentA = chargeCurrentA,
                     chargedForMinutes = chargedForMinutes,
                     soc = soc,
-                    onOpenHistory = { chargeSheet = false; chargeHistorySheet = true },
+                    onOpenHistory = { openHistoryAfterChargeSheet = true; chargeSheet = false },
                 )
             }
             // 充电记录与电池详情分开：此处只有充电历史及单次记录，不掺健康/OCV。
@@ -984,10 +990,6 @@ fun CouiHomePage(
                     onClick = { chargeSheet = true },
                 )
             }
-            // ---- 上次充电卡（原版 recent-charge-card）：卡头图标+标题+副标题，下面 2 列指标 ----
-            item(key = "last_charge") {
-                CouiRecentChargeCard(repository, state, chargeLedger)
-            }
             // ---- 车辆位置 + 最近骑行：原版 .duo 双列卡 ----
             item(key = "duo") {
                 val ride = state.obj("ride_home")
@@ -1036,31 +1038,14 @@ fun CouiHomePage(
                 }
                 }
             }
-            // 首次充电的车况可能早于账本的首个采样，仍保留充电历史入口。
-            if (CouiHomeLayoutPolicy.showBatteryInfo(state.demo, chargeLedger.sessions.isNotEmpty(), charging)) item(key = "battery_info") {
-                val endSession = chargeLedger.latestEnded
-                val currentSession = chargeLedger.current
-                val cells = buildList {
-                    endSession?.let { add(Triple(stringResource(R.string.home_last_charge), homeRelativeTime(it.toMs), "")) }
-                    endSession?.minutes?.takeIf { it > 0 }?.let { minutes ->
-                        val hours = String.format(Locale.ROOT, "%.1f", minutes / 60.0)
-                        val delta = endSession.socStart?.let { start ->
-                            endSession.socEnd?.takeIf { it > start }?.let { " · ${it - start}%" }
-                        }.orEmpty()
-                        add(Triple(stringResource(R.string.home_charge_duration), stringResource(R.string.chf_charge_hours, hours, delta), ""))
-                    }
-                    if (endSession == null) {
-                        val minutes = chargedForMinutes?.takeIf { charging } ?: currentSession?.minutes
-                        minutes?.let { add(Triple(stringResource(R.string.home_charge_duration), homeDuration(it), "")) }
-                    }
-                    homeNumber(battery, "soh")?.takeIf { it > 0 }?.let {
-                        add(Triple(stringResource(R.string.home_battery_health), homeFormat(it, 0), "%"))
-                    }
-                }
-                HomeBatteryInfoCard(cells = cells, chargingInProgress = endSession == null && charging,
-                    onClick = { chargeHistorySheet = true })
+            item(key = "external_device") {
+                CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
             }
-            // 原版底部只有一行居中灰字（演示样例 · 版本 · 更新时间），刷新在顶栏图标里，不摆大按钮。
+            if (!charging && state.vehicle != null) item(key = "last_charge") {
+                CouiRecentChargeCard(repository, state, chargeLedger, onOpenHistory = { chargeHistorySheet = true })
+            }
+            // 页脚只显示版本和更新时间，刷新沿用顶栏入口。
             item(key = "home_footer") {
                 val updated = homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
                 val footer = buildList {

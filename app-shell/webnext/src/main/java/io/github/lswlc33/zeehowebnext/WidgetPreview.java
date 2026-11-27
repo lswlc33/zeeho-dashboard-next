@@ -17,11 +17,11 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 
 /** 同一份 RemoteViews 离屏渲染；只读设置和缓存，不持有任何桌面发布或控车能力。 */
-final class WidgetPreview implements Application.ActivityLifecycleCallbacks {
+final class WidgetPreview implements Application.ActivityLifecycleCallbacks, AutoCloseable {
     private static final int MAX_PX = 800;
     private static final String SAMPLE_VIN = "PREVIEW-SAMPLE-VIN";
     private static final long SAMPLE_AT = 1792483200000L;
-    private final MainActivity activity;
+    private final Activity activity;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable drawPending = this::renderLatest;
     private long sequence, configurationRevision;
@@ -34,12 +34,12 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks {
     private WidgetTheme.Size observedHostSize;
     private WidgetTheme.HostBounds observedHost;
 
-    WidgetPreview(MainActivity activity) {
+    WidgetPreview(Activity activity) {
         this.activity = activity;
         activity.getApplication().registerActivityLifecycleCallbacks(this);
     }
 
-    private static final class Request {
+    private final class Request {
         final String ticket, actualVin, configuredVin, renderVin, source, caption;
         final int id;
         final long configurationRevision;
@@ -50,6 +50,7 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks {
         final NativeStore.Status status;
         final BaseWidget.Config config;
         final WidgetTheme.HostBounds host;
+        final java.util.List<String> stats;
 
         Request(String ticket, int id, WidgetTheme.Size size, NativeStore.Session session,
                 String actualVin, String configuredVin, boolean dark, BaseWidget.Config config,
@@ -58,6 +59,7 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks {
             this.ticket = ticket; this.id = id; this.size = size; this.session = session;
             this.configurationRevision = configurationRevision;
             this.host = host;
+            this.stats = new java.util.ArrayList<>(NativeStore.widgetStats(activity, id, sizeKey(size)));
             this.actualVin = actualVin; this.configuredVin = configuredVin; this.dark = dark;
             this.config = config; this.status = status; this.source = source; this.caption = caption;
             this.renderVin = "sample".equals(source) ? SAMPLE_VIN : actualVin;
@@ -78,6 +80,10 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks {
                 }
                 if (size == null || id < 0 || (id > 0 && !NativeStore.widgetBound(activity, id))) {
                     result = error(ticket, size == null ? "unknownsize" : "unbound");
+                    return ticket;
+                }
+                if (id > 0 && !requestedSize.equals(boundSize(id))) {
+                    result = error(ticket, "size_changed");
                     return ticket;
                 }
                 NativeStore.Session session = NativeStore.snapshot(activity);
@@ -161,9 +167,25 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks {
             && (r.id == 0 || NativeStore.widgetBound(activity, r.id))
             && r.actualVin.equals(NativeStore.widgetEffectiveVin(activity, r.id))
             && r.configuredVin.equals(NativeStore.widgetVin(activity, r.id))
+            && (r.id == 0 || sizeKey(r.size).equals(boundSize(r.id)))
+            && r.stats.equals(NativeStore.widgetStats(activity, r.id, sizeKey(r.size)))
             && r.dark == BaseWidget.darkFor(activity, r.id)
             && r.config.sameSettings(BaseWidget.configFor(activity, r.id))
             && r.host.same(WidgetTheme.previewBounds(activity, r.id, r.size));
+    }
+
+    private String boundSize(int id) {
+        android.appwidget.AppWidgetProviderInfo info = android.appwidget.AppWidgetManager.getInstance(activity).getAppWidgetInfo(id);
+        return WidgetProviders.sizeForProvider(activity, info == null ? null : info.provider);
+    }
+
+    private static String sizeKey(WidgetTheme.Size size) {
+        switch (size) {
+            case S1: return "1x1";
+            case S2: return "2x2";
+            case W4x2: return "4x2";
+            default: return "4x4";
+        }
     }
 
     private void renderLatest() {
@@ -265,6 +287,7 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks {
             return new JSONObject().put("ticket", r.ticket).put("done", true).put("ok", true)
                 .put("previewOnly", true).put("base64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
                 .put("width", width).put("height", height).put("source", r.source)
+                .put("widgetId", r.id).put("size", sizeKey(r.size))
                 .put("nominalWidth", nominalWidth).put("nominalHeight", nominalHeight)
                 .put("measuredWidth", measuredWidth).put("measuredHeight", measuredHeight)
                 .put("nominalWidthDp", WidgetTheme.widthDp(r.size)).put("nominalHeightDp", WidgetTheme.heightDp(r.size))
@@ -314,8 +337,12 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks {
     }
 
     @Override public void onActivityDestroyed(Activity a) {
-        if (a != activity) return;
+        if (a == activity) close();
+    }
+
+    @Override public void close() {
         synchronized (this) {
+            if (closed) return;
             closed = true;
             drop();
         }

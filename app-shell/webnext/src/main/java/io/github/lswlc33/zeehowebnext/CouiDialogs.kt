@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.unit.dp
 
 /**
@@ -72,6 +74,8 @@ fun CouiBottomSheet(
     onDismiss: () -> Unit,
     onDismissFinished: (() -> Unit)? = null,
     heightFraction: Float? = null,
+    startAction: (@Composable () -> Unit)? = null,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable () -> Unit,
 ) {
     val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
@@ -80,6 +84,7 @@ fun CouiBottomSheet(
             show = show,
             modifier = if (heightFraction == null) Modifier else Modifier.fillMaxHeight(heightFraction),
             title = title,
+            startAction = startAction,
             onDismissRequest = onDismiss,
             onDismissFinished = onDismissFinished,
             showDragHandle = true,
@@ -93,7 +98,7 @@ fun CouiBottomSheet(
             materialStroke = blur != null,
         ) {
             androidx.compose.foundation.layout.Column(
-                Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                Modifier.fillMaxWidth().verticalScroll(scrollState)
                     .padding(bottom = 36.dp),
             ) {
                 if (!subtitle.isNullOrBlank()) {

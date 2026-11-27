@@ -12,6 +12,7 @@
 - **行程与用车记录**：浏览骑行统计、单次行程、充电记录与胎压历史。
 - **电池信息**：查看电池健康估算、容量、周期历史、OCV 和充电详情。估算依赖有效记录，样本不足时可能不显示结果，不应替代专业检测。
 - **车辆与车机工具**：按车型和车辆能力使用车辆设置、音效、壁纸、NFC、分享、投屏及相关工具；并非所有车辆或固件都支持全部功能。
+- **蓝牙外设**：在「车辆设置 → 智能外设 → 连接外部设备」发现并确认电量计或 BMS 家族，连接后查看电压、电流、功率、单体压差、温度和充放状态；爱车页停车卡下方同步显示六项数据。记住一个设备后，在应用前台启动或重新进入前台时自动尝试重连；后台会释放连接，不承诺后台持续采集。当前只读适配 ANT、彦阳 B 协议、嘉佰达、极空 JK02/JK04、蓝宝、陆行，型号间可回传字段不同；不支持或未知字段显示「—」。其他家族仅提供识别提示，识别不等于协议验证，真实外设兼容性仍需联调。
 - **账号与任务**：管理显式添加的账号、查看消息和可用任务，并管理壁纸、车辆模型等内容。
 - **后台同步**：由用户主动开启，可按需设置通知、系统后台权限；root 增强需要用户发起授权，不是应用运行的前提。
 
@@ -50,6 +51,8 @@
 | [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务与并发 | 1.11.0 | 运行时 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt) |
 | [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | 共享数据的 JSON 编解码 | 1.12.0 | 运行时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Ktor](https://github.com/ktorio/ktor) | 共享模块 HTTP 客户端及 JVM OkHttp 引擎 | 3.6.1 | 运行时 | [Apache-2.0](https://github.com/ktorio/ktor/blob/3.6.1/LICENSE) |
+
+外设家族识别及部分只读协议移植自麻衣 BMS（maibms / ant_bms_open，Copyright © 2026 lswlc33），采用 MIT 许可证；属于适配源码，不是新增 Gradle 依赖。完整许可随 APK 的 `assets/third-party-notices/maibms-MIT.txt` 分发。
 
 `native-shared` 是本项目维护的共享业务模块，不是第三方库。发布安装包时还应检查最终 APK 的完整依赖及许可证声明；上表不是传递依赖的完整 SBOM。
 

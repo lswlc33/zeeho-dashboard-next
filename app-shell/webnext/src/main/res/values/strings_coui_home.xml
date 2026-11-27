@@ -151,4 +151,6 @@
     <string name="home_settings_count">共 %1$d 个账号</string>
     <string name="home_topbar_anomaly">车辆异常</string>
     <string name="home_msg_read_failed">一键已读失败，请重试</string>
+    <string name="home_msg_read_row">已读</string>
+    <string name="home_msg_unread_row">未读</string>
 </resources>

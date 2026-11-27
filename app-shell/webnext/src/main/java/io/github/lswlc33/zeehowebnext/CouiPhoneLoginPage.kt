@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.util.Base64
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,17 +30,32 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.InputView
 import io.github.suqi8.coui.kmp.basic.LoadingButton
@@ -74,8 +91,8 @@ private data class PhoneCaptcha(
  * 手机号登录表单（原版 credentialFlow 的 phone 方式）。
  *
  * 从旧的「手机号登录」整页里抽出来，作为「添加账号」页的第二个页签内容：
- * 手机号 → 拼图验证 → 短信验证码 → 登录并验证账号。真实手势才会被官方服务接受，
- * 所以这里保留滑块与轨迹上报（不接受任何模拟轨迹）。
+ * 手机号 → 拼图验证 → 短信验证码 → 登录并验证账号。触摸和显式调节都只记录
+ * 实际用户输入，官方服务仍是拼图是否通过的唯一判据。
  */
 @Composable
 internal fun PhoneLoginSection(
@@ -141,7 +158,7 @@ internal fun PhoneLoginSection(
 
     fun sendSms(track: JSONArray, start: Long, end: Long) {
         val picture = captcha ?: return
-        if (busy || track.length() < 2 || track.length() > 4096) return
+        if (busy || !isPageCurrent() || track.length() < 2 || track.length() > 4096) return
         val run = ++generation
         val capturedPhone = phone
         busy = true
@@ -299,24 +316,74 @@ internal fun PhoneLoginSection(
 @Composable
 private fun PhoneCaptchaSlider(captcha: PhoneCaptcha, enabled: Boolean, onSubmit: (JSONArray, Long, Long) -> Unit) {
     var left by remember(captcha.id) { mutableFloatStateOf(0f) }
+    var adjustment by remember(captcha.id) { mutableStateOf<CouiCaptchaAdjustment?>(null) }
+    var canSubmit by remember(captcha.id) { mutableStateOf(false) }
+    var touching by remember(captcha.id) { mutableStateOf(false) }
+    var focused by remember(captcha.id) { mutableStateOf(false) }
+    val sliderFocus = remember(captcha.id) { FocusRequester() }
     val latestSubmit by rememberUpdatedState(onSubmit)
     val maxLeft = (720f - captcha.stripWidth).coerceAtLeast(0f)
+    val maxStep = maxLeft.roundToInt()
     val background = remember(captcha) { captcha.background.asImageBitmap() }
     val piece = remember(captcha) { captcha.piece.asImageBitmap() }
     val description = stringResource(R.string.cat_captcha_image)
+    val adjustmentLabel = stringResource(R.string.cat_captcha_position)
+    val stepLeft = stringResource(R.string.cat_captcha_step_left)
+    val stepRight = stringResource(R.string.cat_captcha_step_right)
     val primary = COUITheme.colorScheme.primary
+    fun moveTo(target: Float): Boolean {
+        val current = adjustment ?: return false
+        if (!enabled || touching || !target.isFinite() || !current.move(target.roundToInt(), SystemClock.uptimeMillis())) return false
+        left = current.position.toFloat()
+        canSubmit = current.canSubmit
+        return true
+    }
     Canvas(Modifier.fillMaxWidth().aspectRatio(2f).semantics { contentDescription = description }) {
         drawImage(background, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
         drawImage(piece, dstOffset = IntOffset((left * size.width / 720f).roundToInt(), 0),
             dstSize = IntSize((captcha.stripWidth * size.width / 720f).roundToInt(), size.height.roundToInt()))
     }
     Spacer(Modifier.height(12.dp))
-    Box(Modifier.fillMaxWidth().height(48.dp).background(primary.copy(alpha = 0.12f))
+    val adjusting = enabled && !touching && adjustment != null
+    LaunchedEffect(adjusting) { if (adjusting) sliderFocus.requestFocus() }
+    Box(Modifier.fillMaxWidth().height(48.dp).background(primary.copy(alpha = if (focused) 0.25f else 0.12f))
+        .then(if (adjusting) Modifier
+            .semantics {
+                contentDescription = adjustmentLabel
+                progressBarRangeInfo = ProgressBarRangeInfo(left, 0f..maxStep.toFloat(), (maxStep - 1).coerceAtLeast(0))
+                setProgress { moveTo(it) }
+                customActions = listOf(
+                    CustomAccessibilityAction(stepLeft) { moveTo(left - 1f) },
+                    CustomAccessibilityAction(stepRight) { moveTo(left + 1f) },
+                )
+            }
+            .focusRequester(sliderFocus)
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                val direction = when (event.key) {
+                    Key.DirectionLeft -> -1
+                    Key.DirectionRight -> 1
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) {
+                    val step = if (event.isShiftPressed) 1f else 8f
+                    moveTo(left + direction * step)
+                }
+                true
+            }
+            .focusable() else Modifier)
         .pointerInput(captcha.id, enabled) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 down.consume()
+                if (adjustment != null) {
+                    adjustment = null
+                    canSubmit = false
+                    left = 0f
+                }
+                focused = false
+                touching = true
                 val initialX = down.position.x
                 val initialLeft = left
                 val started = System.currentTimeMillis()
@@ -326,25 +393,59 @@ private fun PhoneCaptchaSlider(captcha: PhoneCaptcha, enabled: Boolean, onSubmit
                     track.put(JSONObject().put("t", (uptime - origin).coerceAtLeast(0))
                         .put("type", kind).put("x", left.roundToInt()).put("y", captcha.pieceY))
                 }
-                record("down", origin)
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    left = (initialLeft + (change.position.x - initialX) * 720f / size.width.coerceAtLeast(1)).coerceIn(0f, maxLeft)
-                    if (!change.pressed) {
-                        record("up", change.uptimeMillis)
+                try {
+                    record("down", origin)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        left = (initialLeft + (change.position.x - initialX) * 720f / size.width.coerceAtLeast(1)).coerceIn(0f, maxLeft)
+                        if (!change.pressed) {
+                            record("up", change.uptimeMillis)
+                            change.consume()
+                            if (track.length() <= 4096) latestSubmit(track, started, System.currentTimeMillis())
+                            break
+                        }
+                        if (track.length() >= 4095) break
+                        record("move", change.uptimeMillis)
                         change.consume()
-                        if (track.length() <= 4096) latestSubmit(track, started, System.currentTimeMillis())
-                        break
                     }
-                    if (track.length() >= 4095) break
-                    record("move", change.uptimeMillis)
-                    change.consume()
+                } finally {
+                    touching = false
                 }
             }
         }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize()) { drawRect(primary.copy(alpha = 0.2f), size = size.copy(width = size.width * (if (maxLeft > 0) left / maxLeft else 0f))) }
-        Text(stringResource(R.string.cat_captcha_drag), style = COUITheme.textStyles.bodyM)
+        if (adjusting) {
+            Text(stringResource(R.string.cat_captcha_position_value, left.roundToInt(), maxStep), style = COUITheme.textStyles.bodyM)
+        } else {
+            Text(stringResource(R.string.cat_captcha_drag), style = COUITheme.textStyles.bodyM)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    val active = adjustment
+    Button(
+        enabled = enabled && !touching && (active == null || canSubmit),
+        onClick = {
+            if (enabled && !touching) {
+                val current = adjustment
+                if (current == null) {
+                    left = 0f
+                    adjustment = CouiCaptchaAdjustment(System.currentTimeMillis(), SystemClock.uptimeMillis(), maxStep)
+                } else {
+                    current.finish(SystemClock.uptimeMillis())?.let { samples ->
+                        canSubmit = false
+                        val track = JSONArray()
+                        samples.forEach { sample ->
+                            track.put(JSONObject().put("t", sample.elapsed).put("type", sample.type)
+                                .put("x", sample.x).put("y", captcha.pieceY))
+                        }
+                        latestSubmit(track, current.startTime, System.currentTimeMillis())
+                    }
+                }
+            }
+        },
+    ) {
+        Text(stringResource(if (active == null) R.string.cat_captcha_adjust else R.string.cat_captcha_submit))
     }
 }
 

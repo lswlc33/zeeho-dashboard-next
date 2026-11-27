@@ -26,6 +26,8 @@
     <string name="map_address_return">回到车辆位置</string>
     <string name="map_no_points">暂无有效定位点</string>
     <string name="map_vehicle_actions">车辆操作</string>
+    <string name="map_basemap_unavailable">底图加载失败，不影响已有位置标记。</string>
+    <string name="map_basemap_retry">重试加载底图</string>
     <string name="map_action_navigate">导航</string>
     <string name="map_action_horn">鸣笛</string>
     <string name="map_action_unlock">开锁</string>

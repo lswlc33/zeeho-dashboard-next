@@ -1,6 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -109,6 +109,9 @@ fun CouiHistoryPage(
     repository: CouiRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    rideDate: String? = null,
+    onOpenRideDay: (String) -> Unit = {},
+    onOpenRideTrip: (String, String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
@@ -129,10 +132,12 @@ fun CouiHistoryPage(
     // ---- 骑行记录（原版 public/js/app/ride.js）：月 / 近一年 两个 tab + 点某天进日视图 ----
     // 原版是「按月」「近一年」两个独立视图，各自缓存；月度汇总优先用 analyse 的字段，
     // 没有 analyse 才按逐日累加兜底（见 model.js rideRecords）。
-    var rideView by remember(id, identity) { mutableStateOf("month") }
-    var rideMonth by remember(id, identity) { mutableStateOf(LocalDate.now().toString().take(7).replace('-', '.')) }
-    var rideShowZero by remember(id, identity) { mutableStateOf(false) }
-    var rideDay by remember(id, identity) { mutableStateOf<String?>(null) }
+    val rideDay = remember(rideDate) { rideDate?.let(::historyDay) }
+    var rideView by rememberSaveable(id, identity) { mutableStateOf("month") }
+    var rideMonth by rememberSaveable(id, identity, rideDay) {
+        mutableStateOf((rideDay ?: LocalDate.now()).toString().take(7).replace('-', '.'))
+    }
+    var rideShowZero by rememberSaveable(id, identity) { mutableStateOf(false) }
     var rideRefresh by remember(id, identity) { mutableIntStateOf(0) }
     var rideMonthData by remember(id, identity) { mutableStateOf(RideMonthData()) }
     var rideMonthReady by remember(id, identity) { mutableStateOf(false) }
@@ -153,21 +158,6 @@ fun CouiHistoryPage(
     var rideMonthLoaded by remember(id, identity) { mutableStateOf("") }
     var rideMonthRefreshed by remember(id, identity) { mutableIntStateOf(-1) }
     var rideYearRefreshed by remember(id, identity) { mutableIntStateOf(-1) }
-    // 原版 renderRideTrip 那次弹层走独立页：点「行程」里的某一段跳进去，返回时停在原地。
-    // 这里把它做成「二级页」：列表始终在场，单段详情以滑入动画覆盖其上（见下方 AnimatedVisibility），
-    // 返回滑出即回到列表，日期/分页状态不丢，且返回用的是详情页自己的顶栏 onBack。
-    var openedTrip by remember(id, identity) { mutableStateOf<Pair<String, String>?>(null) }
-    val rideTarget = openedTrip
-    // 日视图是月视图之上的一层（原版 RIDE.day），系统返回先回月视图。
-    // 详情页打开期间这条返回让位给详情页自己的 BackHandler，避免两级返回互相抢夺。
-    BackHandler(enabled = id == "ride" && rideDay != null && rideTarget == null) { rideDay = null }
-
-    // 月数据换了（翻月/换车）就可能没有原来那天，原版这时直接退回月视图而不是停在空日页。
-    LaunchedEffect(rideDay, rideMonthData) {
-        val picked = rideDay
-        if (picked != null && rideMonthData.ok && rideMonthData.rows.none { it.date == picked }) rideDay = null
-    }
-
     LaunchedEffect(id, identity, range, refresh) {
         if (state.vehicle == null) return@LaunchedEffect
         loading = true
@@ -301,7 +291,7 @@ fun CouiHistoryPage(
         try {
             // ride_track 的 startDateTime 用 {date_dash}、startTime 用 {month_dash}；
             // 不显式给月份时 month_dash 会退回「今天所在的月」，翻老月份时就会取错区间。
-            val values = mapOf("date_dash" to target, "month" to rideMonth, "page" to "1", "pageSize" to "20")
+            val values = mapOf("date_dash" to target.toString(), "month" to rideMonth, "page" to "1", "pageSize" to "20")
             val reply = repository.call("ride_track", values)
             if (historyIdentity(repository.state.value) != identity) return@LaunchedEffect
             if (reply.ok) rideTrips = rideTrackTrips(reply.data) else rideTripsFailed = true
@@ -316,10 +306,11 @@ fun CouiHistoryPage(
     }
 
     // 日视图当天行（月数据里按日期查）：同时供标题与内容分支使用，避免重复计算。
-    val rideDayRow = if (id == "ride") rideDay?.let { picked -> rideMonthData.rows.firstOrNull { it.date == picked } } else null
+    val rideDayRow = rideDay?.let { picked -> rideMonthData.rows.firstOrNull { historyDay(it.date) == picked } }
     val title = when {
         // 日视图把当天日期放进顶栏标题，省掉页面内那条自绘「返回 + 刷新」头；返回交给顶栏 onBack。
         rideDayRow != null -> "${rideDayRow.mmdd} ${rideDayRow.wd}"
+        rideDay != null -> DateTimeFormatter.ofPattern("MM.dd EEE").format(rideDay)
         id == "charge" -> stringResource(R.string.ch_charge_title)
         id == "ride" -> stringResource(R.string.ch_ride_title)
         id == "tire" -> stringResource(R.string.ch_tire_title)
@@ -328,20 +319,20 @@ fun CouiHistoryPage(
     // 顶栏刷新：骑行页刷新当前这一层（日视图刷当天行程、月/年刷新对应视图），其余页走通用刷新。
     val triggerRefresh: () -> Unit = {
         when (id) {
-            "ride" -> if (rideDay != null) rideTripsRefresh++ else rideRefresh++
+            "ride" -> {
+                rideRefresh++
+                if (rideDay != null) rideTripsRefresh++
+            }
             else -> refresh++
         }
     }
     val (pullBusy, onPullRefresh) = rememberCouiPullRefresh(
         loading || rideMonthLoading || rideYearLoading || rideTripsLoading, triggerRefresh,
     )
-    // 顶栏返回：骑行日视图先回月视图（不再在页面里自绘返回按钮），其余直接退出本页。
-    val handleBack: () -> Unit = { if (id == "ride" && rideDay != null) rideDay = null else onBack() }
-    Box(modifier) {
     CouiPage(
         title = title,
-        modifier = Modifier.fillMaxSize(),
-        onBack = handleBack,
+        modifier = modifier,
+        onBack = onBack,
         actions = {
             // 刷新统一放顶栏（用户要求取消按钮式刷新）；整页同时支持下拉刷新。
             IconButton(onClick = triggerRefresh, enabled = !pullBusy) {
@@ -495,8 +486,7 @@ fun CouiHistoryPage(
                 val monthModel = rideMonthData
                 // 复用顶部算好的当天行（同一份月数据），标题也用它。
                 val dayRow = rideDayRow
-                // 找不到那天（月数据还没回来或换了月份）就按月视图画，不留一页空白。
-                val dayView = dayRow != null
+                val dayView = rideDay != null
                 if (!dayView) {
                     item(key = "ride_toolbar") {
                         RideToolbar(
@@ -504,7 +494,7 @@ fun CouiHistoryPage(
                             month = rideMonth,
                             currentMonth = currentMonth,
                             showMonthBar = rideView == "month",
-                            onView = { rideView = it; rideDay = null },
+                            onView = { rideView = it },
                             onMonth = { rideMonth = it },
                             onRefresh = { rideRefresh++ },
                         )
@@ -514,10 +504,10 @@ fun CouiHistoryPage(
                     item(key = "ride_need_vehicle") {
                         RideStateCard(stringResource(R.string.ch_need_vehicle))
                     }
-                } else if (dayRow != null) {
+                } else if (rideDay != null) {
                     // ---------------- 日视图（原版 renderRideDay） ----------------
                     // 不再画页面内的「返回 + 刷新」头：日期已进顶栏标题，返回与刷新统一走顶栏。
-                    item(key = "ride_day_primary") {
+                    if (dayRow != null) item(key = "ride_day_primary") {
                         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 RideMetricCell(stringResource(R.string.rd_mileage), rideFixed1(dayRow.mile),
@@ -527,7 +517,7 @@ fun CouiHistoryPage(
                             }
                         }
                     }
-                    item(key = "ride_day_secondary") {
+                    if (dayRow != null) item(key = "ride_day_secondary") {
                         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 RideMetricCell(stringResource(R.string.ch_max_speed), rideNumber(dayRow.maxSpeed),
@@ -542,22 +532,22 @@ fun CouiHistoryPage(
                     item(key = "ride_day_trips_head") { RideSectionTitle(stringResource(R.string.ch_ride_trips)) }
                     item(key = "ride_day_trips") {
                         RideTripsBlock(
-                            row = dayRow,
+                            noRide = dayRow?.mile == 0.0,
                             trips = rideTrips,
                             ready = rideTripsReady,
                             failed = rideTripsFailed,
                             loading = rideTripsLoading,
                             onRetry = { rideTripsRefresh++ },
-                            onOpen = { trip -> openedTrip = rideDay.orEmpty().replace('.', '-') to tripKey(trip) },
+                            onOpen = { trip -> onOpenRideTrip(rideDay.toString(), tripKey(trip)) },
                         )
                     }
                     // 「小时分布」折叠（原版 rideFold）：24 格，一格一小时。
                     item(key = "ride_day_hours") {
-                        var open by remember(dayRow.date) { mutableStateOf(false) }
+                        var open by rememberSaveable(rideDay) { mutableStateOf(false) }
                         val buckets = remember(rideTrips) { rideHourBuckets(rideTrips) }
                         RideFold(title = stringResource(R.string.ch_hour_split), open = open, onToggle = { open = !open }) {
                             val hint = when {
-                                dayRow.mile <= 0 -> stringResource(R.string.ch_ride_no_ride_day)
+                                dayRow?.mile == 0.0 && rideTrips.isEmpty() -> stringResource(R.string.ch_ride_no_ride_day)
                                 rideTrips.isNotEmpty() -> null
                                 rideTripsFailed -> stringResource(R.string.ch_ride_hour_failed)
                                 rideTripsReady -> stringResource(R.string.ch_ride_hour_empty)
@@ -570,8 +560,8 @@ fun CouiHistoryPage(
                         }
                     }
                     // 「更多统计」折叠：占本月% / 急加速 / 急刹车 / 压弯 / 碳贡献。
-                    item(key = "ride_day_more") {
-                        var open by remember(dayRow.date) { mutableStateOf(false) }
+                    if (dayRow != null) item(key = "ride_day_more") {
+                        var open by rememberSaveable(rideDay) { mutableStateOf(false) }
                         val shareRaw = if (monthModel.mile > 0) dayRow.mile / monthModel.mile * 100 else 0.0
                         val share = kotlin.math.round(shareRaw).toInt()
                         val carbon = remember(rideTrips) { rideCarbon(rideTrips) }
@@ -602,7 +592,7 @@ fun CouiHistoryPage(
                         item(key = "ride_year_heat") { RideYearHeatCard(rideYearData) }
                         item(key = "ride_year_bars") {
                             RideYearBarsCard(rideYearData.per) { pickedMonth ->
-                                rideMonth = pickedMonth; rideView = "month"; rideDay = null
+                                rideMonth = pickedMonth; rideView = "month"
                             }
                         }
                     }
@@ -636,12 +626,7 @@ fun CouiHistoryPage(
                                     model = monthModel,
                                     showZero = rideShowZero,
                                     onToggle = { rideShowZero = !rideShowZero },
-                                    onOpen = { picked ->
-                                        rideDay = picked
-                                        rideTrips = emptyList()
-                                        rideTripsReady = false
-                                        rideTripsFailed = false
-                                    },
+                                    onOpen = { picked -> historyDay(picked)?.let { onOpenRideDay(it.toString()) } },
                                 )
                             }
                         }
@@ -697,30 +682,6 @@ fun CouiHistoryPage(
             }
             else -> item(key = "unsupported") { HistoryCard { item { BasicComponent(summary = stringResource(R.string.ch_no_samples)) } } }
         }
-    }
-    // 单段详情二级页：从右侧滑入覆盖列表，返回时滑出；列表本身不销毁，回来即原样。
-    // 这里用 AnimatedVisibility 做二级页转场（不新增路由 id，权限在 CouiDashboard 的 "ride" 路由下）。
-    androidx.compose.animation.AnimatedVisibility(
-        visible = id == "ride" && rideTarget != null,
-        enter = androidx.compose.animation.slideInHorizontally(
-            animationSpec = androidx.compose.animation.core.tween(280)) { it } +
-            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
-        exit = androidx.compose.animation.slideOutHorizontally(
-            animationSpec = androidx.compose.animation.core.tween(240)) { it } +
-            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)),
-    ) {
-        val target = rideTarget
-        if (target != null) {
-            BackHandler { openedTrip = null }
-            CouiRideDetailPage(
-                date = target.first,
-                tripKey = target.second,
-                repository = repository,
-                onBack = { openedTrip = null },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
     }
 }
 
@@ -1302,7 +1263,7 @@ private fun RideDailySection(
 /** 行程段列表（原版 tripRow）：时间段 + 时长/最高车速 + 里程 + 箭头。 */
 @Composable
 private fun RideTripsBlock(
-    row: RideDayRow,
+    noRide: Boolean,
     trips: List<JSONObject>,
     ready: Boolean,
     failed: Boolean,
@@ -1312,7 +1273,7 @@ private fun RideTripsBlock(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
-            row.mile <= 0 -> RideStateCard(stringResource(R.string.ch_ride_no_ride_day))
+            noRide && trips.isEmpty() -> RideStateCard(stringResource(R.string.ch_ride_no_ride_day))
             !ready -> RideStateCard(stringResource(R.string.ch_ride_loading_trips))
             failed && trips.isEmpty() -> RideStateCard(stringResource(R.string.ch_ride_trips_failed),
                 warning = true, onRetry = onRetry)

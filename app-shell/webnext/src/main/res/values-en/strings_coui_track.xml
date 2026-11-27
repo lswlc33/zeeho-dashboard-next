@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ctr_preparing">Preparing track…</string>
+    <string name="ctr_map_accessibility">Trip track with %1$d valid points. Pinch to zoom or drag to pan.</string>
+    <string name="ctr_map_hint">Pinch to zoom; drag to pan. Dashed sections mark gaps; dots mark start and end.</string>
+    <string name="ctr_zoom_out">Zoom out</string>
+    <string name="ctr_fit">Fit trip</string>
+    <string name="ctr_zoom_in">Zoom in</string>
+    <string name="ctr_play">Play</string>
+    <string name="ctr_pause">Pause</string>
+    <string name="ctr_replay">Replay</string>
+    <string name="ctr_rate_value">%1$s× speed</string>
+    <string name="ctr_progress">Playback progress</string>
+    <string name="ctr_elapsed">%1$s / %2$s</string>
+    <string name="ctr_preview_only">Track preview</string>
+    <string name="ctr_gap">No valid location for this interval</string>
+    <string name="ctr_interpolated">Current time (interpolated between samples)</string>
+    <string name="ctr_observed">Current sample</string>
+    <string name="ctr_time">Time: %1$s</string>
+    <string name="ctr_speed">Speed: %1$s km/h</string>
+    <string name="ctr_distance">Cumulative distance: %1$s m</string>
+    <string name="ctr_no_timeline">Too few valid millisecond timestamps for playback. Zoom and pan remain available; point counts are never used as a clock.</string>
+    <string name="ctr_incomplete">Some timestamps or locations are missing, repeated, out of order or invalid. Dashed gaps have no estimated position; unavailable metrics remain unknown.</string>
+    <string name="ctr_simplified">%1$d valid points; preview uses %2$d vertices. Playback retains the full valid timeline.</string>
+    <string name="ctr_truncated">Track exceeds the safety limit. Only the %1$d valid points read so far are shown.</string>
+    <string name="ctr_map_loading">Loading basemap · local track available</string>
+    <string name="ctr_map_offline">Basemap unavailable · local track still supports zoom and playback</string>
+    <string name="ctr_title">Track playback</string>
+    <string name="ctr_open_summary">Open the full-screen map to explore and replay this trip</string>
+    <string name="ctr_time_label">Current time</string>
+    <string name="ctr_speed_label">Speed</string>
+    <string name="ctr_distance_label">Distance</string>
+    <string name="ctr_meters">%1$s m</string>
+</resources>

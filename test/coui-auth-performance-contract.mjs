@@ -67,10 +67,6 @@ put(pkg+'/AccountBackupCodec.java',readFileSync(path.join(source,'AccountBackupC
 const boundaries = put('AccountNameBoundaries.kt',String.raw`package io.github.lswlc33.zeehowebnext
 import android.content.Context
 import org.json.JSONObject
-internal class CouiApi : CouiTransport {
- data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false)
- override suspend fun execute(request:Request)=CouiReply(code="OFFLINE")
-}
 internal object BuildConfig {const val DEBUG=true}
 internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;
  const val cauth_cancelled=3;const val cauth_already_running=4;const val cauth_timeout=5
@@ -106,12 +102,14 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
- 'CouiRepository.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+ 'CouiRepository.kt','CouiApi.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,path.join(root,'test/CouiAuthPerformanceContract.kt')]},
  {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiAuthPerformanceContractKt',path.join(temp,'fixtures')]},
+ {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiRequestStabilityContractKt',path.join(temp,'stability')]},
 ];
+commands[1].args.push(path.join(root,'test/CouiRequestStabilityContract.kt'));
 if (process.argv[2]==='--prepare') {
  assert.ok(process.argv[3],'Provide command manifest');writeFileSync(process.argv[3],JSON.stringify({temp,commands},null,2));
  console.log('Prepared auth performance production regression:',process.argv[3]);

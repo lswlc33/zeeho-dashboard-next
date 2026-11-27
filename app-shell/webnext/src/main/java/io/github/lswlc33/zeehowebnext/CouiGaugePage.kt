@@ -1,0 +1,234 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.text.NumberFormat
+
+private fun gaugeIdentity(state: CouiState): List<Any?> {
+    val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
+    return listOf(state.accountEpoch, state.vehicleEpoch, state.currentAccountId, state.selectedVin,
+        state.account?.token, state.account?.userid, owner?.id, owner?.token, owner?.userid, state.demo)
+}
+
+/** 前台、当前账号与车辆的真实 BLE1 仪表。权限返回和回前台只重查环境，不自动连接。 */
+@Composable
+fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val app = context.applicationContext
+    val state by repository.state.collectAsState()
+    val identity = gaugeIdentity(state)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    val main = remember { Handler(Looper.getMainLooper()) }
+    var session by remember { mutableStateOf<CouiGaugeSession?>(null) }
+    var projection by remember(identity) { mutableStateOf<JSONObject?>(null) }
+    var attempt by remember { mutableLongStateOf(0L) }
+    var preparing by remember(identity) { mutableStateOf(false) }
+    var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var environmentRevision by remember { mutableIntStateOf(0) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val permission = environmentRevision.let {
+        Build.VERSION.SDK_INT < 31 || app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    }
+    val bluetooth = environmentRevision.let {
+        permission && runCatching { app.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true }.getOrDefault(false)
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { environmentRevision++ }
+    val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { environmentRevision++ }
+    fun stop() {
+        attempt++
+        session?.close(); session = null
+        preparing = false
+        projection = null
+    }
+    DisposableEffect(identity, lifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (!resumed) stop() else environmentRevision++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); stop() }
+    }
+    LaunchedEffect(resumed, identity) {
+        while (resumed) { delay(1000); now = System.currentTimeMillis(); environmentRevision++ }
+    }
+    LaunchedEffect(permission, bluetooth) {
+        if ((!permission || !bluetooth) && session != null) stop()
+    }
+    val linked = CouiGaugePolicy.linked(projection) && resumed
+    val view = LocalView.current
+    DisposableEffect(view, linked) {
+        val previous = view.keepScreenOn
+        if (linked) view.keepScreenOn = true
+        onDispose { if (linked) view.keepScreenOn = previous }
+    }
+    BackHandler { stop(); onBack() }
+    val busy = preparing || projection?.optBoolean("busy") == true
+    fun connect() {
+        if (busy || !resumed || !permission || !bluetooth) return
+        stop()
+        preparing = true
+        val serial = attempt
+        scope.launch {
+            val frame = withContext(Dispatchers.IO) { runCatching { NativeStore.snapshot(app) }.getOrNull() }
+            if (serial != attempt || !resumed || gaugeIdentity(repository.state.value) != identity) return@launch
+            if (frame == null) {
+                preparing = false
+                projection = InductiveKeyManager.json("state", "error", "reason", "initialization_failed")
+                return@launch
+            }
+            if (!couiWidgetIdentityMatches(state, frame) || NativeStore.receiptState(frame) != 1) {
+                preparing = false
+                projection = InductiveKeyManager.json("state", "stale_session")
+                return@launch
+            }
+            val held = CouiGaugeSession(app, frame, {
+                val current = repository.state.value
+                gaugeIdentity(current) == identity && couiWidgetIdentityMatches(current, frame)
+            }, { value ->
+                main.post {
+                    if (attempt == serial && resumed && gaugeIdentity(repository.state.value) == identity) {
+                        preparing = false
+                        projection = if (NativeStore.receiptState(frame) == 1) value
+                            else InductiveKeyManager.json("state", "stale_session")
+                    }
+                }
+            })
+            session = held
+            held.start()
+        }
+    }
+    val status = if (!resumed) R.string.cg_disconnected else if (preparing) R.string.cg_verifying else gaugeStatus(projection, now)
+    val unknown = stringResource(R.string.cg_unknown)
+    val format = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1; isGroupingUsed = false } }
+    fun reading(key: String): String = CouiGaugePolicy.metric(projection, key, now)?.let { format.format(it) } ?: unknown
+    CouiPage(title = stringResource(R.string.cg_title), modifier = modifier, onBack = { stop(); onBack() }) {
+        item(key = "connection") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { BasicComponent(title = state.vehicle?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cg_vehicle),
+                        summary = stringResource(status)) }
+                    if (!permission) item {
+                        BasicComponent(title = stringResource(R.string.cg_permission), summary = stringResource(R.string.cg_permission_note),
+                            enabled = resumed, onClick = { if (Build.VERSION.SDK_INT >= 31) permissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) })
+                    }
+                    if (permission && !bluetooth) item {
+                        BasicComponent(title = stringResource(R.string.cg_bluetooth), summary = stringResource(R.string.cg_bluetooth_note),
+                            enabled = resumed, onClick = { runCatching { bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) } })
+                    }
+                    item { BasicComponent(title = stringResource(if (linked || busy) R.string.cg_disconnect else R.string.cg_connect),
+                        summary = stringResource(R.string.cg_read_only),
+                        enabled = resumed && (linked || busy || (permission && bluetooth && state.vehicle != null && !state.demo)),
+                        onClick = { if (linked || busy) stop() else connect() }) }
+                    if (projection?.optString("state") == "error") item {
+                        BasicComponent(title = stringResource(R.string.cg_connection_failed), summary = stringResource(gaugeFailure(projection?.optString("reason").orEmpty())))
+                    }
+                    if (!permission) item {
+                        BasicComponent(title = stringResource(R.string.cg_open_settings), enabled = resumed, onClick = {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        })
+                    }
+                }
+            }
+        }
+        item(key = "speed") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.cg_speed), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    Text(reading("speedKph"), style = COUITheme.textStyles.bodyM.copy(fontSize = 64.sp, lineHeight = 76.sp, fontWeight = FontWeight.Medium),
+                        color = if (CouiGaugePolicy.metric(projection, "speedKph", now) != null) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelTertiary)
+                    Text(stringResource(R.string.cg_speed_unit), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    Text(stringResource(R.string.cg_speed_note), modifier = Modifier.padding(top = 12.dp),
+                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                }
+            }
+        }
+        item(key = "telemetry") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { BasicComponent(title = stringResource(R.string.cg_soc), summary = stringResource(R.string.cg_value_percent, reading("socPercent"))) }
+                    item { BasicComponent(title = stringResource(R.string.cg_voltage), summary = stringResource(R.string.cg_value_voltage, reading("voltageV"))) }
+                    item { BasicComponent(title = stringResource(R.string.cg_temperature), summary = stringResource(R.string.cg_value_temp, reading("tempC"))) }
+                    item { BasicComponent(title = stringResource(R.string.cg_power_raw), summary = reading("powerDeltaRaw")) }
+                    item { BasicComponent(title = stringResource(R.string.cg_mode_raw), summary = reading("modeRaw")) }
+                    item { BasicComponent(summary = stringResource(R.string.cg_raw_note)) }
+                }
+            }
+        }
+        item(key = "evidence") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { BasicComponent(title = stringResource(R.string.cg_period), summary = stringResource(if (linked && projection?.optBoolean("telemetryRunning") == true) R.string.cg_period_active else R.string.cg_not_active)) }
+                    item { BasicComponent(title = stringResource(R.string.cg_dash), summary = stringResource(when {
+                        !linked -> R.string.cg_not_active
+                        projection?.optBoolean("dashConfirmed") == true -> R.string.cg_acknowledged
+                        projection?.optBoolean("dashRunning") == true -> R.string.cg_requested
+                        else -> R.string.cg_not_active
+                    })) }
+                    item { BasicComponent(summary = stringResource(R.string.cg_fresh_note)) }
+                }
+            }
+        }
+    }
+}
+
+private fun gaugeStatus(value: JSONObject?, now: Long): Int = when (CouiGaugePolicy.status(value, now)) {
+    "idle" -> R.string.cg_idle
+    "refreshing", "initializing" -> R.string.cg_verifying
+    "connecting", "discovering", "authenticating", "bonding", "connected" -> R.string.cg_connecting
+    "subscribing", "dash_starting" -> R.string.cg_subscribing
+    "live" -> R.string.cg_live
+    "expired" -> R.string.cg_expired
+    "awaiting_sample" -> R.string.cg_waiting_sample
+    "unconfirmed" -> R.string.cg_unconfirmed
+    "stale_session" -> R.string.cg_stale
+    "error" -> R.string.cg_connection_failed
+    else -> R.string.cg_disconnected
+}
+
+private fun gaugeFailure(reason: String): Int = when (reason) {
+    "permission_denied" -> R.string.cg_permission_note
+    "bluetooth_disabled", "bluetooth_unavailable" -> R.string.cg_bluetooth_note
+    "transport_busy" -> R.string.cg_transport_busy
+    "owner_not_verified" -> R.string.cg_owner_failed
+    "refresh_required", "cloud_auth_expired", "renew_auth_expired" -> R.string.cg_auth_expired
+    "material_encoding", "missing_bluetooth_address", "invalid_vehicle_data" -> R.string.cg_material_failed
+    "stale_session" -> R.string.cg_stale
+    else -> R.string.cg_retry_note
+}

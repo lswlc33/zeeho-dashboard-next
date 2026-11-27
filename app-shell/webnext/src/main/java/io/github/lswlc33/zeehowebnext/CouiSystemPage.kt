@@ -1,7 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
 import android.Manifest
-import android.appwidget.AppWidgetManager
 import android.app.Activity
 import android.app.StatusBarManager
 import android.graphics.drawable.Icon
@@ -35,9 +34,7 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
-import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
@@ -46,28 +43,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
-
-/**
- * 一个桌面小组件实例的只读快照。
- *
- * id=0 是「全局默认」：它没有自己的真实尺寸，但 4×2 与 4×4 两套默认值在原生侧是
- * **分开存**的（widget_stats_v1 / widget_stats_4x2_v1），所以两套顺序都要读回来，
- * 编辑时由页面上的尺寸选择决定写哪一套。
- */
-private data class WidgetSnapshot(
-    val id: Int,
-    val size: String,
-    val vin: String,
-    val vehicle: String,
-    val showName: Boolean,
-    val showTime: Boolean,
-    val dark: Int,
-    val stats4x4: List<String>,
-    val stats4x2: List<String>,
-) {
-    /** 某尺寸当前生效的统计格顺序；实例没单独配过时原生已经回退到全局默认。 */
-    fun stats(size: String): List<String> = if (size == "4x2") stats4x2 else stats4x4
-}
 
 private data class SystemSnapshot(
     /** 首次读取完成前不显示「未允许」这类判断，避免把默认值当成检测结果。 */
@@ -83,15 +58,11 @@ private data class SystemSnapshot(
     val lastPoll: Long = 0,
     val updatedAt: Long = 0,
     val widgetBound: Boolean = false,
-    val widgets: List<WidgetSnapshot> = emptyList(),
     val overlay: BackgroundProtection.Snapshot? = null,
     val root: org.json.JSONObject = org.json.JSONObject(),
     val heartbeat: Long = 0,
     val coolingDown: Boolean = false,
 )
-
-/** 正在编辑的统计格：哪个实例、哪个尺寸、第几格。 */
-private data class StatTarget(val widgetId: Int, val size: String, val slot: Int)
 
 private val couiNotifyGroups = linkedMapOf(
     "service" to R.string.cs_notify_service, "message" to R.string.cs_notify_message,
@@ -143,32 +114,6 @@ private fun NotificationHistoryRow(row: org.json.JSONObject, never: String) {
 private fun couiSystemTime(at: Long, never: String): String =
     if (at <= 0) never else DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(at))
 
-/**
- * 「恢复默认」必须回读确认：清掉实例覆盖后它继承的是**全局默认**（不一定是内置值），
- * 全局默认则回到内置值。桥返回 void/boolean 只代表调用成功，不代表配置真的变了。
- */
-private fun couiWidgetResetMatches(context: Context, id: Int): Boolean {
-    if (id > 0 && !NativeStore.widgetBound(context, id)) return false
-    val global = id == 0
-    val wantName = if (global) true else NativeStore.widgetShowName(context, 0)
-    val wantTime = if (global) true else NativeStore.widgetShowTime(context, 0)
-    val wantDark = if (global) -1 else NativeStore.widgetDark(context, 0)
-    // 实例字段没配过时原生本来就回退到全局键，所以这里比的是**回退后的值**，
-    // 不是"实例上必须没有这个键"——否则全局设了固定车辆，实例恢复默认会被误判失败。
-    val wantVin = if (global) "" else NativeStore.widgetVin(context, 0)
-    if (NativeStore.widgetShowName(context, id) != wantName) return false
-    if (NativeStore.widgetShowTime(context, id) != wantTime) return false
-    if (NativeStore.widgetDark(context, id) != wantDark) return false
-    if (NativeStore.widgetVin(context, id) != wantVin) return false
-    // 两套统计格都要核对：恢复默认会把 4×4 与 4×2 的键一起清掉。
-    for (size in arrayOf("4x4", "4x2")) {
-        val slots = NativeStore.statSlots(size)
-        val want = if (global) WidgetStats.defaults(slots) else NativeStore.widgetStats(context, 0, size)
-        if (NativeStore.widgetStats(context, id, size) != want) return false
-    }
-    return true
-}
-
 @Composable
 fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -182,6 +127,10 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
         CouiPage(title = title, onBack = onBack, modifier = modifier) {
             item { io.github.suqi8.coui.kmp.basic.EmptyState(title = stringResource(R.string.coui_demo_readonly)) }
         }
+        return
+    }
+    if (id == "widgets") {
+        CouiWidgetSettingsPage(repository, onBack, modifier)
         return
     }
     val scope = rememberCoroutineScope()
@@ -210,18 +159,12 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
     LaunchedEffect(id, resumed) {
         if (id == "background" && resumed) while (true) { delay(2000); revision++ }
     }
-    // 恢复默认会清掉整个实例的覆盖配置，先确认再动手；0 是合法的全局默认，所以用 -1 表示没有待确认项。
-    var confirmReset by remember(id) { mutableIntStateOf(-1) }
-    // 全局默认没有真实尺寸：编辑统计格前要选编 4×2 还是 4×4 那一套（原生两套分开存）。
-    var defaultSize by remember(id) { mutableStateOf("4x4") }
-    var statTarget by remember(id) { mutableStateOf<StatTarget?>(null) }
     // 通知历史面板：直接读 NotifyLog 落盘的记录（最新在前），与原版 rawSheet 同源。
     var notifyHistory by remember(id) { mutableStateOf(false) }
     var historyRows by remember(id) { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
     var historyLoaded by remember(id) { mutableStateOf(false) }
     val failed = stringResource(R.string.cs_failed)
     val settingsFailed = stringResource(R.string.cs_settings_failed)
-    val resetDone = stringResource(R.string.cs_widget_reset_done)
     val never = stringResource(R.string.cs_never)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
     // 面板打开时读一次落盘记录（IO 线程，别在主线程解析 54KB JSON）。
@@ -239,8 +182,6 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                 notificationsAllowed = Notify.allowed(context),
                 widgetBound = WidgetProviders.anyBound(context),
             )
-            val ids = listOf(0) + NativeStore.widgetIds(context).toList()
-            val manager = AppWidgetManager.getInstance(context)
             val power = context.getSystemService(PowerManager::class.java)
             val status = NativeStore.status(context)
             SystemSnapshot(
@@ -257,21 +198,6 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                 lastPoll = NativeStore.lastPoll(context), updatedAt = status.updatedAt,
                 // 挂件存在时会取消常驻通知（见 MonitorService.refreshServiceNotification）。
                 widgetBound = WidgetProviders.anyBound(context),
-                widgets = ids.map { widget ->
-                    val info = if (widget > 0) manager.getAppWidgetInfo(widget) else null
-                    val vin = NativeStore.widgetVin(context, widget)
-                    WidgetSnapshot(
-                        id = widget,
-                        size = if (widget == 0) "" else WidgetProviders.sizeForProvider(context, info?.provider),
-                        vin = vin,
-                        vehicle = NativeStore.vehicleName(context, NativeStore.widgetEffectiveVin(context, widget)),
-                        showName = NativeStore.widgetShowName(context, widget),
-                        showTime = NativeStore.widgetShowTime(context, widget),
-                        dark = NativeStore.widgetDark(context, widget),
-                        stats4x4 = NativeStore.widgetStats(context, widget, "4x4"),
-                        stats4x2 = NativeStore.widgetStats(context, widget, "4x2"),
-                    )
-                },
             )
         }
     }
@@ -350,56 +276,6 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
         }
         openSystemSettings(candidates)
     }
-    fun resetWidget(widgetId: Int) {
-        scope.launch {
-            busy = true
-            try {
-                val done = withContext(Dispatchers.IO) {
-                    NativeStore.clearWidgetConfig(context, widgetId)
-                    WidgetProviders.updateAll(context)
-                    couiWidgetResetMatches(context, widgetId)
-                }
-                if (!done) throw IllegalStateException("widget reset readback failed")
-                revision++
-                snackbar.showSnackbar(resetDone)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { snackbar.showSnackbar(failed) }
-            finally { busy = false }
-        }
-    }
-    /**
-     * 写入某一格的指标。与网页一致：选到别处已有的指标就**交换两个位置**，
-     * 选当前指标则什么都不改（避免无意义的落盘和回读）。
-     */
-    fun pickStat(target: StatTarget, fieldId: String) {
-        statTarget = null
-        save {
-            val slots = NativeStore.statSlots(target.size)
-            val ids = NativeStore.widgetStats(context, target.widgetId, target.size).toMutableList()
-            if (slots <= 0 || ids.size != slots) throw IllegalStateException("widget stats slots")
-            val used = ids.indexOf(fieldId)
-            if (used != target.slot) {
-                if (used >= 0) ids[used] = ids[target.slot]
-                ids[target.slot] = fieldId
-                if (!NativeStore.setWidgetStats(context, target.widgetId, target.size, ids)) {
-                    throw IllegalStateException("widget stats write rejected")
-                }
-                // boolean 只代表调用成功：回读必须真的等于写入值，否则界面会显示没落盘的配置。
-                if (NativeStore.widgetStats(context, target.widgetId, target.size) != ids) {
-                    throw IllegalStateException("widget stats readback failed")
-                }
-                WidgetProviders.updateAll(context)
-            }
-        }
-    }
-    // 位置标签：4×2 只有上下两行，4×4 是 3×2 的六个方位（与网页 statPositions 一致）。
-    val positionsTwo = listOf(stringResource(R.string.cs_pos_top), stringResource(R.string.cs_pos_bottom))
-    val positionsSix = listOf(
-        stringResource(R.string.cs_pos_tl), stringResource(R.string.cs_pos_tc), stringResource(R.string.cs_pos_tr),
-        stringResource(R.string.cs_pos_bl), stringResource(R.string.cs_pos_bc), stringResource(R.string.cs_pos_br),
-    )
-    fun positionsOf(slots: Int) = if (slots == WidgetStats.SLOTS_4X2) positionsTwo else positionsSix
-    fun statTitle(fieldId: String) = WidgetStats.byId(fieldId)?.title(context) ?: fieldId
     CouiPage(
         title = title,
         modifier = modifier, onBack = onBack, snackbarHostState = snackbar,
@@ -464,47 +340,6 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
             }
             CouiOverlayDialog(show = showRecentsHelp, title = stringResource(R.string.cbg_recents), summary = stringResource(R.string.cbg_recents_body), onDismissRequest = { showRecentsHelp = false }) {
                 DialogButtonBar(negative = null, positive = DialogButtonBarAction(stringResource(R.string.cbg_done), onClick = { showRecentsHelp = false }))
-            }
-            val resetId = confirmReset
-            CouiOverlayDialog(show = resetId >= 0, title = stringResource(R.string.cs_widget_reset_confirm), summary = stringResource(R.string.cs_widget_reset_body), onDismissRequest = { confirmReset = -1 }) {
-                DialogButtonBar(
-                    negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { confirmReset = -1 }),
-                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), onClick = { confirmReset = -1; resetWidget(resetId) }),
-                )
-            }
-            val editTarget = statTarget
-            val editWidget = editTarget?.let { target -> snapshot.widgets.firstOrNull { it.id == target.widgetId } }
-            val editSlots = editTarget?.let { NativeStore.statSlots(it.size) } ?: 0
-            val editPositions = positionsOf(editSlots)
-            CouiBottomSheet(
-                show = editTarget != null && editWidget != null,
-                title = if (editTarget == null) "" else stringResource(R.string.cs_stat_pick_title, editPositions.getOrElse(editTarget.slot) { "" }),
-                subtitle = if (editTarget == null || editWidget == null) "" else {
-                    val current = editWidget.stats(editTarget.size).getOrNull(editTarget.slot)
-                    if (current == null) "" else stringResource(R.string.cs_stat_pick_sub, statTitle(current))
-                },
-                onDismiss = { statTarget = null },
-            ) {
-                if (editTarget != null && editWidget != null) {
-                    val current = editWidget.stats(editTarget.size)
-                    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                        CardListGroup {
-                            WidgetStats.ALL.forEach { field ->
-                                if (!field.retired) item(key = field.id) {
-                                    val used = current.indexOf(field.id)
-                                    RadioButtonPreference(
-                                        title = field.title(context),
-                                        // 已放在别处的指标提示「交换」；当前格的指标不必再提示。
-                                        summary = if (used >= 0 && used != editTarget.slot) stringResource(R.string.cs_stat_swap_with, editPositions.getOrElse(used) { "" }) else "",
-                                        selected = used == editTarget.slot,
-                                        enabled = !busy,
-                                        onClick = { pickStat(editTarget, field.id) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
         },
     ) {
@@ -628,125 +463,6 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                                 )
                             }
                         }
-                    }
-                }
-            }
-        } else if (id == "widgets") {
-            // 首次读取时也锚定「全局默认」。若首帧只有底部添加卡，补入快照后列表会把添加卡留在原位。
-            if (snapshot.widgets.isEmpty()) item(key = "widget_0") {
-                PreferenceCategory(title = stringResource(R.string.cs_widget_default))
-                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    BasicComponent(summary = stringResource(R.string.cbg_loading))
-                }
-            }
-            snapshot.widgets.forEach { widget -> item(key = "widget_${widget.id}") {
-                // 分类标题就是原版实例卡的第一行：尺寸 · 当前绑定的车辆名。
-                val category = if (widget.id == 0) stringResource(R.string.cs_widget_default) else {
-                    val sizeLabel = if (widget.size.isEmpty()) stringResource(R.string.cs_widget_size_unknown)
-                        else widget.size.replace("x", " \u00d7 ")
-                    val vehicle = if (widget.vehicle.isBlank()) stringResource(R.string.cs_widget_vehicle_none) else widget.vehicle
-                    stringResource(R.string.cs_widget_category, sizeLabel, vehicle)
-                }
-                // 实例卡元信息：ID 与绑定方式。固定车辆时补 VIN 尾号，方便区分同名车。
-                // 取值必须在 CardListGroup 之外：那个作用域是普通 builder，不能调 composable。
-                val binding = if (widget.id == 0) "" else if (widget.vin.isEmpty()) stringResource(R.string.cs_widget_follow_current)
-                    else stringResource(R.string.cs_widget_fixed_vin, widget.vin.takeLast(4))
-                val size = if (widget.id == 0) defaultSize else widget.size
-                val slots = NativeStore.statSlots(size)
-                val current = if (slots > 0) widget.stats(size) else emptyList()
-                // CardListGroup 的内容是普通 builder（非 composable）：位置名与指标标题先在这里算好。
-                val positions = positionsOf(slots)
-                val unset = stringResource(R.string.cs_stat_unset)
-                val metrics = (0 until slots).map { slot -> current.getOrNull(slot)?.let { statTitle(it) } ?: unset }
-                PreferenceCategory(title = category)
-                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    CardListGroup {
-                        if (widget.id == 0) {
-                            item(key = "default_summary") { BasicComponent(summary = stringResource(R.string.cs_widget_default_summary)) }
-                            // 两套默认值分开存：这里只管当前选中的那一套（写入时带尺寸键）。
-                            item(key = "size_4x4") { RadioButtonPreference(title = stringResource(R.string.cs_widget_default_size_4x4), selected = defaultSize == "4x4", enabled = !busy, onClick = { defaultSize = "4x4" }) }
-                            item(key = "size_4x2") { RadioButtonPreference(title = stringResource(R.string.cs_widget_default_size_4x2), selected = defaultSize == "4x2", enabled = !busy, onClick = { defaultSize = "4x2" }) }
-                        } else {
-                            item(key = "meta") { BasicComponent(title = stringResource(R.string.cs_widget_instance_id, widget.id), summary = binding) }
-                        }
-                        item { SwitchPreference(title = stringResource(R.string.cs_widget_name), checked = widget.showName, enabled = !busy, onCheckedChange = { on -> save { NativeStore.setWidgetFor(context, widget.id, "showName", if (on) "1" else "0"); WidgetProviders.updateAll(context) } }) }
-                        item { SwitchPreference(title = stringResource(R.string.cs_widget_time), checked = widget.showTime, enabled = !busy, onCheckedChange = { on -> save { NativeStore.setWidgetFor(context, widget.id, "showTime", if (on) "1" else "0"); WidgetProviders.updateAll(context) } }) }
-                        // 原版背景样式是三档下拉（跟随系统 / 浅色 / 深色），不是布尔开关：
-                        // 值 -1/0/1 分别对应 NativeStore 的 dark 字段，跟 WidgetTheme 的取色一致。
-                        item(key = "dark") {
-                            OverlayDropdownPreference(
-                                items = listOf(
-                                    stringResource(R.string.cs_widget_dark_system),
-                                    stringResource(R.string.cs_widget_dark_light),
-                                    stringResource(R.string.cs_widget_dark_dark),
-                                ),
-                                selectedIndex = when (widget.dark) { 0 -> 1; 1 -> 2; else -> 0 },
-                                title = stringResource(R.string.cs_widget_dark),
-                                enabled = !busy,
-                                onSelectedIndexChange = { index ->
-                                    save {
-                                        NativeStore.setWidgetFor(context, widget.id, "dark", listOf("-1", "0", "1")[index])
-                                        WidgetProviders.updateAll(context)
-                                    }
-                                },
-                                modifier = Modifier.padding(horizontal = 0.dp),
-                            )
-                        }
-                        // 显示车辆：跟随当前 / 指定 VIN（原版 choiceSheet 同样是逐实例设置）。
-                        item(key = "vin") {
-                            val vinOptions = buildList {
-                                add(stringResource(R.string.cs_widget_follow_current) to "")
-                                state.vehicles.forEach { add(it.name.ifBlank { it.vin } to it.vin) }
-                            }
-                            OverlayDropdownPreference(
-                                items = vinOptions.map { it.first },
-                                selectedIndex = vinOptions.indexOfFirst { it.second == widget.vin }.coerceAtLeast(0),
-                                title = stringResource(R.string.cs_widget_vehicle),
-                                enabled = !busy && state.vehicles.isNotEmpty(),
-                                onSelectedIndexChange = { index ->
-                                    save {
-                                        NativeStore.setWidgetVin(context, widget.id, vinOptions[index].second)
-                                        WidgetProviders.updateAll(context)
-                                    }
-                                },
-                                modifier = Modifier.padding(horizontal = 0.dp),
-                            )
-                        }
-                        if (slots > 0) {
-                            item(key = "stats_head") { BasicComponent(title = stringResource(if (slots == WidgetStats.SLOTS_4X2) R.string.cs_stat_middle_two else R.string.cs_stat_bottom_six), summary = stringResource(R.string.cs_widget_stats_hint)) }
-                            for (slot in 0 until slots) {
-                                val position = positions.getOrElse(slot) { "" }
-                                val metric = metrics.getOrElse(slot) { unset }
-                                item(key = "slot_$slot") {
-                                    ArrowPreference(
-                                        title = position,
-                                        summary = metric,
-                                        enabled = !busy,
-                                        onClick = { statTarget = StatTarget(widget.id, size, slot) },
-                                    )
-                                }
-                            }
-                        } else {
-                            item(key = "no_slots") { BasicComponent(summary = stringResource(R.string.cs_widget_no_slots)) }
-                        }
-                        item(key = "reset") { ArrowPreference(title = stringResource(R.string.cs_widget_reset), summary = stringResource(R.string.cs_widget_reset_hint), enabled = !busy, onClick = { confirmReset = widget.id }) }
-                    }
-                }
-            } }
-            item("pin") {
-                val pins = listOf("1 × 1" to Widget1x1::class.java, "2 × 2" to Widget2x2::class.java, "4 × 2" to Widget4x2::class.java, "4 × 4" to Widget4x4::class.java)
-                Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    CardListGroup {
-                        pins.forEach { (size, provider) -> item(key = size) {
-                            val text = stringResource(R.string.cs_add_widget, size)
-                            val accepted = stringResource(R.string.cs_widget_pin_notice)
-                            val unsupported = stringResource(R.string.cs_widget_pin_failed)
-                            BasicComponent(title = text, enabled = !busy && state.vehicle != null, onClick = {
-                                val manager = AppWidgetManager.getInstance(context)
-                                val result = manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(ComponentName(context, provider), null, null)
-                                scope.launch { snackbar.showSnackbar(if (result) accepted else unsupported) }
-                            })
-                        } }
                     }
                 }
             }

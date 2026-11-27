@@ -43,9 +43,10 @@ const sourceDir = path.join(root,'app-shell/webnext/src/main/java/io/github/lswl
 const source = process.env.COUI_MAP_SOURCE || path.join(sourceDir,'CouiAmapRegeo.kt');
 const map = readFileSync(path.join(sourceDir, 'CouiBigMapPage.kt'), 'utf8').replace(/\r\n/g, '\n');
 const canvas = map.slice(map.indexOf('private fun MapCanvas('), map.indexOf('private fun MapMarker('));
-assert.match(canvas, /staticShot by remember\(provider, center, zoom, viewport, dark\)/);
-assert.match(canvas, /LaunchedEffect\(provider, center, zoom, viewport, dark\)\s*\{[\s\S]*?delay\(STATIC_DEBOUNCE_MS\)[\s\S]*?staticShot = withContext/);
-assert.match(canvas, /if \(mapStaticCovers\(/);
+assert.match(canvas, /staticShot by remember\(provider, center, zoom, viewport, dark, retry\)/);
+assert.match(canvas, /LaunchedEffect\(provider, center, zoom, viewport, dark, retry\)\s*\{[\s\S]*?delay\(STATIC_DEBOUNCE_MS\)[\s\S]*?staticShot = withContext/);
+assert.match(canvas, /val shotCovers =[^\n]*\{\s+mapStaticCovers\(/);
+assert.match(canvas, /if \(shotCovers && shotBounds != null && shotImage != null\)/);
 assert.doesNotMatch(canvas, /staticFailed|rememberUpdatedState\(center\)/);
 const coordinates = map.match(/private fun mapNormX\([\s\S]*?(?=\n\/\*\*\n \* 两点都装进视野)/)?.[0];
 assert.ok(coordinates, 'Missing production Mercator helpers');

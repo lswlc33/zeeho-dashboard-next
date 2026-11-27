@@ -92,6 +92,8 @@ fun CouiDashboard(
     fun popRoute() { routeHistory = CouiRoutePolicy.back(routeHistory) }
     LaunchedEffect(backgroundRequest) { if (backgroundRequest > 0) openRoute("background") }
     val context = LocalContext.current
+    val externalController = rememberCouiExternalDeviceController()
+    val externalDevices by externalController.state.collectAsState()
     val updates = remember(context) { updateActivity(context)?.let(::CouiUpdateDialogsState) }
     val updateTip = rememberCouiStartupUpdateTip(foregroundOpen, updates)
     val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
@@ -166,6 +168,8 @@ fun CouiDashboard(
             // 每次从子页打开另一页都压栈；返回只弹一层，保留原来的入口页和标签页。
             val navStack = routeHistory.map { CouiRoute(it) }
             val routeContent: @Composable (String) -> Unit = { id ->
+            val rideDay = CouiRoutePolicy.rideDayArgs(id)
+            val rideTrip = CouiRoutePolicy.rideTripArgs(id)
             androidx.compose.runtime.CompositionLocalProvider(LocalCouiBottomBarClearance provides if (id.isEmpty()) 86.dp else 0.dp) {
             when {
                 // 「登录与账号」整页已移除：这里只剩「添加账号」（token / 手机号 两个页签）。
@@ -229,11 +233,17 @@ fun CouiDashboard(
                     themeMode = themeMode, accentKey = accentKey,
                     onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
                     onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
+                id == "external_devices" -> CouiExternalDevicesPage(externalController, { popRoute() }, modifier)
                 id in setOf("battery", "battery_history") -> CouiBatteryPage(repository, { popRoute() }, modifier)
-                id in setOf("charge", "ride", "tire") -> CouiHistoryPage(id, repository, { popRoute() }, modifier)
+                id == "ride" || rideDay != null -> CouiHistoryPage("ride", repository, { popRoute() }, modifier,
+                    rideDate = rideDay,
+                    onOpenRideDay = { openRoute(CouiRoutePolicy.rideDay(it)) },
+                    onOpenRideTrip = { date, key -> openRoute(CouiRoutePolicy.rideTrip(date, key)) })
+                rideTrip != null -> CouiRideDetailPage(rideTrip.first, rideTrip.second, repository, { popRoute() }, modifier)
+                id in setOf("charge", "tire") -> CouiHistoryPage(id, repository, { popRoute() }, modifier)
                 // COUI 的恢复入口直接承接旧版账号、设置与历史迁移。
                 id == "recovery" -> CouiMigrationPage(repository, { popRoute() }, modifier)
-                id.isNotEmpty() -> CouiFeaturePage(id, repository, { popRoute() }, modifier)
+                id.isNotEmpty() -> CouiFeaturePage(id, repository, { popRoute() }, modifier, onOpen = { openRoute(it) })
                 // 三页放进横向 Pager：左右滑动即可切换（原版 U.bindHorizontalPages 的行为），
                 // 点底栏时通过 animateScrollToPage 同步过去，两种操作共用同一个 pagerState。
                 else -> {
@@ -265,6 +275,7 @@ fun CouiDashboard(
                             0 -> CouiHomePage(state, repository, { openRoute(it) }, Modifier.fillMaxSize(),
                                 active = route.isEmpty() && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
                                 topTip = updateTip,
+                                externalDevices = externalDevices,
                                 onDemoChanged = { enabled -> scope.launch { repository.demoMode(enabled) } },
                                 onDarkChanged = { dark = it; preferences.edit().putBoolean("dark", it).apply() },
                                 themeMode = themeMode,
@@ -779,9 +790,10 @@ private fun ProfileAvatar(url: String, modifier: Modifier = Modifier) {
  * 「次要、小尺寸」的视觉，避免卡头出现一颗和正文同级的实心主色大按钮。
  */
 @Composable
-internal fun SmallSecondaryButton(text: String, onClick: () -> Unit) {
+internal fun SmallSecondaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         minWidth = 0.dp,
         minHeight = 32.dp,
         cornerRadius = 16.dp,

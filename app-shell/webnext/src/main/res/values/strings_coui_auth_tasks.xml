@@ -9,9 +9,15 @@
     <string name="cat_phone_invalid">请输入有效的 11 位手机号</string>
     <string name="cat_captcha_get">获取拼图验证码</string>
     <string name="cat_captcha_refresh">换一张拼图</string>
-    <string name="cat_captcha_hint">按住下方滑块，将拼图拖到缺口后松手；仅记录你的真实拖动。</string>
+    <string name="cat_captcha_hint">将拼图对准缺口。此图形挑战没有语音模式。</string>
     <string name="cat_captcha_drag">按住并向右拖动</string>
     <string name="cat_captcha_image">图形验证码</string>
+    <string name="cat_captcha_position">拼图横向位置</string>
+    <string name="cat_captcha_position_value">%1$d / %2$d</string>
+    <string name="cat_captcha_step_left">向左微调</string>
+    <string name="cat_captcha_step_right">向右微调</string>
+    <string name="cat_captcha_adjust">不用拖动，开始调节</string>
+    <string name="cat_captcha_submit">提交拼图</string>
     <string name="cat_captcha_failed">图形验证码获取失败，请重新获取</string>
     <string name="cat_sms_failed">拼图校验或短信发送失败，请换一张拼图重试</string>
     <string name="cat_sms_sent">短信已发送，请填写验证码</string>
