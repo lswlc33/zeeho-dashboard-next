@@ -56,7 +56,7 @@ try {
  run(javac,['-J-Dfile.encoding=UTF-8','-encoding','UTF-8','--release','17','-cp',[classes,android,gson].join(path.delimiter),'-d',classes,...runtimeSources,path.join(contract,'WallpaperNativeContract.java')]);
  run(java,['-Dfile.encoding=UTF-8','-Djava.awt.headless=true','-cp',[classes,gson,android].join(path.delimiter),'io.github.lswlc33.zeehowebnext.WallpaperNativeContract',path.join(temp,'packages')]);
  const repo=put('CouiRepository.kt',repositoryFixture);
- const sources=['CouiModels.kt','CouiWallpaperCanvasPolicy.kt','WallpaperTransform.kt','CouiWallpaperIdentity.kt','CouiWallpaperCloudReceipt.kt'].map(n=>path.join(src,n));
+ const sources=['CouiModels.kt','CouiWallpaperCanvasPolicy.kt','WallpaperTransform.kt','WallpaperCloudReview.kt','CouiWallpaperIdentity.kt','CouiWallpaperCloudReceipt.kt'].map(n=>path.join(src,n));
  const classpath=[classes,android,gson,std,annotations,coroutines].join(path.delimiter);
  run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',classpath,'-d',classes,...sources,repo,path.join(contract,'CouiWallpaperContract.kt'),path.join(contract,'WallpaperTransformContract.kt')]);
  run(java,['-Dfile.encoding=UTF-8','-cp',classpath,'io.github.lswlc33.zeehowebnext.CouiWallpaperContractKt']);
@@ -64,14 +64,14 @@ try {
  // 只有 UI/生命周期接线用源码契约，算法/回执/协议/打包均执行上方生产代码。
  const market=readFileSync(path.join(src,'CouiWallpaperMarket.kt'),'utf8');
  const page=readFileSync(path.join(src,'CouiWallpaperPage.kt'),'utf8');
- const experiment=readFileSync(path.join(src,'CouiWallpaperExperimental.kt'),'utf8');
+ const editor=readFileSync(path.join(src,'CouiWallpaperEditor.kt'),'utf8');
  const upload=readFileSync(path.join(src,'CouiWallpaperUpload.kt'),'utf8');
  assert.ok(!page.includes("if (!sent.ok)"),"所有壁纸云写必须判 ok && data!==false");
  assert.ok(!market.includes('repository.call("wallpaper_use"') && !market.includes('repository.call("wallpaper_progress"'),'商城应用必须走原生 VERIFY');
  assert.ok(market.includes('if (shared) {') && market.includes('couiWallpaperLocalIntent(') && market.includes('syncVerifiedWallpaper('),'共享/车主均接入原生结果');
  assert.ok(page.includes('CouiWallpaperReceipt.reconcile(') && page.includes('CouiWallpaperReceipt.deleted(') && page.includes('CouiWallpaperReceipt.clear('),'列表确认/删除/默认清理已接线');
  assert.ok(page.includes('guard = { publishingJob.ensureActive(); check(wallCurrent('),'发布取消 guard 必须接入');
- assert.ok(experiment.includes('withTimeout(30_000)') && upload.includes('continuation.invokeOnCancellation') && upload.includes('input.getAndSet(null)?.close()'),'裁剪超时取消关闭输入');
+ assert.ok(editor.includes('withTimeout(30_000)') && upload.includes('continuation.invokeOnCancellation') && upload.includes('input.getAndSet(null)?.close()'),'裁剪超时取消关闭输入');
  assert.ok(activity.includes('prepareImages(handoff)') && activity.includes('confirmedGeneration') && activity.includes('CouiWallpaperReceipt.verified('),'本地打包、确认代次、成功回执已接线');
  console.log('Wallpaper UI/lifetime wiring: 7 passed');
 } finally {

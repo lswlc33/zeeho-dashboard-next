@@ -5,6 +5,9 @@ const moduleRoot = new URL('../app-shell/webnext/src/main/', import.meta.url);
 const source = (name) => readFileSync(new URL('java/io/github/lswlc33/zeehowebnext/' + name, moduleRoot), 'utf8');
 const page = source('CouiWallpaperPage.kt');
 const experimental = source('CouiWallpaperExperimental.kt');
+const editor = source('CouiWallpaperEditor.kt');
+const cloud = source('CouiWallpaperCloudEditor.kt');
+const upload = source('CouiWallpaperUpload.kt');
 const market = source('CouiWallpaperMarket.kt');
 const preview = source('CouiWallpaperPreview.kt');
 const flow = source('CouiWallpaperTransfer.kt');
@@ -18,17 +21,35 @@ function verify(source, pattern, message) {
 verify(page, /onOpenExperimental: \(\(\) -> Unit\)\? = null/, 'Dashboard may inject a stacked destination');
 verify(page, /onOpenExperimental = openExperimental[\s\S]*IconButton\(onClick = openExperimental\)/, 'Both tabs enter through the same callback');
 verify(page, /rememberSaveable\(frameKey\) \{ mutableIntStateOf\(0\) \}/, 'Save the tab index across stacked navigation');
-verify(page, /if \(editorOpen\) \{\s*CouiPage\(title = stringResource\(R.string.cw_new\)/, 'Create uses an independent COUI page');
+verify(page, /if \(editorOpen && editorFrame != null && canvas != null\)[\s\S]*key\(editorFrame, canvas\)[\s\S]*CouiWallpaperCloudEditor\(/, 'A dedicated create page is scoped to its owner session and canvas');
+verify(cloud, /CouiPage\(title = stringResource\(R.string.cw_new\)/, 'The cloud editor uses an independent COUI page');
 verify(page, /onDismissFinished = \{[\s\S]*transferRow = target/, 'Close the detail overlay before navigating');
 verify(page, /indicatorPadding = page.contentPadding[\s\S]*contentPadding = page.contentPadding/, 'Only the refresh indicator and inner list receive insets');
 verify(page, /wallpaperTransferSteps\(transfer, local = false/, 'Owned wallpaper uses the staged native flow');
 verify(experimental, /wallpaperTransferSteps\(transfer, local = true/, 'Experimental wallpaper uses the same staged native flow');
-const alignBody = experimental.match(/    fun alignSpeed\(\) \{([\s\S]*?)\n    \}/)?.[1] ?? '';
-verify(alignBody, /speed\.select\(uri, mainFrame\.alignSpeed\(size\), size\)/, 'Align takes a new speed framing from the original full-screen source');
-assert.doesNotMatch(alignBody, /transfer\?*\.|prepare\(|upload\(|send\(|repository\.call\(/, 'Align only edits a local draft'); checks++;
+const alignBody = editor.match(/    fun alignFrom\([^)]*\) \{([\s\S]*?)\n    \}/)?.[1] ?? '';
+verify(alignBody, /select\(sourceUri, mainFrame\.alignSpeed\(size\), size\)/, 'Align takes a new speed framing from the original full-screen source');
+assert.doesNotMatch(editor, /transfer\?*\.|\.upload\(|\.send\(|repository\.call\(/, 'The shared editor only edits and renders locally'); checks++;
+for (const [screen, encoding] of [[experimental, 'LOCAL_PNG'], [cloud, 'CLOUD_JPEG']]) {
+  for (const layer of ['main','speed']) verify(screen, new RegExp(`RenderWallpaperLayer\\(${layer}, ${layer}Frame, WallpaperEditorOutput\\.${encoding}`), 'Both layers use the correct output for this destination');
+  verify(screen, /speed\.alignFrom\(main, mainFrame\)/, 'Both entry points align from the original full-screen layer');
+}
+verify(editor, /LOCAL_PNG -> CouiWallpaperUpload\.renderEditorPng[\s\S]*CLOUD_JPEG -> CouiWallpaperUpload\.renderEditorJpeg/, 'Select format before local preview, not at HTTP submission');
+verify(upload, /fun renderEditorPng[\s\S]*readCrop\(context, uri, framing, png = true[\s\S]*fun renderEditorJpeg[\s\S]*readCrop\(context, uri, framing, png = false/, 'Both encodings share the same renderer');
+verify(upload, /framing\.fit\(sourceSize\)[\s\S]*canvas\.drawBitmap\([\s\S]*cropped\.compress\(if \(png\) Bitmap\.CompressFormat\.PNG else Bitmap\.CompressFormat\.JPEG/, 'Only encoding differs after transforming the source');
+verify(cloud, /pending !== review \|\| busy[\s\S]*current\(\) && review\.matches\(key\(\), name\)[\s\S]*store\.edit\(\)\.putBoolean\(ticket, true\)\.commit\(\)[\s\S]*if \(!recorded\)[\s\S]*CouiWallpaperUpload\.upload\(frame\.vin, frame\.owner\.token, review\.name, review\.main, review\.speed, canvas, ::valid\)/, 'Only the confirmed JPEGs may be uploaded after the owner/VIN/content ticket is recorded');
+verify(cloud, /alive\.get\(\) && wallpaperCloudWritable\(state, frame\) && couiWallpaperCanvas\(state\) == canvas/, 'Closing, ownership changes and canvas changes invalidate the operation');
+verify(cloud, /if \(result\.unknown\) \{ message = R\.string\.cw_upload_unknown; return@launch \}/, 'Unknown is not a successful upload or an automatic retry');
+verify(cloud, /onDismissRequest = \{ pending = null \}[\s\S]*negative = DialogButtonBarAction[^\n]*\{ pending = null \}[\s\S]*positive = DialogButtonBarAction[\s\S]*if \(review != null\) confirm\(review\)/, 'Dismiss and Cancel only clear the review; only the positive action confirms');
+verify(upload, /Content-Type: image\/jpeg[\s\S]*file\(main, MAIN_TYPE\)[\s\S]*if \(speed != null\) file\(speed, SPEED_TYPE\)/, 'Official multipart uses JPEG and preserves the original layer ordering');
+verify(cloud, /!result\.accepted[\s\S]*repository\.call\("wallpaper_detail"[\s\S]*isCurrent = ::valid\)[\s\S]*if \(!valid\(\)\) return@launch[\s\S]*wallpaperUploadAudit\(data, result\.wallpaperId\)/, 'Only an accepted upload can start review; an unverified read never becomes approval');
+assert.equal((cloud.match(/CouiWallpaperUpload\.upload\(/g) ?? []).length, 1); checks++;
 verify(experimental, /main\.uri == null \|\| main\.image != null[\s\S]*speed\.uri == null \|\| speed\.image != null/, 'Never prepare a partial package while a selected layer is pending or failed');
-verify(experimental, /if \(fresh\(\)\) \{ crop\.source = image\.sourceSize; crop\.image = image/, 'A stale image cannot replace newer framing');
+verify(editor, /if \(fresh\(\)\) \{ crop\.source = image\.sourceSize; crop\.image = image/, 'A stale image cannot replace newer framing');
 for (const locale of ['values', 'values-en']) {
+  const cloudTexts = readFileSync(new URL(`res/${locale}/strings_coui_wallpaper.xml`, moduleRoot), 'utf8');
+  verify(cloudTexts, /name="cw_upload_confirm_body">[^<]*%1\$s[^<]*%2\$d[^<]*%3\$d[^<]*%4\$s/, 'Confirm dialog uses real main dimensions in each language');
+  verify(cloudTexts, /name="cw_confirm_speed_size">[^<]*%1\$d[^<]*%2\$d/, 'Optional speed-card dimensions are localized');
   const texts = readFileSync(new URL(`res/${locale}/strings_coui_wallpaper_parity.xml`, moduleRoot), 'utf8');
   for (const key of ['cwp_align_speed', 'cwp_align_speed_hint', 'cwp_framing_reset']) {
     verify(texts, new RegExp(`<string name="${key}">[^<]+</string>`), `Framing action must be labelled in ${locale}`);
