@@ -43,6 +43,7 @@ android {
         }
     }
     buildTypes {
+        // debug 保持可调试：隔离验证包（.uiprobe/.materialprobe）和 CouiDemo 都依赖 BuildConfig.DEBUG。
         debug { }
         release {
             if (hasSigning) signingConfig = signingConfigs.getByName("release")

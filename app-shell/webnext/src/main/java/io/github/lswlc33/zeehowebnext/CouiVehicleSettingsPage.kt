@@ -3,6 +3,7 @@ package io.github.lswlc33.zeehowebnext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.ColorSwatchPicker
 import io.github.suqi8.coui.kmp.basic.expandableGroup
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
@@ -44,6 +46,7 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
@@ -73,6 +76,18 @@ import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import androidx.compose.foundation.clickable
 
+/**
+ * AE7 氛围灯官方选色页的 6×4 固定色板：顺序即色号 1..24，不可按名字重排。
+ * 色值来自旧网页版 settings-model.js 的 LIGHT_COLOR_ROWS（车主提供的官方 App 选色页截图取色），
+ * 车机只回色号，本地需要同一份色值才能画出对应色块。
+ */
+private val LIGHT_PALETTE_HEX = listOf(
+    0xFFFFFFFF, 0xFFEA3323, 0xFFF7D246, 0xFF7EDF42, 0xFF52B5F9, 0xFF7616F6,
+    0xFFD09748, 0xFFF1DDA8, 0xFFFCF350, 0xFFD7F150, 0xFFE4782F, 0xFFDC7882,
+    0xFFEA3386, 0xFFEC5BF8, 0xFFD2F8E9, 0xFFC0E2E3, 0xFF75FBC8, 0xFFBDEBFB,
+    0xFF6BD6FA, 0xFF334BF3, 0xFF1A2167, 0xFFCEABA9, 0xFFAC9DF8, 0xFF6E79ED,
+)
+
 /** 分组身份保持稳定；渲染顺序由 CouiSettingDisplayPolicy 统一决定。 */
 private enum class VehicleGroup(val title: Int) {
     Ride(R.string.cv_ride), Assist(R.string.cv_assist), Key(R.string.cv_key), Safety(R.string.cv_safety),
@@ -83,7 +98,7 @@ private enum class VehicleGroup(val title: Int) {
     // 记录仪设置：与 GROUPS 的 `recorder` 同一顺序（智能外设之后）。
     Recorder(R.string.cv_recorder),
 }
-private enum class VehicleControl { Switch, Choice, Slider, Value }
+private enum class VehicleControl { Switch, Choice, Slider, Value, Palette }
 private data class VehicleSetting(
     val group: VehicleGroup,
     val title: Int,
@@ -220,9 +235,9 @@ private val vehicleSettings = listOf(
     VehicleSetting(VehicleGroup.Light, R.string.cv_park_effect, "lightEffectSetting.parkingDynamicEffect", setOf("LIGHTING_EFFECT"), "150", VehicleControl.Choice, listOf("1" to R.string.cv_switch_off, "2" to R.string.cv_solid, "3" to R.string.cv_flow, "4" to R.string.cv_breathing), modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
     VehicleSetting(VehicleGroup.Light, R.string.cv_ride_effect, "lightEffectSetting.cyclingDynamicEffect", setOf("LIGHTING_EFFECT"), "151", VehicleControl.Choice, listOf("1" to R.string.cv_switch_off, "2" to R.string.cv_solid, "3" to R.string.cv_flow, "4" to R.string.cv_breathing), modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
     VehicleSetting(VehicleGroup.Light, R.string.cv_charge_effect, "lightEffectSetting.chargingDynamicEffect", setOf("LIGHTING_EFFECT"), "158", VehicleControl.Choice, listOf("1" to R.string.cv_switch_off, "2" to R.string.cv_solid, "3" to R.string.cv_breathing), modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
-    VehicleSetting(VehicleGroup.Light, R.string.cv_eco_color, "lightEffectSetting.ecoColor", setOf("LIGHTING_EFFECT"), "152", VehicleControl.Choice, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
-    VehicleSetting(VehicleGroup.Light, R.string.cv_street_color, "lightEffectSetting.streetColor", setOf("LIGHTING_EFFECT"), "153", VehicleControl.Choice, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
-    VehicleSetting(VehicleGroup.Light, R.string.cv_sport_color, "lightEffectSetting.sportColor", setOf("LIGHTING_EFFECT"), "154", VehicleControl.Choice, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_eco_color, "lightEffectSetting.ecoColor", setOf("LIGHTING_EFFECT"), "152", VehicleControl.Palette, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_street_color, "lightEffectSetting.streetColor", setOf("LIGHTING_EFFECT"), "153", VehicleControl.Palette, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
+    VehicleSetting(VehicleGroup.Light, R.string.cv_sport_color, "lightEffectSetting.sportColor", setOf("LIGHTING_EFFECT"), "154", VehicleControl.Palette, (1..24).map { it.toString() to 0 }, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
     VehicleSetting(VehicleGroup.Light, R.string.cv_lowbeam, "lightEffectSetting.lowBeamLight", setOf("LIGHTING_EFFECT"), "156", VehicleControl.Switch, modelAe7 = true, supportParents = setOf("LIGHTING_EFFECT")),
 
     // ---- 快捷方式设置（原版 CUSTOM_KEY_SET 与 AE7 的 CUSTOM_BUTTON_* 同属 `shortcut` 组） ----
@@ -451,7 +466,8 @@ fun CouiVehicleSettingsPage(
         val owner = frozenState.accounts.firstOrNull { it.id == frozenState.vehicle?.ownerAccountId } ?: return
         if (!CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState) || frozenState.selectedVin != vin ||
             frozenState.accountEpoch != state.accountEpoch || frozenState.vehicleEpoch != state.vehicleEpoch || loading || writing) return
-        if (spec.control == VehicleControl.Choice && spec.bodyKind != "button_test" && !spec.bodyKind.startsWith("speed:") && spec.options.none { it.first == value }) return
+        if ((spec.control == VehicleControl.Choice || spec.control == VehicleControl.Palette) &&
+            spec.bodyKind != "button_test" && !spec.bodyKind.startsWith("speed:") && spec.options.none { it.first == value }) return
         if (spec.bodyKind == "button_test" && CouiVehicleSettingPolicy.customValue(value, speed = false) == null) return
         if (spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(value, speed = true) == null) return
         val fingerprint = comparisonValue(values, spec)
@@ -812,9 +828,10 @@ fun CouiVehicleSettingsPage(
                                         invalidValue = !actionOnly && raw.isNotBlank() && when (spec.control) {
                                             VehicleControl.Switch -> raw !in listOf("0", "1")
                                             VehicleControl.Slider -> raw.toFloatOrNull()?.let { it.isFinite() && it in spec.range } != true
+                                            VehicleControl.Palette -> raw.toIntOrNull() !in 1..24
                                             else -> spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(raw, speed = true) == null
                                         },
-                                        unknownOption = !actionOnly && spec.control == VehicleControl.Choice &&
+                                        unknownOption = !actionOnly && spec.control in setOf(VehicleControl.Choice, VehicleControl.Palette) &&
                                             !spec.bodyKind.startsWith("speed:") && raw.isNotBlank() && spec.options.none { it.first == raw },
                                         readOnly = spec.noWrite,
                                     )
@@ -911,6 +928,25 @@ fun CouiVehicleSettingsPage(
                                                 enabled = usable && !writing && !loading &&
                                                     CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState),
                                                 onSelectedIndexChange = { index -> spec.options.getOrNull(index - offset)?.let { offer(spec, it.first) } })
+                                        }
+                                        VehicleControl.Palette -> {
+                                            // 官方取色版：行尾保留当前色号，点行进 6×4 色板；
+                                            // 写入仍走统一的确认 + 回读链路，选色本身不直接下发。
+                                            ArrowPreference(
+                                                title = stringResource(spec.title),
+                                                summary = descriptor,
+                                                startAction = {
+                                                    val id = raw.toIntOrNull()
+                                                    if (id != null && id in 1..LIGHT_PALETTE_HEX.size) {
+                                                        // 色板色值来自官方截图，是固定样本色，不是自绘 UI 配色。
+                                                        Box(Modifier.size(18.dp).background(
+                                                            Color(LIGHT_PALETTE_HEX[id - 1]), CircleShape))
+                                                    }
+                                                },
+                                                enabled = usable && !writing && !loading &&
+                                                    CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState),
+                                                onClick = { editor = spec; editorChoice = null; editorOpen = true },
+                                            )
                                         }
                                         VehicleControl.Slider -> {
                                             val current = raw.toFloatOrNull()
@@ -1154,6 +1190,9 @@ private fun CouiVehicleSettingEditor(
 ) {
     val context = LocalContext.current
     val speed = spec?.bodyKind?.startsWith("speed:") == true
+    val palette = spec?.control == VehicleControl.Palette
+    // ColorSwatchPicker 要求色表跨重组保持同一实例，按 6×4 切成官方 App 的四行。
+    val paletteRows = remember(spec?.rowKey) { LIGHT_PALETTE_HEX.chunked(6).map { row -> row.map { Color(it) } } }
     var tab by remember(spec?.rowKey, show) { mutableStateOf(0) }
     var custom by remember(spec?.rowKey, show) { mutableStateOf(if (speed) current else "") }
     val parsed = CouiVehicleSettingPolicy.customValue(custom, speed)
@@ -1161,6 +1200,7 @@ private fun CouiVehicleSettingEditor(
         show = show,
         title = spec?.let { stringResource(it.title) },
         subtitle = when {
+            palette -> stringResource(R.string.cvp_light_palette_hint)
             spec?.noState == true -> stringResource(R.string.cvp_phone_unknown)
             speed -> stringResource(R.string.cvp_speed_custom_hint)
             else -> stringResource(R.string.cvp_button_test_warning)
@@ -1169,38 +1209,66 @@ private fun CouiVehicleSettingEditor(
         onDismissFinished = onDismissFinished,
     ) {
         if (spec != null) {
-            if (speed) io.github.suqi8.coui.kmp.basic.ChipTabRow(
-                tabs = listOf(stringResource(R.string.cvp_preset), stringResource(R.string.cvp_custom)),
-                selectedTabIndex = tab,
-                onTabSelected = { tab = it },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup {
-                    if (spec.noState) {
-                        // 不把未知状态伪装成关；提供明确的开启和关闭动作。
-                        item { BasicComponent(title = stringResource(R.string.cv_switch_on), enabled = !busy,
-                            onClick = { onSelect(spec, "1") }) }
-                        item { BasicComponent(title = stringResource(R.string.cv_switch_off), enabled = !busy,
-                            onClick = { onSelect(spec, "0") }) }
-                    } else if (speed && tab == 0) {
-                        item {
-                            val labels = listOf(stringResource(R.string.cvp_choose_preset)) + spec.options.map { optionLabel(spec, it.first, context) }
-                            val selected = spec.options.indexOfFirst { it.first == current } + 1
-                            OverlayDropdownPreference(items = labels, selectedIndex = selected,
-                                title = stringResource(R.string.cvp_preset),
-                                summary = if (selected == 0 && current.isNotBlank()) stringResource(R.string.csd_speed_outside) else null,
+            if (palette) {
+                val currentId = current.toIntOrNull()
+                val currentLabel = if (currentId != null && currentId in 1..LIGHT_PALETTE_HEX.size)
+                    stringResource(R.string.cv_color_id, currentId)
+                else stringResource(R.string.cv_not_available)
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cvp_light_palette_current, currentLabel),
+                            style = COUITheme.textStyles.bodyM,
+                        )
+                        paletteRows.forEachIndexed { rowIndex, row ->
+                            ColorSwatchPicker(
+                                colors = row,
+                                selectedIndex = currentId?.minus(1)?.takeIf { it / 6 == rowIndex }?.rem(6) ?: -1,
+                                // 选色只落到待确认写入，确认与回读仍由调用方统一处理。
+                                onSwatchSelected = { index -> onSelect(spec, (rowIndex * 6 + index + 1).toString()) },
                                 enabled = !busy,
-                                onSelectedIndexChange = { index -> spec.options.getOrNull(index - 1)?.let { onSelect(spec, it.first) } })
+                            )
                         }
-                    } else {
-                        item { InputPreference(value = custom, onValueChange = { custom = it },
-                            title = stringResource(if (speed) R.string.cvp_custom_speed else R.string.cvp_test_value),
-                            hint = stringResource(if (speed) R.string.cvp_speed_input_hint else R.string.cvp_button_input_hint),
-                            enabled = !busy, maxCount = if (speed) 3 else 4,
-                            errorMessage = if (custom.isNotBlank() && parsed == null) stringResource(if (speed) R.string.cvp_speed_invalid else R.string.cvp_button_invalid) else "") }
-                        item { BasicComponent(title = stringResource(R.string.cv_apply), enabled = !busy && parsed != null,
-                            onClick = { parsed?.let { onSelect(spec, it) } }) }
+                    }
+                }
+            } else {
+                if (speed) io.github.suqi8.coui.kmp.basic.ChipTabRow(
+                    tabs = listOf(stringResource(R.string.cvp_preset), stringResource(R.string.cvp_custom)),
+                    selectedTabIndex = tab,
+                    onTabSelected = { tab = it },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        if (spec.noState) {
+                            // 不把未知状态伪装成关；提供明确的开启和关闭动作。
+                            item { BasicComponent(title = stringResource(R.string.cv_switch_on), enabled = !busy,
+                                onClick = { onSelect(spec, "1") }) }
+                            item { BasicComponent(title = stringResource(R.string.cv_switch_off), enabled = !busy,
+                                onClick = { onSelect(spec, "0") }) }
+                        } else if (speed && tab == 0) {
+                            item {
+                                val labels = listOf(stringResource(R.string.cvp_choose_preset)) + spec.options.map { optionLabel(spec, it.first, context) }
+                                val selected = spec.options.indexOfFirst { it.first == current } + 1
+                                OverlayDropdownPreference(items = labels, selectedIndex = selected,
+                                    title = stringResource(R.string.cvp_preset),
+                                    summary = if (selected == 0 && current.isNotBlank()) stringResource(R.string.csd_speed_outside) else null,
+                                    enabled = !busy,
+                                    onSelectedIndexChange = { index -> spec.options.getOrNull(index - 1)?.let { onSelect(spec, it.first) } })
+                            }
+                        } else {
+                            item { InputPreference(value = custom, onValueChange = { custom = it },
+                                title = stringResource(if (speed) R.string.cvp_custom_speed else R.string.cvp_test_value),
+                                hint = stringResource(if (speed) R.string.cvp_speed_input_hint else R.string.cvp_button_input_hint),
+                                enabled = !busy, maxCount = if (speed) 3 else 4,
+                                errorMessage = if (custom.isNotBlank() && parsed == null) stringResource(if (speed) R.string.cvp_speed_invalid else R.string.cvp_button_invalid) else "") }
+                            item { BasicComponent(title = stringResource(R.string.cv_apply), enabled = !busy && parsed != null,
+                                onClick = { parsed?.let { onSelect(spec, it) } }) }
+                        }
                     }
                 }
             }
@@ -1261,8 +1329,8 @@ private fun optionLabel(spec: VehicleSetting, value: String, context: android.co
     if (declared != 0) return context.getString(declared)
     val number = value.toIntOrNull() ?: return context.getString(R.string.csd_unknown_value)
     return when {
-        // 没有经过验证的色码名称时只显示方案序号，不把协议内部值当成颜色名称。
-        spec.key.endsWith("Color") -> context.getString(R.string.csd_light_style, spec.options.indexOfFirst { it.first == value } + 1)
+        // 官方 App 选色页没有色名，只按色板格子的色号展示，不把协议内部值编造成颜色名称。
+        spec.key.endsWith("Color") -> context.getString(R.string.cv_color_id, number)
         spec.key == "automaticShutdownTimeout" -> context.getString(R.string.cv_minutes, number)
         spec.key.contains("Speed") && number in 0..999 -> if (value == "999") context.getString(R.string.cv_unlimited)
             else context.getString(R.string.cv_speed, number)
@@ -1320,7 +1388,7 @@ private fun settingDescriptor(
 ): String? {
     val actionOnly = spec.noState || spec.bodyKind in setOf("nfc", "share", "tire_band", "button_test")
     val controlShowsValue = !spec.noWrite && !actionOnly && !spec.bodyKind.startsWith("speed:") &&
-        spec.control in setOf(VehicleControl.Switch, VehicleControl.Choice, VehicleControl.Slider)
+        spec.control in setOf(VehicleControl.Switch, VehicleControl.Choice, VehicleControl.Slider, VehicleControl.Palette)
     return CouiSettingDisplayPolicy.summary(
         current = if (actionOnly) null else settingValueLabel(spec, raw, context),
         issue = issue?.let { context.getString(settingIssueTitle(it)) },

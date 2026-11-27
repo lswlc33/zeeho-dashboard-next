@@ -61,8 +61,8 @@ class CouiMaterialProbeActivity : ComponentActivity() {
         setContent {
             val controller = rememberCouiThemeController(
                 if (intent.getBooleanExtra("dark", false)) "dark" else "light",
-                // 合成探针显式选一枚主题色，以核实非 Monet 的色族接线。
-                Color(0xFF22C55E),
+                // 合成探针显式选一枚主题色（green = 0xFF22C55E），核实非 Monet 的色族接线。
+                "green",
             )
             COUITheme(controller = controller) {
                 CompositionLocalProvider(

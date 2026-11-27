@@ -26,6 +26,8 @@ class CouiMainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppState.foreground = true
+        // 壁纸/系统主题色可能在后台被改；回前台时让 Monet 色板缓存失效，下次组合重读一次。
+        CouiSystemPaletteStore.invalidate()
         foregroundOpens.intValue++
     }
 

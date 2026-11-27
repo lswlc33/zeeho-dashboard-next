@@ -1553,6 +1553,7 @@ internal val accentPresets = listOf(
     "red" to R.string.home_accent_red,
     "pink" to R.string.home_accent_pink,
     "purple" to R.string.home_accent_purple,
+    "monet" to R.string.home_accent_monet,
 )
 
 

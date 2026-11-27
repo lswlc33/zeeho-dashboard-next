@@ -78,7 +78,7 @@ const val coui_pull_done = 4
 const val coui_back = 5
 } }
 """, encoding='utf-8')
-    files = [SOURCE / name for name in ['CouiBlur.kt', 'CouiTheme.kt', 'CouiPage.kt', 'CouiDialogs.kt', 'CouiOverlayLifetime.kt']]
+    files = [SOURCE / name for name in ['CouiBlur.kt', 'CouiTheme.kt', 'CouiSystemPalette.kt', 'CouiPage.kt', 'CouiDialogs.kt', 'CouiOverlayLifetime.kt']]
     files += list((ROOT / 'test/coui-material').rglob('*.kt'))
     files += [stubs]
     command = [str(JAVA), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',

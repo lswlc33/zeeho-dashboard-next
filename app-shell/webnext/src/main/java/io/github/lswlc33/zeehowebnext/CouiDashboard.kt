@@ -111,7 +111,7 @@ fun CouiDashboard(
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val controller = rememberCouiThemeController(themeMode, accentColor(accentKey))
+    val controller = rememberCouiThemeController(themeMode, accentKey)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     BackHandler(route.isNotEmpty()) { popRoute() }
@@ -769,20 +769,6 @@ private fun ProfileAvatar(url: String, modifier: Modifier = Modifier) {
             Icon(COUIIcons.Contacts, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelSecondary)
         }
     }
-}
-
-/** 提供主题色预设；根层由 COUI 生成对应的强调色槽位。 */
-internal fun accentColor(key: String): Color = when (key) {
-    "cyan" -> Color(0xFF06B6D4)
-    "teal" -> Color(0xFF14B8A6)
-    "green" -> Color(0xFF22C55E)
-    "lime" -> Color(0xFF84CC16)
-    "yellow" -> Color(0xFFEAB308)
-    "orange" -> Color(0xFFF97316)
-    "red" -> Color(0xFFEF4444)
-    "pink" -> Color(0xFFEC4899)
-    "purple" -> Color(0xFF8B5CF6)
-    else -> Color(0xFF3B82F6)
 }
 
 

@@ -139,7 +139,7 @@ class CouiCastActivity : ComponentActivity() {
                 preferences.registerOnSharedPreferenceChangeListener(listener)
                 onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
             }
-            COUITheme(controller = rememberCouiThemeController(mode, accentColor(accent))) {
+            COUITheme(controller = rememberCouiThemeController(mode, accent)) {
                 val dark = COUITheme.colorScheme.isDark
                 DisposableEffect(dark) {
                     val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
@@ -150,6 +150,12 @@ class CouiCastActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalCOUIMaterialEffectEnabled provides true) { CastContent() }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // 独立投屏页恢复前台时也要读取新的系统配色。
+        CouiSystemPaletteStore.invalidate()
     }
 
     override fun onResume() {
