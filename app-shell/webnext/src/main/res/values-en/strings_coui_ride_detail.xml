@@ -3,6 +3,7 @@
     <string name="rdv_expand_track">Expand route</string>
     <string name="rdv_collapse_track">Collapse route</string>
     <string name="rdv_privacy_hidden">Location privacy is on. Route and endpoints are hidden.</string>
+    <string name="rdv_speed_soc_chart">Speed and battery</string>
     <string name="rdv_preview_accessibility">Trip route preview with start and end markers for the loaded section</string>
     <string name="rdv_start_marker">S</string>
     <string name="rdv_end_marker">E</string>

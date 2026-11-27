@@ -165,7 +165,6 @@ internal fun CouiRideHistoryChart(
             BasicComponent(title = time?.let { couiHistoryTime(it) } ?: stringResource(R.string.ch_chart_average),
                 summary = "$speedLabel " + (speedValue?.let { couiHistoryNumber(it, 1) } ?: noValue) + " $speedUnit · $socLabel " +
                     (socValue?.let { couiHistoryNumber(it, 1) } ?: noValue) + " $socUnit")
-            BasicComponent(summary = stringResource(R.string.rdv_chart_hint))
         }
     }
 }
