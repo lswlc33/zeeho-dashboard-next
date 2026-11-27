@@ -23,6 +23,17 @@ adb -s emulator-5580 uninstall io.github.lswlc33.zeehocoui.featureprobe.test
 adb -s emulator-5580 uninstall io.github.lswlc33.zeehocoui.featureprobe
 ~~~
 
+## 行程图表和回放
+
+构建并安装上述两个隔离 APK 后，可单独运行生产图表套件（不需要小组件绑定授权）：
+
+~~~bash
+adb -s emulator-5580 shell am instrument -w -e suite ride-chart io.github.lswlc33.zeehocoui.featureprobe.test/io.github.lswlc33.zeehowebnext.CouiFeatureCompletionInstrumentation
+adb -s emulator-5580 shell am instrument -w -e suite battery-chart io.github.lswlc33.zeehocoui.featureprobe.test/io.github.lswlc33.zeehowebnext.CouiFeatureCompletionInstrumentation
+~~~
+
+浅色和深色覆盖同刻重复 SOC、相邻相同 SOC、无 SOC 样本、图内平均速度与行程耗电、点地图进入回放，以及倍速菜单、重播和暂停。另验证生产 OCV 的拟合标注和长按拖动，捕获窄版充电图。采样和假身份只写入隔离包，使用合成时间和坐标，不连接账号或车辆。截图保存在隔离包的 feature-completion 目录。
+
 ## 验证边界
 
 离线生产策略回归分别见 test/coui-gauge-contract.mjs、test/coui-gauge-boundaries.mjs、test/coui-widget-settings-contract.mjs 和 test/coui-track-playback-contract.mjs。它们不替代真实 BLE 仪表连接、真实桌面厂商缩放／壁纸效果，以及已登录账号的实车骑行验收。

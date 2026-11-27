@@ -16,7 +16,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -113,6 +118,8 @@ internal fun CouiHistoryChart(
                 (second.orEmpty()).filter { it.timeMs > 0 }.groupBy { it.timeMs }.map { it.value.last() }.sortedBy { it.timeMs }
             }
             val secondValid = remember(secondRows) { secondRows.filter { it.value?.isFinite() == true } }
+            val primarySegments = remember(rows, maxGapMs) { rideChartSegments(rows, maxGapMs ?: Long.MAX_VALUE) }
+            val secondarySegments = remember(secondRows, maxGapMs) { rideChartSegments(secondRows, maxGapMs ?: Long.MAX_VALUE) }
             val from = rows.first().timeMs
             val to = rows.last().timeMs
             val span = (to - from).coerceAtLeast(1L).toDouble()
@@ -146,12 +153,16 @@ internal fun CouiHistoryChart(
             val tickLabels = remember(tickValues) { tickValues.map { couiHistoryNumber(it) } }
             val labelStyle = androidx.compose.ui.text.TextStyle(fontSize = captionSize)
             val density = androidx.compose.ui.platform.LocalDensity.current
-            val leftPad = remember(tickLabels) {
-                val widest = tickLabels.maxOfOrNull { label -> measurer.measure(label, labelStyle).size.width } ?: 0
-                widest + with(density) { 8.dp.toPx() }
+            val secondTickLabels = remember(secondLow, secondSpan, secondValid.isNotEmpty()) {
+                if (secondValid.isEmpty()) emptyList() else
+                    (0..4).map { couiHistoryNumber(secondLow + secondSpan * it / 4.0, 1) }
             }
-            // 右侧：有第二序列就要标右轴刻度，留得下多一点；否则只留一点点呼吸。
-            val rightPad = with(density) { (if (secondValid.isEmpty()) 8.dp else 22.dp).toPx() }
+            fun axisWidth(ticks: List<String>): Float {
+                val widest = ticks.maxOfOrNull { measurer.measure(it, labelStyle).size.width } ?: 0
+                return widest + with(density) { 6.dp.toPx() }
+            }
+            val leftPad = axisWidth(tickLabels)
+            val rightPad = axisWidth(secondTickLabels)
             Canvas(
                 modifier = Modifier.fillMaxWidth().height(230.dp)
                     .onSizeChanged { size = it }
@@ -187,62 +198,32 @@ internal fun CouiHistoryChart(
                     drawLine(grid, Offset(left, py), Offset(right, py), strokeWidth = 1.dp.toPx())
                     paint.textAlign = Paint.Align.RIGHT
                     paint.color = labels.toArgb()
-                    drawContext.canvas.nativeCanvas.drawText(tickLabels[step], left - 7.dp.toPx(), py + 4.dp.toPx(), paint)
+                    drawContext.canvas.nativeCanvas.drawText(tickLabels[step], left - 3.dp.toPx(), py + 4.dp.toPx(), paint)
                     // 第二序列有独立量纲（比如胎温 °C 对胎压 bar），所以右轴单独标刻度，
                     // 否则两条线叠在一起会让人误读成同一单位。
-                    if (secondValid.isNotEmpty()) {
+                    if (secondTickLabels.isNotEmpty()) {
                         paint.textAlign = Paint.Align.LEFT
                         paint.color = secondaryColor.toArgb()
                         drawContext.canvas.nativeCanvas.drawText(
-                            couiHistoryNumber(secondLow + secondSpan * step / 4.0, 1),
-                            right + 5.dp.toPx(), py + 4.dp.toPx(), paint,
+                            secondTickLabels[step], right + 3.dp.toPx(), py + 4.dp.toPx(), paint,
                         )
                         paint.color = labels.toArgb()
                     }
                 }
-                // 降采样：点太密时每桶只留首尾与极值，曲线仍然顺滑但不会抖成噪点。
-                val plotted = downsample(rows, maxPoints = max(4, (right - left).toInt()))
-                var previous: CouiHistoryPoint? = null
-                var missing = false
-                plotted.forEach { point ->
-                    val value = point.value?.takeIf { it.isFinite() }
-                    if (value == null) missing = true
-                    else {
+                fun drawSeries(series: List<List<CouiHistoryPoint>>, color: Color, yValue: (Double) -> Float) {
+                    var previous: Offset? = null
+                    for (segment in series) {
+                        val plotted = downsample(segment, maxPoints = max(8, (right - left).toInt()))
+                            .map { Offset(x(it.timeMs), yValue(it.value!!)) }
                         previous?.let { before ->
-                            val gap = missing || point.gapBefore || (maxGapMs != null && point.timeMs - before.timeMs > maxGapMs)
-                            drawSmoothSegment(
-                                start = Offset(x(before.timeMs), y(before.value!!)),
-                                end = Offset(x(point.timeMs), y(value)),
-                                color = if (gap) labels.copy(alpha = 0.55f) else primary,
-                                width = if (gap) 1.dp.toPx() else 2.dp.toPx(),
-                                dashed = gap,
-                            )
+                            drawSmoothSegment(before, plotted.first(), labels.copy(alpha = 0.55f), 1.dp.toPx(), dashed = true)
                         }
-                        previous = point
-                        missing = false
+                        drawChartFit(plotted, color)
+                        previous = plotted.last()
                     }
                 }
-                // 第二序列：同色系但更淡的线，缺测同样用虚线。
-                var secondPrevious: CouiHistoryPoint? = null
-                var secondMissing = false
-                downsample(secondRows, maxPoints = max(4, (right - left).toInt())).forEach { point ->
-                    val value = point.value?.takeIf { it.isFinite() }
-                    if (value == null) secondMissing = true
-                    else {
-                        secondPrevious?.let { before ->
-                            val gap = secondMissing || point.gapBefore || (maxGapMs != null && point.timeMs - before.timeMs > maxGapMs)
-                            drawSmoothSegment(
-                                start = Offset(x(before.timeMs), y2(before.value!!)),
-                                end = Offset(x(point.timeMs), y2(value)),
-                                color = if (gap) labels.copy(alpha = 0.45f) else secondaryColor,
-                                width = if (gap) 1.dp.toPx() else 2.dp.toPx(),
-                                dashed = gap,
-                            )
-                        }
-                        secondPrevious = point
-                        secondMissing = false
-                    }
-                }
+                drawSeries(primarySegments, primary, ::y)
+                drawSeries(secondarySegments, secondaryColor, ::y2)
                 // 探针：竖线 + 选中点放大，只在手指按着时画。
                 if (probing) chosen?.let { point ->
                     val px = x(point.timeMs)
@@ -252,16 +233,11 @@ internal fun CouiHistoryChart(
                     drawCircle(colors.backgroundWithCard, 6.dp.toPx(), Offset(px, py))
                     drawCircle(primary, 4.dp.toPx(), Offset(px, py))
                 }
-                paint.textAlign = Paint.Align.LEFT
-                drawContext.canvas.nativeCanvas.drawText(couiHistoryTime(from, short = true), left, size.height - 8.dp.toPx(), paint)
-                if (to != from) {
-                    paint.textAlign = Paint.Align.RIGHT
-                    drawContext.canvas.nativeCanvas.drawText(couiHistoryTime(to, short = true), right, size.height - 8.dp.toPx(), paint)
-                }
+                drawChartTimes(paint, from, to, left, right)
             }
             // 读数块常显：探针期间显示该时刻读数，否则显示整段平均值。
             val secondChosen = if (probing && chosen != null) {
-                secondValid.minByOrNull { abs(it.timeMs - chosen.timeMs) }
+                secondValid.binarySearchBy(chosen.timeMs) { it.timeMs }.takeIf { it >= 0 }?.let(secondValid::get)
             } else null
             val readoutText = when {
                 probing && chosen != null -> listOfNotNull(
@@ -353,6 +329,59 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSmoothSegment(
         style = androidx.compose.ui.graphics.drawscope.Stroke(
             width = width, cap = androidx.compose.ui.graphics.StrokeCap.Round),
     )
+}
+
+/** Shape-preserving cubic curve through recorded samples; never spans a gap. */
+internal fun DrawScope.drawChartFit(points: List<Offset>, color: Color) {
+    if (points.isEmpty()) return
+    if (points.size == 1) {
+        drawCircle(color, 2.5.dp.toPx(), points.single())
+        return
+    }
+    val rises = points.zipWithNext { a, b ->
+        if (b.x > a.x) (b.y - a.y) / (b.x - a.x) else 0f
+    }
+    fun slope(i: Int): Float {
+        val left = rises.getOrNull(i - 1) ?: return rises.first()
+        val right = rises.getOrNull(i) ?: return rises.last()
+        return if (left * right > 0f) 2f / (1f / left + 1f / right) else 0f
+    }
+    val path = Path().apply {
+        moveTo(points.first().x, points.first().y)
+        for (i in rises.indices) {
+            val a = points[i]
+            val b = points[i + 1]
+            val dx = (b.x - a.x) / 3f
+            val cap = abs(b.y - a.y) * 0.5f
+            if (dx <= 0f) lineTo(b.x, b.y) else cubicTo(
+                a.x + dx, a.y + (slope(i) * dx).coerceIn(-cap, cap),
+                b.x - dx, b.y - (slope(i + 1) * dx).coerceIn(-cap, cap),
+                b.x, b.y,
+            )
+        }
+    }
+    drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+}
+
+internal fun DrawScope.drawChartTimes(paint: Paint, from: Long, to: Long, left: Float, right: Float) {
+    val canvas = drawContext.canvas.nativeCanvas
+    val a = couiHistoryTime(from, short = true)
+    val b = couiHistoryTime(to, short = true)
+    val y = size.height - 6.dp.toPx()
+    val width = right - left
+    paint.textAlign = Paint.Align.LEFT
+    if (from == to || width <= 1f) {
+        if (paint.measureText(a) <= width) canvas.drawText(a, left, y, paint)
+    } else if (paint.measureText(a) + paint.measureText(b) + 6.dp.toPx() <= width) {
+        canvas.drawText(a, left, y, paint)
+        paint.textAlign = Paint.Align.RIGHT
+        canvas.drawText(b, right, y, paint)
+    } else {
+        // Separate baselines on narrow viewports rather than overlap the labels.
+        if (paint.measureText(a) <= width) canvas.drawText(a, left, y - paint.fontSpacing, paint)
+        paint.textAlign = Paint.Align.RIGHT
+        if (paint.measureText(b) <= width) canvas.drawText(b, right, y, paint)
+    }
 }
 
 /** 本地无底图经纬度简图；触控缩放平移，点击选取原始轨迹点。 */
@@ -496,8 +525,17 @@ internal fun CouiMultiSeriesChart(
     }
     val from = prepared.minOf { it.second.first().timeMs }
     val to = prepared.maxOf { it.second.last().timeMs }
+    val segments = remember(prepared) {
+        prepared.map { (item, _) -> rideChartSegments(rideChartRows(item.points, -Double.MAX_VALUE), BatteryReading.MAX_GAP_MS) }
+    }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    var probeX by remember(prepared) { mutableStateOf<Float?>(null) }
+    val sampleTimes = remember(prepared) { prepared.flatMap { (_, rows) -> rows.map { it.timeMs } }.distinct().sorted() }
+    var selectedTime by remember(prepared) { mutableStateOf<Long?>(null) }
+    val probeRows = selectedTime?.let { time ->
+        prepared.mapNotNull { (item, rows) ->
+            rows.binarySearchBy(time) { it.timeMs }.takeIf { it >= 0 }?.let { item to rows[it] }
+        }
+    }.orEmpty()
     // 每条序列的「0 起 + 顶部留 12%」量程，绘制与刻度共用同一套，避免两处算错。
     fun rangeOf(rows: List<CouiHistoryPoint>): Pair<Double, Double> {
         val minV = min(0.0, rows.minOf { it.value!! })
@@ -530,19 +568,25 @@ internal fun CouiMultiSeriesChart(
         modifier = modifier.fillMaxWidth().height(height)
             .onSizeChanged { size = it }
             // 探针手势：按住图表并横向拖动连续预览，抬手退出。
-            .pointerInput(prepared, size) {
+            .pointerInput(sampleTimes, size, leftPad, rightPad) {
+                fun pick(x: Float) {
+                    val right = max(leftPad + 1f, size.width - rightPad)
+                    val fraction = ((x - leftPad) / (right - leftPad)).coerceIn(0f, 1f)
+                    val target = from + fraction * (to - from).toDouble()
+                    selectedTime = sampleTimes.minByOrNull { abs(it - target) }
+                }
                 detectDragGesturesAfterLongPress(
-                    onDragStart = { offset -> probeX = offset.x },
-                    onDrag = { change, _ -> probeX = change.position.x; change.consume() },
-                    onDragEnd = { probeX = null },
-                    onDragCancel = { probeX = null },
+                    onDragStart = { offset -> pick(offset.x) },
+                    onDrag = { change, _ -> pick(change.position.x); change.consume() },
+                    onDragEnd = { selectedTime = null },
+                    onDragCancel = { selectedTime = null },
                 )
             },
     ) {
         val left = leftPad
         val right = max(left + 1f, size.width - rightPad)
         val top = 14.dp.toPx()
-        val bottom = size.height - 26.dp.toPx()
+        val bottom = size.height - max(30.dp.toPx(), captionSize.toPx() * 2.4f + 12.dp.toPx())
         val span = (to - from).coerceAtLeast(1L).toDouble()
         fun x(t: Long) = if (to == from) (left + right) / 2f else (left + (t - from) / span * (right - left)).toFloat()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = labels.toArgb(); textSize = captionSize.toPx() }
@@ -561,58 +605,34 @@ internal fun CouiMultiSeriesChart(
                     rightLabels[4 - step], right + 6.dp.toPx(), py + 4.dp.toPx(), paint)
             }
         }
-        prepared.forEach { (item, rows) ->
+        prepared.forEachIndexed { index, (item, rows) ->
             val (minV, ySpan) = rangeOf(rows)
             fun y(v: Double) = (bottom - (v - minV) / ySpan * (bottom - top)).toFloat()
             val color = palette[item.colorIndex % palette.size]
-            val plotted = downsample(rows, maxPoints = max(8, (right - left).toInt()))
-            var previous: CouiHistoryPoint? = null
-            plotted.forEach { point ->
-                previous?.let { before ->
-                    drawSmoothSegment(
-                        start = Offset(x(before.timeMs), y(before.value!!)),
-                        end = Offset(x(point.timeMs), y(point.value!!)),
-                        color = color,
-                        width = 2.dp.toPx(),
-                        dashed = false,
-                    )
-                }
-                previous = point
+            segments[index].forEach { segment ->
+                val plotted = downsample(segment, maxPoints = max(8, (right - left).toInt()))
+                drawChartFit(plotted.map { point -> Offset(x(point.timeMs), y(point.value!!)) }, color)
             }
         }
-        // 探针：竖线 + 每条序列在该时刻最近点的圆点。
-        probeX?.let { px ->
-            val clamped = px.coerceIn(left, right)
-            drawLine(labels.copy(alpha = 0.6f), Offset(clamped, top), Offset(clamped, bottom),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())))
-            val target = from + ((clamped - left) / (right - left)) * span
-            prepared.forEach { (item, rows) ->
-                val nearest = rows.minByOrNull { abs(it.timeMs - target) } ?: return@forEach
+        // Only show readings recorded at the same timestamp as the probe line.
+        selectedTime?.let { time ->
+            val px = x(time)
+            drawLine(labels.copy(alpha = 0.6f), Offset(px, top), Offset(px, bottom), strokeWidth = 1.dp.toPx())
+            probeRows.forEach { (item, point) ->
+                val rows = prepared.first { it.first == item }.second
                 val (minV, ySpan) = rangeOf(rows)
-                val py = (bottom - (nearest.value!! - minV) / ySpan * (bottom - top)).toFloat()
-                drawCircle(colors.backgroundWithCard, 6.dp.toPx(), Offset(x(nearest.timeMs), py))
-                drawCircle(palette[item.colorIndex % palette.size], 4.dp.toPx(), Offset(x(nearest.timeMs), py))
+                val py = (bottom - (point.value!! - minV) / ySpan * (bottom - top)).toFloat()
+                drawCircle(colors.backgroundWithCard, 6.dp.toPx(), Offset(px, py))
+                drawCircle(palette[item.colorIndex % palette.size], 4.dp.toPx(), Offset(px, py))
             }
         }
-        paint.textAlign = Paint.Align.LEFT
         paint.color = labels.toArgb()
-        drawContext.canvas.nativeCanvas.drawText(couiHistoryTime(from, short = true), left, size.height - 6.dp.toPx(), paint)
-        if (to != from) {
-            paint.textAlign = Paint.Align.RIGHT
-            drawContext.canvas.nativeCanvas.drawText(couiHistoryTime(to, short = true), right, size.height - 6.dp.toPx(), paint)
-        }
+        drawChartTimes(paint, from, to, left, right)
     }
     // 读数块常显（与折线图一致）：按住看该时刻，松手看整段平均，避免页面跳动。
-    val readout = if (probeX != null) {
-        val leftPx = leftPad
-        val rightPx = max(leftPx + 1f, size.width - rightPad)
-        val span = (to - from).coerceAtLeast(1L).toDouble()
-        val target = from + (((probeX!!.coerceIn(leftPx, rightPx) - leftPx) / (rightPx - leftPx)) * span)
-        val rows = prepared.mapNotNull { (item, points) ->
-            points.minByOrNull { abs(it.timeMs - target) }?.let { item to it }
-        }
-        couiHistoryTime(rows.firstOrNull()?.second?.timeMs ?: to) to rows.joinToString("  ·  ") { (item, point) ->
+    val time = selectedTime
+    val readout = if (time != null) {
+        couiHistoryTime(time) to probeRows.joinToString("  ·  ") { (item, point) ->
             formatReadout(item.label, point.displayedValue ?: point.value!!, item.unit)
         }
     } else {
