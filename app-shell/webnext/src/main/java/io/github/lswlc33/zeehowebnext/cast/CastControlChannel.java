@@ -17,7 +17,11 @@ import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.util.UUID;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import javax.crypto.Cipher;
@@ -69,6 +73,15 @@ public final class CastControlChannel {
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private volatile Socket socket;
+    /** CarWithin/极核会话通知与普通应答共用同一条 TCP 流，必须串行写完整帧。 */
+    private final Object writeLock = new Object();
+    private final ScheduledExecutorService sessionHeartbeat = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "zeeho-cast-heartbeat");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final AtomicInteger sessionCode = new AtomicInteger(6);
+    private volatile boolean mirrorStarted;
 
     /**
      * 手机 UUID：**每个通道实例一个**。
@@ -150,6 +163,11 @@ public final class CastControlChannel {
             case CastWire.MSG_QUERY_SPEED:
                 // 通用 ping/ack：type + 1，空 body（u.b 把 65536/67216/131072 合并成一条）
                 send(output, frame.type + 1, frame.code, null);
+                if (frame.type == CastWire.MSG_INFO_B) {
+                    // CarWithin 最新 Android 端在普通 ACK 后再通知极核进入镜像状态；
+                    // 只回 0x20001 会让车机保持控制连接，却不真正启动画面接收。
+                    startMirrorSession(output);
+                }
                 return true;
             case CastWire.MSG_CLIENT_INFO_REQUEST:
                 return answerClientInfo(frame, output);
@@ -257,9 +275,35 @@ public final class CastControlChannel {
         listener.onSerialChecked(sn, clientSet);
     }
 
+    private void startMirrorSession(OutputStream output) throws IOException {
+        if (!mirrorStarted) {
+            mirrorStarted = true;
+            sendSession(output, CastWire.MSG_MIRROR_CONTROL, jsonBytes("{\"control\":1}"));
+            sessionHeartbeat.scheduleAtFixedRate(() -> {
+                if (closed.get() || !isActive(sessionSerial.get())) return;
+                try {
+                    sendSession(output, CastWire.MSG_PING, null);
+                } catch (IOException error) {
+                    closeQuietly("session_heartbeat_failed");
+                }
+            }, 1, 1, TimeUnit.SECONDS);
+        }
+    }
+
+    private byte[] jsonBytes(String value) {
+        return value.getBytes(UTF_8);
+    }
+
+    private void sendSession(OutputStream output, int type, byte[] body) throws IOException {
+        int code = sessionCode.getAndIncrement();
+        send(output, type, code, body);
+    }
+
     private void send(OutputStream output, int type, int code, byte[] body) throws IOException {
         CastWire.ControlFrame frame = new CastWire.ControlFrame(type, code, body);
-        CastWire.writeFrame(output, frame.toBytes());
+        synchronized (writeLock) {
+            CastWire.writeFrame(output, frame.toBytes());
+        }
         listener.onFrame("tx", type, frame.body.length);
     }
 
@@ -295,9 +339,17 @@ public final class CastControlChannel {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        sessionHeartbeat.shutdownNow();
         Socket current = socket;
         socket = null;
         if (current != null) {
+            if (mirrorStarted) {
+                try {
+                    sendSession(current.getOutputStream(), CastWire.MSG_MIRROR_CONTROL, jsonBytes("{\"control\":0}"));
+                } catch (IOException ignored) {
+                    // 对端已先断开时，停止通知无法再送达。
+                }
+            }
             try {
                 current.close();
             } catch (IOException ignored) {

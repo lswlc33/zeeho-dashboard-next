@@ -1,0 +1,13 @@
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const root = new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/cast/', import.meta.url);
+const control = readFileSync(new URL('CastControlChannel.java', root), 'utf8');
+const wire = readFileSync(new URL('CastWire.java', root), 'utf8');
+assert.match(wire, /MSG_MIRROR_CONTROL\s*=\s*0x00020590/);
+assert.match(control, /frame\.type == CastWire\.MSG_INFO_B/);
+assert.match(control, /startMirrorSession\(output\)/);
+assert.ok(control.includes('sendSession(output, CastWire.MSG_MIRROR_CONTROL, jsonBytes("{\\"control\\":1}"));'));
+assert.match(control, /scheduleAtFixedRate\([\s\S]*CastWire\.MSG_PING[\s\S]*1, 1, TimeUnit\.SECONDS/);
+assert.match(control, /synchronized \(writeLock\)/);
+assert.ok(control.includes('sendSession(current.getOutputStream(), CastWire.MSG_MIRROR_CONTROL, jsonBytes("{\\"control\\":0}"));'));
+console.log('PASS CarWithin control-session startup, heartbeat, serialized writes and stop notification');

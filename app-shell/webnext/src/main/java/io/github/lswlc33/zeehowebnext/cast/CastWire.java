@@ -63,6 +63,14 @@ public final class CastWire {
     /** 车机信息请求 B。 */
     public static final int MSG_INFO_B = 0x00020000;
     public static final int MSG_INFO_B_REPLY = 0x00020001;
+    /** PXC session initialization: state, display parameters and mask. */
+    public static final int MSG_SESSION_STATE = 0x000204C0;
+    public static final int MSG_DISPLAY_CONFIG_ROTATED = 0x00020020;
+    public static final int MSG_DISPLAY_CONFIG = 0x00020030;
+    public static final int MSG_DISPLAY_RESET = 0x00020050;
+    public static final int MSG_DISPLAY_MASK = 0x000205A0;
+    /** Reverse mirror start/stop notification; body is {"control":1/0}. */
+    public static final int MSG_MIRROR_CONTROL = 0x00020590;
     /** 客户端信息（HUID 签名）。 */
     public static final int MSG_CLIENT_INFO_REQUEST = 0x00010010;
     public static final int MSG_CLIENT_INFO = 0x00010011;
