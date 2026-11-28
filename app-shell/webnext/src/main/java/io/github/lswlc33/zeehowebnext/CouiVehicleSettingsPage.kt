@@ -280,7 +280,19 @@ private val vehicleSettings = listOf(
     VehicleSetting(VehicleGroup.Recorder, R.string.cv_recorder, "drivingRecorderSetting.privacyMode", emptySet(), "", VehicleControl.Switch, noWrite = true),
 )
 
-private fun buttonLabel(value: Int): Int = when (value) {
+private fun buttonLabel(action: CouiVehicleSettingPolicy.ButtonAction): Int = when (action.functionCode) {
+    "NO_OPERATION" -> R.string.cv_button_31
+    "SAY_HELLO" -> R.string.cv_button_hello
+    "TCS_SWITCH" -> R.string.cv_button_5
+    "MEDIA_MUTE" -> R.string.cv_button_10
+    "VEHICLE_SOUND_EFFECT_MUTE" -> R.string.cv_button_9
+    "ENERGY_RECOVERY_ADJUST" -> R.string.cv_button_11
+    "CUSHION_UNLOCK" -> R.string.cv_button_cushion_unlock
+    "STEEP_SLOPE_DESCENT" -> R.string.cv_button_steep_slope_descent
+    else -> legacyButtonLabel(action.value)
+}
+
+private fun legacyButtonLabel(value: Int): Int = when (value) {
     1 -> R.string.cv_button_1; 2 -> R.string.cv_button_2; 3 -> R.string.cv_button_3; 4 -> R.string.cv_button_4
     5 -> R.string.cv_button_5; 6 -> R.string.cv_button_6; 7 -> R.string.cv_button_7; 8 -> R.string.cv_button_8
     9 -> R.string.cv_button_9; 10 -> R.string.cv_button_10; 11 -> R.string.cv_button_11; 12 -> R.string.cv_button_12
@@ -328,6 +340,7 @@ fun CouiVehicleSettingsPage(
     var values by remember(vehicleIdentity) { mutableStateOf<JSONObject?>(null) }
     var speedReadValid by remember(vehicleIdentity) { mutableStateOf(false) }
     var home by remember(vehicleIdentity) { mutableStateOf<JSONObject?>(null) }
+    var inductiveGeneration by remember(vehicleIdentity) { mutableStateOf(-1) }
     // AE7「充电信息」的读数来自 battery_info（不在 vehicle_set_info 里），单独取一份。
     val battery = state.obj("battery_info")
     var loading by remember(vehicleIdentity) { mutableStateOf(false) }
@@ -376,6 +389,9 @@ fun CouiVehicleSettingsPage(
                 repository.state.value.vehicleEpoch != state.vehicleEpoch ||
                 repository.state.value.selectedVin != vin || repository.state.value.vehicle?.ownerAccountId != state.vehicle?.ownerAccountId) return@LaunchedEffect
             home = (vehicleHome.data as? JSONObject)?.takeIf { vehicleHome.ok && it.optString("vinNo") == vin }
+            val settingsSnapshot = (info.data as? JSONObject)?.takeIf { info.ok }
+            val generation = InductiveVehicle.resolveGeneration(home, settingsSnapshot)
+            if (generation >= 0) inductiveGeneration = generation
             if (!items.ok || items.data !is JSONArray || !info.ok || info.data !is JSONObject) {
                 status = context.getString(R.string.cv_read_error)
             } else {
@@ -595,7 +611,7 @@ fun CouiVehicleSettingsPage(
     var ckModeCombo by remember(vin) { mutableStateOf(CkModeStore.isCombo(context, vin)) }
     val allByGroup = vehicleSettings
         .filter { CouiVehicleSettingPolicy.customKeyRowVisible(it.rowKey, joystickModel, ckModeCombo, state.demo) }
-        .map { resolveVehicleSetting(it, capabilities, chargeOptions, context) }
+        .map { resolveVehicleSetting(it, capabilities, chargeOptions, inductiveGeneration, context) }
         .distinctBy(VehicleSetting::rowKey).groupBy(VehicleSetting::group).mapValues { (group, rows) ->
             CouiSettingDisplayPolicy.vehicleRows(group.name, rows, VehicleSetting::rowKey)
         }
@@ -838,6 +854,14 @@ fun CouiVehicleSettingsPage(
                             )
                             ExpandableGroupContent(expanded = isExpanded) {
                                 CardListGroup {
+                                if (group == VehicleGroup.Key) item(key = "inductive-unlock") {
+                                    ArrowPreference(
+                                        title = stringResource(R.string.cf_inductive),
+                                        summary = stringResource(R.string.cf_inductive_hint),
+                                        enabled = state.vehicle != null && !state.demo,
+                                        onClick = { onOpen("inductive") },
+                                    )
+                                }
                                 list.forEach { spec -> item(key = spec.rowKey) {
                                     val raw = valueOf(spec)
                                     // 展示策略只解释门禁；可用性仍完全取自原有 supported/offer 判定。
@@ -1047,15 +1071,6 @@ fun CouiVehicleSettingsPage(
                                             },
                                         )
                                         }
-                                        // 感应钥匙原来只在「我的」页的功能表里，设置页补一条同归属入口。
-                                        item(key = "inductive-keys") {
-                                            ArrowPreference(
-                                                title = stringResource(R.string.cf_inductive),
-                                                summary = stringResource(R.string.cf_inductive_hint),
-                                                enabled = state.vehicle != null && !state.demo,
-                                                onClick = { onOpen("inductive") },
-                                            )
-                                        }
                                     }
                                     VehicleGroup.Ride -> item(key = "local-controller") {
                                         CouiControllerEntry(supported = controllerSupported, onOpen = { onOpen("controller") })
@@ -1185,6 +1200,7 @@ private fun resolveVehicleSetting(
     spec: VehicleSetting,
     capabilities: List<JSONObject>,
     powers: List<CouiVehicleSettingPolicy.ChargePowerOption>,
+    inductiveGeneration: Int,
     context: android.content.Context,
 ): VehicleSetting {
     if (spec.bodyKind.startsWith("speed:")) {
@@ -1204,7 +1220,7 @@ private fun resolveVehicleSetting(
     if (spec.group == VehicleGroup.Shortcut && spec.bodyKind !in setOf("button_test", "ck_mode")) {
         val combination = spec.command == "149"
         val table = capabilities.firstOrNull { it.optString("functionCode") == "CUSTOM_BUTTON_LOW" }?.optJSONObject("customButtonCodeList")
-        // 2026-11-28 车主验收：组合键也按同一份 23 项功能码表展示——云端三组都取（官方回报优先），本地补足。
+        // 组合键按原顺序合并云端三组，再用与单键相同的代际码表补全。
         val groups = if (combination) listOf("buttonTypeCombination", "customButtonSingle", "buttonTypeLongPress")
             else listOf("customButtonSingle", "buttonTypeLongPress")
         val cloud = groups.flatMap { group ->
@@ -1215,15 +1231,16 @@ private fun resolveVehicleSetting(
                 val number = raw.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 && it <= Int.MAX_VALUE && it % 1.0 == 0.0 }?.toInt()
                     ?: return@mapNotNull null
                 val name = item.optString("functionName").ifBlank { item.optString("commandName").ifBlank { item.optString("label") } }
-                CouiVehicleSettingPolicy.ButtonAction(number, name)
+                if (!CouiVehicleSettingPolicy.validButtonCode(spec.command, number)) return@mapNotNull null
+                CouiVehicleSettingPolicy.ButtonAction(number, name,
+                    functionCode = item.optString("functionCode", "").takeIf { it.isNotBlank() })
             }
         }
-        val actions = CouiVehicleSettingPolicy.buttonActions(cloud)
-            .filter { CouiVehicleSettingPolicy.validButtonCode(spec.command, it.value) }
+        val actions = CouiVehicleSettingPolicy.buttonActions(cloud, inductiveGeneration)
         return spec.copy(options = actions.map { it.value.toString() to 0 }, optionLabels = actions.mapIndexed { index, action ->
             action.value.toString() to if (action.fromCloud) action.label.ifBlank {
                 context.getString(R.string.csd_unnamed_action, index + 1)
-            } else context.getString(buttonLabel(action.value))
+            } else context.getString(buttonLabel(action))
         }.toMap())
     }
     return spec

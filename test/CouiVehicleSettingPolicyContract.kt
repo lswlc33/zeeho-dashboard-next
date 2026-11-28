@@ -42,20 +42,39 @@ fun main() {
         CouiVehicleSettingPolicy.ButtonAction(13, "动能回收设置"),
         CouiVehicleSettingPolicy.ButtonAction(33, "解锁 座垫"),
         CouiVehicleSettingPolicy.ButtonAction(7, "长按重复项"),
-    ))
+    ), inductiveGeneration = 2)
     equal(actions.take(3).map { it.value to it.label }, listOf(7 to "TCS 设置", 13 to "动能回收设置", 33 to "解锁 座垫"), "云端顺序/标签/码值不可被本地覆盖")
     expect(actions.none { it.value in listOf(5, 11, 3) }, "同名异码与坐/座垫别名不得保留错误本地动作")
     equal(actions.count { it.value == 7 }, 1, "single/longPress 按码去重")
     expect(actions.filter { it.fromCloud }.size == 3 && actions.any { !it.fromCloud && it.value == 31 }, "云端之外仍补未覆盖本地候选")
-    equal(policy.buttonActions(emptyList()).size, 23, "云端空表使用 2026-11-28 的 23 项功能码表")
-    expect(policy.buttonActions(listOf(CouiVehicleSettingPolicy.ButtonAction(99, "解锁\u3000座垫"))).none { it.value == 3 }, "中文全角空格也按旧版归一去重")
+    equal(policy.buttonActions(emptyList(), inductiveGeneration = 2).size, 23, "云端空表使用 2026-11-28 的 23 项功能码表")
+    expect(policy.buttonActions(listOf(CouiVehicleSettingPolicy.ButtonAction(99, "解锁\u3000座垫")), inductiveGeneration = 1).none { it.value == 3 }, "中文全角空格也按旧版归一去重")
     // 2026-11-28 车主给定的 23 项功能码表：顺序与码值照单全收，3/8 两码同为「解锁坐垫」；单键与组合键共用。
-    val local23 = policy.buttonActions(emptyList())
+    val local23 = policy.buttonActions(emptyList(), inductiveGeneration = 2)
     equal(local23.map { it.value },
         listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 28, 31), "本地码表顺序与车主列表一致")
     equal(local23.filter { it.value == 3 || it.value == 8 }.map { it.label }, listOf("解锁坐垫", "解锁坐垫"), "3 与 8 官方同为解锁坐垫")
     for (code in listOf(2, 4, 6, 8, 15, 16, 17, 18, 21)) expect(local23.any { it.value == code }, "新增功能码 $code 在表")
-    println("PASS 云端优先与 23 项功能码表（单键/组合键共用）")
+    for (generation in listOf(-1, 0, 1)) {
+        equal(policy.buttonActions(emptyList(), generation), local23, "代际 $generation 保留 23 项旧表")
+    }
+    val local3 = policy.buttonActions(emptyList(), inductiveGeneration = 3)
+    equal(local3.map { it.value to it.functionCode }, listOf(
+        0 to "NO_OPERATION", 1 to "SAY_HELLO", 7 to "TCS_SWITCH", 11 to "MEDIA_MUTE",
+        12 to "VEHICLE_SOUND_EFFECT_MUTE", 13 to "ENERGY_RECOVERY_ADJUST", 18 to "CUSHION_UNLOCK", 19 to "STEEP_SLOPE_DESCENT",
+    ), "3.0 只使用新的 8 项本地码表，按数值升序")
+    equal(local3.map { it.label }, listOf("无操作", "Hello 音效", "TCS 设置", "媒体音量静音",
+        "车辆音效静音", "动能回收设置", "解锁座垫", "陡坡缓降设置"), "3.0 同码不沿用旧表含义")
+    val cloud3 = listOf(
+        CouiVehicleSettingPolicy.ButtonAction(42, "Mute media", functionCode = "MEDIA_MUTE"),
+        CouiVehicleSettingPolicy.ButtonAction(7, "云端名称"),
+        CouiVehicleSettingPolicy.ButtonAction(43, "解锁\u3000坐垫"),
+        CouiVehicleSettingPolicy.ButtonAction(7, "重复码不覆盖首项"),
+    )
+    val merged3 = policy.buttonActions(cloud3, inductiveGeneration = 3)
+    equal(merged3.take(3), cloud3.take(3).map { it.copy(fromCloud = true) }, "3.0 同样保留云端名称、码值和顺序")
+    equal(merged3.drop(3).map { it.value }, listOf(0, 1, 12, 13, 19), "3.0 按数字码、功能码、归一名称去重，仅补未覆盖项")
+    println("PASS 云端优先、感应解锁 3.0 码表及旧表兼容")
 
     // Joystick 车型（AE7 / AE4 MY25）判定与独立/组合显隐（原版 local_ck_mode 口径 + 2026-11-28 车主验收）。
     for (model in listOf("AE7 Pro", " ae7pro ", "AE7", "AE4MY25", "AE4 My25")) {

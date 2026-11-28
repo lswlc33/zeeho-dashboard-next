@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="cv_button_hello">Hello 音效</string>
+    <string name="cv_button_cushion_unlock">解锁座垫</string>
+    <string name="cv_button_steep_slope_descent">陡坡缓降设置</string>
     <string name="cv_title">车辆设置</string><string name="cv_refresh">刷新设置与能力</string><string name="cv_no_vehicle">请先选择车辆</string>
     <string name="cv_read_error">未读到车辆设置，请刷新重试。</string>
     <string name="cv_unsupported">该车辆未在能力表中报告支持，未显示设置</string><string name="cv_readonly">车辆支持此功能，暂时只能查看。</string>

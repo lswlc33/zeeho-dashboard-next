@@ -89,7 +89,12 @@ internal object CouiVehicleSettingPolicy {
         else -> false
     }
 
-    data class ButtonAction(val value: Int, val label: String, val fromCloud: Boolean = false)
+    data class ButtonAction(
+        val value: Int,
+        val label: String,
+        val fromCloud: Boolean = false,
+        val functionCode: String? = null,
+    )
     data class ChargePowerOption(val watts: Int, val gear: String)
     data class PropertyWrite(val command: String, val parameter: String, val version: String = "v2") {
         fun body(vin: String): Map<String, Any?> = linkedMapOf(
@@ -103,7 +108,7 @@ internal object CouiVehicleSettingPolicy {
     // 新增 4 截图、6 ACC、8 解锁坐垫、15 导航、16 录屏、17 极速限制、18 熄屏、21 切换曲目；
     // 3 与 8 都是「解锁坐垫」，官方码表本来就两码同名，照单保留。
     // 车主验收补充：组合键也按同一份 23 项表展示（2026-11-28 原版 4 项组合表的口径作废）。
-    val singleButtonActions = listOf(
+    private val legacyButtonActions = listOf(
         1 to "Hello音效1", 2 to "Hello音效2", 3 to "解锁坐垫", 4 to "截图", 5 to "TCS设置",
         6 to "ACC车距调节", 7 to "切换信息组", 8 to "解锁坐垫", 9 to "车辆音效静音", 10 to "媒体音量静音",
         11 to "动能回收设置", 12 to "BSD灵敏度", 13 to "FCW前方碰撞预警灵敏度", 14 to "RCW后方碰撞预警灵敏度",
@@ -111,13 +116,29 @@ internal object CouiVehicleSettingPolicy {
         20 to "媒体音量调节", 21 to "切换曲目", 28 to "音乐播放/暂停", 31 to "无操作",
     ).map { (value, label) -> ButtonAction(value, label) }
 
-    /** 云端保留顺序与码值；重复码只取首项，本地同时按码和名字避重；单键/组合键共用同一份 23 项表。 */
-    fun buttonActions(cloud: List<ButtonAction>): List<ButtonAction> {
+    // 感应解锁 3.0 的相同数字可能对应旧表的另一项功能，不能混用两份本地表。
+    private val generation3ButtonActions = listOf(
+        ButtonAction(0, "无操作", functionCode = "NO_OPERATION"),
+        ButtonAction(1, "Hello 音效", functionCode = "SAY_HELLO"),
+        ButtonAction(7, "TCS 设置", functionCode = "TCS_SWITCH"),
+        ButtonAction(11, "媒体音量静音", functionCode = "MEDIA_MUTE"),
+        ButtonAction(12, "车辆音效静音", functionCode = "VEHICLE_SOUND_EFFECT_MUTE"),
+        ButtonAction(13, "动能回收设置", functionCode = "ENERGY_RECOVERY_ADJUST"),
+        ButtonAction(18, "解锁座垫", functionCode = "CUSHION_UNLOCK"),
+        ButtonAction(19, "陡坡缓降设置", functionCode = "STEEP_SLOPE_DESCENT"),
+    )
+
+    /** 云端保留顺序、码值和名称；单键/组合键共用对应代际的本地补全表。 */
+    fun buttonActions(cloud: List<ButtonAction>, inductiveGeneration: Int): List<ButtonAction> {
         fun normalized(label: String) = label.filterNot(Char::isWhitespace).replace("坐垫", "座垫")
         val unique = cloud.filter { it.value >= 0 }.distinctBy { it.value }.map { it.copy(fromCloud = true) }
         val codes = unique.map { it.value }.toSet()
         val names = unique.map { normalized(it.label) }.toSet()
-        return unique + singleButtonActions.filter { it.value !in codes && normalized(it.label) !in names }
+        val functions = unique.mapNotNull { it.functionCode }.toSet()
+        val local = if (inductiveGeneration == 3) generation3ButtonActions else legacyButtonActions
+        return unique + local.filter {
+            it.value !in codes && normalized(it.label) !in names && it.functionCode !in functions
+        }
     }
 
     /** options 的 key 是瓦数，value 是可能不连续的档位（包括 0）；不根据位置重算档位。 */

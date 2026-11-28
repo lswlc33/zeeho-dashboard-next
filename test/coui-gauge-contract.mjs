@@ -24,7 +24,7 @@ const executable=name=>process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,'bi
 const ui=readFileSync(path.join(source,'CouiGaugePage.kt'),'utf8');
 const details=readFileSync(path.join(source,'CouiDetails.kt'),'utf8');
 assert.ok(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(ui),'No accidental control characters');
-assert.ok(details.includes('id == "gauge" || showGauge') && details.includes('onOpen("gauge")'),'Feature route exposes native gauge');
+assert.ok(ui.includes('fun CouiGaugePage(') && readFileSync(path.join(source,'CouiHomePage.kt'),'utf8').includes('onOpen("gauge")'),'Home route exposes COUI gauge');
 assert.ok(ui.includes('LifecycleEventObserver') && ui.includes('if (!resumed) stop()'),'Background transition stops session');
 assert.ok(ui.includes('onDispose { lifecycle.removeObserver(observer); stop() }'),'Disposal retires subscription');
 assert.ok(ui.includes('serial != attempt') && ui.includes('NativeStore.receiptState(frame)'),'Late snapshot and callbacks are identity bound');
