@@ -311,8 +311,10 @@ fun CouiVehicleSettingsPage(
     // 顶栏三颗按钮（消息/主题/APP 设置）由调用方注入主题状态；二级页只显示返回箭头时可不传。
     themeMode: String = "system",
     accentKey: String = "blue",
+    monetEnabled: Boolean = false,
     onThemeModeChanged: (String) -> Unit = {},
     onAccentChanged: (String) -> Unit = {},
+    onMonetChanged: (Boolean) -> Unit = {},
 ) {
     val state by repository.state.collectAsState()
     val context = LocalContext.current
@@ -740,8 +742,10 @@ fun CouiVehicleSettingsPage(
                 bar = topBar,
                 themeMode = themeMode,
                 accentKey = accentKey,
+                monetEnabled = monetEnabled,
                 onThemeModeChanged = onThemeModeChanged,
                 onAccentChanged = onAccentChanged,
+                onMonetChanged = onMonetChanged,
                 onOpen = onOpen,
             )
             // 弹层保持在 Scaffold 的 overlays 中，不随折叠/滚出列表而卸载。

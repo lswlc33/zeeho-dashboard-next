@@ -45,6 +45,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Theme
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -110,8 +111,10 @@ fun CouiCommonTopBarSheets(
     bar: CouiCommonTopBarState,
     themeMode: String,
     accentKey: String,
+    monetEnabled: Boolean,
     onThemeModeChanged: (String) -> Unit,
     onAccentChanged: (String) -> Unit,
+    onMonetChanged: (Boolean) -> Unit,
     onOpen: (String) -> Unit,
 ) {
     var pendingThemeRoute by remember { mutableStateOf<String?>(null) }
@@ -145,6 +148,16 @@ fun CouiCommonTopBarSheets(
             },
             modifier = Modifier.fillMaxWidth().padding(12.dp),
         )
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            CardListGroup { item {
+                SwitchPreference(
+                    title = stringResource(R.string.home_theme_monet),
+                    summary = stringResource(R.string.home_theme_monet_hint),
+                    checked = monetEnabled,
+                    onCheckedChange = onMonetChanged,
+                )
+            } }
+        }
         PreferenceCategory(title = stringResource(R.string.home_theme_color))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {

@@ -27,5 +27,51 @@ test('saved accents are selected and written by key, not by their new position',
   assert.match(dropdown, /onClick = \{ onSelect\(key\) \}/);
   assert.match(home, /CouiAccentDropdown\(accentKey\) \{ picked ->\s*preferences\.edit\(\)\.putString\("accent", picked\)\.apply\(\)/);
   assert.match(dashboard, /onAccentChanged = \{ accentKey = it; preferences\.edit\(\)\.putString\("accent", it\)\.apply\(\) \}/);
-  assert.match(theme, /val monet = accentKey == "monet"/);
+  assert.match(theme, /val system = if \(accentKey == "monet"\) rememberCouiSystemPalette\(\) else null/);
+});
+
+const [common, cast, welcome, vehicle] = await Promise.all(
+  ['CouiCommonTopBar.kt', 'CouiCastActivity.kt', 'CouiWelcome.kt', 'CouiVehicleSettingsPage.kt'].map(
+    (file) => readFile(new URL(file, source), 'utf8'),
+  ),
+);
+const [zh, en] = await Promise.all(['values', 'values-en'].map(
+  (locale) => readFile(new URL('../app-shell/webnext/src/main/res/' + locale + '/strings_coui_home.xml', import.meta.url), 'utf8'),
+));
+
+test('both theme sheets place an independent native Monet switch in Appearance', () => {
+  for (const text of [home, common]) {
+    const mode = text.indexOf('PreferenceCategory(title = stringResource(R.string.home_theme_mode))');
+    const monet = text.indexOf('title = stringResource(R.string.home_theme_monet)');
+    const color = text.indexOf('PreferenceCategory(title = stringResource(R.string.home_theme_color))');
+    const personal = text.indexOf('PreferenceCategory(title = stringResource(R.string.home_theme_personal))');
+    assert(mode >= 0 && mode < monet && monet < color && color < personal);
+    assert.match(text, /SwitchPreference\([\s\S]*?checked = monetEnabled,\s*onCheckedChange = onMonetChanged,/);
+    assert.match(text, /pendingThemeRoute = "vehicle_model"/);
+    assert.match(text, /onDismissFinished =/);
+  }
+});
+
+test('all theme entrypoints persist the same flag and forward it without changing the accent', () => {
+  const writes = dashboard.match(/onMonetChanged = \{ monetEnabled = it; preferences\.edit\(\)\.putBoolean\("monet_enabled", it\)\.apply\(\) \}/g) ?? [];
+  assert.equal(writes.length, 4, 'Home, routed settings, vehicle tab, and profile must all persist Monet');
+  assert.match(dashboard, /"monet_enabled" -> monetEnabled = prefs\.getBoolean\("monet_enabled", false\)/);
+  for (const text of [dashboard, vehicle]) {
+    assert.match(text, /monetEnabled = monetEnabled,/);
+    assert.match(text, /onMonetChanged = onMonetChanged,/);
+  }
+  assert.match(cast, /if \(key == "monet_enabled"\) monetEnabled = preferences\.getBoolean\(key, false\)/);
+  assert.match(cast, /rememberCouiThemeController\(mode, accent, monetEnabled\)/);
+  assert.match(dashboard, /rememberCouiThemeController\(themeMode, accentKey, monetEnabled\)/);
+  for (const text of [dashboard, cast, welcome]) assert.match(text, /getBoolean\("monet_enabled", false\)/);
+});
+
+test('system color label is separate from bilingual Monet switch text', () => {
+  assert.match(zh, /<string name="home_accent_monet">系统取色<\/string>/);
+  assert.match(en, /<string name="home_accent_monet">System colors<\/string>/);
+  for (const text of [zh, en]) {
+    for (const key of ['home_theme_monet', 'home_theme_monet_hint']) {
+      assert.equal((text.match(new RegExp('name="' + key + '"', 'g')) ?? []).length, 1);
+    }
+  }
 });
