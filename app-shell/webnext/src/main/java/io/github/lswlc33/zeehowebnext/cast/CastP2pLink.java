@@ -133,6 +133,7 @@ public final class CastP2pLink {
     private final List<Socket> acceptedSockets = new ArrayList<Socket>();
 
     private volatile long sessionId;
+    private volatile long diagnosticStartedAt = System.nanoTime();
     private final Object lifecycleLock = new Object();
     private final AtomicLong listenerSerial = new AtomicLong();
     private long probeSerial;
@@ -375,6 +376,7 @@ public final class CastP2pLink {
         if (!stopped.compareAndSet(true, false)) {
             return;
         }
+        diagnosticStartedAt = System.nanoTime();
         this.networkOnly = networkOnly;
         this.existingOnly = existingOnly;
         this.connectRequested = false;
@@ -1246,7 +1248,10 @@ public final class CastP2pLink {
 
     private void log(String event, JSONObject payload) {
         try {
-            callback.onLog(event, payload == null ? new JSONObject() : payload);
+            JSONObject details = payload == null ? new JSONObject() : payload;
+            if (!details.has("elapsedMs")) put(details, "elapsedMs", Math.max(0, (System.nanoTime() - diagnosticStartedAt) / 1000000));
+            put(details, "transport", connectedWifiNetwork == null ? "wifi_direct_tcp" : "lan_tcp");
+            callback.onLog(event, details);
         } catch (RuntimeException error) {
             Log.w(TAG, "callback threw: " + error);
         }

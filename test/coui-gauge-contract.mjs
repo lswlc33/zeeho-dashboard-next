@@ -25,14 +25,23 @@ const ui=readFileSync(path.join(source,'CouiGaugePage.kt'),'utf8');
 const details=readFileSync(path.join(source,'CouiDetails.kt'),'utf8');
 assert.ok(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(ui),'No accidental control characters');
 assert.ok(ui.includes('fun CouiGaugePage(') && readFileSync(path.join(source,'CouiHomePage.kt'),'utf8').includes('onOpen("gauge")'),'Home route exposes COUI gauge');
-assert.ok(ui.includes('LifecycleEventObserver') && ui.includes('if (!resumed) stop()'),'Background transition stops session');
+assert.ok(ui.includes('LifecycleEventObserver') && ui.includes('if (!resumed) stop(clearRequest = false)'),'Background transition closes transport while retaining explicit user request');
 assert.ok(ui.includes('onDispose { lifecycle.removeObserver(observer); stop() }'),'Disposal retires subscription');
 assert.ok(ui.includes('serial != attempt') && ui.includes('NativeStore.receiptState(frame)'),'Late snapshot and callbacks are identity bound');
 assert.ok(ui.includes('couiWidgetIdentityMatches(current, frame)'),'Existing account and vehicle owner guard reused');
 assert.ok(ui.includes('ActivityResultContracts.RequestPermission()') && ui.includes('ACTION_REQUEST_ENABLE'),'Permission and Bluetooth entry are actionable');
 assert.ok(!ui.includes('optDouble(') && !ui.includes('optInt('),'UI cannot default a missing sensor to zero');
 assert.equal((ui.match(/held[.]start[(][)]/g)||[]).length,1,'One explicit connection startup site');
-assert.ok(ui.includes('onClick = { if (linked || busy) stop() else connect() }'),'Connect action is user initiated');
+assert.ok(ui.includes('onClick = { if (requested || linked || busy) stop() else { requested = true; connect() } }'),'Connect intent is user initiated');
+assert.ok(ui.includes('remember(identity) { mutableStateOf(false) }') && ui.includes('LaunchedEffect(requested, resumed, permission, bluetooth, identity)'),'Recovery intent belongs to current page identity');
+assert.ok(ui.includes('if (requested && resumed && permission && bluetooth && session == null && !preparing) connect()'),'Resume requires prior user request, foreground and current environment');
+assert.ok(ui.includes('if (clearRequest) requested = false') && ui.includes('(!permission || !bluetooth) && (requested || preparing || session != null)'),'Explicit stop and permission/adapter loss revoke recovery');
+assert.ok(ui.includes('gaugeMode(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(projection, "modeRaw", now)))'),'Gauge labels use exact code parser and independent sample freshness');
+for (const file of ['RideProjection.java','InductiveUserSession.java','Notify.java','BtDebugLog.java']) {
+ const text=readFileSync(path.join(source,file),'utf8');
+ assert.ok(text.includes('CouiGaugePolicy.gearCode('),file+' shares exact raw parser');
+ assert.ok(!/mode\s*&\s*0x0f/.test(text),file+' cannot alias low bits as a mode');
+}
 assert.ok(ui.includes('RequestPermission()) { environmentRevision++ }') && ui.includes('StartActivityForResult()) { environmentRevision++ }'),'Permission results never auto-connect');
 const resource=locale=>readFileSync(path.join(root,'app-shell/webnext/src/main/res',locale,'strings_coui_gauge.xml'),'utf8');
 const keys=text=>[...text.matchAll(/<string name="([^"]+)"/g)].map(x=>x[1]);
@@ -49,7 +58,7 @@ try {
  }
  const commands=[
   {command:executable('javac'),args:['-encoding','UTF-8','-cp',gson,'-d',classes,...fixtures,
-   path.join(source,'CouiGaugePolicy.java'),path.join(source,'CouiGaugeSession.java'),path.join(root,'test/CouiGaugeContract.java')]},
+   path.join(source,'CouiGaugePolicy.java'),path.join(source,'RideProjection.java'),path.join(source,'CouiGaugeSession.java'),path.join(root,'test/CouiGaugeContract.java')]},
   {command:executable('java'),args:['-Dfile.encoding=UTF-8','-cp',[classes,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiGaugeContract']}
  ];
  for(const {command,args} of commands) {

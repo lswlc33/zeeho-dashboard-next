@@ -65,6 +65,18 @@ fun main() = runBlocking {
     expect(dedup.rows.size == 5 && dedup.hasMore, "dedup does not treat deduped length as short raw page")
     expect(parsed(rawPage(0, 20).also { it.obj().put("hasMore", false) }).terminal, "explicit reliable metadata ends paging")
 
+    val allLocalReads = (0 until 26).map { "synthetic-$it" }.toSet() + "synthetic-old-server-read"
+    expect(confirmedVehicleUnreadCount(26, emptyList(), allLocalReads, false) == null,
+        "cold rows do not expose the uncorrected server count or subtract every historical ID")
+    expect(confirmedVehicleUnreadCount(26, parsed(rawPage(0, 20)).rows, allLocalReads, false) == null,
+        "first page cannot confirm the locally read six still on page two")
+    expect(confirmedVehicleUnreadCount(6, parsed(rawPage(0, 1, 1)).rows, allLocalReads, true) == 6,
+        "terminal evidence excludes historical or server-read IDs from the deduction")
+    expect(confirmedVehicleUnreadCount(-1, emptyList(), emptySet(), true) == null, "missing server count stays unknown")
+    expect(messageUnreadTotal(7, 5) == 12, "vehicle plus wallpaper total")
+    expect(messageUnreadTotal(null, 5) == null && messageUnreadTotal(7, null) == null, "partial total stays unknown")
+    expect(messageUnreadTotal(Int.MAX_VALUE, 1) == Int.MAX_VALUE, "total cannot overflow into a negative badge")
+
     // Exercise the production Repository, not only the injected controller boundary.
     val fixtureDir = java.nio.file.Files.createTempDirectory("coui-message-repo-").toFile()
     try {
@@ -110,6 +122,61 @@ fun main() = runBlocking {
 
     var identity: List<Any> = listOf("synthetic-account", "synthetic-user", "synthetic-token", 1L, false)
     val captured = identity
+    val coldCalls = mutableListOf<String>()
+    val coldSecondPage = CompletableDeferred<CouiReply>()
+    var coldMarks = 0
+    val coldInbox = CouiMessageInboxController(this, captured, { identity }, { id, values, _ ->
+        coldCalls += id + ":" + values["page"].orEmpty()
+        when (id) {
+            "msg_list" -> if (values["page"] == "2") coldSecondPage.await() else rawPage(0, 20)
+            "msg_unread" -> count(26)
+            else -> error("cold reconciliation must not write")
+        }
+    }, { allLocalReads }, { coldMarks++ }, count(26))
+    expect(coldInbox.unreadCount == null, "cold controller starts unconfirmed rather than high")
+    coldInbox.reconcileUnread(); settle()
+    expect(coldInbox.rows.size == 20 && coldInbox.loading && coldInbox.unreadCount == null,
+        "automatic read-only reconciliation waits for the second page")
+    coldSecondPage.complete(rawPage(20, 6)); settle()
+    expect(coldInbox.unreadCount == 0 && !coldInbox.loading && coldMarks == 0,
+        "all 26 local reads are reconciled without marking prefetched rows")
+    expect(coldCalls == listOf("msg_list:1", "msg_unread:", "msg_list:2"), "cold reconciliation only requests needed pages")
+    coldInbox.reconcileUnread(); settle()
+    expect(coldCalls.size == 3, "settled count never restarts automatic reconciliation")
+
+    val market = CouiMarketInboxController(loaded = false, unreadCount = 5)
+    LocalCouiMarketInbox.current = market
+    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == null, "wallpaper loading is an unconfirmed total")
+    market.loaded = true
+    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == 5, "shared total includes loaded wallpaper replies")
+    market.available = false
+    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == 0, "unavailable wallpaper source is excluded")
+    LocalCouiMarketInbox.current = null
+
+    val historical = CouiMessageInboxController(this, captured, { identity }, { id, _, _ ->
+        if (id == "msg_unread") count(6) else rawPage(0, 2, 1, 6)
+    }, { allLocalReads }, {}, count(6))
+    historical.reconcileUnread(); settle()
+    expect(historical.unreadCount == 6, "historical ledger never deducts server-read or absent messages")
+
+    var failedRequests = 0
+    val unknown = CouiMessageInboxController(this, captured, { identity }, { id, _, _ ->
+        failedRequests++
+        if (id == "msg_unread") count(null) else rawPage(0, 1, noRead = null)
+    }, { emptySet() }, {})
+    unknown.reconcileUnread(); settle()
+    expect(unknown.unreadCount == null && unknown.issue == CouiMessageInboxIssue.LOAD_FAILED, "failed count stays unknown")
+    repeat(3) { unknown.reconcileUnread() }; settle()
+    expect(failedRequests == 2, "failed count cannot trigger an effect request loop")
+    unknown.refresh(); settle()
+    expect(failedRequests == 4 && unknown.unreadCount == null, "explicit refresh can retry a failed reconciliation")
+
+    val repeated = CouiMessageInboxController(this, captured, { identity }, { id, _, _ ->
+        if (id == "msg_unread") count(26) else rawPage(0, 20)
+    }, { allLocalReads }, {}, count(26))
+    repeated.reconcileUnread(); settle()
+    expect(repeated.issue == CouiMessageInboxIssue.REPEATED_PAGE && repeated.unreadCount == null,
+        "a repeated page stops loading but never confirms an incomplete total")
     val marked = mutableSetOf<String>()
     var listStarts = 0
     var writes = 0
@@ -171,5 +238,5 @@ fun main() = runBlocking {
     expect(identityProbe.rows.isEmpty() && !identityProbe.available, "A-B-A epochs discard old-account completion")
     inbox.dispose()
     expect(!inbox.available, "disposed controller cannot accept returning identity")
-    println("PASS production message inbox: raw evidence, flags, 26-row ledger, serial paging, dedup, terminal metadata, failure retry, repeated-page stop, refresh/read-all generations, A-B-A, guarded readback failure/unknown")
+    println("PASS production message inbox: raw flags, cold 26-row reconciliation, historical/server-read exclusion, shared vehicle+wallpaper total, unknown/error/repeated evidence, bounded automatic retry, serial paging, refresh/read-all generations, A-B-A, guarded readback")
 }

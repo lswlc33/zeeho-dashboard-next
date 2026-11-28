@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import io.github.suqi8.coui.kmp.basic.BadgeDefaults
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
@@ -54,7 +53,7 @@ import org.json.JSONObject
 /**
  * 车辆设置页 / 我的页共用的顶栏右侧按钮与弹层（用户要求：只保留三颗，不做全量）。
  *
- * 三颗依次是「消息通知（有未读才出现）」「主题」「APP 设置」，与「爱车」页同一套含义；
+ * 三颗依次是「消息通知」「主题」「APP 设置」，与「爱车」页同一套含义；
  * 弹层也用同一批组件，避免三处行为不一致。
  */
 class CouiCommonTopBarState {
@@ -74,27 +73,24 @@ fun RowScope.CouiCommonTopBarActions(
     extra: @Composable RowScope.() -> Unit = {},
 ) {
     val unread = couiVisibleMessageUnread(state)
-    // 消息通知没有未读就整颗不画（与爱车页同一规则）。
-    if (unread > 0) {
-        Box {
-            IconButton(onClick = { bar.messages = true }) {
-                Icon(COUIIcons.Email, stringResource(R.string.home_topbar_messages))
-            }
-            // 与爱车页同样在右上角显示数量，颜色由 COUI 的角标语义槽位提供。
-            val badgeColors = BadgeDefaults.badgeColors()
-            Box(
-                modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
-                    .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
-                    .clip(CircleShape).background(badgeColors.containerColor).padding(horizontal = 3.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (unread > 99) "99+" else unread.toString(),
-                    style = COUITheme.textStyles.bodyXS,
-                    color = badgeColors.contentColor,
-                    maxLines = 1,
-                )
-            }
+    // 与爱车页共用入口与总数，核对中仍可打开消息面板重试。
+    Box {
+        IconButton(onClick = { bar.messages = true }) {
+            Icon(COUIIcons.Email, stringResource(
+                if (unread == null) R.string.cmi_messages_pending else R.string.home_topbar_messages))
+        }
+        if (unread != null && unread > 0) Box(
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
+                .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
+                .clip(CircleShape).background(COUITheme.colorScheme.primary).padding(horizontal = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (unread > 99) "99+" else unread.toString(),
+                style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.onPrimary,
+                maxLines = 1,
+            )
         }
     }
     IconButton(onClick = { bar.theme = true }) {
@@ -197,9 +193,9 @@ internal fun CouiTopBarMessageSheet(
     val scroll = androidx.compose.foundation.rememberScrollState()
     val rows = inbox.rows
     val read = inbox.localReadIds
-    val unread = inbox.unreadCount
+    val unread = couiVisibleMessageUnread(state, inbox)
     fun isCurrent() = show && !session.closed && repository.state.value.messageReadIdentity() == identity
-    session.acceptRows(rows, repository.state.value.messageReadIdentity())
+    if (show) session.acceptRows(rows, repository.state.value.messageReadIdentity())
     DisposableEffect(session) {
         onDispose { session.close(repository.state.value.messageReadIdentity(), markRead) }
     }
@@ -222,7 +218,8 @@ internal fun CouiTopBarMessageSheet(
     CouiBottomSheet(
         show = show,
         title = stringResource(R.string.cmi_title),
-        subtitle = if (unread > 0) stringResource(R.string.chf_messages_unread, unread) else null,
+        subtitle = if (unread == null) stringResource(R.string.cmi_unread_pending)
+            else stringResource(R.string.cmi_unread_total, unread),
         scrollState = scroll,
         onDismiss = {
             if (isCurrent()) {

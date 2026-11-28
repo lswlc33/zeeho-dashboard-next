@@ -21,7 +21,8 @@ function jar(group,artifact,version) {
 }
 const javaHome=process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
 const java=path.join(javaHome,'bin/java.exe'), javac=path.join(javaHome,'bin/javac.exe');
-const sdkConfig=readFileSync(path.join(root,'app-shell/local.properties'),'utf8').match(/^sdk\.dir=(.+)$/m);
+const localProperties=path.join(root,'app-shell/local.properties');
+const sdkConfig=existsSync(localProperties)?readFileSync(localProperties,'utf8').match(/^sdk\.dir=(.+)$/m):null;
 const sdk=(process.env.ANDROID_HOME || sdkConfig?.[1]?.trim() || 'E:/Android/Sdk').replaceAll('\\',path.sep);
 const android=path.join(sdk,'platforms/android-37.0/android.jar');
 for(const p of [java,javac,android]) assert.ok(existsSync(p),'缺少本机文件：'+p);
@@ -74,6 +75,20 @@ try {
  assert.ok(editor.includes('withTimeout(30_000)') && upload.includes('continuation.invokeOnCancellation') && upload.includes('input.getAndSet(null)?.close()'),'裁剪超时取消关闭输入');
  assert.ok(activity.includes('prepareImages(handoff)') && activity.includes('confirmedGeneration') && activity.includes('CouiWallpaperReceipt.verified('),'本地打包、确认代次、成功回执已接线');
  console.log('Wallpaper UI/lifetime wiring: 7 passed');
+ const transfer=readFileSync(path.join(src,'WallpaperTransferJobs.java'),'utf8');
+ const publisher=readFileSync(path.join(src,'CouiWallpaperPublish.kt'),'utf8');
+ const lanSink=transfer.slice(transfer.indexOf('    private void log('),transfer.indexOf('    private String snapshot('));
+ assert.ok(lanSink.includes('AppLog.application(app, "wallpaper-lan").withRun(j.ticket)')&&lanSink.includes('AppLog.event(j.logScope, "network"'),'LAN日志复用AppLog和随机任务关联ID');
+ for(const key of ['transport','elapsedMs','bytes','fileBytes','attempt','httpStatus','redirects','requestWritten','timeout','error'])assert.ok(lanSink.includes('.put("'+key+'",'),'LAN阶段指标保留：'+key);
+ for(const unsafe of ['j.vin','j.wifiSsid','j.spec','getMessage()','getAbsolutePath()','getName()'])assert.ok(!lanSink.includes(unsafe),'LAN导出不能读取敏感值：'+unsafe);
+ assert.ok(transfer.includes('stage != WallpaperWire.Stage.SENDING')&&transfer.includes('op.diagnosticError = diagnosticFailure(failure)'),'LAN按ACK阶段节流且错误使用固定分类');
+ const cancel=transfer.slice(transfer.indexOf('    private void cancelJob('),transfer.indexOf('    private static void deleteDirectory('));
+ assert.ok(cancel.indexOf('log(j, j.operation, "cancelled"')<cancel.indexOf('j.cancelled = true'),'取消在代次失效前记录');
+ const publishSink=page.slice(page.indexOf('diagnostic = { event ->'),page.indexOf('guard = { publishingJob.ensureActive();'));
+ assert.ok(publishSink.includes('AppLog.event(publishLog, "network"')&&page.includes('"wallpaper-publish").withRun(java.util.UUID.randomUUID().toString())'),'发布复用AppLog并隔离随机run');
+ for(const unsafe of ['owner.','row.','token','manifest','message','main.bytes','fileName'])assert.ok(!publishSink.includes(unsafe),'发布sink不能复制敏感输入：'+unsafe);
+ assert.ok(publisher.includes('private val diagnostic: (Diagnostic) -> Unit')&&publisher.includes('diagnostic(event.copy(elapsedMs')&&!publisher.includes('diagnostic(failure'),'发布只传固定阶段和数值DTO');
+ console.log('Wallpaper LAN/exportable diagnostics wiring: 8 contracts passed (static wiring only; publisher runtime covered separately)');
 } finally {
  assert.ok(path.resolve(temp).startsWith(path.resolve(tmpdir())+path.sep));
  rmSync(temp,{recursive:true,force:true});

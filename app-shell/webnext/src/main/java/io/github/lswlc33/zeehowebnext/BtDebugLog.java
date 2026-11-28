@@ -626,14 +626,14 @@ final class BtDebugLog {
         return out.toString();
     }
 
-    /** 档位按用户确认的实现口径 {@code modeRaw & 0x0F}，未知低位单列，不补成助力或沿用上一档。 */
+    /** 保留完整原码，未知码不取位、不补成助力或沿用上一档。 */
     private static String gear(long mode) {
-        switch ((int) (mode & 0x0f)) {
-            case 0: return "档位0助力推行";
-            case 1: return "档位1经济";
-            case 2: return "档位2街道";
-            case 3: return "档位3运动";
-            default: return "未知档位(" + (mode & 0x0f) + ")";
+        switch (CouiGaugePolicy.gearCode(mode)) {
+            case 0: return "助力";
+            case 1: return "经济";
+            case 2: return "街道";
+            case 3: return "运动";
+            default: return "未知模式(" + mode + ")";
         }
     }
 

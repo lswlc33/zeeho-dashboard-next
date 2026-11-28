@@ -59,6 +59,9 @@ internal fun CouiAppSettingsSheet(
     var detailAccount by remember { mutableStateOf<CouiAccount?>(null) }
     var pendingDelete by remember { mutableStateOf("") }
     var pendingRoute by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(show) {
+        if (show) repository.refreshVehicleLists()
+    }
 
     CouiBottomSheet(
         show = show,
@@ -92,7 +95,9 @@ internal fun CouiAppSettingsSheet(
                                 }
                             },
                             title = homeAccountLabel(account, state, index),
-                            summary = state.vehicles.count { it.ownerAccountId == account.id }
+                            summary = if (account.id in state.failedAccountIds) {
+                                stringResource(R.string.cvl_expired_count, state.vehicles.count { it.ownerAccountId == account.id })
+                            } else state.vehicles.count { it.ownerAccountId == account.id }
                                 .takeIf { it > 0 }?.let {
                                     stringResource(R.string.home_settings_vehicle_count, it)
                                 },
@@ -207,7 +212,8 @@ internal fun CouiAppSettingsSheet(
                     item {
                         BasicComponent(
                             title = stringResource(R.string.home_settings_login_state),
-                            summary = stringResource(R.string.home_settings_logged_in),
+                            summary = stringResource(if (shown.id in state.failedAccountIds)
+                                R.string.cvl_token_expired else R.string.home_settings_logged_in),
                         )
                     }
                     item {

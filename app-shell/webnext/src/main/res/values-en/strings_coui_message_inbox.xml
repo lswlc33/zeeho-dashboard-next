@@ -10,4 +10,7 @@
     <string name="cmi_repeated_page">The server repeated a page. Further loading has stopped.</string>
     <string name="cmi_retry_hint">Tap to refresh and retry</string>
     <string name="cmi_end">All vehicle messages loaded</string>
+    <string name="cmi_unread_total">%1$d unread vehicle and wallpaper messages</string>
+    <string name="cmi_unread_pending">Checking vehicle and wallpaper unread counts</string>
+    <string name="cmi_messages_pending">Messages, unread count being checked</string>
 </resources>

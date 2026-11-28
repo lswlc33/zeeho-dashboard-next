@@ -46,7 +46,7 @@ private fun gaugeIdentity(state: CouiState): List<Any?> {
         state.account?.token, state.account?.userid, owner?.id, owner?.token, owner?.userid, state.demo)
 }
 
-/** 前台、当前账号与车辆的真实 BLE1 仪表。权限返回和回前台只重查环境，不自动连接。 */
+/** 前台、当前账号与车辆的真实 BLE1 仪表；只有用户发起的连接意图可在回前台后恢复。 */
 @Composable
 fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -60,6 +60,7 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     var projection by remember(identity) { mutableStateOf<JSONObject?>(null) }
     var attempt by remember { mutableLongStateOf(0L) }
     var preparing by remember(identity) { mutableStateOf(false) }
+    var requested by remember(identity) { mutableStateOf(false) }
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var environmentRevision by remember { mutableIntStateOf(0) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -71,7 +72,8 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { environmentRevision++ }
     val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { environmentRevision++ }
-    fun stop() {
+    fun stop(clearRequest: Boolean = true) {
+        if (clearRequest) requested = false
         attempt++
         session?.close(); session = null
         preparing = false
@@ -80,7 +82,7 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     DisposableEffect(identity, lifecycle) {
         val observer = LifecycleEventObserver { _, _ ->
             resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            if (!resumed) stop() else environmentRevision++
+            if (!resumed) stop(clearRequest = false) else environmentRevision++
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); stop() }
@@ -89,7 +91,7 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         while (resumed) { delay(1000); now = System.currentTimeMillis(); environmentRevision++ }
     }
     LaunchedEffect(permission, bluetooth) {
-        if ((!permission || !bluetooth) && session != null) stop()
+        if ((!permission || !bluetooth) && (requested || preparing || session != null)) stop()
     }
     val linked = CouiGaugePolicy.linked(projection) && resumed
     val view = LocalView.current
@@ -102,18 +104,20 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     val busy = preparing || projection?.optBoolean("busy") == true
     fun connect() {
         if (busy || !resumed || !permission || !bluetooth) return
-        stop()
+        stop(clearRequest = false)
         preparing = true
         val serial = attempt
         scope.launch {
             val frame = withContext(Dispatchers.IO) { runCatching { NativeStore.snapshot(app) }.getOrNull() }
-            if (serial != attempt || !resumed || gaugeIdentity(repository.state.value) != identity) return@launch
+            if (serial != attempt || !requested || !resumed || gaugeIdentity(repository.state.value) != identity) return@launch
             if (frame == null) {
+                requested = false
                 preparing = false
                 projection = InductiveKeyManager.json("state", "error", "reason", "initialization_failed")
                 return@launch
             }
             if (!couiWidgetIdentityMatches(state, frame) || NativeStore.receiptState(frame) != 1) {
+                requested = false
                 preparing = false
                 projection = InductiveKeyManager.json("state", "stale_session")
                 return@launch
@@ -127,12 +131,19 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                         preparing = false
                         projection = if (NativeStore.receiptState(frame) == 1) value
                             else InductiveKeyManager.json("state", "stale_session")
+                        if (projection?.optString("state") in listOf("error", "stale_session", "disconnected")) {
+                            requested = false
+                            session?.close(); session = null
+                        }
                     }
                 }
             })
             session = held
             held.start()
         }
+    }
+    LaunchedEffect(requested, resumed, permission, bluetooth, identity) {
+        if (requested && resumed && permission && bluetooth && session == null && !preparing) connect()
     }
     val status = if (!resumed) R.string.cg_disconnected else if (preparing) R.string.cg_verifying else gaugeStatus(projection, now)
     val unknown = stringResource(R.string.cg_unknown)
@@ -152,10 +163,10 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                         BasicComponent(title = stringResource(R.string.cg_bluetooth), summary = stringResource(R.string.cg_bluetooth_note),
                             enabled = resumed, onClick = { runCatching { bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) } })
                     }
-                    item { BasicComponent(title = stringResource(if (linked || busy) R.string.cg_disconnect else R.string.cg_connect),
+                    item { BasicComponent(title = stringResource(if (requested || linked || busy) R.string.cg_disconnect else R.string.cg_connect),
                         summary = stringResource(R.string.cg_read_only),
-                        enabled = resumed && (linked || busy || (permission && bluetooth && state.vehicle != null && !state.demo)),
-                        onClick = { if (linked || busy) stop() else connect() }) }
+                        enabled = resumed && (requested || linked || busy || (permission && bluetooth && state.vehicle != null && !state.demo)),
+                        onClick = { if (requested || linked || busy) stop() else { requested = true; connect() } }) }
                     if (projection?.optString("state") == "error") item {
                         BasicComponent(title = stringResource(R.string.cg_connection_failed), summary = stringResource(gaugeFailure(projection?.optString("reason").orEmpty())))
                     }
@@ -186,6 +197,8 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                     item { BasicComponent(title = stringResource(R.string.cg_voltage), summary = stringResource(R.string.cg_value_voltage, reading("voltageV"))) }
                     item { BasicComponent(title = stringResource(R.string.cg_temperature), summary = stringResource(R.string.cg_value_temp, reading("tempC"))) }
                     item { BasicComponent(title = stringResource(R.string.cg_power_raw), summary = reading("powerDeltaRaw")) }
+                    item { BasicComponent(title = stringResource(R.string.cg_mode),
+                        summary = stringResource(gaugeMode(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(projection, "modeRaw", now))))) }
                     item { BasicComponent(title = stringResource(R.string.cg_mode_raw), summary = reading("modeRaw")) }
                     item { BasicComponent(summary = stringResource(R.string.cg_raw_note)) }
                 }
@@ -194,7 +207,11 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         item(key = "evidence") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
-                    item { BasicComponent(title = stringResource(R.string.cg_period), summary = stringResource(if (linked && projection?.optBoolean("telemetryRunning") == true) R.string.cg_period_active else R.string.cg_not_active)) }
+                    item { BasicComponent(title = stringResource(R.string.cg_period), summary = stringResource(when {
+                        projection?.optBoolean("periodUnavailable") == true -> R.string.cg_period_unavailable
+                        linked && projection?.optBoolean("telemetryRunning") == true -> R.string.cg_period_active
+                        else -> R.string.cg_not_active
+                    })) }
                     item { BasicComponent(title = stringResource(R.string.cg_dash), summary = stringResource(when {
                         !linked -> R.string.cg_not_active
                         projection?.optBoolean("dashConfirmed") == true -> R.string.cg_acknowledged
@@ -211,7 +228,7 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
 private fun gaugeStatus(value: JSONObject?, now: Long): Int = when (CouiGaugePolicy.status(value, now)) {
     "idle" -> R.string.cg_idle
     "refreshing", "initializing" -> R.string.cg_verifying
-    "connecting", "discovering", "authenticating", "bonding", "connected" -> R.string.cg_connecting
+    "connecting", "discovering", "authenticating", "bonding", "connected", "reconnecting" -> R.string.cg_connecting
     "subscribing", "dash_starting" -> R.string.cg_subscribing
     "live" -> R.string.cg_live
     "expired" -> R.string.cg_expired
@@ -220,6 +237,14 @@ private fun gaugeStatus(value: JSONObject?, now: Long): Int = when (CouiGaugePol
     "stale_session" -> R.string.cg_stale
     "error" -> R.string.cg_connection_failed
     else -> R.string.cg_disconnected
+}
+
+private fun gaugeMode(code: Int): Int = when (code) {
+    0 -> R.string.ride_gear_assist
+    1 -> R.string.ride_gear_eco
+    2 -> R.string.ride_gear_street
+    3 -> R.string.ride_gear_sport
+    else -> R.string.ride_gear_unknown
 }
 
 private fun gaugeFailure(reason: String): Int = when (reason) {

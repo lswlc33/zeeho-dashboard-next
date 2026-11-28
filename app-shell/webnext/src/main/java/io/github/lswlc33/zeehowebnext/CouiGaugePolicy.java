@@ -7,6 +7,18 @@ final class CouiGaugePolicy {
     static final long FRESH_MS = 5_000L;
     private CouiGaugePolicy() { }
 
+    /** 完整 BLE1 模式码；显示序号仅用于本地文案，绝不回写车辆。 */
+    static int gearCode(Object raw) {
+        if (!(raw instanceof Number)) return -1;
+        double mode = ((Number) raw).doubleValue();
+        if (!Double.isFinite(mode) || mode != Math.rint(mode)) return -1;
+        if (mode == 51) return 0;
+        if (mode == 3) return 1;
+        if (mode == 15) return 2;
+        if (mode == 19) return 3;
+        return -1;
+    }
+
     static boolean linked(JSONObject value) {
         return value != null && value.optBoolean("connected") && value.optBoolean("authenticated")
             && value.optBoolean("authorizationFresh");
@@ -32,7 +44,7 @@ final class CouiGaugePolicy {
             case "tempC": return number >= -50 && number <= 150 ? number : null;
             // 仅展示零点偏移的原数；倍率和正负物理含义尚未验证，不输出 W 或回充判断。
             case "powerDeltaRaw": return number >= -1500 && number <= 98500 ? number : null;
-            case "modeRaw": case "odometerRaw": return number >= 0 && number <= 0xffffffffL ? number : null;
+            case "modeRaw": case "odometerRaw": return number >= 0 && number <= 0xffffffffL && number == Math.rint(number) ? number : null;
             default: return null;
         }
     }

@@ -43,7 +43,9 @@ internal fun rememberCouiMessageInbox(repository: CouiRepository, state: CouiSta
     }
     LaunchedEffect(controller, state.responses["msg_unread"]) {
         state.responses["msg_unread"]?.let(controller::acceptUnread)
+        controller.reconcileUnread()
     }
+    LaunchedEffect(controller, read) { controller.reconcileUnread() }
     DisposableEffect(controller) { onDispose { controller.dispose() } }
     return controller
 }
@@ -61,6 +63,8 @@ internal class CouiMessageInboxController(
     private val serial = Mutex()
     private var disposed = false
     private var serverUnread by mutableStateOf(initialUnread?.messageUnreadCount() ?: -1)
+    private var evidenceComplete by mutableStateOf(false)
+    private var reconciliationStarted = false
     var rows by mutableStateOf<List<JSONObject>>(emptyList())
         private set
     var loaded by mutableStateOf(false)
@@ -77,13 +81,21 @@ internal class CouiMessageInboxController(
         private set
     var readAllResult by mutableStateOf(CouiMessageReadAllResult.NONE)
         private set
-    val unreadCount: Int get() = vehicleUnreadCount(serverUnread, rows, readIds())
+    val unreadCount: Int? get() = confirmedVehicleUnreadCount(serverUnread, rows, readIds(), evidenceComplete)
     val available: Boolean get() = !disposed && currentIdentity() == identity && identity.getOrNull(1)?.toString()?.isNotBlank() == true && identity.lastOrNull() != true
     val localReadIds: Set<String> get() = readIds()
     private fun current(generation: Long) = available && pages.generation == generation
 
     fun acceptUnread(reply: CouiReply) {
         if (available) reply.messageUnreadCount()?.let { serverUnread = it }
+    }
+
+    /** Read-only startup reconciliation; a failure needs an explicit retry, never an effect loop. */
+    fun reconcileUnread() {
+        if (available && !loading && !markingRead && !reconciliationStarted && unreadCount == null) {
+            reconciliationStarted = true
+            refresh()
+        }
     }
 
     fun markOne(id: String) {
@@ -111,6 +123,12 @@ internal class CouiMessageInboxController(
                                 acceptUnread(unread)
                                 if (unread.messageUnreadCount() == null) issue = CouiMessageInboxIssue.LOAD_FAILED
                             }
+                        }
+                        // Only observed unread rows intersect the local ledger. Historical IDs need a
+                        // terminal page; a repeated page or failed request is never terminal evidence.
+                        while (current(generation) && unreadCount == null && loaded && hasMore &&
+                            issue == CouiMessageInboxIssue.NONE && readIds().isNotEmpty()) {
+                            if (!loadPage(generation)) break
                         }
                     }
                     true
@@ -152,6 +170,7 @@ internal class CouiMessageInboxController(
             rows = pages.rows
             loaded = pages.loaded
             hasMore = pages.hasMore
+            evidenceComplete = !pages.hasMore && !pages.repeatedPage
             if (serverUnread < 0) reply.messageUnreadCount()?.let { serverUnread = it }
             issue = if (pages.repeatedPage) CouiMessageInboxIssue.REPEATED_PAGE else CouiMessageInboxIssue.NONE
             return true

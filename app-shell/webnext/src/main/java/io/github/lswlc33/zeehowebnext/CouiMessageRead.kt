@@ -17,6 +17,22 @@ internal fun vehicleUnreadCount(serverCount: Int, rows: List<JSONObject>, readId
     else (serverCount - rows.asSequence().filter { it.vehicleMessageUnread() }
         .map { it.vehicleMessageId() }.distinct().count { it in readIds }).coerceAtLeast(0)
 
+/** A cold inbox cannot classify historical read IDs until their rows or a real terminal page arrive. */
+internal fun confirmedVehicleUnreadCount(
+    serverCount: Int, rows: List<JSONObject>, readIds: Set<String>, complete: Boolean,
+): Int? {
+    if (serverCount < 0) return null
+    val remaining = vehicleUnreadCount(serverCount, rows, readIds)
+    if (remaining == 0 || readIds.isEmpty() || complete) return remaining
+    val observed = rows.mapTo(hashSetOf()) { it.vehicleMessageId() }
+    return remaining.takeIf { readIds.all { it in observed } }
+}
+
+/** A partial source is not a confirmed total, including a wallpaper inbox still loading. */
+internal fun messageUnreadTotal(vehicle: Int?, wallpaper: Int?): Int? =
+    if (vehicle == null || wallpaper == null || vehicle < 0 || wallpaper < 0) null
+    else (vehicle.toLong() + wallpaper).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
 /** 账号与车辆分开捕获；切走再切回也不能接收旧面板的请求或关闭回调。 */
 internal fun CouiState.messageReadIdentity(): List<Any> = listOf(
     currentAccountId, account?.token.orEmpty(), account?.userid.orEmpty(), accountEpoch,
@@ -81,10 +97,21 @@ internal fun rememberCouiMessageReads(state: CouiState): Pair<Set<String>, (Stri
 }
 
 @Composable
-internal fun couiVisibleMessageUnread(state: CouiState): Int {
-    LocalCouiMessageInbox.current?.let { return it.unreadCount }
-    val (read) = rememberCouiMessageReads(state)
-    val list = state.obj("msg_list")
-    return vehicleUnreadCount(state.obj("msg_unread").optInt("noRead", list.optInt("noRead", -1)),
-        list.optJSONArray("list")?.couiObjects().orEmpty(), read)
+internal fun couiVisibleMessageUnread(
+    state: CouiState, inbox: CouiMessageInboxController? = LocalCouiMessageInbox.current,
+): Int? {
+    val vehicle = if (inbox != null) {
+        if (inbox.available) inbox.unreadCount else 0
+    } else if (state.account == null || state.demo) 0 else {
+        val (read) = rememberCouiMessageReads(state)
+        val list = state.obj("msg_list")
+        confirmedVehicleUnreadCount(
+            state.responses["msg_unread"]?.messageUnreadCount()
+                ?: state.responses["msg_list"]?.messageUnreadCount() ?: -1,
+            list.optJSONArray("list")?.couiObjects().orEmpty(), read, complete = false,
+        )
+    }
+    val market = LocalCouiMarketInbox.current
+    val wallpaper = if (market == null || !market.available) 0 else market.unreadCount.takeIf { market.loaded }
+    return messageUnreadTotal(vehicle, wallpaper)
 }

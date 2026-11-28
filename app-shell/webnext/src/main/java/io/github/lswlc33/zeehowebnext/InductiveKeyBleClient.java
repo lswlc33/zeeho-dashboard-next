@@ -37,6 +37,7 @@ final class InductiveKeyBleClient implements AutoCloseable {
     interface Listener {
         void state(String state, int bond, Integer rssi);
         void ready();
+        default void pairingRequested() { }
         void frame(InductiveKeyCodec.Frame frame);
         void failed(String reason);
     }
@@ -100,6 +101,7 @@ final class InductiveKeyBleClient implements AutoCloseable {
 
     private static final class Run {
         final long generation;
+        final long startedAt = SystemClock.elapsedRealtime();
         final ArrayDeque<Send> queue = new ArrayDeque<>();
         final ArrayList<Done> bondWaiters = new ArrayList<>();
         final ArrayList<byte[]> notifications = new ArrayList<>();
@@ -268,6 +270,8 @@ final class InductiveKeyBleClient implements AutoCloseable {
             event(run, "ble_bond", "operation", "createBond", "phase", "accepted", "status", accepted ? 0 : -1);
             // false 且未进入 BOND_BONDING 必须拒绝，不能把“调用过”当配对成功。
             if (!accepted && run.bond != BluetoothDevice.BOND_BONDING) { fail(run, "bond_failed"); return; }
+            callListener(run, "pair", listener::pairingRequested);
+            if (!owns(run)) return;
             if (run.bond == BluetoothDevice.BOND_BONDED) bonded(run);
             else {
                 run.bondingObserved = run.bond == BluetoothDevice.BOND_BONDING;
@@ -324,7 +328,9 @@ final class InductiveKeyBleClient implements AutoCloseable {
         return new BluetoothGattCallback() {
             @Override public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
                 post(run, gatt, "connection", () -> {
-                    event(run, "ble_callback", "operation", "connection", "phase", "received", "status", status);
+                    event(run, "ble_callback", "operation", "connection", "phase", "received", "status", status,
+                        "newState", newState, "durationMs", elapsed(run.pending != null && run.pending.kind == Kind.CONNECT
+                            ? run.pending.startedAt : run.startedAt));
                     if (status != BluetoothGatt.GATT_SUCCESS) { fail(run, "gatt_error"); return; }
                     if (newState == BluetoothProfile.STATE_DISCONNECTED) { fail(run, "gatt_error"); return; }
                     if (newState != BluetoothProfile.STATE_CONNECTED) return;
@@ -715,8 +721,10 @@ final class InductiveKeyBleClient implements AutoCloseable {
         int observed = run.device.getBondState();
         if (announced != observed || (observed != BluetoothDevice.BOND_NONE
                 && observed != BluetoothDevice.BOND_BONDING && observed != BluetoothDevice.BOND_BONDED)) return;
+        int previous = run.bond;
         run.bond = observed;
-        event(run, "ble_bond", "operation", "bondStateChanged", "phase", "observed", "status", 0);
+        event(run, "ble_bond", "operation", "bondStateChanged", "phase", "observed", "status", 0,
+            "previous", previous, "durationMs", run.bondStartedAt > 0 ? elapsed(run.bondStartedAt) : 0);
         if (run.pairing && observed == BluetoothDevice.BOND_BONDED) { bonded(run); return; }
         if (run.pairing && observed == BluetoothDevice.BOND_BONDING) run.bondingObserved = true;
         if (run.pairing && observed == BluetoothDevice.BOND_NONE && (run.bondingObserved
@@ -828,7 +836,9 @@ final class InductiveKeyBleClient implements AutoCloseable {
         List<Done> completions = run == null ? new ArrayList<>() : release(run);
         if (run != null) {
             event(run, reason == null ? "ble_cancel" : "ble_failure", "operation", "close", "phase", "cancelled",
-                "reason", reason == null ? "cancelled" : reason);
+                "reason", reason == null ? "cancelled" : reason, "status", reason == null ? 0 : -1,
+                "durationMs", elapsed(reason != null && reason.startsWith("bond_") && run.bondStartedAt > 0
+                    ? run.bondStartedAt : run.startedAt));
             if (publish && isActive() && generation == endedAt && current == null) {
                 try { listener.state("cancelled", run.bond, run.rssi); }
                 catch (RuntimeException failed) { listenerError(run, "state"); }
@@ -962,7 +972,7 @@ final class InductiveKeyBleClient implements AutoCloseable {
     private static boolean fieldAllowed(String key) {
         return switch (key) {
             case "operation", "phase", "ctrl", "bytes", "status", "bondState", "mtu", "chunk", "count",
-                "generation", "durationMs", "reason" -> true;
+                "generation", "durationMs", "newState", "previous", "reason" -> true;
             default -> false;
         };
     }

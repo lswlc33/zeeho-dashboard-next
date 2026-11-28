@@ -56,6 +56,34 @@ public final class CouiGaugeContract {
         state.put("authorizationFresh",false);check(CouiGaugePolicy.status(state,now).equals("disconnected"),"expired auth masks all readings");
         check(CouiGaugePolicy.status(json("state","stale_session"),now).equals("stale_session"),"identity replacement explicit");
     }
+    static void modes() {
+        long now=100_000;
+        for(int[] pair:new int[][]{{51,0},{3,1},{15,2},{19,3}}) {
+            int raw=pair[0],gear=pair[1];
+            check(CouiGaugePolicy.gearCode(raw)==gear,"full BLE1 code "+raw);
+            JSONObject gauge=connected();sample(gauge,"modeRaw",raw,now);
+            metric(gauge,"modeRaw",now,(double)raw,"gauge preserves full raw code "+raw);
+            JSONObject times=new JSONObject();
+            JSONObject projected=RideProjection.telemetry(json("modeRaw",raw,"gearCode",(gear+1)%4),json("modeRaw",now,"gearCode",now),times);
+            check(projected.optLong("modeRaw")==raw && times.optLong("modeRaw")==now,"projection retains raw value and own timestamp "+raw);
+            check(projected.optInt("gearCode",-1)==gear && times.optLong("gearCode")==now,"projection derives exact code instead of legacy override "+raw);
+            JSONObject recorded=RideProjection.sample(json("modeRaw",raw),json("modeRaw",now),"ble_dash");
+            check(recorded.optJSONObject("values").optLong("modeRaw")==raw,"recorded sample retains full code "+raw);
+        }
+        for(Object raw:new Object[]{0,1,2,16,31,35,67,4294967295L,-1,3.5,"3",null,JSONObject.NULL,Double.NaN,Double.POSITIVE_INFINITY})
+            check(CouiGaugePolicy.gearCode(raw)==-1,"unknown/malformed code never aliases a known gear: "+raw);
+        JSONObject times=new JSONObject();
+        JSONObject unknown=RideProjection.telemetry(json("modeRaw",35,"gearCode",3),json("modeRaw",now,"gearCode",now),times);
+        check(unknown.optLong("modeRaw")==35 && times.optLong("modeRaw")==now,"unknown raw retained for diagnosis");
+        check(!unknown.has("gearCode") && !times.has("gearCode"),"unknown raw cannot fall back to known legacy gear");
+        JSONObject invalid=RideProjection.telemetry(json("modeRaw",3.5,"gearCode",1),json("modeRaw",now,"gearCode",now),new JSONObject());
+        check(!invalid.has("modeRaw") && !invalid.has("gearCode"),"fractional raw rejected rather than truncated");
+        JSONObject missingTime=RideProjection.telemetry(json("modeRaw",3,"gearCode",1),json("gearCode",now),new JSONObject());
+        check(!missingTime.has("gearCode"),"missing raw time cannot revive a fallback gear");
+        JSONObject legacy=RideProjection.telemetry(json("gearCode",2),json("gearCode",now),new JSONObject());
+        check(legacy.optInt("gearCode",-1)==2,"existing gear-only records remain readable");
+        JSONObject gauge=connected();sample(gauge,"modeRaw",3.5,now);metric(gauge,"modeRaw",now,null,"fractional gauge mode is unknown");
+    }
     static final class Fixture {
         final List<JSONObject> values=new ArrayList<>();
         final NativeStore.Session frame=new NativeStore.Session();
@@ -72,8 +100,8 @@ public final class CouiGaugeContract {
         f.session.start();Handler.drain();check(InductiveKeyManager.creates==1,"one start creates one actor lease");
         check(manager.calls.equals(List.of("readOnly","refresh")),"explicit refresh before any Bluetooth operation");
         manager.emit(ready());check(manager.calls.get(2).equals("connect1"),"owner verification enters BLE1 only");
-        manager.emit(ready());check(manager.calls.get(3).equals("period"),"handshake precedes periodic data request");
-        manager.emit(ready());check(manager.calls.get(4).equals("dash"),"periodic setup precedes virtual request");
+        manager.emit(ready());check(manager.calls.get(3).equals("dash"),"handshake starts dash before optional periodic data");
+        manager.emit(ready());check(manager.calls.get(4).equals("period"),"periodic setup cannot block dash startup");
         manager.emit(ready());manager.emit(ready());check(manager.calls.size()==5,"data notifications cannot repeat subscriptions");
         Handler.tick();check(manager.calls.get(5).equals("check"),"foreground watch revalidates auth");
         f.session.close();check(!manager.foreground,"foreground permission revoked before actor cleanup");
@@ -107,9 +135,9 @@ public final class CouiGaugeContract {
         check(!manager.foreground && manager.closes==1 && !manager.calls.contains("refresh"),"close during construction cannot reopen foreground gate");
         check(InductiveKeyManager.releases==1,"construction race releases lease");
 
-        f=new Fixture();manager=f.start();manager.emit(json("state","error","reason","connect_failed"));Handler.drain();
-        check(manager.closes==1 && !InductiveKeyManager.reserved && Handler.pending()==0,"terminal errors release transport and retire watch");
-        check(f.last().optString("reason").equals("connect_failed"),"terminal error remains visible after cleanup");
+        f=new Fixture();manager=f.start();manager.emit(json("state","error","reason","auth_failed"));Handler.drain();
+        check(manager.closes==1 && !InductiveKeyManager.reserved && Handler.pending()==0,"authorization errors release transport and retire watch without retry");
+        check(f.last().optString("reason").equals("auth_failed"),"terminal authorization error remains visible after cleanup");
 
         f=new Fixture();InductiveKeyManager.constructionThrows=true;f.start();
         check(f.last().optString("reason").equals("initialization_failed") && !InductiveKeyManager.reserved,"construction error is explicit and releases lease");
@@ -119,5 +147,49 @@ public final class CouiGaugeContract {
         CouiGaugeSession broken=new CouiGaugeSession(new Context(),NativeStore.active,()->{throw new IllegalStateException();},invalid::add);
         broken.start();Handler.drain();check(invalid.get(0).optString("state").equals("stale_session"),"guard exceptions fail closed");
     }
-    public static void main(String[] args) {policy();session();System.out.println("CouiGaugeContract PASS: "+checks+" checks (synthetic policy/actor only; real BLE/Android UI unverified)");}
+    static void recovery() {
+        Fixture f=new Fixture();InductiveKeyManager manager=f.start();
+        for(int attempt=0;attempt<3;attempt++) {
+            InductiveKeyManager old=manager;
+            old.emit(json("state","error","reason","connect_failed"));
+            check(f.last().optString("state").equals("reconnecting") && f.last().optBoolean("busy"),"transient failure enters bounded reconnect");
+            check(old.closes==1 && !old.foreground && InductiveKeyManager.reserved,"retry retires prior transport but retains its own lease");
+            int delivered=f.values.size();old.emit(ready());
+            check(f.values.size()==delivered && !old.calls.contains("connect1"),"late callback from retired manager cannot reconnect");
+            long delay=1000L<<attempt;
+            Handler.advance(delay-1);check(InductiveKeyManager.creates==attempt+1,"backoff does not reconnect early "+delay);
+            Handler.advance(1);manager=InductiveKeyManager.latest;
+            check(InductiveKeyManager.creates==attempt+2 && manager.calls.subList(0,2).equals(List.of("readOnly","refresh")) && !manager.calls.contains("connect1"),"retry revalidates read-only identity before BLE "+delay);
+        }
+        manager.emit(json("state","error","reason","connect_failed"));Handler.drain();
+        check(InductiveKeyManager.creates==4 && manager.closes==1 && Handler.pending()==0 && !InductiveKeyManager.reserved,"three consecutive retries exhaust and release transport");
+        check(f.last().optString("state").equals("error") && f.last().optString("reason").equals("connect_failed"),"exhausted retry remains explicit");
+
+        f=new Fixture();manager=f.start();manager.emit(json("state","disconnected","reason","link_lost"));
+        f.session.close();Handler.drain();Handler.advance(10_000);
+        check(InductiveKeyManager.creates==1 && Handler.pending()==0 && !InductiveKeyManager.reserved,"foreground stop cancels scheduled reconnect");
+
+        f=new Fixture();manager=f.start();manager.emit(json("state","disconnected"));f.guard.set(false);Handler.advance(1000);
+        check(InductiveKeyManager.creates==1 && Handler.pending()==0 && !InductiveKeyManager.reserved,"changed identity cancels scheduled reconnect");
+
+        f=new Fixture();manager=f.start();manager.emit(json("state","disconnected"));Handler.advance(1000);manager=InductiveKeyManager.latest;
+        manager.emit(json("state","ready","canReadVehicle",false));Handler.drain();
+        check(!manager.calls.contains("connect1") && !InductiveKeyManager.reserved,"reconnect requires owner verification again");
+
+        f=new Fixture();manager=f.start();manager.emit(json("state","error","reason","cloud_auth_expired"));Handler.drain();Handler.advance(10_000);
+        check(InductiveKeyManager.creates==1 && Handler.pending()==0 && !InductiveKeyManager.reserved,"expired authorization never retries automatically");
+
+        for(String reason:List.of("response_timeout","subscription_ack_invalid","response_invalid","write_failed","write_timeout")) {
+            f=new Fixture();manager=f.start();manager.emit(ready());manager.emit(ready());manager.emit(ready());
+            check(manager.calls.equals(List.of("readOnly","refresh","connect1","dash","period")),"dash is requested before optional period "+reason);
+            manager.emit(json("state","error","reason",reason));
+            check(f.last().optBoolean("periodUnavailable") && f.last().optString("state").equals("reconnecting"),"optional-period failure recorded "+reason);
+            Handler.advance(1000);manager=InductiveKeyManager.latest;
+            manager.emit(ready());manager.emit(ready());manager.emit(ready());
+            check(manager.calls.equals(List.of("readOnly","refresh","connect1","dash")),"fallback restores gauge without repeating failed periodic request "+reason);
+            check(f.last().optBoolean("periodUnavailable") && f.last().optBoolean("connected"),"gauge remains available with explicit periodic limitation "+reason);
+            f.session.close();Handler.drain();
+        }
+    }
+    public static void main(String[] args) {policy();modes();session();recovery();System.out.println("CouiGaugeContract PASS: "+checks+" checks (synthetic policy/actor only; real BLE/Android UI unverified)");}
 }

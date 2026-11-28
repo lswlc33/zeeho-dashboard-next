@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import jsonStubs from './CouiMigrationJsonStubs.mjs';
 import boundaries from './coui-controller-boundaries.mjs';
+import logging from './coui-ble-log-boundaries.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const cache=path.join(process.env.GRADLE_USER_HOME||path.join(homedir(),'.gradle'),'caches/modules-2/files-2.1');
@@ -36,12 +37,12 @@ const temp=mkdtempSync(path.join(tmpdir(),'coui-controller-contract-'));
 const classes=path.join(temp,'classes');mkdirSync(classes);
 try {
  const fixtures=[];
- for(const [file,text] of Object.entries({...jsonStubs,...boundaries})) {
+ for(const [file,text] of Object.entries({...jsonStubs,...boundaries,...logging})) {
   const full=path.join(temp,file);mkdirSync(path.dirname(full),{recursive:true});writeFileSync(full,text);fixtures.push(full);
  }
  for(const {command,args} of [
   {command:executable('javac'),args:['-encoding','UTF-8','-cp',gson,'-d',classes,...fixtures,
-   path.join(source,'CouiControllerProtocol.java'),path.join(source,'CouiControllerSession.java'),path.join(root,'test/CouiControllerContract.java')]},
+   path.join(source,'BleLogMetadata.java'),path.join(source,'CouiControllerProtocol.java'),path.join(source,'CouiControllerSession.java'),path.join(root,'test/CouiControllerContract.java')]},
   {command:executable('java'),args:['-Dfile.encoding=UTF-8','-cp',[classes,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiControllerContract']}
  ]) {
   const result=spawnSync(command,args,{encoding:'utf8',timeout:60000,maxBuffer:4*1024*1024});

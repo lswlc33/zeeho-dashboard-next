@@ -24,14 +24,15 @@ final class RideProjection {
             if (mode instanceof Number && modeAt > 0) {
                 double value = ((Number) mode).doubleValue();
                 if (Double.isFinite(value) && value >= 0 && value <= 0xffffffffL && value == Math.rint(value)) {
-                    // 用户确认只显示低四位四档；不解释高位，也不拿电池回报续模式时间。
-                    int gear = (int) (((Number) mode).longValue() & 0x0f);
-                    if (gear <= 3) { values.put("gearCode", gear); times.put("gearCode", modeAt); }
+                    values.put("modeRaw", mode); times.put("modeRaw", modeAt);
+                    int gear = CouiGaugePolicy.gearCode(mode);
+                    if (gear >= 0) { values.put("gearCode", gear); times.put("gearCode", modeAt); }
                 }
             }
             Object gear = source == null ? null : source.opt("gearCode");
             long gearAt = positiveTime(stamps == null ? null : stamps.opt("gearCode"));
-            if (gear instanceof Number && gearAt > 0) {
+            // 旧存档只有 gearCode 时兼容；有原码时，未知/过期原码不能被旧档位覆盖。
+            if ((source == null || !source.has("modeRaw")) && gear instanceof Number && gearAt > 0) {
                 double value = ((Number) gear).doubleValue();
                 if (value >= 0 && value <= 3 && value == Math.rint(value)) {
                     values.put("gearCode", value); times.put("gearCode", gearAt);

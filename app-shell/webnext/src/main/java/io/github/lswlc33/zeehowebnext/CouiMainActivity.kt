@@ -74,4 +74,9 @@ class CouiMainActivity : ComponentActivity() {
         BackgroundProtection.onForeground(this)
         UpdateChecker.onResume(this)
     }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (AppLogExport.onActivityResult(requestCode, resultCode, data)) return
+    }
 }

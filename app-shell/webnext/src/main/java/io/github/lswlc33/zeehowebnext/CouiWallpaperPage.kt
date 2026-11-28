@@ -512,6 +512,7 @@ fun CouiWallpaperPage(
                                         )
                                         val marketBase = "https://" + MarketRoute.HOST
                                         val owner = frame.owner
+                                        val publishLog = AppLog.application(context.applicationContext, "wallpaper-publish").withRun(java.util.UUID.randomUUID().toString())
                                         val publishingJob = currentCoroutineContext().job
                                         val outcome = CouiWallpaperPublish.publish(
                                                 base = marketBase,
@@ -523,6 +524,15 @@ fun CouiWallpaperPage(
                                                 createdDay = CouiWallpaperPublish.createdDay(),
                                                 main = images.first,
                                                 speed = images.second,
+                                                diagnostic = { event ->
+                                                    AppLog.event(publishLog, "network", "壁纸发布", event.phase,
+                                                        if (event.error.isEmpty()) "info" else "warn",
+                                                        JSONObject().put("transport", event.transport).put("elapsedMs", event.elapsedMs)
+                                                            .put("fileBytes", event.fileBytes).put("sentBytes", event.sentBytes)
+                                                            .put("responseBytes", event.responseBytes).put("httpStatus", event.httpStatus)
+                                                            .put("attempt", event.attempt).put("retries", event.retries)
+                                                            .put("timeout", event.timeout).put("error", event.error).toString())
+                                                },
                                                 guard = { publishingJob.ensureActive(); check(wallCurrent(repository, frame) && wallpaperCloudWritable(repository.state.value, frame)) { "STALE_WALLPAPER" } },
                                             )
                                         if (!wallCurrent(repository, frame)) {

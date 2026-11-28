@@ -1504,30 +1504,41 @@ public final class CastService extends Service implements
         record(new DiagnosticRun(journalScope, journalEpoch), event, details);
     }
 
-    private static Object sanitizeValue(Object value) throws Exception { return sanitizeValue(value, 0); }
+    // Export only fixed enum values and known scalar metrics, never arbitrary text or nested bodies.
+    private static final java.util.Set<String> SAFE_DIAGNOSTIC_EVENTS = new java.util.HashSet<>(java.util.Arrays.asList(
+        "p2p-group-reused", "p2p-discovery-started", "p2p-discovery-failed", "p2p-peer-list", "p2p-connect-requested", "p2p-connect-accepted", "p2p-group-not-formed", "p2p-group-formed", "status-probe", "listener-ready", "socket-rejected", "socket-accepted", "p2p-state-changed", "p2p-connection-changed", "p2p-discovery-changed", "p2p-request-peers-failed", "service-created", "service-destroyed", "service-start-rejected", "projection-ready", "session-request", "session-start", "session-stop", "phase-rejected", "phase", "phase-ignored", "phase-suppressed", "status-probe-ok", "listeners-ready", "start-signal", "client-info-answered", "serial-checked", "frame", "control-closed", "media-capture-configured", "media-config-fallback", "media-closed", "compatibility-learned", "data-closed", "compatibility-retry-scheduled", "encoder-format", "encoder-key-frame", "foreground-rejected", "session-error", "frames-progress", "session-summary", "wifi-auto-requested", "wifi-auto-verified", "wifi-auto-unverified", "wifi-auto-failed"));
+    private static final java.util.Set<String> SAFE_DIAGNOSTIC_VALUES = new java.util.HashSet<>(java.util.Arrays.asList(
+        "qr_input_invalid", "qr_version_invalid", "qr_version_unsupported", "connection_mode_unsupported", "pairing_field_missing", "model_id_invalid", "network_name_invalid", "network_credential_invalid", "device_address_missing", "device_address_invalid", "serial_invalid", "qr_invalid", "native_bridge_missing", "bridge_bad_json", "bridge_method_missing", "bridge_timeout", "wifi_permission_denied", "ssid_unknown", "wifi_disabled", "wifi_direct_unsupported", "hotspot_active", "p2p_connect_failed", "p2p_timeout", "vehicle_not_found", "wifi_direct_disabled", "projection_permission_required", "projection_unavailable", "projection_stopped", "vehicle_status_unavailable", "vehicle_status_rejected", "vehicle_disconnected", "listener_port_unavailable", "encoder_unavailable", "media_incompatible_after_fallback", "unsupported_frame_format", "capture_source_unsupported", "media_codec_unsupported", "media_config_invalid", "session_active", "security_error", "internal_error", "idle", "provisioning", "handshaking", "ready", "adapting", "casting", "stopping", "failed", "performance", "balanced", "compatibility", "traditional", "extended", "screen", "wifi", "p2p", "in", "out", "tcp", "connected", "cancelled", "h264", "default", "codec-default", "bitrate-safe", "resolution-safe", "decoder-safe", "lan_tcp", "wifi_direct_tcp"));
+    private static final java.util.Set<String> SAFE_DIAGNOSTIC_METRICS = new java.util.HashSet<>(java.util.Arrays.asList(
+        "elapsedMs", "durationMs", "sentFrames", "sentBytes", "keyframes", "emptyPulls", "droppedFrames",
+        "retries", "retryCount", "attempt", "peerCount", "port", "code", "reason", "sdk", "width", "height", "fps",
+        "bitrate", "bytes", "retry", "delayMs", "status", "httpStatus", "active", "ok", "matched",
+        "profilePresent", "wifiDirectEnabled", "connected", "discoveryActive", "timeout",
+        "requestedWidth", "requestedHeight", "requestedFps", "requestedBitrate", "extendedAck", "codec", "levelId"));
+    private static final java.util.Set<String> SAFE_DIAGNOSTIC_ENUMS = new java.util.HashSet<>(java.util.Arrays.asList(
+        "phase", "from", "to", "reason", "code", "error", "tier", "compatibilityTier", "captureSource",
+        "frameFormat", "direction", "mode", "state"));
 
-    private static Object sanitizeValue(Object value, int depth) throws Exception {
-        if (depth > 6) return "[诊断层级过深]";
-        if (value instanceof JSONObject) {
-            JSONObject out = new JSONObject();
-            java.util.Iterator<String> keys = ((JSONObject) value).keys();
-            int count = 0;
-            while (keys.hasNext() && count++ < 64) {
-                String key = keys.next();
-                String normalized = key.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
-                boolean secret = normalized.contains("token") || normalized.contains("secret")
-                    || normalized.contains("password") || normalized.contains("cookie") || normalized.contains("vin")
-                    || SECRET_KEYS.contains(normalized);
-                out.put(key, secret ? "[敏感信息已隐藏]" : sanitizeValue(((JSONObject) value).opt(key), depth + 1));
+    private static Object sanitizeValue(Object value) throws Exception {
+        JSONObject out = new JSONObject();
+        if (!(value instanceof JSONObject)) return out;
+        JSONObject input = (JSONObject) value;
+        java.util.Iterator<String> keys = input.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object scalar = input.opt(key);
+            if (SAFE_DIAGNOSTIC_METRICS.contains(key) && (scalar instanceof Number || scalar instanceof Boolean)) {
+                if (!(scalar instanceof Number) || Double.isFinite(((Number) scalar).doubleValue())) out.put(key, scalar);
+            } else if (SAFE_DIAGNOSTIC_ENUMS.contains(key) && scalar instanceof String) {
+                String text = (String) scalar;
+                out.put(key, SAFE_DIAGNOSTIC_VALUES.contains(text) ? text : "redacted");
             }
-            return out;
         }
-        if (value instanceof JSONArray) {
-            JSONArray out = new JSONArray(), input = (JSONArray) value;
-            for (int i = 0; i < Math.min(64, input.length()); i++) out.put(sanitizeValue(input.opt(i), depth + 1));
-            return out;
-        }
-        return value instanceof String ? safeText((String) value) : value;
+        String transport = input.optString("transport", "lan_tcp");
+        out.put("transport", "wifi_direct_tcp".equals(transport) ? "wifi_direct_tcp" : "lan_tcp");
+        String code = input.optString("code", "");
+        if (CastErrors.P2P_TIMEOUT.equals(code)) out.put("timeout", true);
+        return out;
     }
 
     private static void record(DiagnosticRun run, String event, JSONObject details) {
@@ -1535,7 +1546,8 @@ public final class CastService extends Service implements
             JSONObject clean = (JSONObject) sanitizeValue(CastProfile.redact(details == null ? new JSONObject() : details));
             JSONObject entry = new JSONObject();
             put(entry, "at", System.currentTimeMillis());
-            put(entry, "event", safeText(event));
+            String safeEvent = SAFE_DIAGNOSTIC_EVENTS.contains(event) ? event : "diagnostic";
+            put(entry, "event", safeEvent);
             put(entry, "payload", clean);
             synchronized (DIAGNOSTIC_LOCK) {
                 if (run.epoch != diagnosticEpoch) return;
@@ -1544,7 +1556,7 @@ public final class CastService extends Service implements
                 if (!"frame".equals(event) && !"encoder-key-frame".equals(event)) {
                     String level = event != null && (event.contains("failed") || event.contains("error") || event.contains("rejected"))
                         ? "warn" : "info";
-                    journal(run.scope, "background", "投屏", safeText(event), level, clean.toString());
+                    journal(run.scope, "background", "投屏", safeEvent, level, clean.toString());
                 }
             }
         } catch (Throwable ignored) { /* 辅助诊断不能影响媒体/连接状态机。 */ }
@@ -1560,7 +1572,7 @@ public final class CastService extends Service implements
     }
 
     private void emitError(String code, String detail) {
-        journalRun("background", "投屏错误", "failed", "err", "code=" + safeText(code) + "；detail=" + safeText(detail));
+        recordRun("session-error", payload("code", code));
         JSONObject event = new JSONObject();
         put(event, "type", "error");
         put(event, "error", code);

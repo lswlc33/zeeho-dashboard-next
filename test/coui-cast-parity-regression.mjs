@@ -703,8 +703,23 @@ public class CastLifecycleCase {
    fresh.onStartCommand(new Intent().setAction(CastService.ACTION_START).putExtra(CastService.EXTRA_OPTIONS,new JSONObject().put("profile",profile().toJson()).toString()),0,2);
    AppLog.Scope freshScope=(AppLog.Scope)field(fresh,"journalScope");long freshEpoch=(Long)field(fresh,"journalEpoch");
    check(CastService.isSessionActive()&&freshScope!=oldScope&&!freshScope.runId.equals(oldScope.runId)&&freshEpoch==CastService.appLogDiagnosticsEpoch(),"new real session captures fresh diagnostic run after clear");
-   CastService.record(freshScope,freshEpoch,"fresh-after-clear",new JSONObject().put("fixture",true));
-   check(lastObserved("background","fresh-after-clear").scope==freshScope&&CastService.diagnostics(200).length()>0,"fresh session continues real diagnostic ring and observer calls");
+   CastService.record(freshScope,freshEpoch,"session-request",new JSONObject().put("fixture",true));
+   check(lastObserved("background","session-request").scope==freshScope&&CastService.diagnostics(200).length()>0,"fresh session continues real diagnostic ring and observer calls");
+   String[] privateValues={"192.0.2.123","12:34:56:78:9a:bc","fixture-wifi-private","fixture-vin-private","/private/fixture-media.jpg","fixture-token-private","fixture-response-private"};
+   JSONObject privatePayload=new JSONObject().put("host",privateValues[0]).put("deviceAddress",privateValues[1])
+     .put("ssid",privateValues[2]).put("vin",privateValues[3]).put("fileName",privateValues[4])
+     .put("token",privateValues[5]).put("body",new JSONObject().put("value",privateValues[6]))
+     .put(privateValues[4],123).put("reason",privateValues[0]).put("elapsedMs",31).put("peerCount",2)
+     .put("bytes",4096).put("httpStatus",503).put("retryCount",2).put("transport","wifi_direct_tcp");
+   CastService.record(freshScope,freshEpoch,"status-probe",privatePayload);
+   JSONObject safe=new JSONObject(lastObserved("background","status-probe").detail);
+   check(safe.optLong("elapsedMs")==31&&safe.optInt("peerCount")==2&&safe.optInt("bytes")==4096&&safe.optInt("httpStatus")==503&&safe.optInt("retryCount")==2,"safe CAST metrics survive privacy filtering");
+   check("wifi_direct_tcp".equals(safe.optString("transport"))&&"redacted".equals(safe.optString("reason")),"CAST transport is fixed and arbitrary reasons are redacted");
+   CastService.record(freshScope,freshEpoch,privateValues[0],privatePayload);
+   String exported=lastObserved("background","diagnostic").phase+lastObserved("background","diagnostic").detail+CastService.diagnostics(20).toString();
+   for(String value:privateValues)check(!exported.contains(value),"CAST export/ring excludes private field value");
+   CastService.record(freshScope,freshEpoch,"session-error",new JSONObject().put("code",CastErrors.P2P_TIMEOUT));
+   check(new JSONObject(lastObserved("background","session-error").detail).optBoolean("timeout"),"fixed CAST timeout remains diagnosable");
    fresh.onStartCommand(new Intent().setAction(CastService.ACTION_STOP),0,3);fresh.onDestroy();bridge.release();
  }
  static Object fieldSocket(){return OfflineSocket.last;}

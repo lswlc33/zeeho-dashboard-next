@@ -41,6 +41,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private val mutex = Mutex()
     private val mutation = Mutex()
     private val authAttempt = Mutex()
+    private val vehicleListRefresh = Mutex()
     private val authScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var authHydration: Job? = null
     private val mutableState = MutableStateFlow(CouiState())
@@ -366,6 +367,13 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
      */
     suspend fun refresh(silent: Boolean = false) = refreshInternal(silent)
 
+    /** 弹窗每次打开都排到旧列表查询之后重拉；只刷新列表，不重复全套车况。 */
+    suspend fun refreshVehicleLists() {
+        if (state.value.demo) return
+        ensureInitialized()
+        refreshVehicleLists(null)
+    }
+
     internal suspend fun refreshProfileSummary(accountGeneration: Long, vehicleGeneration: Long, includePoints: Boolean = true) {
         if (state.value.demo) return
         ensureInitialized()
@@ -626,9 +634,38 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         }
     }
 
-    private suspend fun refreshVehicleLists(run: Long) {
+    private suspend fun refreshVehicleLists(run: Long?) = vehicleListRefresh.withLock listRefresh@ {
+        val frame = mutex.withLock {
+            if (storageBroken || state.value.demo || run != null && run != refreshEpoch) return@withLock null
+            mutableState.value = mutableState.value.copy(vehicleListRefreshing = true)
+            captureLocked()
+        } ?: return@listRefresh
+        try {
+            // 等待旧查询不占本次期限，重开时不能因旧请求正在进行而跳过更新。
+            val completed = withTimeoutOrNull(refreshDeadlineMs) { refreshVehicleListsRound(run); true }
+            if (completed == null) mutex.withLock {
+                if (currentLocked(frame, false) && (run == null || run == refreshEpoch)) {
+                    mutableState.value = mutableState.value.copy(error = "车辆列表刷新超时，请稍后重试")
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            mutex.withLock {
+                if (currentLocked(frame, false) && (run == null || run == refreshEpoch)) {
+                    mutableState.value = mutableState.value.copy(error = "车辆列表暂不可达，已保留上次列表")
+                }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                mutex.withLock { mutableState.value = mutableState.value.copy(vehicleListRefreshing = false) }
+            }
+        }
+    }
+
+    private suspend fun refreshVehicleListsRound(run: Long?) {
         val (frame, accounts) = mutex.withLock {
-            if (run != refreshEpoch) return
+            if (storageBroken || state.value.demo || run != null && run != refreshEpoch) return
             captureLocked() to mutableState.value.accounts.map { it to ++sequence }
         }
         if (accounts.isEmpty()) return
@@ -636,7 +673,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             Triple(account, stamp, request(CouiEndpoints.byId.getValue("vehicle_list"), emptyMap(), account.token, null, frame, false, run))
         } }.awaitAll() }
         mutex.withLock {
-            if (!currentLocked(frame, false) || run != refreshEpoch) return
+            if (!currentLocked(frame, false) || run != null && run != refreshEpoch) return
             commitCouiState {
                 val old = mutableState.value
                 val vehicles = ArrayList<CouiVehicle>()
@@ -850,6 +887,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         storage.save(CouiAccountStorage.Snapshot(next.accounts, next.currentAccountId, next.selectedVin))
     }
     private suspend fun syncNativeLocked() {
+        // 与原生路由使用同一份认证证据；网络错误不冒充 token 失效。
+        mutableState.value = mutableState.value.copy(failedAccountIds = failedCredentials.toSet())
         val s = mutableState.value
         val account = s.account
         val routes = JSONArray()

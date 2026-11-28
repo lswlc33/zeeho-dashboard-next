@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cvl_token_expired">token 已失效，请更新登录信息</string>
+    <string name="cvl_expired_count">token 失效 · 保留 %1$d 台</string>
+    <string name="cvl_refreshing">正在刷新车辆列表…</string>
+    <string name="cvl_retry">刷新车辆列表</string>
+</resources>

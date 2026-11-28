@@ -158,7 +158,7 @@ final class InductiveDiagnostics {
             Context app = c.getApplicationContext();
             context = app == null ? c : app;
             epoch = diagnosticEpoch.get();
-            journal = NativeStore.withRun(NativeStore.ownerScope(context, session, "inductive"), runId);
+            journal = AppLog.application(context, "inductive").withRun(runId);
             String why = TEXT_VALUES.contains(reason) ? reason : "unknown";
             synchronized (QUEUE_LOCK) {
                 if (epoch == diagnosticEpoch.get()) NativeStore.journal(journal, "background", "感应连接诊断", "started", "info", "reason=" + why);
@@ -196,8 +196,8 @@ final class InductiveDiagnostics {
                 if (filtered) { details.put("truncated", true); limited = true; }
                 synchronized (QUEUE_LOCK) {
                     if (epoch != diagnosticEpoch.get()) return;
-                    // 只镜像已通过结构白名单的元数据；高频 RSSI/结构逐项与 API 正文不进应用日志。
-                    if (!Set.of("gatt_callback_rssi", "gatt_callback_io", "gatt_structure", "gatt_callback_accepted",
+                    // 通信回执再经导出元数据白名单；高频 RSSI/结构逐项与 API 正文不进应用日志。
+                    if (!Set.of("gatt_callback_rssi", "gatt_structure",
                         "api_request", "api_result", "vehicle_fields", "generation_flag", "page_timing").contains(kind)) {
                         String level = "";
                         if (details.optBoolean("stale") || kind.contains("dropped") || kind.contains("ignored")) level = "warn";
@@ -205,7 +205,10 @@ final class InductiveDiagnostics {
                             || details.has("ok") && !details.optBoolean("ok")) level = "err";
                         else if (details.optBoolean("ok") || "test_result".equals(kind) && "passed".equals(details.optString("outcome"))) level = "ok";
                         NativeStore.journal(journal, "user_action".equals(kind) || "controller_action".equals(kind) ? "action" : "background",
-                            "感应连接", kind, level.isEmpty() ? "info" : level, details.toString());
+                            "感应连接", kind, level.isEmpty() ? "info" : level,
+                            BleLogMetadata.project(details).put("seq", sequence + 1)
+                                .put("durationMs", Math.max(0, SystemClock.elapsedRealtime() - startElapsed))
+                                .put("retryCount", 0).toString());
                     }
 
                     JSONObject row = new JSONObject().put("kind", kind).put("seq", ++sequence)
