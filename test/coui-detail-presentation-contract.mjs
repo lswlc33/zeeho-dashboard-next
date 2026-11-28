@@ -10,12 +10,12 @@ const main = fileURLToPath(new URL('../app-shell/webnext/src/main/', import.meta
 const kotlin = name => readFileSync(path.join(main, 'java/io/github/lswlc33/zeehowebnext', name), 'utf8');
 const ride = kotlin('CouiRideDetailPage.kt');
 const system = kotlin('CouiSystemPage.kt');
-const firmware = kotlin('CouiInstrumentFirmwareInfo.kt');
 const details = kotlin('CouiDetails.kt');
 const dashboard = kotlin('CouiDashboard.kt');
 const catalog = kotlin('CouiFeatureCatalog.kt');
 const propertyCard = kotlin('CouiVehiclePropertiesCard.kt');
 const trailingValue = kotlin('CouiTrailingValue.kt');
+const settingsPage = kotlin('CouiVehicleSettingsPage.kt');
 
 assert.doesNotMatch(ride, /CouiMapPrivacyButton|rememberCouiMapVisibility|mapVisibility/);
 assert.match(ride, /if \(trackOpen && trackExpanded && record != null\) \{\s*BackHandler\(onBack = collapseTrack\)\s*val trajectory = record\.optString\("trajectory"\)\s*CouiRideTrackPreview\(/);
@@ -31,16 +31,36 @@ assert.match(system, /if \(id == "widgets"\) \{\s*CouiWidgetSettingsPage\(reposi
 assert.match(widgetPage, /\(listOf\(0\) \+ NativeStore\.widgetIds/);
 assert.match(widgetPage, /item\("widget_target"\)[\s\S]+item\("widget_pin"\)/);
 assert.doesNotMatch(widgetPage, /(?:animate)?[sS]crollToItem\(/, 'Loading must not override the user scroll');
-assert.doesNotMatch(firmware, /repository\.call|MeterOtaActivity|startActivity|Socket/);
-assert.match(details, /if \(id != "ota"\) item\(key = "status"\)/);
-const ota = details.slice(details.indexOf('            "ota" -> {'), details.indexOf('            "wallpapers" -> {'));
-assert.match(ota, /item\(key = "ota_check"\)\s*\{\s*Button\([\s\S]+onClick = \{ confirmAction = "ota_check" \}[\s\S]+ButtonDefaults\.buttonColorsPrimary\(\)/);
-assert.doesNotMatch(ota, /MeterOta|startNative|repository\.call|BasicComponent|ArrowPreference/);
-assert.match(details, /"ota_check" -> R\.string\.cf_ota_check_confirm/);
-assert.equal([...details.matchAll(/repository\.call\("ota_check_version"/g)].length, 1);
-assert.match(details, /repository\.call\("ota_check_version",\s*isCurrent = \{ featureIdentity\(repository\.state\.value\) == identity \}\)[\s\S]+if \(featureIdentity\(repository\.state\.value\) != identity\) return@launch/);
-assert.match(details, /when \(sent\.data\) \{\s*true -> R\.string\.cif_check_has_update\s*false -> R\.string\.cif_check_no_update\s*else -> R\.string\.cif_check_unknown/);
-assert.match(firmware, /reply\?\.ok != true -> R\.string\.cf_read_failed\s*instrumentFirmwareRecordsEmpty\(reply\.data\) -> R\.string\.cif_empty_records\s*else -> R\.string\.cif_unknown_records/);
+// 2026-11-28 车主令：仪表固件入口 = 本地 OTA 包推送页（SpeedHunter 引擎移植），
+// 在线固件信息/升级记录/检查更新整族功能摒弃。
+const meterOta = kotlin('CouiMeterOtaPage.kt');
+const verify = kotlin('MeterPackVerify.java');
+const pusher = kotlin('MeterPackPusher.java');
+const carP2p = kotlin('MeterCarP2p.java');
+assert.match(dashboard, /id == "ota" -> CouiMeterOtaPage\(onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
+assert.match(dashboard, /id == "ota_settings" -> CouiMeterOtaSettingsPage\(onBack = \{ popRoute\(\) \}, modifier = modifier\)/);
+assert.match(settingsPage, /onClick = \{ onOpen\("ota"\) \}/);
+assert.doesNotMatch(dashboard + details, /MeterOtaActivity|InstrumentFirmware|ota_check_version|ota_info|ota_records/);
+assert.match(meterOta, /MeterPackVerify\.verifyAny/);
+assert.match(meterOta, /MeterPackPusher\.push\(host\(\), pack, flash,/);
+assert.match(meterOta, /MeterCarP2p/);
+assert.match(meterOta, /cmota_warn_lines/);
+assert.match(meterOta, /MeterPushSettings\.pushOnly\(context\)/);
+// 选包走 ACTION_GET_CONTENT（Android 9 设备 DocumentsUI 打不开；SpeedHunter 同款）
+assert.match(meterOta, /ActivityResultContracts\.GetContent/);
+assert.doesNotMatch(meterOta, /OpenDocument/);
+// SpeedHunter 形态：顶栏设置入口 + 琥珀警告横条 + 五分区卡片
+assert.match(meterOta, /cmota_warn_title/);
+assert.match(meterOta, /cmota_carinfo/);
+assert.match(meterOta, /cmota_link_ok/);
+// 摒弃项不得回流：免按键 / 10950 扫描 / 手动 IP / 自检详细展示
+assert.doesNotMatch(meterOta, /10950|免按键|manualIp|192\.168\.49|MeterOtaActivity|MeterOtaWire/);
+assert.match(verify, /verifyAny\(File f, Progress progress\)/);
+// 引擎 = 10086 四步协议；10950 协议完全摒弃（车主 2026-11-28 定案）
+assert.match(pusher, /PORT = 10086/);
+assert.match(pusher, /public static boolean push\(String host, File pack, boolean triggerFlash, Callback cb\)/);
+assert.doesNotMatch(pusher, /10950|recvVerifyAckFlag|0x10000011|0x100000FF/);
+assert.match(carP2p, /groupOwnerIntent = 0/);
 assert.match(details, /summary = text\.takeUnless \{ inTail \}/);
 assert.match(details, /endActions = if \(inTail\) \{ \{ CouiTrailingValue\(text\) \} \} else null/);
 assert.doesNotMatch(dashboard, /onOpen\("vehicle_props"\)/);
@@ -54,10 +74,10 @@ assert.match(propertyCard, /endActions = \{ CouiTrailingValue\(text\) \}/);
 assert.doesNotMatch(propertyCard, /onClick|summary =|showBelow/);
 assert.match(trailingValue, /textAlign = TextAlign\.End/);
 assert.doesNotMatch(trailingValue, /maxLines|Ellipsis|softWrap\s*=\s*false/);
-const strings = locale => readFileSync(path.join(main, 'res', locale, 'strings_coui_instrument_firmware.xml'), 'utf8');
-const keys = source => [...source.matchAll(/(?:name="|R\.string\.)(cif_\w+)/g)].map(match => match[1]).sort();
+const strings = locale => readFileSync(path.join(main, 'res', locale, 'strings_coui_meter_ota.xml'), 'utf8');
+const keys = source => [...source.matchAll(/(?:name="|R\.string\.)(cmota_\w+)/g)].map(match => match[1]).sort();
 assert.deepEqual(keys(strings('values')), keys(strings('values-en')));
-assert.deepEqual(keys(strings('values')), [...keys(firmware), ...keys(details), ...keys(catalog)].sort());
+assert.deepEqual(keys(strings('values')), [...new Set(keys(meterOta))].sort());
 
 function extract(source, start, end) {
   const from = source.indexOf(start);
@@ -67,7 +87,6 @@ function extract(source, start, end) {
 }
 const telemetry = extract(ride, 'private fun rideDetailSpeedSamples(', 'private fun rideDetailTripKey(');
 const number = extract(ride, 'private fun rideDetailNumber(', '/** 接口给的是本地墙钟');
-const payload = extract(firmware, 'internal data class InstrumentFirmwareInfo', '/** 仅渲染');
 const historyPoint = extract(kotlin('CouiCharts.kt'), 'internal data class CouiHistoryPoint(', 'internal data class CouiTrackPoint(');
 const fixtures = `
 fun main() {
@@ -80,26 +99,7 @@ fun main() {
     check(series.map { it.gapBefore } == listOf(false, true, false))
     check(rideDetailSpeedSamples(List(20_001) { "x,y,0,$base" }.joinToString("&")).size == 20_000)
 
-    check(readInstrumentFirmwareInfo(null) == null)
-    check(readInstrumentFirmwareInfo(JSONObject(mapOf("fileInfo" to "synthetic", "wifiAddress" to "synthetic"))) == null)
-    check(readInstrumentFirmwareInfo(JSONObject(mapOf("softwareVersion" to " 1.2.3 ", "otaVersion" to "2.0.0",
-        "upgradeStatus" to "SUCCEEDED"))) == InstrumentFirmwareInfo("1.2.3", "2.0.0", InstrumentFirmwareStatus.SUCCEEDED))
-    check(readInstrumentFirmwareInfo(JSONObject(mapOf("softwareVersion" to JSONObject.NULL, "currentVersion" to 123,
-        "targetVersion" to " 2 ", "status" to "future-status"))) == InstrumentFirmwareInfo("123", "2", InstrumentFirmwareStatus.UNKNOWN))
-    check(readInstrumentFirmwareInfo(JSONObject(mapOf("status" to 4))) ==
-        InstrumentFirmwareInfo("", "", InstrumentFirmwareStatus.UNKNOWN))
-    check(readInstrumentFirmwareRecord(JSONObject(mapOf("targetVersion" to "2.0.0", "status" to "success",
-        "createDate" to "2026-01-10", "finishTime" to "2026-01-11", "fileInfo" to "synthetic"))) ==
-        InstrumentFirmwareRecord("2.0.0", InstrumentFirmwareStatus.SUCCEEDED, "2026-01-11"))
-    check(readInstrumentFirmwareRecord(JSONObject(mapOf("status" to 4))) ==
-        InstrumentFirmwareRecord("", InstrumentFirmwareStatus.UNKNOWN, ""))
-    check(readInstrumentFirmwareRecord(JSONObject(mapOf("fileInfo" to "synthetic", "wifiAddress" to "synthetic"))) == null)
-    check(instrumentFirmwareRecordsEmpty(JSONArray(0)))
-    check(instrumentFirmwareRecordsEmpty(JSONObject(mapOf("records" to JSONArray(0)))))
-    check(!instrumentFirmwareRecordsEmpty(JSONArray(1)))
-    check(!instrumentFirmwareRecordsEmpty(JSONObject(emptyMap())))
-    check(!instrumentFirmwareRecordsEmpty(null))
-    println("Ride privacy, widget anchor, instrument update/history and vehicle property contracts passed")
+    println("Ride privacy, widget anchor, OTA push page wiring and vehicle property contracts passed")
 }
 `;
 
@@ -137,7 +137,7 @@ try {
     companion object { val NULL = Any() }
   }
   class JSONArray(private val size: Int) { fun length(): Int = size }`;
-  writeFileSync(source, [jsonStub, historyPoint, telemetry, number, payload, fixtures].join('\n'));
+  writeFileSync(source, [jsonStub, historyPoint, telemetry, number, fixtures].join('\n'));
   run(['-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect',
     '-classpath', [stdlib, annotations].join(path.delimiter), '-d', classes, source]);
   run(['-cp', [classes, stdlib].join(path.delimiter), 'DetailContractKt']);

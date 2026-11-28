@@ -1090,18 +1090,19 @@ fun CouiVehicleSettingsPage(
 }
 
 /** 每个分组对应的图标（原版 group-head .gi 里那组线性图标）。 */
+// 组图标 2026-11-28 按车主指定换 Material Symbols（车主列了九组；音效/快捷方式/行车记录仪保持 COUI 图标）。
 private fun groupIcon(group: VehicleGroup) = when (group) {
-    VehicleGroup.Key -> COUIIcons.Lock
-    VehicleGroup.Ride -> COUIIcons.Tune
-    VehicleGroup.Assist -> COUIIcons.Tune
-    VehicleGroup.Safety -> COUIIcons.Lock
-    VehicleGroup.Sensor -> COUIIcons.Layers
-    VehicleGroup.Meter -> COUIIcons.Settings
+    VehicleGroup.Key -> CouiMaterialSymbols.Key
+    VehicleGroup.Ride -> CouiMaterialSymbols.CarGear
+    VehicleGroup.Assist -> CouiMaterialSymbols.AssistantNavigation
+    VehicleGroup.Safety -> CouiMaterialSymbols.ShieldLock
+    VehicleGroup.Sensor -> CouiMaterialSymbols.Accessible
+    VehicleGroup.Meter -> CouiMaterialSymbols.Speed4Progress
     VehicleGroup.Sound -> COUIIcons.VolumeUp
-    VehicleGroup.Light -> COUIIcons.Settings
+    VehicleGroup.Light -> CouiMaterialSymbols.Lightstrip
     VehicleGroup.Shortcut -> COUIIcons.Settings
-    VehicleGroup.Battery -> COUIIcons.Timer
-    VehicleGroup.Smart -> COUIIcons.Settings
+    VehicleGroup.Battery -> CouiMaterialSymbols.EvStation
+    VehicleGroup.Smart -> CouiMaterialSymbols.TireRepair
     VehicleGroup.Recorder -> COUIIcons.Settings
 }
 

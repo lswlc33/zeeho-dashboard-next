@@ -20,7 +20,7 @@
     <string name="cf_profile_hint">当前账号资料与积分</string>
     <string name="cf_tasks">积分任务</string>
     <string name="cf_tasks_hint">真实任务进度与签到记录</string>
-    <string name="cf_ota">仪表升级</string>
+    <string name="cf_ota">仪表升级</string><string name="cf_ota_push_hint">推送本地 OTA 包到仪表（危险功能）</string>
     <string name="cf_ota_hint">固件版本、升级记录和传输工具</string>
     <string name="cf_wallpapers">车机壁纸</string>
     <string name="cf_wallpapers_hint">查看、管理和传输车机壁纸</string>
@@ -178,7 +178,7 @@
     <string name="cf_unit_mib">MiB</string>
     <string name="cf_unit_gib">GiB</string>
     <string name="cf_clear_all">一键清除消息</string><string name="cf_clear_all_confirm">将删除该账号的全部消息，且无法恢复。确认清除？</string><string name="cf_clear_all_verified">消息已清除</string>
-    <string name="cf_ota_check">检查更新</string><string name="cf_ota_check_confirm">将向服务端查询仪表固件是否有新版本。</string><string name="cf_ota_checked">已提交检查，稍后刷新查看结果</string>
+    
     <string name="sv_no_service">这辆车没有智能服务记录</string><string name="sv_vehicle">车辆</string><string name="sv_end_date">到期日期</string><string name="sv_days_left">剩余天数</string><string name="sv_activate_date">激活日期</string><string name="sv_raw_status">服务状态位</string><string name="sv_status_note">仅显示服务到期时间，不能据此确认服务已开通。</string>
     <string name="ind_pair_mode">配对车辆（感应解锁 2.0）</string><string name="ind_pair_hint">允许蓝牙权限，靠近并开启车辆，按提示连接并配对</string><string name="ind_twin_mode">孪生仪表</string><string name="ind_twin_hint">把手机当作第二块仪表，查看钥匙与骑行记录</string><string name="ind_note">在手机上完成蓝牙配对和诊断，不会上传钥匙数据。</string>
 </resources>
