@@ -65,7 +65,7 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Location
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.preference.SliderPreference
-import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -135,6 +135,7 @@ internal fun CouiRideTrackPlayer(
     val current = rememberUpdatedState { isCurrent() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
     var cursorMs by remember(track) { mutableLongStateOf(track.startMs) }
     var rate by remember(track) { mutableDoubleStateOf(1.0) }
+    var ratePicker by remember(track) { mutableStateOf(false) }
     var replayEpoch by remember(track) { mutableIntStateOf(0) }
     var size by remember(track) { mutableStateOf(IntSize.Zero) }
     var viewport by remember(track) { mutableStateOf<RideTrackViewport?>(null) }
@@ -266,19 +267,31 @@ internal fun CouiRideTrackPlayer(
                                     playing = !playing
                                 }
                             }, Modifier.weight(1.35f), enabled = track.playable && resumed, primary = true)
-                            Spacer(Modifier.weight(1f))
+                            RideTrackButton(
+                            stringResource(R.string.ctr_rate_value, couiHistoryNumber(rate, 1)),
+                            onClick = { if (track.playable && resumed) ratePicker = true },
+                            modifier = Modifier.weight(1f),
+                            enabled = track.playable && resumed,
+                        )
                         }
-                        CardListGroup {
-                            item {
-                                OverlayDropdownPreference(
-                                    title = stringResource(R.string.ctr_rate_value, couiHistoryNumber(rate, 1)),
-                                    items = RideTrackPolicy.rates.map { stringResource(R.string.ctr_rate_value, couiHistoryNumber(it, 1)) },
-                                    selectedIndex = RideTrackPolicy.rates.indexOf(rate).coerceAtLeast(0),
-                                    onSelectedIndexChange = { index ->
-                                        rate = RideTrackPolicy.rates.getOrNull(index) ?: 1.0
-                                        replayEpoch++
-                                    },
-                                )
+                        CouiBottomSheet(show = ratePicker, title = stringResource(R.string.ctr_rate_title),
+                            onDismiss = { ratePicker = false }) {
+                            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                                CardListGroup {
+                                    RideTrackPolicy.rates.forEachIndexed { index, option ->
+                                        item(key = "rate-$option") {
+                                            RadioButtonPreference(
+                                                title = stringResource(R.string.ctr_rate_value, couiHistoryNumber(option, 1)),
+                                                selected = RideTrackPolicy.rates.indexOf(rate) == index,
+                                                onClick = {
+                                                    rate = option
+                                                    replayEpoch++
+                                                    ratePicker = false
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         val notice = when {

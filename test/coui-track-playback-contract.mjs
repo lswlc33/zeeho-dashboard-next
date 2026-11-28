@@ -58,7 +58,9 @@ assert.match(detail,/if \(trackOpen && trackExpanded && record != null\) \{\s*Ba
 assert.match(detail,/isCurrent = \{ trackOpen && trackExpanded && rideDetailIdentity\(repository\.state\.value\) == identity &&\s*repository\.state\.value\.demo == state\.demo/);
 assert.match(detail,/if \(trackExpanded\) \{[\s\S]*?RideStaticTrackPreview\([\s\S]*?\.clickable \{ trackOpen = true \}/);
 assert.doesNotMatch(detail,/rdv_fullscreen|mapVisibility\.shown/);
-assert.match(player,/OverlayDropdownPreference\([\s\S]*?items = RideTrackPolicy\.rates\.map[\s\S]*?onSelectedIndexChange/);
+assert.match(player,/RideTrackButton\([\s\S]*?ctr_rate_value[\s\S]*?ratePicker = true/);
+assert.match(player,/CouiBottomSheet\(show = ratePicker[\s\S]*?RadioButtonPreference[\s\S]*?replayEpoch\+\+[\s\S]*?ratePicker = false/);
+assert.doesNotMatch(player,/OverlayDropdownPreference/);
 const speedOnly = detail.slice(detail.indexOf('private fun rideDetailSpeedSamples'),detail.indexOf('private fun rideDetailTripKey'));
 assert.doesNotMatch(speedOnly,/getOrNull\([01]\)|RideTrackPolicy|CouiTrackPoint/);
 assert.match(player,/key\(sessionKey, trajectory\)/);

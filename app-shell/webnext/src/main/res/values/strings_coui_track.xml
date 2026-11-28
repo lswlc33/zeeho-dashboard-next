@@ -9,6 +9,7 @@
     <string name="ctr_play">播放</string>
     <string name="ctr_pause">暂停</string>
     <string name="ctr_replay">重播</string>
+    <string name="ctr_rate_title">倍速</string>
     <string name="ctr_rate_value">%1$s× 倍速</string>
     <string name="ctr_progress">回放进度</string>
     <string name="ctr_elapsed">%1$s / %2$s</string>

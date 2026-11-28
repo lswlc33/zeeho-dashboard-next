@@ -9,6 +9,7 @@
     <string name="ctr_play">Play</string>
     <string name="ctr_pause">Pause</string>
     <string name="ctr_replay">Replay</string>
+    <string name="ctr_rate_title">Playback speed</string>
     <string name="ctr_rate_value">%1$s× speed</string>
     <string name="ctr_progress">Playback progress</string>
     <string name="ctr_elapsed">%1$s / %2$s</string>

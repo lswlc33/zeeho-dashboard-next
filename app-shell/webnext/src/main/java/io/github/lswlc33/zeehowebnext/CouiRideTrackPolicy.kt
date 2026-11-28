@@ -48,6 +48,8 @@ internal data class RideTrack(
     val timeline: List<RideTrackTimed>,
     val incomplete: Boolean,
     val truncated: Boolean,
+    /** Distance from the first timed point, built from each row's segment distance. */
+    val cumulativeDistanceMeters: List<Double?> = emptyList(),
 ) {
     val startMs: Long get() = timeline.firstOrNull()?.sample?.timeMs ?: 0L
     val endMs: Long get() = timeline.lastOrNull()?.sample?.timeMs ?: startMs
@@ -131,7 +133,22 @@ internal object RideTrackPolicy {
                 gap = false
             }
         }
-        return RideTrack(samples, geometry(samples, checkActive), timed, incomplete || skipped, truncated)
+        var cumulative = 0.0
+        var cumulativeKnown = true
+        val cumulativeDistance = samples.mapIndexed { index, sample ->
+            if (index == 0) 0.0
+            else {
+                val segment = sample.distanceMeters
+                if (cumulativeKnown && segment != null) {
+                    cumulative += segment
+                    cumulative
+                } else {
+                    cumulativeKnown = false
+                    null
+                }
+            }
+        }
+        return RideTrack(samples, geometry(samples, checkActive), timed, incomplete || skipped, truncated, cumulativeDistance)
     }
 
     /** Geometry alone is reduced; every accepted millisecond sample stays in the replay timeline. */
@@ -172,7 +189,7 @@ internal object RideTrackPolicy {
         val index = high.coerceAtLeast(0)
         val left = rows[index]
         val a = left.sample
-        if (a.timeMs == time || index == rows.lastIndex) return observed(left)
+        if (a.timeMs == time || index == rows.lastIndex) return observed(track, left, index)
         val right = rows[index + 1]
         val b = right.sample
         val duration = b.timeMs!! - a.timeMs!!
@@ -181,14 +198,17 @@ internal object RideTrackPolicy {
         }
         val fraction = (time - a.timeMs).toDouble() / duration
         fun blend(a: Double?, b: Double?): Double? = if (a == null || b == null) null else a + (b - a) * fraction
-        val distance = if (a.distanceMeters != null && b.distanceMeters != null && b.distanceMeters >= a.distanceMeters)
-            blend(a.distanceMeters, b.distanceMeters) else null
+        val leftDistance = track.cumulativeDistanceMeters.getOrNull(left.sourceIndex)
+        val rightDistance = track.cumulativeDistanceMeters.getOrNull(right.sourceIndex)
+        val distance = if (leftDistance != null && rightDistance != null)
+            blend(leftDistance, rightDistance) else null
         return RideTrackFrame(time, a.x + (b.x - a.x) * fraction, a.y + (b.y - a.y) * fraction,
             blend(a.speedKmh, b.speedKmh), distance, left.sourceIndex, interpolated = true)
     }
 
-    private fun observed(point: RideTrackTimed): RideTrackFrame = point.sample.let {
-        RideTrackFrame(it.timeMs!!, it.x, it.y, it.speedKmh, it.distanceMeters, point.sourceIndex)
+    private fun observed(track: RideTrack, point: RideTrackTimed, timelineIndex: Int): RideTrackFrame = point.sample.let {
+        RideTrackFrame(it.timeMs!!, it.x, it.y, it.speedKmh,
+            track.cumulativeDistanceMeters.getOrNull(point.sourceIndex), point.sourceIndex)
     }
 
     fun seek(track: RideTrack, progress: Float): Long {
