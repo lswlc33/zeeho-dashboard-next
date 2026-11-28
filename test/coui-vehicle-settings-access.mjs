@@ -20,6 +20,11 @@ const identity = between('    fun validIdentity(write:', '    fun offer(');
 assert.match(dashboard, /id == "settings" -> CouiVehicleSettingsPage\(/);
 assert.match(dashboard, /1 -> CouiVehicleSettingsPage\(/);
 assert.doesNotMatch(dashboard, /isOwner/);
+assert.match(dashboard, /id == "inductive" -> CouiInductiveUnlockPage\(/);
+assert.match(page, /VehicleSetting\(VehicleGroup\.Key, R\.string\.cv_inductive_distance/);
+assert.equal(page.match(/VehicleSetting\(VehicleGroup\.Key, R\.string\.(\w+)/)?.[1], 'cv_inductive_distance');
+assert.match(page, /if \(group == VehicleGroup\.Key\) item\(key = "inductive-unlock"\) \{[^}]*onClick = \{ onOpen\("inductive"\) \},\s*\)\s*\}\s*list\.forEach/);
+assert.doesNotMatch(readFileSync(path.join(root, 'app-shell/webnext/src/main/AndroidManifest.xml'), 'utf8'), /InductiveKeyActivity/);
 assert.match(page, /shared = !state.demo && sharedVehicle && spec.bodyKind in setOf\("share", "nfc"\)/);
 const execute = between('    suspend fun execute(write:', '    // 用户反馈（选项跳动');
 assert.equal((execute.match(/isCurrent = \{ validIdentity\(write\) \}/g) || []).length, 5,

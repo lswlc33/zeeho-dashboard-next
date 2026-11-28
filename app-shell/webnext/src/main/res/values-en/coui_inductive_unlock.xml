@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ciu_title">Inductive unlock</string>
+    <string name="ciu_current_section">Current inductive unlock</string>
+    <string name="ciu_pair_section">Pair a new phone</string>
+    <string name="ciu_version_label">Current version</string>
+    <string name="ciu_version_10">Inductive unlock 1.0</string>
+    <string name="ciu_version_20">Inductive unlock 2.0</string>
+    <string name="ciu_version_30">Inductive unlock 3.0</string>
+
+    <string name="ciu_vehicle_label">Current vehicle</string>
+    <string name="ciu_state_label">Connection state</string>
+    <string name="ciu_error_label">Current message</string>
+    <string name="ciu_status_unknown">Not loaded</string>
+    <string name="ciu_refresh">Refresh vehicle data</string>
+
+
+
+
+    <string name="ciu_pair_connected">Connected to the vehicle</string>
+    <string name="ciu_pair_step_pair">Pair this phone</string>
+    <string name="ciu_pair_action_hint">Stay near the vehicle. Confirmation connects to it, pairs with Android if needed, and checks registration.</string>
+    <string name="ciu_pair_v30_unavailable">Version 3.0 is detected, but BLE2 pairing is not available in this app yet.</string>
+    <string name="ciu_pair_step_result">Pairing results</string>
+
+
+    <string name="ciu_pair_notice">Keep a spare key. System pairing, cloud registration, and readback do not prove proximity unlocking.</string>
+    <string name="ciu_pair_confirm_title">Pair this phone?</string>
+    <string name="ciu_pair_confirm_body">Confirm you are near the vehicle. This will attempt to register this phone and may show an Android pairing prompt.</string>
+    <string name="ciu_cancel">Cancel</string>
+    <string name="ciu_confirm">Confirm</string>
+    <string name="ciu_state_off">Off</string>
+    <string name="ciu_no_vehicle">No vehicle selected</string>
+    <string name="ciu_permission">Allow Nearby devices</string>
+    <string name="ciu_permission_settings">Open app permission settings</string>
+    <string name="ciu_enable_bluetooth">Turn on Bluetooth</string>
+    <string name="ciu_no_bluetooth">Bluetooth is not available on this phone</string>
+    <string name="ciu_enable">Enable inductive unlock 2.0</string>
+    <string name="ciu_enable_confirm">This changes the vehicle setting. Once enabled, confirm phone pairing separately.</string>
+    <string name="ciu_pair_unsupported">Inductive unlock 2.0 pairing is not confirmed for this vehicle.</string>
+    <string name="ciu_refresh_required">Refresh vehicle data first.</string>
+    <string name="ciu_cancel_operation">Stop current operation</string>
+    <string name="ciu_system_bond">System Bluetooth pairing</string>
+    <string name="ciu_system_bonded">Paired</string>
+    <string name="ciu_system_unbonded">Not paired</string>
+    <string name="ciu_cloud_registration">Cloud registration this session</string>
+    <string name="ciu_vehicle_registration">Vehicle registration check</string>
+    <string name="ciu_confirmed">Confirmed</string>
+    <string name="ciu_unconfirmed">Unconfirmed</string>
+    <string name="ciu_not_registered">Vehicle reports not registered</string>
+    <string name="ciu_sync_failed">Vehicle registration sync failed</string>
+    <string name="ciu_query">Check vehicle registration again</string>
+    <string name="ciu_stage_refreshing">Reading vehicle data</string>
+    <string name="ciu_stage_enabling">Enabling and checking the vehicle setting</string>
+    <string name="ciu_stage_connecting">Connecting and authenticating</string>
+    <string name="ciu_stage_registering">Registering the phone key</string>
+    <string name="ciu_stage_bonding">Waiting for system pairing</string>
+    <string name="ciu_stage_querying">Checking vehicle registration</string>
+    <string name="ciu_stage_cancelled">Stopped. Operations already received by the vehicle are not undone.</string>
+    <string name="ciu_stage_stale">Vehicle changed or ownership could not be verified</string>
+    <string name="ciu_stage_error">Operation incomplete</string>
+    <string name="ciu_stage_ready">Vehicle data loaded</string>
+    <string name="ciu_transport_busy">Another session is using Bluetooth. End it and refresh.</string>
+    <string name="ciu_switch_unconfirmed">The vehicle setting could not be confirmed.</string>
+    <string name="ciu_bluetooth_check">Check Bluetooth and Nearby devices permission.</string>
+    <string name="ciu_material_missing">Pairing data or phone identity is unavailable.</string>
+    <string name="ciu_bond_failed">System Bluetooth pairing did not complete.</string>
+    <string name="ciu_operation_failed">The operation did not complete. Check the vehicle and try again.</string>
+</resources>
