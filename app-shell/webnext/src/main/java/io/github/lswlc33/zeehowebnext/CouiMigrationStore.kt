@@ -191,7 +191,7 @@ internal object CouiMigrationStore {
                         if (!PanelStore.commit(context, JSONObject().put("puts", puts).put("removes", JSONArray()).toString())) fail("WRITE_FAILED")
                         for ((name, changes) in prefChanges) applyPreferences(context.getSharedPreferences(name, 0), changes)
                         storage.save(after)
-                        if (storage.load() != after) fail("WRITE_FAILED")
+                        if (!storage.load().hasSameContentAs(after)) fail("WRITE_FAILED")
                         atomicWrite(File(transaction, "committed"), byteArrayOf(1))
                     } catch (failure: Exception) {
                         try { restore(context, transaction, journal); finishTransaction(transaction) }

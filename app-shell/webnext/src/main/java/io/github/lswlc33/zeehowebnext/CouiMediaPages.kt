@@ -487,7 +487,8 @@ fun CouiMediaFeaturePage(
                                     busy = true
                                     try {
                                         val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
-                                        if (!captured.vehicleReady() || captured.vin != state.selectedVin) {
+                                        if (!captured.vehicleReady() || captured.vin != state.selectedVin ||
+                                            captured.vehicleAccountId != state.vehicle?.ownerAccountId) {
                                             feedback = context.getString(R.string.cm_upload_stale); return@launch
                                         }
                                         // 同一 VIN + 文件 + 名称只提交一次；结果未知不得重发（上传无幂等键）。
@@ -496,8 +497,7 @@ fun CouiMediaFeaturePage(
                                         }
                                         if (!claimed) { feedback = context.getString(R.string.cm_upload_unknown); return@launch }
                                         val result = withContext(Dispatchers.IO) {
-                                            CouiAudioUpload.upload(captured.vin, state.vehicles.firstOrNull { it.vin == captured.vin }?.let { v ->
-                                            state.accounts.firstOrNull { it.id == v.ownerAccountId }?.token }.orEmpty(), name, picked)
+                                            CouiAudioUpload.upload(captured.vin, captured.vehicleToken, name, picked)
                                         }
                                         if (!result.accepted) {
                                             feedback = context.getString(if (result.unknown) R.string.cm_upload_unknown else R.string.cm_upload_failed)

@@ -598,21 +598,10 @@ fun CouiHomePage(
             // 顶栏车辆切换弹出的选择框（原网页 vswitch → 车辆列表弹层）。
             // 列表内容按「车辆显示」偏好过滤（APP 设置里选）：
             //  · 分离模式（separate，默认）：只列当前账号自己的车；
-            //  · 聚合模式（aggregate）：列出所有账号的车，但车主车优先、共享车靠后；
-            //    只要有车主车可列就不再显示共享车（用户口径：「优先显示车主车辆，不显示共享车车辆」）。
+            //  · 聚合模式（aggregate）：同 VIN 只显示一次，车主优先；没有车主的共享车仍显示。
             // 页级订阅 coui_ui；设置页改 acc_mode 后列表立即按新口径重算。
             val pickerVehicles = remember(state.vehicles, state.currentAccountId, displayMode) {
-                val owned = state.vehicles.filter { vehicle -> !vehicle.isSharedVehicle() }
-                val shared = state.vehicles.filter { vehicle -> vehicle.isSharedVehicle() }
-                if (displayMode == "aggregate") {
-                    // 聚合：所有账号的车，车主车优先；有车主车时不再列共享车。
-                    owned.takeIf { it.isNotEmpty() } ?: shared
-                } else {
-                    // 分离：只列当前账号的车，但**车主车与共享车都要列**（之前把共享车过滤掉了，
-                    // 两辆车的账号只显示一辆）。车主车排前面。
-                    val mine = state.vehicles.filter { it.ownerAccountId == state.currentAccountId }
-                    mine.filter { !it.isSharedVehicle() } + mine.filter { it.isSharedVehicle() }
-                }
+                state.vehiclePickerVehicles(aggregate = displayMode == "aggregate")
             }
             CouiBottomSheet(
                 show = vehiclePicker,
@@ -627,18 +616,18 @@ fun CouiHomePage(
                             item { BasicComponent(summary = stringResource(R.string.home_no_vehicle)) }
                         }
                         pickerVehicles.forEach { item ->
-                            item(key = item.vin) {
+                            item(key = item.ownerAccountId to item.vin) {
                                 // 车辆选择没有编辑需求，用不带 divider 的勾选行（用户要求）；
                                 // 点整行即选中，勾选圈同步反映当前车辆。
                                 MarkPreference(
-                                    checked = item.vin == state.selectedVin,
+                                    checked = item.vin == state.selectedVin && item.ownerAccountId == state.vehicle?.ownerAccountId,
                                     onClick = {
-                                        if (item.vin != state.selectedVin && !busy) {
+                                        if ((item.vin != state.selectedVin || item.ownerAccountId != state.vehicle?.ownerAccountId) && !busy) {
                                             vehiclePicker = false
                                             confirmation = null
                                             selecting = true
                                             scope.launch {
-                                                try { repository.selectVehicle(item.vin) }
+                                                try { repository.selectVehicle(item.vin, item.ownerAccountId) }
                                                 catch (cancelled: CancellationException) { throw cancelled }
                                                 catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_refresh_failed)) }
                                                 finally { selecting = false }
@@ -1598,10 +1587,6 @@ private fun homeRideDays(ride: org.json.JSONObject): List<Pair<String, Double>> 
         java.time.format.DateTimeFormatter.ofPattern("d").format(date) to km
     }
 }
-
-/** 共享车判定：车辆清单里 sharedFlag 为 1/true 表示「别人分享给我的车」。 */
-internal fun CouiVehicle.isSharedVehicle(): Boolean =
-    raw.optString("sharedFlag") in setOf("1", "true") || raw.optBoolean("shared", false)
 
 /** 车辆清单自带的车型文案：真实字段是 vehicleType / typeName / type，缺了返回空串。 */
 internal fun CouiVehicle.vehicleModelText(): String =

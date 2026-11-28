@@ -17,7 +17,17 @@ internal class CouiAccountStorage(context: Context) {
     private val file = File(app.filesDir, "coui_accounts_v1.json")
     private val atomic = AtomicFile(file)
 
-    data class Snapshot(val accounts: List<CouiAccount>, val activeId: String, val selectedVin: String)
+    data class Snapshot(val accounts: List<CouiAccount>, val activeId: String, val selectedVin: String,
+        val selectedVehicleAccountId: String = "", val vehicles: List<CouiVehicle>? = null) {
+        fun hasSameContentAs(other: Snapshot): Boolean {
+            // JSONObject 按引用比较；迁移读回须比较实际持久化的 JSON 内容。
+            fun content(rows: List<CouiVehicle>?) = rows?.map { vehicle ->
+                vehicle.ownerAccountId to AccountBackupCodec.parseStrict(JSONObject(vehicle.raw.toString())
+                    .put("vinNo", vehicle.vin).put("vehicleName", vehicle.name).toString(), MAX_BYTES)
+            }
+            return copy(vehicles = null) == other.copy(vehicles = null) && content(vehicles) == content(other.vehicles)
+        }
+    }
 
     fun load(): Snapshot = synchronized(lock) {
         if (!file.exists() && !File(file.path + ".bak").exists()) return@synchronized Snapshot(emptyList(), "", "")
@@ -55,7 +65,21 @@ internal class CouiAccountStorage(context: Context) {
         }
         val active = root.optString("active", "")
         require(if (accounts.isEmpty()) active.isEmpty() else ids.contains(active)) { "ACCOUNT_ACTIVE" }
-        Snapshot(accounts, active, root.optString("selectedVin", ""))
+        val selectedOwner = root.optString("selectedVehicleAccountId", "")
+        require(selectedOwner.isEmpty() || ids.contains(selectedOwner)) { "ACCOUNT_VEHICLE_OWNER" }
+        // 旧存储没有关联缓存时仍走原生恢复；新缓存保留每个账号的同 VIN 关联，包括空列表。
+        val memberships = if (root.has("vehicleMemberships")) root.getJSONArray("vehicleMemberships") else null
+        val vehicles = memberships?.let { array ->
+            (0 until array.length()).map { index ->
+                val row = array.getJSONObject(index)
+                val ownerId = row.getString("ownerAccountId")
+                val rawVehicle = row.getJSONObject("vehicle")
+                val vin = rawVehicle.getString("vinNo")
+                require(ownerId in ids && vin.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}"))) { "ACCOUNT_VEHICLE" }
+                CouiVehicle(vin, rawVehicle.optString("vehicleName", "未命名车辆"), ownerId, rawVehicle)
+            }
+        }?.distinctBy { it.ownerAccountId to it.vin }
+        Snapshot(accounts, active, root.optString("selectedVin", ""), selectedOwner, vehicles)
     }
 
     fun save(snapshot: Snapshot) = synchronized(lock) {
@@ -74,9 +98,19 @@ internal class CouiAccountStorage(context: Context) {
         }
         require(if (snapshot.accounts.isEmpty()) snapshot.activeId.isEmpty() else ids.contains(snapshot.activeId)) { "ACCOUNT_ACTIVE" }
         require(snapshot.selectedVin.length <= 128) { "ACCOUNT_VIN" }
-        val data = JSONObject().put("v", 1).put("active", snapshot.activeId)
-            .put("selectedVin", snapshot.selectedVin).put("accounts", rows)
-            .toString().toByteArray(StandardCharsets.UTF_8)
+        require(snapshot.selectedVehicleAccountId.isEmpty() || ids.contains(snapshot.selectedVehicleAccountId)) { "ACCOUNT_VEHICLE_OWNER" }
+        val document = JSONObject().put("v", 1).put("active", snapshot.activeId)
+            .put("selectedVin", snapshot.selectedVin).put("selectedVehicleAccountId", snapshot.selectedVehicleAccountId).put("accounts", rows)
+        snapshot.vehicles?.let { vehicles ->
+            val memberships = JSONArray()
+            vehicles.distinctBy { it.ownerAccountId to it.vin }.forEach { vehicle ->
+                require(vehicle.ownerAccountId in ids && vehicle.vin.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}"))) { "ACCOUNT_VEHICLE" }
+                memberships.put(JSONObject().put("ownerAccountId", vehicle.ownerAccountId).put("vehicle",
+                    JSONObject(vehicle.raw.toString()).put("vinNo", vehicle.vin).put("vehicleName", vehicle.name)))
+            }
+            document.put("vehicleMemberships", memberships)
+        }
+        val data = document.toString().toByteArray(StandardCharsets.UTF_8)
         require(data.size <= MAX_BYTES) { "ACCOUNT_STORAGE_SIZE" }
         var stream: java.io.FileOutputStream? = null
         try {
@@ -119,7 +153,8 @@ internal class CouiAccountStorage(context: Context) {
             if (accounts.size > MAX_ACCOUNTS) throw CouiMigrationFailure("ACCOUNT_LIMIT")
             val target = if (incoming.isEmpty() && active.isEmpty()) current.activeId else ids[active]
                 ?: throw CouiMigrationFailure("SOURCE_INVALID")
-            return MigrationMerge(Snapshot(accounts, target, vin.ifBlank { current.selectedVin }), ids)
+            return MigrationMerge(Snapshot(accounts, target, vin.ifBlank { current.selectedVin },
+                if (vin.isBlank()) current.selectedVehicleAccountId else "", current.vehicles), ids)
         }
 
         const val MAX_ACCOUNTS = 20

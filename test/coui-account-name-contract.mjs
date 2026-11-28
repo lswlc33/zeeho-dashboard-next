@@ -95,7 +95,11 @@ internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<C
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
 internal object CouiNativeFeed {fun apply(c:Context,s:CouiState){}}
-internal object NativeStore {fun updateSessionV2(c:Context,doc:JSONObject){}}
+internal object NativeStore {
+ private val sessions=java.util.IdentityHashMap<Context,JSONObject>()
+ fun updateSessionV2(c:Context,doc:JSONObject){sessions[c]=JSONObject(doc.toString())}
+ fun session(c:Context):JSONObject=sessions[c]?:JSONObject()
+}
 internal object AccountPool {const val KEY="fixture_accounts"}
 internal object PanelStore {
  private val docs=java.util.IdentityHashMap<Context,MutableMap<String,String>>()
