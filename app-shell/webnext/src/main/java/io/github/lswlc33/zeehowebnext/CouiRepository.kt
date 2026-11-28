@@ -34,7 +34,7 @@ import java.time.format.DateTimeFormatter
  * A successful write is an API acknowledgement, not proof that the vehicle executed it.
  */
 class CouiRepository internal constructor(context: Context, private val api: CouiTransport,
-    private val refreshDeadlineMs: Long = 25_000) {
+    private val refreshDeadlineMs: Long = 25_000, private val controlDeadlineMs: Long = 25_000) {
     constructor(context: Context) : this(context, CouiApi())
     private val app = context.applicationContext
     private val storage = CouiAccountStorage(app)
@@ -46,6 +46,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private var authHydration: Job? = null
     private val mutableState = MutableStateFlow(CouiState())
     val state: StateFlow<CouiState> = mutableState.asStateFlow()
+    private val mutableControlRequests = MutableStateFlow<Set<CouiRemoteControlPolicy.Request>>(emptySet())
+    internal val controlRequests: StateFlow<Set<CouiRemoteControlPolicy.Request>> = mutableControlRequests.asStateFlow()
     private var initialized = false
     private var storageBroken = false
     private var accountEpoch = 0L
@@ -502,35 +504,52 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         }
     }
 
-    /** UI confirmation is required before entry. Each step is sent at most once. */
+    /** UI confirmation is required before entry. The whole button request is reserved until its reply. */
     suspend fun control(action: String, isCurrent: (() -> Boolean)? = null): CouiReply {
         if (state.value.demo) return failure("DEMO", app.getString(R.string.coui_demo_readonly))
         ensureInitialized()
-        val frame = mutex.withLock {
+        val (frame, pending) = mutex.withLock {
             if (isCurrent != null && !isCurrent()) return stale()
-            captureLocked()
+            val frame = captureLocked()
+            val vin = frame.vehicle?.vin ?: return failure("NO_VEHICLE", "请先选择已验证车辆")
+            val pending = CouiRemoteControlPolicy.request(vin, action)
+                ?: return failure("UNSUPPORTED_ACTION", "不支持的车控动作")
+            if (pending in mutableControlRequests.value) {
+                return failure("CONTROL_PENDING", app.getString(R.string.coui_control_pending))
+            }
+            mutableControlRequests.value = mutableControlRequests.value + pending
+            frame to pending
         }
-        val vin = frame.vehicle?.vin ?: return failure("NO_VEHICLE", "请先选择已验证车辆")
-        fun point(function: String, type: String): JSONObject = JSONObject().put("eventId", 11631)
-            .put("param", JSONObject().put("vinNo", vin).put("functionCode", function).put("type", type).toString())
-            .put("uuid", "").put("zeehoParamTypeBO", JSONObject.NULL)
-        return when (action) {
-            "horn" -> {
-                val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame)
-                if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame)
-            }
-            "lock", "unlock" -> {
-                val flag = if (action == "unlock") 1 else 0
-                val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame)
-                if (!first.ok) first else {
-                    val encrypted = try { CouiCredentials.unlockSecret(vin, flag) }
-                        catch (_: Exception) { return failure("ENCRYPTION", "云解锁加密失败，未发送") }
-                    callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame)
+        try {
+            return withTimeoutOrNull(controlDeadlineMs) {
+                val vin = pending.vin
+                fun point(function: String, type: String): JSONObject = JSONObject().put("eventId", 11631)
+                    .put("param", JSONObject().put("vinNo", vin).put("functionCode", function).put("type", type).toString())
+                    .put("uuid", "").put("zeehoParamTypeBO", JSONObject.NULL)
+                when (action) {
+                    "horn" -> {
+                        val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame)
+                        if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame)
+                    }
+                    "lock", "unlock" -> {
+                        val flag = if (action == "unlock") 1 else 0
+                        val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame)
+                        if (!first.ok) first else {
+                            val encrypted = try { CouiCredentials.unlockSecret(vin, flag) }
+                                catch (_: Exception) { return@withTimeoutOrNull failure("ENCRYPTION", "云解锁加密失败，未发送") }
+                            callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame)
+                        }
+                    }
+                    "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame)
+                    "loud" -> callCaptured("car_ctrl_v2", emptyMap(), JSONObject().put("param", "4").put("vin", vin), frame)
+                    else -> failure("UNSUPPORTED_ACTION", "不支持的车控动作")
                 }
+            } ?: failure("CONTROL_TIMEOUT", app.getString(R.string.coui_control_timeout))
+        } finally {
+            // Release on reply, failure, timeout or cancellation, before UI readback and feedback.
+            withContext(NonCancellable) {
+                mutex.withLock { mutableControlRequests.value = mutableControlRequests.value - pending }
             }
-            "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame)
-            "loud" -> callCaptured("car_ctrl_v2", emptyMap(), JSONObject().put("param", "4").put("vin", vin), frame)
-            else -> failure("UNSUPPORTED_ACTION", "不支持的车控动作")
         }
     }
 

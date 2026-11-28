@@ -76,7 +76,7 @@ internal class CouiApi : CouiTransport {
  override suspend fun execute(request:Request)=CouiReply(code="OFFLINE")
 }
 internal object BuildConfig {const val DEBUG=true}
-internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;${authResources}}}
+internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;const val coui_control_pending=3;const val coui_control_timeout=4;${authResources}}}
 internal object CouiDemo {fun read(c:Context)=CouiState(demo=true)}
 internal object ApiClient {
  const val APP_ID="fixture";const val APP_SECRET="fixture";const val H5_APP_ID="fixture";const val H5_SECRET="fixture"
@@ -111,7 +111,7 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
- 'CouiRepository.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+ 'CouiRepository.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,path.join(root,'test/CouiAccountNameContract.kt')]},

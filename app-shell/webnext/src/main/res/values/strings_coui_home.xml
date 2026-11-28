@@ -83,6 +83,8 @@
     <string name="home_control_unconfirmed">请求已受理，尚未确认车辆执行。请刷新车况。</string>
     <string name="home_control_readback">指令已受理并重新读回车况；受理不等于车辆已执行。</string>
     <string name="home_control_unknown_result">请求结果未知，请刷新核对，不会自动重发。</string>
+    <string name="coui_control_pending">该按钮的车控请求仍在等待回包，请勿重复发送。</string>
+    <string name="coui_control_timeout">车控请求超时，结果未知，请刷新核对，不会自动重发。</string>
     <string name="home_snapshot_notice">显示上次同步的车况，可能不是实时状态。</string>
     <string name="home_location_coordinates">经度 %1$s · 纬度 %2$s</string>
     <string name="home_current">电流</string>

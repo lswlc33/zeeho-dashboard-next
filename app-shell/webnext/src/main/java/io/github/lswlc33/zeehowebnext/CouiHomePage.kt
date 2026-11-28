@@ -254,7 +254,9 @@ fun CouiHomePage(
     val fallbackImageUrl = imageUrl.takeIf { styleResolved && styleChoice?.hasVisual != true }.orEmpty()
     var image by remember(identity, fallbackImageUrl) { mutableStateOf(HomeVehicleImageCache.peek(fallbackImageUrl)) }
     var imageLoading by remember(identity, fallbackImageUrl) { mutableStateOf(fallbackImageUrl.isNotBlank() && image == null) }
-    var sending by remember(repository) { mutableStateOf(false) }
+    val controlRequests by repository.controlRequests.collectAsState()
+    val sending = controlRequests.isNotEmpty()
+    var preparingConfirmation by remember(repository) { mutableStateOf(false) }
     var selecting by remember(repository) { mutableStateOf(false) }
     var confirmation by remember(repository) { mutableStateOf<HomeConfirmation?>(null) }
     var localIdentityEpoch by remember(repository) { mutableStateOf(0L) }
@@ -322,7 +324,7 @@ fun CouiHomePage(
     // headLock/headLockState 为真表示整车已关锁，此时应提供「解锁」；否则提供「上锁」。
     val locked = homeTruthy(home, "headLock", "headLockState")
     val seatVisibility = rememberHomeSeatVisibility(vehicle?.vin.orEmpty(), state.demo)
-    val controls = CouiRemoteControlPolicy.evaluate(state, busy, seatVisibility.hidesOpenAction)
+    val controls = CouiRemoteControlPolicy.evaluate(vehicle?.vin.orEmpty(), controlRequests)
     val hornCommand = HomeCommand("horn", R.string.home_horn, COUIIcons.SearchDevice, controls.horn)
     val loudCommand = HomeCommand("loud", R.string.home_loud, COUIIcons.VolumeUp, controls.horn)
     val lockCommand = if (locked) HomeCommand("unlock", R.string.home_unlock, COUIIcons.Unlock, controls.lock)
@@ -365,9 +367,10 @@ fun CouiHomePage(
     // 统一 helper 负责令牌、跨帧翻转和等待空闲；业务 busy 不再直接驱动手势状态。
     val (refreshing, onPullRefresh) = rememberCouiPullRefresh(busy) { refresh() }
     fun confirm(command: HomeCommand) {
-        if (busy || !command.allowed || vehicle == null || account == null || owner == null) return
+        if (preparingConfirmation || confirmation != null || vehicle == null || account == null) return
+        if (!CouiRemoteControlPolicy.evaluate(vehicle.vin, repository.controlRequests.value).allows(command.action)) return
         val epoch = localIdentityEpoch
-        selecting = true
+        preparingConfirmation = true
         scope.launch {
             try {
                 val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
@@ -378,7 +381,7 @@ fun CouiHomePage(
                 confirmation = HomeConfirmation(command, identity, captured, vehicleName, accountName, ownerName)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result)) }
-            finally { selecting = false }
+            finally { preparingConfirmation = false }
         }
     }
     val voltageText = homeUnit(voltage, R.string.home_unit_v)
@@ -707,14 +710,14 @@ fun CouiHomePage(
                 show = frozen != null,
                 title = frozen?.let { stringResource(R.string.home_control_confirm, stringResource(it.command.title)) },
                 summary = frozen?.let { stringResource(R.string.home_control_body, it.vehicleName, it.accountName, it.ownerName) },
-                onDismissRequest = { if (!sending) confirmation = null },
+                onDismissRequest = { confirmation = null },
             ) {
                 DialogButtonBar(
-                    negative = DialogButtonBarAction(stringResource(R.string.home_cancel), enabled = !sending) { confirmation = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.home_confirm), enabled = frozen != null && !busy) {
+                    negative = DialogButtonBarAction(stringResource(R.string.home_cancel)) { confirmation = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.home_confirm),
+                        enabled = frozen != null && controls.allows(frozen.command.action)) {
                         val pending = confirmation ?: return@DialogButtonBarAction
                         confirmation = null
-                        sending = true
                         scope.launch {
                             try {
                                 val currentState = repository.state.value
@@ -724,8 +727,7 @@ fun CouiHomePage(
                                         NativeStore.sameVehicle(context, pending.session) && homeNativeMatches(now, currentState) &&
                                         (pending.command.action != "seat" || !NativeStore.hideSeatCushionFor(context, now.vin))
                                 }
-                                if (!matches || pending.identity != homeIdentity(repository.state.value) ||
-                                    !CouiRemoteControlPolicy.evaluate(repository.state.value).allows(pending.command.action)) {
+                                if (!matches || pending.identity != homeIdentity(repository.state.value)) {
                                     snackbar.showSnackbar(context.getString(R.string.home_control_stale))
                                     return@launch
                                 }
@@ -737,7 +739,12 @@ fun CouiHomePage(
                                     return@launch
                                 }
                                 if (!reply.ok || reply.data == false) {
-                                    snackbar.showSnackbar(context.getString(R.string.coui_request_failed))
+                                    val message = when (reply.code) {
+                                        "CONTROL_PENDING" -> R.string.coui_control_pending
+                                        "CONTROL_TIMEOUT" -> R.string.coui_control_timeout
+                                        else -> R.string.coui_request_failed
+                                    }
+                                    snackbar.showSnackbar(context.getString(message))
                                     return@launch
                                 }
                                 val before = repository.state.value.responses["vehicle_home"]
@@ -751,7 +758,6 @@ fun CouiHomePage(
                                     R.string.home_control_readback else R.string.home_control_unconfirmed))
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result)) }
-                            finally { sending = false }
                         }
                     },
                 )
@@ -964,7 +970,7 @@ fun CouiHomePage(
                     HomeControlButton(
                         title = stringResource(hornCommand.title),
                         icon = hornCommand.icon,
-                        enabled = hornCommand.allowed && !busy,
+                        enabled = hornCommand.allowed,
                         onClick = { confirm(hornCommand) },
                         onLongClick = { confirm(loudCommand) },
                         modifier = Modifier.weight(1f),
@@ -972,14 +978,14 @@ fun CouiHomePage(
                     HomeControlButton(
                         title = stringResource(lockCommand.title),
                         icon = lockCommand.icon,
-                        enabled = lockCommand.allowed && !busy,
+                        enabled = lockCommand.allowed,
                         onClick = { confirm(lockCommand) },
                         modifier = Modifier.weight(1f),
                     )
                     if (!seatVisibility.hidesOpenAction) HomeControlButton(
                         title = stringResource(seatCommand.title),
                         icon = seatCommand.icon,
-                        enabled = seatCommand.allowed && !busy,
+                        enabled = seatCommand.allowed,
                         onClick = { confirm(seatCommand) },
                         modifier = Modifier.weight(1f),
                     )

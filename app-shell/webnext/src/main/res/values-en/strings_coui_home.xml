@@ -83,6 +83,8 @@
     <string name="home_control_unconfirmed">Request accepted, but execution is not confirmed. Refresh vehicle status.</string>
     <string name="home_control_readback">The command was accepted and vehicle status was read again. Acceptance does not prove execution.</string>
     <string name="home_control_unknown_result">The result is unknown. Refresh to check; the command will not be resent automatically.</string>
+    <string name="coui_control_pending">This control is still waiting for a response. Do not send it again.</string>
+    <string name="coui_control_timeout">The control request timed out and the result is unknown. Refresh to check; it will not be resent automatically.</string>
     <string name="home_snapshot_notice">Shows the last synced status, which may not reflect the vehicle now.</string>
     <string name="home_location_coordinates">Longitude %1$s · latitude %2$s</string>
     <string name="home_current">Current</string>
