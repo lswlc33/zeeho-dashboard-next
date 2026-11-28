@@ -326,8 +326,9 @@ fun CouiDashboard(
                 if (route.isEmpty()) {
                     val itemColors = FloatingNavigationBarDefaults.itemColors(selectedColor = COUITheme.colorScheme.primary)
                     FloatingNavigationBar(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
-                        FloatingNavigationBarItem(tab == 0, { tab = 0 }, COUIIcons.Home, stringResource(R.string.coui_home), colors = itemColors)
-                        FloatingNavigationBarItem(tab == 1, { tab = 1 }, COUIIcons.Settings, stringResource(R.string.coui_settings), colors = itemColors)
+                        // 底部导航图标 2026-11-28 起按车主指定换 Material Symbols（爱车=车踏板、车辆设置=齿轮）。
+                        FloatingNavigationBarItem(tab == 0, { tab = 0 }, CouiMaterialSymbols.BikeScooter, stringResource(R.string.coui_home), colors = itemColors)
+                        FloatingNavigationBarItem(tab == 1, { tab = 1 }, CouiMaterialSymbols.Settings, stringResource(R.string.coui_settings), colors = itemColors)
                         FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(R.string.coui_me), colors = itemColors)
                     }
                 }
