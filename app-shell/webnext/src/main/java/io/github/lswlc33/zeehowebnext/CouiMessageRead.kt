@@ -32,8 +32,12 @@ internal class CouiMessageReadSession(private val identity: List<Any>) {
     fun accept(reply: CouiReply, current: List<Any>): Boolean {
         if (closed || current != identity || !reply.ok) return false
         val rows = (reply.data as? JSONObject)?.optJSONArray("list")?.couiObjects() ?: return false
-        loadedIds += rows.map { it.vehicleMessageId() }.filter { it.isNotBlank() && it.length <= 256 }
+        acceptRows(rows, current)
         return true
+    }
+
+    fun acceptRows(rows: List<JSONObject>, current: List<Any>) {
+        if (!closed && current == identity) loadedIds += rows.map { it.vehicleMessageId() }.filter { it.isNotBlank() && it.length <= 256 }
     }
 
     fun markAll(current: List<Any>, markRead: (String) -> Unit) {
@@ -78,6 +82,7 @@ internal fun rememberCouiMessageReads(state: CouiState): Pair<Set<String>, (Stri
 
 @Composable
 internal fun couiVisibleMessageUnread(state: CouiState): Int {
+    LocalCouiMessageInbox.current?.let { return it.unreadCount }
     val (read) = rememberCouiMessageReads(state)
     val list = state.obj("msg_list")
     return vehicleUnreadCount(state.obj("msg_unread").optInt("noRead", list.optInt("noRead", -1)),

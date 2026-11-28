@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmi_title">Messages</string>
+    <string name="cmi_vehicle_section">Vehicle messages</string>
+    <string name="cmi_read_all_confirm">Mark all vehicle messages and wallpaper replies for this account as read, then verify the unread counts.</string>
+    <string name="cmi_read_all_verified">All vehicle messages and wallpaper replies are confirmed read.</string>
+    <string name="cmi_read_all_failed">The read request failed. Refresh to check before retrying.</string>
+    <string name="cmi_read_all_unconfirmed">Read status is not confirmed. Refresh to check.</string>
+    <string name="cmi_load_failed">Vehicle messages could not load. Existing records are retained.</string>
+    <string name="cmi_repeated_page">The server repeated a page. Further loading has stopped.</string>
+    <string name="cmi_retry_hint">Tap to refresh and retry</string>
+    <string name="cmi_end">All vehicle messages loaded</string>
+</resources>

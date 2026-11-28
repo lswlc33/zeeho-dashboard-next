@@ -989,21 +989,31 @@ fun CouiVehicleSettingsPage(
                                 // 原版把「车机投屏 / 车机壁纸 / 仪表固件」放在仪表设置组内，
                                 // 「自定义音效」放在音效组内（model.js 的 local_* 行）。这里按同一归属追加。
                                 when (group) {
-                                    VehicleGroup.Key -> item(key = "local-seat-visibility") {
-                                        val mode = seatVisibility
-                                        ArrowPreference(
-                                            title = stringResource(R.string.cvs_seat_title),
-                                            summary = mode?.let { stringResource(seatVisibilityLabel(it)) },
-                                            enabled = mode != null && CouiTireSpeedPolicy.editable(localIdentity) && !seatSaving,
-                                            onClick = {
-                                                val receipt = NativeStore.receiptSnapshot()
-                                                if (mode == null || receipt == null ||
-                                                    repository.state.value.tireBandIdentity() != localIdentity ||
-                                                    !localIdentity.matchesSeatReceipt(receipt)) {
-                                                    status = context.getString(R.string.cv_stale)
-                                                } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode)
-                                            },
-                                        )
+                                    VehicleGroup.Key -> {
+                                        item(key = "local-seat-visibility") {
+                                            val mode = seatVisibility
+                                            ArrowPreference(
+                                                title = stringResource(R.string.cvs_seat_title),
+                                                summary = mode?.let { stringResource(seatVisibilityLabel(it)) },
+                                                enabled = mode != null && CouiTireSpeedPolicy.editable(localIdentity) && !seatSaving,
+                                                onClick = {
+                                                    val receipt = NativeStore.receiptSnapshot()
+                                                    if (mode == null || receipt == null ||
+                                                        repository.state.value.tireBandIdentity() != localIdentity ||
+                                                        !localIdentity.matchesSeatReceipt(receipt)) {
+                                                        status = context.getString(R.string.cv_stale)
+                                                    } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode)
+                                                },
+                                            )
+                                        }
+                                        item(key = "inductive-keys") {
+                                            ArrowPreference(
+                                                title = stringResource(R.string.cf_inductive),
+                                                summary = stringResource(R.string.cf_inductive_hint),
+                                                enabled = state.vehicle != null && !state.demo,
+                                                onClick = { onOpen("inductive") },
+                                            )
+                                        }
                                     }
                                     VehicleGroup.Ride -> if (ae4Available) item(key = "local-ae4-controller") {
                                         ArrowPreference(

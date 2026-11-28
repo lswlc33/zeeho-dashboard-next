@@ -115,6 +115,9 @@ fun CouiDashboard(
     }
     val controller = rememberCouiThemeController(themeMode, accentKey)
     val snackbar = remember { SnackbarHostState() }
+    // 账号级收件箱由 Dashboard 持有一次，首页、我的页和壁纸市场共用同一份快照。
+    val messageInbox = rememberCouiMessageInbox(repository, state)
+    val marketInbox = rememberCouiMarketInbox(repository, foregroundOpen)
     val scope = rememberCoroutineScope()
     BackHandler(route.isNotEmpty()) { popRoute() }
     LaunchedEffect(repository) { repository.initialize() }
@@ -143,6 +146,10 @@ fun CouiDashboard(
             LocalCouiAppFeedback provides snackbar,
             io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides true,
             io.github.suqi8.coui.kmp.squircle.LocalSquircleEnabled provides true,
+        ) {
+        CompositionLocalProvider(
+            LocalCouiMessageInbox provides messageInbox,
+            LocalCouiMarketInbox provides marketInbox,
         ) {
         val isDark = COUITheme.colorScheme.isDark
         DisposableEffect(isDark) { onDarkChanged(isDark); onDispose {} }
@@ -365,6 +372,7 @@ fun CouiDashboard(
         }
         }
     }
+}
 }
 
 @Composable
