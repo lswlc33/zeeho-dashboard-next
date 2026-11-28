@@ -92,11 +92,9 @@ fun CouiFeaturePage(
     repository: CouiRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpen: ((String) -> Unit)? = null,
 ) {
-    var showGauge by remember(id) { mutableStateOf(false) }
-    if (id == "gauge" || showGauge) {
-        CouiGaugePage(repository, onBack = { if (showGauge) showGauge = false else onBack() }, modifier = modifier)
+    if (id == "gauge") {
+        CouiGaugePage(repository, onBack = onBack, modifier = modifier)
         return
     }
     val context = LocalContext.current
@@ -170,18 +168,6 @@ fun CouiFeaturePage(
                     return@launch
                 }
                 when (action) {
-                    "keys" -> {
-                        val session = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
-                        if (session.vin != state.selectedVin || !session.vehicleReady()
-                            || session.accountId != state.currentAccountId) {
-                            feedback = R.string.cf_native_failed
-                            return@launch
-                        }
-                        context.startActivity(Intent(context, InductiveKeyActivity::class.java)
-                            .putExtra(InductiveKeyActivity.EXTRA_VIN, session.vin)
-                            .putExtra(InductiveKeyActivity.EXTRA_EPOCH, session.epoch)
-                            .putExtra(InductiveKeyActivity.EXTRA_FRAME, session.vehicleEpoch))
-                    }
                     "diagnostics" -> context.startActivity(Intent(context, InductiveDiagnosticsActivity::class.java))
                     "app_settings" -> context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:${context.packageName}")))
@@ -553,23 +539,6 @@ fun CouiFeaturePage(
                                 summary = current.optString("serviceRechargeStatus").ifBlank { "—" }) }
                             item { BasicComponent(summary = stringResource(R.string.sv_status_note)) }
                         }
-                    }
-                }
-            }
-            "inductive" -> {
-                // 配对保留原生管理页；孪生仪表独立压栈，只复用只读 BLE1 认证与遥测。
-                item(key = "inductive") {
-                    FeatureCard {
-                        item { BasicComponent(title = stringResource(R.string.ind_pair_mode),
-                            summary = stringResource(R.string.ind_pair_hint),
-                            enabled = !busy && state.vehicle != null, onClick = { startNative("keys") }) }
-                        item { BasicComponent(title = stringResource(R.string.cg_title),
-                            summary = stringResource(R.string.cg_entry_note),
-                            enabled = !busy && state.vehicle != null && !state.demo,
-                            onClick = { if (onOpen != null) onOpen("gauge") else showGauge = true }) }
-                        item { BasicComponent(title = stringResource(R.string.cf_open_inductive_diagnostics),
-                            enabled = !busy, onClick = { startNative("diagnostics") }) }
-                        item { BasicComponent(summary = stringResource(R.string.ind_note)) }
                     }
                 }
             }

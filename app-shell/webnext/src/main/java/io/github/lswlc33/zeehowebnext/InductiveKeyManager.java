@@ -889,7 +889,7 @@ final class InductiveKeyManager implements AutoCloseable {
         long now = System.currentTimeMillis();
         // 未来时间戳单独判：把系统时间往回调之后 now - sampledAt 会变成负数，只判 > MAX_AGE
         // 就永远不会触发，上一轮会话留下的旧车速会被当成新鲜样本。界面侧早就有这条未来检查
-        // （InductiveKeyActivity 的 +3000 容差），Manager 是声明的安全边界，不能比界面更松。
+        // （COUI 感应解锁页的 +3000 容差），Manager 是声明的安全边界，不能比界面更松。
         if (sampledAt <= 0 || sampledAt > now + DEBUG_SPEED_FUTURE_TOLERANCE_MS
                 || now - sampledAt > DEBUG_SPEED_MAX_AGE_MS)
             return "vehicle_speed_stale";

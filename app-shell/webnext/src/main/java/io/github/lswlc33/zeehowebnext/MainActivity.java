@@ -2438,7 +2438,7 @@ public final class MainActivity extends Activity {
      * 不能让任意被篡改的页面直接凭一个 frame 就申请全放行白名单。
      */
     void postOpenBtDebug(String vin, long frame, String navigationId) {
-        postOpenKeyPage(vin, frame, navigationId, InductiveKeyActivity.TAB_DEBUG);
+        postOpenKeyPage(vin, frame, navigationId, "debug");
     }
 
     /**
@@ -2505,7 +2505,7 @@ public final class MainActivity extends Activity {
                 main.postDelayed(() -> completeInductiveEntry(ticket, navigation, navigationId, session, initialTab), 50);
                 return;
             }
-            if (InductiveKeyActivity.TAB_DEBUG.equals(initialTab)) {
+            if ("debug".equals(initialTab)) {
                 // 调试台已在网页里（两端同一套 MD3 界面），这里不跳原生页：
                 // 只给网页一次性的入口许可，让它能申请 debug 模式会话。
                 btDebugEntryVin = session.vin;
@@ -2514,22 +2514,8 @@ public final class MainActivity extends Activity {
                 syncBtDebugEntryToPage(session.vin, session.vehicleEpoch);
                 return;
             }
-            // 这里只打开原生管理页，不授权车端操作；新页在 actor 再核对完整身份与资料。
-            inductiveLaunching = true;
-            try {
-                Intent entry = new Intent(this, InductiveKeyActivity.class)
-                    .putExtra(InductiveKeyActivity.EXTRA_VIN, session.vin)
-                    .putExtra(InductiveKeyActivity.EXTRA_EPOCH, session.epoch)
-                    .putExtra(InductiveKeyActivity.EXTRA_FRAME, session.vehicleEpoch);
-                // 普通配对入口不带这个 extra，启动载荷仍是原来的三个字段；
-                // 只有隐藏调试入口才额外声明初始 Tab。
-                if (initialTab != null && !initialTab.isEmpty()) {
-                    entry.putExtra(InductiveKeyActivity.EXTRA_TAB, initialTab);
-                }
-                startActivity(entry);
-            } catch (RuntimeException unavailable) {
-                inductiveLaunching = false;
-            }
+            // 感应解锁已迁移到 COUI 页面；WebView 桥只保留调试入口许可，不能再启动已删除的原生管理页。
+            inductiveLaunching = false;
         });
     }
 
