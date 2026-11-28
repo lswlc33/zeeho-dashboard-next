@@ -403,8 +403,10 @@ final class Notify {
             long now = System.currentTimeMillis();
             Double carSpeed = connected ? rideMetric(telemetry, times, "speedKph", now, 0, 400) : null;
             Double soc = connected ? rideMetric(telemetry, times, "socPercent", now, 0, 100) : null;
+            Double mode = connected ? rideMetric(telemetry, times, "modeRaw", now, 0, 0xffffffffL) : null;
             Double gear = connected ? rideMetric(telemetry, times, "gearCode", now, 0, 3) : null;
-            int gearCode = gear != null && gear == Math.rint(gear) ? gear.intValue() : -1;
+            int gearCode = telemetry != null && telemetry.has("modeRaw") ? CouiGaugePolicy.gearCode(mode)
+                : gear != null && gear == Math.rint(gear) ? gear.intValue() : -1;
             JSONObject gps = p.optJSONObject("gps");
             Double gpsSpeed = gps == null ? null : rideNumber(gps.opt("speedKph"), 0, 400);
             boolean gpsFresh = gps != null && gps.optBoolean("enabled", false)

@@ -275,33 +275,40 @@ class CouiCastActivity : ComponentActivity() {
         }
         releaseAutoLink()
         val serial = wifiSerial.get()
+        val discoveryScope = AppLog.application(applicationContext, "cast").withRun("cast-discovery-" + java.util.UUID.randomUUID())
+        val discoveryEpoch = CastService.appLogDiagnosticsEpoch()
+        fun discoveryReport(message: Int, event: String, code: String? = null) {
+            feedback = Feedback(message)
+            CastService.record(discoveryScope, discoveryEpoch, event,
+                if (code == null) JSONObject() else JSONObject().put("code", code))
+        }
         val link = CastP2pLink(this, object : CastP2pLink.Callback {
             override fun onPhase(phase: String, reason: String) = runOnUiThread {
                 if (wifiSerial.get() == serial && phase == CastP2pLink.PHASE_WIFI_READY) {
                     syncVehicle()
                     if (wifiSerial.get() != serial) return@runOnUiThread
                     autoPending = false
-                    if (refreshWifi()) report(R.string.cmc_wifi_verified, "wifi-auto-verified")
-                    else report(R.string.cmc_wifi_unverified, "wifi-auto-unverified")
+                    if (refreshWifi()) discoveryReport(R.string.cmc_wifi_verified, "wifi-auto-verified")
+                    else discoveryReport(R.string.cmc_wifi_unverified, "wifi-auto-unverified")
                 }
             }
             override fun onError(code: String, detail: String) = runOnUiThread {
                 if (wifiSerial.get() == serial) {
                     releaseAutoLink()
                     refreshWifi()
-                    report(R.string.cmc_wifi_auto_failed, "wifi-auto-failed", code)
+                    discoveryReport(R.string.cmc_wifi_auto_failed, "wifi-auto-failed", code)
                 }
             }
             override fun onProbed(host: String, elapsedMs: Long) = Unit
             override fun onListenersReady() = Unit
             override fun onSocket(port: Int, socket: Socket) { runCatching { socket.close() } }
             override fun onLog(event: String, payload: JSONObject) {
-                if (wifiSerial.get() == serial) CastService.record(event, payload)
+                if (wifiSerial.get() == serial) CastService.record(discoveryScope, discoveryEpoch, event, payload)
             }
         }, wifiSerial)
         autoLink = link
         autoPending = true
-        CastService.record("wifi-auto-requested", JSONObject())
+        CastService.record(discoveryScope, discoveryEpoch, "wifi-auto-requested", JSONObject())
         link.connectWifi(target, serial)
     }
 

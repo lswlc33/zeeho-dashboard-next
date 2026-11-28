@@ -12,6 +12,7 @@ private class Plan {
     val valid=AtomicBoolean(true)
     val connections=CopyOnWriteArrayList<FakeConnection>()
     val guardCalls=AtomicInteger()
+    val diagnostics=CopyOnWriteArrayList<CouiWallpaperPublish.Diagnostic>()
     var hook:(String,FakeConnection)->Unit={_,_->}
     var published="{\"id\":\""+"a".repeat(64)+"\",\"ok\":true}"
     var http=200
@@ -69,7 +70,7 @@ private fun install(){
 private suspend fun publish(base:String,p:Plan,large:Boolean=false):CouiWallpaperPublish.Outcome=
     CouiWallpaperPublish.publish(base,"fixture-account-token","{}","fixture-challenge","fixture-author","123","2026-11-26",
         CouiWallpaperUpload.Image("fixture.jpg",ByteArray(if(large)100000 else 8){1},1024,600),null,
-        guard={p.guardCalls.incrementAndGet();check(p.valid.get()){"fixture stale identity"}})
+        guard={p.guardCalls.incrementAndGet();check(p.valid.get()){"fixture stale identity"}}, diagnostic={p.diagnostics.add(it)})
 private suspend fun expectCancelled(label:String,block:suspend()->Unit){
     try{block();error("$label: cancellation was swallowed")}
     catch(expected:CancellationException){verify(true,label)}
@@ -94,6 +95,23 @@ private suspend fun normalCases(){
     val(badUrl,bad)=plan();bad.published="not-json";val result=publish(badUrl,bad)
     verify(!result.ok&&result.unknown&&bad.connections.count{!it.session}==1,"不可解析回执保持未知且不重试")
 }
+private suspend fun diagnosticCases(){
+    val(url,p)=plan();publish(url,p,true)
+    verify(p.diagnostics.any{it.phase=="publish_start"&&it.fileBytes==100000L},"发布记录文件总字节数")
+    val upload=p.diagnostics.single{it.phase=="upload_complete"}
+    verify(upload.httpStatus==200&&upload.sentBytes==p.connections.last().bytes.size().toLong()&&upload.responseBytes>0&&upload.attempt==2,"HTTP状态和实际字节计数保留")
+    verify(p.diagnostics.all{it.transport=="https"&&it.elapsedMs>=0&&it.retries==0},"真实transport耗时和无自动重试语义")
+    val privateValues=listOf("192.0.2.123","12:34:56:78:9a:bc","fixture-private-ssid","fixture-private-vin","/private/media.jpg","fixture-account-token","fixture-market-ticket-123456789","fixture.jpg","fixture-challenge","fixture-author",url)
+    val(badUrl,bad)=plan();bad.http=503;bad.published="{\"error\":\""+privateValues.joinToString("|")+"\"}"
+    val result=publish(badUrl,bad)
+    verify(!result.ok&&bad.diagnostics.any{it.phase=="upload_complete"&&it.httpStatus==503&&it.error=="http_rejected"},"HTTP拒绝保持状态和固定错误")
+    val(timeoutUrl,timeout)=plan();timeout.hook={stage,_->if(stage=="publish:headers")throw SocketTimeoutException(privateValues.joinToString("|"))}
+    val unknown=publish(timeoutUrl,timeout)
+    verify(unknown.unknown&&timeout.diagnostics.any{it.phase=="upload_failed"&&it.timeout&&it.error=="timeout"},"超时保持结果未知并记录固定错误")
+    verify(timeout.connections.count{!it.session}==1,"超时不隐式重发作品")
+    val exported=(p.diagnostics+bad.diagnostics+timeout.diagnostics).joinToString()
+    for(value in privateValues)verify(!exported.contains(value),"发布日志不包含敏感输入/响应/异常："+value.substringBefore(':'))
+}
 private suspend fun guardBoundaryCases(){
     for(stage in listOf("session:headers","session:input","session:read","publish:open","publish:output","publish:write","publish:flush","publish:headers","publish:input","publish:read")){
         val(url,p)=plan();p.hook={event,_->if(event==stage)p.valid.set(false)}
@@ -117,6 +135,7 @@ private suspend fun CoroutineScope.cancellationCases(){
         verify(withContext(Dispatchers.IO){released.await(2,TimeUnit.SECONDS)},"取消解除阻塞：$stage")
         verify(p.connections.all{it.closed.get()},"取消断开当前连接：$stage")
         verify(result.isCancelled,"取消不能变成成功或可重试失败：$stage")
+        verify(p.diagnostics.any{it.error=="cancelled"},"取消记录固定终止事件：$stage")
         if(stage.startsWith("session:"))verify(p.connections.none{!it.session},"取消session后不发布作品：$stage")
         if(stage=="publish:output")verify(p.connections.last().bytes.size()==0,"取消output获取时不写正文")
         if(stage=="publish:write")verify(p.connections.last().writes.get()==1,"取消部分发送后不补发剩余正文")
@@ -131,6 +150,6 @@ private suspend fun CoroutineScope.cancellationCases(){
     one.cancelAndJoin();verify(!second.connections.last().closed.get(),"取消旧发布不能断开另一任务连接");two.cancelAndJoin()
 }
 fun main()=runBlocking{
-    install();normalCases();guardBoundaryCases();cancellationCases()
+    install();normalCases();diagnosticCases();guardBoundaryCases();cancellationCases()
     println("PASS wallpaper publish cancellation: $checks checks; full production Kotlin, fake HTTPS only; no Gradle/device/network")
 }

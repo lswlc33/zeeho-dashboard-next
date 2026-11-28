@@ -54,6 +54,8 @@ final class CouiControllerSession implements AutoCloseable {
     private final Consumer<JSONObject> listener;
     private final HandlerThread thread = new HandlerThread("coui-controller");
     private final Handler actor;
+    private final AppLog.Scope journal;
+    private long logSequence, phaseAt = SystemClock.elapsedRealtime();
     private final AtomicBoolean closed = new AtomicBoolean();
     private final AtomicBoolean sendPending = new AtomicBoolean();
     // close and the final GATT handoff share one admission point; cleanup stays on the actor.
@@ -82,6 +84,10 @@ final class CouiControllerSession implements AutoCloseable {
         if (context == null || identityCurrent == null || listener == null) throw new IllegalArgumentException("controller_arguments");
         app = context.getApplicationContext(); frame = session;
         this.identityCurrent = identityCurrent; this.listener = listener;
+        AppLog.Scope scope = null;
+        try { scope = AppLog.application(app, "controller-ble").withRun(UUID.randomUUID().toString()); }
+        catch (RuntimeException ignored) { }
+        journal = scope;
         thread.start(); actor = new Handler(thread.getLooper());
         actor.post(() -> { if (identity()) { publish(); actor.postDelayed(watch, GUARD_MS); } });
     }
@@ -153,8 +159,11 @@ final class CouiControllerSession implements AutoCloseable {
     private boolean busy() { return state.equals("connecting") || state.equals("discovering") || state.equals("writing"); }
     private void busyResult() { reason = "operation_busy"; publish(); }
     private void phase(String next, String why, long timeout) {
-        state = next; reason = why;
-        phaseDeadline = timeout == 0 ? Long.MAX_VALUE : SystemClock.elapsedRealtime() + timeout;
+        long now = SystemClock.elapsedRealtime();
+        log("state", "operation", "state", "phase", next, "reason", why,
+            "durationMs", Math.max(0, now - phaseAt), "timeoutMs", timeout);
+        state = next; reason = why; phaseAt = now;
+        phaseDeadline = timeout == 0 ? Long.MAX_VALUE : now + timeout;
         publish();
     }
 
@@ -178,13 +187,16 @@ final class CouiControllerSession implements AutoCloseable {
                     for (ScanResult result : results) actor.post(() -> scanResult(this, result));
                 }
                 @Override public void onScanFailed(int errorCode) {
-                    actor.post(() -> { if (scanCallback == this && !closed.get()) fail("scan_failed"); });
+                    actor.post(() -> { if (scanCallback == this && !closed.get()) {
+                        log("scan", "phase", "completed", "status", errorCode); fail("scan_failed");
+                    } });
                 }
             };
             scanCallback = next;
             phase("scanning", "", SCAN_MS);
             if (!identity()) return;
             scanner.startScan(next);
+            log("scan", "phase", "accepted", "status", 0);
         } catch (SecurityException denied) { fail("permission_required"); }
         catch (RuntimeException unavailable) { fail("scan_failed"); }
     }
@@ -251,6 +263,7 @@ final class CouiControllerSession implements AutoCloseable {
             if (!active(false)) return;
             gatt = device.connectGatt(app, false, callbacks, BluetoothDevice.TRANSPORT_LE,
                 BluetoothDevice.PHY_LE_1M_MASK, actor);
+            log("connect", "operation", "connectGatt", "phase", "accepted", "status", gatt == null ? -1 : 0);
             if (gatt == null) { fail("connect_failed"); return; }
             active(false);
         } catch (SecurityException denied) { fail("permission_required"); }
@@ -271,19 +284,25 @@ final class CouiControllerSession implements AutoCloseable {
 
     private void connection(BluetoothGatt value, int status, int next) {
         if (closed.get() || value != gatt) return;
+        log("connection", "operation", "connection", "phase", "received", "status", status,
+            "newState", next, "durationMs", Math.max(0, SystemClock.elapsedRealtime() - phaseAt));
         if (!active(false)) return;
         if (status != BluetoothGatt.GATT_SUCCESS || next == BluetoothProfile.STATE_DISCONNECTED) { fail("disconnected"); return; }
         if (next != BluetoothProfile.STATE_CONNECTED || !state.equals("connecting")) return;
         try {
             phase("discovering", "", DISCOVER_MS);
             if (!active(false)) return;
-            if (!value.discoverServices()) fail("discover_failed");
+            boolean accepted = value.discoverServices();
+            log("services", "operation", "discoverServices", "phase", "accepted", "status", accepted ? 0 : -1);
+            if (!accepted) fail("discover_failed");
         } catch (SecurityException denied) { fail("permission_required"); }
         catch (RuntimeException unavailable) { fail("discover_failed"); }
     }
 
     private void discovered(BluetoothGatt value, int status) {
         if (closed.get() || value != gatt || !state.equals("discovering")) return;
+        log("services", "operation", "discoverServices", "phase", "completed", "status", status,
+            "durationMs", Math.max(0, SystemClock.elapsedRealtime() - phaseAt));
         if (!active(false)) return;
         if (status != BluetoothGatt.GATT_SUCCESS) { fail("discover_failed"); return; }
         try {
@@ -295,6 +314,8 @@ final class CouiControllerSession implements AutoCloseable {
                         choices.add(new Choice(service.getUuid(), characteristic));
                 }
             }
+            log("services", "phase", "observed", "serviceCount", value.getServices().size(),
+                "characteristicCount", choices.size());
             if (choices.isEmpty()) { fail(automatic ? "unsupported_characteristic" : "write_unavailable"); return; }
             Choice known = null;
             int matches = 0;
@@ -356,6 +377,8 @@ final class CouiControllerSession implements AutoCloseable {
                         if (!current() || SystemClock.elapsedRealtime() >= phaseDeadline) return;
                         accepted = transport.writeCharacteristic(target.characteristic) ? 0 : -1;
                     }
+                    log("write", "operation", "writeCharacteristic", "phase", "accepted", "status", accepted,
+                        "bytes", command.length, "writeType", target.mode);
                     if (accepted == 0) sent = true;
                     else fail("write_failed");
                 }
@@ -374,6 +397,8 @@ final class CouiControllerSession implements AutoCloseable {
     private void written(BluetoothGatt value, BluetoothGattCharacteristic characteristic, int status) {
         if (closed.get() || value != gatt || selected == null || characteristic != selected.characteristic
                 || !state.equals("writing") || !sent) return;
+        log("write", "operation", "writeCharacteristic", "phase", "completed", "status", status,
+            "durationMs", Math.max(0, SystemClock.elapsedRealtime() - phaseAt));
         if (!active(false)) return;
         sendPending.set(false);
         if (status != BluetoothGatt.GATT_SUCCESS) { fail("write_failed"); return; }
@@ -427,8 +452,10 @@ final class CouiControllerSession implements AutoCloseable {
     private void disconnect() {
         BluetoothGatt held = gatt; gatt = null;
         if (held != null) {
-            try { held.disconnect(); } catch (RuntimeException ignored) { }
-            try { held.close(); } catch (RuntimeException ignored) { }
+            try { held.disconnect(); log("disconnect", "operation", "disconnect", "phase", "accepted", "status", 0); }
+            catch (RuntimeException ignored) { log("disconnect", "phase", "rejected", "status", -1); }
+            try { held.close(); log("close", "operation", "close", "phase", "completed", "status", 0); }
+            catch (RuntimeException ignored) { log("close", "phase", "rejected", "status", -1); }
         }
     }
     private void release() {
@@ -452,6 +479,17 @@ final class CouiControllerSession implements AutoCloseable {
             try { actor.removeCallbacks(watch); stopScan(); disconnect(); }
             finally { release(); selected = null; choices.clear(); sendPending.set(false); thread.quitSafely(); }
         });
+    }
+
+    /** Do not pass address/name/UUID/indices/command bytes or Throwable text to this boundary. */
+    private void log(String event, Object... values) {
+        try {
+            JSONObject raw = new JSONObject();
+            for (int i = 0; i + 1 < values.length; i += 2) raw.put((String) values[i], values[i + 1]);
+            JSONObject metadata = BleLogMetadata.project(raw).put("seq", ++logSequence).put("retryCount", 0);
+            AppLog.event(journal, "background", "Controller BLE", event,
+                BleLogMetadata.level(event, metadata), metadata.toString());
+        } catch (Exception ignored) { }
     }
 
     private void publish() {

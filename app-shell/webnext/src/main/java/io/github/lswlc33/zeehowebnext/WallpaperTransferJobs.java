@@ -82,6 +82,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
         volatile Operation operation;
         long generation;
         volatile File directory, zip;
+        AppLog.Scope logScope;
         final ArrayDeque<JSONObject> logs = new ArrayDeque<>();
         Job(FrozenNavigation n, String vin, long frame) { navigation = n; this.vin = vin; this.frame = frame; }
     }
@@ -89,6 +90,10 @@ final class WallpaperTransferJobs implements AutoCloseable {
     /** 每次动作拥有独立代次和 IO；旧回调不能借重试的新 deadline 复活。 */
     private static final class Operation {
         final long generation, deadline;
+        final long startedAt = SystemClock.elapsedRealtime();
+        volatile long bytes, fileBytes;
+        volatile int httpStatus, redirects;
+        volatile String diagnosticError = "";
         volatile boolean valid = true, requestWritten;
         volatile Socket socket;
         volatile InputStream input;
@@ -173,7 +178,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 j.packageReady = true; j.downloadProgress = 100; published = true;
             }
             finish(j, op, "prepared");
-        } catch (Exception failure) { fail(j, op, j.session == null ? "initialization_failed" : "preparation_failed"); }
+        } catch (Exception failure) { op.diagnosticError = diagnosticFailure(failure); fail(j, op, j.session == null ? "initialization_failed" : "preparation_failed"); }
         finally { if (!published) deleteDirectory(directory); }
     }
 
@@ -194,7 +199,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 j.busy = false; j.deadline = 0; j.status = "ready"; j.stage = "ready";
                 log(j, op, "ready", "info"); op.valid = false;
             }
-        } catch (Exception failure) { fail(j, op, j.session == null ? "initialization_failed" : "stale_session"); }
+        } catch (Exception failure) { op.diagnosticError = diagnosticFailure(failure); fail(j, op, j.session == null ? "initialization_failed" : "stale_session"); }
     }
 
     String poll(String navId, String ticket) {
@@ -241,7 +246,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                     synchronized (lock) { if (!current(j, op)) return; j.spec = spec; }
                     download(j, op);
                 }
-            } catch (Exception failure) { fail(j, op, local ? "preparation_failed" : "download_failed"); }
+            } catch (Exception failure) { op.diagnosticError = diagnosticFailure(failure); fail(j, op, local ? "preparation_failed" : "download_failed"); }
             finally { closeIo(op); }
         })) fail(j, op, "worker_busy");
         main.postDelayed(() -> {
@@ -316,7 +321,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                             guard(j, op);
                             if ("check".equals(action)) { inspect(j, op); finish(j, op, "ready"); }
                             else startConnect(j, op);
-                        } catch (Exception failure) { fail(j, op, "connection_failed"); }
+                        } catch (Exception failure) { op.diagnosticError = diagnosticFailure(failure); fail(j, op, "connection_failed"); }
                     })) fail(j, op, "worker_busy");
                 };
                 if (nativeHost != null) nativeHost.requestPermission("check".equals(action), permissionResult);
@@ -355,6 +360,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 if ("download".equals(action)) download(j, op);
                 else apply(j, op);
             } catch (Exception failure) {
+                op.diagnosticError = diagnosticFailure(failure);
                 fail(j, op, op.requestWritten ? "result_unknown" : "apply".equals(action) ? "transfer_failed" : "download_failed");
             } finally { closeIo(op); }
         })) fail(j, op, "worker_busy");
@@ -446,7 +452,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                     if (!current(j, op) || generation != op.generation || !j.busy || !j.connecting) return;
                     if (!enqueue(() -> {
                         try { guard(j, op); inspect(j, op); if (!j.connected) throw new IOException("route"); finish(j, op, "ready"); }
-                        catch (Exception failure) { fail(j, op, "connection_failed"); }
+                        catch (Exception failure) { op.diagnosticError = diagnosticFailure(failure); fail(j, op, "connection_failed"); }
                     })) fail(j, op, "worker_busy");
                 }
                 @Override public void onError(long generation, String code) {
@@ -680,6 +686,8 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 connection.setRequestProperty("Cookie", ""); connection.setRequestProperty("Authorization", "");
                 try {
                     int code = connection.getResponseCode();
+                    op.httpStatus = code; op.redirects = redirects;
+                    log(j, op, "http_response", "info");
                     if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                         String location = connection.getHeaderField("Location"); if (location == null) throw new IOException("redirect");
                         url = new URI(url).resolve(location).toString();
@@ -689,6 +697,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                     String encoding = connection.getHeaderField("Content-Encoding");
                     if (encoding != null && !"identity".equalsIgnoreCase(encoding)) throw new IOException("encoding");
                     long expected = connection.getContentLengthLong();
+                    op.fileBytes = j.spec.fileSize > 0 ? j.spec.fileSize : Math.max(0, expected);
                     if (expected > MAX || expected == 0 || (j.spec.fileSize > 0 && expected >= 0 && expected != j.spec.fileSize))
                         throw new IOException("size");
                     try (InputStream in = connection.getInputStream(); FileOutputStream out = new FileOutputStream(candidate)) {
@@ -697,7 +706,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                         for (int n; (n = in.read(buffer)) != -1;) {
                             guard(j, op); if (n <= 0 || count + n > MAX || (j.spec.fileSize > 0 && count + n > j.spec.fileSize))
                                 throw new IOException("size");
-                            out.write(buffer, 0, n); count += n;
+                            out.write(buffer, 0, n); count += n; op.bytes = count;
                             long total = j.spec.fileSize > 0 ? j.spec.fileSize : expected;
                             synchronized (lock) {
                                 if (!current(j, op)) throw new IOException("cancelled");
@@ -723,6 +732,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
         synchronized (lock) { if (!current(j, op)) return; j.sendProgress = 0; }
         File file = j.zip;
         if (!j.packageReady || file == null) throw new IOException("package");
+        op.fileBytes = file.length();
         WallpaperActivity.validate(file, j.spec, () -> guard(j, op));
         inspect(j, op);
         if (!j.connected) { fail(j, op, "not_connected"); return; }
@@ -732,6 +742,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
         synchronized (lock) { if (!current(j, op)) { socket.close(); return; } op.socket = socket; }
         guard(j, op); socket.connect(new InetSocketAddress(CAR, WallpaperWire.PORT), 7000);
         socket.setSoTimeout(15000); socket.setTcpNoDelay(true);
+        log(j, op, "socket_connected", "success");
         inspect(j, op); if (!route.same(j.route)) throw new IOException("route_changed");
         OutputStream guarded = new FilterOutputStream(socket.getOutputStream()) {
             private void beforeWrite() throws IOException {
@@ -757,6 +768,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 guard(j, op);
                 synchronized (lock) {
                     if (!current(j, op)) throw new IOException("cancelled");
+                    op.bytes = sent; op.fileBytes = total;
                     j.sendProgress = total > 0 ? (int)(sent * 100 / total) : 0;
                     if (stage != WallpaperWire.Stage.SENDING) log(j, op, stage.name().toLowerCase(Locale.ROOT), "info");
                 }
@@ -793,8 +805,32 @@ final class WallpaperTransferJobs implements AutoCloseable {
                 if (j.logs.size() >= 80) j.logs.removeFirst();
                 j.logs.addLast(new JSONObject().put("at", System.currentTimeMillis())
                     .put("text", text.substring(0, Math.min(200, text.length()))).put("level", level));
+                if (j.logScope == null) j.logScope = AppLog.application(app, "wallpaper-lan").withRun(j.ticket);
+                String transport = "download".equals(j.operationName) ? "https"
+                    : "apply".equals(j.operationName) ? ("p2p".equals(j.mode) ? "wifi_direct_tcp" : "lan_tcp")
+                    : "prepare".equals(j.operationName) ? "local" : "wifi_direct";
+                JSONObject detail = new JSONObject().put("transport", transport)
+                    .put("elapsedMs", Math.max(0, SystemClock.elapsedRealtime() - op.startedAt))
+                    .put("bytes", op.bytes).put("fileBytes", op.fileBytes).put("attempt", op.generation)
+                    .put("httpStatus", op.httpStatus).put("redirects", op.redirects).put("retries", 0)
+                    .put("requestWritten", op.requestWritten)
+                    .put("timeout", "timeout".equals(text) || "timeout".equals(op.diagnosticError)
+                        || SystemClock.elapsedRealtime() >= op.deadline)
+                    .put("error", op.diagnosticError);
+                AppLog.event(j.logScope, "network", "壁纸传输", text,
+                    "error".equals(level) ? "err" : "success".equals(level) ? "ok" : "info", detail.toString());
             } catch (Exception ignored) { }
         }
+    }
+
+    private static String diagnosticFailure(Exception failure) {
+        if (failure instanceof java.net.SocketTimeoutException) return "timeout";
+        if (failure instanceof java.net.ConnectException) return "connect_failed";
+        if (failure instanceof javax.net.ssl.SSLException) return "tls_failed";
+        if (failure instanceof java.net.UnknownHostException) return "dns_failed";
+        if (failure instanceof java.io.EOFException) return "unexpected_eof";
+        if (failure instanceof java.net.SocketException) return "socket_failed";
+        return failure instanceof IOException ? "io_failed" : "internal_failed";
     }
 
     private String snapshot(Job j, String ticket) {
@@ -855,6 +891,7 @@ final class WallpaperTransferJobs implements AutoCloseable {
         final Operation op;
         synchronized (lock) {
             if (j.cancelled) return;
+            if (j.operation != null && j.operation.valid) log(j, j.operation, "cancelled", "info");
             j.cancelled = true; j.connected = false; j.route = null; j.packageReady = false; j.wifiSsid = "";
             op = j.operation; if (op != null) op.valid = false;
             if (active == j) active = null;

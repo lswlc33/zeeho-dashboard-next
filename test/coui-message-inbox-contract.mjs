@@ -8,6 +8,9 @@ import {spawnSync} from 'node:child_process';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const text=readFileSync(path.join(source,'CouiCommonTopBar.kt'),'utf8');
+const home=readFileSync(path.join(source,'CouiHomePage.kt'),'utf8');
+const reads=readFileSync(path.join(source,'CouiMessageRead.kt'),'utf8');
+const inbox=readFileSync(path.join(source,'CouiMessageInbox.kt'),'utf8');
 const sheet=text.slice(text.indexOf('internal fun CouiTopBarMessageSheet('),text.indexOf('private fun VehicleMessageDialog('));
 assert.match(sheet,/startAction = \{[\s\S]*?IconButton\([\s\S]*?contentDescription = label[\s\S]*?COUIIcons.Basic.Check/);
 assert.match(sheet,/show = show && confirmReadAll/);
@@ -18,6 +21,22 @@ assert.match(sheet,/CouiWallpaperRepliesSection\(\)/);
 assert.match(sheet,/scrollState = scroll/);
 assert.match(sheet,/snapshotFlow[\s\S]*?scroll.value >= scroll.maxValue[\s\S]*?inbox.loadMore\(\)/);
 assert.match(sheet,/onDispose \{ session.close/);
+assert.match(home,/val unreadCount = couiVisibleMessageUnread\(state\)/);
+assert.doesNotMatch(home,/couiVisibleMessageUnread\(state\) \+/);
+assert.match(text,/val unread = couiVisibleMessageUnread\(state\)/);
+assert.match(sheet,/val unread = couiVisibleMessageUnread\(state, inbox\)/);
+assert.match(sheet,/if \(show\) session.acceptRows/,'hidden prefetched rows must not enter close-to-read ledger');
+assert.match(sheet,/cmi_unread_pending[\s\S]*?cmi_unread_total, unread/);
+assert.match(home,/count != null && count > 0/);
+assert.match(text,/unread != null && unread > 0/);
+assert.match(home,/colors.primary[\s\S]*?colors.onPrimary/);
+assert.match(text,/background\(COUITheme.colorScheme.primary\)[\s\S]*?color = COUITheme.colorScheme.onPrimary/);
+assert.doesNotMatch(text,/BadgeDefaults/);
+assert.match(reads,/market.unreadCount.takeIf \{ market.loaded \}/);
+assert.match(inbox,/controller.reconcileUnread\(\)/);
+assert.match(inbox,/evidenceComplete = !pages.hasMore && !pages.repeatedPage/);
+assert.match(home,/var messageSheet by remember\(repository\) \{ mutableStateOf\(false\) \}/);
+assert.equal((home.match(/messageSheet = true/g)??[]).length,1,'sheet opens only from its existing explicit action');
 const keys=[];
 for(const locale of ['values','values-en']) {
  const xml=readFileSync(path.join(root,'app-shell/webnext/src/main/res',locale,'strings_coui_message_inbox.xml'),'utf8');
@@ -25,6 +44,7 @@ for(const locale of ['values','values-en']) {
  assert.doesNotMatch(xml,/最近20|latest 20/);
 }
 assert.deepEqual(keys[0],keys[1]);
+for(const key of ['cmi_unread_total','cmi_unread_pending','cmi_messages_pending']) assert.ok(keys[0].includes(key));
 const scratch=mkdtempSync(path.join(tmpdir(),'coui-message-inbox-'));
 let prepared;
 function run(command,args) {
@@ -64,13 +84,19 @@ try {
   'import android.content.Context',
   'object LocalContext {lateinit var current:Context}',
  ].join('\n'));
+ const market=put('MessageMarketBoundary.kt',[
+  'package io.github.lswlc33.zeehowebnext',
+  'import androidx.compose.runtime.staticCompositionLocalOf',
+  'internal class CouiMarketInboxController(var available:Boolean=true,var loaded:Boolean=false,var unreadCount:Int=0)',
+  'internal val LocalCouiMarketInbox=staticCompositionLocalOf<CouiMarketInboxController?> { null }',
+ ].join('\n'));
  const [java,compile,runJvm]=prepared.commands;
  run(java.command,java.args);
  const compileArgs=compile.args.filter(v=>!v.endsWith('CouiAccountNameContract.kt'));
- run(compile.command,[...compileArgs,...['CouiMessageRead.kt','CouiMessagePaging.kt','CouiMessageInbox.kt'].map(f=>path.join(source,f)),compose,local,path.join(root,'test/CouiMessageInboxContract.kt')]);
+ run(compile.command,[...compileArgs,...['CouiMessageRead.kt','CouiMessagePaging.kt','CouiMessageInbox.kt'].map(f=>path.join(source,f)),compose,local,market,path.join(root,'test/CouiMessageInboxContract.kt')]);
  const entry=runJvm.args.indexOf('io.github.lswlc33.zeehowebnext.CouiAccountNameContractKt');
  run(runJvm.command,[...runJvm.args.slice(0,entry),'io.github.lswlc33.zeehowebnext.CouiMessageInboxContractKt']);
- console.log('PASS message sheet contract: accessible check, confirmation, source-separated market replies, bottom append, local close ledger, bilingual feedback');
+ console.log('PASS message sheet contract: shared confirmed vehicle+wallpaper total, primary/onPrimary badges, hidden-prefetch ledger guard, pending and bilingual feedback, explicit sheet open, confirm/readback and bottom append');
 } finally {
  if(prepared)rmSync(prepared.temp,{recursive:true,force:true});
  rmSync(scratch,{recursive:true,force:true});

@@ -10,4 +10,7 @@
     <string name="cmi_repeated_page">服务端返回了重复页，已停止继续加载。</string>
     <string name="cmi_retry_hint">点按刷新后重试</string>
     <string name="cmi_end">车辆消息已加载完毕</string>
+    <string name="cmi_unread_total">车辆与壁纸共 %1$d 条未读</string>
+    <string name="cmi_unread_pending">正在核对车辆与壁纸未读数</string>
+    <string name="cmi_messages_pending">消息，未读数正在核对</string>
 </resources>

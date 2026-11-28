@@ -383,9 +383,9 @@ final class InductiveUserSession implements AutoCloseable {
                 if (Double.isFinite(number) && number >= 0 && number <= 0xffffffffL
                         && number == Math.rint(number) && Double.isFinite(sampledAt)
                         && sampledAt > 0 && sampledAt == Math.rint(sampledAt)) {
-                    // 用户确认按低四位显示四档；时间只继承模式样本，不解释高位或以电池回报续命。
-                    int gear = (int)(((Number)value).longValue() & 0x0f);
-                    metrics.put("gearCode", gear <= 3 ? gear : JSONObject.NULL);
+                    metrics.put("modeRaw", value); times.put("modeRaw", at);
+                    int gear = CouiGaugePolicy.gearCode(value);
+                    metrics.put("gearCode", gear >= 0 ? gear : JSONObject.NULL);
                     times.put("gearCode", at);
                 }
             }

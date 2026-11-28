@@ -47,12 +47,35 @@ internal object CouiWallpaperPublish {
         Thread(task, "CouiWallpaperPublish").apply { isDaemon = true }
     }
 
+    /** Only fixed stages/codes and numeric metrics cross this boundary; never request/response text. */
+    data class Diagnostic(
+        val phase: String,
+        val transport: String = "https",
+        val elapsedMs: Long = 0,
+        val fileBytes: Long = 0,
+        val sentBytes: Long = 0,
+        val responseBytes: Long = 0,
+        val httpStatus: Int = 0,
+        val attempt: Int = 0,
+        val retries: Int = 0,
+        val timeout: Boolean = false,
+        val error: String = "",
+    )
+
     /** 每次发布独立持有取消标记和连接，取消旧任务不会断开后来任务的连接。 */
     private class RequestControl(
         private val guard: () -> Unit = {},
         private val active: () -> Boolean = { true },
+        private val diagnostic: (Diagnostic) -> Unit = {},
     ) {
         private val connection = AtomicReference<HttpURLConnection?>()
+        private val startedAt = System.nanoTime()
+        private val attempts = java.util.concurrent.atomic.AtomicInteger()
+
+        fun nextAttempt(): Int = attempts.incrementAndGet()
+        fun emit(event: Diagnostic) {
+            runCatching { diagnostic(event.copy(elapsedMs = ((System.nanoTime() - startedAt) / 1_000_000).coerceAtLeast(0))) }
+        }
 
         fun check() {
             if (!active() || Thread.currentThread().isInterrupted) throw CancellationException("WALLPAPER_PUBLISH_CANCELLED")
@@ -144,20 +167,26 @@ internal object CouiWallpaperPublish {
         main: CouiWallpaperUpload.Image,
         speed: CouiWallpaperUpload.Image?,
         guard: () -> Unit,
+        diagnostic: (Diagnostic) -> Unit = {},
     ): Outcome = suspendCancellableCoroutine { continuation ->
-        val control = RequestControl(guard) { continuation.isActive }
+        val control = RequestControl(guard, { continuation.isActive }, diagnostic)
         val future = AtomicReference<Future<*>?>()
         continuation.invokeOnCancellation {
+            control.emit(Diagnostic("cancelled", error = "cancelled"))
             control.disconnect()
             future.getAndSet(null)?.cancel(true)
         }
         future.set(executor.submit {
             try {
                 control.check()
+                control.emit(Diagnostic("publish_start", fileBytes = main.bytes.size.toLong() + (speed?.bytes?.size ?: 0)))
                 val result = publishBlocking(base, accountToken, manifest, challenge, author, officialId, createdDay, main, speed, control)
                 control.check()
+                control.emit(Diagnostic(if (result.ok) "publish_complete" else if (result.unknown) "result_unknown" else "publish_rejected"))
                 if (continuation.isActive) continuation.resume(result)
             } catch (failure: Exception) {
+                control.emit(Diagnostic(if (failure is CancellationException) "cancelled" else "publish_failed",
+                    error = if (failure is CancellationException) "cancelled" else "internal_failed"))
                 if (continuation.isActive) continuation.resumeWithException(failure)
             } finally { control.disconnect() }
         })
@@ -197,7 +226,7 @@ internal object CouiWallpaperPublish {
         val ticket = session(base, accountToken, control)
             ?: return Outcome(false, "", false, "市场会话验证失败", false)
         control.check()
-        val reply = read(base + "/wallpapers", "POST", body, boundary, ticket, control = control)
+        val reply = read(base + "/wallpapers", "POST", body, boundary, ticket, control = control, stage = "upload")
             ?: return Outcome(false, "", false, "网络不可用，发布结果未知", true)
         control.check()
         if (reply.first == 401) synchronized(sessions) { sessions.remove(base + "\n" + accountToken) }
@@ -227,7 +256,7 @@ internal object CouiWallpaperPublish {
                 if (expires > System.currentTimeMillis() + 30_000L) { control.check(); return ticket }
             }
         }
-        val reply = read(base + "/session", "POST", null, null, null, bearer = token, control = control) ?: return null
+        val reply = read(base + "/session", "POST", null, null, null, bearer = token, control = control, stage = "session") ?: return null
         control.check()
         if (reply.first !in 200..299) return null
         val json = runCatching { JSONObject(String(reply.second, Charsets.UTF_8)) }.getOrNull() ?: return null
@@ -276,12 +305,21 @@ internal object CouiWallpaperPublish {
         ticket: String?,
         bearer: String? = null,
         control: RequestControl = RequestControl(),
+        stage: String = "config",
     ): Pair<Int, ByteArray>? {
         control.check()
         val target = runCatching { URL(url) }.getOrNull() ?: return null
         if (target.protocol != "https" || target.userInfo != null ||
             (target.port != -1 && target.port != 443) || !target.host.orEmpty().contains('.')) return null
         var connection: HttpURLConnection? = null
+        val attempt = control.nextAttempt()
+        var sentBytes = 0L
+        var responseBytes = 0L
+        var httpStatus = 0
+        fun emit(suffix: String, error: String = "", timeout: Boolean = false) = control.emit(Diagnostic(
+            "${stage}_$suffix", fileBytes = body?.size?.toLong() ?: 0, sentBytes = sentBytes,
+            responseBytes = responseBytes, httpStatus = httpStatus, attempt = attempt, timeout = timeout, error = error))
+        emit("start")
         return try {
             control.check()
             connection = target.openConnection() as HttpURLConnection
@@ -309,6 +347,7 @@ internal object CouiWallpaperPublish {
                             control.check()
                             val count = minOf(32768, body.size - offset)
                             output.write(body, offset, count)
+                            sentBytes += count
                             control.check()
                             offset += count
                         }
@@ -325,6 +364,7 @@ internal object CouiWallpaperPublish {
             }
             control.check()
             val status = connection.responseCode
+            httpStatus = status
             control.check()
             val out = ByteArrayOutputStream()
             val response = if (status >= 400) connection.errorStream else connection.inputStream
@@ -336,15 +376,27 @@ internal object CouiWallpaperPublish {
                     val count = input.read(buffer)
                     control.check()
                     if (count < 0) break
-                    if (out.size() + count > LIMIT_RESPONSE) return null
+                    if (out.size() + count > LIMIT_RESPONSE) { emit("failed", "response_too_large"); return null }
                     out.write(buffer, 0, count)
+                    responseBytes += count
                 }
             }
             control.check()
+            emit("complete", if (status in 200..299) "" else "http_rejected")
             status to out.toByteArray()
         } catch (cancelled: CancellationException) {
+            emit("cancelled", "cancelled")
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            val code = when (failure) {
+                is java.net.SocketTimeoutException -> "timeout"
+                is javax.net.ssl.SSLException -> "tls_failed"
+                is java.net.ConnectException -> "connect_failed"
+                is java.net.UnknownHostException -> "dns_failed"
+                is java.io.IOException -> "io_failed"
+                else -> "internal_failed"
+            }
+            emit("failed", code, failure is java.net.SocketTimeoutException)
             control.check()
             null
         } finally { control.release(connection) }

@@ -21,12 +21,14 @@ final class CouiGaugeSession implements AutoCloseable {
     private volatile InductiveKeyManager manager;
     private boolean leased;
     private String chain = "refresh";
+    private int managerGeneration, retryAttempts;
+    private boolean periodUnavailable;
+    private final Runnable retry = this::openManager;
     private final Runnable watch = new Runnable() {
         @Override public void run() {
             if (!current()) { stale(); return; }
             InductiveKeyManager held = manager;
-            if (held == null) return;
-            held.checkSession();
+            if (held != null) held.checkSession();
             if (!closed.get()) actor.postDelayed(this, 1000);
         }
     };
@@ -47,19 +49,40 @@ final class CouiGaugeSession implements AutoCloseable {
         if (!current() || !NativeStore.sameVehicle(app, frame) || !current()) { stale(); return; }
         if (!InductiveKeyManager.reserveUserTransport()) { failed("transport_busy"); return; }
         leased = true;
-        if (!current()) { stale(); return; }
+        openManager();
+        if (!closed.get()) actor.postDelayed(watch, 1000);
+    }
+
+    private void openManager() {
+        if (!current() || !NativeStore.sameVehicle(app, frame) || !current()) { stale(); return; }
+        chain = "refresh";
+        int generation = ++managerGeneration;
         try {
-            InductiveKeyManager next = new InductiveKeyManager(app, frame, actor, this::changed);
+            InductiveKeyManager next = new InductiveKeyManager(app, frame, actor,
+                value -> changed(generation, value));
             manager = next;
             next.configureUserEntry(true, null);
             // close 可能与构造交错；后台撤权后绝不重新开闸或发送 refresh。
             if (!current()) { next.setForeground(false); stale(); return; }
-            next.refresh(); actor.postDelayed(watch, 1000);
+            next.refresh();
         } catch (RuntimeException unavailable) { failed("initialization_failed"); }
     }
 
-    private void changed(JSONObject value) {
+    private void changed(int generation, JSONObject value) {
+        if (generation != managerGeneration || manager == null || closed.get()) return;
         if (!current()) { stale(); return; }
+        String state = value.optString("state"), reason = value.optString("reason");
+        boolean periodFailed = chain.equals("period") && state.equals("error")
+            && (reason.equals("response_timeout") || reason.equals("write_failed")
+                || reason.equals("write_timeout") || reason.equals("subscription_ack_invalid")
+                || reason.equals("response_invalid"));
+        if (periodFailed) periodUnavailable = true;
+        boolean transientFailure = state.equals("disconnected") || state.equals("error")
+            && (reason.equals("gatt_error") || reason.equals("connect_timeout") || reason.equals("connect_failed")
+                || reason.equals("write_failed") || reason.equals("write_timeout") || reason.equals("response_timeout"));
+        if (periodFailed || transientFailure) {
+            if (retryAttempts < 3) { reconnect(reason); return; }
+        }
         if (!value.optBoolean("busy") && value.optString("state").equals("ready")) {
             InductiveKeyManager held = manager;
             if (held == null) return;
@@ -67,17 +90,32 @@ final class CouiGaugeSession implements AutoCloseable {
                 if (!value.optBoolean("canReadVehicle")) { failed("owner_not_verified"); return; }
                 chain = "connect"; emit(value); held.connect(1); return;
             } else if (chain.equals("connect")) {
-                chain = "period"; emit(value); held.startTelemetry(); return;
-            } else if (chain.equals("period")) {
                 chain = "dash"; emit(value); held.startDash(); return;
-            } else if (chain.equals("dash")) chain = "";
+            } else if (chain.equals("dash")) {
+                if (!periodUnavailable) {
+                    chain = "period"; emit(value); held.startTelemetry(); return;
+                }
+                chain = ""; retryAttempts = 0;
+            } else if (chain.equals("period")) { chain = ""; retryAttempts = 0; }
         }
         emit(value);
-        String state = value.optString("state");
-        if (state.equals("error") || state.equals("stale_session")) close();
+        if (state.equals("error") || state.equals("stale_session") || state.equals("disconnected")) close();
     }
 
-    private void emit(JSONObject value) { if (current()) listener.accept(value); }
+    /** 只恢复用户已发起的前台只读会话；每次重建均重新核验属主/授权，不重放车辆写操作。 */
+    private void reconnect(String reason) {
+        InductiveKeyManager old = manager;
+        manager = null; managerGeneration++;
+        if (old != null) { old.setForeground(false); old.close(); }
+        emit(InductiveKeyManager.json("state", "reconnecting", "busy", true, "reason", reason));
+        actor.postDelayed(retry, 1000L << retryAttempts++);
+    }
+
+    private void emit(JSONObject value) {
+        if (!current()) return;
+        try { value.put("periodUnavailable", periodUnavailable); } catch (Exception ignored) { }
+        listener.accept(value);
+    }
     private void failed(String reason) {
         if (!closed.get()) listener.accept(InductiveKeyManager.json("state", "error", "reason", reason));
         close();
@@ -95,6 +133,7 @@ final class CouiGaugeSession implements AutoCloseable {
         actor.post(() -> {
             try {
                 actor.removeCallbacks(watch);
+                actor.removeCallbacks(retry);
                 InductiveKeyManager current = manager;
                 if (current != null) { current.setForeground(false); current.close(); }
             } finally {

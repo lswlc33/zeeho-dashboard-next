@@ -262,6 +262,9 @@ fun CouiHomePage(
     // 顶栏五个入口（原版 topbar-controls）：警告 / 消息 / 主题 / APP设置 四个按钮 + 车辆标题。
     // 全部用底部面板（OverlayBottomSheet）承载，不跳页。
     var vehiclePicker by remember(repository) { mutableStateOf(false) }
+    LaunchedEffect(vehiclePicker) {
+        if (vehiclePicker) repository.refreshVehicleLists()
+    }
     var alertSheet by remember(repository) { mutableStateOf(false) }
     var messageSheet by remember(repository) { mutableStateOf(false) }
     var themeSheet by remember(repository) { mutableStateOf(false) }
@@ -404,9 +407,8 @@ fun CouiHomePage(
                 icon = { HomeEntranceIcon(COUIIcons.Location) }, onClick = { if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() }),
         )
     }
-    // 顶栏右侧究竟会出现几颗按钮：警告/消息两颗只在真有异常/未读时才画（无未读时整颗都不渲染），
-    // 主题/设置两颗恒在。这里在 CouiPage 之前算好，动作区和标题区共用同一份判断。
-    val unreadCount = couiVisibleMessageUnread(state) + (LocalCouiMarketInbox.current?.unreadCount ?: 0)
+    // 各页与消息面板共用车辆 + 壁纸未读总数；未核对完时保留消息入口，暂不显示数字。
+    val unreadCount = couiVisibleMessageUnread(state)
     val anomalyCount = homeAnomalies(home, state, seatVisibility.hidesStatus).size
     // 只为实际出现的动作预留空间，车名尽量展开，且不会覆盖通知按钮。
     // 尺寸跟随 COUI 组件常量，不能把 40dp 按钮误算成 48dp。
@@ -434,7 +436,7 @@ fun CouiHomePage(
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = titleActionInset)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = state.vehicles.isNotEmpty()) { vehiclePicker = true }
+                        .clickable(enabled = state.accounts.isNotEmpty() || state.demo) { vehiclePicker = true }
                         .padding(horizontal = 6.dp)
                         .semantics { contentDescription = switchVehicleLabel },
                     verticalAlignment = Alignment.CenterVertically,
@@ -463,7 +465,7 @@ fun CouiHomePage(
                     description = stringResource(R.string.chf_vehicle_anomalies), warning = true) { alertSheet = true }
             }
             HomeBadgedIcon(icon = COUIIcons.Email, count = unreadCount,
-                description = stringResource(R.string.home_topbar_messages)) { messageSheet = true }
+                description = stringResource(if (unreadCount == null) R.string.cmi_messages_pending else R.string.home_topbar_messages)) { messageSheet = true }
             IconButton(onClick = { themeSheet = true }) {
                 Icon(COUIIcons.Theme, stringResource(R.string.home_topbar_theme))
             }
@@ -652,6 +654,13 @@ fun CouiHomePage(
                             }
                         }
                     }
+                }
+                Button(
+                    onClick = { scope.launch { repository.refreshVehicleLists() } },
+                    enabled = !state.vehicleListRefreshing && state.accounts.isNotEmpty() && !state.demo,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp),
+                ) {
+                    Text(stringResource(if (state.vehicleListRefreshing) R.string.cvl_refreshing else R.string.cvl_retry))
                 }
                 // 底部当前车辆信息：原版换车面板下方那块，给出车型 / VIN / 账号 / 里程 / 电量。
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
@@ -1255,13 +1264,13 @@ private fun TireBubble(reading: TireReading, modifier: Modifier = Modifier, onCl
     }
 }
 
-/** 顶栏带数量的图标按钮：默认只在有异常/未读时才由外部条件渲染，数量叠在图标右上角。 */
+/** 顶栏图标入口常驻；已确认的正数叠在右上角，未知数量不显示角标。 */
 @Composable
-private fun HomeBadgedIcon(icon: ImageVector, count: Int, description: String, warning: Boolean = false, onClick: () -> Unit) {
+private fun HomeBadgedIcon(icon: ImageVector, count: Int?, description: String, warning: Boolean = false, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
     Box {
         IconButton(onClick = onClick) { Icon(icon, description) }
-        if (count > 0) Box(
+        if (count != null && count > 0) Box(
             modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
                 .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
                 .clip(CircleShape)

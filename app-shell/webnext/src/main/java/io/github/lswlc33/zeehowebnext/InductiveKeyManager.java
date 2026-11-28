@@ -128,7 +128,7 @@ final class InductiveKeyManager implements AutoCloseable {
     private enum QueryState { NOT_QUERIED, PENDING, CONFIRMED, NOT_REGISTERED, SYNC_FAILED, UNCONFIRMED }
     private QueryState queryState = QueryState.NOT_QUERIED;
     private long queryTicket = -1;
-    private boolean pairingMode;
+    private boolean pairingMode, pairRequestOnly, pairRequestStarted;
     private Integer rssi;
     private JSONObject telemetry = new JSONObject(), fields = new JSONObject(), telemetryTimes = new JSONObject();
     private boolean transportReadyHandled, authenticationStarted, existingUserBond, bondedByPairOperation;
@@ -145,7 +145,7 @@ final class InductiveKeyManager implements AutoCloseable {
     private Consumer<InductiveKeyCodec.Frame> response;
     private InductiveKeyCodec.Frame earlyResponse;
     private boolean responseWritten;
-    private long responseSequence;
+    private long responseSequence, responseStartedAt;
     private int expectedCommand = -1, responseCommand = -1;
     private Runnable responseTimeout;
     // 调试台的原始帧窗口：只给人工排查用，不参与任何车控判断，也不落盘。
@@ -439,6 +439,9 @@ final class InductiveKeyManager implements AutoCloseable {
                     if (!authenticated) state = value;
                     publish();
                 }
+                @Override public void pairingRequested() {
+                    if (current(ticket)) markPairRequestStarted(ticket);
+                }
                 @Override public void ready() {
                     if (!current(ticket)) return;
                     if (transportReadyHandled) { event("duplicate_ready", json("operationId", ticket)); return; }
@@ -556,14 +559,18 @@ final class InductiveKeyManager implements AutoCloseable {
                 Map<Integer, InductiveKeyCodec.Value> values = InductiveKeyCodec.protobuf(result.payload);
                 // 不拿缺省 result=0 授权注册：本批认证成功的真帧明确带 08 00。
                 long authStatus = InductiveKeyCodec.number(values, 1, -1);
-                if (authStatus != 0) { fail("ble_auth_rejected_status_" + (authStatus < 0 ? "unknown" : authStatus)); return; }
+                if (authStatus != 0) {
+                    event("auth_result", json("accepted", false, "result", authStatus, "operationId", ticket,
+                        "durationMs", Math.max(0, SystemClock.elapsedRealtime() - authStartedAt)));
+                    fail("ble_auth_rejected_status_" + (authStatus < 0 ? "unknown" : authStatus)); return;
+                }
                 authenticated = true; state = "ready";
                 // 90→93 的实测往返。只在成功路径记：失败时那段时间是"失败前耗时"，混进同一个字段
                 // 会让人以为认证成功过。
                 if (authStartedAt > 0) authMs = Math.max(0, SystemClock.elapsedRealtime() - authStartedAt);
                 authStartedAt = 0;
                 updateReadLink(ble != null && ble.connected() && authorized(), false);
-                event("auth_result", json("accepted", true, "operationId", ticket));
+                event("auth_result", json("accepted", true, "result", authStatus, "durationMs", authMs, "operationId", ticket));
                 Consumer<Boolean> completed = authenticatedAction; authenticatedAction = null;
                 if (completed != null) completed.accept(true);
                 publish();
@@ -573,7 +580,22 @@ final class InductiveKeyManager implements AutoCloseable {
     }
 
     /** 用户显式发起配对，逐步记实证；任何一步超时都保留已完成步骤，不补发写指令。 */
-    void pair(int wantedGeneration) {
+    void pair(int wantedGeneration) { pair(wantedGeneration, false); }
+
+    /** 仅发起；保留所有安全闸门，不自动查询或声明车辆登记/开锁验证成功。 */
+    void requestPairOnly(int wantedGeneration) {
+        pairRequestStarted = false;
+        pair(wantedGeneration, true);
+    }
+
+    private void markPairRequestStarted(long ticket) {
+        if (!pairRequestOnly || !current(ticket) || pairRequestStarted) return;
+        pairRequestStarted = true;
+        event("pair_request_started", json("operationId", ticket, "phase", "requested", "accepted", true));
+        publish();
+    }
+
+    private void pair(int wantedGeneration, boolean requestOnly) {
         if (readOnly || (userEntry && !supported2)) { fail(readOnly ? "read_only" : "unsupported_2"); return; }
         if (busy) return;
         long observed = operation.get();
@@ -582,7 +604,7 @@ final class InductiveKeyManager implements AutoCloseable {
         if (!Boolean.TRUE.equals(enabled)) { fail("enable_first"); return; }
         long ticket = nextOperation(observed);
         if (ticket < 0) { stale("pair"); return; }
-        resetTransport(); clearRegistrationFacts(); pairingMode = true;
+        resetTransport(); clearRegistrationFacts(); pairingMode = true; pairRequestOnly = requestOnly;
         event("pair_start", json("operationId", ticket, "generation", 2));
         beginConnection(ticket, ok -> {
             if (!ok || !current(ticket)) return;
@@ -646,7 +668,12 @@ final class InductiveKeyManager implements AutoCloseable {
                     }
                     cloudRegistered = true;
                     event("cloud_registered", json("operationId", ticket, "generation", 2));
-                    query(ticket, true);
+                    if (pairRequestOnly) {
+                        // 系统/写入/云端受理均不等于车辆查询核验；保留未知状态。
+                        pairingMode = false; busy = false; state = "ready"; reason = "";
+                        event("pair_request_complete", json("operationId", ticket, "phase", "requested"));
+                        publish();
+                    } else query(ticket, true);
                 });
             } finally { requests.close(); if (cloud == requests) cloud = null; }
         });
@@ -1193,10 +1220,13 @@ final class InductiveKeyManager implements AutoCloseable {
         boolean closingDash = softTimeout && !dashRequested;
         expectedCommand = expected; responseCommand = command; response = next; responseWritten = false;
         long requestSequence = ++responseSequence;
+        final long requestStartedAt = SystemClock.elapsedRealtime();
+        responseStartedAt = requestStartedAt;
         responseTimeout = () -> {
             if (!current(ticket) || response == null || requestSequence != responseSequence) return;
             event("response_timeout", json("operationId", ticket, "sent", command, "expected", expected,
-                "soft", softTimeout));
+                "soft", softTimeout, "durationMs", Math.max(0, SystemClock.elapsedRealtime() - requestStartedAt),
+                "timeoutMs", timeout, "retryCount", 0));
             if (softTimeout) {
                 // 写入未结束不能退役 consumer 再发关闭，否则迟到 write_failed 会被吞掉。
                 if (!responseWritten) { fail("write_timeout"); return; }
@@ -1217,7 +1247,8 @@ final class InductiveKeyManager implements AutoCloseable {
         };
         // 114 的六秒只计车辆回执；写入本身另给有界等待，成功后再开始软期限。
         actor.postDelayed(responseTimeout, softTimeout ? 10_000L : timeout);
-        event("protocol_request", json("operationId", ticket, "ctrl", command, "bytes", payload.length, "expected", expected));
+        event("protocol_request", json("operationId", ticket, "ctrl", command, "bytes", payload.length,
+            "expected", expected, "timeoutMs", timeout, "retryCount", 0));
         ble.send(command, payload, sent -> {
             if (!current(ticket) || requestSequence != responseSequence || responseWritten) return;
             if (!sent) {
@@ -1227,6 +1258,9 @@ final class InductiveKeyManager implements AutoCloseable {
                 fail("write_failed"); return;
             }
             responseWritten = true;
+            event("protocol_write", json("operationId", ticket, "ctrl", command, "accepted", true,
+                "durationMs", Math.max(0, SystemClock.elapsedRealtime() - requestStartedAt)));
+            if (command == InductiveKeyCodec.BIND) markPairRequestStarted(ticket);
             if (closingDash) {
                 clearResponse(); busy = false; state = "ready";
                 event("dash_stop_unconfirmed", json("operationId", ticket, "reason", "ack_unowned"));
@@ -1251,6 +1285,8 @@ final class InductiveKeyManager implements AutoCloseable {
         Consumer<InductiveKeyCodec.Frame> handler = response;
         if (handler == null) return;
         int command = responseCommand;
+        event("protocol_response", json("operationId", operation.get(), "ctrl", command, "ack", frame.command,
+            "bytes", frame.payload.length, "durationMs", Math.max(0, SystemClock.elapsedRealtime() - responseStartedAt)));
         clearResponse();
         // consumer解析期间仍保留本条命令，格式错误也能归属到127；后继request自建新槽。
         responseCommand = command;
@@ -1272,6 +1308,7 @@ final class InductiveKeyManager implements AutoCloseable {
 
     private void clearRegistrationFacts() {
         bindAcknowledged = false; cloudRegistered = false; registered = null; registrationVerified = false;
+        pairRequestStarted = false;
         queryState = QueryState.NOT_QUERIED; queryPartOfPair = false;
     }
 
@@ -1287,7 +1324,7 @@ final class InductiveKeyManager implements AutoCloseable {
         if (ble != null) { InductiveKeyBleClient old = ble; ble = null; old.close(); }
         releaseTransport();
         transportReadyHandled = false; authenticationStarted = false; existingUserBond = false; bondedByPairOperation = false;
-        authenticated = false; telemetryRunning = false; pairingMode = false; rssi = null;
+        authenticated = false; telemetryRunning = false; pairingMode = false; pairRequestOnly = false; rssi = null;
         // 认证耗时属于"这一条链路"的度量：断连/失败后清零，否则下一轮会带着旧值上报，
         // 看起来像新连接也花了那么多时间。
         authMs = 0; authStartedAt = 0;
@@ -1369,7 +1406,7 @@ final class InductiveKeyManager implements AutoCloseable {
             "supportedBle2", false, "role", role, "connected", connected,
             "authenticated", connected && authenticated, "bond1", bond1, "bond2", bond2, "vehicleRegistered", registered,
             "cloudRegistered", cloudRegistered, "registrationVerified", can && registrationVerified,
-            "bindAcknowledged", bindAcknowledged, "queryState", queryState.name().toLowerCase(java.util.Locale.ROOT),
+            "bindAcknowledged", bindAcknowledged, "pairRequestStarted", pairRequestStarted, "queryState", queryState.name().toLowerCase(java.util.Locale.ROOT),
             "automaticUnlockVerified", false, "telemetryRunning", connected && telemetryRunning, "telemetryAt", telemetryAt,
             // 仪表数据开关与实际有没有收到 F3 分开报：开关成功不代表车真的在推。
             // running=开关已发；confirmed=车给了回执；seen=本轮真的收到过 F3。

@@ -115,10 +115,9 @@ final class InductiveKeyJournal {
     private final Store owner;
     private final String id = UUID.randomUUID().toString();
     private final String vehicle;
-    private final NativeStore.Session scopeSession;
     private final Ring ring = new Ring();
     private final AtomicLong sequence = new AtomicLong(), dropped = new AtomicLong();
-    // 这三项只在日志线程访问；会话只捕获归属 ID，不在排队对象中长期保留 token/VIN。
+    // 仅日志线程访问；应用日志采用无账号归属范围，只使用随机本轮诊断 ID。
     private AppLog.Scope scope;
     private boolean scopeCaptured;
     private long lastMirror;
@@ -134,10 +133,6 @@ final class InductiveKeyJournal {
             }
         } catch (Throwable ignored) { alias = "unknown"; }
         vehicle = alias;
-        String account = session == null || session.vehicleAccountId == null ? "" : session.vehicleAccountId;
-        account = account.substring(0, Math.min(256, account.length()));
-        scopeSession = new NativeStore.Session("", "", "", "", "", account, "", "",
-            session == null ? 0 : session.epoch, session == null ? 0 : session.vehicleEpoch);
     }
 
     /** 不读 prefs/目录、不等待磁盘或身份锁；日志线程自己初始化。 */
@@ -194,18 +189,27 @@ final class InductiveKeyJournal {
         try {
             boolean result = entry.name.endsWith("failed") || entry.name.endsWith("failure")
                 || entry.name.endsWith("success") || entry.name.endsWith("succeeded") || entry.name.endsWith("_result");
-            if (!MIRROR.contains(entry.name) || (!result && entry.name.equals(lastMirrorName)
-                    && lastMirror != 0 && entry.elapsed - lastMirror < 1000)) return;
+            boolean communication = BleLogMetadata.communicationEvent(entry.name);
+            if (!MIRROR.contains(entry.name) && !communication) return;
+            JSONObject detail = BleLogMetadata.project(new JSONObject(entry.json).optJSONObject("detail"));
+            int ctrl = detail.optInt("ctrl", -1);
+            // 高频遥测与成功 RSSI 只进原有有界账本，保留握手/配对回执的导出空间。
+            if (communication && (ctrl == 0xf3 || ctrl == 0xfd || ctrl == 124 || ctrl == 0xfc)
+                    && !"warn".equals(BleLogMetadata.level(entry.name, detail))) return;
+            if ("readRemoteRssi".equals(detail.optString("operation"))
+                    && !"warn".equals(BleLogMetadata.level(entry.name, detail))) return;
+            if (!communication && !result && entry.name.equals(lastMirrorName)
+                    && lastMirror != 0 && entry.elapsed - lastMirror < 1000) return;
             lastMirror = entry.elapsed; lastMirrorName = entry.name;
             if (!scopeCaptured) {
                 scopeCaptured = true;
-                scope = NativeStore.withRun(NativeStore.ownerScope(owner.app, scopeSession, "inductive-key"), id);
+                scope = AppLog.application(owner.app, "inductive-key").withRun(id);
             }
-            String level = entry.name.endsWith("failed") || entry.name.endsWith("failure") ? "warn"
-                : entry.name.endsWith("success") || entry.name.endsWith("succeeded") ? "ok" : "info";
-            // AppLog 的通用脱敏口径较宽，因此只给它固定动作 + 本类生成的元数据，绝不复制 detail。
-            NativeStore.journal(scope, "action", "Inductive key", entry.name, level,
-                "run=" + id + "; vehicle=" + vehicle + "; seq=" + entry.seq);
+            detail.put("seq", entry.seq);
+            // 不自动重发写入；重连由 generation/operationId 另行关联。
+            detail.put("retryCount", 0);
+            NativeStore.journal(scope, communication ? "background" : "action", "Inductive key", entry.name,
+                BleLogMetadata.level(entry.name, detail), detail.toString());
         } catch (Throwable ignored) { }
     }
 
