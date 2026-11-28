@@ -61,9 +61,10 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.VerticalScrollBar
 import io.github.suqi8.coui.kmp.basic.rememberScrollBarAdapter
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.UploadCloud
 import io.github.suqi8.coui.kmp.icon.extended.Add
 import io.github.suqi8.coui.kmp.icon.extended.Reset
-import io.github.suqi8.coui.kmp.icon.extended.Tune
+
 import io.github.suqi8.coui.kmp.interfaces.ExperimentalScrollBarApi
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -302,9 +303,8 @@ fun CouiWallpaperPage(
             if (tab == 0) IconButton(onClick = { refresh++ }, enabled = !loading) {
                 Icon(COUIIcons.Refresh, stringResource(R.string.cw_refresh))
             }
-            // COUI 图标库里没有 flask/实验类图标，按约定退回 Tune + 文案说明。
             IconButton(onClick = openExperimental) {
-                Icon(COUIIcons.Tune, stringResource(R.string.cw_exp_entry))
+                Icon(COUIIcons.UploadCloud, stringResource(R.string.cw_exp_entry))
             }
         },
         topBarBottomContent = {

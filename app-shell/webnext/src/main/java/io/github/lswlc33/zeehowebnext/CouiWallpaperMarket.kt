@@ -64,13 +64,14 @@ import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.basic.LoadingButton
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.UploadCloud
 import io.github.suqi8.coui.kmp.icon.extended.Close
 import io.github.suqi8.coui.kmp.icon.extended.Download
 import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.FavoritesFill
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.icon.extended.Reply
-import io.github.suqi8.coui.kmp.icon.extended.Tune
+
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.InputPreference
@@ -1420,7 +1421,7 @@ fun CouiWallpaperMarketTab(
         },
         actions = {
             if (onOpenExperimental != null) IconButton(onClick = onOpenExperimental) {
-                Icon(COUIIcons.Tune, stringResource(R.string.cw_exp_entry))
+                Icon(COUIIcons.UploadCloud, stringResource(R.string.cw_exp_entry))
             }
             if (identity.isNotEmpty()) {
                 // 回复提醒入口：有未读时带角标，点开拉一次列表（原版 /me/replies）。
