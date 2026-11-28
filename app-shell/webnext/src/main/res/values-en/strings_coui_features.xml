@@ -36,8 +36,8 @@
     <string name="cf_background_hint">Notifications, battery optimization, and system permissions</string>
     <string name="cf_widgets">Home-screen widgets</string>
     <string name="cf_widgets_hint">Existing widgets and the system pin flow</string>
-    <string name="cf_inductive">Proximity key</string>
-    <string name="cf_inductive_hint">Manage proximity keys and check the connection</string>
+    <string name="cf_inductive">Inductive unlock</string>
+    <string name="cf_inductive_hint">View the version and pair a new device</string>
     <string name="cf_cast">Vehicle casting</string>
     <string name="cf_cast_hint">Connect to your vehicle and cast your phone screen</string>
     <string name="cf_need_account">Import and select an account on the home screen first.</string>

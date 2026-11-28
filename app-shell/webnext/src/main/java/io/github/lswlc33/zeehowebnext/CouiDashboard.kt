@@ -244,6 +244,8 @@ fun CouiDashboard(
                     onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
                 id == "controller" -> CouiControllerPage(repository, { popRoute() }, modifier)
                 id == "external_devices" -> CouiExternalDevicesPage(externalController, { popRoute() }, modifier)
+                id == "inductive" -> CouiInductiveUnlockPage(repository, { popRoute() },
+                    onOpenGauge = { openRoute("gauge") }, modifier = modifier)
                 id in setOf("battery", "battery_history") -> CouiBatteryPage(repository, { popRoute() }, modifier)
                 id == "ride" || rideDay != null -> CouiHistoryPage("ride", repository, { popRoute() }, modifier,
                     rideDate = rideDay,
@@ -253,7 +255,7 @@ fun CouiDashboard(
                 id in setOf("charge", "tire") -> CouiHistoryPage(id, repository, { popRoute() }, modifier)
                 // COUI 的恢复入口直接承接旧版账号、设置与历史迁移。
                 id == "recovery" -> CouiMigrationPage(repository, { popRoute() }, modifier)
-                id.isNotEmpty() -> CouiFeaturePage(id, repository, { popRoute() }, modifier, onOpen = { openRoute(it) })
+                id.isNotEmpty() -> CouiFeaturePage(id, repository, { popRoute() }, modifier)
                 // 三页放进横向 Pager：左右滑动即可切换（原版 U.bindHorizontalPages 的行为），
                 // 点底栏时通过 animateScrollToPage 同步过去，两种操作共用同一个 pagerState。
                 else -> {

@@ -36,8 +36,8 @@
     <string name="cf_background_hint">通知、电池优化与系统权限</string>
     <string name="cf_widgets">桌面小组件</string>
     <string name="cf_widgets_hint">已有小组件与系统添加入口</string>
-    <string name="cf_inductive">感应钥匙</string>
-    <string name="cf_inductive_hint">管理感应钥匙与检查连接</string>
+    <string name="cf_inductive">感应解锁</string>
+    <string name="cf_inductive_hint">查看感应解锁版本并配对新设备</string>
     <string name="cf_cast">车机投屏</string>
     <string name="cf_cast_hint">连接车辆并投送手机画面</string>
     <string name="cf_need_account">请先在主界面导入并选择账号。</string>

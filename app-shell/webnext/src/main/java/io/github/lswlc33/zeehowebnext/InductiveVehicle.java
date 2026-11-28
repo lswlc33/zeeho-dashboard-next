@@ -63,18 +63,23 @@ final class InductiveVehicle {
         if (settings != null && settings.has("bindingUserId")) {
             owner &= uid.equals(bindingUid(settings.opt("bindingUserId"))) && !uid.isEmpty();
         }
-        int v3 = mergedFlag(home, settings, "inductiveUnlocking3Flag");
-        int v2 = mergedFlag(home, settings, "inductiveUnlocking2");
-        int v1 = mergedFlag(home, settings, "inductiveUnlocking");
-        int hmi = mergedFlag(home.optJSONObject("bleStatusVO"),
-            settings == null ? null : settings.optJSONObject("bleStatusVO"), "hmiBleMacEnable");
-        int gen = v3 == 1 && hmi == 1 ? 3 : v2 == 1 ? 2 : v1 == 1 ? 1
-            : v3 == 0 && v2 == 0 && v1 == 0 ? 0 : -1;
+        int gen = resolveGeneration(home, settings);
         String name = displayString(home.has("vehicleName") ? home.opt("vehicleName") : home.opt("name"));
         return new InductiveVehicle(vin, id, uid, name,
             mac(selected(home, settings, "bluetoothAddress")),
             mac(selected(home, settings, "hmiBluetoothAddress")), gen, owner, now,
             importedMaterial(selected(home, settings, "encryptInfo")));
+    }
+
+    /** 只读车辆快照的代际字段，也供设置页选择本地按键码表。 */
+    static int resolveGeneration(JSONObject home, JSONObject settings) {
+        int v3 = mergedFlag(home, settings, "inductiveUnlocking3Flag");
+        int v2 = mergedFlag(home, settings, "inductiveUnlocking2");
+        int v1 = mergedFlag(home, settings, "inductiveUnlocking");
+        int hmi = mergedFlag(home == null ? null : home.optJSONObject("bleStatusVO"),
+            settings == null ? null : settings.optJSONObject("bleStatusVO"), "hmiBleMacEnable");
+        return v3 == 1 && hmi == 1 ? 3 : v2 == 1 ? 2 : v1 == 1 ? 1
+            : v3 == 0 && v2 == 0 && v1 == 0 ? 0 : -1;
     }
 
     /** 能力表的 isSupport 与开关值分开；3.0/未知绝不按“有蓝牙”猜成2.0。 */
