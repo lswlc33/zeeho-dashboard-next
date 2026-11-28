@@ -1,0 +1,22 @@
+// 仅按需构建隔离像素验证包；标准 Debug/Release 不包含此探针。
+// app-shell: gradlew.bat -I ../test/coui-refresh.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
+// adb -s <isolated-emulator> shell am instrument -w io.github.lswlc33.zeehocoui.refreshprobe.test/io.github.lswlc33.zeehowebnext.CouiRefreshInstrumentation
+allprojects { project ->
+    if (project.path == ':webnext') {
+        project.plugins.withId('com.android.application') {
+            def probe = new File(project.rootDir.parentFile, 'test/coui-refresh/androidTest')
+            project.android {
+                defaultConfig {
+                    testApplicationId = 'io.github.lswlc33.zeehocoui.refreshprobe.test'
+                    testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiRefreshInstrumentation'
+                }
+                buildTypes.debug.applicationIdSuffix = '.refreshprobe'
+                sourceSets.androidTest {
+                    java.setSrcDirs([probe])
+                    kotlin.setSrcDirs([probe])
+                    manifest.srcFile(new File(probe, 'AndroidManifest.xml'))
+                }
+            }
+        }
+    }
+}

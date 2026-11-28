@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -72,6 +73,8 @@ import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
 import io.github.suqi8.coui.kmp.utils.scrollEndHaptic
 import io.github.suqi8.coui.kmp.basic.PullToRefresh
+import io.github.suqi8.coui.kmp.basic.RefreshState
+import io.github.suqi8.coui.kmp.basic.rememberPullToRefreshState
 
 /** The top bar layouts a [CouiPageScaffold] can use. */
 enum class CouiTopBarStyle {
@@ -366,6 +369,7 @@ internal fun CouiPullToRefresh(
 ) {
     // 说明文字的灰色：labelSecondary 比 labelTertiary 稳一点，深色下也不会糊进背景。
     val quiet = COUITheme.colorScheme.labelSecondary
+    val pullState = rememberPullToRefreshState()
     val refreshTexts = listOf(
         androidx.compose.ui.res.stringResource(R.string.coui_pull_down),
         androidx.compose.ui.res.stringResource(R.string.coui_pull_release),
@@ -377,7 +381,10 @@ internal fun CouiPullToRefresh(
         onRefresh = onRefresh,
         modifier = modifier.fillMaxSize(),
         contentPadding = indicatorPadding,
-        color = quiet,
+        pullToRefreshState = pullState,
+        color = couiPullRefreshIndicatorColor(
+            pullState.refreshState, quiet, COUITheme.colorScheme.backgroundWithCard,
+        ),
         circleSize = 15.dp,
         refreshTexts = refreshTexts,
         refreshTextStyle = androidx.compose.ui.text.TextStyle(
@@ -388,6 +395,15 @@ internal fun CouiPullToRefresh(
         content = content,
     )
 }
+
+/**
+ * COUI 2.1.0 的胶囊用两段圆弧和两条圆头线分别绘制，半透明色会在四个接头重复叠加。
+ * 先与 Scaffold 的实际底色合成，保留单次描边的观感；不透明色在接头重叠时不再增亮。
+ * 仅适配拉过阈值的胶囊；其余阶段会自行覆盖 alpha，必须保留原始 RGB 和动画。
+ */
+internal fun couiPullRefreshIndicatorColor(
+    state: RefreshState, color: Color, background: Color,
+): Color = if (state == RefreshState.ThresholdReached) color.compositeOver(background) else color
 
 /** The page top bar, with the COUI 17 condensed-light glow when the page is recorded into [backdrop]. */
 @Composable
