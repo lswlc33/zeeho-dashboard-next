@@ -34,7 +34,6 @@ import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.LoadingButton
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
@@ -248,26 +247,29 @@ fun CouiControllerPage(repository: CouiRepository, onBack: () -> Unit, modifier:
             }
         }) {
         item(key = "connection") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup {
-                    item { BasicComponent(title = state.vehicle?.name ?: stringResource(R.string.cc_vehicle), summary = stringResource(status)) }
-                    if (editable && !busy && (!scanPermission || !bluetooth || !location || phase == "error" || reason == "selection_required")) item {
-                        TextButton(text = stringResource(when {
-                            !scanPermission -> R.string.cc_permission
-                            !bluetooth -> R.string.cc_enable_bluetooth
-                            !location -> R.string.cc_enable_location
-                            else -> R.string.cc_retry
-                        }), modifier = Modifier.fillMaxWidth(), enabled = resumed, onClick = {
-                            when {
-                                !scanPermission -> context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                                !bluetooth -> runCatching { bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
-                                !location -> context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                                else -> retryConnection()
-                            }
-                        })
+            // 重连/授权收进卡片内右对齐的独立行：通栏按钮会被 CardListGroup 的 item
+            // 压到卡片下沿，看起来和状态行黏在一起；塞进状态行末尾又会被长文案挤到换行。
+            val needsAction = editable && !busy && (!scanPermission || !bluetooth || !location ||
+                phase == "error" || reason == "selection_required")
+            CouiControllerConnectionCard(
+                title = state.vehicle?.name ?: stringResource(R.string.cc_vehicle),
+                summary = stringResource(status),
+                actionLabel = if (!needsAction) null else stringResource(when {
+                    !scanPermission -> R.string.cc_permission
+                    !bluetooth -> R.string.cc_enable_bluetooth
+                    !location -> R.string.cc_enable_location
+                    else -> R.string.cc_retry
+                }),
+                actionEnabled = resumed,
+                onAction = {
+                    when {
+                        !scanPermission -> context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        !bluetooth -> runCatching { bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+                        !location -> context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        else -> retryConnection()
                     }
-                }
-            }
+                },
+            )
         }
         item(key = "settings") {
             CouiControllerControls(voltage = voltage, current = current,
@@ -282,6 +284,26 @@ fun CouiControllerPage(repository: CouiRepository, onBack: () -> Unit, modifier:
                 if (!supported) "\n" + stringResource(R.string.cc_test_note) else "",
                 modifier = Modifier.padding(horizontal = 32.dp).padding(bottom = 16.dp),
                 style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+        }
+    }
+}
+
+/** 连接状态卡；动作收在状态行右侧，避免通栏按钮被卡片下沿压住。 */
+@Composable
+internal fun CouiControllerConnectionCard(
+    title: String, summary: String, actionLabel: String?, actionEnabled: Boolean,
+    onAction: () -> Unit, modifier: Modifier = Modifier,
+) {
+    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        CardListGroup {
+            item { BasicComponent(title = title, summary = summary) }
+            // 动作单独占一行并内缩：放状态行末尾会被挤压到换行/截断，贴卡片下沿又会显得黏在一起。
+            if (actionLabel != null) item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.End) {
+                    SmallSecondaryButton(actionLabel, enabled = actionEnabled, onClick = onAction)
+                }
+            }
         }
     }
 }
