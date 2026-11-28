@@ -1430,7 +1430,8 @@ private fun HomeRideCard(
 ) {
     HomeCardBox(modifier = modifier, onClick = onClick) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            HomeCardHead(COUIIcons.SearchDevice, stringResource(R.string.home_recent_ride))
+            // 2026-11-28 车主指定：最近骑行卡头换 Material Symbols 的 Conversion Path。
+            HomeCardHead(CouiMaterialSymbols.ConversionPath, stringResource(R.string.home_recent_ride))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeTile(stringResource(R.string.home_today), todayKm?.let { homeFormat(it) } ?: "—", null, Modifier.weight(1f))
                 HomeTile(stringResource(R.string.home_this_month), monthKm?.let { homeFormat(it) } ?: "—", null, Modifier.weight(1f))

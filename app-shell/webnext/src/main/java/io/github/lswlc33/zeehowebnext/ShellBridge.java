@@ -1043,11 +1043,6 @@ final class ShellBridge {
     }
 
     @JavascriptInterface
-    public void openMeterOta(String navigationId) {
-        activity.postOpenMeterOta(safe(navigationId));
-    }
-
-    @JavascriptInterface
     public String beginWallpaperTransfer(String navId, String vin, long frame, String specJson) {
         return activity.beginWallpaperTransfer(safe(navId), safe(vin), frame, safe(specJson));
     }

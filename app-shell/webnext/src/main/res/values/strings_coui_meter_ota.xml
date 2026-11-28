@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmota_title">OTA推送</string>
+    <string name="cmota_settings">OTA推送设置</string>
+    <string name="cmota_warn_title">危险功能，请谨慎使用</string>
+    <string name="cmota_warn_lines">- 仅支持Gemini平台仪表。\n- 需进入OTA Update模式，刷写不可逆。\n- 推送并刷写需电量≧25%、非充电、非Ready。\n- 请确认OTA包来源，不明来源的固件可能导致变砖。</string>
+    <string name="cmota_pack">选择升级包</string>
+    <string name="cmota_pick">选择文件</string>
+    <string name="cmota_ok">✔ 包自检通过</string>
+    <string name="cmota_bad">✖ 不可推送</string>
+    <string name="cmota_link">连接仪表</string>
+    <string name="cmota_scan">扫描仪表</string>
+    <string name="cmota_stop_scan">停止扫描</string>
+    <string name="cmota_stop_connect">停止连接</string>
+    <string name="cmota_disconnect">断开</string>
+    <string name="cmota_peer_connect">连接</string>
+    <string name="cmota_peer_pick">选择</string>
+    <string name="cmota_peer_car">仪表设备 · 优先连接</string>
+    <string name="cmota_peer_connected">已连接</string>
+    <string name="cmota_peer_avail">可用</string>
+    <string name="cmota_peer_none">未发现设备；确认仪表处于 OTA Update</string>
+    <string name="cmota_peer_scanning">扫描中，等待仪表发现结果…</string>
+    <string name="cmota_peer_connecting">正在连接仪表，请稍候…（可点「停止连接」取消）</string>
+    <string name="cmota_peer_found">发现 %1$d 台设备</string>
+    <string name="cmota_carinfo">车机信息</string>
+    <string name="cmota_device">设备名</string>
+    <string name="cmota_owner_addr">组主地址</string>
+    <string name="cmota_role">本机角色</string>
+    <string name="cmota_role_client">客户端（仪表是组主）</string>
+    <string name="cmota_link_none">尚未连接</string>
+    <string name="cmota_link_ok">已连接</string>
+    <string name="cmota_flash">推送与刷写</string>
+    <string name="cmota_push">推送</string>
+    <string name="cmota_ready">就绪</string>
+    <string name="cmota_phase_verify">自检中…</string>
+    <string name="cmota_phase_connect">连接仪表…</string>
+    <string name="cmota_phase_data">推送中 %1$d%%</string>
+    <string name="cmota_phase_wait">等待车机响应…</string>
+    <string name="cmota_done_push">✔ 已推送（未触发刷写）</string>
+    <string name="cmota_done_flash">✔ 已触发刷写</string>
+    <string name="cmota_done_fail">✖ 失败（详见日志）</string>
+    <string name="cmota_confirm_flash">确认推送与刷写？传输完成将自动触发刷写，不可逆。</string>
+    <string name="cmota_start">开始</string>
+    <string name="cmota_log">运行日志</string>
+    <string name="cmota_copy">复制</string>
+    <string name="cmota_copied">已复制</string>
+    <string name="cmota_leave">推送进行中</string>
+    <string name="cmota_leave_hint">离开后本页不再显示进度与结果；请保持仪表供电与 Wi-Fi 连接。</string>
+    <string name="cmota_stay">继续等待</string>
+    <string name="cmota_leave_ok">离开</string>
+    <string name="cmota_push_only">仅推包</string>
+    <string name="cmota_push_only_hint">开=只送包不刷写；关=传完触发刷写（不可逆）</string>
+</resources>
