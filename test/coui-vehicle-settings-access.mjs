@@ -38,7 +38,7 @@ private class Rows {
 }
 private data class VehicleSetting(val key: String = "unit", val bodyKind: String = "property",
     val capabilities: List<String> = listOf("UNIT"), val modelAe7: Boolean = false,
-    val noWrite: Boolean = false, val noState: Boolean = false)
+    val modelJoystick: Boolean = false, val noWrite: Boolean = false, val noState: Boolean = false)
 private data class Account(val id: String, val token: String = "synthetic-token")
 private data class Vehicle(val ownerAccountId: String = "owner")
 private data class State(val demo: Boolean = false, val accountEpoch: Long = 1, val vehicleEpoch: Long = 2,

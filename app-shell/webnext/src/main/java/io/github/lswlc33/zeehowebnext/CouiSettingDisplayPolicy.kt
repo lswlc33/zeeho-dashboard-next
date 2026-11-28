@@ -30,7 +30,7 @@ internal object CouiSettingDisplayPolicy {
             "lightEffectSetting.ecoColor", "lightEffectSetting.streetColor", "lightEffectSetting.sportColor")),
         "Battery" to Order(listOf("chargePower", "batteryInfo", "current", "lowPower", "lowPowerPhoneReminder")),
         "Smart" to Order(listOf("tireBand")),
-        "Shortcut" to Order(listOf("customButtonSingle", "customButtonLeft", "customButtonRight",
+        "Shortcut" to Order(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight",
             "customButtonCombination"), listOf("buttonTest")),
         "Recorder" to Order(listOf("drivingRecorderSetting.privacyMode")),
     )
