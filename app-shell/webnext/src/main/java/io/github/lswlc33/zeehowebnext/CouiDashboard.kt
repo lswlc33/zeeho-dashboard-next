@@ -92,6 +92,11 @@ fun CouiDashboard(
     fun popRoute() { routeHistory = CouiRoutePolicy.back(routeHistory) }
     LaunchedEffect(backgroundRequest) { if (backgroundRequest > 0) openRoute("background") }
     val context = LocalContext.current
+    // 电压/温度历史由本 App 逐包采样：只在 battery_info 收到新报文时落点，不跨账号/车辆。
+    LaunchedEffect(state.selectedVin, state.demo, state.accountEpoch, state.vehicleEpoch,
+        state.responses["battery_info"]?.receivedAt) {
+        withContext(Dispatchers.IO) { CouiBatteryTelemetryStore.record(context, state) }
+    }
     val externalController = rememberCouiExternalDeviceController(state, repository)
     val externalDevices by externalController.state.collectAsState()
     val updates = remember(context) { updateActivity(context)?.let(::CouiUpdateDialogsState) }
@@ -249,6 +254,7 @@ fun CouiDashboard(
                 id == "inductive" -> CouiInductiveUnlockPage(repository, { popRoute() },
                     onOpenGauge = { openRoute("gauge") }, modifier = modifier)
                 id in setOf("battery", "battery_history") -> CouiBatteryPage(repository, { popRoute() }, modifier)
+                id == "battery_telemetry_history" -> CouiBatteryTelemetryPage(repository, { popRoute() }, modifier)
                 id == "ride" || rideDay != null -> CouiHistoryPage("ride", repository, { popRoute() }, modifier,
                     rideDate = rideDay,
                     onOpenRideDay = { openRoute(CouiRoutePolicy.rideDay(it)) },

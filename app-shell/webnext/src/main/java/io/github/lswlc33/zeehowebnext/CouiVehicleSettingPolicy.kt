@@ -186,6 +186,13 @@ internal object CouiVehicleSettingPolicy {
         return first?.let { value(it[key]) }
     }
 
+    /** 本地电压/温度历史的采样门禁；0 ℃ 与越界值不当有效读数。 */
+    fun telemetryVoltage(value: Double?): Double? = value?.takeIf { it.isFinite() && it in 1.0..160.0 }
+    fun telemetryTemperature(value: Double?): Double? =
+        value?.takeIf { it.isFinite() && it != 0.0 && it in -50.0..150.0 }
+    fun telemetrySame(a: Double?, b: Double?, eps: Double): Boolean =
+        a == null && b == null || a != null && b != null && kotlin.math.abs(a - b) <= eps
+
     /** min/max 随车能力表变化；仅缺失/非法时沿用旧版已知范围。 */
     fun speedPresets(mode: String, minimum: String?, maximum: String?): List<Int> {
         val fallback = when (mode.lowercase()) {

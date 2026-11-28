@@ -76,4 +76,12 @@
     <string name="cb_open_records">View charging history</string>
     <string name="cb_charge_estimate_note">Estimated from charging data, for reference only</string>
     <string name="cb_ocv_soc_axis">Vertical axis: charge 0–100%</string>
+    <string name="cbt_title">Voltage &amp; temperature history</string>
+    <string name="cbt_hint">Built from battery readings sampled locally by the app. Stored on this device only, never uploaded.</string>
+    <string name="cbt_empty">No local samples yet. Keep the app running until battery readings arrive.</string>
+    <string name="cbt_refresh">Refresh</string>
+    <string name="cbt_minmax">Min %1$s · Max %2$s</string>
+    <string name="cbt_live_title">Live readings</string>
+    <string name="cbt_live_summary">Voltage %1$s V · Temp %2$s °C · Health %3$s%%</string>
+    <string name="cbt_live_hint">From the live battery report of this vehicle</string>
 </resources>

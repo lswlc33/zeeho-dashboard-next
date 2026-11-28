@@ -271,10 +271,8 @@ private val vehicleSettings = listOf(
     // 锂电车型由页面改画成 350–1750 W 每 100 W 一档 + 1900 W「无限制」滑块。
     VehicleSetting(VehicleGroup.Battery, R.string.cv_chargepower, "chargingPower", setOf("CHARGING_POWER_AE8", "CHARGING_POWER_STANDARD", "BATTERY_INFO_AND_SETTINGS"), "45", VehicleControl.Choice, bodyKind = "chargePower", version = "", dedupeKey = "chargePower"),
     VehicleSetting(VehicleGroup.Battery, R.string.cvp_phone_reminder, "lowPowerPhoneReminder", setOf("LOW_POWER_PHONE_REMIND"), "", VehicleControl.Switch, endpoint = "set_low_power_phone_remind", bodyKind = "phoneReminder", noState = true),
-    // 锂电池（按原生温度/SOH 报文判定）的实时读数：电压、温度、健康状态，均只读。
-    VehicleSetting(VehicleGroup.Battery, R.string.cb_voltage, "voltage", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "V", fromBattery = true, bodyKind = "lithiumReadout", dedupeKey = "lithiumVoltage"),
-    VehicleSetting(VehicleGroup.Battery, R.string.cb_temperature, "batteryTemp", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "℃", fromBattery = true, bodyKind = "lithiumReadout", dedupeKey = "lithiumTemp"),
-    VehicleSetting(VehicleGroup.Battery, R.string.cb_health, "soh", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "%", fromBattery = true, bodyKind = "lithiumReadout", dedupeKey = "lithiumSoh"),
+    // 锂电实时读数（电压/温度/健康）合并进「电池信息与设置」一行，标题下直接显示；
+    // 点进去还有二级菜单与 App 本地采样的电压/温度历史，不再单列三条只读行。
     // 充电信息：current/voltage/power 来自 battery_info 实时字段，只有读数、没有设置码。
     VehicleSetting(VehicleGroup.Battery, R.string.cv_charge_info, "current", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "A", fromBattery = true, dedupeKey = "chargeInfo"),
 
@@ -305,6 +303,9 @@ private fun legacyButtonLabel(value: Int): Int = when (value) {
     17 -> R.string.cv_button_17; 18 -> R.string.cv_button_18; 19 -> R.string.cv_button_19; 20 -> R.string.cv_button_20
     21 -> R.string.cv_button_21; 28 -> R.string.cv_button_28; 31 -> R.string.cv_button_31; else -> R.string.cv_button_6
 }
+
+private fun couiBatteryLiveText(value: Double?, digits: Int): String =
+    value?.let { String.format(java.util.Locale.getDefault(), "%.${digits}f", it) } ?: "—"
 
 /** Capability-gated COUI settings; every cloud write is confirmed once and verified by server read-back. */
 @Composable
@@ -339,6 +340,8 @@ fun CouiVehicleSettingsPage(
     var seatSaving by remember(vehicleIdentity) { mutableStateOf(false) }
 
     var tireBandSheet by remember(vehicleIdentity) { mutableStateOf(false) }
+    // 「电池信息与设置」二级菜单：实时读数 + 本机电压/温度历史入口。
+    var batteryInfoSheet by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandEdit by remember(vehicleIdentity) { mutableStateOf<TireBandEdit?>(null) }
     var tireBandSaving by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandError by remember(vehicleIdentity) { mutableStateOf<Int?>(null) }
@@ -749,6 +752,30 @@ fun CouiVehicleSettingsPage(
                         style = COUITheme.textStyles.bodyL)
                 }
             }
+            // 「电池信息与设置」二级菜单：三项实时读数 + App 本地电压/温度历史入口。
+            CouiBottomSheet(
+                show = batteryInfoSheet,
+                title = stringResource(R.string.cv_battery_info),
+                subtitle = stringResource(R.string.cbt_live_hint),
+                onDismiss = { batteryInfoSheet = false },
+            ) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.cbt_live_title), style = COUITheme.textStyles.headlineS)
+                        Text(stringResource(R.string.cbt_live_summary,
+                            couiBatteryLiveText(couiBatteryNativeNumber(battery, "voltage"), 1),
+                            couiBatteryLiveText(couiBatteryNativeTempC(battery), 1),
+                            couiBatteryLiveText(couiBatteryNativeSoh(battery), 0)), style = COUITheme.textStyles.bodyL)
+                    }
+                }
+                CardListGroup {
+                    item {
+                        ArrowPreference(title = stringResource(R.string.cbt_title),
+                            summary = stringResource(R.string.cbt_hint),
+                            onClick = { batteryInfoSheet = false; onOpen("battery_telemetry_history") })
+                    }
+                }
+            }
             CouiCommonTopBarSheets(
                 state = state,
                 repository = repository,
@@ -924,6 +951,10 @@ fun CouiVehicleSettingsPage(
                                         else -> null
                                     }
                                     val descriptor = when {
+                                        spec.rowKey == "batteryInfo" -> context.getString(R.string.cbt_live_summary,
+                                            couiBatteryLiveText(couiBatteryNativeNumber(battery, "voltage"), 1),
+                                            couiBatteryLiveText(couiBatteryNativeTempC(battery), 1),
+                                            couiBatteryLiveText(couiBatteryNativeSoh(battery), 0))
                                         spec.bodyKind.startsWith("speed:") -> if (usable) settingValueLabel(spec, raw, context)
                                             else context.getString(R.string.cvs_speed_not_applicable)
                                         !modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)
@@ -955,6 +986,14 @@ fun CouiVehicleSettingsPage(
                                                     }
                                                 } catch (_: Exception) { status = context.getString(R.string.ctsp_tire_read_failed) }
                                             },
+                                        )
+                                    } else if (spec.rowKey == "batteryInfo") {
+                                        // 电压/温度/健康合并到本行；点开是二级菜单（实时读数 + 本机历史入口）。
+                                        ArrowPreference(
+                                            title = stringResource(spec.title),
+                                            summary = descriptor,
+                                            enabled = usable && !loading,
+                                            onClick = { batteryInfoSheet = true },
                                         )
                                     } else if (spec.bodyKind == "ck_mode") {
                                         // 原版 local_ck_mode：独立/组合只是本页显示口径（按 VIN 存本机），
@@ -1056,17 +1095,15 @@ fun CouiVehicleSettingsPage(
                                                 } else "${draft.roundToInt()}%",
                                                 enabled = usable && !writing && !loading,
                                                 valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
-                                                    val chosen = if (spec.bodyKind == "chargePower") {
-                                                        spec.options.getOrNull(draft.roundToInt())?.first?.toFloatOrNull()
+                                                    // 功率滑块的 draft 是档位下标，但写入参数必须是瓦数本身；
+                                                    // 之前把取到的瓦数又当下标查 options，必然拿到 null 而不发请求。
+                                                    val value = if (power) {
+                                                        spec.options.getOrNull(draft.roundToInt())?.first
                                                     } else {
                                                         val increment = if (spec.key == "soundEffectSetting.soundSize") 10 else 5
-                                                        (draft / increment).roundToInt() * increment.toFloat()
+                                                        (draft / increment).roundToInt().let { (it * increment).toString() }
                                                     }
-                                                    if (chosen != null) {
-                                                        val value = if (power) spec.options.getOrNull(chosen.toInt())?.first
-                                                            else chosen.toInt().toString()
-                                                        if (value != null && value != raw) offer(spec, value)
-                                                    }
+                                                    if (value != null && value != raw) offer(spec, value)
                                                     draft = current
                                                 })
                                         }

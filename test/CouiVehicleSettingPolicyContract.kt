@@ -204,5 +204,16 @@ fun main() {
     expect(!policy.validButtonCode("142", 10000), "单键云端超界拒绝")
     println("PASS 云端按键候选与仓库值域共用生产策略")
 
+    equal(policy.telemetryVoltage(52.4), 52.4, "本地电压历史接受真实电压")
+    expect(policy.telemetryVoltage(0.0) == null, "零电压不是有效采样")
+    expect(policy.telemetryVoltage(200.0) == null, "越界电压不是有效采样")
+    equal(policy.telemetryTemperature(31.5), 31.5, "本地温度历史接受真实温度")
+    expect(policy.telemetryTemperature(0.0) == null, "0 ℃ 是未上报，不进历史")
+    expect(policy.telemetryTemperature(-60.0) == null, "越界温度不进历史")
+    expect(policy.telemetrySame(52.40, 52.43, 0.05), "同一轮重组不重复落点")
+    expect(!policy.telemetrySame(52.4, 53.2, 0.05), "读数真变化要更新采样")
+    expect(policy.telemetrySame(null, null, 0.05), "双缺测也算无变化")
+    println("PASS 本地电压/温度采样门禁")
+
     println("$assertions assertions passed; production Kotlin policy executed without Gradle/Android/network")
 }
