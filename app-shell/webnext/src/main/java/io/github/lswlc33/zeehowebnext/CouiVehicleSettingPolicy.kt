@@ -141,6 +141,14 @@ internal object CouiVehicleSettingPolicy {
         }
     }
 
+    /**
+     * 车主指定的功率滑块档位：350–1750 W 每 100 W 一档，末档 1900 W 标「无限制」。
+     * 只用于滑块刻度；本车 options 仍优先，避免用固定档位覆盖车辆实际能力。
+     */
+    val chargePowerSlideWatts: List<Int> = (350..1750 step 100).toList() + 1900
+
+    fun chargePowerStepText(watts: Int): String = if (watts == 1900) "无限制" else "$watts W"
+
     /** options 的 key 是瓦数，value 是可能不连续的档位（包括 0）；不根据位置重算档位。 */
     fun chargePowerOptions(raw: List<Pair<String, String>>): List<ChargePowerOption> {
         val valid = raw.mapNotNull { (key, gear) ->
@@ -149,8 +157,33 @@ internal object CouiVehicleSettingPolicy {
             else ChargePowerOption(watts.toInt(), gear)
         }.distinctBy { it.watts }
         return valid.sortedBy { it.watts }.ifEmpty {
-            listOf(350, 450, 550, 650, 750, 1900).mapIndexed { index, watt -> ChargePowerOption(watt, (index + 1).toString()) }
+            chargePowerSlideWatts.mapIndexed { index, watt ->
+                ChargePowerOption(watt, if (watt == 1900) "0" else (index + 1).toString())
+            }
         }
+    }
+
+    /**
+     * 锂电池以原生报文为准：电池温度（排除 0/越界）或 SOH（0–100）任一存在有效读数即按锂电展示。
+     * 不用车型白名单——同一系列存在电池类型差异，车型名不能替代报文证据。
+     */
+    fun isLithiumBattery(tempC: Double?, soh: Double?): Boolean {
+        val temp = tempC?.takeIf { it.isFinite() && it != 0.0 && it in -50.0..150.0 }
+        val health = soh?.takeIf { it.isFinite() && it > 0.0 && it <= 100.0 }
+        return temp != null || health != null
+    }
+
+    /** 电池信息里的温度/SOH 可能在 battery_info 顶层，也可能只在 batteryInfoList 首项。 */
+    fun batteryInfoNumber(root: Map<String, Any?>, key: String): Double? {
+        fun value(value: Any?): Double? = when (value) {
+            is Number -> value.toDouble().takeIf { it.isFinite() }
+            is String -> value.toDoubleOrNull()?.takeIf { it.isFinite() }
+            else -> null
+        }
+        value(root[key])?.let { return it }
+        @Suppress("UNCHECKED_CAST")
+        val first = (root["batteryInfoList"] as? List<Map<String, Any?>>)?.firstOrNull()
+        return first?.let { value(it[key]) }
     }
 
     /** min/max 随车能力表变化；仅缺失/非法时沿用旧版已知范围。 */

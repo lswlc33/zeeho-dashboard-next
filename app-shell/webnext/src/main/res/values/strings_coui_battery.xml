@@ -16,6 +16,7 @@
     <string name="cb_30d">30天</string>
     <string name="cb_soc">电量</string>
     <string name="cb_voltage">电压</string>
+    <string name="cb_temperature">电池温度</string>
     <string name="cb_current">电流</string>
     <string name="cb_power">功率</string>
     <string name="cb_no_history">暂无采样，继续正常使用后再查看。</string>
