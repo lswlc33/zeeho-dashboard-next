@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmi_title">消息</string>
+    <string name="cmi_vehicle_section">车辆消息</string>
+    <string name="cmi_read_all_confirm">将当前账号的车辆消息和壁纸回复全部标为已读，并回读核对未读数。</string>
+    <string name="cmi_read_all_verified">车辆消息和壁纸回复均已确认全部已读。</string>
+    <string name="cmi_read_all_failed">标记已读请求失败，请刷新核对后重试。</string>
+    <string name="cmi_read_all_unconfirmed">尚未确认全部已读，请刷新核对。</string>
+    <string name="cmi_load_failed">车辆消息加载失败，已保留已有记录。</string>
+    <string name="cmi_repeated_page">服务端返回了重复页，已停止继续加载。</string>
+    <string name="cmi_retry_hint">点按刷新后重试</string>
+    <string name="cmi_end">车辆消息已加载完毕</string>
+</resources>

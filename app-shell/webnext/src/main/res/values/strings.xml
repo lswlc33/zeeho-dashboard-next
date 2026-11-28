@@ -919,10 +919,6 @@
     <string name="inductive_key_debug_entry_message">调试台会把蓝牙命令白名单放开到全部 opcode，包括锁车、充电电流、远程车控这类会动车或改车端持久状态的命令。\n\n只在你确实要排查协议时进入；离开页面会自动关闭全放行并断开连接。</string>
     <string name="inductive_key_debug_entry_confirm">我了解风险，进入</string>
     <string name="inductive_key_debug_entry_cancel">取消</string>
-    <string name="meter_ota_pick">选择本地 .bin 固件</string>
-    <string name="meter_ota_wifi">打开 Wi-Fi 设置</string>
-    <string name="meter_ota_connect">读取仪表版本并准备推送</string>
-    <string name="meter_ota_back">返回仪表 OTA</string>
     <!-- 原生欢迎 / Recovery：原因只映射公开枚举，不展示异常与账号凭据。 -->
     <string name="recovery_title">欢迎使用几何面板</string>
     <string name="recovery_subtitle">先准备面板资源，再安心进入。</string>

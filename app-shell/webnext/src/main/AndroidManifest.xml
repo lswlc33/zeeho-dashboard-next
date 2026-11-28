@@ -131,11 +131,6 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
-        <activity
-            android:name=".MeterOtaActivity"
-            android:exported="false"
-            android:screenOrientation="portrait" />
-
         <!-- 钥匙管理与连接测试室分开：新页的协议写入不扩大旧诊断的权限边界。 -->
         <activity
             android:name=".InductiveKeyActivity"

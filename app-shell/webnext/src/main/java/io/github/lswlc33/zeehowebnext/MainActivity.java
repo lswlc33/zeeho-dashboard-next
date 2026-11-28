@@ -1631,15 +1631,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    void postOpenMeterOta(String navigationId) {
-        main.post(() -> {
-            if (!inductiveDocumentCurrent(panelNavigation, navigationId)) return;
-            try { startActivity(new Intent(this, MeterOtaActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)); }
-            catch (RuntimeException unavailable) {
-                android.widget.Toast.makeText(this, "无法打开仪表升级页", android.widget.Toast.LENGTH_SHORT).show();
-            }
-        });
-    }
 
     String beginInductiveSession(String navId, String vin, long frame, String mode) {
         WallpaperTransferJobs.FrozenNavigation frozen = wallpaperNavigation;

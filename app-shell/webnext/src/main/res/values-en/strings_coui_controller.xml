@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cc_title">Controller tuning</string>
+    <string name="cc_entry_supported">Voltage and current · auto connect</string>
+    <string name="cc_entry_test">Model unverified · tap to test</string>
+    <string name="cc_vehicle">Current vehicle</string>
+    <string name="cc_test_note">This model is unverified. Check controller compatibility before saving.</string>
+    <string name="cc_read_only">Try the controls here. Select a valid owned vehicle to save.</string>
+    <string name="cc_preparing">Preparing connection…</string>
+    <string name="cc_permission">Allow Bluetooth access</string>
+    <string name="cc_permission_note">Allow Bluetooth access to connect automatically.</string>
+    <string name="cc_enable_bluetooth">Enable Bluetooth</string>
+    <string name="cc_enable_location">Enable Location</string>
+    <string name="cc_location_note">This Android version needs Location enabled to find the vehicle.</string>
+    <string name="cc_retry">Reconnect</string>
+    <string name="cc_no_devices">Vehicle not found. Move closer and check that it is powered on.</string>
+    <string name="cc_not_readings">These are targets to save, not current readings. Park first and match the vehicle’s rated specifications.</string>
+    <string name="cc_voltage_steps">48 V · 60 V · 72 V</string>
+    <string name="cc_current_steps">50–120 A · Factory</string>
+    <string name="cc_nitro_preset">Nitro preset</string>
+    <string name="cc_save">Save</string>
+    <string name="cc_confirm_title">Save controller settings</string>
+    <string name="cc_confirm_body">Vehicle: %3$s\nTarget: %1$s / %2$s\nConnected: %4$s\nPark first and check the device and vehicle ratings.</string>
+    <string name="cc_sent">Settings command sent</string>
+    <string name="cc_sent_note">Command sent. Check the result on the vehicle. Factory adjusts the current option only; it does not reset the vehicle.</string>
+    <string name="cc_scanning">Finding vehicle…</string>
+    <string name="cc_connecting">Connecting to vehicle…</string>
+    <string name="cc_ready">Connected · ready to save</string>
+    <string name="cc_writing">Sending…</string>
+    <string name="cc_error">Connection incomplete. Try again.</string>
+    <string name="cc_bluetooth_unavailable">Enable Bluetooth to connect automatically.</string>
+    <string name="cc_transport_busy">Another vehicle feature is using Bluetooth. Try again shortly.</string>
+    <string name="cc_identity_changed">Vehicle or account changed. Reconnect to continue.</string>
+    <string name="cc_scan_failed">Vehicle not found. Move closer and try again.</string>
+    <string name="cc_timeout">Connection timed out. Move closer and try again.</string>
+    <string name="cc_write_uncertain">Send result unconfirmed. Check the vehicle before saving again.</string>
+    <string name="cc_select_characteristic">This controller is not compatible with saving settings yet.</string>
+    <string name="cc_ble_error">Action incomplete. Check the vehicle before reconnecting.</string>
+</resources>

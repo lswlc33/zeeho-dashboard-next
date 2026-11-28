@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -32,6 +34,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -77,6 +88,9 @@ internal fun CouiVehicleArtStage(
     /** 完全没有任何素材时的占位；不传就画一句「图片未下发或加载失败」。 */
     emptyContent: (@Composable () -> Unit)? = null,
     framing: VehicleArtFraming = VehicleArtFraming.Centered,
+    /** 只有首页传入；设置页继续只展示和操作模型。 */
+    doubleTapIdentity: Any? = null,
+    onDoubleTap: (() -> Unit)? = null,
 ) {
     val modelUrl = style.modelUrl
     val use3d = style.use3d && modelUrl.isNotBlank()
@@ -91,7 +105,10 @@ internal fun CouiVehicleArtStage(
     // 从静态立绘切回 3D（或换模型）时会重建 WebView，状态必须回到「加载中」。
     LaunchedEffect(use3d, modelUrl, attempt) { if (use3d) status = ModelStatus.Loading }
 
-    Box(modifier, contentAlignment = Alignment.Center) {
+    val gestureIdentity = listOf(doubleTapIdentity, vin, style, attempt)
+    // 3D 上不挂 Compose 手势节点：原生观察器只旁听，旋转等事件仍全部交给 WebView。
+    val gestureModifier = rememberVehicleArtDoubleTapModifier(gestureIdentity, onDoubleTap, observePointers = !use3d)
+    Box(modifier.then(gestureModifier), contentAlignment = Alignment.Center) {
         if (!use3d) {
             val local = style.localPicFile
             when {
@@ -128,6 +145,8 @@ internal fun CouiVehicleArtStage(
             vin = vin,
             onStatus = { settle(it) },
             modifier = Modifier.fillMaxSize(),
+            doubleTapIdentity = gestureIdentity,
+            onDoubleTap = onDoubleTap,
         )
         if (showStatusOverlay && status !is ModelStatus.Ready) {
             ModelStageStatus(
@@ -137,6 +156,100 @@ internal fun CouiVehicleArtStage(
             )
         }
     }
+}
+
+/** 静态图只在 Final pass 观察；滚动/翻页已消费的事件不能再拼成双击。 */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun rememberVehicleArtDoubleTapModifier(
+    identity: Any?,
+    onDoubleTap: (() -> Unit)?,
+    observePointers: Boolean = true,
+): Modifier {
+    val policy = rememberVehicleDoubleTapPolicy(identity, onDoubleTap != null)
+    val latest by rememberUpdatedState(onDoubleTap)
+    val host = LocalView.current
+    val mounted = remember(policy) { booleanArrayOf(true) }
+    DisposableEffect(policy) {
+        onDispose { mounted[0] = false; policy.reset() }
+    }
+    if (onDoubleTap == null) return Modifier
+    val label = stringResource(R.string.cg_title)
+    val accessible = Modifier.semantics {
+        customActions = listOf(CustomAccessibilityAction(label) {
+            latest?.let { it(); true } ?: false
+        })
+    }
+    if (!observePointers) return accessible
+    return accessible.pointerInput(policy) {
+        try {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                    val change = event.changes.singleOrNull()
+                    if (change == null || change.isConsumed ||
+                        change.position.x < 0 || change.position.x >= size.width ||
+                        change.position.y < 0 || change.position.y >= size.height) {
+                        policy.reset()
+                        continue
+                    }
+                    // 包含批量历史采样，避免快速拖出再拖回被误当成短按。
+                    for (sample in change.historical) {
+                        if (sample.position.x < 0 || sample.position.x >= size.width ||
+                            sample.position.y < 0 || sample.position.y >= size.height) policy.reset()
+                        else policy.onEvent(identity, CouiVehicleDoubleTapPolicy.MOVE, sample.uptimeMillis,
+                            1, change.id.value, sample.position.x, sample.position.y)
+                    }
+                    val action = when {
+                        change.pressed && !change.previousPressed -> CouiVehicleDoubleTapPolicy.DOWN
+                        !change.pressed && change.previousPressed -> CouiVehicleDoubleTapPolicy.UP
+                        else -> CouiVehicleDoubleTapPolicy.MOVE
+                    }
+                    if (policy.onEvent(identity, action, change.uptimeMillis, 1,
+                            change.id.value, change.position.x, change.position.y)) {
+                        val accepted = latest
+                        // 抬起先完整交给底层，再进行页面导航；卸载/停用后的排队任务作废。
+                        host.post { if (mounted[0] && latest != null && host.isAttachedToWindow) accepted?.invoke() }
+                    }
+                }
+            }
+        } finally { policy.reset() }
+    }
+}
+
+@Composable
+private fun rememberVehicleDoubleTapPolicy(identity: Any?, enabled: Boolean): CouiVehicleDoubleTapPolicy {
+    val context = LocalContext.current
+    val timing = LocalViewConfiguration.current
+    val platform = remember(context) { ViewConfiguration.get(context) }
+    return remember(identity, enabled, timing, platform) {
+        CouiVehicleDoubleTapPolicy(timing.longPressTimeoutMillis, timing.doubleTapMinTimeMillis,
+            timing.doubleTapTimeoutMillis, platform.scaledTouchSlop.toFloat(), platform.scaledDoubleTapSlop.toFloat())
+    }
+}
+
+/** 纯旁听：返回值只表示识别成功，调用方的 OnTouchListener 仍始终返回 false。 */
+private fun observeVehicleArtTouch(
+    policy: CouiVehicleDoubleTapPolicy,
+    identity: Any?,
+    event: MotionEvent,
+    width: Int,
+    height: Int,
+): Boolean {
+    fun outside(x: Float, y: Float) = x < 0 || x >= width || y < 0 || y >= height
+    if (event.pointerCount != 1 || outside(event.x, event.y)) {
+        policy.reset()
+        return false
+    }
+    for (index in 0 until event.historySize) {
+        val x = event.getHistoricalX(index)
+        val y = event.getHistoricalY(index)
+        if (outside(x, y)) policy.reset()
+        else policy.onEvent(identity, CouiVehicleDoubleTapPolicy.MOVE, event.getHistoricalEventTime(index),
+            1, event.getPointerId(0).toLong(), x, y)
+    }
+    return policy.onEvent(identity, event.actionMasked, event.eventTime, event.pointerCount,
+        event.getPointerId(0).toLong(), event.x, event.y)
 }
 
 internal enum class VehicleArtFraming { Centered, Hero }
@@ -387,14 +500,20 @@ private fun ModelViewerHost(
     vin: String,
     onStatus: (ModelStatus) -> Unit,
     modifier: Modifier = Modifier,
+    doubleTapIdentity: Any? = null,
+    onDoubleTap: (() -> Unit)? = null,
 ) {
     val latest by rememberUpdatedState(onStatus)
+    val gesture = rememberVehicleDoubleTapPolicy(listOf(doubleTapIdentity, url, attempt, vin), onDoubleTap != null)
+    val latestGesture by rememberUpdatedState(gesture)
+    val latestIdentity by rememberUpdatedState(doubleTapIdentity)
+    val latestDoubleTap by rememberUpdatedState(onDoubleTap)
     // key：地址或重试次数变了就整节点重建；旧 WebView 在对应的 DisposableEffect 里销毁，
     // 不留僵尸渲染进程（否则重试几次就是几个 WebView 在后台吃内存）。
     key(url, attempt) {
         val holder = remember { arrayOfNulls<WebView>(1) }
         DisposableEffect(Unit) {
-            onDispose { destroySafely(holder[0]); holder[0] = null }
+            onDispose { latestGesture.reset(); destroySafely(holder[0]); holder[0] = null }
         }
         AndroidView(
             modifier = modifier,
@@ -470,6 +589,20 @@ private fun ModelViewerHost(
                             android.util.Log.i("CouiVehicleModel", message.message() + " @" + message.lineNumber())
                             return true
                         }
+                    }
+                    setOnTouchListener { view, event ->
+                        val observer = latestGesture
+                        val capturedIdentity = latestIdentity
+                        val accepted = latestDoubleTap
+                        if (accepted == null) observer.reset()
+                        else if (observeVehicleArtTouch(observer, capturedIdentity, event, view.width, view.height)) {
+                            view.post {
+                                if (holder[0] === view && view.isAttachedToWindow && latestGesture === observer &&
+                                    latestIdentity == capturedIdentity && latestDoubleTap != null) accepted()
+                            }
+                        }
+                        // 绝不消费 DOWN/MOVE/UP：保留原有 model-viewer 相机与滚动协商。
+                        false
                     }
                     holder[0] = this
                     loadDataWithBaseURL(BASE_URL, modelViewerHtml(url), "text/html", "utf-8", null)

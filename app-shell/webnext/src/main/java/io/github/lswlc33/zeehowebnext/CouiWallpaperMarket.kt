@@ -208,15 +208,6 @@ private data class MarketAuthor(
     val following: Boolean,
 )
 
-/** 一条回复提醒：GET /me/replies 的 items[]。 */
-private data class MarketReply(
-    val id: Long,
-    val read: Boolean,
-    val wallpaperId: String,
-    val author: String,
-    val content: String,
-)
-
 private data class MarketPlan(val manifest: MarketManifest, val files: Map<String, String>)
 
 /** 已捕获的「我的账号 + 车辆属主 + 车辆」三元组；上传只允许用属主凭据。 */
@@ -560,6 +551,46 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
 }
 
 private fun marketText(body: ByteArray): String = String(body, StandardCharsets.UTF_8)
+
+/** 仅暴露收件箱所需的窄边界，不将市场的车辆上传类型或会话暴露出去。 */
+internal fun couiMarketInboxBase(context: Context): String = MarketApi(context) { false }.base()
+
+internal fun couiMarketInboxTransport(
+    context: Context,
+    base: String,
+    token: String,
+    isCurrent: () -> Boolean,
+): CouiMarketInboxTransport {
+    val api = MarketApi(context, isCurrent)
+    fun checkCurrent() {
+        if (!isCurrent()) throw CancellationException("STALE_MARKET_INBOX")
+    }
+    return object : CouiMarketInboxTransport {
+        override suspend fun load(): CouiMarketInboxSnapshot = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+            checkCurrent()
+            val raw = api.replies(base, token)
+            checkCurrent()
+            val unread = raw.opt("unread")?.toString()?.toLongOrNull()
+            require(unread != null && unread in 0..Int.MAX_VALUE.toLong())
+            val rows = raw.optJSONArray("items") ?: throw IllegalArgumentException("INVALID_MARKET_INBOX")
+            val replies = (0 until rows.length()).map { index ->
+                val row = rows.optJSONObject(index) ?: throw IllegalArgumentException("INVALID_MARKET_REPLY")
+                val id = row.opt("id")?.toString()?.toLongOrNull()
+                require(id != null && id > 0 && row.has("read_at"))
+                CouiMarketReply(id, !row.isNull("read_at"), row.optString("wallpaper_id"),
+                    row.optString("author_name"), row.optString("content"))
+            }
+            CouiMarketInboxSnapshot(replies, unread.toInt())
+        }
+        override suspend fun markRead(id: Long) {
+            kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                checkCurrent()
+                api.markReplyRead(base, token, id)
+                checkCurrent()
+            }
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // JSON 解析
@@ -911,9 +942,6 @@ private class MarketUi {
     var pending by mutableStateOf<MarketPending?>(null)
     var pendingDelete by mutableStateOf<MarketItem?>(null)
     var author by mutableStateOf<MarketAuthor?>(null)
-    var replies by mutableStateOf<List<MarketReply>>(emptyList())
-    var repliesUnread by mutableIntStateOf(0)
-    var repliesOpen by mutableStateOf(false)
     /** 作者作品列表：0=发布的作品 1=收藏的作品（原版 /users/{id}/wallpapers?type=）。 */
     var authorTab by mutableIntStateOf(0)
     var authorWorks by mutableStateOf<List<MarketItem>>(emptyList())
@@ -963,6 +991,8 @@ fun CouiWallpaperMarketTab(
 ) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
+    val replyInbox = LocalCouiMarketInbox.current
+    var repliesOpen by remember(state.account?.id, state.accountEpoch) { mutableStateOf(false) }
     val nativeSession = rememberWallpaperSession(state)
     val vehicleIdentity = listOf(state.account, state.vehicle?.ownerAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch, nativeSession?.epoch, nativeSession?.vehicleEpoch)
     val ui = remember(vehicleIdentity) { MarketUi() }
@@ -1198,30 +1228,6 @@ fun CouiWallpaperMarketTab(
         }
     }
 
-    /** 回复提醒列表：进页面时拉一次，未读数取服务端 unread。 */
-    fun loadReplies() {
-        scope.launch {
-            runCatching {
-                val frame = marketCaptureFrame(context, repository)
-                    ?: throw MarketHalt(R.string.mk_need_vehicle)
-                val raw = withContext(Dispatchers.IO) { api.replies(api.base(), frame.account.token) }
-                val items = raw.optJSONArray("items")
-                ui.replies = (0 until (items?.length() ?: 0)).mapNotNull { index ->
-                    items?.optJSONObject(index)?.let { row ->
-                        MarketReply(
-                            id = row.optLong("id", 0L),
-                            read = !row.isNull("read_at"),
-                            wallpaperId = row.optString("wallpaper_id"),
-                            author = row.optString("author_name"),
-                            content = row.optString("content"),
-                        )
-                    }
-                }.filter { it.id > 0 }
-                ui.repliesUnread = raw.optInt("unread", 0)
-            }
-        }
-    }
-
     /** 超管删除：不可恢复，删完立即刷新列表。普通用户不应看到入口。 */
     fun adminRemove(item: MarketItem) {
         if (ui.saving) return
@@ -1418,8 +1424,8 @@ fun CouiWallpaperMarketTab(
             }
             if (identity.isNotEmpty()) {
                 // 回复提醒入口：有未读时带角标，点开拉一次列表（原版 /me/replies）。
-                IconButton(onClick = { ui.repliesOpen = true; loadReplies() }) {
-                    BadgeBox(badge = { Badge(visible = ui.repliesUnread > 0) }) {
+                IconButton(onClick = { repliesOpen = true; replyInbox?.refresh() }) {
+                    BadgeBox(badge = { Badge(visible = (replyInbox?.unreadCount ?: 0) > 0) }) {
                         Icon(COUIIcons.Email, stringResource(R.string.mk_replies))
                     }
                 }
@@ -1594,48 +1600,14 @@ fun CouiWallpaperMarketTab(
                     }
                 }
             }
-            // 回复提醒面板：列出别人对你作品的回复，点一条标记已读。
+            // 与全局信封共享账号收件箱；逐条已读失败时保留面板和明确状态。
             CouiBottomSheet(
-                show = ui.repliesOpen,
+                show = repliesOpen,
                 title = stringResource(R.string.mk_replies)
-                    + if (ui.repliesUnread > 0) " · " + stringResource(R.string.mk_replies_unread, ui.repliesUnread) else "",
-                onDismiss = { ui.repliesOpen = false },
-            ) {
-                if (ui.replies.isEmpty()) {
-                    Text(stringResource(R.string.mk_replies_empty), style = COUITheme.textStyles.bodyM,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp))
-                } else {
-                    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-                        CardListGroup {
-                            ui.replies.forEach { reply ->
-                                item(key = "reply-${reply.id}") {
-                                    BasicComponent(
-                                        title = reply.author.ifBlank { stringResource(R.string.mk_anonymous) },
-                                        summary = reply.content,
-                                        startBadge = !reply.read,
-                                        onClick = {
-                                            if (!reply.read) {
-                                                scope.launch {
-                                                    runCatching {
-                                                        val frame = marketCaptureFrame(context, repository)
-                                                        if (frame != null) withContext(Dispatchers.IO) {
-                                                            api.markReplyRead(api.base(), frame.account.token, reply.id)
-                                                        }
-                                                    }
-                                                    ui.repliesOpen = false
-                                                    loadReplies()
-                                                }
-                                            } else {
-                                                ui.repliesOpen = false
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                    + if ((replyInbox?.unreadCount ?: 0) > 0) " · " +
+                        stringResource(R.string.mk_replies_unread, replyInbox?.unreadCount ?: 0) else "",
+                onDismiss = { repliesOpen = false },
+            ) { CouiWallpaperRepliesSection() }
             // 详情面板（原版全屏 sheet）
             CouiBottomSheet(
                 show = currentDetail != null,

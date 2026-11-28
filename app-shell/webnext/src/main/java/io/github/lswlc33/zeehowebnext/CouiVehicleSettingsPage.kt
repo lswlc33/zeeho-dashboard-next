@@ -113,6 +113,8 @@ private data class VehicleSetting(
     val supportParents: Set<String> = emptySet(),
     val bodyKind: String = "property",
     val modelAe7: Boolean = false,
+    /** Joystick 车型（AE7 / AE4 MY25）专属行：自定义按键的独立/组合入口，非 Joystick 车型置灰。 */
+    val modelJoystick: Boolean = false,
     val version: String = "v2",
     /** 只读行：云端写入指令还没实测到（或本来就没有写通道），只展示当前值，不画点不动的开关。 */
     val noWrite: Boolean = false,
@@ -149,6 +151,18 @@ private data class PendingVehicleWrite(
     val accountEpoch: Long,
     val vehicleEpoch: Long,
 )
+
+/** 快捷方式组首行的「独立/组合」显示口径（原版 local_ck_mode），按 VIN 存本机、不写车机。 */
+internal object CkModeStore {
+    private const val PREFS = "coui_ck_mode"
+    fun isCombo(context: android.content.Context, vin: String): Boolean =
+        vin.isNotBlank() && context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .getString("ck_mode_$vin", null) == CouiVehicleSettingPolicy.CkMode.Combo.key
+    fun write(context: android.content.Context, vin: String, combo: Boolean): Boolean =
+        vin.isNotBlank() && context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+            .putString("ck_mode_$vin", if (combo) CouiVehicleSettingPolicy.CkMode.Combo.key
+            else CouiVehicleSettingPolicy.CkMode.Independent.key).commit()
+}
 
 /**
  * 设置页里全部行，**一条一条对着** dashboard/public/js/model.js 的 SET_ROWS 与 EXTRA_ROWS 抄下来。
@@ -242,9 +256,11 @@ private val vehicleSettings = listOf(
 
     // ---- 快捷方式设置（原版 CUSTOM_KEY_SET 与 AE7 的 CUSTOM_BUTTON_* 同属 `shortcut` 组） ----
     VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_single, "customButtonSingle", setOf("CUSTOM_KEY_SET"), "142", VehicleControl.Choice, supportParents = setOf("CUSTOM_KEY_SET")),
-    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_left, "customButtonLeft", setOf("CUSTOM_BUTTON_LEFT", "CUSTOM_BUTTON_HIGH"), "136", VehicleControl.Choice, modelAe7 = true),
-    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_right, "customButtonRight", setOf("CUSTOM_BUTTON_RIGHT", "CUSTOM_BUTTON_HIGH"), "137", VehicleControl.Choice, modelAe7 = true),
-    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_combo, "customButtonCombination", setOf("CUSTOM_BUTTON_COMBINATION", "CUSTOM_BUTTON_HIGH"), "149", VehicleControl.Choice, modelAe7 = true),
+    // Joystick 车型（AE7 / AE4 MY25）按官方 App 流程：先选独立/组合——独立设左/右，组合设一个组合键。
+    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_ck_mode, "ckMode", emptySet(), "", VehicleControl.Choice, bodyKind = "ck_mode", dedupeKey = "ckMode"),
+    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_left, "customButtonLeft", setOf("CUSTOM_BUTTON_LEFT", "CUSTOM_BUTTON_HIGH"), "136", VehicleControl.Choice, modelJoystick = true),
+    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_right, "customButtonRight", setOf("CUSTOM_BUTTON_RIGHT", "CUSTOM_BUTTON_HIGH"), "137", VehicleControl.Choice, modelJoystick = true),
+    VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_combo, "customButtonCombination", setOf("CUSTOM_BUTTON_COMBINATION", "CUSTOM_BUTTON_HIGH"), "149", VehicleControl.Choice, modelJoystick = true),
     VehicleSetting(VehicleGroup.Shortcut, R.string.cvp_button_test, "customButtonSingle", emptySet(), "142", VehicleControl.Choice, bodyKind = "button_test", dedupeKey = "buttonTest"),
 
     // ---- 电池与充电：读写行均保留，充电功率优先展示。----
@@ -265,10 +281,12 @@ private val vehicleSettings = listOf(
 )
 
 private fun buttonLabel(value: Int): Int = when (value) {
-    7 -> R.string.cv_button_7; 1 -> R.string.cv_button_1; 3 -> R.string.cv_button_3; 19 -> R.string.cv_button_19
-    10 -> R.string.cv_button_10; 20 -> R.string.cv_button_20; 31 -> R.string.cv_button_31; 5 -> R.string.cv_button_5
-    9 -> R.string.cv_button_9; 11 -> R.string.cv_button_11; 12 -> R.string.cv_button_12; 13 -> R.string.cv_button_13
-    14 -> R.string.cv_button_14; 28 -> R.string.cv_button_28; 21 -> R.string.cv_button_21; else -> R.string.cv_button_6
+    1 -> R.string.cv_button_1; 2 -> R.string.cv_button_2; 3 -> R.string.cv_button_3; 4 -> R.string.cv_button_4
+    5 -> R.string.cv_button_5; 6 -> R.string.cv_button_6; 7 -> R.string.cv_button_7; 8 -> R.string.cv_button_8
+    9 -> R.string.cv_button_9; 10 -> R.string.cv_button_10; 11 -> R.string.cv_button_11; 12 -> R.string.cv_button_12
+    13 -> R.string.cv_button_13; 14 -> R.string.cv_button_14; 15 -> R.string.cv_button_15; 16 -> R.string.cv_button_16
+    17 -> R.string.cv_button_17; 18 -> R.string.cv_button_18; 19 -> R.string.cv_button_19; 20 -> R.string.cv_button_20
+    21 -> R.string.cv_button_21; 28 -> R.string.cv_button_28; 31 -> R.string.cv_button_31; else -> R.string.cv_button_6
 }
 
 /** Capability-gated COUI settings; every cloud write is confirmed once and verified by server read-back. */
@@ -302,7 +320,6 @@ fun CouiVehicleSettingsPage(
     var seatVisibility by remember(vehicleIdentity) { mutableStateOf<CouiVehicleSettingPolicy.SeatVisibility?>(null) }
     var seatDraft by remember(vehicleIdentity) { mutableStateOf<SeatVisibilityEdit?>(null) }
     var seatSaving by remember(vehicleIdentity) { mutableStateOf(false) }
-    var ae4SheetOpen by remember(vehicleIdentity) { mutableStateOf(false) }
 
     var tireBandSheet by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandEdit by remember(vehicleIdentity) { mutableStateOf<TireBandEdit?>(null) }
@@ -346,7 +363,6 @@ fun CouiVehicleSettingsPage(
         // 极速入口只认本次成功回读，刷新失败后不得继续借用上次读数放行。
         speedReadValid = false
         home = null
-        ae4SheetOpen = false
         try {
             val (items, info, vehicleHome, powers) = coroutineScope {
                 val itemsRequest = async { repository.call("vehicle_set_items") }
@@ -395,8 +411,7 @@ fun CouiVehicleSettingsPage(
     }
 
     val confirmedModel = home?.optString("vehicleType").orEmpty()
-    val ae4Available = CouiTireSpeedPolicy.editable(localIdentity) &&
-        CouiVehicleSettingPolicy.ae4ControllerSupported(confirmedModel)
+    val controllerSupported = CouiVehicleSettingPolicy.controllerSupported(confirmedModel)
 
     fun supported(spec: VehicleSetting): Boolean {
         if (spec.bodyKind.startsWith("speed:")) return !state.demo && !sharedVehicle &&
@@ -410,6 +425,8 @@ fun CouiVehicleSettingsPage(
         // 仍属 AE7 专属的双电动力、灯效等行保留车型门禁，充电不限车型。
         // 注意不再据此「整行隐藏」——用户要求全显后置灰。
         if (spec.modelAe7 && !CouiVehicleSettingPolicy.isAe7(confirmedModel)) return false
+        // Joystick 车型的独立/组合按键行同口径置灰；模式行的可见性由 customKeyRowVisible 统一过滤。
+        if (spec.modelJoystick && !CouiVehicleSettingPolicy.isJoystick(confirmedModel)) return false
         // 管理面板没有单独的开关回读；由导航目标负责自己的接口和二次确认。
         if (spec.bodyKind in setOf("share", "nfc")) {
             val reportedSupport = capabilities.filter { it.optString("functionCode") in spec.capabilities }
@@ -572,7 +589,13 @@ fun CouiVehicleSettingsPage(
     // 用户反馈（选项跳动 + 应该全显后置灰）：不再按能力「隐藏」整行，而是**默认渲染全部选项**，
     // 数据回来后再把不受支持的项置灰（enabled=false）。这样进页面时结构稳定、不会忽然多出一堆行。
     // 去重用 rowKey：同一个车机字段（powerMode / chargingPower）在界面上是两个不同设置，不能合并。
-    val allByGroup = vehicleSettings.map { resolveVehicleSetting(it, capabilities, chargeOptions, context) }
+    // 例外是 Joystick 车型（AE7 / AE4 MY25）的自定义按键：独立/组合按官方 App 流程**整组切换显隐**
+    // （原版 local_ck_mode 同口径：模式只是本页显示偏好，按 VIN 存本机、不下发车机）。
+    val joystickModel = CouiVehicleSettingPolicy.isJoystick(confirmedModel)
+    var ckModeCombo by remember(vin) { mutableStateOf(CkModeStore.isCombo(context, vin)) }
+    val allByGroup = vehicleSettings
+        .filter { CouiVehicleSettingPolicy.customKeyRowVisible(it.rowKey, joystickModel, ckModeCombo, state.demo) }
+        .map { resolveVehicleSetting(it, capabilities, chargeOptions, context) }
         .distinctBy(VehicleSetting::rowKey).groupBy(VehicleSetting::group).mapValues { (group, rows) ->
             CouiSettingDisplayPolicy.vehicleRows(group.name, rows, VehicleSetting::rowKey)
         }
@@ -621,8 +644,6 @@ fun CouiVehicleSettingsPage(
                     }
                 },
             )
-            CouiAe4ControllerOptionsSheet(show = ae4SheetOpen && ae4Available && !loading,
-                onDismiss = { ae4SheetOpen = false })
             val tireEdit = tireBandEdit
             var frontRange by remember(tireEdit, tireBandSheet) {
                 mutableStateOf((tireEdit?.front ?: CouiTireSpeedPolicy.defaultBand).let { it.low.toFloat()..it.high.toFloat() })
@@ -775,7 +796,7 @@ fun CouiVehicleSettingsPage(
         // （投屏/壁纸/固件、自定义音效），必须照常显示，否则这些二级入口会跟着消失。
         fun extraEntries(group: VehicleGroup): Int = when (group) {
             VehicleGroup.Key -> 1
-            VehicleGroup.Ride -> if (ae4Available) 1 else 0
+            VehicleGroup.Ride -> 1
             VehicleGroup.Meter -> 3
             VehicleGroup.Sound -> 1
             VehicleGroup.Smart -> 1
@@ -821,13 +842,15 @@ fun CouiVehicleSettingsPage(
                                     val raw = valueOf(spec)
                                     // 展示策略只解释门禁；可用性仍完全取自原有 supported/offer 判定。
                                     val usable = supported(spec)
-                                    val actionOnly = spec.noState || spec.bodyKind in setOf("nfc", "share", "tire_band", "button_test")
+                                    val actionOnly = spec.noState || spec.bodyKind in setOf("nfc", "share", "tire_band", "button_test", "ck_mode")
                                     val missing = !actionOnly && !CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind)
                                     val reported = capabilities.filter { it.optString("functionCode") in spec.capabilities }
                                     val denied = reported.isNotEmpty() && reported.all {
                                         it.opt("isSupport") == false || it.opt("isSupportSetting") == false
                                     }
-                                    val modelAllowed = state.demo || !spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(confirmedModel)
+                                    val modelAllowed = state.demo ||
+                                        (!spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(confirmedModel)) &&
+                                        (!spec.modelJoystick || CouiVehicleSettingPolicy.isJoystick(confirmedModel))
                                     val issue = CouiSettingDisplayPolicy.issue(
                                         shared = !state.demo && sharedVehicle && spec.bodyKind in setOf("share", "nfc"),
                                         loaded = values != null || spec.bodyKind == "tire_band",
@@ -890,6 +913,24 @@ fun CouiVehicleSettingsPage(
                                                         tireBandSheet = true
                                                     }
                                                 } catch (_: Exception) { status = context.getString(R.string.ctsp_tire_read_failed) }
+                                            },
+                                        )
+                                    } else if (spec.bodyKind == "ck_mode") {
+                                        // 原版 local_ck_mode：独立/组合只是本页显示口径（按 VIN 存本机），
+                                        // 切换不写车机；下面的左/右/组合键行随模式整组显隐。
+                                        OverlayDropdownPreference(
+                                            items = listOf(stringResource(R.string.cv_ck_mode_independent),
+                                                stringResource(R.string.cv_ck_mode_combo)),
+                                            selectedIndex = if (ckModeCombo) 1 else 0,
+                                            title = stringResource(spec.title),
+                                            summary = stringResource(R.string.cv_ck_mode_hint),
+                                            enabled = !loading && !writing,
+                                            onSelectedIndexChange = { index ->
+                                                val combo = index == 1
+                                                if (combo != ckModeCombo) {
+                                                    ckModeCombo = combo
+                                                    CkModeStore.write(context, vin, combo)
+                                                }
                                             },
                                         )
                                     } else if (spec.bodyKind in setOf("share", "nfc")) {
@@ -989,7 +1030,8 @@ fun CouiVehicleSettingsPage(
                                 // 原版把「车机投屏 / 车机壁纸 / 仪表固件」放在仪表设置组内，
                                 // 「自定义音效」放在音效组内（model.js 的 local_* 行）。这里按同一归属追加。
                                 when (group) {
-                                    VehicleGroup.Key -> item(key = "local-seat-visibility") {
+                                    VehicleGroup.Key -> {
+                                        item(key = "local-seat-visibility") {
                                         val mode = seatVisibility
                                         ArrowPreference(
                                             title = stringResource(R.string.cvs_seat_title),
@@ -1004,17 +1046,20 @@ fun CouiVehicleSettingsPage(
                                                 } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode)
                                             },
                                         )
+                                        }
+                                        // 感应钥匙原来只在「我的」页的功能表里，设置页补一条同归属入口。
+                                        item(key = "inductive-keys") {
+                                            ArrowPreference(
+                                                title = stringResource(R.string.cf_inductive),
+                                                summary = stringResource(R.string.cf_inductive_hint),
+                                                enabled = state.vehicle != null && !state.demo,
+                                                onClick = { onOpen("inductive") },
+                                            )
+                                        }
                                     }
-                                    VehicleGroup.Ride -> if (ae4Available) item(key = "local-ae4-controller") {
-                                        ArrowPreference(
-                                            title = stringResource(R.string.cvs_ae4_title),
-                                            summary = stringResource(R.string.cvs_ae4_readonly),
-                                            enabled = !loading,
-                                            onClick = {
-                                                if (repository.state.value.tireBandIdentity() == localIdentity) ae4SheetOpen = true
-                                            },
-                                        )
-                                    } else Unit
+                                    VehicleGroup.Ride -> item(key = "local-controller") {
+                                        CouiControllerEntry(supported = controllerSupported, onOpen = { onOpen("controller") })
+                                    }
                                     VehicleGroup.Meter -> {
                                         item(key = "action-cast") { ArrowPreference(title = stringResource(R.string.cm_cast_title),
                                             summary = stringResource(R.string.cv_tool_cast_hint), onClick = { onOpen("cast") }) }
@@ -1056,18 +1101,19 @@ fun CouiVehicleSettingsPage(
 }
 
 /** 每个分组对应的图标（原版 group-head .gi 里那组线性图标）。 */
+// 组图标 2026-11-28 按车主指定换 Material Symbols（车主列了九组；音效/快捷方式/行车记录仪保持 COUI 图标）。
 private fun groupIcon(group: VehicleGroup) = when (group) {
-    VehicleGroup.Key -> COUIIcons.Lock
-    VehicleGroup.Ride -> COUIIcons.Tune
-    VehicleGroup.Assist -> COUIIcons.Tune
-    VehicleGroup.Safety -> COUIIcons.Lock
-    VehicleGroup.Sensor -> COUIIcons.Layers
-    VehicleGroup.Meter -> COUIIcons.Settings
+    VehicleGroup.Key -> CouiMaterialSymbols.Key
+    VehicleGroup.Ride -> CouiMaterialSymbols.CarGear
+    VehicleGroup.Assist -> CouiMaterialSymbols.AssistantNavigation
+    VehicleGroup.Safety -> CouiMaterialSymbols.ShieldLock
+    VehicleGroup.Sensor -> CouiMaterialSymbols.Accessible
+    VehicleGroup.Meter -> CouiMaterialSymbols.Speed4Progress
     VehicleGroup.Sound -> COUIIcons.VolumeUp
-    VehicleGroup.Light -> COUIIcons.Settings
+    VehicleGroup.Light -> CouiMaterialSymbols.Lightstrip
     VehicleGroup.Shortcut -> COUIIcons.Settings
-    VehicleGroup.Battery -> COUIIcons.Timer
-    VehicleGroup.Smart -> COUIIcons.Settings
+    VehicleGroup.Battery -> CouiMaterialSymbols.EvStation
+    VehicleGroup.Smart -> CouiMaterialSymbols.TireRepair
     VehicleGroup.Recorder -> COUIIcons.Settings
 }
 
@@ -1155,10 +1201,12 @@ private fun resolveVehicleSetting(
             it.watts.toString() to context.getString(R.string.cvp_watts, it.watts)
         })
     }
-    if (spec.group == VehicleGroup.Shortcut && spec.bodyKind != "button_test") {
+    if (spec.group == VehicleGroup.Shortcut && spec.bodyKind !in setOf("button_test", "ck_mode")) {
         val combination = spec.command == "149"
         val table = capabilities.firstOrNull { it.optString("functionCode") == "CUSTOM_BUTTON_LOW" }?.optJSONObject("customButtonCodeList")
-        val groups = if (combination) listOf("buttonTypeCombination") else listOf("customButtonSingle", "buttonTypeLongPress")
+        // 2026-11-28 车主验收：组合键也按同一份 23 项功能码表展示——云端三组都取（官方回报优先），本地补足。
+        val groups = if (combination) listOf("buttonTypeCombination", "customButtonSingle", "buttonTypeLongPress")
+            else listOf("customButtonSingle", "buttonTypeLongPress")
         val cloud = groups.flatMap { group ->
             val items = table?.optJSONArray(group)
             if (items == null) emptyList() else (0 until items.length()).mapNotNull { index ->
@@ -1170,7 +1218,7 @@ private fun resolveVehicleSetting(
                 CouiVehicleSettingPolicy.ButtonAction(number, name)
             }
         }
-        val actions = CouiVehicleSettingPolicy.buttonActions(cloud, combination)
+        val actions = CouiVehicleSettingPolicy.buttonActions(cloud)
             .filter { CouiVehicleSettingPolicy.validButtonCode(spec.command, it.value) }
         return spec.copy(options = actions.map { it.value.toString() to 0 }, optionLabels = actions.mapIndexed { index, action ->
             action.value.toString() to if (action.fromCloud) action.label.ifBlank {
@@ -1527,28 +1575,5 @@ private fun CouiSeatVisibilitySheet(
             positive = DialogButtonBarAction(stringResource(R.string.cvs_save_local),
                 enabled = edit != null && edit.mode != current && !saving, recommended = true, onClick = onSave),
         )
-    }
-}
-
-/** 旧版只有 BLE 配置写入，没有已证实的参数回读；这里只迁移入口与已知档位。 */
-@Composable
-private fun CouiAe4ControllerOptionsSheet(show: Boolean, onDismiss: () -> Unit) {
-    CouiBottomSheet(show = show, title = stringResource(R.string.cvs_ae4_title),
-        subtitle = stringResource(R.string.cvs_ae4_hint), onDismiss = onDismiss) {
-        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            CardListGroup {
-                item(key = "voltage") {
-                    BasicComponent(title = stringResource(R.string.cvs_ae4_voltage),
-                        summary = CouiVehicleSettingPolicy.ae4VoltageOptions.joinToString(" / ") { "$it V" })
-                }
-                item(key = "current") {
-                    val factory = stringResource(R.string.cvs_ae4_factory)
-                    BasicComponent(title = stringResource(R.string.cvs_ae4_current),
-                        summary = CouiVehicleSettingPolicy.ae4CurrentOptions.joinToString(" / ") {
-                            if (it == null) factory else "$it A"
-                        })
-                }
-            }
-        }
     }
 }

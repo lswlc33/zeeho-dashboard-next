@@ -115,6 +115,9 @@ fun CouiDashboard(
     }
     val controller = rememberCouiThemeController(themeMode, accentKey)
     val snackbar = remember { SnackbarHostState() }
+    // 账号级收件箱由 Dashboard 持有一次，首页、我的页和壁纸市场共用同一份快照。
+    val messageInbox = rememberCouiMessageInbox(repository, state)
+    val marketInbox = rememberCouiMarketInbox(repository, foregroundOpen)
     val scope = rememberCoroutineScope()
     BackHandler(route.isNotEmpty()) { popRoute() }
     LaunchedEffect(repository) { repository.initialize() }
@@ -143,6 +146,8 @@ fun CouiDashboard(
             LocalCouiAppFeedback provides snackbar,
             io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides true,
             io.github.suqi8.coui.kmp.squircle.LocalSquircleEnabled provides true,
+            LocalCouiMessageInbox provides messageInbox,
+            LocalCouiMarketInbox provides marketInbox,
         ) {
         val isDark = COUITheme.colorScheme.isDark
         DisposableEffect(isDark) { onDarkChanged(isDark); onDispose {} }
@@ -180,6 +185,10 @@ fun CouiDashboard(
                 id == "location" -> CouiLocationPage(state, onBack = { popRoute() }, modifier = modifier)
                 id == "audio_market" -> CouiAudioMarketPage(repository, { popRoute() }, modifier)
                 id == "audio" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier, onOpenMarket = { openRoute("audio_market") })
+                // 仪表固件 = 本地 OTA 包推送页（车主 2026-11-28 指定替换在线固件信息页）。
+                id == "ota" -> CouiMeterOtaPage(onBack = { popRoute() }, modifier = modifier,
+                    onOpen = { openRoute(it) })
+                id == "ota_settings" -> CouiMeterOtaSettingsPage(onBack = { popRoute() }, modifier = modifier)
                 id == "cast" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier)
                 id == "notification_history" -> CouiNotificationHistoryPage(state.demo, { popRoute() }, modifier)
                 id in setOf("background", "notifications", "widgets") -> CouiSystemPage(id, repository, { popRoute() }, modifier)
@@ -233,6 +242,7 @@ fun CouiDashboard(
                     themeMode = themeMode, accentKey = accentKey,
                     onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
                     onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
+                id == "controller" -> CouiControllerPage(repository, { popRoute() }, modifier)
                 id == "external_devices" -> CouiExternalDevicesPage(externalController, { popRoute() }, modifier)
                 id in setOf("battery", "battery_history") -> CouiBatteryPage(repository, { popRoute() }, modifier)
                 id == "ride" || rideDay != null -> CouiHistoryPage("ride", repository, { popRoute() }, modifier,
@@ -325,8 +335,9 @@ fun CouiDashboard(
                 if (route.isEmpty()) {
                     val itemColors = FloatingNavigationBarDefaults.itemColors(selectedColor = COUITheme.colorScheme.primary)
                     FloatingNavigationBar(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
-                        FloatingNavigationBarItem(tab == 0, { tab = 0 }, COUIIcons.Home, stringResource(R.string.coui_home), colors = itemColors)
-                        FloatingNavigationBarItem(tab == 1, { tab = 1 }, COUIIcons.Settings, stringResource(R.string.coui_settings), colors = itemColors)
+                        // 底部导航图标 2026-11-28 起按车主指定换 Material Symbols（爱车=车踏板、车辆设置=齿轮）。
+                        FloatingNavigationBarItem(tab == 0, { tab = 0 }, CouiMaterialSymbols.BikeScooter, stringResource(R.string.coui_home), colors = itemColors)
+                        FloatingNavigationBarItem(tab == 1, { tab = 1 }, CouiMaterialSymbols.Settings, stringResource(R.string.coui_settings), colors = itemColors)
                         FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(R.string.coui_me), colors = itemColors)
                     }
                 }

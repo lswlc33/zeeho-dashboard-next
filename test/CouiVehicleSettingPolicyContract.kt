@@ -26,9 +26,15 @@ fun main() {
     for (model in listOf("", "AE4", "AE4MAX2", "AE4MAX2+ Pro", "AE4SE", "AE4PRO2+", "AE7")) {
         expect(!policy.ae4ControllerSupported(model), "不按 AE4 家族或近似型号放行：$model")
     }
+    for (model in listOf("AE4 MAX2+", "AE4 SE+", "ae6", "AE6 2026", "AE6 昔涟", "昔涟")) {
+        expect(policy.controllerSupported(model), "用户开放车型入口高亮：$model")
+    }
+    for (model in listOf("", "AE4", "AE7", "AE4MAX2", "AE4SE")) {
+        expect(!policy.controllerSupported(model), "其他车型保持灰显调试入口：$model")
+    }
     equal(policy.ae4VoltageOptions, listOf(48, 60, 72), "旧版电压平台")
     equal(policy.ae4CurrentOptions, listOf(50, 60, 70, 80, 90, 100, 110, 120, null), "旧版电流档位和单独的原厂档")
-    println("PASS 四种坐垫显示档位、AE7 极速门禁及 AE4 只读参数选项")
+    println("PASS 四种坐垫显示档位、AE7 极速门禁及 AE4/AE6 控制器目标选项")
 
     // 2026-11-25 本车 7=TCS、13=动能回收，与本地 7=信息组、13=FCW 不同。
     val actions = policy.buttonActions(listOf(
@@ -36,15 +42,46 @@ fun main() {
         CouiVehicleSettingPolicy.ButtonAction(13, "动能回收设置"),
         CouiVehicleSettingPolicy.ButtonAction(33, "解锁 座垫"),
         CouiVehicleSettingPolicy.ButtonAction(7, "长按重复项"),
-    ), combination = false)
+    ))
     equal(actions.take(3).map { it.value to it.label }, listOf(7 to "TCS 设置", 13 to "动能回收设置", 33 to "解锁 座垫"), "云端顺序/标签/码值不可被本地覆盖")
     expect(actions.none { it.value in listOf(5, 11, 3) }, "同名异码与坐/座垫别名不得保留错误本地动作")
     equal(actions.count { it.value == 7 }, 1, "single/longPress 按码去重")
     expect(actions.filter { it.fromCloud }.size == 3 && actions.any { !it.fromCloud && it.value == 31 }, "云端之外仍补未覆盖本地候选")
-    equal(policy.buttonActions(emptyList(), true).map { it.value }, listOf(20,21,6,31), "组合键使用独立码表")
-    equal(policy.buttonActions(emptyList(), false).size, 14, "云端空表使用已知单键表")
-    expect(policy.buttonActions(listOf(CouiVehicleSettingPolicy.ButtonAction(99, "解锁\u3000座垫")), false).none { it.value == 3 }, "中文全角空格也按旧版归一去重")
-    println("PASS 云端优先及两类按键表")
+    equal(policy.buttonActions(emptyList()).size, 23, "云端空表使用 2026-11-28 的 23 项功能码表")
+    expect(policy.buttonActions(listOf(CouiVehicleSettingPolicy.ButtonAction(99, "解锁\u3000座垫"))).none { it.value == 3 }, "中文全角空格也按旧版归一去重")
+    // 2026-11-28 车主给定的 23 项功能码表：顺序与码值照单全收，3/8 两码同为「解锁坐垫」；单键与组合键共用。
+    val local23 = policy.buttonActions(emptyList())
+    equal(local23.map { it.value },
+        listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 28, 31), "本地码表顺序与车主列表一致")
+    equal(local23.filter { it.value == 3 || it.value == 8 }.map { it.label }, listOf("解锁坐垫", "解锁坐垫"), "3 与 8 官方同为解锁坐垫")
+    for (code in listOf(2, 4, 6, 8, 15, 16, 17, 18, 21)) expect(local23.any { it.value == code }, "新增功能码 $code 在表")
+    println("PASS 云端优先与 23 项功能码表（单键/组合键共用）")
+
+    // Joystick 车型（AE7 / AE4 MY25）判定与独立/组合显隐（原版 local_ck_mode 口径 + 2026-11-28 车主验收）。
+    for (model in listOf("AE7 Pro", " ae7pro ", "AE7", "AE4MY25", "AE4 My25")) {
+        expect(policy.isJoystick(model), "Joystick 车型：$model")
+    }
+    for (model in listOf("", "AE5i Pro", "AE4", "AE4MAX2+", "AE4SE+", "AE6", "AE4MY2")) {
+        expect(!policy.isJoystick(model), "非 Joystick 车型：$model")
+    }
+    equal(CouiVehicleSettingPolicy.CkMode.fromKey("combo"), CouiVehicleSettingPolicy.CkMode.Combo, "组合存储码回读")
+    equal(CouiVehicleSettingPolicy.CkMode.fromKey("independent"), CouiVehicleSettingPolicy.CkMode.Independent, "独立存储码回读")
+    equal(CouiVehicleSettingPolicy.CkMode.fromKey(null), CouiVehicleSettingPolicy.CkMode.Independent, "缺省独立")
+    equal(CouiVehicleSettingPolicy.CkMode.fromKey("junk"), CouiVehicleSettingPolicy.CkMode.Independent, "未知值不切组合")
+    // AE7 独立：模式行 + 左/右 + 测试；组合：模式行 + 组合键 + 测试；单键行只属于非 Joystick；
+    // 非 Joystick 直接隐藏左/右/组合键与模式行入口（车主 2026-11-28 令），演示模式保留全部行。
+    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination", "buttonTest")
+        .filter { policy.customKeyRowVisible(it, joystick = true, combo = false, demo = false) },
+        listOf("ckMode", "customButtonLeft", "customButtonRight", "buttonTest"), "Joystick 独立模式显隐")
+    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination", "buttonTest")
+        .filter { policy.customKeyRowVisible(it, joystick = true, combo = true, demo = false) },
+        listOf("ckMode", "customButtonCombination", "buttonTest"), "Joystick 组合模式显隐")
+    equal(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination", "buttonTest")
+        .filter { policy.customKeyRowVisible(it, joystick = false, combo = false, demo = false) },
+        listOf("customButtonSingle", "buttonTest"), "非 Joystick 隐藏左/右/组合键与模式行，只留单键与测试入口")
+    expect(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonCombination")
+        .all { policy.customKeyRowVisible(it, joystick = false, combo = true, demo = true) }, "演示模式保留全部行")
+    println("PASS Joystick 车型判定与独立/组合显隐")
 
     val watts = policy.chargePowerOptions((200..1200 step 100).map { it.toString() to if (it == 1200) "0" else ((it-100)/100).toString() })
     equal(watts.map { it.watts }, (200..1200 step 100).toList(), "本车11档不能被AE7六档覆盖")

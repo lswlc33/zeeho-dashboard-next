@@ -17,6 +17,40 @@ internal object CouiVehicleSettingPolicy {
 
     fun isAe7(model: String): Boolean = normalizedModel(model).startsWith("AE7")
 
+    /** Joystick 车型（AE7 / AE4 MY25）：自定义按键走「独立/组合」模式行，不是 AE5i 的单键入口。 */
+    fun isJoystick(model: String): Boolean {
+        val normalized = normalizedModel(model)
+        return normalized.startsWith("AE7") || normalized.startsWith("AE4MY25")
+    }
+
+    /** 独立/组合只是本页显示口径（车机没有模式字段，原版 local_ck_mode 同口径），按 VIN 存本机、不下发。 */
+    enum class CkMode(val key: String) {
+        Independent("independent"), Combo("combo");
+
+        companion object {
+            fun fromKey(key: String?): CkMode = if (key == Combo.key) Combo else Independent
+        }
+    }
+
+    /**
+     * Joystick 自定义按键的显示口径（复刻原版 ckVisible + 2026-11-28 车主验收）：
+     * 模式行只属于 Joystick 车型；组合模式只显示组合键，独立模式只显示左/右；
+     * 单键行只属于非 Joystick 车型——AE7 实测 136 一次写 left/single/longPress，同一颗键不再单列；
+     * 非 Joystick 车型直接隐藏左/右/组合键入口（2026-11-28 车主令，不再置灰展示）。
+     * 演示模式保留全部行供查看。
+     */
+    fun customKeyRowVisible(rowKey: String, joystick: Boolean, combo: Boolean, demo: Boolean): Boolean {
+        if (demo) return true
+        return when (rowKey) {
+            "ckMode" -> joystick
+            "buttonTest" -> true
+            "customButtonSingle" -> !joystick
+            "customButtonLeft", "customButtonRight" -> joystick && !combo
+            "customButtonCombination" -> joystick && combo
+            else -> true
+        }
+    }
+
     /** 三档分别要求车型、明确支持及本档成功回读；一个有效档位不能放行其它档。 */
     fun modeTopSpeedSupported(model: String, capabilitySupported: Boolean, current: String): Boolean =
         isAe7(model) && capabilitySupported && canEditValue(current, "speed:")
@@ -24,6 +58,12 @@ internal object CouiVehicleSettingPolicy {
     fun ae4ControllerSupported(model: String): Boolean = when (normalizedModel(model)) {
         "AE4MAX2+", "AE4SE+" -> true
         else -> false
+    }
+
+    /** 用户指定开放 AE6 昔涟系列；这只控制入口样式，不代表实车兼容性已验证。 */
+    fun controllerSupported(model: String): Boolean {
+        val normalized = normalizedModel(model)
+        return ae4ControllerSupported(model) || normalized.startsWith("AE6") || normalized.startsWith("昔涟")
     }
 
     // 旧版可选档位，不是设备当前参数；null 代表原厂档。
@@ -59,23 +99,25 @@ internal object CouiVehicleSettingPolicy {
     }
 
     // 中文名称仅作云端 functionName 的跨语言去重标识；本地项的显示文字由页面资源提供。
+    // 2026-11-28 车主给定的 23 项功能码表（与官方 App/AE4 MY25 一致）：1/2 拆分 Hello、
+    // 新增 4 截图、6 ACC、8 解锁坐垫、15 导航、16 录屏、17 极速限制、18 熄屏、21 切换曲目；
+    // 3 与 8 都是「解锁坐垫」，官方码表本来就两码同名，照单保留。
+    // 车主验收补充：组合键也按同一份 23 项表展示（2026-11-28 原版 4 项组合表的口径作废）。
     val singleButtonActions = listOf(
-        7 to "切换信息组", 1 to "Hello 音效", 3 to "解锁坐垫", 19 to "陡坡缓降",
-        10 to "媒体音量静音", 20 to "音量增减", 31 to "无操作", 5 to "TCS 设置",
-        9 to "车辆音效静音", 11 to "动能回收设置", 12 to "BSD 设置", 13 to "FCW 设置",
-        14 to "RCW 设置", 28 to "音乐播放",
+        1 to "Hello音效1", 2 to "Hello音效2", 3 to "解锁坐垫", 4 to "截图", 5 to "TCS设置",
+        6 to "ACC车距调节", 7 to "切换信息组", 8 to "解锁坐垫", 9 to "车辆音效静音", 10 to "媒体音量静音",
+        11 to "动能回收设置", 12 to "BSD灵敏度", 13 to "FCW前方碰撞预警灵敏度", 14 to "RCW后方碰撞预警灵敏度",
+        15 to "导航", 16 to "录屏", 17 to "极速限制", 18 to "熄屏", 19 to "陡坡缓降强度",
+        20 to "媒体音量调节", 21 to "切换曲目", 28 to "音乐播放/暂停", 31 to "无操作",
     ).map { (value, label) -> ButtonAction(value, label) }
-    val comboButtonActions = listOf(20 to "媒体音量调节", 21 to "音乐切歌", 6 to "ACC 车距调节", 31 to "无操作")
-        .map { (value, label) -> ButtonAction(value, label) }
 
-    /** 云端保留顺序与码值；single/longPress 重复的码只取首项，本地同时按码和名字避重。 */
-    fun buttonActions(cloud: List<ButtonAction>, combination: Boolean): List<ButtonAction> {
+    /** 云端保留顺序与码值；重复码只取首项，本地同时按码和名字避重；单键/组合键共用同一份 23 项表。 */
+    fun buttonActions(cloud: List<ButtonAction>): List<ButtonAction> {
         fun normalized(label: String) = label.filterNot(Char::isWhitespace).replace("坐垫", "座垫")
         val unique = cloud.filter { it.value >= 0 }.distinctBy { it.value }.map { it.copy(fromCloud = true) }
-        val local = if (combination) comboButtonActions else singleButtonActions
         val codes = unique.map { it.value }.toSet()
         val names = unique.map { normalized(it.label) }.toSet()
-        return unique + local.filter { it.value !in codes && normalized(it.label) !in names }
+        return unique + singleButtonActions.filter { it.value !in codes && normalized(it.label) !in names }
     }
 
     /** options 的 key 是瓦数，value 是可能不连续的档位（包括 0）；不根据位置重算档位。 */
