@@ -193,6 +193,7 @@ public final class CastService extends Service implements
     private volatile String tier = CastTiers.DEFAULT_TIER;
     private volatile int retries;
     private volatile boolean projectionReady;
+    private volatile long projectionReceipt;
     private volatile java.util.function.BooleanSupplier ownerCurrent;
 
     private CastProfile profile;
@@ -357,14 +358,20 @@ public final class CastService extends Service implements
 
     /** 把 Activity 的屏幕录制授权结果交给服务（Android 14 要求先有前台服务再采集）。 */
     public static boolean deliverProjectionResult(Context context, int resultCode, Intent data) {
-        if (resultCode != Activity.RESULT_OK || data == null) return false;
+        return deliverProjectionResultWithReceipt(context, resultCode, data) != 0L;
+    }
+
+    /** 回执只表示结果已交付；调用方必须等待同一回执的采集授权真正就绪。 */
+    public static long deliverProjectionResultWithReceipt(Context context, int resultCode, Intent data) {
+        if (resultCode != Activity.RESULT_OK || data == null) return 0L;
         pendingProjectionScope = applicationScope(context, "cast-projection-" + java.util.UUID.randomUUID());
         pendingProjectionEpoch = appLogDiagnosticsEpoch();
+        long delivery = projectionDeliverySerial.incrementAndGet();
         Intent intent = new Intent(context, CastService.class).setAction(ACTION_PROJECTION_RESULT);
         intent.putExtra(EXTRA_RESULT_CODE, resultCode);
         intent.putExtra(EXTRA_RESULT_DATA, data);
-        intent.putExtra(EXTRA_DELIVERY_SERIAL, projectionDeliverySerial.incrementAndGet());
-        return startCompat(context, intent);
+        intent.putExtra(EXTRA_DELIVERY_SERIAL, delivery);
+        return startCompat(context, intent) ? delivery : 0L;
     }
 
     private static boolean startCompat(Context context, Intent intent) {
@@ -393,6 +400,13 @@ public final class CastService extends Service implements
     public static boolean isProjectionReady() {
         CastService current = instance;
         return current != null && current.projectionReady && current.projection != null;
+    }
+
+    /** 不得把旧授权的 ready 状态当成本次交付已经就绪。 */
+    public static boolean isProjectionReady(long receipt) {
+        CastService current = instance;
+        return receipt != 0L && current != null && current.projectionReceipt == receipt
+                && current.projectionReady && current.projection != null;
     }
 
     /* ================= 屏幕录制授权 ================= */
@@ -450,6 +464,7 @@ public final class CastService extends Service implements
             };
             // 必须在唯一一次 createVirtualDisplay 前注册，注册失败也要结束授权而非带病继续。
             projection.registerCallback(projectionCallback, mainHandler);
+            projectionReceipt = delivery;
             displayCreated = false;
             recordRun("projection-ready", new JSONObject());
             emitStatus();
@@ -469,6 +484,7 @@ public final class CastService extends Service implements
         MediaProjection current = projection;
         projection = null;
         projectionReady = false;
+        projectionReceipt = 0L;
         displayCreated = false;
         MediaProjection.Callback callback = projectionCallback;
         projectionCallback = null;

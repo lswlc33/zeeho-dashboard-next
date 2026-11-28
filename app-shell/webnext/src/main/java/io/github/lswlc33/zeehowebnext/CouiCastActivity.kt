@@ -73,14 +73,20 @@ import java.util.concurrent.atomic.AtomicLong
 
 class CouiCastActivity : ComponentActivity() {
     private enum class WifiAction { AUTO, START }
-    private data class WifiRequest(val action: WifiAction, val owner: NativeStore.Session)
+    private data class WifiRequest(val action: WifiAction, val owner: NativeStore.Session, val tier: String? = null)
     private data class Feedback(val message: Int)
 
     private var feedback by mutableStateOf<Feedback?>(null, referentialEqualityPolicy())
-    private var confirmOwner by mutableStateOf<NativeStore.Session?>(null)
+    private var startStage by mutableStateOf(CouiCastStartFlow.Stage.IDLE)
+    private val startFlow = CouiCastStartFlow<NativeStore.Session>(
+        ownerCurrent = { !isFinishing && !isDestroyed && NativeStore.sameVehicle(this, it) },
+        onStageChanged = { startStage = it },
+    )
+    private var consentRequest: CouiCastStartFlow.Request<NativeStore.Session>? = null
     private var pendingConsent by mutableStateOf(false)
     private var ownsProjection by mutableStateOf(false)
     private var projectionOwner: NativeStore.Session? = null
+    private var projectionReceipt = 0L
     private var deliveredAt = 0L
     private var observedProjection = false
     private var wifiRequest: WifiRequest? = null
@@ -102,26 +108,35 @@ class CouiCastActivity : ComponentActivity() {
         syncVehicle()
         if (request.owner !== vehicleScope || (request.action == WifiAction.AUTO && manualMode)) return@registerForActivityResult
         if (ZeehoCastShell.hasPermissions(this)) {
-            if (request.action == WifiAction.AUTO) connectWifi() else requestStart()
+            if (request.action == WifiAction.AUTO) connectWifi() else request.tier?.let(::requestStart)
         } else report(R.string.cm_permissions_denied, "wifi-permissions-denied")
     }
     private val projection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val request = consentRequest
+        consentRequest = null
         if (!pendingConsent || isFinishing || isDestroyed) return@registerForActivityResult
         pendingConsent = false
-        if (!NativeStore.sameVehicle(this, projectionOwner)) {
-            projectionOwner = null
-            report(R.string.cmc_vehicle_changed, "projection-owner-changed")
+        syncVehicle()
+        if (request == null || !startFlow.isCurrent(request)) return@registerForActivityResult
+        val receipt = if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            CastService.deliverProjectionResultWithReceipt(this, result.resultCode, result.data)
+        } else 0L
+        if (receipt == 0L) {
+            cancelStart(request)
+            report(R.string.cm_projection_denied, "projection-consent-not-delivered")
             return@registerForActivityResult
         }
-        ownsProjection = result.resultCode == Activity.RESULT_OK && result.data != null &&
-            CastService.deliverProjectionResult(this, result.resultCode, result.data)
+        if (!startFlow.delivered(request)) {
+            CastService.stopSession(this)
+            return@registerForActivityResult
+        }
+        ownsProjection = true
+        projectionReceipt = receipt
+        projectionOwner = request.owner
         deliveredAt = SystemClock.elapsedRealtime()
         observedProjection = false
-        if (ownsProjection) CastService.record("projection-consent-delivered", JSONObject())
-        else {
-            projectionOwner = null
-            report(R.string.cm_projection_denied, "projection-consent-not-delivered")
-        }
+        CastService.record("projection-consent-delivered", JSONObject())
+        continueStart()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -167,6 +182,8 @@ class CouiCastActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        startFlow.cancel()
+        consentRequest = null
         pendingConsent = false
         wifiRequest = null
         releaseAutoLink()
@@ -193,14 +210,15 @@ class CouiCastActivity : ComponentActivity() {
             profile = null
             wifiReady = false
             autoAfterLookup = null
-            confirmOwner = null
+            val hadPendingStart = startFlow.busy || pendingConsent
+            startFlow.cancel()
             feedback = null
             if (ownsProjection) {
                 CastService.stopSession(this)
                 ownsProjection = false
                 projectionOwner = null
-                report(R.string.cmc_vehicle_changed, "projection-owner-changed")
             }
+            if (hadPendingStart) report(R.string.cmc_vehicle_changed, "projection-owner-changed")
         }
         profileLoading = current.vehicleReady()
         vehicleScope = current
@@ -223,10 +241,10 @@ class CouiCastActivity : ComponentActivity() {
         if (handoff) previous?.detachConnectedWifi() else previous?.stop()
     }
 
-    private fun requestWifiPermissions(action: WifiAction) {
+    private fun requestWifiPermissions(action: WifiAction, tier: String? = null) {
         val owner = vehicleScope ?: return
         if (wifiRequest != null) return
-        wifiRequest = WifiRequest(action, owner)
+        wifiRequest = WifiRequest(action, owner, tier)
         try { permissions.launch(ZeehoCastShell.missingPermissions(this)) }
         catch (_: RuntimeException) {
             wifiRequest = null
@@ -256,7 +274,7 @@ class CouiCastActivity : ComponentActivity() {
     }
 
     private fun connectWifi() {
-        if (isFinishing || CastService.isSessionActive() || autoPending || manualMode) return
+        if (isFinishing || CastService.isSessionActive() || startFlow.busy || pendingConsent || autoPending || manualMode) return
         syncVehicle()
         val owner = vehicleScope ?: return
         val target = profile ?: run {
@@ -314,30 +332,41 @@ class CouiCastActivity : ComponentActivity() {
         link.connectWifi(target, serial)
     }
 
-    private fun requestProjection() {
-        if (pendingConsent || ownsProjection || CastService.isSessionActive() || CastService.isProjectionReady()) return
-        syncVehicle()
+    private fun requestProjection(request: CouiCastStartFlow.Request<NativeStore.Session>) {
+        if (pendingConsent || !startFlow.isCurrent(request)) return
+        if (ownsProjection && NativeStore.sameVehicle(this, projectionOwner) && CastService.isProjectionReady(projectionReceipt)) {
+            continueStart()
+            return
+        }
+        if (ownsProjection) {
+            CastService.stopSession(this)
+            ownsProjection = false
+            projectionOwner = null
+        }
         val manager = getSystemService(MediaProjectionManager::class.java)
         if (manager == null) {
+            cancelStart(request)
             report(R.string.cm_projection_denied, "projection-manager-unavailable")
             return
         }
-        projectionOwner = vehicleScope
+        if (!startFlow.awaitConsent(request)) return
+        consentRequest = request
         pendingConsent = true
         CastService.record("projection-consent-requested", JSONObject())
         try { projection.launch(manager.createScreenCaptureIntent()) }
         catch (_: RuntimeException) {
             pendingConsent = false
-            projectionOwner = null
+            consentRequest = null
+            cancelStart(request)
             report(R.string.cm_projection_denied, "projection-consent-unavailable")
         }
     }
 
-    private fun checkStart(requestPermissions: Boolean): CastProfile? {
+    private fun checkStart(requestPermissions: Boolean, tier: String? = null): CastProfile? {
         if (CastService.isSessionActive()) return null
         val target = currentProfile() ?: return null
         if (!ZeehoCastShell.hasPermissions(this)) {
-            if (requestPermissions) requestWifiPermissions(WifiAction.START)
+            if (requestPermissions) requestWifiPermissions(WifiAction.START, tier)
             else report(R.string.cm_permissions_denied, "cast-wifi-permissions-missing")
             return null
         }
@@ -345,28 +374,51 @@ class CouiCastActivity : ComponentActivity() {
             report(R.string.cmc_wifi_unverified, "cast-target-wifi-required")
             return null
         }
-        if (!ownsProjection || !CastService.isProjectionReady()) {
-            val awaiting = pendingConsent || ownsProjection
-            report(if (awaiting) R.string.cmc_projection_waiting else R.string.cmc_projection_needed,
-                if (awaiting) "cast-projection-pending" else "cast-projection-required")
-            return null
-        }
         return target
     }
 
-    private fun requestStart() {
-        if (checkStart(requestPermissions = true) != null) confirmOwner = vehicleScope
+    private fun requestStart(tier: String) {
+        if (startFlow.busy || pendingConsent || wifiRequest != null || autoPending || autoAfterLookup != null) return
+        if (checkStart(requestPermissions = true, tier = tier) == null) return
+        vehicleScope?.let { startFlow.begin(it, tier) }
     }
 
-    private fun beginCast(tier: String, captured: NativeStore.Session) {
-        if (!NativeStore.sameVehicle(this, captured)) {
+    private fun confirmStart(request: CouiCastStartFlow.Request<NativeStore.Session>) {
+        if (!startFlow.confirm(request)) return
+        if (checkStart(requestPermissions = false) == null) {
+            cancelStart(request)
+            return
+        }
+        requestProjection(request)
+    }
+
+    private fun continueStart() {
+        val request = startFlow.takeStart(ownsProjection && CastService.isProjectionReady(projectionReceipt)) ?: return
+        beginCast(request)
+    }
+
+    private fun cancelStart(request: CouiCastStartFlow.Request<NativeStore.Session>? = startFlow.request) {
+        if (!startFlow.cancel(request)) return
+        if (ownsProjection && !CastService.isSessionActive()) CastService.stopSession(this)
+        ownsProjection = false
+        projectionOwner = null
+        // Keep an outstanding system result occupied until its callback drains; never reuse it for a newer request.
+    }
+
+    private fun beginCast(request: CouiCastStartFlow.Request<NativeStore.Session>) {
+        val captured = request.owner
+        if (!startFlow.isCurrent(request)) {
             syncVehicle()
             report(R.string.cmc_vehicle_changed, "cast-owner-changed")
             return
         }
-        val target = checkStart(requestPermissions = false) ?: return
+        val target = checkStart(requestPermissions = false)
+        if (target == null) {
+            cancelStart(request)
+            return
+        }
         val options = JSONObject().put("profile", target.toJson()).put("requireConnectedTarget", true)
-            .put("captureSource", "screen").put("frameFormat", "traditional").put("tier", tier)
+            .put("captureSource", "screen").put("frameFormat", "traditional").put("tier", request.tier)
         val started = CastService.startSession(this, options.toString()) {
             NativeStore.receiptState(captured) == 1
         }
@@ -374,9 +426,12 @@ class CouiCastActivity : ComponentActivity() {
             releaseAutoLink(handoff = true)
             ownsProjection = false
             projectionOwner = null
+            startFlow.cancel(request)
+            CastService.record("cast-start-accepted", JSONObject())
+        } else {
+            cancelStart(request)
+            report(R.string.cm_cast_failed, "cast-start-rejected")
         }
-        if (started) CastService.record("cast-start-accepted", JSONObject())
-        else report(R.string.cm_cast_failed, "cast-start-rejected")
     }
 
     private fun copyCredential(target: CastProfile, label: Int, value: String) {
@@ -433,12 +488,13 @@ class CouiCastActivity : ComponentActivity() {
                 status = CastService.statusSnapshot()
                 if (!status.optBoolean("sessionActive")) refreshWifi()
                 if (ownsProjection) {
-                    val ready = CastService.isProjectionReady()
-                    if (ready) observedProjection = true
+                    val ready = CastService.isProjectionReady(projectionReceipt)
+                    if (ready) {
+                        observedProjection = true
+                        continueStart()
+                    }
                     else if (observedProjection || SystemClock.elapsedRealtime() - deliveredAt > 8_000) {
-                        CastService.stopSession(this@CouiCastActivity)
-                        ownsProjection = false
-                        projectionOwner = null
+                        cancelStart()
                         report(R.string.cm_projection_denied, "projection-not-ready")
                     }
                 }
@@ -447,8 +503,9 @@ class CouiCastActivity : ComponentActivity() {
             }
         }
         val active = status.optBoolean("sessionActive")
-        val ready = status.optBoolean("projectionReady") && ownsProjection
-        val confirmation = confirmOwner
+        val startBusy = startStage != CouiCastStartFlow.Stage.IDLE
+        val controlsEnabled = !active && !startBusy && !pendingConsent
+        val confirmation = startFlow.request?.takeIf { startStage == CouiCastStartFlow.Stage.CONFIRMING }
         val phase = status.optString("phase")
         SideEffect { protectCredentials(manualMode && profile != null) }
         CouiPage(
@@ -460,13 +517,12 @@ class CouiCastActivity : ComponentActivity() {
                     show = confirmation != null,
                     title = stringResource(R.string.cm_cast_confirm),
                     summary = stringResource(R.string.cm_cast_privacy),
-                    onDismissRequest = { confirmOwner = null },
+                    onDismissRequest = { confirmation?.let(::cancelStart) },
                 ) {
                     DialogButtonBar(
-                        negative = DialogButtonBarAction(stringResource(R.string.cm_cancel)) { confirmOwner = null },
+                        negative = DialogButtonBarAction(stringResource(R.string.cm_cancel)) { confirmation?.let(::cancelStart) },
                         positive = DialogButtonBarAction(stringResource(R.string.cm_start), recommended = true) {
-                            confirmOwner = null
-                            confirmation?.let { beginCast(tier, it) }
+                            confirmation?.let(::confirmStart)
                         },
                     )
                 }
@@ -486,14 +542,14 @@ class CouiCastActivity : ComponentActivity() {
                             retryProfile()
                         }
                     },
-                    enabled = !active,
+                    enabled = controlsEnabled,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
                 )
                 if (!manualMode) {
                     LoadingButton(
                         text = stringResource(R.string.cmc_wifi_connect_now),
                         onClick = ::connectWifi,
-                        enabled = !active,
+                        enabled = controlsEnabled,
                         isLoading = autoPending || autoAfterLookup != null,
                         modifier = castButtonModifier(),
                     )
@@ -518,26 +574,9 @@ class CouiCastActivity : ComponentActivity() {
                             }
                         }
                     }
-                    CastButton(R.string.cmc_wifi_settings, enabled = !active) {
+                    CastButton(R.string.cmc_wifi_settings, enabled = controlsEnabled) {
                         try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
                         catch (_: RuntimeException) { report(R.string.cmc_wifi_settings_failed, "wifi-settings-unavailable") }
-                    }
-                }
-            }
-            item(key = "projection") {
-                PreferenceCategory(title = stringResource(R.string.cmc_step_projection))
-                val authorizationLabel = when {
-                    active || ready -> R.string.cmc_projection_granted
-                    pendingConsent || ownsProjection -> R.string.cmc_projection_waiting
-                    else -> R.string.cmc_projection_allow
-                }
-                CastButton(authorizationLabel, enabled = !active && !pendingConsent && !ownsProjection, onClick = ::requestProjection)
-                if (ownsProjection && !active) {
-                    CastButton(R.string.cmc_projection_cancel) {
-                        CastService.stopSession(this@CouiCastActivity)
-                        ownsProjection = false
-                        projectionOwner = null
-                        CastService.record("projection-consent-cancelled", JSONObject())
                     }
                 }
             }
@@ -549,13 +588,30 @@ class CouiCastActivity : ComponentActivity() {
                     items = tiers.map { stringResource(it.second) },
                     selectedIndex = tiers.indexOfFirst { it.first == tier }.coerceAtLeast(0),
                     onSelectedIndexChange = { tier = tiers[it].first },
-                    enabled = !active,
+                    enabled = controlsEnabled,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
                 )
                 if (active) CastButton(R.string.cm_stop) {
                     CastService.stopSession(this@CouiCastActivity)
                     report(R.string.cm_stop_requested, "cast-stop-requested")
-                } else CastButton(R.string.cm_start, primary = true, onClick = ::requestStart)
+                } else {
+                    MediaCard { item { BasicComponent(summary = stringResource(R.string.cmc_start_hint)) } }
+                    LoadingButton(
+                        text = stringResource(when {
+                            pendingConsent -> R.string.cmc_projection_waiting
+                            startBusy -> R.string.cmc_cast_starting
+                            else -> R.string.cm_start
+                        }),
+                        onClick = { requestStart(tier) },
+                        enabled = controlsEnabled && !autoPending && autoAfterLookup == null,
+                        isLoading = startBusy || pendingConsent,
+                        modifier = castButtonModifier(),
+                    )
+                    if (startBusy && confirmation == null) CastButton(R.string.cm_cancel) {
+                        cancelStart()
+                        CastService.record("cast-start-cancelled", JSONObject())
+                    }
+                }
                 if (active || phase == CastService.PHASE_FAILED) MediaCard {
                     item { BasicComponent(title = stringResource(R.string.cm_phase), summary = stringResource(castPhaseString(phase))) }
                     if (active) {
