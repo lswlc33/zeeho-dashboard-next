@@ -464,7 +464,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             if (isCurrent != null && !isCurrent()) return stale()
             captureLocked()
         }
-        suspend fun send() = callCaptured(id, values.toMap(), body?.let { JSONObject(it.toString()) }, frame)
+        suspend fun send() = callCaptured(id, values.toMap(), body?.let { JSONObject(it.toString()) }, frame,
+            isMessageCurrent = isCurrent.takeIf { id in setOf("msg_list", "msg_unread", "msg_read_all") })
         if (id != "msg_read_all") return send()
         val owned = CompletableDeferred<CouiReply>()
         val pending = mutex.withLock {
@@ -685,7 +686,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         }
     }
 
-    private suspend fun callCaptured(id: String, values: Map<String, String>, body: JSONObject?, frame: Frame, run: Long? = null): CouiReply {
+    private suspend fun callCaptured(id: String, values: Map<String, String>, body: JSONObject?, frame: Frame, run: Long? = null,
+        isMessageCurrent: (() -> Boolean)? = null): CouiReply {
         val canonical = when (id) { "set_items" -> "vehicle_set_items"; "set_info" -> "vehicle_set_info"; else -> id }
         val endpoint = CouiEndpoints.byId[canonical] ?: return failure("UNKNOWN_ENDPOINT", "接口未登记")
         val vehicleRequest = isVehicle(canonical)
@@ -716,7 +718,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         val params = try { resolve(endpoint, requestValues, frame) } catch (_: Exception) { return failure("MISSING_PARAMETER", "接口参数缺失或与当前身份不符") }
         val safeBody = try { validateBody(canonical, body, frame) } catch (_: Exception) { return failure("BODY_IDENTITY", "请求体车辆／账号身份与捕获身份不符") }
         val stamp = mutex.withLock {
-            if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch) return stale()
+            if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch || isMessageCurrent?.invoke() == false) return stale()
             val shared = mutableState.value.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")
             val managementWrite = canonical in setOf("car_share_save", "car_share_cancel", "nfc_rename") ||
                 canonical == "set_property" && safeBody?.optString("commond") in setOf("91", "92")
@@ -732,13 +734,13 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             tickets[canonical] = sequence
             sequence
         }
-        val reply = request(endpoint.copy(path = params.first), params.second, token, safeBody, frame, vehicleRequest, run).let { result ->
+        val reply = request(endpoint.copy(path = params.first), params.second, token, safeBody, frame, vehicleRequest, run, isMessageCurrent).let { result ->
             if (canonical in SIDE_EFFECT_ENDPOINTS && result.ok && result.data == false)
                 result.copy(ok = false, message = result.message.ifBlank { "服务端未接受本次操作" }) else result
         }
         val stored = if (canonical == "msg_list") withContext(Dispatchers.Default) { normalizeMessages(reply) } else reply
         return mutex.withLock {
-            if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch ||
+            if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch || isMessageCurrent?.invoke() == false ||
                 canonical == "user_info" && vehicleEpoch != frame.vehicleEpoch) return@withLock stale()
             val credentialId = if (publicRequest) null else if (vehicleRequest) frame.owner?.id else frame.account?.id
             if (credentialId != null) {
@@ -780,17 +782,18 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     mutableState.value = next
                 } else mutableState.value = next
             }
-            stored
+            // Callers retain the raw page as evidence; only the canonical cache is normalized.
+            reply
         }
     }
 
     private suspend fun request(endpoint: CouiEndpoint, query: Map<String, String>, token: String, body: JSONObject?,
-        frame: Frame, vehicle: Boolean, run: Long? = null): CouiReply = coroutineScope {
+        frame: Frame, vehicle: Boolean, run: Long? = null, isMessageCurrent: (() -> Boolean)? = null): CouiReply = coroutineScope {
         val task = async(start = CoroutineStart.LAZY) {
             api.execute(CouiApi.Request(endpoint, endpoint.path, query, token, body, endpoint.id == "auth_login"))
         }
         mutex.withLock {
-            if (!currentLocked(frame, vehicle) || run != null && run != refreshEpoch) {
+            if (!currentLocked(frame, vehicle) || run != null && run != refreshEpoch || isMessageCurrent?.invoke() == false) {
                 task.cancel()
                 return@coroutineScope stale()
             }
@@ -807,38 +810,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         }
     }
 
-    /** 把消息接口的 messageVOList 归一化成界面统一的 {noRead, list:[...]}（对齐原版 model.messages）。 */
-    private fun normalizeMessages(reply: CouiReply): CouiReply {
-        val d = reply.data as? JSONObject ?: return reply
-        if (d.has("list")) return reply
-        val vo = d.optJSONArray("messageVOList") ?: return reply
-        val list = JSONArray()
-        for (i in 0 until vo.length()) {
-            val x = vo.optJSONObject(i) ?: continue
-            val e = x.optJSONObject("extra") ?: runCatching { JSONObject(x.optString("extra")) }.getOrNull() ?: JSONObject()
-            var addr = e.optString("address")
-            runCatching { val inner = JSONObject(addr).optString("address"); if (inner.isNotBlank()) addr = inner }
-            val loc = e.optString("location").split(',')
-            list.put(
-                JSONObject()
-                    .put("id", x.optString("messageId"))
-                    .put("type", x.optString("messageType"))
-                    .put("title", x.optString("content").ifBlank { "消息" })
-                    .put("content", x.optString("content"))
-                    .put("time", x.optString("messageTime").ifBlank { x.optString("messageTimeStr") })
-                    .put("timeShort", x.optString("messageTimeStr"))
-                    .put("unread", x.vehicleMessageUnread())
-                    .put("detail", e.optString("detail"))
-                    .put("address", addr)
-                    .put("lat", loc.getOrNull(0)?.trim().orEmpty())
-                    .put("lng", loc.getOrNull(1)?.trim().orEmpty())
-                    .put("thumb", e.couiText("addressThumbnail", "imageUrl", fallback = "")
-                        .ifBlank { x.couiText("imageUrl", "addressThumbnail", fallback = "") })
-            )
-        }
-        val out = JSONObject().put("noRead", d.optInt("noRead", 0)).put("list", list)
-        return reply.copy(data = out)
-    }
+    /** Normalize the cached UI page without discarding raw flags or paging metadata. */
+    private fun normalizeMessages(reply: CouiReply): CouiReply = normalizeCouiMessageReply(reply)
 
     private fun captureLocked(): Frame {
         val s = mutableState.value
@@ -1066,4 +1039,34 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_low_power_phone_remind", "charge_power_options", "set_charge_power", "custom_audio_list", "custom_audio_add", "custom_audio_delete")
         private val SETTING_COMMANDS = setOf("45", "71", "91", "92", "2", "3", "5", "32", "33", "51", "54", "55", "56", "57", "58", "59", "61", "62", "63", "38", "64", "69", "66", "72", "73", "74", "81", "82", "90", "103", "107", "108", "136", "137", "142", "149", "150", "151", "152", "153", "154", "156", "158", "160", "161", "109", "180", "181")
     }
+}
+
+/** Preserve server fields, raw flags and paging metadata; normalize only the UI list. */
+internal fun normalizeCouiMessageReply(reply: CouiReply): CouiReply {
+    val data = reply.data as? JSONObject ?: return reply
+    val raw = data.optJSONArray("messageVOList") ?: data.optJSONArray("list") ?: return reply
+    val rows = JSONArray()
+    for (i in 0 until raw.length()) {
+        val row = raw.optJSONObject(i) ?: continue
+        val normalized = JSONObject(row.toString())
+        if (data.optJSONArray("messageVOList") != null) {
+            val extra = row.optJSONObject("extra") ?: runCatching { JSONObject(row.optString("extra")) }.getOrNull() ?: JSONObject()
+            var address = extra.optString("address")
+            runCatching { JSONObject(address).optString("address").takeIf(String::isNotBlank)?.let { address = it } }
+            val location = extra.optString("location").split(',')
+            normalized.put("id", row.couiText("id", "messageId", fallback = ""))
+                .put("type", row.optString("messageType"))
+                .put("title", row.optString("content"))
+                .put("time", row.couiText("messageTime", "messageTimeStr", fallback = ""))
+                .put("timeShort", row.optString("messageTimeStr"))
+                .put("detail", extra.optString("detail"))
+                .put("address", address)
+                .put("lat", location.getOrNull(0)?.trim().orEmpty())
+                .put("lng", location.getOrNull(1)?.trim().orEmpty())
+                .put("thumb", extra.couiText("addressThumbnail", "imageUrl", fallback = "")
+                    .ifBlank { row.couiText("imageUrl", "addressThumbnail", fallback = "") })
+        }
+        rows.put(normalized.put("unread", row.vehicleMessageUnread()))
+    }
+    return reply.copy(data = JSONObject(data.toString()).put("list", rows))
 }

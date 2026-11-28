@@ -24,6 +24,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -291,6 +294,20 @@ fun CouiHomePage(
     var speedLimitRequest by remember(identity) { mutableStateOf<List<String>?>(null) }
     var enablingSpeedLimit by remember(identity) { mutableStateOf(false) }
     val busy = state.busy || sending || selecting
+    val latestActive by rememberUpdatedState(active)
+    val latestBusy by rememberUpdatedState(busy)
+    val haptic = rememberCouiHaptic()
+    val openGaugeFromArt: (() -> Unit)? = if (active && !busy && vehicle != null && account != null && !state.demo) {
+        {
+            val current = repository.state.value
+            // 导航也重新验身份：旧车图、旧账号或失活首页的迟到 UP 不得打开新车辆仪表。
+            if (latestActive && !latestBusy && !current.busy && !current.demo &&
+                current.account != null && current.vehicle != null && homeIdentity(current) == identity) {
+                haptic(CouiHapticEffect.Switch)
+                onOpen("gauge")
+            }
+        }
+    } else null
     LaunchedEffect(identity) { confirmation = null; localIdentityEpoch++ }
     LaunchedEffect(identity, fallbackImageUrl) {
         if (fallbackImageUrl.isNotBlank() && image == null) {
@@ -389,7 +406,7 @@ fun CouiHomePage(
     }
     // 顶栏右侧究竟会出现几颗按钮：警告/消息两颗只在真有异常/未读时才画（无未读时整颗都不渲染），
     // 主题/设置两颗恒在。这里在 CouiPage 之前算好，动作区和标题区共用同一份判断。
-    val unreadCount = couiVisibleMessageUnread(state)
+    val unreadCount = couiVisibleMessageUnread(state) + (LocalCouiMarketInbox.current?.unreadCount ?: 0)
     val anomalyCount = homeAnomalies(home, state, seatVisibility.hidesStatus).size
     // 只为实际出现的动作预留空间，车名尽量展开，且不会覆盖通知按钮。
     // 尺寸跟随 COUI 组件常量，不能把 40dp 按钮误算成 48dp。
@@ -843,8 +860,11 @@ fun CouiHomePage(
                                         style = heroStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
                                         contentDescription = vehicleName, showStatusOverlay = false,
                                         framing = VehicleArtFraming.Hero,
+                                        doubleTapIdentity = identity, onDoubleTap = openGaugeFromArt,
                                     )
-                                    bitmap != null -> VehicleArtBitmap(bitmap, vehicleName, VehicleArtFraming.Hero)
+                                    bitmap != null -> Box(Modifier.fillMaxSize().then(rememberVehicleArtDoubleTapModifier(
+                                        listOf(identity, fallbackImageUrl, bitmap), openGaugeFromArt,
+                                    ))) { VehicleArtBitmap(bitmap, vehicleName, VehicleArtFraming.Hero) }
                                     else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
                                         sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
                                 }

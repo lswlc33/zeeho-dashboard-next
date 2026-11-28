@@ -1,0 +1,77 @@
+// Offline production message controller/repository compilation; synthetic data only, no Gradle.
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const source=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
+const text=readFileSync(path.join(source,'CouiCommonTopBar.kt'),'utf8');
+const sheet=text.slice(text.indexOf('internal fun CouiTopBarMessageSheet('),text.indexOf('private fun VehicleMessageDialog('));
+assert.match(sheet,/startAction = \{[\s\S]*?IconButton\([\s\S]*?contentDescription = label[\s\S]*?COUIIcons.Basic.Check/);
+assert.match(sheet,/show = show && confirmReadAll/);
+assert.match(sheet,/inbox.markAllRead\(\)/);
+assert.match(sheet,/it.markAllRead\(\)/);
+assert.match(sheet,/market\?\.refresh\(\)/);
+assert.match(sheet,/CouiWallpaperRepliesSection\(\)/);
+assert.match(sheet,/scrollState = scroll/);
+assert.match(sheet,/snapshotFlow[\s\S]*?scroll.value >= scroll.maxValue[\s\S]*?inbox.loadMore\(\)/);
+assert.match(sheet,/onDispose \{ session.close/);
+const keys=[];
+for(const locale of ['values','values-en']) {
+ const xml=readFileSync(path.join(root,'app-shell/webnext/src/main/res',locale,'strings_coui_message_inbox.xml'),'utf8');
+ keys.push([...xml.matchAll(/<string name="([^"]+)"/g)].map(m=>m[1]).sort());
+ assert.doesNotMatch(xml,/最近20|latest 20/);
+}
+assert.deepEqual(keys[0],keys[1]);
+const scratch=mkdtempSync(path.join(tmpdir(),'coui-message-inbox-'));
+let prepared;
+function run(command,args) {
+ const r=spawnSync(command,args,{cwd:root,encoding:'utf8',timeout:120000,maxBuffer:4*1024*1024});
+ if(r.error)throw r.error;
+ assert.equal(r.status,0,r.stdout+r.stderr);
+ if(r.stdout)process.stdout.write(r.stdout);
+}
+try {
+ const manifest=path.join(scratch,'commands.json');
+ run(process.execPath,[path.join(root,'test/coui-account-name-contract.mjs'),'--prepare',manifest]);
+ prepared=JSON.parse(readFileSync(manifest,'utf8'));
+ const put=(name,content)=>{const p=path.join(prepared.temp,name);writeFileSync(p,content);return p;};
+ const context=path.join(prepared.temp,'android/content/Context.java');
+ writeFileSync(context,readFileSync(context,'utf8').replace('public String getString(int id)', 'public android.content.SharedPreferences getSharedPreferences(String name,int mode){return null;} public String getString(int id)'));
+ const compose=put('MessageComposeBoundary.kt',[
+  'package androidx.compose.runtime',
+  'import kotlin.reflect.KProperty',
+  'import kotlinx.coroutines.CoroutineScope',
+  'import kotlinx.coroutines.Dispatchers',
+  '@Target(AnnotationTarget.FUNCTION,AnnotationTarget.TYPE) annotation class Composable',
+  'class MutableState<T>(var value:T)',
+  'operator fun <T> MutableState<T>.getValue(owner:Any?,p:KProperty<*>)=value',
+  'operator fun <T> MutableState<T>.setValue(owner:Any?,p:KProperty<*>,v:T){value=v}',
+  'fun <T> mutableStateOf(v:T)=MutableState(v)',
+  'fun <T> remember(vararg keys:Any?,calculation:()->T):T=calculation()',
+  'fun <T> rememberUpdatedState(v:T)=MutableState(v)',
+  'class Local<T>(factory:()->T){var current:T=factory()}',
+  'fun <T> staticCompositionLocalOf(factory:()->T)=Local(factory)',
+  'fun rememberCoroutineScope()=CoroutineScope(Dispatchers.Unconfined)',
+  'class DisposableEffectScope {fun onDispose(block:()->Unit){}}',
+  'fun DisposableEffect(vararg keys:Any?,effect:DisposableEffectScope.()->Unit){}',
+  'fun LaunchedEffect(vararg keys:Any?,effect:suspend CoroutineScope.()->Unit){}',
+ ].join('\n'));
+ const local=put('MessageContextBoundary.kt',[
+  'package androidx.compose.ui.platform',
+  'import android.content.Context',
+  'object LocalContext {lateinit var current:Context}',
+ ].join('\n'));
+ const [java,compile,runJvm]=prepared.commands;
+ run(java.command,java.args);
+ const compileArgs=compile.args.filter(v=>!v.endsWith('CouiAccountNameContract.kt'));
+ run(compile.command,[...compileArgs,...['CouiMessageRead.kt','CouiMessagePaging.kt','CouiMessageInbox.kt'].map(f=>path.join(source,f)),compose,local,path.join(root,'test/CouiMessageInboxContract.kt')]);
+ const entry=runJvm.args.indexOf('io.github.lswlc33.zeehowebnext.CouiAccountNameContractKt');
+ run(runJvm.command,[...runJvm.args.slice(0,entry),'io.github.lswlc33.zeehowebnext.CouiMessageInboxContractKt']);
+ console.log('PASS message sheet contract: accessible check, confirmation, source-separated market replies, bottom append, local close ledger, bilingual feedback');
+} finally {
+ if(prepared)rmSync(prepared.temp,{recursive:true,force:true});
+ rmSync(scratch,{recursive:true,force:true});
+}

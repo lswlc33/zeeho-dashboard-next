@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -30,17 +29,15 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BadgeDefaults
 import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.SegmentButton
-import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.basic.Check
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Email
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
@@ -50,6 +47,7 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -186,51 +184,46 @@ internal fun CouiTopBarMessageSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val inbox = LocalCouiMessageInbox.current ?: rememberCouiMessageInbox(repository, state)
+    val market = LocalCouiMarketInbox.current
     val identity = state.messageReadIdentity()
-    val (read, markRead) = rememberCouiMessageReads(state)
+    val (_, markRead) = rememberCouiMessageReads(state)
     val session = remember(repository, identity, show) { CouiMessageReadSession(identity) }
-    var reply by remember(session) { mutableStateOf(JSONObject()) }
     var detail by remember(session) { mutableStateOf<JSONObject?>(null) }
     var detailShown by remember(session) { mutableStateOf(false) }
-    var refreshing by remember(session) { mutableStateOf(false) }
+    var confirmReadAll by remember(session) { mutableStateOf(false) }
+    var allReadBusy by remember(session) { mutableStateOf(false) }
+    var allReadFeedback by remember(session) { mutableStateOf<Int?>(null) }
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    val rows = inbox.rows
+    val read = inbox.localReadIds
+    val unread = inbox.unreadCount
     fun isCurrent() = show && !session.closed && repository.state.value.messageReadIdentity() == identity
-    // 也覆盖父层直接收起和导航卸载；详情对话框的关闭不等于退出消息面板。
+    session.acceptRows(rows, repository.state.value.messageReadIdentity())
     DisposableEffect(session) {
         onDispose { session.close(repository.state.value.messageReadIdentity(), markRead) }
     }
     fun refresh() {
-        if (refreshing || !isCurrent()) return
-        refreshing = true
-        scope.launch {
-            try {
-                kotlinx.coroutines.withTimeoutOrNull(15_000) {
-                    kotlinx.coroutines.coroutineScope {
-                        launch {
-                            val loaded = repository.call("msg_list", isCurrent = ::isCurrent)
-                            if (session.accept(loaded, repository.state.value.messageReadIdentity())) reply = loaded.obj()
-                        }
-                        launch { repository.call("msg_unread", isCurrent = ::isCurrent) }
-                    }
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // 保留已有消息；允许用户再次刷新。
-            } finally { refreshing = false }
-        }
+        if (!isCurrent() || allReadBusy) return
+        allReadFeedback = null
+        inbox.refresh()
+        market?.refresh()
     }
     LaunchedEffect(repository, show, identity) {
         if (show) refresh() else detailShown = false
     }
-    // 后台响应可能先写入仓库再完成面板重组；首帧优先显示同一身份的已归一化缓存。
-    val cachedReply = state.obj("msg_list")
-    val visibleReply = if (reply.optJSONArray("list") == null && cachedReply.optJSONArray("list") != null) cachedReply else reply
-    val rows = visibleReply.optJSONArray("list")?.couiObjects().orEmpty()
-    val unread = vehicleUnreadCount(state.obj("msg_unread").optInt("noRead", visibleReply.optInt("noRead", -1)), rows, read)
+    // The sheet owns one scroll container. Observe its actual bottom, including subsequent layout changes.
+    LaunchedEffect(show, inbox, scroll, session) {
+        if (show) androidx.compose.runtime.snapshotFlow {
+            scroll.maxValue != Int.MAX_VALUE && scroll.value >= scroll.maxValue && inbox.loaded &&
+                !inbox.loading && !inbox.markingRead && inbox.hasMore && inbox.issue == CouiMessageInboxIssue.NONE
+        }.collect { bottom -> if (bottom && isCurrent()) inbox.loadMore() }
+    }
     CouiBottomSheet(
         show = show,
-        title = stringResource(R.string.cms_title),
-        subtitle = messageSubtitle(visibleReply, rows.size, unread),
+        title = stringResource(R.string.cmi_title),
+        subtitle = if (unread > 0) stringResource(R.string.chf_messages_unread, unread) else null,
+        scrollState = scroll,
         onDismiss = {
             if (isCurrent()) {
                 if (detailShown) detailShown = false
@@ -242,36 +235,41 @@ internal fun CouiTopBarMessageSheet(
         },
         heightFraction = TopBarMessageHeightFraction,
         startAction = {
-            TextButton(
-                text = stringResource(R.string.cms_read_all),
-                onClick = { session.markAll(repository.state.value.messageReadIdentity(), markRead) },
-                enabled = show && !session.closed && rows.any { it.vehicleMessageUnread() && it.vehicleMessageId() !in read },
-                minWidth = 0.dp,
-                minHeight = ButtonDefaults.MinHeightSmall,
-                insideMargin = ButtonDefaults.InsideMarginSmall,
-                textStyle = ButtonDefaults.textStyleSmall(),
-            )
+            val label = stringResource(R.string.cms_read_all)
+            IconButton(
+                onClick = { confirmReadAll = true },
+                enabled = isCurrent() && !allReadBusy && !inbox.markingRead &&
+                    (inbox.available || market?.available == true),
+                modifier = Modifier.semantics { contentDescription = label },
+            ) {
+                if (allReadBusy || inbox.markingRead) CircularProgressIndicator(size = 24.dp)
+                else Icon(COUIIcons.Basic.Check, null, Modifier.size(24.dp))
+            }
         },
         endAction = {
             val refreshLabel = stringResource(R.string.cms_refresh)
             val refreshingLabel = stringResource(R.string.cms_refreshing)
             IconButton(
                 onClick = ::refresh,
-                enabled = !refreshing,
+                enabled = !inbox.refreshing && !allReadBusy && !inbox.markingRead,
                 modifier = Modifier.semantics {
                     contentDescription = refreshLabel
-                    if (refreshing) stateDescription = refreshingLabel
+                    if (inbox.refreshing) stateDescription = refreshingLabel
                 },
             ) {
-                if (refreshing) CircularProgressIndicator(size = 24.dp)
+                if (inbox.refreshing) CircularProgressIndicator(size = 24.dp)
                 else Icon(COUIIcons.Refresh, null, Modifier.size(24.dp))
             }
         },
     ) {
+        allReadFeedback?.let { message ->
+            Text(stringResource(message), style = COUITheme.textStyles.bodyM,
+                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.fillMaxWidth().padding(16.dp))
+        }
+        PreferenceCategory(title = stringResource(R.string.cmi_vehicle_section))
         if (rows.isEmpty()) {
             Text(
-                text = if (visibleReply.length() == 0) stringResource(R.string.home_msg_not_loaded)
-                else stringResource(R.string.home_msg_empty),
+                text = stringResource(if (inbox.loaded) R.string.home_msg_empty else R.string.home_msg_not_loaded),
                 style = COUITheme.textStyles.bodyM,
                 color = COUITheme.colorScheme.labelSecondary,
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -305,6 +303,55 @@ internal fun CouiTopBarMessageSheet(
                 }
             }
         }
+        if (inbox.loading && !inbox.refreshing) {
+            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(size = 24.dp)
+            }
+        }
+        if (inbox.issue != CouiMessageInboxIssue.NONE) {
+            BasicComponent(
+                title = stringResource(if (inbox.issue == CouiMessageInboxIssue.REPEATED_PAGE)
+                    R.string.cmi_repeated_page else R.string.cmi_load_failed),
+                summary = stringResource(R.string.cmi_retry_hint),
+                onClick = ::refresh,
+            )
+        } else if (inbox.loaded && !inbox.hasMore) {
+            Text(stringResource(R.string.cmi_end), style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.fillMaxWidth().padding(16.dp))
+        }
+        CouiWallpaperRepliesSection()
+    }
+    CouiOverlayDialog(
+        show = show && confirmReadAll,
+        title = stringResource(R.string.cms_read_all),
+        summary = stringResource(R.string.cmi_read_all_confirm),
+        onDismissRequest = { confirmReadAll = false },
+    ) {
+        DialogButtonBar(
+            negative = DialogButtonBarAction(stringResource(R.string.cf_cancel)) { confirmReadAll = false },
+            positive = DialogButtonBarAction(stringResource(R.string.cf_confirm), enabled = !allReadBusy) {
+                confirmReadAll = false
+                if (isCurrent() && !allReadBusy) scope.launch {
+                    allReadBusy = true
+                    allReadFeedback = null
+                    try {
+                        // Both sources have independent readback; neither may mask the other's failure.
+                        val vehicleOk = !inbox.available || inbox.markAllRead()
+                        if (!isCurrent()) return@launch
+                        val marketOk = market?.let { !it.available || it.markAllRead() } ?: true
+                        if (!isCurrent()) return@launch
+                        allReadFeedback = when {
+                            vehicleOk && marketOk -> R.string.cmi_read_all_verified
+                            inbox.readAllResult == CouiMessageReadAllResult.FAILED -> R.string.cmi_read_all_failed
+                            else -> R.string.cmi_read_all_unconfirmed
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
+                    } catch (_: Exception) {
+                        if (isCurrent()) allReadFeedback = R.string.cmi_read_all_unconfirmed
+                    } finally { allReadBusy = false }
+                }
+            },
+        )
     }
     detail?.let { VehicleMessageDialog(it, show && detailShown) { detailShown = false } }
 }
@@ -357,16 +404,5 @@ private fun ArrowPreferenceCompat(title: String, summary: String, onClick: () ->
                 }
             }
         }
-    }
-}
-
-/** 标题已说明最近条数；这里只补充未加载与未读状态。 */
-@Composable
-private fun messageSubtitle(reply: JSONObject, messageCount: Int, unread: Int): String? {
-    return when {
-        messageCount == 0 && reply.length() == 0 -> stringResource(R.string.chf_messages_pending)
-        messageCount == 0 && unread > 0 -> stringResource(R.string.chf_messages_pending_unread, unread)
-        unread > 0 -> stringResource(R.string.chf_messages_unread, unread)
-        else -> null
     }
 }

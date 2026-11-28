@@ -1030,7 +1030,8 @@ fun CouiVehicleSettingsPage(
                                 // 原版把「车机投屏 / 车机壁纸 / 仪表固件」放在仪表设置组内，
                                 // 「自定义音效」放在音效组内（model.js 的 local_* 行）。这里按同一归属追加。
                                 when (group) {
-                                    VehicleGroup.Key -> item(key = "local-seat-visibility") {
+                                    VehicleGroup.Key -> {
+                                        item(key = "local-seat-visibility") {
                                         val mode = seatVisibility
                                         ArrowPreference(
                                             title = stringResource(R.string.cvs_seat_title),
@@ -1045,6 +1046,16 @@ fun CouiVehicleSettingsPage(
                                                 } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode)
                                             },
                                         )
+                                        }
+                                        // 感应钥匙原来只在「我的」页的功能表里，设置页补一条同归属入口。
+                                        item(key = "inductive-keys") {
+                                            ArrowPreference(
+                                                title = stringResource(R.string.cf_inductive),
+                                                summary = stringResource(R.string.cf_inductive_hint),
+                                                enabled = state.vehicle != null && !state.demo,
+                                                onClick = { onOpen("inductive") },
+                                            )
+                                        }
                                     }
                                     VehicleGroup.Ride -> item(key = "local-controller") {
                                         CouiControllerEntry(supported = controllerSupported, onOpen = { onOpen("controller") })

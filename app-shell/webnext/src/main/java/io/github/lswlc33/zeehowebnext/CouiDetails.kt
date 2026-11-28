@@ -182,7 +182,6 @@ fun CouiFeaturePage(
                             .putExtra(InductiveKeyActivity.EXTRA_EPOCH, session.epoch)
                             .putExtra(InductiveKeyActivity.EXTRA_FRAME, session.vehicleEpoch))
                     }
-                    "diagnostics" -> context.startActivity(Intent(context, InductiveDiagnosticsActivity::class.java))
                     "app_settings" -> context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:${context.packageName}")))
                     "battery_settings" -> context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -471,17 +470,6 @@ fun CouiFeaturePage(
                     FeatureRecords(results["ride_track"]?.data, rideFields)
                 }
             }
-            "messages" -> {
-                item(key = "messages_actions") {
-                    FeatureCard {
-                        item { BasicComponent(title = stringResource(R.string.cf_unread,
-                            featureValue(results["msg_unread"]?.data, "noRead").ifBlank { stringResource(R.string.cf_not_available) })) }
-                        item { BasicComponent(title = stringResource(R.string.cf_read_all), enabled = !busy && state.account != null,
-                            onClick = { confirmAction = "read_all" }) }
-                    }
-                }
-                item(key = "messages_list") { FeatureRecords(results["msg_list"]?.data, commonFields) }
-            }
             "tasks" -> {
                 item(key = "tasks_notice") {
                     FeatureCard {
@@ -571,32 +559,6 @@ fun CouiFeaturePage(
                     listOf(FeatureField(R.string.cf_volume, listOf("soundSize")))) }
                 item(key = "audio_list") { FeatureRecords(results["custom_audio_list"]?.data, commonFields) }
             }
-            "services" -> {
-                // 原版 svipSheet：到期时间/剩余天数/激活日期/车辆/原始状态位，
-                // 并明确「只看到期时间，不拿 serviceRechargeStatus 当布尔」。
-                item(key = "services") {
-                    val root = results["service_recharge"]?.data as? JSONObject
-                    val rows = root?.optJSONArray("serviceRechargeVehicleList")?.couiObjects().orEmpty()
-                    val current = rows.firstOrNull { it.optString("vinNo") == state.selectedVin } ?: rows.firstOrNull()
-                    if (current == null) {
-                        FeatureCard { item { BasicComponent(summary = stringResource(R.string.sv_no_service)) } }
-                    } else {
-                        FeatureCard {
-                            item { BasicComponent(title = stringResource(R.string.sv_vehicle),
-                                summary = current.optString("vehicleName").ifBlank { state.vehicle?.name.orEmpty() }) }
-                            item { BasicComponent(title = stringResource(R.string.sv_end_date),
-                                summary = current.optString("rechargeEndDate").ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.sv_days_left),
-                                summary = current.opt("lastUseDate")?.toString().orEmpty().ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.sv_activate_date),
-                                summary = current.optString("activationDate").ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(R.string.sv_raw_status),
-                                summary = current.optString("serviceRechargeStatus").ifBlank { "—" }) }
-                            item { BasicComponent(summary = stringResource(R.string.sv_status_note)) }
-                        }
-                    }
-                }
-            }
             "inductive" -> {
                 // 配对保留原生管理页；孪生仪表独立压栈，只复用只读 BLE1 认证与遥测。
                 item(key = "inductive") {
@@ -608,8 +570,6 @@ fun CouiFeaturePage(
                             summary = stringResource(R.string.cg_entry_note),
                             enabled = !busy && state.vehicle != null && !state.demo,
                             onClick = { if (onOpen != null) onOpen("gauge") else showGauge = true }) }
-                        item { BasicComponent(title = stringResource(R.string.cf_open_inductive_diagnostics),
-                            enabled = !busy, onClick = { startNative("diagnostics") }) }
                         item { BasicComponent(summary = stringResource(R.string.ind_note)) }
                     }
                 }
@@ -765,14 +725,12 @@ private fun featureReads(id: String, date: LocalDate, page: Int, wallpaperId: St
         "battery", "charge" -> listOf(FeatureRead("battery_info"), FeatureRead("vehicle_home"))
         "tire" -> listOf(FeatureRead("tire_monitor"), FeatureRead("tire_stats_24h"))
         "ride" -> listOf(FeatureRead("ride_month", dates), FeatureRead("ride_track", dates + ("page" to page.toString())))
-        "messages" -> listOf(FeatureRead("msg_list", mapOf("page" to page.toString(), "pageSize" to "20")), FeatureRead("msg_unread"))
         "tasks" -> listOf(FeatureRead("integral_tasks"), FeatureRead("signin_count"), FeatureRead("signin_info", dates))
         "settings" -> listOf(FeatureRead("vehicle_set_info"))
         "ota" -> listOf(FeatureRead("ota_info"), FeatureRead("ota_records"))
         "wallpapers" -> listOf(FeatureRead("wallpaper_page", mapOf("pageNum" to page.toString(), "pageSize" to "20"))) +
             if (wallpaperId.isBlank()) emptyList() else listOf(FeatureRead("wallpaper_detail", mapOf("wallpaperId" to wallpaperId)))
         "audio" -> listOf(FeatureRead("custom_audio_list"), FeatureRead("vehicle_set_info"))
-        "services" -> listOf(FeatureRead("service_recharge"))
         else -> emptyList()
     }
 }

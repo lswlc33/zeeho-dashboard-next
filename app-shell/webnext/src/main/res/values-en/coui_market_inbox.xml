@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="market_inbox_loading">Loading wallpaper replies…</string>
+    <string name="market_inbox_marking">Marking as read and verifying…</string>
+    <string name="market_inbox_config_error">Wallpaper market address unavailable; unread count unknown</string>
+    <string name="market_inbox_load_error">Could not load wallpaper replies; unread count has not been updated</string>
+    <string name="market_inbox_write_error">Could not verify the read action. Refresh before retrying.</string>
+    <string name="market_inbox_partial">Wallpaper replies remain unread; could not mark all as read</string>
+    <string name="market_inbox_older">Older unread replies remain; the server currently returns only the latest 100</string>
+</resources>
