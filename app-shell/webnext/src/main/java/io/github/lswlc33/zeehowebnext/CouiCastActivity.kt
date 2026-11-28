@@ -131,15 +131,17 @@ class CouiCastActivity : ComponentActivity() {
         setContent {
             var mode by remember { mutableStateOf(preferences.getString("theme_mode", "system").orEmpty()) }
             var accent by remember { mutableStateOf(preferences.getString("accent", "blue").orEmpty()) }
+            var monetEnabled by remember { mutableStateOf(preferences.getBoolean("monet_enabled", false)) }
             DisposableEffect(preferences) {
                 val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                     if (key == "theme_mode") mode = preferences.getString(key, "system").orEmpty()
                     if (key == "accent") accent = preferences.getString(key, "blue").orEmpty()
+                    if (key == "monet_enabled") monetEnabled = preferences.getBoolean(key, false)
                 }
                 preferences.registerOnSharedPreferenceChangeListener(listener)
                 onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
             }
-            COUITheme(controller = rememberCouiThemeController(mode, accent)) {
+            COUITheme(controller = rememberCouiThemeController(mode, accent, monetEnabled)) {
                 val dark = COUITheme.colorScheme.isDark
                 DisposableEffect(dark) {
                     val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }

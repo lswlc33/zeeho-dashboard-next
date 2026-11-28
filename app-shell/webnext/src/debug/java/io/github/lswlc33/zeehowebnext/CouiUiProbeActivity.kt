@@ -134,7 +134,7 @@ class CouiUiProbeActivity : ComponentActivity() {
         bars(dark)
         setContent {
             val controller = rememberCouiThemeController(if (dark) "dark" else "light",
-                if (showcase) "purple" else "blue")
+                if (showcase) "purple" else "blue", monetEnabled = false)
             val density = LocalDensity.current
             COUITheme(controller = controller) {
                 CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {

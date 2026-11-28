@@ -101,19 +101,21 @@ fun CouiDashboard(
     // 普通明暗模式通过 COUI 的 themeColor 设强调色，保留官方的页面与卡片底色。
     var themeMode by remember { mutableStateOf(preferences.getString("theme_mode", "system").orEmpty()) }
     var accentKey by remember { mutableStateOf(preferences.getString("accent", "blue").orEmpty()) }
+    var monetEnabled by remember { mutableStateOf(preferences.getBoolean("monet_enabled", false)) }
     // 设置可能由迁移事务写入；监听持久层让迁移后的主题立即生效。
     DisposableEffect(preferences) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
             when (key) {
                 "theme_mode" -> themeMode = prefs.getString("theme_mode", "system").orEmpty()
                 "accent" -> accentKey = prefs.getString("accent", "blue").orEmpty()
+                "monet_enabled" -> monetEnabled = prefs.getBoolean("monet_enabled", false)
                 "dark" -> dark = prefs.getBoolean("dark", false)
             }
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val controller = rememberCouiThemeController(themeMode, accentKey)
+    val controller = rememberCouiThemeController(themeMode, accentKey, monetEnabled)
     val snackbar = remember { SnackbarHostState() }
     // 账号级收件箱由 Dashboard 持有一次，首页、我的页和壁纸市场共用同一份快照。
     val messageInbox = rememberCouiMessageInbox(repository, state)
@@ -241,8 +243,9 @@ fun CouiDashboard(
                     }
                 }
                 id == "settings" -> CouiVehicleSettingsPage(repository, { popRoute() }, modifier, onOpen = { openRoute(it) },
-                    themeMode = themeMode, accentKey = accentKey,
+                    themeMode = themeMode, accentKey = accentKey, monetEnabled = monetEnabled,
                     onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
+                    onMonetChanged = { monetEnabled = it; preferences.edit().putBoolean("monet_enabled", it).apply() },
                     onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
                 id == "controller" -> CouiControllerPage(repository, { popRoute() }, modifier)
                 id == "external_devices" -> CouiExternalDevicesPage(externalController, { popRoute() }, modifier)
@@ -294,6 +297,8 @@ fun CouiDashboard(
                                 onDarkChanged = { dark = it; preferences.edit().putBoolean("dark", it).apply() },
                                 themeMode = themeMode,
                                 accentKey = accentKey,
+                                monetEnabled = monetEnabled,
+                                onMonetChanged = { monetEnabled = it; preferences.edit().putBoolean("monet_enabled", it).apply() },
                                 onThemeModeChanged = {
                                     themeMode = it
                                     preferences.edit().putString("theme_mode", it).apply()
@@ -303,8 +308,9 @@ fun CouiDashboard(
                                     preferences.edit().putString("accent", it).apply()
                                 })
                             1 -> CouiVehicleSettingsPage(repository, onBack = null, modifier = Modifier.fillMaxSize(), onOpen = { openRoute(it) },
-                                themeMode = themeMode, accentKey = accentKey,
+                                themeMode = themeMode, accentKey = accentKey, monetEnabled = monetEnabled,
                                 onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
+                                onMonetChanged = { monetEnabled = it; preferences.edit().putBoolean("monet_enabled", it).apply() },
                                 onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
                             else -> CouiProfileContent(state, repository, { openRoute(it) }, dark, {
                                 dark = it
@@ -315,8 +321,9 @@ fun CouiDashboard(
                                     repository.selectAccount(id,
                                         followVehicle = preferences.getString("acc_mode", "separate") != "aggregate")
                                 } } },
-                                themeMode = themeMode, accentKey = accentKey,
+                                themeMode = themeMode, accentKey = accentKey, monetEnabled = monetEnabled,
                                 onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
+                                onMonetChanged = { monetEnabled = it; preferences.edit().putBoolean("monet_enabled", it).apply() },
                                 onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
                         }
                     }
@@ -386,8 +393,10 @@ fun CouiDashboard(
 internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, onOpen: (String) -> Unit, dark: Boolean, onDarkChange: (Boolean) -> Unit, onDemoChange: (Boolean) -> Unit, modifier: Modifier = Modifier, onSelectAccount: (String) -> Unit = {},
     themeMode: String = "system",
     accentKey: String = "blue",
+    monetEnabled: Boolean = false,
     onThemeModeChanged: (String) -> Unit = {},
     onAccentChanged: (String) -> Unit = {},
+    onMonetChanged: (Boolean) -> Unit = {},
 ) {
     val account = state.account
     val context = LocalContext.current
@@ -440,8 +449,10 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
             bar = topBar,
             themeMode = themeMode,
             accentKey = accentKey,
+            monetEnabled = monetEnabled,
             onThemeModeChanged = onThemeModeChanged,
             onAccentChanged = onAccentChanged,
+            onMonetChanged = onMonetChanged,
             onOpen = onOpen,
         )
         // 用户要求：APP 设置走底部面板，不再跳整页（与顶部齿轮里的面板一致）。

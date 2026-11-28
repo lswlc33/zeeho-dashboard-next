@@ -157,8 +157,10 @@ fun CouiHomePage(
     onDarkChanged: (Boolean) -> Unit = {},
     themeMode: String = "system",
     accentKey: String = "blue",
+    monetEnabled: Boolean = false,
     onThemeModeChanged: (String) -> Unit = {},
     onAccentChanged: (String) -> Unit = {},
+    onMonetChanged: (Boolean) -> Unit = {},
     active: Boolean = true,
     topTip: (@Composable () -> Unit)? = null,
     externalDevices: ExternalDevicesState = ExternalDevicesState(),
@@ -549,7 +551,7 @@ fun CouiHomePage(
                     if (route != null) onOpen(route)
                 },
             ) {
-                // 原版 themeSheet 三段：外观模式（跟随系统/浅色/深色）+ 主题色色板 + 个性化两卡。
+                // 三段设置：外观模式与莫奈开关、主题色、个性化。
                 PreferenceCategory(title = stringResource(R.string.home_theme_mode))
                 SegmentButton(
                     items = listOf(
@@ -565,8 +567,18 @@ fun CouiHomePage(
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
                 )
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    CardListGroup { item {
+                        SwitchPreference(
+                            title = stringResource(R.string.home_theme_monet),
+                            summary = stringResource(R.string.home_theme_monet_hint),
+                            checked = monetEnabled,
+                            onCheckedChange = onMonetChanged,
+                        )
+                    } }
+                }
                 PreferenceCategory(title = stringResource(R.string.home_theme_color))
-                // 主题色改为下拉选择器（用户要求），10 个预设，选中即驱动 keyColor 全站换色。
+                // 取色来源独立于莫奈开关，关闭时仍驱动全站强调色。
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                     CardListGroup { item {
                         CouiAccentDropdown(accentKey) { picked ->
