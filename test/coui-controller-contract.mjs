@@ -29,7 +29,8 @@ assert.equal((session.match(/transport[.]writeCharacteristic/g)||[]).length,2,'O
 assert.ok(session.includes('NativeStore.withVehicle')&&session.includes('synchronized (authority)'),'Final write shares identity and revocation admission');
 const scanResult=session.slice(session.indexOf('private void scanResult('),session.indexOf('private void beginConnect('));
 const expire=session.slice(session.indexOf('private void expire('),session.indexOf('private boolean stopScan('));
-assert.ok(!/connectGatt|writeCharacteristic/.test(scanResult+expire),'Scan results and completion never connect or write');
+assert.ok(!/connectGatt|beginConnect|writeCharacteristic|beginSend/.test(scanResult),'Scan results never connect or write');
+assert.ok(!/connectGatt|writeCharacteristic|beginSend/.test(expire),'Scan completion cannot bypass connection admission or send');
 assert.ok(session.includes('.put("preferredAddress"')&&session.includes('.put("preferredName"'),'Native projection exposes completed-scan preference');
 const temp=mkdtempSync(path.join(tmpdir(),'coui-controller-contract-'));
 const classes=path.join(temp,'classes');mkdirSync(classes);
@@ -48,7 +49,7 @@ try {
   if(result.stdout)process.stdout.write(result.stdout);if(result.stderr)process.stderr.write(result.stderr);
   assert.equal(result.status,0,'Controller contract failed');
  }
- console.log('COUI controller K1-first scan/source boundaries PASS; real GATT/vehicle acceptance remains unverified');
+ console.log('COUI controller K1-first automatic/explicit scan and write boundaries PASS; real GATT/vehicle acceptance remains unverified');
 } finally {
  assert.ok(path.resolve(temp).startsWith(path.resolve(tmpdir())+path.sep));rmSync(temp,{recursive:true,force:true});
 }

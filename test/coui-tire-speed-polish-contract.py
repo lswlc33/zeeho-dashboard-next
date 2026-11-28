@@ -85,7 +85,11 @@ assert 'pending.target == controllerTarget(projection)' in controller
 assert 'modifier.alpha(if (supported) 1f else 0.45f)' in controller
 with_session = controller[controller.index('    fun withSession('):controller.index('    fun offerSend(')]
 assert 'session?.let {' in with_session and 'phase != \"error\"' not in with_session, 'Retries must preserve native K1/K2 evidence'
-assert 'session != null || preparing || retired' in controller, 'Initial stale identity must expose an explicit reset'
+assert 'if (retired) stop()' in controller and 'else -> retryConnection()' in controller, 'Retired identity must allow explicit recovery'
+assert controller.count('SliderPreference(') == 2 and 'OverlayDropdownPreference' not in controller
+assert 'onNitro = { offerSend(2, 7, nitro = true) }' in controller, 'Nitro opens the exact preset confirmation'
+assert 'it.connectAutomatically()' in controller and 'connectReview' not in controller
+assert 'InputPreference' not in controller and 'cc_characteristics' not in controller, 'Main UI must not expose BLE setup'
 controls = [ET.parse(RES / locale / 'strings_coui_vehicle_controls.xml').getroot()
     for locale in ('values', 'values-en')]
 control_strings = [{item.attrib['name']: item.text for item in doc.findall('string')} for doc in controls]

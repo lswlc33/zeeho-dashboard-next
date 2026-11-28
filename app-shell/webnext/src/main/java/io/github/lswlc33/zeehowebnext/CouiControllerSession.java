@@ -72,7 +72,7 @@ final class CouiControllerSession implements AutoCloseable {
     private ScanCallback scanCallback;
     private BluetoothGatt gatt;
     private Choice selected;
-    private boolean leased, sent, scannedK1;
+    private boolean leased, sent, scannedK1, automatic;
     private Device preferred;
     private String state = "idle", reason = "", address = "", name = "";
     private long phaseDeadline = Long.MAX_VALUE;
@@ -86,8 +86,10 @@ final class CouiControllerSession implements AutoCloseable {
         actor.post(() -> { if (identity()) { publish(); actor.postDelayed(watch, GUARD_MS); } });
     }
 
-    void scan() { if (!closed.get()) actor.post(this::beginScan); }
-    void connect(String address) { if (!closed.get()) actor.post(() -> beginConnect(address)); }
+    void scan() { if (!closed.get()) actor.post(() -> beginScan(false)); }
+    /** Full-window discovery and connection only; sending still requires explicit confirmation. */
+    void connectAutomatically() { if (!closed.get()) actor.post(() -> beginScan(true)); }
+    void connect(String address) { if (!closed.get()) actor.post(() -> beginConnect(address, false)); }
     void select(String serviceUuid, String characteristicUuid) {
         if (!closed.get()) actor.post(() -> choose(serviceUuid, characteristicUuid));
     }
@@ -156,12 +158,13 @@ final class CouiControllerSession implements AutoCloseable {
         publish();
     }
 
-    private void beginScan() {
+    private void beginScan(boolean automatically) {
         if (!identity()) return;
-        if (busy()) { busyResult(); return; }
+        // Repeated automatic requests cannot shorten or continually restart a scan window.
+        if (busy() || automatically && state.equals("scanning")) { busyResult(); return; }
         if (!stopScan()) { fail("scan_stop_failed"); return; }
         disconnect(); choices.clear(); selected = null; address = ""; name = ""; sent = false;
-        devices.clear(); scannedK1 = false; preferred = null;
+        devices.clear(); scannedK1 = false; preferred = null; automatic = automatically;
         if (!environment(true) || !reserve()) return;
         try {
             scanner = adapter.getBluetoothLeScanner();
@@ -217,7 +220,7 @@ final class CouiControllerSession implements AutoCloseable {
         catch (RuntimeException unavailable) { fail("scan_failed"); }
     }
 
-    private void beginConnect(String raw) {
+    private void beginConnect(String raw, boolean automatically) {
         if (!identity()) return;
         if (busy()) { busyResult(); return; }
         // A scan must finish its entire window before any connection can be confirmed.
@@ -226,7 +229,7 @@ final class CouiControllerSession implements AutoCloseable {
             return;
         }
         if (!stopScan()) { fail("scan_stop_failed"); return; }
-        disconnect(); choices.clear(); selected = null; sent = false;
+        disconnect(); choices.clear(); selected = null; sent = false; automatic = automatically;
         address = CouiControllerProtocol.address(raw); name = "";
         if (address.isEmpty()) { fail("invalid_address"); return; }
         if (!environment(false) || !reserve()) return;
@@ -292,7 +295,7 @@ final class CouiControllerSession implements AutoCloseable {
                         choices.add(new Choice(service.getUuid(), characteristic));
                 }
             }
-            if (choices.isEmpty()) { fail("write_unavailable"); return; }
+            if (choices.isEmpty()) { fail(automatic ? "unsupported_characteristic" : "write_unavailable"); return; }
             Choice known = null;
             int matches = 0;
             for (Choice choice : choices) {
@@ -301,7 +304,9 @@ final class CouiControllerSession implements AutoCloseable {
                 }
             }
             if (matches == 1) selected = known;
-            // Unknown and ambiguous writable pairs still require the user's explicit selection.
+            // Automatic discovery only accepts the uniquely verified B354/B356 endpoint.
+            if (automatic && selected == null) { fail("unsupported_characteristic"); return; }
+            // Legacy explicit connections retain their manual selection contract.
             phase("ready", selected == null ? "selection_required" : "", 0);
         } catch (SecurityException denied) { fail("permission_required"); }
         catch (RuntimeException unavailable) { fail("discover_failed"); }
@@ -403,7 +408,11 @@ final class CouiControllerSession implements AutoCloseable {
             List<Device> ranked = rankedDevices();
             preferred = ranked.isEmpty() || scannedK1 && ranked.get(0).kind != CouiControllerProtocol.DeviceKind.K1
                 ? null : ranked.get(0);
-            release(); phase("idle", "scan_complete", 0);
+            if (!automatic) { release(); phase("idle", "scan_complete", 0); return; }
+            if (preferred == null) { fail("no_devices"); return; }
+            // Keep the lease across the handoff; beginConnect rechecks identity and eligibility.
+            phase("idle", "scan_complete", 0);
+            beginConnect(preferred.address, true);
         } else fail(state + "_timeout");
     }
 
@@ -427,7 +436,7 @@ final class CouiControllerSession implements AutoCloseable {
     }
     private void fail(String why) {
         if (closed.get()) return;
-        stopScan(); disconnect(); release(); sendPending.set(false);
+        stopScan(); disconnect(); release(); sendPending.set(false); automatic = false;
         phase("error", why, 0);
     }
     private void retire(String why) {

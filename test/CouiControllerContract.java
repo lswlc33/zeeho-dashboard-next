@@ -38,6 +38,13 @@ public final class CouiControllerContract {
             BluetoothGatt result = BluetoothDevice.latest; check(result != null, "manual connection created");
             result.connected(); Handler.drain(); return result;
         }
+        BluetoothGatt automatic() {
+            adapter().devices.put(MAC,new BluetoothDevice("K1-synthetic-auto",MAC));
+            session.connectAutomatically(); Handler.drain();
+            adapter().scanner.result("K1-synthetic-auto",MAC,-40); Handler.drain(); Handler.advance(12000);
+            BluetoothGatt result = BluetoothDevice.latest; check(result != null,"automatic connection created after complete scan");
+            return result;
+        }
         BluetoothGattCharacteristic discover(BluetoothGatt gatt, UUID service, UUID uuid, int properties) {
             BluetoothGattService found = new BluetoothGattService(service);
             BluetoothGattCharacteristic characteristic = new BluetoothGattCharacteristic(uuid, properties);
@@ -180,6 +187,132 @@ public final class CouiControllerContract {
             emit(f,"K1-late-weak",null,mac(100),-127);Handler.advance(12000);
             eq(64,f.value().optJSONArray("devices").length(),"candidate list remains bounded");
             preference(f,mac(100),"K1-late-weak","legacy candidate flood cannot hide K1");
+        }
+    }
+
+    private static void automaticScan() {
+        for(boolean reverse:new boolean[]{false,true})try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();BluetoothLeScanner scanner=f.adapter().scanner;
+            ScanCallback callback=scanner.callback;emit(f,"CFMoto-loud",null,MAC,-1);
+            f.session.send(2,7);Handler.drain();Handler.advance(6000);
+            f.session.connectAutomatically();Handler.drain();
+            eq(1,scanner.starts,"duplicate automatic request keeps original full scan");
+            Handler.advance(5999);eq("scanning",f.value().optString("state"),"auto waits entire twelve seconds");
+            eq(0,scanner.stops,"auto never stops scan early");eq(0,BluetoothDevice.connections,"no auto connection before deadline");
+            int[] order=reverse?new int[]{3,2}:new int[]{2,3};
+            for(int n:order)emit(f,"CFMoto-cache","K1-late-"+n,mac(n),-90);
+            emit(f,"K2-louder",null,mac(4),0);preference(f,"","","auto preference remains provisional");
+            Handler.advance(1);
+            eq(Arrays.asList("scan","stop","connect"),BluetoothDevice.events,"auto connects only after successful full scan stop");
+            eq("connecting",f.value().optString("state"),"automatic scan enters connecting");
+            eq(mac(2),f.value().optString("address"),"late weak K1 beats loud legacy with stable address tie");
+            preference(f,mac(2),"K1-late-2","auto publishes completed K1 preference");
+            check(InductiveKeyManager.reserved,"scan-to-connect retains own lease");eq(0,InductiveKeyManager.releases,"no lease gap at auto handoff");
+            BluetoothGatt g=BluetoothDevice.latest;eq(0,g.writes,"scan and auto connection never write queued settings");
+            int events=f.values.size();callback.onScanResult(1,new ScanResult(new BluetoothDevice("K1-late",mac(5)),-1,null));
+            callback.onScanFailed(3);Handler.drain();eq(events,f.values.size(),"late scan callbacks cannot affect automatic connection");
+            f.session.connectAutomatically();Handler.drain();eq(1,BluetoothDevice.connections,"busy automatic request does not reconnect");
+        }
+        for(boolean reverse:new boolean[]{false,true})try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();
+            for(int n:reverse?new int[]{3,2}:new int[]{2,3})emit(f," C f Mo To - legacy ",null,mac(n),-40);
+            f.adapter().devices.put(mac(2),new BluetoothDevice(null,mac(2)));
+            Handler.advance(11999);eq(0,BluetoothDevice.connections,"legacy fallback also waits full window");Handler.advance(1);
+            eq(mac(2),f.value().optString("address"),"automatic legacy fallback has stable ranking");
+            eq(" C f Mo To - legacy ",f.value().optString("name"),"scanned legacy identity works with unknown current cache");
+            eq(0,BluetoothDevice.latest.writes,"legacy auto connection does not write");
+        }
+        String[][] conflicts={{"K1-cache","K2-advertised"},{"K2-cache","K1-advertised"},
+            {"CFMoto-cache","ZEEHOK2-advertised"},{"ZEEHOK2-cache","CFMoto-advertised"}};
+        for(String[] names:conflicts)try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();emit(f,names[0],names[1],MAC,0);
+            emit(f,"K1-renamed",null,MAC,0);emit(f,"CFMoto-fallback",null,mac(2),-70);
+            f.adapter().devices.put(mac(2),new BluetoothDevice("CFMoto-fallback",mac(2)));Handler.advance(12000);
+            eq(mac(2),f.value().optString("address"),"K2 conflict and later rename cannot beat eligible fallback");
+            eq(1,f.value().optJSONArray("devices").length(),"automatic candidates exclude conflicted K2");
+            eq(1,BluetoothDevice.connections,"only non-K2 fallback connects");eq(0,BluetoothDevice.latest.writes,"K2 exclusion never writes");
+        }
+        for(int variant=0;variant<4;variant++)try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();
+            if(variant==1)emit(f,"Headphones",null,MAC,-1);
+            if(variant==2)emit(f,"K2",null,MAC,-1);
+            if(variant==3){emit(f,"K1",null,MAC,-30);emit(f,"K1","K2",MAC,-20);emit(f,"CFMoto",null,mac(2),-1);}
+            Handler.advance(12000);eq("error",f.value().optString("state"),"automatic no target reports error");
+            eq("no_devices",f.value().optString("reason"),"automatic no eligible target has no_devices reason");
+            preference(f,"","","no automatic preference for unsupported targets or disqualified K1");
+            eq(0,BluetoothDevice.connections,"automatic empty or excluded scan cannot connect");
+            eq(1,InductiveKeyManager.releases,"empty auto scan releases own lease");
+            Handler.advance(60000);eq(1,f.adapter().scanner.starts,"no target does not enter retry loop");
+            f.session.connectAutomatically();Handler.drain();emit(f,"K1-retry",null,mac(3),-70);Handler.advance(12000);
+            eq(1,BluetoothDevice.connections,"explicit automatic retry can connect a newly discovered eligible target");
+            eq(0,BluetoothDevice.latest.writes,"automatic retry never writes");
+        }
+        try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();emit(f,"K1",null,MAC,-40);
+            f.session.scan();Handler.drain();emit(f,"K1",null,MAC,-40);Handler.advance(12000);
+            eq(0,BluetoothDevice.connections,"ordinary scan replaces auto intent without connecting");
+            eq("scan_complete",f.value().optString("reason"),"replacement ordinary scan retains legacy result");
+        }
+        for(boolean stopFailure:new boolean[]{false,true})try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();emit(f,"K1",null,MAC,-40);
+            if(stopFailure){f.adapter().scanner.rejectStop=true;Handler.advance(12000);}
+            else{f.adapter().scanner.callback.onScanFailed(2);Handler.drain();}
+            eq(stopFailure?"scan_stop_failed":"scan_failed",f.value().optString("reason"),"automatic scan failure retains ordinary evidence");
+            eq(0,BluetoothDevice.connections,"failed automatic scan never connects");check(!InductiveKeyManager.reserved,"failed auto scan releases lease");
+            Handler.advance(60000);eq(1,f.adapter().scanner.starts,"failed automatic scan never retries implicitly");
+        }
+        try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();emit(f,"K1-scanned",null,MAC,-40);
+            f.adapter().scanner.duringStop=()->f.adapter().devices.put(MAC,new BluetoothDevice("K2-current-cache",MAC));
+            Handler.advance(12000);eq("unsupported_device",f.value().optString("reason"),"auto rechecks current cached K2 at handoff");
+            eq(0,BluetoothDevice.connections,"changed cache prevents automatic GATT admission");
+            preference(f,"","","current cached K2 clears obsolete auto preference");
+        }
+    }
+
+    private static void automaticDiscovery() {
+        for(int properties:new int[]{4,8,12})try(Fixture f=new Fixture()){
+            BluetoothGatt g=f.automatic();g.connected();Handler.drain();
+            BluetoothGattService unknown=new BluetoothGattService(OTHER_SERVICE);
+            unknown.chars.add(new BluetoothGattCharacteristic(OTHER_WRITE,12));g.services.add(unknown);
+            BluetoothGattCharacteristic c=f.ready(g,properties);
+            eq("ready",f.value().optString("state"),"automatic verified endpoint is ready");
+            eq(CouiControllerProtocol.SERVICE.toString(),f.value().optString("service"),"automatic discovery only selects verified service");
+            eq(CouiControllerProtocol.WRITE.toString(),f.value().optString("characteristic"),"automatic discovery only selects verified write UUID");
+            eq(properties==8?"default":"no_response",f.value().optString("writeMode"),"automatic endpoint honors advertised write mode");
+            g.discovered();g.connected();Handler.advance(60000);
+            eq(0,g.writes,"ready, repeated discovery and elapsed time never automatically send");
+            check(!f.value().optBoolean("sent"),"ready is not a sent handoff");check(!f.value().optBoolean("vehicleActionConfirmed"),"ready does not confirm a vehicle action");
+            f.session.send(2,7);Handler.drain();eq(1,g.writes,"fresh explicit send remains available after automatic connection");
+            g.written(c,7);Handler.drain();eq("write_failed",f.value().optString("reason"),"automatic session preserves ordinary write failure");
+            check(f.value().optBoolean("sent"),"automatic session retains accepted handoff evidence on GATT error");
+            Handler.advance(60000);eq(1,g.writes,"failed send never retries");eq(1,f.adapter().scanner.starts,"failed send never restarts automatic connection");
+            BluetoothGatt replacement=f.automatic();replacement.connected();Handler.drain();f.ready(replacement,properties);
+            eq(0,replacement.writes,"explicit connection retry does not replay prior confirmed settings");
+        }
+        for(int variant=0;variant<6;variant++)try(Fixture f=new Fixture()){
+            BluetoothGatt g=f.automatic();g.connected();Handler.drain();
+            if(variant<5){
+                UUID service=variant==0||variant==2?OTHER_SERVICE:CouiControllerProtocol.SERVICE;
+                UUID characteristic=variant==1||variant==2?OTHER_WRITE:CouiControllerProtocol.WRITE;
+                BluetoothGattService s=new BluetoothGattService(service);
+                s.chars.add(new BluetoothGattCharacteristic(characteristic,variant==4?2:12));
+                if(variant==3)s.chars.add(new BluetoothGattCharacteristic(characteristic,4));g.services.add(s);
+            }
+            g.discovered();Handler.drain();eq("error",f.value().optString("state"),"unsupported automatic endpoint is not ready "+variant);
+            eq("unsupported_characteristic",f.value().optString("reason"),"unknown, ambiguous, read-only or absent endpoint is unsupported "+variant);
+            eq("",f.value().optString("characteristic"),"unsupported auto discovery never selects a guessed endpoint");
+            eq(1,g.closes,"unsupported automatic GATT closes");check(!InductiveKeyManager.reserved,"unsupported auto endpoint releases lease");
+            f.session.select(OTHER_SERVICE.toString(),OTHER_WRITE.toString());f.session.send(0,0);Handler.drain();
+            g.discovered();Handler.advance(60000);eq(0,g.writes,"unsupported auto endpoint cannot write through selection, send or late callback");
+            eq(1,BluetoothDevice.connections,"unsupported auto endpoint never reconnects implicitly");
+        }
+        for(boolean discovery:new boolean[]{false,true})try(Fixture f=new Fixture()){
+            BluetoothGatt g=f.automatic();if(discovery){g.connected();Handler.drain();}
+            Handler.advance(discovery?10000:15000);
+            eq(discovery?"discovering_timeout":"connecting_timeout",f.value().optString("reason"),"automatic transport deadline remains bounded");
+            check(!InductiveKeyManager.reserved,"automatic timeout releases lease");g.connected();g.discovered();Handler.advance(60000);
+            eq(0,g.writes,"automatic timeout and late callbacks never write");eq(1,BluetoothDevice.connections,"automatic timeout never reconnects implicitly");
         }
     }
 
@@ -387,8 +520,74 @@ public final class CouiControllerContract {
         }
     }
 
+    private static void automaticRevocation() {
+        for(int stage=-1;stage<4;stage++)try(Fixture f=new Fixture()){
+            BluetoothGatt g=null;
+            if(stage<1){f.session.connectAutomatically();if(stage==0){Handler.drain();emit(f,"K1",null,MAC,-30);}}
+            else{g=f.automatic();if(stage>=2){g.connected();Handler.drain();}if(stage==3)f.ready(g,4);}
+            f.session.close();Handler.drain();int events=f.values.size();
+            f.session.connectAutomatically();f.session.scan();f.session.connect(MAC);f.session.send(2,7);
+            if(g!=null){g.connected();g.discovered();}Handler.advance(60000);
+            eq(events,f.values.size(),"closed automatic session emits no late data at stage "+stage);
+            eq(stage<0?0:1,f.adapter().scanner.stops,"close stops automatic scanner once at stage "+stage);
+            eq(stage<0?0:1,InductiveKeyManager.releases,"close releases only own auto lease at stage "+stage);
+            eq(stage<1?0:1,BluetoothDevice.connections,"close cancels remaining automatic connection work at stage "+stage);
+            if(g!=null){eq(0,g.writes,"close cannot cause an automatic write");eq(1,g.closes,"close cleans automatic GATT once");}
+        }
+        for(int field=0;field<9;field++)for(int stage=0;stage<3;stage++)try(Fixture f=new Fixture()){
+            BluetoothGatt g=null;
+            if(stage==0){f.session.connectAutomatically();Handler.drain();emit(f,"K1",null,MAC,-30);}
+            else{g=f.automatic();if(stage==2){g.connected();Handler.drain();}}
+            NativeStore.active=changed(f.frame,field);
+            if(stage==1)g.connected();if(stage==2)g.discovered();Handler.advance(12000);
+            eq("stale_session",f.value().optString("reason"),"auto identity component "+field+" revokes phase "+stage);
+            eq(stage==0?0:1,BluetoothDevice.connections,"identity revocation stops further auto admission");
+            check(!InductiveKeyManager.reserved,"identity revocation releases automatic lease");
+            if(g!=null){eq(0,g.writes,"stale auto identity never writes");eq(1,g.closes,"stale auto GATT closes");}
+            NativeStore.active=f.frame;f.session.connectAutomatically();Handler.drain();
+            eq(1,f.adapter().scanner.starts,"restored identity cannot resurrect revoked auto session");
+        }
+        for(int revoked=0;revoked<3;revoked++)for(int stage=0;stage<4;stage++)try(Fixture f=new Fixture()){
+            BluetoothGatt g=null;
+            if(stage==0){f.session.connectAutomatically();Handler.drain();emit(f,"K1",null,MAC,-30);}
+            else{g=f.automatic();if(stage>=2){g.connected();Handler.drain();}if(stage==3)f.ready(g,4);}
+            if(revoked==0)f.eligible.set(false);else if(revoked==1)NativeStore.accountExpired=true;else NativeStore.vehicleExpired=true;
+            Handler.advance(250);eq(revoked==0?"stale_session":"auth_expired",f.value().optString("reason"),"foreground/expiry guard revokes auto phase "+stage);
+            check(!InductiveKeyManager.reserved,"foreground/expiry revocation releases automatic lease");
+            if(g!=null){g.connected();g.discovered();Handler.drain();eq(0,g.writes,"foreground/expiry revocation prevents late automatic writes");}
+        }
+        for(int revoked=0;revoked<3;revoked++)try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();emit(f,"K1",null,MAC,-30);
+            int kind=revoked;
+            f.adapter().scanner.duringStop=()->{if(kind==0)f.session.close();else if(kind==1)f.eligible.set(false);else NativeStore.active=changed(f.frame,8);};
+            Handler.advance(12000);eq(0,BluetoothDevice.connections,"revocation inside scan stop blocks automatic handoff "+kind);
+            eq(1,InductiveKeyManager.releases,"handoff revocation releases automatic lease once");
+        }
+        try(Fixture f=new Fixture()){
+            NativeStore.duringStrong=f.session::close;f.session.connectAutomatically();Handler.drain();
+            eq(0,f.adapter().scanner.starts,"close during strong identity getter blocks automatic scan");
+            eq(0,BluetoothDevice.connections,"strong identity revocation cannot auto connect");
+        }
+        for(String permission:new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT})try(Fixture f=new Fixture()){
+            f.app.denied.add(permission);f.session.connectAutomatically();Handler.drain();
+            eq("permission_required",f.value().optString("reason"),"automatic API requires existing permissions");
+            eq(0,f.adapter().scanner.starts,"automatic API never opens scan without permission");eq(0,BluetoothDevice.connections,"automatic API never connects without permission");
+        }
+        for(int revoked=0;revoked<3;revoked++)try(Fixture f=new Fixture()){
+            f.session.connectAutomatically();Handler.drain();emit(f,"K1",null,MAC,-30);
+            if(revoked==0)f.app.denied.add(Manifest.permission.BLUETOOTH_SCAN);else if(revoked==1)f.adapter().enabled=false;else InductiveKeyManager.busy=true;
+            Handler.advance(12000);eq(revoked==0?"permission_required":revoked==1?"bluetooth_disabled":"transport_busy",f.value().optString("reason"),"automatic scan rechecks environment");
+            eq(0,BluetoothDevice.connections,"revoked automatic environment blocks GATT");check(!InductiveKeyManager.reserved,"environment failure releases automatic lease");
+        }
+        try(Fixture f=new Fixture()){
+            InductiveKeyManager.reserved=true;f.session.connectAutomatically();Handler.drain();
+            eq("transport_busy",f.value().optString("reason"),"automatic API respects foreign lease");
+            f.close();eq(0,InductiveKeyManager.releases,"automatic API never releases foreign lease");
+        }
+    }
+
     public static void main(String[] args) {
-        protocol();scan();connectionEligibility();choicesAndWrites();permissionsAndLease();deadlinesAndFailures();identityAndRevocation();
+        protocol();scan();automaticScan();automaticDiscovery();connectionEligibility();choicesAndWrites();permissionsAndLease();deadlinesAndFailures();identityAndRevocation();automaticRevocation();
         System.out.println("COUI controller protocol/actor contracts PASS ("+checks+" assertions; synthetic Android/GATT only)");
     }
 }
