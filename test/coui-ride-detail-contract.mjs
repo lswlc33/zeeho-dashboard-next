@@ -22,10 +22,10 @@ const slice = (source, start, end) => {
 assert.match(detail, /val listState = remember\(date, tripKey, page, identity, state.demo\) \{ LazyListState\(\) \}/);
 assert.ok(detail.indexOf('item(key = "ride_stats")') < detail.indexOf('if (record != null) {'));
 assert.match(history, /val listState = remember\(id, identity, state.demo, rideDate, rideView, rideMonth\)/);
-for (const slot of ['ride_day_primary', 'ride_day_secondary']) {
-  assert.ok(history.includes('item(key = "' + slot + '")'));
-  assert.ok(!history.includes('if (dayRow != null) item(key = "' + slot + '")'));
-}
+assert.ok(history.includes('item(key = "ride_day_primary")'));
+assert.ok(!history.includes('if (dayRow != null) item(key = "ride_day_primary")'));
+assert.ok(!history.includes('item(key = "ride_day_secondary")'));
+assert.match(history, /RideDaySummaryCard\(dayRow, segments, share, carbon\)/);
 assert.doesNotMatch(detail + history, /(?:animateScrollToItem|scrollToItem)\(/);
 assert.ok(detail.indexOf('item(key = "ride_speed")') < detail.indexOf('item(key = "ride_track")'));
 assert.match(detail, /var trackExpanded[^\n]+mutableStateOf\(false\)/);
@@ -39,11 +39,11 @@ assert.match(detail, /CouiRideHistoryChart\(speed = speedPoints, soc = socPoints
 assert.doesNotMatch(detail, /item\(key = "ride_soc"\)/);
 assert.match(chart, /speedValues.isEmpty\(\) && socValues.isEmpty\(\)/);
 assert.match(chart, /rideChartRows\(soc, 0.0, 100.0\)/);
-assert.ok(chart.includes('drawSeries(plottedSoc, socColor, 100.0)'));
-assert.ok(chart.includes('drawChartFit(segment.map'));
+assert.ok(chart.includes('drawChartFit(socPath, socColor)'));
+assert.ok(chart.includes('drawChartFit(speedPath, speedColor)'));
 assert.ok(!chart.includes('dashPathEffect'));
-assert.match(chart, /speedSegments.map \{ downsample\(it, budget\) \}/);
-assert.match(chart, /socSegments.map \{ downsample\(it, budget\) \}/);
+assert.ok(chart.includes('prepareHistoryChartFit(speedSegments, from, to, budget)'));
+assert.ok(chart.includes('prepareHistoryChartFit(socSegments, from, to, budget)'));
 assert.match(chart, /RideChartLegend\(speedLabel, speedUnit, speedColor\)/);
 assert.ok(chart.includes('RideChartLegend(socLabel, socUnit, socColor)'));
 const socProjection = slice(detail, 'private suspend fun rideDetailSocSpan(', '/** 原版 model.js trips()');
@@ -51,7 +51,9 @@ assert.ok(socProjection.includes('BatteryHistory.spanReport(context, session.vin
 assert.ok(socProjection.includes('tripStartMs - 10 * 60_000L'));
 assert.ok(socProjection.includes('tripEndMs + 10 * 60_000L'));
 assert.match(socProjection, /rideDetailMillis\(row\?\.opt\("t"\)\)/);
-assert.ok(socProjection.includes('if (time in windowStartMs..windowEndMs) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore)'));
+assert.ok(socProjection.includes('val charging = rideDetailNumber(row?.opt("state")) == 1.0'));
+assert.ok(socProjection.includes('it in 0.0..100.0 && !charging'));
+assert.ok(socProjection.includes('if (time in windowStartMs..windowEndMs) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore || charging)'));
 assert.ok(socProjection.includes('rideChartEdgeSamples(rideChartRows(samples, 0.0, 100.0), bounds)'));
 assert.doesNotMatch(socProjection, /val before|val after|inRange.size|soc \/ 2|soc \* 2/);
 assert.match(privacy, /zeeho.map-visibility.v1/);
@@ -156,16 +158,17 @@ const java = path.join(process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1','bin',
 assert.ok(existsSync(java), 'Missing local JDK: ' + java);
 const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
 const annotations = jar('org.jetbrains','annotations');
+const coroutines = jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm');
 const compiler = [jar('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.4.20'), std, annotations,
   jar('org.jetbrains.kotlin','kotlin-script-runtime','2.4.20'), jar('org.jetbrains.kotlin','kotlin-reflect'),
-  jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm')].join(path.delimiter);
+  coroutines].join(path.delimiter);
 const temp = mkdtempSync(path.join(tmpdir(),'coui-ride-detail-contract-'));
 try {
   const classes = path.join(temp,'classes'); mkdirSync(classes);
   const fixture = path.join(temp,'RideDetailFixtures.kt'); writeFileSync(fixture, fixtures);
   const commands = [
-    ['-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations].join(path.delimiter),'-d',classes,path.join(javaRoot,'CouiRideTrackPolicy.kt'),fixture],
-    ['-cp',[classes,std].join(path.delimiter),'io.github.lswlc33.zeehowebnext.RideDetailFixturesKt'],
+    ['-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations,coroutines].join(path.delimiter),'-d',classes,path.join(javaRoot,'CouiRideTrackPolicy.kt'),fixture],
+    ['-cp',[classes,std,coroutines].join(path.delimiter),'io.github.lswlc33.zeehowebnext.RideDetailFixturesKt'],
   ];
   for (const args of commands) {
     const result = spawnSync(java,['-Dfile.encoding=UTF-8',...args],{encoding:'utf8',timeout:60000,maxBuffer:2*1024*1024});

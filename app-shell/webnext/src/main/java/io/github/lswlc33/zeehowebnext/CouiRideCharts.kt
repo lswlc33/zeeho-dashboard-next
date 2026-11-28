@@ -83,10 +83,29 @@ internal fun CouiRideHistoryChart(
             val leftPad = speedTicks.maxOf { measurer.measure(it, labelStyle).size.width }.toFloat() + with(density) { 6.dp.toPx() }
             val rightPad = socTicks.maxOf { measurer.measure(it, labelStyle).size.width }.toFloat() + with(density) { 6.dp.toPx() }
             var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-            val budget = max(8, canvasSize.width)
-            // Split first: a downsampling bucket must never erase null/gap boundaries.
-            val plottedSpeed = remember(speedSegments, budget) { speedSegments.map { downsample(it, budget) } }
-            val plottedSoc = remember(socSegments, budget) { socSegments.map { downsample(it, budget) } }
+            val plotRight = max(leftPad + 1f, canvasSize.width - rightPad)
+            val plotTop = with(density) { 12.dp.toPx() }
+            val plotBottom = canvasSize.height - with(density) { 30.dp.toPx() }
+            val budget = max(8, (plotRight - leftPad).toInt())
+            // Split first; neither downsampling nor fitting can erase missing-data boundaries.
+            val speedFit = remember(speedSegments, from, to, budget) {
+                prepareHistoryChartFit(speedSegments, from, to, budget)
+            }
+            val socFit = remember(socSegments, from, to, budget) {
+                prepareHistoryChartFit(socSegments, from, to, budget)
+            }
+            val speedPath = remember(speedFit, leftPad, plotRight, plotTop, plotBottom, speedHigh) {
+                prepareChartPath(speedFit) { point ->
+                    Offset((leftPad + point.x * (plotRight - leftPad)).toFloat(),
+                        (plotBottom - point.y / speedHigh * (plotBottom - plotTop)).toFloat())
+                }
+            }
+            val socPath = remember(socFit, leftPad, plotRight, plotTop, plotBottom) {
+                prepareChartPath(socFit) { point ->
+                    Offset((leftPad + point.x * (plotRight - leftPad)).toFloat(),
+                        (plotBottom - point.y / 100.0 * (plotBottom - plotTop)).toFloat())
+                }
+            }
             Canvas(Modifier.fillMaxWidth().height(230.dp)
                 .onSizeChanged { canvasSize = it }
                 .semantics { contentDescription = description }
@@ -105,9 +124,9 @@ internal fun CouiRideHistoryChart(
                     )
                 }) {
                 val left = leftPad
-                val right = max(left + 1f, size.width - rightPad)
-                val top = 12.dp.toPx()
-                val bottom = size.height - 30.dp.toPx()
+                val right = plotRight
+                val top = plotTop
+                val bottom = plotBottom
                 fun x(time: Long) = if (from == to) (left + right) / 2f else
                     (left + rideChartTimeFraction(time, from, to) * (right - left)).toFloat()
                 fun y(value: Double, high: Double) = (bottom - value / high * (bottom - top)).toFloat()
@@ -122,13 +141,8 @@ internal fun CouiRideHistoryChart(
                     paint.color = socColor.toArgb()
                     drawContext.canvas.nativeCanvas.drawText(socTicks[step], right + 3.dp.toPx(), py + 4.dp.toPx(), paint)
                 }
-                fun drawSeries(segments: List<List<CouiHistoryPoint>>, color: Color, high: Double) {
-                    segments.forEach { segment ->
-                        drawChartFit(segment.map { Offset(x(it.timeMs), y(it.value!!, high)) }, color)
-                    }
-                }
-                drawSeries(plottedSpeed, speedColor, speedHigh)
-                drawSeries(plottedSoc, socColor, 100.0)
+                drawChartFit(speedPath, speedColor)
+                drawChartFit(socPath, socColor)
                 selectedTime?.let { time ->
                     val px = x(time)
                     drawLine(colors.labelSecondary.copy(alpha = 0.6f), Offset(px, top), Offset(px, bottom), strokeWidth = 1.dp.toPx())

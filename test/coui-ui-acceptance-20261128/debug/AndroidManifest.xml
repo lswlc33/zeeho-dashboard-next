@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Deny sockets even if a production map/image helper bypasses the fake transport. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_MOCK_LOCATION" />
+    <application android:name=".CouiUiAcceptanceApplication" tools:replace="android:name">
+        <activity android:name=".CouiUiAcceptanceActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize" />
+    </application>
+</manifest>

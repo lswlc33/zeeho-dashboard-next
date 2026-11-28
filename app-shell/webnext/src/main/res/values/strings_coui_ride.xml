@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="rd_back">返回 %1$s</string>
-    <string name="rd_time_range">%1$s – %2$s</string>
+    <string name="rd_time_range">%1$s - %2$s</string>
     <string name="rd_title_fallback">某次骑行记录</string>
     <string name="rd_mileage">里程</string>
     <string name="rd_duration">时长</string>
@@ -50,7 +50,9 @@
     <string name="ch_ride_day_meta_zero">时长 %1$s · 最高 %2$s km/h · 无骑行</string>
     <string name="ch_ride_back">返回 %1$s</string>
     <string name="ch_ride_trips">行程</string>
-    <string name="ch_ride_trip_meta">%1$s · 最高 %2$s km/h</string>
+    <string name="ch_ride_trip_duration_compact">%1$smin</string>
+    <string name="ch_ride_trip_meta">%1$s · %2$skm/h</string>
+    <string name="ch_ride_trip_meta_energy">%1$s · %2$skm/h · %3$s</string>
     <string name="ch_ride_loading_trips">正在加载分段行程…</string>
     <string name="ch_ride_trips_failed">这天的分段行程取不到。</string>
     <string name="ch_ride_trip_upset">更新失败，以下保留上次分段数据。</string>

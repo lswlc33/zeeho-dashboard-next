@@ -69,6 +69,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -151,11 +153,12 @@ fun CouiHistoryPage(
     // 原版 ensureYear：partial=true 表示有月份取不到，整年统计沿用上次结果。
     var rideYearOk by remember(id, identity) { mutableStateOf(false) }
     var rideYearError by remember(id, identity) { mutableStateOf("") }
-    var rideTrips by remember(id, identity) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var rideTripsReady by remember(id, identity) { mutableStateOf(false) }
-    var rideTripsLoading by remember(id, identity) { mutableStateOf(false) }
-    var rideTripsFailed by remember(id, identity) { mutableStateOf(false) }
-    var rideTripsRefresh by remember(id, identity) { mutableIntStateOf(0) }
+    var rideTrips by remember(id, identity, rideDay) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var rideTripsReady by remember(id, identity, rideDay) { mutableStateOf(false) }
+    var rideTripsLoading by remember(id, identity, rideDay) { mutableStateOf(false) }
+    var rideTripsFailed by remember(id, identity, rideDay) { mutableStateOf(false) }
+    var rideTripsRefresh by remember(id, identity, rideDay) { mutableIntStateOf(0) }
+    var rideTripEnergy by remember(id, identity, rideDay, rideTrips) { mutableStateOf<Map<String, Double>>(emptyMap()) }
     // 已取过数据的那一次「月份 + 刷新计数」：切 tab 回来不该再打一遍接口（原版两个视图各自缓存）。
     var rideMonthLoaded by remember(id, identity) { mutableStateOf("") }
     var rideMonthRefreshed by remember(id, identity) { mutableIntStateOf(-1) }
@@ -304,6 +307,20 @@ fun CouiHistoryPage(
         } finally {
             rideTripsLoading = false
             rideTripsReady = true
+        }
+    }
+
+    // 列表先呈现，随后在 IO 线程批量读取当天的本机电量；没有可信采样就不补电耗。
+    LaunchedEffect(id, identity, rideDay, rideTrips, rideTripsRefresh, state.updatedAt) {
+        rideTripEnergy = emptyMap()
+        if (id != "ride" || rideDay == null || rideTrips.isEmpty()) return@LaunchedEffect
+        try {
+            val energy = rideDayTripEnergy(context, state, rideTrips)
+            if (historyIdentity(repository.state.value) == identity) rideTripEnergy = energy
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // 本机历史暂不可用是未知，不把缺测写成 0% 或显示失败占位。
         }
     }
 
@@ -513,32 +530,20 @@ fun CouiHistoryPage(
                     // ---------------- 日视图（原版 renderRideDay） ----------------
                     // 不再画页面内的「返回 + 刷新」头：日期已进顶栏标题，返回与刷新统一走顶栏。
                     item(key = "ride_day_primary") {
-                        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                RideMetricCell(stringResource(R.string.rd_mileage), dayRow?.mile?.let(::rideFixed1) ?: stringResource(R.string.ch_no_value),
-                                    stringResource(R.string.ch_km), Modifier.weight(1f), big = true)
-                                RideMetricCell(stringResource(R.string.rd_duration), dayRow?.minutes?.let(::rideMinutesShort) ?: stringResource(R.string.ch_no_value),
-                                    "", Modifier.weight(1f), big = true)
-                            }
-                        }
-                    }
-                    item(key = "ride_day_secondary") {
-                        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                RideMetricCell(stringResource(R.string.ch_max_speed), rideNumber(dayRow?.maxSpeed),
-                                    stringResource(R.string.ch_kmh), Modifier.weight(1f), accent = true)
-                                // 行程段数：这天没骑就是 0；分段还没回来时给「—」，不把 0 当结论。
-                                RideMetricCell(stringResource(R.string.ch_trip_segments),
-                                    if (dayRow != null && dayRow.mile <= 0) "0" else if (rideTripsReady) rideTrips.size.toString() else "\u2014",
-                                    stringResource(R.string.ch_segments_unit), Modifier.weight(1f), accent = true)
-                            }
-                        }
+                        val share = if (dayRow != null && monthModel.ok && monthModel.mile > 0)
+                            kotlin.math.round(dayRow.mile / monthModel.mile * 100).toInt() else null
+                        // 未完成/失败的空列表仍是未知；明确的零里程日才显示 0 段。
+                        val segments = if (dayRow != null && dayRow.mile <= 0) 0
+                            else if (rideTripsReady && (!rideTripsFailed || rideTrips.isNotEmpty())) rideTrips.size else null
+                        val carbon = remember(rideTrips) { rideCarbon(rideTrips) }
+                        RideDaySummaryCard(dayRow, segments, share, carbon)
                     }
                     item(key = "ride_day_trips_head") { RideSectionTitle(stringResource(R.string.ch_ride_trips)) }
                     item(key = "ride_day_trips") {
                         RideTripsBlock(
                             noRide = dayRow?.mile == 0.0,
                             trips = rideTrips,
+                            energyByTrip = rideTripEnergy,
                             ready = rideTripsReady,
                             failed = rideTripsFailed,
                             loading = rideTripsLoading,
@@ -564,14 +569,11 @@ fun CouiHistoryPage(
                             else RideHourGrid(buckets)
                         }
                     }
-                    // 「更多统计」折叠：占本月% / 急加速 / 急刹车 / 压弯 / 碳贡献。
+                    // 占本月与碳贡献已移入摘要；更多统计只保留驾驶行为。
                     if (dayRow != null) item(key = "ride_day_more") {
                         var open by rememberSaveable(rideDay) { mutableStateOf(false) }
-                        val shareRaw = if (monthModel.mile > 0) dayRow.mile / monthModel.mile * 100 else 0.0
-                        val share = kotlin.math.round(shareRaw).toInt()
-                        val carbon = remember(rideTrips) { rideCarbon(rideTrips) }
                         RideFold(title = stringResource(R.string.ch_more_stats), open = open, onToggle = { open = !open }) {
-                            RideMoreStats(share = share, row = dayRow, carbon = carbon)
+                            RideMoreStats(row = dayRow)
                         }
                     }
                 } else if (rideView == "year") {
@@ -709,6 +711,50 @@ private fun HistoryMetricSelector(selected: String, onSelect: (String) -> Unit) 
         onTabSelected = { onSelect(batteryHistoryMetrics[it].key) },
         modifier = Modifier.padding(bottom = 16.dp),
     )
+}
+
+/** One local-history read per day, cancelled with the page and bound to the captured account/owner/VIN. */
+private suspend fun rideDayTripEnergy(
+    context: android.content.Context,
+    state: CouiState,
+    trips: List<JSONObject>,
+): Map<String, Double> = withContext(Dispatchers.IO) {
+    val session = NativeStore.snapshot(context)
+    val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
+    val ready = session.vehicleReady() && session.vin == state.selectedVin &&
+        session.accountId == state.currentAccountId && session.token == state.account?.token && session.uid == state.account?.userid &&
+        session.vehicleAccountId == state.vehicle?.ownerAccountId && session.vehicleToken == owner?.token && session.vehicleUid == owner?.userid
+    if (!ready || !NativeStore.sameVehicle(context, session)) return@withContext emptyMap()
+    val bounds = trips.take(200).mapNotNull { trip ->
+        currentCoroutineContext().ensureActive()
+        CouiRideEnergyPolicy.bounds(rideText(trip, "startTime"), rideText(trip, "endTime"), rideText(trip, "trajectory"))
+            ?.let { tripKey(trip) to it }
+    }.toMap()
+    val from = bounds.values.minOfOrNull { it.first } ?: return@withContext emptyMap()
+    val to = bounds.values.maxOfOrNull { it.last } ?: return@withContext emptyMap()
+    if (to - from > 31 * 24 * 60 * 60_000L) return@withContext emptyMap()
+    val report = JSONObject(BatteryHistory.spanReport(context, session.vin, from, to))
+    if (!report.optBoolean("ok", false) || report.optBoolean("truncated", false)) return@withContext emptyMap()
+    val rows = report.optJSONArray("points") ?: return@withContext emptyMap()
+    if (rows.length() > 10_000) return@withContext emptyMap()
+    val samples = mutableListOf<CouiHistoryPoint>()
+    var gapBefore = false
+    for (index in 0 until rows.length()) {
+        currentCoroutineContext().ensureActive()
+        val row = rows.optJSONObject(index)
+        val time = CouiRideEnergyPolicy.millis(row?.opt("t"))
+        if (time == null) { gapBefore = true; continue }
+        // A charging state is a known break even when raw SOC stays flat or decreases.
+        val charging = historyNumber(row?.opt("state")) == 1.0
+        val soc = historyNumber(row?.opt("soc"))?.takeIf { it in 0.0..100.0 && !charging }
+        if (time in from..to) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore || charging)
+        gapBefore = false
+    }
+    if (!NativeStore.sameVehicle(context, session)) return@withContext emptyMap()
+    bounds.mapNotNull { (key, trip) ->
+        currentCoroutineContext().ensureActive()
+        CouiRideEnergyPolicy.used(samples, trip)?.let { key to it }
+    }.toMap()
 }
 
 private fun historyIdentity(state: CouiState): List<String> {
@@ -1044,6 +1090,34 @@ private fun RideMetricCell(
     }
 }
 
+/** Daily hero keeps all six metrics inside one persistent card, including before data arrives. */
+@Composable
+private fun RideDaySummaryCard(row: RideDayRow?, segments: Int?, share: Int?, carbon: Double?) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                RideMetricCell(stringResource(R.string.rd_mileage), row?.mile?.let(::rideFixed1) ?: stringResource(R.string.ch_no_value),
+                    stringResource(R.string.ch_km), Modifier.weight(1f))
+                // All six values share the existing maximum-speed headlineS value style.
+                RideMetricCell(stringResource(R.string.ch_ride_minutes_short), row?.minutes?.let(::rideMinutesShort) ?: stringResource(R.string.ch_no_value),
+                    "", Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                RideMetricCell(stringResource(R.string.ch_max_speed), rideNumber(row?.maxSpeed),
+                    stringResource(R.string.ch_kmh), Modifier.weight(1f), accent = true)
+                RideMetricCell(stringResource(R.string.ch_trip_segments), segments?.toString() ?: stringResource(R.string.ch_no_value),
+                    stringResource(R.string.ch_segments_unit), Modifier.weight(1f), accent = true)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                RideMetricCell(stringResource(R.string.ch_share_month), share?.toString() ?: stringResource(R.string.ch_no_value),
+                    stringResource(R.string.ch_percent), Modifier.weight(1f))
+                RideMetricCell(stringResource(R.string.ch_ride_carbon), carbon?.let(::rideFixed1) ?: stringResource(R.string.ch_no_value),
+                    stringResource(R.string.rd_kg), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
 /** 行内小指标（原版 monthRow 里的 ride-secondary 竖排）：左标签右数值。 */
 @Composable
 private fun RideInlineMetric(label: String, value: String) {
@@ -1123,7 +1197,8 @@ private fun RideToolbar(
 private fun RideMonthSummaryCard(model: RideMonthData, month: String) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column {
                         Text(stringResource(R.string.ch_ride_month_total), style = COUITheme.textStyles.bodyS,
@@ -1270,6 +1345,7 @@ private fun RideDailySection(
 private fun RideTripsBlock(
     noRide: Boolean,
     trips: List<JSONObject>,
+    energyByTrip: Map<String, Double>,
     ready: Boolean,
     failed: Boolean,
     loading: Boolean,
@@ -1293,19 +1369,22 @@ private fun RideTripsBlock(
                             trips.forEachIndexed { index, trip -> item(key = "trip$index") {
                                 val start = rideText(trip, "startTime")
                                 val end = rideText(trip, "endTime")
-                                val sameDay = start.take(10) == end.take(10)
-                                val range = if (sameDay) "${rideClock(start)}\u2013${rideClock(end)}"
-                                else "${rideClock(start)} \u2013 ${rideClock(end)}"
+                                val range = stringResource(R.string.rd_time_range, rideClock(start), rideClock(end))
                                 val minutes = historyNumber(trip.opt("ridingTimeUnitMinute"))
                                 val maxSpeed = historyNumber(trip.opt("maxSpeed"))
-                                val mile = historyNumber(trip.opt("rideMileage")) ?: 0.0
+                                val mile = historyNumber(trip.opt("rideMileage"))
+                                val duration = stringResource(R.string.ch_ride_trip_duration_compact, CouiRideEnergyPolicy.minutes(minutes))
+                                val energy = energyByTrip[tripKey(trip)]
+                                val summary = if (energy == null) stringResource(R.string.ch_ride_trip_meta,
+                                    duration, CouiRideEnergyPolicy.compact(maxSpeed))
+                                else stringResource(R.string.ch_ride_trip_meta_energy, duration,
+                                    CouiRideEnergyPolicy.compact(maxSpeed), CouiRideEnergyPolicy.compact(energy) + "%")
                                 BasicComponent(
                                     title = range,
-                                    summary = stringResource(R.string.ch_ride_trip_meta,
-                                        rideMinutesShort(minutes), rideNumber(maxSpeed)),
+                                    summary = summary,
                                     onClick = { onOpen(trip) },
                                     endActions = {
-                                        Text(rideFixed1(mile), style = COUITheme.textStyles.headlineXS)
+                                        Text(mile?.let(::rideFixed1) ?: stringResource(R.string.ch_no_value), style = COUITheme.textStyles.headlineXS)
                                         Text(" " + stringResource(R.string.ch_km), style = COUITheme.textStyles.bodyXS,
                                             color = COUITheme.colorScheme.labelSecondary,
                                             modifier = Modifier.padding(start = 1.dp, bottom = 2.dp))
@@ -1384,15 +1463,13 @@ private fun RideHourGrid(buckets: List<Double>) {
     }
 }
 
-/** 更多统计（原版 ride-more-grid）：占本月% / 急加速 / 急刹车 / 压弯 / 碳贡献。 */
+/** 更多统计只包含驾驶行为；占本月、碳贡献在顶部摘要里。 */
 @Composable
-private fun RideMoreStats(share: Int, row: RideDayRow, carbon: Double?) {
+private fun RideMoreStats(row: RideDayRow) {
     val cells = listOf(
-        stringResource(R.string.ch_share_month) to "$share%",
         stringResource(R.string.ch_accel_short) to (row.accel?.let { couiHistoryNumber(it, 0) } ?: "\u2014"),
         stringResource(R.string.ch_brake_short) to (row.brakes?.let { couiHistoryNumber(it, 0) } ?: "\u2014"),
         stringResource(R.string.ch_bend_short) to (row.bends?.let { couiHistoryNumber(it, 0) } ?: "\u2014"),
-        stringResource(R.string.ch_ride_carbon) to (carbon?.let { "%.1f".format(Locale.ROOT, it) } ?: "\u2014"),
     )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         cells.chunked(2).forEach { line ->
@@ -1442,7 +1519,7 @@ private fun RideYearHeroCard(data: RideYearData) {
     }
 }
 
-/** 年视图热力图（原版 U.heatmap）：53 列 × 7 行，周一为行首，顶上标月份。 */
+/** 年视图热力图：日期连续排成九行，顶上标月份；不再暗示七行星期轴。 */
 @Composable
 private fun RideYearHeatCard(data: RideYearData) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
@@ -1470,10 +1547,7 @@ private fun RideYearHeatCard(data: RideYearData) {
     }
 }
 
-/**
- * 年热力图本体：7 行（周一..周日）× 周列，月份标签画在顶部。
- * 用 Canvas 一次画完 365 格，避免 365 个 Composable 拖慢滚动。
- */
+/** Nine chronological rows, with one shared cell pitch so every heat tile stays square. */
 @Composable
 private fun RideYearHeatmap(days: Map<String, Double>, start: String, end: String) {
     val startDate = runCatching {
@@ -1482,58 +1556,58 @@ private fun RideYearHeatmap(days: Map<String, Double>, start: String, end: Strin
     val endDate = runCatching {
         LocalDate.parse(end.replace('.', '-'), DateTimeFormatter.ISO_LOCAL_DATE)
     }.getOrNull() ?: return
-    // 周一为每周第一行（原版 (d.getDay()+6)%7：周日 getDay()=0 落在第 6 行）。
-    val aligned = startDate.minusDays((startDate.dayOfWeek.value - 1).toLong())
-    val totalDays = ChronoUnit.DAYS.between(aligned, endDate).toInt()
-    val weeks = max(1, totalDays / 7 + 1)
+    val totalDays = ChronoUnit.DAYS.between(startDate, endDate).toInt() + 1
+    if (totalDays !in 1..366) return
+    val rows = 9
+    val columns = (totalDays + rows - 1) / rows
     val primary = COUITheme.colorScheme.primary
     val base = COUITheme.colorScheme.labelPrimary
     val labelColor = COUITheme.colorScheme.labelTertiary
     val labelSize = COUITheme.textStyles.bodyXS.fontSize
-    val paint = remember(labelColor, labelSize) {
-        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = labelColor.toArgb()
-            textSize = labelSize.value
-        }
+    val paint = remember(labelColor) {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = labelColor.toArgb() }
     }
     val context = LocalContext.current
-    Canvas(Modifier.fillMaxWidth().height(96.dp)) {
-        val labelHeight = 14.dp.toPx()
-        val cellH = (size.height - labelHeight) / 7f
-        val cellW = size.width / weeks
-        // 缝隙比原来略大（2dp），让大圆角方块之间有明显分隔，观感接近 GitHub commit 图。
-        val gap = 2.dp.toPx().coerceAtMost(cellW * 0.28f)
-        var lastLabelWeek = -9
-        var lastMonth = -1
-        for (index in 0..totalDays) {
-            val date = aligned.plusDays(index.toLong())
-            val column = index / 7
-            val row = date.dayOfWeek.value - 1
-            if (date < startDate) continue
-            val key = "%04d.%02d.%02d".format(date.year, date.monthValue, date.dayOfMonth)
-            val value = days[key] ?: 0.0
-            val level = rideLevel(value)
-            val color = when (level) {
-                0 -> base.copy(alpha = 0.05f)
-                1 -> primary.copy(alpha = 0.32f)
-                2 -> primary.copy(alpha = 0.52f)
-                3 -> primary.copy(alpha = 0.74f)
-                else -> primary
-            }
-            val left = column * cellW
-            val top = labelHeight + row * cellH
-            // GitHub commit 图那样的大圆角方块：圆角约为格子的 30%，格间留 2dp 缝。
-            val cellSize = Size(max(1f, cellW - gap), max(1f, cellH - gap))
-            val corner = androidx.compose.ui.geometry.CornerRadius(minOf(cellSize.width, cellSize.height) * 0.3f)
-            drawRoundRect(color, topLeft = Offset(left, top), size = cellSize, cornerRadius = corner)
-            if (date.monthValue != lastMonth) {
-                lastMonth = date.monthValue
-                if (column - lastLabelWeek >= 2) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val labelHeightDp = 18.dp
+        val gridHeight = (maxWidth / columns) * rows
+        Canvas(Modifier.fillMaxWidth().height(labelHeightDp + gridHeight)) {
+            paint.textSize = labelSize.toPx()
+            val labelHeight = labelHeightDp.toPx()
+            val cellPitch = size.width / columns
+            val gap = 2.dp.toPx().coerceAtMost(cellPitch * 0.22f)
+            val side = max(1f, cellPitch - gap)
+            val cellSize = Size(side, side)
+            val corner = androidx.compose.ui.geometry.CornerRadius(side * 0.32f)
+            var lastLabelRight = -4.dp.toPx()
+            var lastMonth = -1
+            for (index in 0 until totalDays) {
+                val date = startDate.plusDays(index.toLong())
+                val column = index / rows
+                val row = index % rows
+                val key = "%04d.%02d.%02d".format(date.year, date.monthValue, date.dayOfMonth)
+                val level = rideLevel(days[key] ?: 0.0)
+                val color = when (level) {
+                    0 -> base.copy(alpha = 0.05f)
+                    1 -> primary.copy(alpha = 0.32f)
+                    2 -> primary.copy(alpha = 0.52f)
+                    3 -> primary.copy(alpha = 0.74f)
+                    else -> primary
+                }
+                val left = column * cellPitch + gap / 2
+                val top = labelHeight + row * cellPitch + gap / 2
+                drawRoundRect(color, topLeft = Offset(left, top), size = cellSize, cornerRadius = corner)
+                if (date.monthValue != lastMonth) {
+                    lastMonth = date.monthValue
                     val text = if (date.monthValue == 1) context.getString(
                         R.string.ch_ride_heat_year_short, date.year % 100)
                     else context.getString(R.string.ch_ride_heat_month_short, date.monthValue)
-                    drawContext.canvas.nativeCanvas.drawText(text, left, labelHeight - 4.dp.toPx(), paint)
-                    lastLabelWeek = column
+                    val textWidth = paint.measureText(text)
+                    val labelLeft = left.coerceAtMost((size.width - textWidth).coerceAtLeast(0f))
+                    if (labelLeft >= lastLabelRight + 4.dp.toPx()) {
+                        drawContext.canvas.nativeCanvas.drawText(text, labelLeft, labelHeight - 4.dp.toPx(), paint)
+                        lastLabelRight = labelLeft + textWidth
+                    }
                 }
             }
         }

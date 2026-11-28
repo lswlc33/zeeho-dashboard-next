@@ -9,9 +9,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.*
@@ -211,21 +212,20 @@ private fun BatteryOcvCard(result: JSONObject?, limited: Boolean, series: Int) {
 
 private data class BatteryOcvPoint(val soc: Double, val voltage: Double)
 
+private fun batteryOcvRuns(curve: List<BatteryOcvPoint>): List<CouiCurveRun> =
+    couiShapePreservingRuns(curve.map { CouiCurvePoint(it.soc, it.voltage) })
+
 private fun batteryOcvIntegerPoints(curve: List<BatteryOcvPoint>): List<BatteryOcvPoint> = buildList {
-    curve.zipWithNext().forEach { (a, b) ->
-        for (soc in kotlin.math.ceil(a.soc).toInt() until kotlin.math.ceil(b.soc).toInt()) {
-            if (soc <= a.soc || soc >= b.soc) continue
-            val fraction = (soc - a.soc) / (b.soc - a.soc)
-            // Invert the SOC coordinate of the same cubic that is drawn below.
-            var low = 0.0
-            var high = 1.0
-            repeat(22) {
-                val t = (low + high) / 2.0
-                if (t * t * (3.0 - 2.0 * t) < fraction) low = t else high = t
+    batteryOcvRuns(curve).forEach { run ->
+        run.points.zipWithNext().forEach { (a, b) ->
+            val low = kotlin.math.ceil(minOf(a.x, b.x)).toInt()
+            val high = kotlin.math.floor(maxOf(a.x, b.x)).toInt()
+            for (soc in low..high) {
+                if (soc.toDouble() <= minOf(a.x, b.x) || soc.toDouble() >= maxOf(a.x, b.x)) continue
+                run.valueAt(soc.toDouble())?.takeIf { it.isFinite() }?.let { voltage ->
+                    add(BatteryOcvPoint(soc.toDouble(), voltage))
+                }
             }
-            val t = (low + high) / 2.0
-            val u = 1.0 - t
-            add(BatteryOcvPoint(soc.toDouble(), a.voltage + (b.voltage - a.voltage) * (1.5 * u * t + t * t * t)))
         }
     }
 }
@@ -247,8 +247,12 @@ private fun ColumnScope.BatteryOcvChart(curve: List<BatteryOcvPoint>, series: In
     val lo = if (low == high) low - 0.1 else low
     val hi = if (low == high) high + 0.1 else high
     val markerInset = 6.dp
+    val density = LocalDensity.current
+    val markerInsetPx = with(density) { markerInset.toPx() }
     val integerPoints = remember(curve) { batteryOcvIntegerPoints(curve) }
     val probePoints = remember(curve, integerPoints) { curve + integerPoints }
+    val ocvRuns = remember(curve) { batteryOcvRuns(curve) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     fun positions(values: List<BatteryOcvPoint>, width: Float, height: Float, inset: Float): List<Offset> {
         val xInset = inset.coerceAtMost(width / 2f)
@@ -261,12 +265,30 @@ private fun ColumnScope.BatteryOcvChart(curve: List<BatteryOcvPoint>, series: In
         }
     }
 
+    val points = remember(curve, canvasSize, lo, hi, markerInsetPx) {
+        positions(curve, canvasSize.width.toFloat(), canvasSize.height.toFloat(), markerInsetPx)
+    }
+    val integerMarks = remember(integerPoints, canvasSize, lo, hi, markerInsetPx) {
+        positions(integerPoints, canvasSize.width.toFloat(), canvasSize.height.toFloat(), markerInsetPx)
+    }
+    val probePositions = remember(points, integerMarks) { points + integerMarks }
+    val ocvPath = remember(ocvRuns, canvasSize, lo, hi, markerInsetPx) {
+        val inset = markerInsetPx
+        prepareChartPath(ocvRuns) { point ->
+            val xInset = inset.coerceAtMost(canvasSize.width / 2f)
+            val yInset = inset.coerceAtMost(canvasSize.height / 2f)
+            Offset(
+                xInset + ((point.y - lo) / (hi - lo)).toFloat() * (canvasSize.width - 2f * xInset),
+                yInset + (1.0 - point.x / 100.0).toFloat() * (canvasSize.height - 2f * yInset),
+            )
+        }
+    }
+
     Canvas(
-        Modifier.fillMaxWidth().height(180.dp).pointerInput(probePoints) {
+        Modifier.fillMaxWidth().height(180.dp).onSizeChanged { canvasSize = it }.pointerInput(probePoints, probePositions) {
             fun pick(position: Offset) {
-                val points = positions(probePoints, size.width.toFloat(), size.height.toFloat(), markerInset.toPx())
                 // 单调拟合可能让多个 SOC 桶共用同一电压，按二维距离选择。
-                selected = points.indices.minByOrNull { (points[it] - position).getDistanceSquared() }
+                selected = probePositions.indices.minByOrNull { (probePositions[it] - position).getDistanceSquared() }
             }
             detectDragGesturesAfterLongPress(
                 onDragStart = { position ->
@@ -288,17 +310,8 @@ private fun ColumnScope.BatteryOcvChart(curve: List<BatteryOcvPoint>, series: In
             val y = top + (bottom - top) * i / 4f
             drawLine(colors.divider, Offset(left, y), Offset(right, y), 1.dp.toPx())
         }
-        val points = positions(curve, size.width, size.height, inset)
-        val line = Path().apply {
-            moveTo(points.first().x, points.first().y)
-            points.zipWithNext().forEach { (a, b) ->
-                val middle = (a.x + b.x) / 2
-                cubicTo(middle, a.y, middle, b.y, b.x, b.y)
-            }
-        }
-        drawPath(line, colors.primary, style = Stroke(2.dp.toPx()))
-        val integerMarks = positions(integerPoints, size.width, size.height, inset)
-        val probe = selected?.let { if (it < points.size) points[it] else integerMarks.getOrNull(it - points.size) }
+        drawChartFit(ocvPath, colors.primary)
+        val probe = selected?.let { probePositions.getOrNull(it) }
         if (probe != null) drawLine(colors.labelTertiary, Offset(probe.x, top), Offset(probe.x, bottom), 1.dp.toPx())
         integerMarks.forEach { point -> drawCircle(colors.primary, radius = 1.25.dp.toPx(), center = point) }
         points.forEach { point ->

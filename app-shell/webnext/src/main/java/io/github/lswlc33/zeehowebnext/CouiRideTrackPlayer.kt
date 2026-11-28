@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
@@ -59,13 +61,16 @@ import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.DropdownDefaults
+import io.github.suqi8.coui.kmp.basic.DropdownEntry
+import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Location
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.preference.SliderPreference
-import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
+import io.github.suqi8.coui.kmp.popup.OverlayDropdownPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -139,13 +144,16 @@ internal fun CouiRideTrackPlayer(
     var replayEpoch by remember(track) { mutableIntStateOf(0) }
     var size by remember(track) { mutableStateOf(IntSize.Zero) }
     var viewport by remember(track) { mutableStateOf<RideTrackViewport?>(null) }
+    val trackBounds = remember(track) { RideTrackPolicy.bounds(track) }
+    var mapGestureActive by remember(track) { mutableStateOf(false) }
+    var followAfterMs by remember(track) { mutableLongStateOf(0L) }
     val frame = RideTrackPolicy.frame(track, cursorMs)
     val context = LocalContext.current
     val palette = COUITheme.colorScheme
     val mapDescription = stringResource(R.string.ctr_map_accessibility, track.samples.size)
     val progress = if (track.durationMs > 0) ((cursorMs - track.startMs).toDouble() / track.durationMs).toFloat() else 0f
 
-    LaunchedEffect(resumed) { if (!resumed) playing = false }
+    LaunchedEffect(resumed) { if (!resumed) playing = false; if (!resumed) ratePicker = false }
     val activeRate = rate
     val activeReplayEpoch = replayEpoch
     LaunchedEffect(track, playing, activeRate, resumed, activeReplayEpoch) {
@@ -160,6 +168,10 @@ internal fun CouiRideTrackPlayer(
             // 控制先于重组发生：每次暂停、拖动、倍速和重播都使旧时钟失效。
             if (!ownsClock()) return@LaunchedEffect
             cursorMs = RideTrackPolicy.advance(startMs, now - started, activeRate, track.endMs)
+            viewport?.let { view ->
+                viewport = RideTrackPolicy.follow(view, trackBounds, RideTrackPolicy.frame(track, cursorMs),
+                    size.width, size.height, enabled = !mapGestureActive && SystemClock.uptimeMillis() >= followAfterMs)
+            }
             if (cursorMs >= track.endMs) {
                 playing = false
                 return@LaunchedEffect
@@ -171,6 +183,7 @@ internal fun CouiRideTrackPlayer(
     }
 
     fun transform(anchor: Offset, pan: Offset, factor: Float) {
+        followAfterMs = SystemClock.uptimeMillis() + 1_500L
         val view = viewport ?: return
         viewport = RideTrackPolicy.transform(view, size.width, size.height, anchor.x.toDouble(), anchor.y.toDouble(),
             pan.x.toDouble(), pan.y.toDouble(), factor.toDouble())
@@ -192,9 +205,24 @@ internal fun CouiRideTrackPlayer(
                 Box(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp))
                     .background(palette.secondaryButton).onSizeChanged { size = it }) {
                     if (view != null && resumed && current.value()) {
-                        // Playback does not change view. Tile effects are keyed solely to this viewport.
+                        // Placement follows the viewport; tile requests coalesce by visible keys without cancelling each frame.
+
                         CouiRideTrackBasemap(view = view, size = size, isCurrent = { current.value() }, modifier = Modifier.fillMaxSize())
                         Canvas(Modifier.fillMaxSize().clipToBounds().semantics { contentDescription = mapDescription }
+                            .pointerInput(track) {
+                                // Observe before gesture consumption; never consume or compete with pan, pinch or double tap.
+                                try {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val touching = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                                            if (!touching && mapGestureActive) followAfterMs = SystemClock.uptimeMillis() + 1_500L
+                                            mapGestureActive = touching
+                                        }
+                                    }
+                                } finally {
+                                    mapGestureActive = false
+                                }
+                            }
                             .pointerInput(track) {
                                 detectTransformGestures(panZoomLock = true) { anchor, pan, factor, _ -> transform(anchor, pan, factor) }
                             }
@@ -267,30 +295,37 @@ internal fun CouiRideTrackPlayer(
                                     playing = !playing
                                 }
                             }, Modifier.weight(1.35f), enabled = track.playable && resumed, primary = true)
-                            RideTrackButton(
-                            stringResource(R.string.ctr_rate_value, couiHistoryNumber(rate, 1)),
-                            onClick = { if (track.playable && resumed) ratePicker = true },
-                            modifier = Modifier.weight(1f),
-                            enabled = track.playable && resumed,
-                        )
-                        }
-                        CouiBottomSheet(show = ratePicker, title = stringResource(R.string.ctr_rate_title),
-                            onDismiss = { ratePicker = false }) {
-                            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                                CardListGroup {
-                                    RideTrackPolicy.rates.forEachIndexed { index, option ->
-                                        item(key = "rate-$option") {
-                                            RadioButtonPreference(
-                                                title = stringResource(R.string.ctr_rate_value, couiHistoryNumber(option, 1)),
-                                                selected = RideTrackPolicy.rates.indexOf(rate) == index,
+                            // Keep the popup in the opener's Box so COUI anchors it beside the speed button.
+                            Box(Modifier.weight(1f)) {
+                                CouiOverlayLifetime {
+                                    RideTrackButton(
+                                        stringResource(R.string.ctr_rate_value, couiHistoryNumber(rate, 1)),
+                                        onClick = { if (track.playable && resumed && current.value()) ratePicker = true },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        enabled = track.playable && resumed,
+                                    )
+                                    OverlayDropdownPopup(
+                                        entry = DropdownEntry(items = RideTrackPolicy.rates.map { option ->
+                                            DropdownItem(
+                                                text = stringResource(R.string.ctr_rate_value, couiHistoryNumber(option, 1)),
+                                                selected = rate == option,
                                                 onClick = {
-                                                    rate = option
-                                                    replayEpoch++
+                                                    if (track.playable && resumed && current.value()) {
+                                                        rate = option
+                                                        replayEpoch++
+                                                    }
                                                     ratePicker = false
                                                 },
                                             )
-                                        }
-                                    }
+                                        }),
+                                        show = ratePicker && resumed,
+                                        onDismiss = { ratePicker = false },
+                                        onDismissFinished = {},
+                                        maxHeight = 360.dp,
+                                        dropdownColors = DropdownDefaults.dropdownColors(),
+                                        renderInRootScaffold = true,
+                                        collapseOnSelection = true,
+                                    )
                                 }
                             }
                         }

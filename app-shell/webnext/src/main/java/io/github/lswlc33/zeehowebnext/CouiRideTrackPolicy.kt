@@ -1,5 +1,8 @@
 package io.github.lswlc33.zeehowebnext
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.conflate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -60,6 +63,7 @@ internal data class RideTrack(
 internal data class RideTrackViewport(val x: Double, val y: Double, val zoom: Double) {
     val scale: Double get() = 256.0 * 2.0.pow(zoom)
 }
+internal data class RideTrackBounds(val minX: Double, val maxX: Double, val minY: Double, val maxY: Double)
 internal data class RideTrackTileKey(val z: Int, val x: Int, val y: Int)
 internal data class RideTrackTile(val key: RideTrackTileKey, val left: Int, val top: Int, val width: Int, val height: Int)
 
@@ -232,6 +236,28 @@ internal object RideTrackPolicy {
         val scale = min(availableW / max(1e-9, maxX - minX), availableH / max(1e-9, maxY - minY))
         return RideTrackViewport((minX + maxX) / 2.0, (minY + maxY) / 2.0,
             log2(scale / 256.0).coerceIn(1.0, 17.0))
+    }
+
+    /** Cache once per track; playback follows in O(1), without fitting or scanning route points per frame. */
+    fun bounds(track: RideTrack): RideTrackBounds? = track.samples.takeIf { it.isNotEmpty() }?.let { samples ->
+        RideTrackBounds(samples.minOf { it.x }, samples.maxOf { it.x }, samples.minOf { it.y }, samples.maxOf { it.y })
+    }
+
+    /** Follow only at a scale that cannot contain the route; retain the user's chosen zoom. */
+    fun follow(view: RideTrackViewport, bounds: RideTrackBounds?, frame: RideTrackFrame?, width: Int, height: Int,
+        enabled: Boolean): RideTrackViewport {
+        if (!enabled || bounds == null || width <= 0 || height <= 0) return view
+        val x = frame?.x?.takeIf { it.isFinite() } ?: return view
+        val y = frame.y?.takeIf { it.isFinite() } ?: return view
+        // A pixel of tolerance avoids toggling follow for rounding at the viewport edge.
+        val routeFits = (bounds.maxX - bounds.minX) * view.scale <= width + 1.0 &&
+            (bounds.maxY - bounds.minY) * view.scale <= height + 1.0
+        return if (routeFits) view else view.copy(x = x, y = y.coerceIn(0.0, 1.0))
+    }
+
+    /** Keep the in-flight batch alive while coalescing new viewports, rather than cancelling on every frame. */
+    suspend fun <K> collectTileRequests(requests: Flow<Set<K>>, load: suspend (Set<K>) -> Unit) {
+        requests.conflate().collect { load(it) }
     }
 
     fun transform(view: RideTrackViewport, width: Int, height: Int, anchorX: Double, anchorY: Double,

@@ -18,7 +18,7 @@ internal object CouiFeatureCatalog {
         CouiFeatureEntry("charge", R.string.cf_charge, R.string.cf_charge_hint, R.string.cf_group_vehicle),
         CouiFeatureEntry("messages", R.string.cf_messages, R.string.cf_messages_hint, R.string.cf_group_account),
         CouiFeatureEntry("tasks", R.string.cf_tasks, R.string.cf_tasks_hint, R.string.cf_group_account),
-        CouiFeatureEntry("ota", R.string.cf_ota, R.string.cf_ota_push_hint, R.string.cf_group_device),
+        CouiFeatureEntry("ota", R.string.cf_ota, R.string.cf_ota_hint, R.string.cf_group_device),
         CouiFeatureEntry("wallpapers", R.string.cf_wallpapers, R.string.cf_wallpapers_hint, R.string.cf_group_device),
         CouiFeatureEntry("audio", R.string.cf_audio, R.string.cf_audio_hint, R.string.cf_group_device),
         CouiFeatureEntry("services", R.string.cf_services, R.string.cf_services_hint, R.string.cf_group_device),

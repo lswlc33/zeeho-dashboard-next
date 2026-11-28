@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fwc_check">Check for updates</string>
+    <string name="fwc_hint">Check whether a dash firmware update is available for the selected vehicle.</string>
+    <string name="fwc_no_vehicle">Sign in and select a vehicle first.</string>
+    <string name="fwc_checking">Checking…</string>
+    <string name="fwc_available">An update is available. Use the official update process to install it.</string>
+    <string name="fwc_current">No update is currently available.</string>
+    <string name="fwc_unknown">The service returned no definite result. Try again later.</string>
+    <string name="fwc_failed">Could not check for updates. Try again later.</string>
+    <string name="fwc_advanced">OTA push settings</string>
+</resources>

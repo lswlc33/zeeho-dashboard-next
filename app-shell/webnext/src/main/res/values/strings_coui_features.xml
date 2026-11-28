@@ -20,8 +20,8 @@
     <string name="cf_profile_hint">当前账号资料与积分</string>
     <string name="cf_tasks">积分任务</string>
     <string name="cf_tasks_hint">真实任务进度与签到记录</string>
-    <string name="cf_ota">仪表升级</string><string name="cf_ota_push_hint">推送本地 OTA 包到仪表（危险功能）</string>
-    <string name="cf_ota_hint">固件版本、升级记录和传输工具</string>
+    <string name="cf_ota">检查固件更新</string><string name="cf_ota_push_hint">推送本地 OTA 包到仪表（危险功能）</string>
+    <string name="cf_ota_hint">检查当前车辆的仪表固件更新</string>
     <string name="cf_wallpapers">车机壁纸</string>
     <string name="cf_wallpapers_hint">查看、管理和传输车机壁纸</string>
     <string name="cf_audio">车机音效</string>

@@ -40,4 +40,10 @@
     <string name="map_nav_google">Google 地图</string>
     <string name="map_nav_no_position">暂无有效位置</string>
     <string name="map_nav_unavailable">无法打开地图或网页导航。</string>
+    <string name="map_coordinates">经度 %1$s · 纬度 %2$s</string>
+    <string name="map_distance_unknown">距车辆直线距离 —</string>
+    <string name="map_canvas_description">位置地图</string>
+    <string name="map_recenter_vehicle">回到车辆位置</string>
+    <string name="map_recenter_me">回到我的位置</string>
+    <string name="map_nav_target_changed">位置或车辆已切换，请重新选择导航。</string>
 </resources>

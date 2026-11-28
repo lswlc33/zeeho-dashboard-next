@@ -108,6 +108,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -157,100 +159,115 @@ fun CouiBigMapPage(
     val backdrop = rememberPageBackdrop()
     val popupBlur = rememberPopupMaterialBlur(backdrop)
 
+    val identity = mapIdentity(state)
+    val visibility = rememberCouiMapVisibility("home", listOf("home"))
+    val latestIdentity by rememberUpdatedState(identity)
+    val latestShown by rememberUpdatedState(visibility.shown)
     val home = state.obj("vehicle_home")
-    val location = home.optJSONObject("location")
-    // 车况接口不返回地址（原网页也是拿坐标去高德逆地理）。只有极核偶尔下发的
-    // address/addressName 作为兜底，最终展示优先用逆地理结果，见下方 carAddress。
-    val reportAddress = mapText(home, "address").ifBlank { location?.let { mapText(it, "address", "addressName") }.orEmpty() }
+    val location = if (visibility.shown) home.optJSONObject("location") else null
+    val reportAddress = if (visibility.shown) mapText(home, "address").ifBlank {
+        location?.let { mapText(it, "address", "addressName") }.orEmpty()
+    } else ""
     val car = location?.let { loc ->
         val lat = mapNumber(loc, "latitude", "lat")
         val lon = mapNumber(loc, "longitude", "lon", "lng")
         if (lat != null && lon != null && abs(lat) <= 85.05112878 && abs(lon) <= 180.0 && !(lat == 0.0 && lon == 0.0)) {
             MapLatLng(lat, lon)
-        } else {
-            null
-        }
+        } else null
     }
 
-    // 逆地理地址：按坐标查一次，换车/挪动超过一个坐标格才重查（缓存由 CouiAmapRegeo 管）。
-    // 失败不显示错误、也不清空——继续用接口兜底地址或坐标，避免页面上出现「地址获取失败」。
-    var regeoAddress by remember(state.vehicleEpoch, car) { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.vehicleEpoch, car) {
+    var regeoAddress by remember(identity, visibility.shown, car) { mutableStateOf<String?>(null) }
+    LaunchedEffect(identity, visibility.shown, car) {
+        if (!visibility.shown) return@LaunchedEffect
         val target = car ?: return@LaunchedEffect
-        regeoAddress = CouiAmapRegeo.address(target.lat, target.lon)
+        val address = CouiAmapRegeo.address(target.lat, target.lon)
+        currentCoroutineContext().ensureActive()
+        regeoAddress = address
     }
     val carAddress = regeoAddress?.takeIf { it.isNotBlank() } ?: reportAddress
 
     var modeIndex by rememberSaveable { mutableIntStateOf(MapMode.Car.ordinal) }
     val mode = MapMode.entries[modeIndex.coerceIn(0, MapMode.entries.lastIndex)]
-    var center by remember(state.vehicleEpoch) { mutableStateOf(car ?: DEFAULT_CENTER) }
-    // 默认 17 级：16 级下一屏能装下好几个街区，用户反馈「看不清车到底在哪」；
-    // 17 级刚好能辨认周边街道与路口，又不至于只剩几栋楼。
-    var zoom by remember(state.vehicleEpoch) { mutableStateOf(DEFAULT_ZOOM) }
-    var manualCamera by remember(mode, state.vehicleEpoch) { mutableStateOf(false) }
+    var center by remember(identity, visibility.shown) { mutableStateOf(car ?: DEFAULT_CENTER) }
+    var zoom by remember(identity, visibility.shown) { mutableStateOf(DEFAULT_ZOOM) }
+    var manualCamera by remember(mode, identity, visibility.shown) { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-
-    // 「我的位置」缓存 5 分钟：手机挪了几公里后还画旧点会让直线距离完全不对（原版 ME_TTL_MS）。
-    var me by remember { mutableStateOf<MapLatLng?>(null) }
-    var meAt by remember { mutableStateOf(0L) }
-    var meLoading by remember { mutableStateOf(false) }
-    var meError by remember { mutableStateOf<MapLocateError?>(null) }
-    var locateToken by remember { mutableIntStateOf(0) }
-
-    // 本机位置同样查逆地理（用户要求两处都用高德结果）。me 已经是 GCJ-02，可直接查。
-    var meAddress by remember(me) { mutableStateOf<String?>(null) }
-    LaunchedEffect(me?.lat, me?.lon) {
+    var me by remember(identity, visibility.shown) { mutableStateOf<MapLatLng?>(null) }
+    var meAt by remember(identity, visibility.shown) { mutableStateOf(0L) }
+    var meLoading by remember(identity, visibility.shown) { mutableStateOf(false) }
+    var meError by remember(identity, visibility.shown) { mutableStateOf<MapLocateError?>(null) }
+    var locateToken by remember(identity, visibility.shown) { mutableIntStateOf(0) }
+    var permissionIdentity by remember { mutableStateOf<List<String>?>(null) }
+    var meAddress by remember(identity, visibility.shown, me) { mutableStateOf<String?>(null) }
+    LaunchedEffect(identity, visibility.shown, me) {
+        if (!visibility.shown) return@LaunchedEffect
         val target = me ?: return@LaunchedEffect
-        meAddress = CouiAmapRegeo.address(target.lat, target.lon)
+        val address = CouiAmapRegeo.address(target.lat, target.lon)
+        currentCoroutineContext().ensureActive()
+        meAddress = address
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
-            locateToken++
-        } else {
-            meLoading = false
-            meError = MapLocateError.Permission
+        val requestedIdentity = permissionIdentity
+        permissionIdentity = null
+        if (latestShown && requestedIdentity == latestIdentity) {
+            if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) locateToken++
+            else {
+                meLoading = false
+                meError = MapLocateError.Permission
+            }
         }
     }
 
     fun requestLocate() {
+        if (!visibility.shown || meLoading) return
         meError = null
-        if (mapHasFinePermission(context)) locateToken++ else permissionLauncher.launch(arrayOf(
-            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
-        ))
+        meLoading = true
+        if (mapHasFinePermission(context)) locateToken++ else {
+            permissionIdentity = identity
+            permissionLauncher.launch(arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+            ))
+        }
     }
 
-    // 车控确认：与原版 carCmdSheet 一样先问一句，再走 repository.control，并且身份变了就丢弃结果。
-    var actionsSheet by remember { mutableStateOf(false) }
-    var navSheet by remember { mutableStateOf(false) }
-    var confirmation by remember { mutableStateOf<MapConfirmation?>(null) }
-    var preparing by remember { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
+    var navigation by remember(identity, visibility.shown) { mutableStateOf<MapNavigationTarget?>(null) }
+    fun openNavigation(point: MapLatLng?, address: String) {
+        if (visibility.shown && point != null) navigation = MapNavigationTarget(point, address, identity)
+    }
+    fun recenter(point: MapLatLng?) {
+        if (visibility.shown && point != null) {
+            center = point
+            zoom = max(zoom, DEFAULT_ZOOM)
+            manualCamera = true
+        }
+    }
 
-    LaunchedEffect(locateToken) {
-        if (locateToken <= 0) return@LaunchedEffect
+    LaunchedEffect(identity, visibility.shown, locateToken) {
+        if (!visibility.shown || locateToken <= 0) return@LaunchedEffect
         meLoading = true
         meError = null
-        when (val result = mapLocateOnce(context)) {
-            is MapLocateResult.Ok -> {
-                me = result.position
-                meAt = SystemClock.elapsedRealtime()
+        try {
+            val result = mapLocateOnce(context)
+            currentCoroutineContext().ensureActive()
+            when (result) {
+                is MapLocateResult.Ok -> {
+                    me = result.position
+                    meAt = SystemClock.elapsedRealtime()
+                }
+                is MapLocateResult.Failed -> meError = result.error
             }
-            is MapLocateResult.Failed -> meError = result.error
+        } finally {
+            meLoading = false
         }
-        meLoading = false
     }
 
-    // 只在切到「我的位置/两个都看」时自动取一次（原版 openBigMap 同一时机）。
-    // 单独一个 effect、key 只有 mode：否则视野/坐标变化会反复重启它，权限框会被连环弹。
-    LaunchedEffect(mode) {
-        if (mode != MapMode.Car && !mapMeFresh(me, meAt) && !meLoading) requestLocate()
+    LaunchedEffect(mode, identity, visibility.shown) {
+        if (visibility.shown && mode != MapMode.Car && !mapMeFresh(me, meAt) && !meLoading) requestLocate()
     }
 
-    LaunchedEffect(mode, state.vehicleEpoch, car, me, viewport) {
-        if (manualCamera) return@LaunchedEffect
-        if (viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
-        // 视野跟随点集：原版每次重渲染都会按当前点集重新 fitBounds，这里保持同一行为。
+    LaunchedEffect(mode, identity, visibility.shown, car, me, viewport) {
+        if (!visibility.shown || manualCamera || viewport.width <= 0 || viewport.height <= 0) return@LaunchedEffect
         when (mode) {
             MapMode.Car -> car?.let { center = it; zoom = DEFAULT_ZOOM }
             MapMode.Me -> me?.let { center = it; zoom = DEFAULT_ZOOM }
@@ -266,53 +283,6 @@ fun CouiBigMapPage(
         }
     }
 
-    val vehicleName = state.vehicle?.name?.ifBlank { mapText(home, "vehicleName") }?.ifBlank { state.selectedVin }
-        ?: stringResource(R.string.home_vehicle)
-    val accountName = state.account?.name?.ifBlank { state.account?.userid.orEmpty() } ?: stringResource(R.string.home_unknown)
-    val ownerName = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
-        ?.let { it.name.ifBlank { it.userid } } ?: stringResource(R.string.home_unknown)
-    val identity = mapIdentity(state)
-    // 原版 mapVehiclePanel 会按车辆的「隐藏座桶」设置整格去掉，而不是置灰：
-    // 有些车主（扶手箱版）根本没这个机构，留一格按不动的按钮只会误导。
-    val hideSeat = state.selectedVin.isNotEmpty() && NativeStore.hideSeatCushionFor(context, state.selectedVin)
-    val commands = listOfNotNull(
-            MapCommand("unlock", R.string.map_action_unlock, COUIIcons.Unlock,
-                mapTruthy(home, "supportNetworkUnlock", "supportUnlock") || mapCapability(state, "ON_AND_OFF")),
-            MapCommand("lock", R.string.map_action_lock, COUIIcons.Lock,
-                mapTruthy(home, "supportNetworkUnlock", "supportUnlock") || mapCapability(state, "ON_AND_OFF")),
-            MapCommand("horn", R.string.map_action_horn, COUIIcons.SearchDevice,
-                mapTruthy(home, "loudlySearchCar") || mapCapability(state, "LOUDLY_SEARCH_CAR")),
-            if (hideSeat) null else MapCommand("seat", R.string.map_action_seat, COUIIcons.Layers,
-                mapTruthy(home, "openCushionFlag")),
-    )
-    val busy = state.busy || preparing || sending
-
-    /** 打开确认框前先按原版口径核对身份；不再用点击瞬间的身份去发指令。 */
-    fun prepare(command: MapCommand) {
-        if (busy || !command.allowed) return
-        val vehicle = state.vehicle ?: return
-        val account = state.account ?: return
-        val owner = state.accounts.firstOrNull { it.id == vehicle.ownerAccountId } ?: return
-        val capturedIdentity = identity
-        preparing = true
-        scope.launch {
-            try {
-                val session = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
-                if (mapIdentity(repository.state.value) != capturedIdentity || !mapNativeMatches(session, state)) {
-                    snackbar.showSnackbar(context.getString(R.string.home_control_stale))
-                    return@launch
-                }
-                confirmation = MapConfirmation(command, capturedIdentity, session, vehicleName, accountName, ownerName)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result))
-            } finally {
-                preparing = false
-            }
-        }
-    }
-
     val dash = stringResource(R.string.map_dash)
     val meStatus = when {
         meLoading -> stringResource(R.string.map_locating)
@@ -320,7 +290,7 @@ fun CouiBigMapPage(
         me != null -> stringResource(R.string.map_here)
         else -> dash
     }
-    val distanceText = if (mode == MapMode.Both && car != null && me != null) {
+    val distanceText = if (visibility.shown && car != null && me != null) {
         val meters = mapDistanceMeters(car, me!!)
         if (meters < 1000) {
             stringResource(R.string.map_distance_meters, meters.roundToInt().toString())
@@ -328,7 +298,7 @@ fun CouiBigMapPage(
             stringResource(R.string.map_distance_km, String.format(Locale.ROOT, "%.1f", meters / 1000.0))
         }
     } else {
-        null
+        stringResource(R.string.map_distance_unknown)
     }
     val locateErrorText = meError?.let { error ->
         when (error) {
@@ -371,115 +341,91 @@ fun CouiBigMapPage(
                             onTabSelected = { modeIndex = it },
                             modifier = Modifier.weight(1f),
                         )
+                        CouiMapPrivacyButton(visibility, track = false, compact = true)
                     }
                     // 地图区：weight(1f) 吃掉剩余全部高度，底部只留导航栏安全区。
                     BoxWithConstraints(
-                        Modifier.weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .navigationBarsPadding()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(COUITheme.colorScheme.card),
+                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)
+                            .navigationBarsPadding().padding(bottom = 8.dp),
                     ) {
-                        // 地图和可滚动信息区分开测量，短屏上也不会让信息卡盖住车辆标记。
                         val infoMaxHeight = (maxHeight / 2).coerceAtMost(280.dp)
-                        Column(Modifier.fillMaxSize()) {
-                            MapCanvas(
-                                center = center,
-                                zoom = zoom,
-                                viewport = viewport,
-                                // 原版的点集是按模式筛的：只看我时不画车辆，只看车时不画我。
-                                car = if (mode == MapMode.Me) null else car,
-                                me = if (mode == MapMode.Car) null else me,
-                                onTransform = { centroid, pan, factor ->
-                                    val size = viewport
-                                    if (size.width > 0 && size.height > 0 &&
-                                        centroid != Offset.Unspecified && pan != Offset.Unspecified &&
-                                        centroid.x.isFinite() && centroid.y.isFinite() &&
-                                        pan.x.isFinite() && pan.y.isFinite() && factor.isFinite() && factor > 0f
-                                    ) {
-                                        val nextZoom = (zoom + log2(factor.toDouble()).toFloat()).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                                        val nextCenter = mapZoomAround(center, zoom, nextZoom,
-                                            centroid.x - size.width / 2.0, centroid.y - size.height / 2.0,
-                                            pan.x.toDouble(), pan.y.toDouble())
-                                        if (nextCenter.lat.isFinite() && nextCenter.lon.isFinite() && nextZoom.isFinite()) {
-                                            center = nextCenter
-                                            zoom = nextZoom
-                                            manualCamera = true
-                                        }
-                                    }
-                                },
-                                onCarTap = { if (car != null) actionsSheet = true },
-                                modifier = Modifier.weight(1f).fillMaxWidth().onSizeChanged { viewport = it },
-                            )
-
-                            Column(
-                                Modifier.fillMaxWidth()
-                                    .heightIn(max = infoMaxHeight)
-                                    .background(
-                                        COUITheme.colorScheme.background,
-                                        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                                    )
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                        if (!visibility.shown) {
+                            Box(
+                                Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp))
+                                    .background(COUITheme.colorScheme.card),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                if (mode != MapMode.Me && car != null) {
-                                    // 标记移出屏幕时也可打开面板；此入口不发送车控。
-                                    MapSmallButton(stringResource(R.string.map_vehicle_actions)) { actionsSheet = true }
-                                }
-                                when {
-                                    locateErrorText != null -> MapNoticeCard(
-                                        text = locateErrorText,
-                                        showRetry = true,
-                                        showSettings = meError == MapLocateError.Permission,
-                                        onRetry = { requestLocate() },
-                                        onSettings = { mapOpenAppSettings(context) },
-                                    )
-                                    mode != MapMode.Car && meLoading -> MapNoticeCard(
-                                        text = stringResource(R.string.map_locating),
-                                        showRetry = false,
-                                        showSettings = false,
-                                        loading = true,
-                                        onRetry = {},
-                                        onSettings = {},
-                                    )
-                                    mode != MapMode.Car && car == null && me == null -> MapNoticeCard(
-                                        text = stringResource(R.string.map_no_points),
-                                        showRetry = false,
-                                        showSettings = false,
-                                        onRetry = {},
-                                        onSettings = {},
-                                    )
-                                }
-                                if (distanceText != null) {
-                                    Text(distanceText, style = COUITheme.textStyles.bodyS, maxLines = 1,
-                                        color = COUITheme.colorScheme.labelSecondary,
-                                        modifier = Modifier.padding(horizontal = 4.dp))
-                                }
-                                if (mode != MapMode.Me) {
-                                    MapVehicleCard(
-                                        address = carAddress.ifBlank { stringResource(R.string.map_address_return) },
-                                        latitude = car?.let { mapCoordinate(it.lat) } ?: dash,
-                                        longitude = car?.let { mapCoordinate(it.lon) } ?: dash,
-                                        canRecenter = car != null,
-                                        onRecenter = {
-                                            car?.let {
-                                                center = it
-                                                zoom = max(zoom, DEFAULT_ZOOM)
+                                Text(stringResource(R.string.cp_location_hidden), style = COUITheme.textStyles.bodyM,
+                                    color = COUITheme.colorScheme.labelSecondary)
+                            }
+                        } else {
+                            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MapCanvas(
+                                    center = center, zoom = zoom, viewport = viewport,
+                                    car = if (mode == MapMode.Me) null else car,
+                                    me = if (mode == MapMode.Car) null else me,
+                                    onTransform = { centroid, pan, factor ->
+                                        val size = viewport
+                                        if (size.width > 0 && size.height > 0 &&
+                                            centroid != Offset.Unspecified && pan != Offset.Unspecified &&
+                                            centroid.x.isFinite() && centroid.y.isFinite() &&
+                                            pan.x.isFinite() && pan.y.isFinite() && factor.isFinite() && factor > 0f
+                                        ) {
+                                            val nextZoom = (zoom + log2(factor.toDouble()).toFloat()).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                            val nextCenter = mapZoomAround(center, zoom, nextZoom,
+                                                centroid.x - size.width / 2.0, centroid.y - size.height / 2.0,
+                                                pan.x.toDouble(), pan.y.toDouble())
+                                            if (nextCenter.lat.isFinite() && nextCenter.lon.isFinite() && nextZoom.isFinite()) {
+                                                center = nextCenter
+                                                zoom = nextZoom
+                                                manualCamera = true
                                             }
-                                        },
-                                        // 用户要求：右侧一个不带文字的导航按钮，点了直接进导航面板。
-                                        onNavigate = car?.let { _ -> { navSheet = true } },
-                                    )
-                                }
-                                if (mode != MapMode.Car) {
-                                    MapHereCard(
-                                        status = meStatus,
-                                        address = meAddress,
-                                        latitude = me?.let { mapCoordinate(it.lat) } ?: dash,
-                                        longitude = me?.let { mapCoordinate(it.lon) } ?: dash,
-                                    )
+                                        }
+                                    },
+                                    onCarTap = { recenter(car) },
+                                    modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                                        .semantics { contentDescription = context.getString(R.string.map_canvas_description) }
+                                        .onSizeChanged { viewport = it },
+                                )
+                                Column(
+                                    Modifier.fillMaxWidth().heightIn(max = infoMaxHeight)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    when {
+                                        mode != MapMode.Car && locateErrorText != null -> MapNoticeCard(
+                                            text = locateErrorText, showRetry = true,
+                                            showSettings = meError == MapLocateError.Permission,
+                                            onRetry = { requestLocate() },
+                                            onSettings = { mapOpenAppSettings(context) },
+                                        )
+                                        mode != MapMode.Car && meLoading -> MapNoticeCard(
+                                            text = stringResource(R.string.map_locating), showRetry = false,
+                                            showSettings = false, loading = true, onRetry = {}, onSettings = {},
+                                        )
+                                        car == null && (mode == MapMode.Car || me == null) -> MapNoticeCard(
+                                            text = stringResource(R.string.map_no_points), showRetry = false,
+                                            showSettings = false, onRetry = {}, onSettings = {},
+                                        )
+                                    }
+                                    if (mode != MapMode.Me) {
+                                        MapVehicleCard(
+                                            address = carAddress.ifBlank { stringResource(R.string.map_address_return) },
+                                            latitude = car?.let { mapCoordinate(it.lat) } ?: dash,
+                                            longitude = car?.let { mapCoordinate(it.lon) } ?: dash,
+                                            canLocate = car != null,
+                                            onRecenter = { recenter(car) },
+                                            onNavigate = { openNavigation(car, carAddress) },
+                                        )
+                                    }
+                                    if (mode != MapMode.Car) {
+                                        MapHereCard(
+                                            status = meStatus, address = meAddress,
+                                            distance = distanceText, canLocate = me != null,
+                                            onRecenter = { recenter(me) },
+                                            onNavigate = { openNavigation(me, meAddress.orEmpty()) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -497,45 +443,11 @@ fun CouiBigMapPage(
             LocalPageBackdrop provides backdrop,
             LocalPopupMaterialBlur provides popupBlur,
         ) {
+            val target = navigation
             CouiBottomSheet(
-                show = actionsSheet,
-                title = stringResource(R.string.map_vehicle_actions),
-                onDismiss = { actionsSheet = false },
-            ) {
-                if (state.demo) {
-                    Text(
-                        text = stringResource(R.string.coui_demo_readonly),
-                        style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary,
-                        modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
-                    )
-                }
-                MapActionGrid(
-                    actions = listOf(MapActionTile(R.string.map_action_navigate, COUIIcons.Location, car != null, null)) +
-                        commands.map { MapActionTile(it.titleRes, it.icon, it.allowed && !state.demo && !busy, it) },
-                    onNavigate = {
-                        actionsSheet = false
-                        navSheet = true
-                    },
-                    onCommand = { command ->
-                        actionsSheet = false
-                        prepare(command)
-                    },
-                )
-                if (commands.any { !it.allowed }) {
-                    Text(
-                        text = stringResource(R.string.home_control_disabled),
-                        style = COUITheme.textStyles.bodyXS,
-                        color = COUITheme.colorScheme.labelSecondary,
-                        modifier = Modifier.padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 12.dp),
-                    )
-                }
-            }
-
-            CouiBottomSheet(
-                show = navSheet,
+                show = target != null && visibility.shown,
                 title = stringResource(R.string.map_nav_title),
-                onDismiss = { navSheet = false },
+                onDismiss = { navigation = null },
             ) {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
                     CardListGroup {
@@ -544,15 +456,14 @@ fun CouiBigMapPage(
                                 BasicComponent(
                                     title = stringResource(provider.titleRes),
                                     startAction = {
-                                        Icon(provider.icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
+                                        Icon(COUIIcons.Location, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
                                     },
                                     onClick = {
-                                        navSheet = false
-                                        val target = car
-                                        if (target == null) {
-                                            scope.launch { snackbar.showSnackbar(context.getString(R.string.map_nav_no_position)) }
+                                        navigation = null
+                                        if (target == null || !latestShown || target.identity != mapIdentity(repository.state.value)) {
+                                            scope.launch { snackbar.showSnackbar(context.getString(R.string.map_nav_target_changed)) }
                                         } else {
-                                            mapLaunchNavigation(context, provider, target, carAddress) {
+                                            mapLaunchNavigation(context, provider, target.point, target.address) {
                                                 scope.launch { snackbar.showSnackbar(context.getString(R.string.map_nav_unavailable)) }
                                             }
                                         }
@@ -563,72 +474,6 @@ fun CouiBigMapPage(
                     }
                 }
             }
-        }
-
-        val frozen = confirmation
-        CouiOverlayDialog(
-            show = frozen != null,
-            title = frozen?.let { stringResource(R.string.home_control_confirm, stringResource(it.command.titleRes)) },
-            summary = frozen?.let {
-                if (state.demo) stringResource(R.string.coui_demo_readonly)
-                else stringResource(R.string.home_control_body, it.vehicleName, it.accountName, it.ownerName)
-            },
-            onDismissRequest = { if (!sending) confirmation = null },
-        ) {
-            DialogButtonBar(
-                negative = DialogButtonBarAction(stringResource(R.string.home_cancel), enabled = !sending) { confirmation = null },
-                positive = DialogButtonBarAction(stringResource(R.string.home_confirm), enabled = frozen != null && !busy) {
-                    val pending = confirmation ?: return@DialogButtonBarAction
-                    confirmation = null
-                    sending = true
-                    scope.launch {
-                        try {
-                            val currentState = repository.state.value
-                            val matches = withContext(Dispatchers.IO) {
-                                val now = NativeStore.snapshot(context)
-                                now.epoch == pending.session.epoch && now.vehicleEpoch == pending.session.vehicleEpoch &&
-                                    NativeStore.sameVehicle(context, pending.session) && mapNativeMatches(now, currentState)
-                            }
-                            if (!matches || pending.identity != mapIdentity(repository.state.value)) {
-                                snackbar.showSnackbar(context.getString(R.string.home_control_stale))
-                                return@launch
-                            }
-                            val reply = repository.control(pending.command.action)
-                            if (pending.identity != mapIdentity(repository.state.value)) {
-                                snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result))
-                                return@launch
-                            }
-                            if (!reply.ok || reply.data == false) {
-                                val message = when {
-                                    reply.auth -> R.string.map_control_sign_in
-                                    reply.data == false -> R.string.map_control_rejected
-                                    else -> R.string.home_control_unknown_result
-                                }
-                                snackbar.showSnackbar(context.getString(message))
-                                return@launch
-                            }
-                            val before = repository.state.value.responses["vehicle_home"]
-                            repository.refresh()
-                            if (pending.identity != mapIdentity(repository.state.value)) {
-                                snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result))
-                                return@launch
-                            }
-                            val after = repository.state.value.responses["vehicle_home"]
-                            snackbar.showSnackbar(context.getString(if (after != null && after.ok && after !== before) {
-                                R.string.home_control_readback
-                            } else {
-                                R.string.home_control_unconfirmed
-                            }))
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result))
-                        } finally {
-                            sending = false
-                        }
-                    }
-                },
-            )
         }
     }
 }
@@ -831,91 +676,69 @@ private fun MapVehicleCard(
     address: String,
     latitude: String,
     longitude: String,
-    canRecenter: Boolean,
+    canLocate: Boolean,
     onRecenter: () -> Unit,
-    onNavigate: (() -> Unit)? = null,
+    onNavigate: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
-        onClick = if (canRecenter) onRecenter else null,
-        insideMargin = PaddingValues(16.dp),
-    ) {
+    MapPositionCard(
+        label = stringResource(R.string.map_vehicle_label),
+        address = address,
+        detail = stringResource(R.string.map_coordinates, longitude, latitude),
+        locateDescription = stringResource(R.string.map_recenter_vehicle),
+        canLocate = canLocate, onRecenter = onRecenter, onNavigate = onNavigate,
+    )
+}
+
+@Composable
+private fun MapHereCard(
+    status: String,
+    address: String?,
+    distance: String,
+    canLocate: Boolean,
+    onRecenter: () -> Unit,
+    onNavigate: () -> Unit,
+) {
+    MapPositionCard(
+        label = stringResource(R.string.map_me_label),
+        address = address?.takeIf { it.isNotBlank() } ?: status,
+        detail = distance,
+        locateDescription = stringResource(R.string.map_recenter_me),
+        canLocate = canLocate, onRecenter = onRecenter, onNavigate = onNavigate,
+    )
+}
+
+@Composable
+private fun MapPositionCard(
+    label: String,
+    address: String,
+    detail: String,
+    locateDescription: String,
+    canLocate: Boolean,
+    onRecenter: () -> Unit,
+    onNavigate: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth(), cornerRadius = 20.dp, insideMargin = PaddingValues(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MapCardIcon(COUIIcons.Location)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(stringResource(R.string.map_vehicle_label), style = COUITheme.textStyles.bodyXS,
-                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = address,
-                            style = COUITheme.textStyles.headlineXS,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (canRecenter) {
-                            Icon(COUIIcons.Location, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.primary)
-                        }
-                    }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(onClick = onRecenter, enabled = canLocate,
+                    modifier = Modifier.size(44.dp).background(COUITheme.colorScheme.secondaryContainer, CircleShape)) {
+                    Icon(COUIIcons.Location, locateDescription, Modifier.size(22.dp),
+                        tint = if (canLocate) COUITheme.colorScheme.labelTheme else COUITheme.colorScheme.labelTertiary)
                 }
-                // 右侧导航按钮用「导航」图标（纸飞机 Send），而不是定位针 Pin：左边是位置、右边是导航。
-                if (onNavigate != null) {
-                    IconButton(onClick = onNavigate) {
-                        Icon(COUIIcons.Send, stringResource(R.string.map_nav_title), Modifier.size(22.dp),
-                            tint = COUITheme.colorScheme.primary)
-                    }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(label, style = COUITheme.textStyles.bodyXS,
+                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                    Text(address, style = COUITheme.textStyles.headlineXS, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = onNavigate, enabled = canLocate, modifier = Modifier.size(44.dp)) {
+                    Icon(COUIIcons.Send, stringResource(R.string.map_nav_title), Modifier.size(22.dp),
+                        tint = if (canLocate) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelTertiary)
                 }
             }
-            MapCoordinates(latitude = latitude, longitude = longitude)
+            Text(detail, style = COUITheme.textStyles.bodyXS, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
         }
-    }
-}
-
-@Composable
-private fun MapHereCard(status: String, address: String?, latitude: String, longitude: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
-        insideMargin = PaddingValues(16.dp),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MapCardIcon(COUIIcons.Location)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(stringResource(R.string.map_me_label), style = COUITheme.textStyles.bodyXS,
-                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-                    // 有逆地理地址就显示街道名，拿不到时退回定位状态文案（「本机当前位置」等）。
-                    Text(address?.takeIf { it.isNotBlank() } ?: status, style = COUITheme.textStyles.headlineXS,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            MapCoordinates(latitude = latitude, longitude = longitude)
-        }
-    }
-}
-
-@Composable
-private fun MapCardIcon(icon: ImageVector) {
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(COUITheme.colorScheme.secondaryContainer),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = COUITheme.colorScheme.labelTheme)
-    }
-}
-
-@Composable
-private fun MapCoordinates(latitude: String, longitude: String) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(stringResource(R.string.map_longitude, longitude), style = COUITheme.textStyles.bodyXS,
-            color = COUITheme.colorScheme.labelSecondary)
-        Text(stringResource(R.string.map_latitude, latitude), style = COUITheme.textStyles.bodyXS,
-            color = COUITheme.colorScheme.labelSecondary)
     }
 }
 
@@ -975,87 +798,17 @@ private fun MapSmallButton(text: String, onClick: () -> Unit) {
 }
 
 // ---------------------------------------------------------------------------
-// 车控面板
-// ---------------------------------------------------------------------------
-
-private data class MapCommand(
-    val action: String,
-    val titleRes: Int,
-    val icon: ImageVector,
-    val allowed: Boolean,
-)
-
-private data class MapConfirmation(
-    val command: MapCommand,
-    val identity: List<String>,
-    val session: NativeStore.Session,
-    val vehicleName: String,
-    val accountName: String,
-    val ownerName: String,
-)
-
-/** command 为空表示「导航」那一格：它的落点是导航面板，不是车控指令。 */
-private data class MapActionTile(
-    val titleRes: Int,
-    val icon: ImageVector,
-    val enabled: Boolean,
-    val command: MapCommand?,
-)
-
-/** 原版 .map-vehicle-actions：三列网格、图标在上文字在下。 */
-@Composable
-private fun MapActionGrid(
-    actions: List<MapActionTile>,
-    onNavigate: () -> Unit,
-    onCommand: (MapCommand) -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        actions.chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                row.forEach { tile ->
-                    Button(
-                        onClick = {
-                            val command = tile.command
-                            if (command == null) onNavigate() else onCommand(command)
-                        },
-                        modifier = Modifier.weight(1f),
-                        enabled = tile.enabled,
-                        minWidth = 0.dp,
-                        minHeight = 84.dp,
-                        cornerRadius = 20.dp,
-                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            color = COUITheme.colorScheme.secondaryButton,
-                            contentColor = COUITheme.colorScheme.labelPrimary,
-                        ),
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(tile.icon, null, Modifier.size(22.dp))
-                            Text(stringResource(tile.titleRes), style = COUITheme.textStyles.bodyS, maxLines = 1)
-                        }
-                    }
-                }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // 导航：四个地图提供商，装了就拉起 App，没装退回网页版
 // ---------------------------------------------------------------------------
 
-private data class MapNavigationProvider(val key: String, val titleRes: Int, val icon: ImageVector)
+private data class MapNavigationTarget(val point: MapLatLng, val address: String, val identity: List<String>)
+private data class MapNavigationProvider(val key: String, val titleRes: Int)
 
 private val mapNavigationProviders = listOf(
-    MapNavigationProvider("amap", R.string.map_nav_amap, COUIIcons.Location),
-    MapNavigationProvider("baidu", R.string.map_nav_baidu, COUIIcons.Pin),
-    MapNavigationProvider("tencent", R.string.map_nav_tencent, COUIIcons.MapAlbum),
-    MapNavigationProvider("google", R.string.map_nav_google, COUIIcons.Pin),
+    MapNavigationProvider("amap", R.string.map_nav_amap),
+    MapNavigationProvider("baidu", R.string.map_nav_baidu),
+    MapNavigationProvider("tencent", R.string.map_nav_tencent),
+    MapNavigationProvider("google", R.string.map_nav_google),
 )
 
 /**

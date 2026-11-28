@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="rd_back">Back to %1$s</string>
-    <string name="rd_time_range">%1$s – %2$s</string>
+    <string name="rd_time_range">%1$s - %2$s</string>
     <string name="rd_title_fallback">Ride details</string>
     <string name="rd_mileage">Distance</string>
     <string name="rd_duration">Duration</string>
@@ -50,7 +50,9 @@
     <string name="ch_ride_day_meta_zero">%1$s · max %2$s km/h · no ride</string>
     <string name="ch_ride_back">Back to %1$s</string>
     <string name="ch_ride_trips">Trips</string>
-    <string name="ch_ride_trip_meta">%1$s · max %2$s km/h</string>
+    <string name="ch_ride_trip_duration_compact">%1$smin</string>
+    <string name="ch_ride_trip_meta">%1$s · %2$skm/h</string>
+    <string name="ch_ride_trip_meta_energy">%1$s · %2$skm/h · %3$s</string>
     <string name="ch_ride_loading_trips">Loading trip segments…</string>
     <string name="ch_ride_trips_failed">Trip segments for this day could not be loaded.</string>
     <string name="ch_ride_trip_upset">Update failed; previous segments stay below.</string>

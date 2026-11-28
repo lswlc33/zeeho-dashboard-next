@@ -31,13 +31,18 @@ assert.match(system, /if \(id == "widgets"\) \{\s*CouiWidgetSettingsPage\(reposi
 assert.match(widgetPage, /\(listOf\(0\) \+ NativeStore\.widgetIds/);
 assert.match(widgetPage, /item\("widget_target"\)[\s\S]+item\("widget_pin"\)/);
 assert.doesNotMatch(widgetPage, /(?:animate)?[sS]crollToItem\(/, 'Loading must not override the user scroll');
-// 2026-11-28 车主令：仪表固件入口 = 本地 OTA 包推送页（SpeedHunter 引擎移植），
-// 在线固件信息/升级记录/检查更新整族功能摒弃。
+// 默认入口只检查更新，OTA 推送保留在右上角设置后的独立路由。
 const meterOta = kotlin('CouiMeterOtaPage.kt');
 const verify = kotlin('MeterPackVerify.java');
 const pusher = kotlin('MeterPackPusher.java');
 const carP2p = kotlin('MeterCarP2p.java');
-assert.match(dashboard, /id == "ota" -> CouiMeterOtaPage\(onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
+assert.match(dashboard, /id == "ota" -> CouiFirmwareCheckPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
+assert.match(dashboard, /id == "ota_push" -> CouiMeterOtaPage\(onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
+const firmwareCheck = kotlin('CouiFirmwareCheckPage.kt');
+assert.match(firmwareCheck, /onOpen\("ota_push"\)/);
+assert.match(firmwareCheck, /repository\.call\("ota_check_version", isCurrent/);
+assert.match(firmwareCheck, /firmwareCheckIdentity\(repository\.state\.value\) != identity/);
+assert.doesNotMatch(firmwareCheck, /ota_info|ota_records|ota_upstatus|MeterPackPusher|MeterCarP2p/);
 assert.match(dashboard, /id == "ota_settings" -> CouiMeterOtaSettingsPage\(onBack = \{ popRoute\(\) \}, modifier = modifier\)/);
 assert.match(settingsPage, /onClick = \{ onOpen\("ota"\) \}/);
 assert.doesNotMatch(dashboard + details, /MeterOtaActivity|InstrumentFirmware|ota_check_version|ota_info|ota_records/);

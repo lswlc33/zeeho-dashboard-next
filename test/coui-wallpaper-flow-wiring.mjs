@@ -22,7 +22,7 @@ verify(page, /onOpenExperimental: \(\(\) -> Unit\)\? = null/, 'Dashboard may inj
 verify(page, /onOpenExperimental = openExperimental[\s\S]*IconButton\(onClick = openExperimental\)/, 'Both tabs enter through the same callback');
 verify(page, /rememberSaveable\(frameKey\) \{ mutableIntStateOf\(0\) \}/, 'Save the tab index across stacked navigation');
 verify(page, /if \(editorOpen && editorFrame != null && canvas != null\)[\s\S]*key\(editorFrame, canvas\)[\s\S]*CouiWallpaperCloudEditor\(/, 'A dedicated create page is scoped to its owner session and canvas');
-verify(cloud, /CouiPage\(title = stringResource\(R.string.cw_new\)/, 'The cloud editor uses an independent COUI page');
+verify(cloud, /WallpaperCloudEditorLayout\([\s\S]*CouiPageScaffold\(title = stringResource\(R.string.cw_new\)/, 'The cloud editor delegates its complete layout to an independent COUI scaffold');
 verify(page, /onDismissFinished = \{[\s\S]*transferRow = target/, 'Close the detail overlay before navigating');
 verify(page, /indicatorPadding = page.contentPadding[\s\S]*contentPadding = page.contentPadding/, 'Only the refresh indicator and inner list receive insets');
 verify(page, /wallpaperTransferSteps\(transfer, local = false/, 'Owned wallpaper uses the staged native flow');

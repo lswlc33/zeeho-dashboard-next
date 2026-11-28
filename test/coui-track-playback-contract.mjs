@@ -59,8 +59,8 @@ assert.match(detail,/isCurrent = \{ trackOpen && trackExpanded && rideDetailIden
 assert.match(detail,/if \(trackExpanded\) \{[\s\S]*?RideStaticTrackPreview\([\s\S]*?\.clickable \{ trackOpen = true \}/);
 assert.doesNotMatch(detail,/rdv_fullscreen|mapVisibility\.shown/);
 assert.match(player,/RideTrackButton\([\s\S]*?ctr_rate_value[\s\S]*?ratePicker = true/);
-assert.match(player,/CouiBottomSheet\(show = ratePicker[\s\S]*?RadioButtonPreference[\s\S]*?replayEpoch\+\+[\s\S]*?ratePicker = false/);
-assert.doesNotMatch(player,/OverlayDropdownPreference/);
+assert.match(player,/Box\(Modifier\.weight\(1f\)\) \{\s*CouiOverlayLifetime \{[\s\S]*?RideTrackButton\([\s\S]*?OverlayDropdownPopup\([\s\S]*?selected = rate == option[\s\S]*?replayEpoch\+\+[\s\S]*?ratePicker = false/);
+assert.doesNotMatch(player,/CouiBottomSheet|RadioButtonPreference|OverlayDropdownPreference/);
 const speedOnly = detail.slice(detail.indexOf('private fun rideDetailSpeedSamples'),detail.indexOf('private fun rideDetailTripKey'));
 assert.doesNotMatch(speedOnly,/getOrNull\([01]\)|RideTrackPolicy|CouiTrackPoint/);
 assert.match(player,/key\(sessionKey, trajectory\)/);
@@ -73,7 +73,8 @@ assert.match(player,/Lifecycle\.State\.RESUMED/);
 assert.match(player,/if \(!resumed\) playing = false/);
 assert.match(player,/RideTrackPolicy\.advance\(startMs, now - started, activeRate, track\.endMs\)/);
 assert.match(player,/playing = false\s*cursorMs = RideTrackPolicy\.seek/);
-assert.match(map,/LaunchedEffect\(view, size, provider, dark, retry\)/);
+assert.match(map,/LaunchedEffect\(provider, dark, retry\) \{[\s\S]*?collectTileRequests\(snapshotFlow \{ requestedKeys\.value \}\)/);
+assert.doesNotMatch(map,/LaunchedEffect\(view|collectLatest/);
 assert.doesNotMatch(map,/cursorMs|withFrameNanos/);
 assert.match(mapSource,/invokeOnCancellation \{ connection\?\.disconnect\(\) \}/);
 for (const locale of ['values','values-en']) {

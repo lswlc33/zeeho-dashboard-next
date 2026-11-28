@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -32,7 +33,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
-/** Private visible-session cache: no location or image is persisted, and replay frames never request tiles. */
+/** Private visible-session cache: no persistence; only changing visible tile keys schedules requests. */
 @Composable
 internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurrent: () -> Boolean, modifier: Modifier = Modifier) {
     val provider = rememberMapProvider()
@@ -46,23 +47,29 @@ internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurr
     var loading by remember(provider, dark) { mutableStateOf(true) }
     var retry by remember { mutableIntStateOf(0) }
     val colors = COUITheme.colorScheme
-    LaunchedEffect(view, size, provider, dark, retry) {
-        loading = true
-        delay(180) // Gestures can draw cached/local geometry immediately without an IO request per movement.
-        if (!current.value()) return@LaunchedEffect
-        coroutineScope {
-            tiles.map { it.key }.distinct().filter { cache.get(it) == null }.chunked(4).forEach { batch ->
-                ensureActive()
-                if (!current.value()) return@coroutineScope
-                val loaded = batch.map { tile -> async { tile to couiMapSourceTile(CouiMapTileRequest(provider, tile.z, tile.x, tile.y, dark)) } }.awaitAll()
-                ensureActive()
-                if (!current.value()) return@coroutineScope
-                loaded.forEach { (tile, bitmap) -> if (bitmap != null) cache.put(tile, bitmap) }
-                revision++
+    val requestedKeys = rememberUpdatedState(tiles.map { it.key }.toSet())
+    LaunchedEffect(provider, dark, retry) {
+        // A moving view changes pixel placement each frame. Observe key sets, finish the in-flight
+        // batch, and conflate pending views so continuous playback cannot starve tile IO.
+        RideTrackPolicy.collectTileRequests(snapshotFlow { requestedKeys.value }) {
+            loading = true
+            delay(180)
+            if (!current.value()) return@collectTileRequests
+            coroutineScope {
+                requestedKeys.value.filter { cache.get(it) == null }.chunked(4).forEach { batch ->
+                    ensureActive()
+                    if (!current.value()) return@coroutineScope
+                    val needed = batch.filter { it in requestedKeys.value && cache.get(it) == null }
+                    val loaded = needed.map { tile -> async { tile to couiMapSourceTile(CouiMapTileRequest(provider, tile.z, tile.x, tile.y, dark)) } }.awaitAll()
+                    ensureActive()
+                    if (!current.value()) return@coroutineScope
+                    loaded.forEach { (tile, bitmap) -> if (bitmap != null) cache.put(tile, bitmap) }
+                    if (loaded.isNotEmpty()) revision++
+                }
             }
+            currentCoroutineContext().ensureActive()
+            if (current.value()) loading = false
         }
-        currentCoroutineContext().ensureActive()
-        if (current.value()) loading = false
     }
     // Reading revision invalidates drawing after a batch; this effect is independent of the cursor.
     val visible = remember(tiles, revision, cache) { tiles.mapNotNull { tile -> cache.get(tile.key)?.let { tile to it } } }

@@ -40,4 +40,10 @@
     <string name="map_nav_google">Google Maps</string>
     <string name="map_nav_no_position">No valid position</string>
     <string name="map_nav_unavailable">Could not open a map or web directions.</string>
+    <string name="map_coordinates">Longitude %1$s · Latitude %2$s</string>
+    <string name="map_distance_unknown">Distance to vehicle —</string>
+    <string name="map_canvas_description">Location map</string>
+    <string name="map_recenter_vehicle">Recenter on vehicle</string>
+    <string name="map_recenter_me">Recenter on my location</string>
+    <string name="map_nav_target_changed">The location or vehicle changed. Select navigation again.</string>
 </resources>

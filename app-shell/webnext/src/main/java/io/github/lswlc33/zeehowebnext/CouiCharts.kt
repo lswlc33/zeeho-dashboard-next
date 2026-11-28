@@ -93,7 +93,7 @@ internal fun CouiHistoryChart(
 ) {
     val context = LocalContext.current
     val rows = remember(points) {
-        points.filter { it.timeMs > 0 }.groupBy { it.timeMs }.map { it.value.last() }.sortedBy { it.timeMs }
+        rideChartRows(points, -Double.MAX_VALUE)
     }
     val valid = remember(rows) { rows.filter { it.value?.isFinite() == true } }
     var selectedTime by remember(rows) { mutableStateOf<Long?>(null) }
@@ -115,7 +115,7 @@ internal fun CouiHistoryChart(
             BasicComponent(summary = context.getString(R.string.ch_no_samples))
         } else {
             val secondRows = remember(second) {
-                (second.orEmpty()).filter { it.timeMs > 0 }.groupBy { it.timeMs }.map { it.value.last() }.sortedBy { it.timeMs }
+                rideChartRows(second.orEmpty(), -Double.MAX_VALUE)
             }
             val secondValid = remember(secondRows) { secondRows.filter { it.value?.isFinite() == true } }
             val primarySegments = remember(rows, maxGapMs) { rideChartSegments(rows, maxGapMs ?: Long.MAX_VALUE) }
@@ -163,6 +163,28 @@ internal fun CouiHistoryChart(
             }
             val leftPad = axisWidth(tickLabels)
             val rightPad = axisWidth(secondTickLabels)
+            val plotRight = max(leftPad + 1f, size.width - rightPad)
+            val plotTop = with(density) { 14.dp.toPx() }
+            val plotBottom = size.height - with(density) { 30.dp.toPx() }
+            val budget = max(8, (plotRight - leftPad).toInt())
+            val primaryFit = remember(primarySegments, from, to, budget) {
+                prepareHistoryChartFit(primarySegments, from, to, budget)
+            }
+            val secondaryFit = remember(secondarySegments, from, to, budget) {
+                prepareHistoryChartFit(secondarySegments, from, to, budget)
+            }
+            val primaryPath = remember(primaryFit, leftPad, plotRight, plotTop, plotBottom, low, ySpan) {
+                prepareChartPath(primaryFit) { point ->
+                    Offset((leftPad + point.x * (plotRight - leftPad)).toFloat(),
+                        (plotBottom - (point.y - low) / ySpan * (plotBottom - plotTop)).toFloat())
+                }
+            }
+            val secondaryPath = remember(secondaryFit, leftPad, plotRight, plotTop, plotBottom, secondLow, secondSpan) {
+                prepareChartPath(secondaryFit) { point ->
+                    Offset((leftPad + point.x * (plotRight - leftPad)).toFloat(),
+                        (plotBottom - (point.y - secondLow) / secondSpan * (plotBottom - plotTop)).toFloat())
+                }
+            }
             Canvas(
                 modifier = Modifier.fillMaxWidth().height(230.dp)
                     .onSizeChanged { size = it }
@@ -185,13 +207,12 @@ internal fun CouiHistoryChart(
                     },
             ) {
                 val left = leftPad
-                val right = max(left + 1f, size.width - rightPad)
-                // 顶部留白 14dp：刻度文字不贴边，曲线也不压到卡片标题。
-                val top = 14.dp.toPx()
-                val bottom = size.height - 30.dp.toPx()
+                val right = plotRight
+                // 顶部留白与预计算路径使用同一套像素坐标。
+                val top = plotTop
+                val bottom = plotBottom
                 fun x(time: Long) = if (to == from) (left + right) / 2f else (left + (time - from) / span * (right - left)).toFloat()
                 fun y(value: Double) = (bottom - (value - low) / ySpan * (bottom - top)).toFloat()
-                fun y2(value: Double) = (bottom - (value - secondLow) / secondSpan * (bottom - top)).toFloat()
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = labels.toArgb(); textSize = captionSize.toPx() }
                 for (step in 0..4) {
                     val py = y(tickValues[step])
@@ -210,20 +231,8 @@ internal fun CouiHistoryChart(
                         paint.color = labels.toArgb()
                     }
                 }
-                fun drawSeries(series: List<List<CouiHistoryPoint>>, color: Color, yValue: (Double) -> Float) {
-                    var previous: Offset? = null
-                    for (segment in series) {
-                        val plotted = downsample(segment, maxPoints = max(8, (right - left).toInt()))
-                            .map { Offset(x(it.timeMs), yValue(it.value!!)) }
-                        previous?.let { before ->
-                            drawSmoothSegment(before, plotted.first(), labels.copy(alpha = 0.55f), 1.dp.toPx(), dashed = true)
-                        }
-                        drawChartFit(plotted, color)
-                        previous = plotted.last()
-                    }
-                }
-                drawSeries(primarySegments, primary, ::y)
-                drawSeries(secondarySegments, secondaryColor, ::y2)
+                drawChartFit(primaryPath, primary, gapColor = labels.copy(alpha = 0.55f))
+                drawChartFit(secondaryPath, secondaryColor, gapColor = labels.copy(alpha = 0.55f))
                 // 探针：竖线 + 选中点放大，只在手指按着时画。
                 if (probing) chosen?.let { point ->
                     val px = x(point.timeMs)
@@ -278,89 +287,94 @@ private fun pickNearest(valid: List<CouiHistoryPoint>, from: Long, span: Double,
 }
 
 /**
- * 保序降采样：把点按时间切到至多 [maxPoints] 个桶，每桶保留首点、尾点与极值点。
- * 只减少绘制量，不改变任何读数语义（探针仍然命中原始采样点）。
+ * One pass over a time-ordered, already split run. Each time bucket retains its
+ * first/last observations and extrema, within [maxPoints]; probe data is untouched.
  */
 internal fun downsample(points: List<CouiHistoryPoint>, maxPoints: Int): List<CouiHistoryPoint> {
     if (points.size <= maxPoints || maxPoints < 8) return points
-    val bucketCount = maxPoints / 3
-    val t0 = points.first().timeMs
-    val t1 = points.last().timeMs
-    val span = (t1 - t0).coerceAtLeast(1L)
+    val bucketCount = maxPoints / 4
+    val firstTime = points.first().timeMs
+    val span = (points.last().timeMs - firstTime).coerceAtLeast(1L).toDouble()
     val kept = ArrayList<CouiHistoryPoint>(maxPoints)
-    for (bucket in 0 until bucketCount) {
-        val fromT = t0 + span * bucket / bucketCount
-        val toT = if (bucket == bucketCount - 1) t1 + 1 else t0 + span * (bucket + 1) / bucketCount
-        val slice = points.filter { it.timeMs in fromT until toT }
-        if (slice.isEmpty()) continue
-        kept += slice.first()
-        val numeric = slice.mapNotNull { p -> p.value?.let { p to it } }
-        if (numeric.isNotEmpty()) {
-            kept += numeric.maxBy { it.second }.first
-            kept += numeric.minBy { it.second }.first
-        }
-        kept += slice.last()
+    var bucket = -1
+    var first = 0
+    var last = 0
+    var minimum = 0
+    var maximum = 0
+    fun flush() {
+        if (bucket < 0) return
+        for (index in listOf(first, minimum, maximum, last).distinct().sorted()) kept += points[index]
     }
-    if (kept.isEmpty()) return points
-    return kept.distinctBy { it.timeMs }.sortedBy { it.timeMs }
+    for (index in points.indices) {
+        val point = points[index]
+        val nextBucket = (((point.timeMs - firstTime) / span) * bucketCount).toInt().coerceIn(0, bucketCount - 1)
+        if (nextBucket != bucket) {
+            flush()
+            bucket = nextBucket
+            first = index
+            minimum = index
+            maximum = index
+        }
+        if ((point.value ?: Double.POSITIVE_INFINITY) < (points[minimum].value ?: Double.POSITIVE_INFINITY)) minimum = index
+        if ((point.value ?: Double.NEGATIVE_INFINITY) > (points[maximum].value ?: Double.NEGATIVE_INFINITY)) maximum = index
+        last = index
+    }
+    flush()
+    return kept
 }
 
-/** 平滑线段：以两点中点做控制点画三次贝塞尔；缺测段仍画直线虚线，保持「断开」的语义。 */
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSmoothSegment(
-    start: Offset,
-    end: Offset,
-    color: androidx.compose.ui.graphics.Color,
-    width: Float,
-    dashed: Boolean,
-) {
-    if (dashed || abs(end.x - start.x) < 1f) {
-        drawLine(color, start, end, strokeWidth = width,
-            pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())) else null)
-        return
-    }
-    val midX = (start.x + end.x) / 2f
-    val path = androidx.compose.ui.graphics.Path().apply {
-        moveTo(start.x, start.y)
-        cubicTo(midX, start.y, midX, end.y, end.x, end.y)
-    }
-    drawPath(
-        path = path,
-        color = color,
-        style = androidx.compose.ui.graphics.drawscope.Stroke(
-            width = width, cap = androidx.compose.ui.graphics.StrokeCap.Round),
-    )
+/** 平滑线段先按原始断点分段，再降采样和拟合；探针始终读取原始样本。 */
+internal fun prepareHistoryChartFit(
+    segments: List<List<CouiHistoryPoint>>,
+    from: Long,
+    to: Long,
+    budget: Int,
+): List<CouiCurveRun> = segments.flatMap { segment ->
+    couiShapePreservingRuns(downsample(segment, budget).map { point ->
+        CouiCurvePoint(rideChartTimeFraction(point.timeMs, from, to), point.value!!)
+    })
 }
 
-/** Shape-preserving cubic curve through recorded samples; never spans a gap. */
-internal fun DrawScope.drawChartFit(points: List<Offset>, color: Color) {
-    if (points.isEmpty()) return
-    if (points.size == 1) {
-        drawCircle(color, 2.5.dp.toPx(), points.single())
-        return
-    }
-    val rises = points.zipWithNext { a, b ->
-        if (b.x > a.x) (b.y - a.y) / (b.x - a.x) else 0f
-    }
-    fun slope(i: Int): Float {
-        val left = rises.getOrNull(i - 1) ?: return rises.first()
-        val right = rises.getOrNull(i) ?: return rises.last()
-        return if (left * right > 0f) 2f / (1f / left + 1f / right) else 0f
-    }
-    val path = Path().apply {
-        moveTo(points.first().x, points.first().y)
-        for (i in rises.indices) {
-            val a = points[i]
-            val b = points[i + 1]
-            val dx = (b.x - a.x) / 3f
-            val cap = abs(b.y - a.y) * 0.5f
-            if (dx <= 0f) lineTo(b.x, b.y) else cubicTo(
-                a.x + dx, a.y + (slope(i) * dx).coerceIn(-cap, cap),
-                b.x - dx, b.y - (slope(i + 1) * dx).coerceIn(-cap, cap),
-                b.x, b.y,
-            )
+/** Immutable-by-convention pixel geometry, built only when data or viewport changes. */
+internal data class CouiPreparedChart(
+    val path: Path,
+    val singletons: List<Offset>,
+    val gaps: List<Pair<Offset, Offset>>,
+)
+
+internal fun prepareChartPath(
+    runs: List<CouiCurveRun>,
+    project: (CouiCurvePoint) -> Offset,
+): CouiPreparedChart {
+    val path = Path()
+    val singletons = ArrayList<Offset>()
+    val gaps = ArrayList<Pair<Offset, Offset>>()
+    var previous: Offset? = null
+    for (run in runs) {
+        val first = run.points.firstOrNull()?.let(project) ?: continue
+        previous?.let { gaps += it to first }
+        if (run.cubics.isEmpty()) singletons += first else {
+            path.moveTo(first.x, first.y)
+            for (cubic in run.cubics) {
+                val c1 = project(cubic.control1)
+                val c2 = project(cubic.control2)
+                val end = project(cubic.end)
+                path.cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
+            }
         }
+        previous = project(run.points.last())
     }
-    drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+    return CouiPreparedChart(path, singletons, gaps)
+}
+
+/** Draw-only: no sample reduction, fitting, point mapping, or Path allocation per frame. */
+internal fun DrawScope.drawChartFit(prepared: CouiPreparedChart, color: Color, gapColor: Color? = null) {
+    drawPath(prepared.path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+    prepared.singletons.forEach { drawCircle(color, 2.5.dp.toPx(), it) }
+    if (gapColor != null) prepared.gaps.forEach { (start, end) ->
+        drawLine(gapColor, start, end, strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())))
+    }
 }
 
 internal fun DrawScope.drawChartTimes(paint: Paint, from: Long, to: Long, left: Float, right: Float) {
@@ -544,6 +558,7 @@ internal fun CouiMultiSeriesChart(
         val span = (high - minV).takeIf { it > 0 } ?: 1.0
         return minV to span
     }
+    val ranges = remember(prepared) { prepared.map { rangeOf(it.second) } }
     // 刻度：第一条序列用左轴、第二条用右轴（各自颜色标注），其余序列只画线不标轴，
     // 否则四条量纲不同的序列抢一个轴会互相误导。用户反馈「左右都没有刻度」，就是这里补的。
     val measurer = rememberTextMeasurer()
@@ -560,9 +575,25 @@ internal fun CouiMultiSeriesChart(
     fun widthOf(texts: List<String>): Float = with(density) {
         (texts.maxOfOrNull { measurer.measure(it, labelStyle).size.width } ?: 0) + 8.dp.toPx()
     }
-    val leftPad = remember(leftLabels) { widthOf(leftLabels) }
-    val rightPad = remember(rightLabels) {
+    val leftPad = remember(leftLabels, density, labelStyle) { widthOf(leftLabels) }
+    val rightPad = remember(rightLabels, density, labelStyle) {
         if (rightLabels.isEmpty()) with(density) { 8.dp.toPx() } else widthOf(rightLabels)
+    }
+    val plotRight = max(leftPad + 1f, size.width - rightPad)
+    val plotTop = with(density) { 14.dp.toPx() }
+    val plotBottom = size.height - with(density) { max(30.dp.toPx(), captionSize.toPx() * 2.4f + 12.dp.toPx()) }
+    val budget = max(8, (plotRight - leftPad).toInt())
+    val fits = remember(segments, from, to, budget) {
+        segments.map { prepareHistoryChartFit(it, from, to, budget) }
+    }
+    val paths = remember(fits, ranges, leftPad, plotRight, plotTop, plotBottom) {
+        fits.mapIndexed { index, fit ->
+            val (minV, ySpan) = ranges[index]
+            prepareChartPath(fit) { point ->
+                Offset((leftPad + point.x * (plotRight - leftPad)).toFloat(),
+                    (plotBottom - (point.y - minV) / ySpan * (plotBottom - plotTop)).toFloat())
+            }
+        }
     }
     Canvas(
         modifier = modifier.fillMaxWidth().height(height)
@@ -584,9 +615,9 @@ internal fun CouiMultiSeriesChart(
             },
     ) {
         val left = leftPad
-        val right = max(left + 1f, size.width - rightPad)
-        val top = 14.dp.toPx()
-        val bottom = size.height - max(30.dp.toPx(), captionSize.toPx() * 2.4f + 12.dp.toPx())
+        val right = plotRight
+        val top = plotTop
+        val bottom = plotBottom
         val span = (to - from).coerceAtLeast(1L).toDouble()
         fun x(t: Long) = if (to == from) (left + right) / 2f else (left + (t - from) / span * (right - left)).toFloat()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = labels.toArgb(); textSize = captionSize.toPx() }
@@ -605,22 +636,16 @@ internal fun CouiMultiSeriesChart(
                     rightLabels[4 - step], right + 6.dp.toPx(), py + 4.dp.toPx(), paint)
             }
         }
-        prepared.forEachIndexed { index, (item, rows) ->
-            val (minV, ySpan) = rangeOf(rows)
-            fun y(v: Double) = (bottom - (v - minV) / ySpan * (bottom - top)).toFloat()
-            val color = palette[item.colorIndex % palette.size]
-            segments[index].forEach { segment ->
-                val plotted = downsample(segment, maxPoints = max(8, (right - left).toInt()))
-                drawChartFit(plotted.map { point -> Offset(x(point.timeMs), y(point.value!!)) }, color)
-            }
+        prepared.forEachIndexed { index, (item, _) ->
+            drawChartFit(paths[index], palette[item.colorIndex % palette.size])
         }
         // Only show readings recorded at the same timestamp as the probe line.
         selectedTime?.let { time ->
             val px = x(time)
             drawLine(labels.copy(alpha = 0.6f), Offset(px, top), Offset(px, bottom), strokeWidth = 1.dp.toPx())
             probeRows.forEach { (item, point) ->
-                val rows = prepared.first { it.first == item }.second
-                val (minV, ySpan) = rangeOf(rows)
+                val index = prepared.indexOfFirst { it.first == item }
+                val (minV, ySpan) = ranges[index]
                 val py = (bottom - (point.value!! - minV) / ySpan * (bottom - top)).toFloat()
                 drawCircle(colors.backgroundWithCard, 6.dp.toPx(), Offset(px, py))
                 drawCircle(palette[item.colorIndex % palette.size], 4.dp.toPx(), Offset(px, py))

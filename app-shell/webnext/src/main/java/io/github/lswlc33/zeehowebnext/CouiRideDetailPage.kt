@@ -167,7 +167,7 @@ fun CouiRideDetailPage(
     val avgSpeed = if (minutes != null && minutes > 0 && miles != null) miles / (minutes / 60.0) else null
     val speedPoints = remember(speedSamples) { speedSamples.sortedBy { it.timeMs } }
     val tripBounds = remember(start, end, speedPoints) { rideDetailBounds(start, end, speedPoints) }
-    val energyUsed = remember(socPoints, tripBounds) { tripBounds?.let { rideChartEnergyUsed(socPoints, it) } }
+    val energyUsed = remember(socPoints, tripBounds) { tripBounds?.let { CouiRideEnergyPolicy.used(socPoints, it) } }
     // 原版 tripTitle：单次行程通常同一天，只显示 HH:mm；跨天才带完整日期。
     val sameDay = start != null && end != null && start.toLocalDate() == end.toLocalDate()
     val title = if (start != null && end != null) stringResource(R.string.rd_time_range,
@@ -469,13 +469,17 @@ private suspend fun rideDetailSocSpan(
     speedSamples: List<CouiHistoryPoint>,
 ): List<CouiHistoryPoint>? = withContext(Dispatchers.IO) {
     val session = NativeStore.snapshot(context)
+    val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
     val ready = session.vehicleReady() && session.vin == state.selectedVin &&
-        session.accountId == state.currentAccountId && session.vehicleAccountId == state.vehicle?.ownerAccountId &&
-        session.token == state.account?.token
-    if (!ready) return@withContext null
+        session.accountId == state.currentAccountId && session.token == state.account?.token && session.uid == state.account?.userid &&
+        session.vehicleAccountId == state.vehicle?.ownerAccountId && session.vehicleToken == owner?.token && session.vehicleUid == owner?.userid
+    if (!ready || !NativeStore.sameVehicle(context, session)) return@withContext null
     // 起止时间优先用接口给的本地墙钟；接口没给才退回轨迹首末点的毫秒时间戳。
     val clockStart = rideDetailClock(record.optString("startTime"))
     val clockEnd = rideDetailClock(record.optString("endTime"))
+    // The chart samples only a prefix; missing wall-clock endpoints cannot use a truncated trajectory.
+    if ((clockStart == null || clockEnd == null) &&
+        record.optString("trajectory").splitToSequence('&').take(20_001).count() > 20_000) return@withContext null
     val bounds = rideDetailBounds(clockStart, clockEnd, speedSamples) ?: return@withContext null
     val tripStartMs = bounds.first
     val tripEndMs = bounds.last
@@ -483,16 +487,20 @@ private suspend fun rideDetailSocSpan(
     val windowEndMs = tripEndMs + 10 * 60_000L
     val report = runCatching { JSONObject(BatteryHistory.spanReport(context, session.vin, windowStartMs, windowEndMs)) }
         .getOrNull() ?: return@withContext null
-    if (!report.optBoolean("ok", false)) return@withContext null
+    if (!report.optBoolean("ok", false) || report.optBoolean("truncated", false)) return@withContext null
     val rows = report.optJSONArray("points") ?: return@withContext listOf()
+    if (rows.length() > 10_000) return@withContext null
     val samples = mutableListOf<CouiHistoryPoint>()
     var gapBefore = false
-    for (index in 0 until minOf(rows.length(), 10000)) {
+    for (index in 0 until rows.length()) {
+        currentCoroutineContext().ensureActive()
         val row = rows.optJSONObject(index)
         val time = rideDetailMillis(row?.opt("t"))
         if (time == null) { gapBefore = true; continue }
-        val soc = rideDetailNumber(row?.opt("soc"))?.takeIf { it in 0.0..100.0 }
-        if (time in windowStartMs..windowEndMs) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore)
+        // Keep charging observations unknown/broken instead of treating them as ride consumption.
+        val charging = rideDetailNumber(row?.opt("state")) == 1.0
+        val soc = rideDetailNumber(row?.opt("soc"))?.takeIf { it in 0.0..100.0 && !charging }
+        if (time in windowStartMs..windowEndMs) samples += CouiHistoryPoint(time, soc, gapBefore = gapBefore || charging)
         gapBefore = false
     }
     if (!NativeStore.sameVehicle(context, session)) return@withContext null
