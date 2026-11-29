@@ -43,7 +43,6 @@ import io.github.suqi8.coui.kmp.preference.ButtonPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import io.github.suqi8.coui.kmp.icon.extended.Location
@@ -82,7 +81,7 @@ fun CouiDashboard(
 ) {
     val state by repository.state.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(repository, tab, state.accountEpoch, state.vehicleEpoch) {
+    LaunchedEffect(repository, tab, state.accountEpoch, state.vehicleEpoch, foregroundOpen) {
         if (tab == 2) {
             repository.refreshProfileSummary(state.accountEpoch, state.vehicleEpoch)
         }
@@ -123,19 +122,7 @@ fun CouiDashboard(
     val marketInbox = rememberCouiMarketInbox(repository, foregroundOpen)
     val scope = rememberCoroutineScope()
     BackHandler(route.isNotEmpty()) { popRoute() }
-    LaunchedEffect(repository) { repository.initialize() }
-    LaunchedEffect(repository, state.currentAccountId, state.selectedVin) {
-        // 前台自动刷新（用户指定：30 秒、静默、成功后再更新界面、不置灰当前页）：
-        //  · 只在 App 处于前台时跑；后台不刷（省电，回来后下一轮会自然补上）。
-        //  · silent = true：不切加载态、失败不弹错；整轮取数完成后一次性替换快照，
-        //    所以用户看不到半更新的界面。
-        //  · 子页面的自动刷新挂在同一个 updatedAt 上（见各页的 LaunchedEffect），
-        //    离开子页时那个效果随组合销毁自动暂停。
-        if (state.account != null) while (true) {
-            delay(30_000)
-            if (AppState.foreground) runCatching { repository.refresh(silent = true) }
-        }
-    }
+    CouiForegroundRefresh(repository, state)
     LaunchedEffect(state.error) { if (state.error.isNotBlank()) snackbar.showSnackbar(state.error) }
     // 字体：按系统字体名（mipro → miui → misans）解析 MiSans，零 APK 体积；
     // 非 HyperOS 机型自动回退系统默认字体（不打包字体文件，也不违反 MiSans 许可）。

@@ -59,10 +59,18 @@ object LocalLifecycleOwner {var current=androidx.lifecycle.LifecycleOwner()}
 `),
  put('ExternalBoundary.kt',`package io.github.lswlc33.zeehowebnext
 import android.content.Context
-internal data class CouiState(val identity:Int=1,val accountEpoch:Long=1,val vehicleEpoch:Long=1)
+internal data class CouiReply(val ok:Boolean=true,val value:Int=0)
+internal data class CouiState(val identity:Int=1,val accountEpoch:Long=1,val vehicleEpoch:Long=1,
+ val account:Any?=Unit,val demo:Boolean=false,val vehicle:Any?=Unit,val updatedAt:Long=0,
+ val responses:Map<String,CouiReply> = emptyMap())
 internal data class Identity(val vin:String)
 internal fun CouiState.accessIdentity():Identity?=Identity("synthetic-vehicle-"+identity)
-internal class CouiRepository(initial:CouiState){class Holder(var value:CouiState);val state=Holder(initial)}
+internal class CouiRepository(initial:CouiState){
+ class Holder(var value:CouiState);val state=Holder(initial)
+ var initializes=0;var refreshes=0
+ suspend fun initialize(){initializes++}
+ suspend fun refreshVisible(){refreshes++}
+}
 internal object NativeStore {class Session;fun receiptSnapshot():Session?=Session();fun sameVehicle(c:Context,s:Session)=true}
 internal fun couiWidgetIdentityMatches(state:CouiState,s:NativeStore.Session)=true
 internal class ExternalDeviceController(c:Context,vin:String?,guard:()->Boolean) {
@@ -86,11 +94,16 @@ function execute(args,expectedFailure=false) {
 function compile(a,b) {
  writeFileSync(p,a);writeFileSync(e,b);
  execute(['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect',
-  '-classpath',[std,annotations,coroutines].join(path.delimiter),'-d',classes,...stubs,p,e,path.join(root,'test/CouiPeriodicLifecycleContract.kt')]);
+  '-classpath',[std,annotations,coroutines].join(path.delimiter),'-d',classes,...stubs,p,e,path.join(source,'CouiForegroundRefresh.kt'),path.join(source,'CouiVehicleSettingsSync.kt'),path.join(root,'test/CouiPeriodicLifecycleContract.kt')]);
 }
 const run=group=>['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,std,coroutines].join(path.delimiter),
  'io.github.lswlc33.zeehowebnext.CouiPeriodicLifecycleContractKt',...(group?[group]:[])];
 try {
+ const dashboard=readFileSync(path.join(source,'CouiDashboard.kt'),'utf8');
+ assert.ok(dashboard.includes('CouiForegroundRefresh(repository, state)'), 'Dashboard 必须接入实际前台刷新组件');
+ assert.ok(dashboard.includes('state.vehicleEpoch, foregroundOpen)'), '我的页汇总必须响应回前台');
+ const settings=readFileSync(path.join(source,'CouiVehicleSettingsPage.kt'),'utf8');
+ assert.ok(settings.includes('CouiVehicleSettingsSync(state, blocked = loading || writing || editorOpen || editorChoice != null || pending != null'), '设置页必须接入实际快照同步及草稿门禁');
  for(const name of ['CouiCapturePage.kt','CouiCastActivity.kt'])assert.ok(readFileSync(path.join(source,name),'utf8').includes('CouiPagePolling(1_000)'),'界面轮询必须采用可见性调度：'+name);
  const service=readFileSync(path.join(source,'cast/CastService.java'),'utf8');assert.ok(service.includes('mainHandler.postDelayed(this, 1000L)')&&service.includes('ownerIsCurrent(ownerCurrent)'),'后台投屏身份监督仍由服务独立持有');
  compile(polling,external);execute(run());

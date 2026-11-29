@@ -97,6 +97,8 @@ internal object NativeStore {
  fun saveStatusFor(c:Context,s:Session,vin:String,status:Status){vehicleStored=status}
 }
 internal object WidgetProviders {fun updateAll(c:Context){}}
+// 原生显示通知为 Android 边界；此处仅补齐生产规格读写片段的依赖。
+internal object ShellBridge {fun refreshNativeBatteryDisplay(c:Context){}}
 internal data class ChargeSession(val id:String, val ended:Boolean,val rangeCycle:CouiRangeCycle?)
 internal data class ChargeLedger(val sessions:List<ChargeSession> = emptyList()) {val current get()=sessions.firstOrNull{!it.ended}}
 internal fun readChargeLedger(c:Context,s:NativeStore.Session)=ChargeLedger()
