@@ -7,7 +7,7 @@ import org.json.JSONObject
 internal object CouiDemo {
     const val ACCOUNT_ID = "coui_demo"
     fun read(context: Context): CouiState {
-        check(BuildConfig.DEBUG) { "Demo assets are debug-only" }
+        check(BuildConfig.DEBUG && context.packageName.endsWith(".uiprobe"))
         val root = context.assets.open("coui_demo.json").use { input ->
             JSONObject(String(input.takeBoundedBytes(1024 * 1024), Charsets.UTF_8))
         }

@@ -73,7 +73,6 @@ internal object R {object string {const val coui_demo_readonly=1;const val coui_
  const val cauth_expired=6;const val cauth_vehicle_failed=7;const val cauth_identity_failed=8;const val cauth_identity_mismatch=9
  const val coui_control_pending=10;const val coui_control_timeout=11
 }}
-internal object CouiDemo {fun read(c:Context)=CouiState(demo=true)}
 internal object ApiClient {
  const val APP_ID="fixture";const val APP_SECRET="fixture";const val H5_APP_ID="fixture";const val H5_SECRET="fixture"
  fun unlockSecret(vin:String,flag:Int)="fixture"

@@ -283,7 +283,6 @@ fun CouiDashboard(
                                 active = route.isEmpty() && pagerState.settledPage == 0 && !pagerState.isScrollInProgress,
                                 topTip = updateTip,
                                 externalDevices = externalDevices,
-                                onDemoChanged = { enabled -> scope.launch { repository.demoMode(enabled) } },
                                 onDarkChanged = { dark = it; preferences.edit().putBoolean("dark", it).apply() },
                                 themeMode = themeMode,
                                 accentKey = accentKey,
@@ -305,7 +304,7 @@ fun CouiDashboard(
                             else -> CouiProfileContent(state, repository, { openRoute(it) }, dark, {
                                 dark = it
                                 preferences.edit().putBoolean("dark", it).apply()
-                            }, onDemoChange = { enabled -> scope.launch { repository.demoMode(enabled) } },
+                            },
                                 modifier = Modifier.fillMaxSize(),
                                 onSelectAccount = { id -> scope.launch { runCatching {
                                     repository.selectAccount(id,
@@ -380,7 +379,7 @@ fun CouiDashboard(
 }
 
 @Composable
-internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, onOpen: (String) -> Unit, dark: Boolean, onDarkChange: (Boolean) -> Unit, onDemoChange: (Boolean) -> Unit, modifier: Modifier = Modifier, onSelectAccount: (String) -> Unit = {},
+internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, onOpen: (String) -> Unit, dark: Boolean, onDarkChange: (Boolean) -> Unit, modifier: Modifier = Modifier, onSelectAccount: (String) -> Unit = {},
     themeMode: String = "system",
     accentKey: String = "blue",
     monetEnabled: Boolean = false,

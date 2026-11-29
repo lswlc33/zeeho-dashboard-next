@@ -113,35 +113,11 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         if (!storageBroken && mutableState.value.accounts.isNotEmpty()) refresh()
     }
 
-    suspend fun demoMode(enabled: Boolean) {
-        if (enabled && !BuildConfig.DEBUG) return
-        if (enabled) {
-            ensureInitialized()
-            val demo = withContext(Dispatchers.IO) { CouiDemo.read(app) }
-            mutation.withLock {
-                mutex.withLock {
-                    advanceAccountLocked()
-                    mutableState.value = demo.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
-                }
-            }
-        } else {
-            mutation.withLock {
-                mutex.withLock {
-                    advanceAccountLocked()
-                    mutableState.value = CouiState(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
-                    initialized = false
-                }
-            }
-            initialize()
-        }
-    }
-
     internal suspend fun addToken(text: String, name: String = "", isCurrent: (() -> Boolean)? = null,
         onProgress: (CouiAuthProgress) -> Unit = {}) {
         // 第二次点击不排队，避免取消后队列里的旧 token 又开始验证。
         if (!authAttempt.tryLock()) throw authFailure(R.string.cauth_already_running)
         try {
-            if (state.value.demo) demoMode(false)
             ensureInitialized()
             val token = CouiCredentials.extractToken(text) ?: throw IllegalStateException("未找到明确的登录 token")
             val before = mutex.withLock { captureLocked() }
@@ -189,7 +165,6 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
 
     /** Strict backup contract; all entries are verified before a single durable commit. */
     suspend fun importAccounts(text: String) {
-        if (state.value.demo) demoMode(false)
         ensureInitialized()
         guardedMutation {
             val rows = try { CouiAccountStorage.decodeBackup(text) }

@@ -153,7 +153,6 @@ fun CouiHomePage(
     repository: CouiRepository,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onDemoChanged: (Boolean) -> Unit = {},
     onDarkChanged: (Boolean) -> Unit = {},
     themeMode: String = "system",
     accentKey: String = "blue",

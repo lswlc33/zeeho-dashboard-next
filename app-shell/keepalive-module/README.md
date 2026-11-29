@@ -30,14 +30,15 @@ KernelSU / Magisk 通用模块，**不单独发布**，构建产物内嵌进 `ap
 
 ## 配置
 
-- 覆盖包名（如调试壳 `.debug`）：`echo <pkg> > /data/adb/zeeho_dashboard_alive/pkg`
+- 覆盖包名（如隔离调试壳 `.legacyprobe`）：`echo <pkg> > /data/adb/zeeho_dashboard_alive/pkg`
 - 暂停保活：`touch /data/adb/zeeho_dashboard_alive/disable-watch`（应用里关掉后台同步也会自动停拉）
 
 ## 构建 / 守门
 
 ```bash
-node tools/build-keepalive.mjs        # 生成 app-shell/webnext/src/main/assets/zeeho_dashboard_alive.zip
-node test/build-keepalive-smoke.mjs   # 结构/契约守门（已并入 npm run smoke；含与壳版本对齐）
+node tools/build-keepalive.mjs          # 生成 app-shell/build/coui-legacy-probe-assets/ 下的 ZIP
+node tools/build-keepalive.mjs --check  # 与当前模块源码及壳版本逐字节比对
 ```
 
-`module.prop` 的 `versionCode` 需与壳 `webnext.versionCode` 对齐（发版时同步）。
+仅显式启用 `test/coui-legacy-probe.init.gradle` 才接入生成目录；标准 Debug、Ship、Release
+均不内嵌 ZIP。`module.prop` 的版本由打包工具从当前 `app-shell/gradle.properties` 注入。

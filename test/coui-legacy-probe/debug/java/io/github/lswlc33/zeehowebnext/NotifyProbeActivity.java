@@ -14,15 +14,15 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * 仅 debug 包：手动触发充电进度通知，用来验证 Android 16 实况通知（Live Updates）能否真正提升。
+ * 仅隔离 .legacyprobe 包：手动触发充电进度通知，用来验证 Android 16 实况通知（Live Updates）能否真正提升。
  *
  * 走的是生产同一条链路（{@link Notify#chargeProgress}），只是车况由 intent 参数伪造，
  * 不读登录态、不发网络请求、不写 NativeStore 业务数据。debug 包的权限与渠道独立，
  * 不能用它替代正式包的系统提升验收。
  *
- * 启动调试页（auto=true 会在授权后投递；包名有 .debug 后缀，Java 类名没有）：
+ * 启动调试页（auto=true 会在授权后投递）：
  * <pre>
- * adb shell am start -n io.github.lswlc33.zeehowebnext.debug/io.github.lswlc33.zeehowebnext.NotifyProbeActivity \
+ * adb shell am start -n io.github.lswlc33.zeehocoui.legacyprobe/io.github.lswlc33.zeehowebnext.NotifyProbeActivity \
  *   --ei soc 61 --ei power 480 --ei charge 1 --ez auto true
  * adb shell dumpsys notification --noredact | grep -i promoted
  * </pre>

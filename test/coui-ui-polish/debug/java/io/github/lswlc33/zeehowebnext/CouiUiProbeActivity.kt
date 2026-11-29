@@ -167,7 +167,7 @@ class CouiUiProbeActivity : ComponentActivity() {
                             } else null
                             CouiHomePage(state, repository, {}, modifier, active = false, topTip = tip)
                         }
-                        "profile" -> CouiProfileContent(state, repository, {}, dark, {}, {}, modifier)
+                        "profile" -> CouiProfileContent(state, repository, {}, dark, {}, modifier)
                         "settings" -> CouiVehicleSettingsPage(repository, back, modifier)
                         "battery" -> CouiBatteryPage(repository, back, modifier)
                         "charge_panel" -> {
