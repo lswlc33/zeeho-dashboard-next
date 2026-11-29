@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="crp_permission">Root 授权</string>
+    <string name="crp_permission">ROOT 授权</string>
     <string name="crp_granted">已授权 · 自动启用</string>
     <string name="crp_not_granted">尚未确认授权</string>
     <string name="crp_supervisor">监督连接</string>
-    <string name="crp_connecting">正在验证 Root 权限并连接…</string>
-    <string name="crp_connected">Root 保护已连接</string>
-    <string name="crp_waiting_grant">等待 Root 授权，尚未连接</string>
-    <string name="crp_disconnected">已获 Root 权限，保护未连接。请重试。</string>
-    <string name="crp_socket_failed">无法连接 Root 保护，请重试</string>
-    <string name="crp_handshake_timeout">Root 保护连接超时，请重试</string>
+    <string name="crp_connecting">正在验证 ROOT 权限并连接…</string>
+    <string name="crp_connected">ROOT 保护已连接</string>
+    <string name="crp_waiting_grant">等待 ROOT 授权，尚未连接</string>
+    <string name="crp_disconnected">已获 ROOT 权限，保护未连接。请重试。</string>
+    <string name="crp_socket_failed">无法连接 ROOT 保护，请重试</string>
+    <string name="crp_handshake_timeout">ROOT 保护连接超时，请重试</string>
     <string name="crp_business">后台业务</string>
     <string name="crp_business_waiting">监督尚未连接，暂不能确认后台保护</string>
     <string name="crp_business_legacy">已连接 · 检测到旧版保活，未接管</string>
@@ -19,8 +19,8 @@
     <string name="crp_business_running">监督已连接；后台服务正在运行</string>
     <string name="crp_business_ready">监督已连接；等待后台服务启动，尚未确认运行</string>
     <string name="crp_retry">重新验证授权并连接</string>
-    <string name="crp_request">申请 root 授权</string>
-    <string name="crp_automatic">授予本 APP root 即自动启用，无需另开开关。撤销请在 root 管理器操作。</string>
-    <string name="crp_confirm">验证 root 授权</string>
-    <string name="crp_confirm_body">接下来可能显示 root 管理器授权窗口。授权后自动连接监督程序；账号、车辆和后台开关仍独立控制后台业务。首次安装不会自动申请 root。Magisk 首次需主动验证；此后自动复核，若授权被撤销、过期或改为每次询问，管理器可能再次弹窗。未知管理器仍需主动验证。</string>
+    <string name="crp_request">申请 ROOT 授权</string>
+    <string name="crp_automatic">授予本 APP ROOT 即自动启用，无需另开开关。撤销请在 ROOT 管理器操作。</string>
+    <string name="crp_confirm">验证 ROOT 授权</string>
+    <string name="crp_confirm_body">接下来可能显示 ROOT 管理器授权窗口。授权后自动连接监督程序；账号、车辆和后台开关仍独立控制后台业务。首次安装不会自动申请 ROOT。Magisk 首次需主动验证；此后自动复核，若授权被撤销、过期或改为每次询问，管理器可能再次弹窗。未知管理器仍需主动验证。</string>
 </resources>

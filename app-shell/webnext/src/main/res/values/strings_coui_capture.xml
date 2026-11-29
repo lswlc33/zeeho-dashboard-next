@@ -40,7 +40,7 @@
     <string name="ccap_step3">3. 在极核里进入「我的」→「签到」：签到页那条 h5 请求里就带着 token。</string>
     <string name="ccap_step4">4. 回到本页，token 会打码显示，点「导入为账号」保存并切换。</string>
     <string name="ccap_how_title">关于这个抓包方式</string>
-    <string name="ccap_how_body">无需 Root 或证书。临时 VPN 在本机转发流量，只读取极核签到请求，不修改其他流量，也不会上传抓取内容。结束或失败后自动关闭，也可手动停止。</string>
+    <string name="ccap_how_body">无需 ROOT 或证书。临时 VPN 在本机转发流量，只读取极核签到请求，不修改其他流量，也不会上传抓取内容。结束或失败后自动关闭，也可手动停止。</string>
     <string name="ccap_diag">诊断日志</string>
     <string name="ccap_diag_view">查看诊断日志</string>
     <string name="ccap_diag_hint">日志只记录连接与请求结构，不含 token 原文</string>

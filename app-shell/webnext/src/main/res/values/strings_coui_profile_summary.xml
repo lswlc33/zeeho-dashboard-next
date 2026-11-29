@@ -3,7 +3,7 @@
     <string name="cps_guard_unknown">状态待核实</string>
     <string name="cps_guard_off">未开启</string>
     <string name="cps_guard_stopped">未运行，请检查</string>
-    <string name="cps_guard_root">root</string>
+    <string name="cps_guard_root">ROOT</string>
     <string name="cps_guard_scheduled">已排程</string>
     <string name="cps_guard_unknown_short">未确认</string>
     <string name="cps_guard_running">运行中</string>

@@ -40,7 +40,7 @@
     <string name="ccap_step3">3. In the Zeeho app open Me → Check-in: that h5 request carries the token.</string>
     <string name="ccap_step4">4. Come back here, the token is shown masked — tap "Import as account" to save and switch.</string>
     <string name="ccap_how_title">How this capture works</string>
-    <string name="ccap_how_body">No root or certificate is needed. The temporary VPN forwards traffic locally and reads only the Zeeho check-in request. It does not modify other traffic or upload captured data. It closes after completion or failure; you can also stop it manually.</string>
+    <string name="ccap_how_body">No ROOT or certificate is needed. The temporary VPN forwards traffic locally and reads only the Zeeho check-in request. It does not modify other traffic or upload captured data. It closes after completion or failure; you can also stop it manually.</string>
     <string name="ccap_diag">Diagnostics</string>
     <string name="ccap_diag_view">View diagnostics log</string>
     <string name="ccap_diag_hint">The log records connections and request structure only, never the token itself</string>

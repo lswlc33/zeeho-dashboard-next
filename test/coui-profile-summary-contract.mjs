@@ -39,8 +39,8 @@ for (const key of localeStrings[0].keys()) {
   const formats = localeStrings.map(strings => (strings.get(key).match(/%[1-9]\$[ds]/g) || []).sort());
   assert.deepEqual(formats[0], formats[1], 'Bilingual format arguments must match: ' + key);
 }
-assert.equal(localeStrings[0].get('cps_guard_root'), 'root');
-assert.equal(localeStrings[1].get('cps_guard_root'), 'root');
+assert.equal(localeStrings[0].get('cps_guard_root'), 'ROOT');
+assert.equal(localeStrings[1].get('cps_guard_root'), 'ROOT');
 for (const key of ['cps_guard_unknown_short', 'cps_guard_running', 'cps_guard_scheduled']) {
   assert.equal([...localeStrings[0].get(key)].length, 3, 'Compact Chinese guard status: ' + key);
 }
