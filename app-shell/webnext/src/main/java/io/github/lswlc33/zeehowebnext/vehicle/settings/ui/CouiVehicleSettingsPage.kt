@@ -162,6 +162,21 @@ fun CouiVehicleSettingsPage(
         }
     }
 
+    fun applyRead(items: CouiReply, info: CouiReply, vehicleHome: CouiReply?, powers: CouiReply?) {
+        home = (vehicleHome?.data as? JSONObject)?.takeIf { vehicleHome.ok && it.optString("vinNo") == vin }
+        val settingsSnapshot = (info.data as? JSONObject)?.takeIf { info.ok }
+        val generation = InductiveVehicle.resolveGeneration(home, settingsSnapshot)
+        if (generation >= 0) inductiveGeneration = generation
+        if (!items.ok || items.data !is JSONArray || !info.ok || info.data !is JSONObject) {
+            speedReadValid = false
+            status = context.getString(R.string.cv_read_error)
+        } else {
+            capabilities = (0 until items.array().length()).mapNotNull(items.array()::optJSONObject)
+            values = info.obj(); speedReadValid = true
+            if (powers != null) chargeOptions = CouiVehicleSettingResolver.parseChargePowerOptions(if (powers.ok) powers.data else null)
+        }
+    }
+
     LaunchedEffect(vehicleIdentity, reload) {
         if (state.vehicle == null) return@LaunchedEffect
         loading = true; status = ""
@@ -175,20 +190,16 @@ fun CouiVehicleSettingsPage(
             if (repository.state.value.accountEpoch != state.accountEpoch ||
                 repository.state.value.vehicleEpoch != state.vehicleEpoch ||
                 repository.state.value.selectedVin != vin || repository.state.value.vehicle?.ownerAccountId != state.vehicle?.ownerAccountId) return@LaunchedEffect
-            home = (vehicleHome.data as? JSONObject)?.takeIf { vehicleHome.ok && it.optString("vinNo") == vin }
-            val settingsSnapshot = (info.data as? JSONObject)?.takeIf { info.ok }
-            val generation = InductiveVehicle.resolveGeneration(home, settingsSnapshot)
-            if (generation >= 0) inductiveGeneration = generation
-            if (!items.ok || items.data !is JSONArray || !info.ok || info.data !is JSONObject) {
-                status = context.getString(R.string.cv_read_error)
-            } else {
-                capabilities = (0 until items.array().length()).mapNotNull(items.array()::optJSONObject)
-                values = info.obj(); speedReadValid = true
-                chargeOptions = CouiVehicleSettingResolver.parseChargePowerOptions(if (powers.ok) powers.data else null)
-            }
+            applyRead(items, info, vehicleHome, powers)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { status = context.getString(R.string.cv_read_error) }
         finally { loading = false }
+    }
+
+    // 全局同步完成后跟进显示；编辑、确认或写入期间保留草稿，关闭后补用最新快照。
+    CouiVehicleSettingsSync(state, blocked = loading || writing || editorOpen || editorChoice != null || pending != null ||
+        seatDraft != null || seatSaving || tireBandEdit != null || tireBandSaving) { items, info, vehicleHome, powers ->
+        applyRead(items, info, vehicleHome, powers)
     }
 
     val confirmedModel = home?.optString("vehicleType").orEmpty()

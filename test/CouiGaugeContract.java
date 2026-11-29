@@ -103,7 +103,7 @@ public final class CouiGaugeContract {
         manager.emit(ready());check(manager.calls.get(3).equals("dash"),"handshake starts dash before optional periodic data");
         manager.emit(ready());check(manager.calls.get(4).equals("period"),"periodic setup cannot block dash startup");
         manager.emit(ready());manager.emit(ready());check(manager.calls.size()==5,"data notifications cannot repeat subscriptions");
-        Handler.tick();check(manager.calls.get(5).equals("check"),"foreground watch revalidates auth");
+        Handler.tick();check(manager.calls.subList(5,7).equals(List.of("check","renew")),"foreground watch revalidates and renews read-only auth without reconnecting");
         f.session.close();check(!manager.foreground,"foreground permission revoked before actor cleanup");
         int delivered=f.values.size();manager.emit(ready());check(f.values.size()==delivered,"late callback is discarded after close");
         f.session.close();Handler.drain();check(manager.closes==1 && InductiveKeyManager.releases==1,"close and lease release idempotent");
@@ -146,6 +146,24 @@ public final class CouiGaugeContract {
         List<JSONObject> invalid=new ArrayList<>();
         CouiGaugeSession broken=new CouiGaugeSession(new Context(),NativeStore.active,()->{throw new IllegalStateException();},invalid::add);
         broken.start();Handler.drain();check(invalid.get(0).optString("state").equals("stale_session"),"guard exceptions fail closed");
+    }
+    static void renewalAndDiagnostics() {
+        Fixture f=new Fixture();InductiveKeyManager manager=f.start();
+        manager.emit(ready());manager.emit(ready());manager.emit(ready());manager.emit(ready());
+        Handler.advance(301_000);
+        check(InductiveKeyManager.creates==1 && manager.closes==0 && Collections.frequency(manager.calls,"renew")==301,
+            "long foreground watch checks renewal without rebuilding GATT or replaying subscriptions");
+        f.session.close("background");Handler.drain();
+        check(manager.diagnostics.size()==1 && manager.diagnostics.get(0).optString("reason").equals("background"),
+            "explicit close reason survives actor cleanup");
+        int calls=manager.calls.size();Handler.advance(10_000);
+        check(manager.calls.size()==calls && Handler.pending()==0,"retired session cannot continue authorization renewal");
+
+        f=new Fixture();manager=f.start();InductiveKeyManager retiring=manager;
+        InductiveKeyManager.duringCheck=()->retiring.emit(json("state","error","reason","cloud_auth_expired"));
+        Handler.tick();
+        check(!manager.calls.contains("renew") && manager.closes==1 && Handler.pending()==0,
+            "synchronous authorization revocation during check cannot renew a retired manager");
     }
     static void recovery() {
         Fixture f=new Fixture();InductiveKeyManager manager=f.start();
@@ -191,5 +209,34 @@ public final class CouiGaugeContract {
             f.session.close();Handler.drain();
         }
     }
-    public static void main(String[] args) {policy();modes();session();recovery();System.out.println("CouiGaugeContract PASS: "+checks+" checks (synthetic policy/actor only; real BLE/Android UI unverified)");}
+    static void stableRecoveryBudget() {
+        Fixture f=new Fixture();InductiveKeyManager manager=f.start();
+        for(int attempt=0;attempt<4;attempt++) {
+            manager.emit(ready());manager.emit(ready());manager.emit(ready());manager.emit(ready());
+            manager.emit(json("state","disconnected","reason","gatt_error"));
+            if(attempt<3) {
+                JSONObject diagnostic=manager.diagnostics.get(manager.diagnostics.size()-1);
+                check(diagnostic.optString("stage").equals("reconnecting") && diagnostic.optInt("retryCount")==attempt+1,
+                    "short reconnect keeps increasing actual retry count");
+                Handler.advance(1000L<<attempt);manager=InductiveKeyManager.latest;
+            }
+        }
+        Handler.drain();
+        check(InductiveKeyManager.creates==4 && Handler.pending()==0 && !InductiveKeyManager.reserved,
+            "brief successful subscriptions cannot reset retry budget into an infinite reconnect loop");
+
+        f=new Fixture();manager=f.start();manager.emit(json("state","disconnected","reason","gatt_error"));
+        Handler.advance(1000);manager=InductiveKeyManager.latest;
+        manager.emit(ready());manager.emit(ready());manager.emit(ready());manager.emit(ready());
+        Handler.advance(30_000);
+        check(manager.diagnostics.stream().anyMatch(d->d.optString("stage").equals("stable") && d.optInt("retryCount")==1),
+            "stable connection resets budget only after the complete observation window");
+        manager.emit(json("state","disconnected","reason","gatt_error"));
+        JSONObject diagnostic=manager.diagnostics.get(manager.diagnostics.size()-1);
+        check(diagnostic.optInt("retryCount")==1 && diagnostic.optLong("durationMs")==1000,
+            "new failure after a stable connection gets a fresh retry budget");
+        f.session.close("manual_disconnect");Handler.drain();Handler.advance(60_000);
+        check(Handler.pending()==0 && InductiveKeyManager.creates==2,"manual stop cancels retry and stability timers");
+    }
+    public static void main(String[] args) {policy();modes();session();recovery();renewalAndDiagnostics();stableRecoveryBudget();System.out.println("CouiGaugeContract PASS: "+checks+" checks (synthetic policy/actor only; real BLE/Android UI unverified)");}
 }

@@ -13,7 +13,8 @@ import android.graphics.RectF
 import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -1694,31 +1695,31 @@ fun CouiWallpaperMarketTab(
                     }))
                 }
             }
-            item("grid") {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            // 每一行独立懒加载，离屏缩略图随行退出组合，三列仍共用父列表滚动。
+            items(
+                count = (visible.size + 2) / 3,
+                key = { rowIndex -> "grid:${visible[rowIndex * 3].id}" },
+                contentType = { "market_row" },
+            ) { rowIndex ->
+                val trio = visible.subList(rowIndex * 3, minOf(rowIndex * 3 + 3, visible.size))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .padding(top = if (rowIndex == 0) 0.dp else 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // 三列固定网格（用户要求三列，提高一屏可见数量）：
-                    // LazyColumn 里嵌 LazyVerticalGrid 会失去父级滚动权重，这里按 3 张一行分块，
-                    // 行数由列表驱动，滑动手感与其它 COUI 页一致。
-                    visible.chunked(3).forEach { trio ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            trio.forEach { entry ->
-                                MarketCard(
-                                    item = entry,
-                                    downloads = marketCountText(context, entry.downloads),
-                                    favorites = marketCountText(context, entry.favorites),
-                                    dislikes = marketCountText(context, entry.dislikes),
-                                    onClick = { ui.selected = entry; ui.detail = entry },
-                                    onLongPress = { ui.menu = entry },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            // 末行不足三张补位，保持列宽一致（否则最后两张会被拉宽）。
-                            repeat(3 - trio.size) { Spacer(Modifier.weight(1f)) }
-                        }
+                    trio.forEach { entry ->
+                        MarketCard(
+                            item = entry,
+                            downloads = marketCountText(context, entry.downloads),
+                            favorites = marketCountText(context, entry.favorites),
+                            dislikes = marketCountText(context, entry.dislikes),
+                            onClick = { ui.selected = entry; ui.detail = entry },
+                            onLongPress = { ui.menu = entry },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
+                    // 末行不足三张补位，保持列宽一致。
+                    repeat(3 - trio.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             if (ui.next != null) {
@@ -1752,6 +1753,7 @@ private fun MarketMenuButton(text: String, enabled: Boolean = true, onClick: () 
 }
 
 /** 网格卡片：16:9 缩略图 + 名称 + 下载 / 收藏 / 差评计数（点=详情，长按=菜单）。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MarketCard(
     item: MarketItem,
@@ -1765,9 +1767,13 @@ private fun MarketCard(
     Column(
         modifier = modifier.clip(RoundedCornerShape(14.dp))
             .background(COUITheme.colorScheme.container8)
-            .pointerInput(item.id) {
-                detectTapGestures(onTap = { onClick() }, onLongPress = { onLongPress() })
-            }
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = stringResource(R.string.mk_open_details),
+                onLongClickLabel = stringResource(R.string.mk_open_menu),
+                onClick = onClick,
+                onLongClick = onLongPress,
+            )
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

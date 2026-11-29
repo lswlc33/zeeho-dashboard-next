@@ -73,6 +73,29 @@ public final class CouiBleLogContract {
         check(AppLog.rows.size() == start + 3 && AppLog.rows.get(start + 2).optString("level").equals("warn"), "auth response metadata and failure severity retained");
     }
 
+    private static void gaugeLifecycleMirror() throws Exception {
+        Class<?> storeType = Class.forName(InductiveKeyJournal.class.getName() + "$Store");
+        Constructor<?> storeCtor = storeType.getDeclaredConstructor(android.content.Context.class); storeCtor.setAccessible(true);
+        Constructor<?> journalCtor = InductiveKeyJournal.class.getDeclaredConstructor(storeType, NativeStore.Session.class); journalCtor.setAccessible(true);
+        InductiveKeyJournal journal = (InductiveKeyJournal) journalCtor.newInstance(storeCtor.newInstance(new Context()), new NativeStore.Session());
+        Class<?> entryType = Class.forName(InductiveKeyJournal.class.getName() + "$Entry");
+        Constructor<?> entryCtor = entryType.getDeclaredConstructor(InductiveKeyJournal.class, String.class, String.class, long.class, long.class);
+        entryCtor.setAccessible(true);
+        Method mirror = InductiveKeyJournal.class.getDeclaredMethod("mirror", entryType); mirror.setAccessible(true);
+        check(BleLogMetadata.communicationEvent("gauge_session"), "gauge lifecycle enters the safe export boundary");
+        for(String cause:List.of("background","page_disposed","identity_changed","manual_disconnect","environment_changed","terminal_state")) {
+            JSONObject raw = new JSONObject().put("stage","close").put("reason",cause).put("retryCount",3)
+                .put("token","synthetic-sensitive-token").put("vin","SYNTHETIC_VEHICLE");
+            mirror.invoke(journal, entryCtor.newInstance(journal,"gauge_session",new JSONObject().put("detail",raw).toString(),10L,200L));
+            JSONObject detail = AppLog.rows.get(AppLog.rows.size()-1).optJSONObject("detail");
+            check(detail.optString("reason").equals(cause) && detail.optInt("retryCount")==3,
+                "safe close cause and actual retry count survive mirroring: " + cause);
+            check(!detail.has("token") && !detail.has("vin"), "gauge lifecycle never exports synthetic identifiers");
+        }
+        JSONObject safe=BleLogMetadata.project(new JSONObject().put("reason","synthetic-sensitive-cause").put("retryCount",2));
+        check(safe.optString("reason").equals("unknown"), "unknown lifecycle cause remains redacted");
+    }
+
     private static void controller() {
         AppLog.rows.clear();
         CouiControllerContract.main(new String[0]);
@@ -95,7 +118,7 @@ public final class CouiBleLogContract {
         check(connection && discovery && writeAccepted && writeCompleted, "all real controller transport stages observed");
     }
     public static void main(String[] args) throws Exception {
-        privacy(); journalMirror(); controller();
+        privacy(); journalMirror(); gaugeLifecycleMirror(); controller();
         System.out.println("COUI BLE log privacy/mirror contracts PASS (" + checks + " assertions; synthetic only)");
     }
 }

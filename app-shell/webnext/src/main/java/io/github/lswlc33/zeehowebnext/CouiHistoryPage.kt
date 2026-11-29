@@ -217,13 +217,15 @@ fun CouiHistoryPage(
     // 月：ride_month + analyse 两个请求一起发，analyse 失败只提示「部分分析取不到」，不算整月失败。
     LaunchedEffect(id, identity, rideMonth, rideView, rideRefresh) {
         if (id != "ride" || rideView != "month" || state.vehicle == null) return@LaunchedEffect
-        if (rideMonthLoaded == rideMonth && rideMonthRefreshed == rideRefresh) return@LaunchedEffect
+        val requestedMonth = rideMonth
+        val requestedRefresh = rideRefresh
+        if (rideMonthLoaded == requestedMonth && rideMonthRefreshed == requestedRefresh) return@LaunchedEffect
         rideMonthLoading = true
         rideMonthError = ""
         try {
             // resolve 里 month_dot / month_dash 都由 "month" 兜底，只传一个就够，
             // 少传反而会让 month_dash 退回「今天所在的月」。
-            val values = mapOf("month" to rideMonth)
+            val values = mapOf("month" to requestedMonth)
             val (record, analyse) = coroutineScope {
                 val a = async { repository.call("ride_month", values) }
                 val b = async { repository.call("analyse", values) }
@@ -249,15 +251,18 @@ fun CouiHistoryPage(
             }
         } finally {
             rideMonthLoading = false
-            // 成功或失败都算「这一次取过了」，失败靠「重试」再推一次计数，不会自己空转。
-            rideMonthLoaded = rideMonth
-            rideMonthRefreshed = rideRefresh
+        }
+        // 取消不算取过；正常成功或失败才记录本次请求，失败靠「重试」再推一次计数。
+        if (historyIdentity(repository.state.value) == identity) {
+            rideMonthLoaded = requestedMonth
+            rideMonthRefreshed = requestedRefresh
         }
     }
     // 年：最近 365 天可能跨 13 个月，逐月并发取 ride_month，再按日期收进连续 365 天里。
     LaunchedEffect(id, identity, rideView, rideRefresh) {
         if (id != "ride" || rideView != "year" || state.vehicle == null) return@LaunchedEffect
-        if (rideYearRefreshed == rideRefresh) return@LaunchedEffect
+        val requestedRefresh = rideRefresh
+        if (rideYearRefreshed == requestedRefresh) return@LaunchedEffect
         rideYearLoading = true
         rideYearError = ""
         try {
@@ -284,7 +289,9 @@ fun CouiHistoryPage(
             }
         } finally {
             rideYearLoading = false
-            rideYearRefreshed = rideRefresh
+        }
+        if (historyIdentity(repository.state.value) == identity) {
+            rideYearRefreshed = requestedRefresh
         }
     }
     // 日：分段行程一天一次；重进当天也要重取（今天的行程段随时会多出来），失败保留旧列表。
@@ -759,7 +766,7 @@ private suspend fun rideDayTripEnergy(
 
 private fun historyIdentity(state: CouiState): List<String> {
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
-    return listOf(state.demo.toString(), state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(), state.selectedVin,
+    return listOf(state.demo.toString(), state.accountEpoch.toString(), state.vehicleEpoch.toString(), state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(), state.selectedVin,
         state.vehicle?.ownerAccountId.orEmpty(), owner?.token.orEmpty(), owner?.userid.orEmpty())
 }
 

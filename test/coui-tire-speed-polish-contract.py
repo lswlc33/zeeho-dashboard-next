@@ -190,5 +190,5 @@ if '--ui' in sys.argv:
         r = temp / 'R.kt'
         r.write_text('package io.github.lswlc33.zeehowebnext\nobject R { object string {\n' +
             '\n'.join('const val ' + key + ' = ' + str(index + 1) for index, key in enumerate(sorted(keys))) + '\n} }', encoding='utf-8')
-        compile_kotlin(temp, DOMAIN_SOURCES + [SOURCE / 'CouiTireSpeedPolicy.kt', PAGE_SOURCE, r], classpath, compose=True, friends=project)
-        print('PASS entire CouiVehicleSettingsPage and six production domain files compiled with ' + android.parent.name + ', cached COUI 2.1.0 and Compose 2.4.20; app boundaries use existing debug classes; no Gradle')
+        compile_kotlin(temp, DOMAIN_SOURCES + [SOURCE / 'CouiTireSpeedPolicy.kt', SOURCE / 'CouiVehicleSettingsSync.kt', PAGE_SOURCE, r], classpath, compose=True, friends=project)
+        print('PASS entire CouiVehicleSettingsPage, production synchronization helper and six production domain files compiled with ' + android.parent.name + ', cached COUI 2.1.0 and Compose 2.4.20; app boundaries use existing debug classes; no Gradle')

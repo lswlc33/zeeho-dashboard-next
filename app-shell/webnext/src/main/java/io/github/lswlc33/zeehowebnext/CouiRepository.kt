@@ -54,6 +54,10 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private var vehicleEpoch = 0L
     private var refreshEpoch = 0L
     private var activeRefresh: Long? = null
+    private var activeRefreshDone: CompletableDeferred<Unit>? = null
+    private var completedRefresh: Long? = null
+    private val visibleRefresh = Mutex()
+    private var vehicleListsReadAt = 0L
     private val requests = LinkedHashMap<Job, RequestScope>()
     private val messageWrites = HashMap<Long, CompletableDeferred<CouiReply>>()
     private val failedCredentials = HashSet<String>()
@@ -382,6 +386,31 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
      */
     suspend fun refresh(silent: Boolean = false) = refreshInternal(silent)
 
+    /** 回到前台立即同步；复用在途刷新，短暂切换只复用确实成功且足够新的车况。 */
+    internal suspend fun refreshVisible() {
+        ensureInitialized()
+        val frame = mutex.withLock {
+            if (storageBroken || state.value.demo || state.value.account == null) return
+            captureLocked()
+        }
+        visibleRefresh.withLock {
+            val pending = mutex.withLock {
+                if (!currentLocked(frame, frame.vehicle != null) || vehicleEpoch != frame.vehicleEpoch) return
+                activeRefreshDone
+            }
+            pending?.await()
+            val fresh = mutex.withLock {
+                if (!currentLocked(frame, frame.vehicle != null) || vehicleEpoch != frame.vehicleEpoch) return
+                val now = System.currentTimeMillis()
+                val ids = if (frame.vehicle != null) listOf("vehicle_home", "battery_info") else listOf("user_info")
+                completedRefresh == refreshEpoch && ids.all { id -> mutableState.value.responses[id]?.let { reply ->
+                    reply.ok && reply.receivedAt > 0 && now - reply.receivedAt in 0..VISIBLE_FRESH_MS
+                } == true }
+            }
+            if (!fresh) refreshInternal(silent = true, currentFirst = true, expected = frame)
+        }
+    }
+
     /** 弹窗每次打开都排到旧列表查询之后重拉；只刷新列表，不重复全套车况。 */
     suspend fun refreshVehicleLists() {
         if (state.value.demo) return
@@ -414,22 +443,26 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         }
     }
 
-    private suspend fun refreshInternal(silent: Boolean, auth: AuthRefresh? = null) {
+    private suspend fun refreshInternal(silent: Boolean, auth: AuthRefresh? = null,
+        currentFirst: Boolean = false, expected: Frame? = null) {
         if (state.value.demo) return
         ensureInitialized()
+        val completion = CompletableDeferred<Unit>()
         val run = mutex.withLock {
             if (storageBroken || state.value.demo || silent && activeRefresh != null ||
+                expected != null && (!currentLocked(expected, expected.vehicle != null) || vehicleEpoch != expected.vehicleEpoch) ||
                 auth != null && (!currentLocked(auth.frame, auth.frame.vehicle != null) ||
                 vehicleEpoch != auth.frame.vehicleEpoch)) return
             refreshEpoch += 1
             activeRefresh = refreshEpoch
+            activeRefreshDone = completion
             // 只取消刷新所属的读工作，不能连带取消已确认的独立写入或回读。
             requests.filterValues { it.refresh != null }.keys.toList().forEach(Job::cancel)
             if (!silent) mutableState.value = mutableState.value.copy(busy = true)
             refreshEpoch
         }
         try {
-            val completed = withTimeoutOrNull(refreshDeadlineMs) { refreshRound(run, auth); true }
+            val completed = withTimeoutOrNull(refreshDeadlineMs) { refreshRound(run, auth, currentFirst); true }
             if (completed == null && !silent) mutex.withLock {
                 if (activeRefresh == run) mutableState.value = mutableState.value.copy(error = "刷新超时，请稍后重试")
             }
@@ -444,16 +477,18 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 mutex.withLock {
                     if (activeRefresh == run) {
                         activeRefresh = null
+                        activeRefreshDone = null
                         mutableState.value = mutableState.value.copy(busy = false)
                     }
+                    completion.complete(Unit)
                 }
             }
         }
     }
 
-    private suspend fun refreshRound(run: Long, auth: AuthRefresh?) {
+    private suspend fun refreshRound(run: Long, auth: AuthRefresh?, currentFirst: Boolean) {
         // 刚添加账号已经取得本轮真实列表；不重复请求，更不让添加流程等全车况。
-        if (auth == null) refreshVehicleLists(run)
+        if (auth == null && !currentFirst) refreshVehicleLists(run)
         val frame = mutex.withLock {
             if (run != refreshEpoch || auth != null && (!currentLocked(auth.frame, auth.frame.vehicle != null) ||
                 vehicleEpoch != auth.frame.vehicleEpoch)) return
@@ -466,11 +501,6 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         coroutineScope { ids.filterNot { id -> id == "user_info" && auth != null &&
             CouiAccountNamePolicy.sameIdentity(frame.account, auth.account)
         }.map { id -> async { callCaptured(id, emptyMap(), null, frame, run) } }.awaitAll() }
-        mutex.withLock {
-            if (run == refreshEpoch && currentLocked(frame, false)) {
-                mutableState.value = mutableState.value.copy(updatedAt = System.currentTimeMillis())
-            }
-        }
         val nativeProjection = mutex.withLock {
             if (run == refreshEpoch && currentLocked(frame, true)) {
                 // Bind response data to its session before IO dispatch; never rebind after an A-B-A switch.
@@ -480,6 +510,17 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         nativeProjection?.let { projection ->
             CouiNativeFeed.apply(app, projection.first, projection.second)
         }
+        // 本机采样与充电账本已写入后再通知子页，避免历史页先读到上一轮数据。
+        // updatedAt 仅表示本轮完成；成功与新鲜度仍以各端点的真实回执判断。
+        mutex.withLock {
+            if (run == refreshEpoch && currentLocked(frame, frame.vehicle != null) && vehicleEpoch == frame.vehicleEpoch) {
+                completedRefresh = run
+                mutableState.value = mutableState.value.copy(updatedAt = System.currentTimeMillis())
+            }
+        }
+        // 自动同步先给当前车辆出数，再低频核验完整列表；不放宽车辆写入的归属校验。
+        val listsDue = mutex.withLock { currentFirst && System.currentTimeMillis() - vehicleListsReadAt >= VEHICLE_LIST_INTERVAL_MS }
+        if (listsDue) refreshVehicleLists(run)
     }
 
     suspend fun call(id: String, values: Map<String, String> = emptyMap(), body: JSONObject? = null,
@@ -494,7 +535,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             captureLocked()
         }
         suspend fun send() = callCaptured(id, values.toMap(), body?.let { JSONObject(it.toString()) }, frame,
-            isMessageCurrent = isCurrent.takeIf { id in setOf("msg_list", "msg_unread", "msg_read_all") })
+            isMessageCurrent = isCurrent)
         if (id != "msg_read_all") return send()
         val owned = CompletableDeferred<CouiReply>()
         val pending = mutex.withLock {
@@ -534,16 +575,19 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     .put("uuid", "").put("zeehoParamTypeBO", JSONObject.NULL)
                 when (action) {
                     "horn" -> {
-                        val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame)
-                        if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame)
+                        val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame,
+                            isMessageCurrent = isCurrent)
+                        if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame, isMessageCurrent = isCurrent)
                     }
                     "lock", "unlock" -> {
                         val flag = if (action == "unlock") 1 else 0
-                        val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame)
+                        val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame,
+                            isMessageCurrent = isCurrent)
                         if (!first.ok) first else {
                             val encrypted = try { CouiCredentials.unlockSecret(vin, flag) }
                                 catch (_: Exception) { return@withTimeoutOrNull failure("ENCRYPTION", "云解锁加密失败，未发送") }
-                            callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame)
+                            callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame,
+                                isMessageCurrent = isCurrent)
                         }
                     }
                     "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame)
@@ -712,6 +756,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         } }.awaitAll() }
         mutex.withLock {
             if (!currentLocked(frame, false) || run != null && run != refreshEpoch) return
+            vehicleListsReadAt = if (results.all { (_, _, reply) -> reply.ok && reply.data is JSONArray })
+                System.currentTimeMillis() else 0L
             commitCouiState {
                 val old = mutableState.value
                 val vehicles = ArrayList<CouiVehicle>()
@@ -911,6 +957,9 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         vehicleEpoch += 1
         refreshEpoch += 1
         activeRefresh = null
+        activeRefreshDone?.complete(Unit)
+        activeRefreshDone = null
+        vehicleListsReadAt = 0L
         mutableState.value = mutableState.value.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch, busy = false)
         requests.keys.toList().forEach(Job::cancel)
         requests.clear()
@@ -1116,6 +1165,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private fun stale() = failure("STALE", "账号或车辆已切换，已丢弃旧响应；操作可能已送达，不会自动重发")
 
     companion object {
+        private const val VISIBLE_FRESH_MS = 3_000L
+        private const val VEHICLE_LIST_INTERVAL_MS = 5 * 60_000L
         private const val REQUEST_AUTH_FAILED = "该请求所属账号登录态失效，请更新 token"
         // 说明：此处曾有 内置测试凭据与首次冷启动自动导入逻辑，
         // 已按安全审计移除——凭据只能由用户在「添加账号」里自己粘贴/抓取。

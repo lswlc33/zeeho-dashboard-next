@@ -207,7 +207,7 @@ final class InductiveKeyJournal {
             }
             detail.put("seq", entry.seq);
             // 不自动重发写入；重连由 generation/operationId 另行关联。
-            detail.put("retryCount", 0);
+            if (!detail.has("retryCount")) detail.put("retryCount", 0);
             NativeStore.journal(scope, communication ? "background" : "action", "Inductive key", entry.name,
                 BleLogMetadata.level(entry.name, detail), detail.toString());
         } catch (Throwable ignored) { }

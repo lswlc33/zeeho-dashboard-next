@@ -13,7 +13,7 @@ final class BleLogMetadata {
     private static final Set<String> EVENTS = set("ble_operation", "ble_callback", "ble_bond", "ble_services",
         "ble_write", "ble_notify", "ble_stream", "ble_state", "ble_release", "ble_rejected", "ble_stale",
         "ble_listener_error", "ble_failure", "ble_cancel", "protocol_request", "protocol_write", "protocol_response", "response_timeout",
-        "pair_request_started", "pair_request_complete", "existing_bond_connected");
+        "pair_request_started", "pair_request_complete", "existing_bond_connected", "gauge_session");
     private static final Set<String> NUMBERS = set("seq", "operationId", "generation", "role", "ctrl", "sent",
         "expected", "ack", "status", "result", "state", "previous", "bondState", "mtu", "bytes", "length",
         "chunk", "count", "durationMs", "timeoutMs", "retryCount", "newState", "serviceCount",
@@ -47,7 +47,9 @@ final class BleLogMetadata {
         "scan_failed", "no_devices", "read_only", "refresh_required", "enable_first", "unsupported_2",
         "material_encoding", "challenge_invalid", "operation_not_ready", "response_timeout", "response_invalid",
         "bind_ack_invalid", "broadcast_rejected", "pair_status_invalid", "query_unconfirmed", "pair_sync_failed",
-        "vehicle_not_registered", "ack_unowned", "callback_stale", "instance_mismatch", "no_connection");
+        "vehicle_not_registered", "ack_unowned", "callback_stale", "instance_mismatch", "no_connection",
+        "reconnecting", "stable", "background", "page_disposed", "identity_changed", "manual_disconnect",
+        "environment_changed", "restart_requested", "terminal_state", "session_closed");
 
     static boolean communicationEvent(String name) { return EVENTS.contains(name); }
 

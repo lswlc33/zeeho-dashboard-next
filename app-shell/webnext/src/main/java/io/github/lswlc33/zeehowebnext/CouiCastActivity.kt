@@ -66,7 +66,6 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -484,25 +483,22 @@ class CouiCastActivity : ComponentActivity() {
                 }
             }
         }
-        LaunchedEffect(Unit) {
-            while (true) {
-                syncVehicle()
-                status = CastService.statusSnapshot()
-                if (!status.optBoolean("sessionActive")) refreshWifi()
-                if (ownsProjection) {
-                    val ready = CastService.isProjectionReady(projectionReceipt)
-                    if (ready) {
-                        observedProjection = true
-                        continueStart()
-                    }
-                    else if (observedProjection || SystemClock.elapsedRealtime() - deliveredAt > 8_000) {
-                        cancelStart()
-                        report(R.string.cm_projection_denied, "projection-not-ready")
-                    }
+        CouiPagePolling(1_000) {
+            syncVehicle()
+            status = CastService.statusSnapshot()
+            if (!status.optBoolean("sessionActive")) refreshWifi()
+            if (ownsProjection) {
+                val ready = CastService.isProjectionReady(projectionReceipt)
+                if (ready) {
+                    observedProjection = true
+                    continueStart()
                 }
-                logText = castLogText()
-                delay(1_000)
+                else if (observedProjection || SystemClock.elapsedRealtime() - deliveredAt > 8_000) {
+                    cancelStart()
+                    report(R.string.cm_projection_denied, "projection-not-ready")
+                }
             }
+            logText = castLogText()
         }
         val active = status.optBoolean("sessionActive")
         val startBusy = startStage != CouiCastStartFlow.Stage.IDLE
