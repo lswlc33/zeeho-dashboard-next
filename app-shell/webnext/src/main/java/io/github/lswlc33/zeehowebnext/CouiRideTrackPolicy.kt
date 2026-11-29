@@ -286,6 +286,8 @@ internal object RideTrackPolicy {
                     if (size >= 96) break
                     val l = (originX + x * tilePx).roundToInt(); val t = (originY + y * tilePx).roundToInt()
                     val r = (originX + (x + 1) * tilePx).roundToInt(); val b = (originY + (y + 1) * tilePx).roundToInt()
+                    // Match Canvas placement: do not request tiles with no visible pixels.
+                    if (l >= width || t >= height || r <= 0 || b <= 0) continue
                     add(RideTrackTile(RideTrackTileKey(zoom, ((x % count) + count) % count, y), l, t, r - l, b - t))
                 }
             }
