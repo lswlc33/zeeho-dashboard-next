@@ -55,9 +55,16 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             if (args.getString("mapGestures") == "true") captures += mapGestures(directory)
             if (args.getString("systemDialogs") == "true") captures += systemDialogs(directory)
             if (args.getString("notificationsAccent") == "true") captures += notificationsAccent(directory)
+            val inlineUpdateEnabled = args.getString("inlineUpdate") == "true"
             val updateNotesEnabled = args.getString("updateNotes") == "true"
+            if (inlineUpdateEnabled) captures += inlineUpdate(directory)
+            if (args.getString("updateLayout") == "true") captures += updateLayout(directory)
             if (updateNotesEnabled) captures += updateNotes(directory)
-            val boundary = if (updateNotesEnabled) "offline update-manifest fixture; isolated debug package" else "offline debug demo only"
+            val boundary = when {
+                inlineUpdateEnabled -> "real main activity with bounded offline HTTPS APK fixture; cancelled before EOF; no real network/accounts/vehicles/installer"
+                updateNotesEnabled -> "offline update-manifest fixture; isolated debug package"
+                else -> "offline debug layout/demo only"
+            }
             out.putString("stream", "PASS UI matrix: $captures screen captures; $boundary; $directory")
             finish(0, out)
         } catch (failure: Throwable) { out.putString("stream", "FAIL UI matrix: $failure"); finish(1,out) }
@@ -115,47 +122,329 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("screen", screen).putExtra("dark", dark)
             .putExtra("font", if (dark) 1.3f else 1f).apply(configure)) as CouiUiProbeActivity).also { waitForIdleSync() }
 
-    private fun updateNotes(directory: File): Int {
-        // Only this isolated test process substitutes HTTPS; production parser/package checks remain active.
+    // Shared by inlineUpdate and updateNotes: URL factories can be installed only once per process.
+    private val updateHttps by lazy { UpdateHttpsFixture().also { it.install() } }
+
+    private class ControlledApk(val knownLength: Boolean) : java.io.InputStream() {
+        val total = 1_048_576
+        val delivered = java.util.concurrent.atomic.AtomicInteger()
+        val closed = java.util.concurrent.atomic.AtomicBoolean()
+        private val permitted = java.util.concurrent.atomic.AtomicInteger(total / 4)
+        private val wake = java.util.concurrent.Semaphore(0)
+        private val deadline by lazy { SystemClock.elapsedRealtime() + 45_000 }
+        fun advanceToHalf() { permitted.set(total / 2); wake.release() }
+        override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 255 }
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            while (true) {
+                if (closed.get()) throw java.io.IOException("Isolated APK fixture closed")
+                check(SystemClock.elapsedRealtime() < deadline) { "Isolated APK fixture exceeded 45 seconds" }
+                val count = minOf(length, permitted.get() - delivered.get(), 16_384)
+                if (count > 0) {
+                    bytes.fill(0x5a.toByte(), offset, offset + count)
+                    delivered.addAndGet(count)
+                    return count
+                }
+                wake.tryAcquire(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        }
+        // No EOF, even after advancing: UI cancellation must precede APK verification/installation.
+        override fun close() { closed.set(true); wake.release() }
+    }
+
+    private class UpdateHttpsFixture {
         val manifest = java.util.concurrent.atomic.AtomicReference(ByteArray(0))
-        java.net.URL.setURLStreamHandlerFactory { protocol ->
-            if (protocol != "https") null else object : java.net.URLStreamHandler() {
-                override fun openConnection(url: java.net.URL): java.net.URLConnection {
-                    check(url.path.endsWith("/app/version3.json")) { "Offline notes fixture rejects non-manifest requests" }
-                    val bytes = manifest.get()
-                    return object : java.net.HttpURLConnection(url) {
-                        override fun connect() {}
-                        override fun disconnect() {}
-                        override fun usingProxy() = false
-                        override fun getResponseCode() = 200
-                        override fun getContentLengthLong() = bytes.size.toLong()
-                        override fun getInputStream() = java.io.ByteArrayInputStream(bytes)
+        val apk = java.util.concurrent.atomic.AtomicReference<ControlledApk?>(null)
+        val apkUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val rejected = java.util.concurrent.CopyOnWriteArrayList<String>()
+        private val connections = java.util.concurrent.atomic.AtomicInteger()
+        val selectedUrl = "https://raw.githubusercontent.com/lswlc33/zeeho-3d-models/main/app/zhbnext.apk"
+        fun install() {
+            java.net.URL.setURLStreamHandlerFactory { protocol ->
+                if (protocol != "https" && protocol != "http") null else object : java.net.URLStreamHandler() {
+                    override fun openConnection(url: java.net.URL): java.net.URLConnection {
+                        val allowedHosts = setOf("raw.githubusercontent.com", "lswlc33.github.io", "ghfast.top",
+                            "gh-proxy.com", "cdn.jsdelivr.net", "zhb.xn--fiqz59cpva341l.top")
+                        val accepted = url.protocol == "https" && url.host in allowedHosts && connections.incrementAndGet() <= 64
+                        val stream: java.io.InputStream
+                        val size: Long
+                        when {
+                            accepted && url.path.endsWith("/app/version3.json") -> {
+                                val bytes = manifest.get(); stream = java.io.ByteArrayInputStream(bytes); size = bytes.size.toLong()
+                            }
+                            accepted && url.path.endsWith("/app/notices.json") -> {
+                                val bytes = "{\"notice\":{}}".toByteArray(Charsets.UTF_8)
+                                stream = java.io.ByteArrayInputStream(bytes); size = bytes.size.toLong()
+                            }
+                            accepted && url.path.endsWith("/app/zhbnext.apk") -> {
+                                apkUrls.add(url.toString())
+                                val pending = apk.get()
+                                if (url.toString() != selectedUrl || pending == null) {
+                                    rejected.add("unexpected APK source or unarmed transfer")
+                                    throw java.io.IOException("Isolated fixture rejects this APK request")
+                                }
+                                stream = pending; size = if (pending.knownLength) pending.total.toLong() else -1L
+                            }
+                            else -> {
+                                rejected.add("unexpected protocol/host/path or request limit")
+                                throw java.io.IOException("Isolated fixture rejects all other requests")
+                            }
+                        }
+                        return object : java.net.HttpURLConnection(url) {
+                            override fun connect() {}
+                            override fun disconnect() { stream.close() }
+                            override fun usingProxy() = false
+                            override fun getResponseCode() = 200
+                            override fun getContentLengthLong() = size
+                            override fun getContentLength() = size.toInt()
+                            override fun getInputStream() = stream
+                        }
                     }
                 }
             }
         }
+        fun publish(packageName: String, code: Int, notes: String) {
+            manifest.set(org.json.JSONObject().put("versionCode", code).put("versionName", "Synthetic update")
+                .put("packageName", packageName).put("notes", notes).toString().toByteArray(Charsets.UTF_8))
+        }
+        fun assertBounded() { check(rejected.isEmpty()) { "Unexpected request blocked by isolated HTTPS fixture: $rejected" } }
+    }
+
+    private fun scrollToProbe(label: String) {
+        repeat(12) {
+            if (probeNode(label) != null) return
+            val window = bounds(checkNotNull(uiAutomation.rootInActiveWindow))
+            val x = window.centerX()
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(uiAutomation.executeShellCommand(
+                "input swipe $x ${window.top + window.height() * 3 / 4} $x ${window.top + window.height() * 7 / 20} 420",
+            )).use { it.readBytes() }
+            Thread.sleep(180); waitForIdleSync()
+        }
+        check(probeNode(label) != null) { "Scrolled target missing: $label" }
+    }
+
+    private fun controlBounds(label: String): Rect {
+        var node = checkNotNull(probeNode(label)) { "Control missing: $label" }
+        repeat(5) {
+            if (node.isClickable || node.rangeInfo != null) return bounds(node)
+            node = node.parent ?: return bounds(node)
+        }
+        return bounds(node)
+    }
+
+    private fun assertStackedUpdate(progressLabel: String, cancelLabel: String, notesLabel: String, density: Float,
+        expectedWidth: Float? = null) {
+        // COUI fling keeps moving after the input command and looper become idle.
+        // Compare one settled layout rather than positions sampled from different animation frames.
+        var snapshot: List<Rect>? = null
+        var stable = 0
+        awaitProbe("Inline update layout did not settle", 5_000) {
+            val next = listOf(bounds(checkNotNull(probeNode(progressLabel))),
+                controlBounds(cancelLabel), bounds(checkNotNull(probeNode(notesLabel))))
+            stable = if (next == snapshot) stable + 1 else 0
+            snapshot = next
+            Thread.sleep(100)
+            stable >= 2
+        }
+        val (progress, cancel, notes) = checkNotNull(snapshot)
+        val tolerance = (3 * density).toInt().coerceAtLeast(2)
+        check(progress.height() >= (47 * density).toInt()) { "Progress capsule is below 48dp: $progress" }
+        check(kotlin.math.abs(progress.left - cancel.left) <= tolerance && kotlin.math.abs(progress.right - cancel.right) <= tolerance) {
+            "Progress and secondary cancel are not the same full width: $progress / $cancel"
+        }
+        expectedWidth?.let { check(kotlin.math.abs(progress.width() - it) <= tolerance) { "Progress is not full content width: $progress / $it" } }
+        check(progress.bottom <= cancel.top && cancel.bottom <= notes.top) { "Expected progress, cancel, then inline notes: $progress / $cancel / $notes" }
+    }
+
+    /** Real production host/parser/downloader/singleton poller; only transport is bounded and offline. */
+    private fun inlineUpdate(directory: File): Int {
+        check(BuildConfig.DEBUG && targetContext.packageName.endsWith(".uiprobe"))
+        val saved = CouiAccountStorage(targetContext).load()
+        check(saved.accounts.isEmpty() && saved.selectedVin.isEmpty() && saved.vehicles.orEmpty().isEmpty()) {
+            "inlineUpdate requires a clean, account-free isolated package; never clear an existing account store"
+        }
+        val session = NativeStore.snapshot(targetContext)
+        check(session.token.isEmpty() && session.vehicleToken.isEmpty() && session.vin.isEmpty()) { "Native account/vehicle session must be empty" }
+        val fixture = updateHttps
+        targetContext.getSharedPreferences("coui_welcome", 0).edit()
+            .putString("accepted_install", startupInstallStamp(targetContext)).commit()
+        targetContext.getSharedPreferences("coui_ui", 0).edit().putString("theme_mode", "light").commit()
+        val line = UpdateChecker.softwareLine(targetContext)
+        val epoch = RemoteSources.lineEpoch()
+        val notes = "Synthetic bounded APK transfer.\nNo real account, vehicle or installer."
+        fixture.publish(targetContext.packageName, BuildConfig.VERSION_CODE + 7, notes)
+        val installAttempts = java.util.concurrent.atomic.AtomicInteger()
+        val installMonitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action in setOf(Intent.ACTION_VIEW, Intent.ACTION_INSTALL_PACKAGE,
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)) {
+                    installAttempts.incrementAndGet()
+                    return Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+                }
+                return null
+            }
+        }
+        addMonitor(installMonitor)
+        fun launchMain(): CouiMainActivity = (startActivitySync(Intent(targetContext, CouiMainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as CouiMainActivity).also { main ->
+            waitForIdleSync()
+            try {
+                awaitProbe("Real main navigation did not settle", 10_000) { probeNode(main.getString(R.string.coui_me)) != null }
+            } catch (failure: Throwable) {
+                saveProbeImage(directory, "inline-update-main-not-ready")
+                throw IllegalStateException("Real main not ready: " + probeNodes().filter { it.isVisibleToUser }
+                    .mapNotNull { node -> node.text?.toString()?.takeIf(String::isNotBlank) }.take(24), failure)
+            }
+        }
+        fun openMyPage(main: CouiMainActivity) {
+            val label = main.getString(R.string.coui_me)
+            awaitProbe("My navigation label is not ready", 5_000) { probeNode(label) != null }
+            var node = checkNotNull(probeNode(label))
+            repeat(6) { if (!node.isClickable) node = checkNotNull(node.parent) }
+            check(node.isClickable) { "My navigation tab is not actionable" }
+            val target = bounds(node)
+            tapAt(target.centerX(), target.centerY())
+            awaitProbe("My destination did not replace the Home page", 8_000) {
+                probeNodes().count { it.isVisibleToUser && it.text?.toString() == label } >= 2 &&
+                    probeNode(main.getString(R.string.cuu_home_available)) == null
+            }
+            waitForIdleSync()
+        }
+        var captures = 0
+        try {
+            // Prepare a saved non-default source through the production API, before creating the real host.
+            // Source-picker appearance is covered separately; this fixture tests transfer/state ownership.
+            check(UpdateChecker.setPreferredApkSource(targetContext, "raw"))
+            check(UpdateChecker.preferredApkSource(targetContext) == "raw")
+            check(UpdateChecker.softwareLine(targetContext) == line && RemoteSources.lineEpoch() == epoch) { "APK source selection changed manifest line/epoch" }
+            for (known in listOf(true, false)) {
+                fixture.publish(targetContext.packageName, BuildConfig.VERSION_CODE + if (known) 8 else 9, notes)
+                val transfer = ControlledApk(known)
+                fixture.apk.set(transfer)
+                val main = launchMain()
+                try {
+                    val update = main.getString(R.string.cuu_home_update)
+                    val cancel = main.getString(R.string.cuu_cancel_download)
+                    val heading = main.getString(R.string.cuu_notes)
+                    awaitProbe("Real main activity did not show startup update", 10_000) { probeNode(update) != null }
+                    val root = checkNotNull(uiAutomation.rootInActiveWindow)
+                    val windowId = root.windowId
+                    fun sameWindow() {
+                        val active = checkNotNull(uiAutomation.rootInActiveWindow)
+                        check(active.windowId == windowId && active.packageName?.toString() == targetContext.packageName) {
+                            "Download opened a picker, notes dialog, progress dialog or external activity"
+                        }
+                        check(probeNode(main.getString(R.string.update_action_copy)) == null &&
+                            probeNode(main.getString(R.string.cuu_route_cloudflare)) == null) { "Unexpected download-source dialog" }
+                    }
+                    val requestCount = fixture.apkUrls.size
+                    tapProbe(update)
+                    val first = if (known) main.getString(R.string.cuu_downloading_percent, 25) else main.getString(R.string.cuu_busy)
+                    awaitProbe("Home update did not directly reach the selected bounded APK stream", 10_000) {
+                        fixture.apkUrls.size == requestCount + 1 && transfer.delivered.get() == transfer.total / 4 && probeNode(first) != null
+                    }
+                    sameWindow()
+                    check(fixture.apkUrls.last() == fixture.selectedUrl) { "Saved non-default APK URL was ignored" }
+                    check(probeNode(notes) != null) { "Home download omitted current manifest notes" }
+                    assertStackedUpdate(first, cancel, heading, main.resources.displayMetrics.density)
+                    if (known) {
+                        val range = checkNotNull(probeNode(first)?.rangeInfo) { "Known progress has no accessibility range" }
+                        check(kotlin.math.abs(range.current - 0.25f) < 0.01f)
+                        transfer.advanceToHalf()
+                    } else {
+                        check(probeNode(first)?.rangeInfo == null) { "Unknown progress exposes a fake fraction" }
+                        check(probeNodes().none { it.isVisibleToUser && (it.text?.contains('%') == true || it.contentDescription?.contains('%') == true) }) {
+                            "Unknown download displayed a fabricated percentage"
+                        }
+                    }
+                    val second = if (known) main.getString(R.string.cuu_downloading_percent, 50) else first
+                    awaitProbe("Byte-driven progress was not rendered", 5_000) { probeNode(second) != null }
+                    sameWindow()
+                    saveProbeImage(directory, "inline-update-home-${if (known) "known" else "unknown"}"); captures++
+                    openMyPage(main)
+                    scrollToProbe(cancel)
+                    scrollToProbe(notes)
+                    awaitProbe("My page did not share the active progress and retained notes", 5_000) {
+                        probeNode(second) != null && probeNode(notes) != null && probeNode(heading) != null
+                    }
+                    sameWindow()
+                    assertStackedUpdate(second, cancel, heading, main.resources.displayMetrics.density)
+                    if (known) check(kotlin.math.abs(checkNotNull(probeNode(second)?.rangeInfo).current - 0.5f) < 0.01f)
+                    saveProbeImage(directory, "inline-update-my-${if (known) "known" else "unknown"}"); captures++
+                    tapProbe(cancel)
+                    awaitProbe("Cancel did not close the stream and release the real updater", 5_000) {
+                        transfer.closed.get() && UpdateChecker.composeDownloadGeneration(main) == 0 && probeNode(cancel) == null
+                    }
+                    check(transfer.delivered.get() < transfer.total) { "Fixture unexpectedly completed an APK" }
+                    check(probeNode(notes) != null && probeNode(heading) != null) { "Cancellation lost this release's inline notes" }
+                    check(fixture.apkUrls.size == requestCount + 1) { "Cancellation retried or switched download source" }
+                    check(installAttempts.get() == 0) { "Updater attempted an installer or install-permission activity" }
+                    sameWindow()
+                    saveProbeImage(directory, "inline-update-cancelled-${if (known) "known" else "unknown"}"); captures++
+                } catch (failure: Throwable) {
+                    saveProbeImage(directory, "inline-update-transfer-failure-${if (known) "known" else "unknown"}")
+                    throw failure
+                } finally {
+                    runOnMainSync { UpdateChecker.composeCancelDownload(main); main.finish() }
+                    transfer.close(); fixture.apk.set(null); waitForIdleSync()
+                }
+            }
+            fixture.assertBounded()
+            check(CouiAccountStorage(targetContext).load().accounts.isEmpty())
+            sendStatus(0, Bundle().apply { putString("stream", "PASS inlineUpdate: real CouiMainActivity; saved raw URL; byte-driven 25/50 and unknown; shared My notes; cancel before EOF; no installer; HTTPS fixture only") })
+        } finally { removeMonitor(installMonitor); fixture.apk.getAndSet(null)?.close() }
+        return captures
+    }
+
+    /** Layout evidence only: real reusable components, not a download/host acceptance test. */
+    private fun updateLayout(directory: File): Int {
+        var captures = 0
+        for (dark in listOf(false, true)) for (font in listOf(1f, 1.3f)) for (progress in listOf(0.43f, -1f, 1f)) {
+            val page = launchProbe("update_inline_layout", dark) {
+                putExtra("font", font); putExtra("widthDp", 320); putExtra("progress", progress)
+            }
+            try {
+                val label = if (progress < 0) page.probeText(R.string.cuu_busy) else page.getString(R.string.cuu_downloading_percent, (progress * 100).toInt())
+                val cancel = page.probeText(R.string.cuu_cancel_download)
+                val heading = page.probeText(R.string.cuu_notes)
+                awaitProbe("Static inline component layout missing") { page.updateLayoutBounds != null && probeNode(label) != null && probeNode(heading) != null }
+                val density = page.resources.displayMetrics.density
+                val width = checkNotNull(page.updateLayoutBounds).width()
+                check(kotlin.math.abs(width / density - 320f) < 2f) { "Layout matrix requires a screen at least 320dp wide" }
+                assertStackedUpdate(label, cancel, heading, density, width - 72 * density)
+                val state = probeNode(label)?.rangeInfo
+                if (progress < 0) check(state == null && !label.contains('%')) else
+                    check(state != null && kotlin.math.abs(state.current - progress) < 0.01f)
+                saveProbeImage(directory, "update-layout-320-${if (dark) "dark" else "light"}-font$font-progress$progress"); captures++
+                tapProbe(cancel)
+                awaitProbe("Static cancel callback did not fire") { page.dialogResult == true }
+            } finally { runOnMainSync { page.finish() } }
+        }
+        sendStatus(0, Bundle().apply { putString("stream", "PASS updateLayout: static real components only; 320dp; light/dark; font 1.0/1.3; 43%, unknown, 100%; stacked full-width controls") })
+        return captures
+    }
+
+    private fun updateNotes(directory: File): Int {
+        val fixture = updateHttps
         val notes = "Synthetic release note one.\nSynthetic release note two.\nSynthetic release note three."
         for (hasUpdate in listOf(false, true)) for (dark in listOf(false, true)) {
-            manifest.set(org.json.JSONObject().put("versionCode", BuildConfig.VERSION_CODE + if (hasUpdate) 1 else 0)
-                .put("versionName", "Synthetic update").put("packageName", targetContext.packageName)
-                .put("notes", notes).toString().toByteArray(Charsets.UTF_8))
+            fixture.publish(targetContext.packageName, BuildConfig.VERSION_CODE + if (hasUpdate) 1 else 0, notes)
             val page = launchProbe("update", dark)
             try {
-                tapProbe(page.probeText(R.string.cuu_check))
+                val checkLabel = page.probeText(R.string.cuu_check)
+                val idleWidth = controlBounds(checkLabel).width()
+                val expectedWidth = page.resources.displayMetrics.widthPixels - 72 * page.resources.displayMetrics.density
+                check(kotlin.math.abs(idleWidth - expectedWidth) < 4 * page.resources.displayMetrics.density) { "Idle check is not full width" }
+                tapProbe(checkLabel)
                 val action = if (hasUpdate) R.string.cuu_download else R.string.cuu_latest
                 awaitProbe("Fixture update check did not finish", 10_000) { probeNode(page.probeText(action)) != null }
-                fun notesVisible() = probeNodes().any { it.isVisibleToUser && it.text?.toString() == notes }
-                repeat(6) {
-                    if (!notesVisible()) {
-                        probeNodes().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                        Thread.sleep(200)
-                    }
-                }
-                check(notesVisible()) { "Full inline release notes are not visible" }
+                if (hasUpdate) check(kotlin.math.abs(controlBounds(page.probeText(action)).width() - idleWidth) < 4) { "Download-ready action is not full width" }
+                scrollToProbe(notes)
                 check(probeNode(page.probeText(R.string.cuu_notes)) != null) { "Inline release-notes heading missing" }
                 saveProbeImage(directory, "update-notes-${if (hasUpdate) "new" else "latest"}-${if (dark) "dark-large" else "light"}")
             } finally { runOnMainSync { page.finish() } }
         }
+        fixture.assertBounded()
         return 4
     }
 
