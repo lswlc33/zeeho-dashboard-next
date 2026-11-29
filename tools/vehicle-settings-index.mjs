@@ -330,7 +330,8 @@ function main(args) {
     process.stdout.write('WROTE docs/vehicle-settings-index.md: ' + coverageDescription(summary) + '\n');
   } else if (mode === 'check') {
     assert.ok(existsSync(documentPath), 'Missing generated index; run node tools/vehicle-settings-index.mjs --write');
-    assert.equal(readFileSync(documentPath, 'utf8'), markdown, 'Generated index is stale; run node tools/vehicle-settings-index.mjs --write');
+    assert.equal(readFileSync(documentPath, 'utf8').replace(/\r\n/g, '\n'), markdown,
+      'Generated index is stale; run node tools/vehicle-settings-index.mjs --write');
     process.stdout.write('PASS vehicle settings index --check: ' + coverageDescription(summary) + '\n');
   } else process.stdout.write(markdown);
 }

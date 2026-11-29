@@ -5,7 +5,6 @@
     <string name="cv_button_steep_slope_descent">陡坡缓降设置</string>
     <string name="cv_title">车辆设置</string><string name="cv_refresh">刷新设置与能力</string><string name="cv_no_vehicle">请先选择车辆</string>
     <string name="cv_read_error">未读到车辆设置，请刷新重试。</string>
-    <string name="cv_ck_mode_save_failed">未能保存按键模式，请重试。</string>
     <string name="cv_unsupported">该车辆未在能力表中报告支持，未显示设置</string><string name="cv_readonly">车辆支持此功能，暂时只能查看。</string>
     <string name="cv_confirm_title">确认修改车辆设置</string><string name="cv_confirm_body">车辆：%1$s\n设置：%2$s\n当前：%3$s\n修改为：%4$s\n\n仅发送一次，并随后核对设置。请求受理不代表车辆已生效。</string>
     <string name="cv_confirm">确认发送</string><string name="cv_cancel">取消</string><string name="cv_result">写入结果</string>
@@ -45,4 +44,5 @@
     <string name="cp_green">碳贡献</string>
     <string name="cp_row_count">共 %1$d 条</string>
     <string name="cp_level_value">等级 %1$s</string>
+    <string name="cv_ck_mode_save_failed">未能保存按键模式，请重试。</string>
 </resources>

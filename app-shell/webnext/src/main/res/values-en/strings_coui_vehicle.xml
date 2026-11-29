@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cv_ck_mode_save_failed">Could not save the button mode. Try again.</string>
     <string name="cv_button_hello">Hello sound</string>
     <string name="cv_button_cushion_unlock">Open seat</string>
     <string name="cv_button_steep_slope_descent">Hill descent settings</string>
@@ -28,4 +27,5 @@
     <string name="cp_green">CO2 saved</string>
     <string name="cp_row_count">%1$d total</string>
     <string name="cp_level_value">Level %1$s</string>
+    <string name="cv_ck_mode_save_failed">Could not save the button mode. Try again.</string>
 </resources>
