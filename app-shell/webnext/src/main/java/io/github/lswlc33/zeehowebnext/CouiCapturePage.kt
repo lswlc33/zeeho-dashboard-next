@@ -55,7 +55,6 @@ import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -222,14 +221,9 @@ fun CouiCapturePage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
 
     // 状态轮询：NativeStore 只是个 SharedPreferences 快照，读起来很便宜；
     // 计数要读诊断日志文件（最多 96KB），所以每三轮才读一次。
-    LaunchedEffect(Unit) {
-        var tick = 0
-        while (true) {
-            snapshot = withContext(Dispatchers.IO) { readCaptureSnapshot(context) }
-            if (tick % 3 == 0) counters = withContext(Dispatchers.IO) { readCaptureCounters(context) }
-            tick++
-            delay(1_000)
-        }
+    CouiPagePolling(1_000) { tick ->
+        snapshot = withContext(Dispatchers.IO) { readCaptureSnapshot(context) }
+        if (tick % 3 == 0) counters = withContext(Dispatchers.IO) { readCaptureCounters(context) }
     }
 
     val phaseText = stringResource(

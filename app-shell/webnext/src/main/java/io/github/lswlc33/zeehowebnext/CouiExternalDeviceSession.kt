@@ -22,6 +22,8 @@ internal fun rememberCouiExternalDeviceController(state: CouiState, repository: 
                 couiWidgetIdentityMatches(repository.state.value, frame) && NativeStore.sameVehicle(context, frame)
         }
     }
+    // 生命周期 owner 可换绑；只有控制器实例退役或主界面卸载才永久关闭连接对象。
+    DisposableEffect(controller) { onDispose { controller.close() } }
     DisposableEffect(controller, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             controller.setForeground(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -29,7 +31,7 @@ internal fun rememberCouiExternalDeviceController(state: CouiState, repository: 
         }
         lifecycle.addObserver(observer)
         controller.setForeground(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-        onDispose { lifecycle.removeObserver(observer); controller.close() }
+        onDispose { lifecycle.removeObserver(observer) }
     }
     return controller
 }

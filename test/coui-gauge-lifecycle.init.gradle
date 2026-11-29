@@ -1,0 +1,44 @@
+// 仅显式 -I 启用；独立包名与私有目录，标准构建不包含这些组件。
+allprojects { project ->
+    if (project.path == ':webnext') {
+        project.plugins.withId('com.android.application') {
+            def probe = new File(project.rootDir.parentFile, 'test/coui-gauge-lifecycle')
+            // 编译生产页面的实际时钟表达式，避免验证包另写一套取时逻辑。
+            def page = new File(project.projectDir, 'src/main/java/io/github/lswlc33/zeehowebnext/CouiGaugePage.kt')
+            def clock = page.readLines('UTF-8').find { it.trim() ==~ /(?:val|var) now.*/ }?.trim()
+            if (clock == null) throw new GradleException('找不到仪表显示时钟')
+            def generated = new File(project.layout.buildDirectory.get().asFile, 'generated/gauge-clock-probe')
+            generated.mkdirs()
+            new File(generated, 'CouiGaugeClockProbe.kt').setText("""package io.github.lswlc33.zeehowebnext
+import androidx.compose.runtime.*
+import org.json.JSONObject
+internal data class CouiGaugeClockProbeResult(val renderedAt:Long,val speed:Double?,val soc:Double?,val mode:Double?,val status:String)
+@Composable internal fun renderCouiGaugeClockProbe(value:JSONObject,environmentRevision:Int):CouiGaugeClockProbeResult {
+    ${clock}
+    return CouiGaugeClockProbeResult(now,CouiGaugePolicy.metric(value,"speedKph",now),CouiGaugePolicy.metric(value,"socPercent",now),CouiGaugePolicy.metric(value,"modeRaw",now),CouiGaugePolicy.status(value,now))
+}
+""", 'UTF-8')
+            project.android {
+                defaultConfig {
+                    testApplicationId = 'io.github.lswlc33.zeehocoui.gaugeprobe.test'
+                    testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiGaugeLifecycleInstrumentation'
+                }
+                buildTypes.debug.applicationIdSuffix = '.gaugeprobe'
+                sourceSets {
+                    debug {
+                        java.srcDir(new File(probe, 'debug'))
+                        java.srcDir(generated)
+                        kotlin.srcDir(new File(probe, 'debug'))
+                        kotlin.srcDir(generated)
+                        manifest.srcFile(new File(probe, 'debug/AndroidManifest.xml'))
+                    }
+                    androidTest {
+                        java.setSrcDirs([new File(probe, 'androidTest')])
+                        kotlin.setSrcDirs([new File(probe, 'androidTest')])
+                        manifest.srcFile(new File(probe, 'androidTest/AndroidManifest.xml'))
+                    }
+                }
+            }
+        }
+    }
+}

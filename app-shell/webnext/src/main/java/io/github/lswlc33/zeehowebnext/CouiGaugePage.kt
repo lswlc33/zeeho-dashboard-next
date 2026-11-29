@@ -26,7 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
@@ -63,7 +62,9 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     var requested by remember(identity) { mutableStateOf(false) }
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var environmentRevision by remember { mutableIntStateOf(0) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // 每次样本触发重组都取当前时间；秒级环境轮询只负责无新帧时让读数过期。
+    // 缓存上一秒的时间会把本秒新来的 BLE 样本判为“来自未来”，造成读数周期闪烁。
+    val now = environmentRevision.let { System.currentTimeMillis() }
     val permission = environmentRevision.let {
         Build.VERSION.SDK_INT < 31 || app.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     }
@@ -72,26 +73,27 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { environmentRevision++ }
     val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { environmentRevision++ }
-    fun stop(clearRequest: Boolean = true) {
+    fun stop(clearRequest: Boolean = true, reason: String = "manual_disconnect") {
         if (clearRequest) requested = false
         attempt++
-        session?.close(); session = null
+        session?.close(reason); session = null
         preparing = false
         projection = null
     }
-    DisposableEffect(identity, lifecycle) {
-        val observer = LifecycleEventObserver { _, _ ->
-            resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            if (!resumed) stop(clearRequest = false) else environmentRevision++
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); stop() }
-    }
+    ObserveCouiGaugeLifecycle(identity, lifecycle,
+        onResumed = { value ->
+            resumed = value
+            if (!resumed) stop(clearRequest = false, reason = "background") else environmentRevision++
+        },
+        onRetired = {
+            stop(reason = if (gaugeIdentity(repository.state.value) == identity) "page_disposed" else "identity_changed")
+        },
+    )
     LaunchedEffect(resumed, identity) {
-        while (resumed) { delay(1000); now = System.currentTimeMillis(); environmentRevision++ }
+        while (resumed) { delay(1000); environmentRevision++ }
     }
     LaunchedEffect(permission, bluetooth) {
-        if ((!permission || !bluetooth) && (requested || preparing || session != null)) stop()
+        if ((!permission || !bluetooth) && (requested || preparing || session != null)) stop(reason = "environment_changed")
     }
     val linked = CouiGaugePolicy.linked(projection) && resumed
     val view = LocalView.current
@@ -100,11 +102,11 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         if (linked) view.keepScreenOn = true
         onDispose { if (linked) view.keepScreenOn = previous }
     }
-    BackHandler { stop(); onBack() }
+    BackHandler { stop(reason = "page_disposed"); onBack() }
     val busy = preparing || projection?.optBoolean("busy") == true
     fun connect() {
         if (busy || !resumed || !permission || !bluetooth) return
-        stop(clearRequest = false)
+        stop(clearRequest = false, reason = "restart_requested")
         preparing = true
         val serial = attempt
         scope.launch {
@@ -133,7 +135,7 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                             else InductiveKeyManager.json("state", "stale_session")
                         if (projection?.optString("state") in listOf("error", "stale_session", "disconnected")) {
                             requested = false
-                            session?.close(); session = null
+                            session?.close("terminal_state"); session = null
                         }
                     }
                 }
@@ -149,7 +151,7 @@ fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     val unknown = stringResource(R.string.cg_unknown)
     val format = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1; isGroupingUsed = false } }
     fun reading(key: String): String = CouiGaugePolicy.metric(projection, key, now)?.let { format.format(it) } ?: unknown
-    CouiPage(title = stringResource(R.string.cg_title), modifier = modifier, onBack = { stop(); onBack() }) {
+    CouiPage(title = stringResource(R.string.cg_title), modifier = modifier, onBack = { stop(reason = "page_disposed"); onBack() }) {
         item(key = "connection") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
