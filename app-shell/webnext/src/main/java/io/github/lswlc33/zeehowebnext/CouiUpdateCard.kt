@@ -196,6 +196,12 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                                 colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false,
                             )
                         }
+                        if (answer?.optBoolean("ok") == true) {
+                            Text(stringResource(R.string.cuu_notes), style = COUITheme.textStyles.bodyM,
+                                color = COUITheme.colorScheme.labelPrimary)
+                            Text(answer.optString("notes").ifBlank { stringResource(R.string.update_no_notes) },
+                                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        }
                     }
                 }
             }

@@ -55,7 +55,10 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             if (args.getString("mapGestures") == "true") captures += mapGestures(directory)
             if (args.getString("systemDialogs") == "true") captures += systemDialogs(directory)
             if (args.getString("notificationsAccent") == "true") captures += notificationsAccent(directory)
-            out.putString("stream", "PASS UI matrix: $captures screen captures; offline debug demo only; $directory")
+            val updateNotesEnabled = args.getString("updateNotes") == "true"
+            if (updateNotesEnabled) captures += updateNotes(directory)
+            val boundary = if (updateNotesEnabled) "offline update-manifest fixture; isolated debug package" else "offline debug demo only"
+            out.putString("stream", "PASS UI matrix: $captures screen captures; $boundary; $directory")
             finish(0, out)
         } catch (failure: Throwable) { out.putString("stream", "FAIL UI matrix: $failure"); finish(1,out) }
     }
@@ -111,6 +114,50 @@ class CouiUiPolishInstrumentation : Instrumentation() {
         (startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("screen", screen).putExtra("dark", dark)
             .putExtra("font", if (dark) 1.3f else 1f).apply(configure)) as CouiUiProbeActivity).also { waitForIdleSync() }
+
+    private fun updateNotes(directory: File): Int {
+        // Only this isolated test process substitutes HTTPS; production parser/package checks remain active.
+        val manifest = java.util.concurrent.atomic.AtomicReference(ByteArray(0))
+        java.net.URL.setURLStreamHandlerFactory { protocol ->
+            if (protocol != "https") null else object : java.net.URLStreamHandler() {
+                override fun openConnection(url: java.net.URL): java.net.URLConnection {
+                    check(url.path.endsWith("/app/version3.json")) { "Offline notes fixture rejects non-manifest requests" }
+                    val bytes = manifest.get()
+                    return object : java.net.HttpURLConnection(url) {
+                        override fun connect() {}
+                        override fun disconnect() {}
+                        override fun usingProxy() = false
+                        override fun getResponseCode() = 200
+                        override fun getContentLengthLong() = bytes.size.toLong()
+                        override fun getInputStream() = java.io.ByteArrayInputStream(bytes)
+                    }
+                }
+            }
+        }
+        val notes = "Synthetic release note one.\nSynthetic release note two.\nSynthetic release note three."
+        for (hasUpdate in listOf(false, true)) for (dark in listOf(false, true)) {
+            manifest.set(org.json.JSONObject().put("versionCode", BuildConfig.VERSION_CODE + if (hasUpdate) 1 else 0)
+                .put("versionName", "Synthetic update").put("packageName", targetContext.packageName)
+                .put("notes", notes).toString().toByteArray(Charsets.UTF_8))
+            val page = launchProbe("update", dark)
+            try {
+                tapProbe(page.probeText(R.string.cuu_check))
+                val action = if (hasUpdate) R.string.cuu_download else R.string.cuu_latest
+                awaitProbe("Fixture update check did not finish", 10_000) { probeNode(page.probeText(action)) != null }
+                fun notesVisible() = probeNodes().any { it.isVisibleToUser && it.text?.toString() == notes }
+                repeat(6) {
+                    if (!notesVisible()) {
+                        probeNodes().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        Thread.sleep(200)
+                    }
+                }
+                check(notesVisible()) { "Full inline release notes are not visible" }
+                check(probeNode(page.probeText(R.string.cuu_notes)) != null) { "Inline release-notes heading missing" }
+                saveProbeImage(directory, "update-notes-${if (hasUpdate) "new" else "latest"}-${if (dark) "dark-large" else "light"}")
+            } finally { runOnMainSync { page.finish() } }
+        }
+        return 4
+    }
 
     private fun navigationFeedback(directory: File): Int {
         val message = "Offline navigation feedback"
