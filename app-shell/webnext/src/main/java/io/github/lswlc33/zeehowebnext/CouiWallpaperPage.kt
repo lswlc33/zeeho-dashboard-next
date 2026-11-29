@@ -605,7 +605,7 @@ fun CouiWallpaperPage(
             }), summary = if (action?.kind == "delete") context.getString(R.string.cw_delete_confirm_body, action.row?.id.orEmpty())
             else context.getString(R.string.cw_apply_confirm_body), onDismissRequest = { pending = null }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { pending = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable && !busy) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable && !busy, recommended = true) {
                         val accepted = pending ?: return@DialogButtonBarAction
                         pending = null
                         operationJob = scope.launch { execute(accepted) }
@@ -835,17 +835,16 @@ private fun WallDetailCard(
                 speed = { WallThumb(speedUrl, it, stringResource(R.string.cw_speed_area)) })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 WallActionButton(
-                    text = stringResource(if (row.inUse) R.string.cw_reapply else R.string.cw_apply),
-                    enabled = applyEnabled,
-                    onClick = onApply,
-                    modifier = Modifier.weight(1f),
-                )
-                WallActionButton(
                     text = stringResource(R.string.cw_delete),
                     enabled = writable,
                     onClick = onDelete,
                     modifier = Modifier.weight(1f),
-                    secondary = true,
+                )
+                WallActionButton(
+                    text = stringResource(if (row.inUse) R.string.cw_reapply else R.string.cw_apply),
+                    enabled = applyEnabled,
+                    onClick = onApply,
+                    modifier = Modifier.weight(1f),
                 )
             }
             // 发布到车友商城：只有审核通过、且可写的作品才出现（商城不允许绕过官方审核）。
@@ -855,7 +854,6 @@ private fun WallDetailCard(
                     enabled = true,
                     onClick = onPublish,
                     modifier = Modifier.fillMaxWidth(),
-                    secondary = true,
                 )
             }
         }
@@ -937,23 +935,20 @@ private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, c
     return main to speed
 }
 
-/** 底部操作条按钮（主色实心 / 次要灰底）。 */
+/** 底部实际操作按钮（主色实心）。 */
 @Composable
 private fun WallActionButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    secondary: Boolean = false,
 ) {
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
+        minWidth = 0.dp,
         minHeight = 44.dp,
-        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
-            color = if (secondary) COUITheme.colorScheme.secondaryButton else COUITheme.colorScheme.primary,
-            contentColor = if (secondary) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.onPrimary,
-        ),
+        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColorsPrimary(),
     ) { Text(text, style = COUITheme.textStyles.bodyM) }
 }

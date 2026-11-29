@@ -339,7 +339,7 @@ internal fun CouiTopBarMessageSheet(
     ) {
         DialogButtonBar(
             negative = DialogButtonBarAction(stringResource(R.string.cf_cancel)) { confirmReadAll = false },
-            positive = DialogButtonBarAction(stringResource(R.string.cf_confirm), enabled = !allReadBusy) {
+            positive = DialogButtonBarAction(stringResource(R.string.cf_confirm), recommended = true, enabled = !allReadBusy) {
                 confirmReadAll = false
                 if (isCurrent() && !allReadBusy) scope.launch {
                     allReadBusy = true
@@ -373,7 +373,7 @@ private fun VehicleMessageDialog(row: JSONObject, show: Boolean, onClose: () -> 
     val imageUrl = row.couiText("thumb", "imageUrl", "addressThumbnail").takeIf { it.startsWith("https://", ignoreCase = true) }
     if (imageUrl == null) {
         CouiOverlayDialog(show = show, title = title, summary = body, onDismissRequest = onClose) {
-            DialogButtonBar(negative = null, positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), onClick = onClose))
+            DialogButtonBar(negative = null, positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), recommended = true, onClick = onClose))
         }
     } else {
         val image by androidx.compose.runtime.produceState(HomeVehicleImageCache.peek(imageUrl), imageUrl, show) {

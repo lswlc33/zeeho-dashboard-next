@@ -3,6 +3,8 @@ package io.github.lswlc33.zeehowebnext
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
@@ -13,6 +15,10 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.LoadingButton
+import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -80,17 +86,26 @@ fun CouiMigrationPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                         context.getString(R.string.cm_accounts_only, plan.accounts.size) else plan.preview.let { p ->
                         context.getString(R.string.cm_preview_counts, plan.accounts.size, p.samples, p.charges, p.rides, p.images, p.settings, p.retained, p.inductive) }) }
                     item { BasicComponent(title = stringResource(R.string.cm_rebind_title), summary = stringResource(R.string.cm_rebind_scope)) }
-                    item { ArrowPreference(title = stringResource(R.string.cm_import_confirm), summary = stringResource(R.string.cm_merge_policy), enabled = !busy, onClick = {
-                        if (!busy) { busy = true; status = context.getString(R.string.cm_working)
-                            scope.launch { withContext(NonCancellable) {
-                                try { val report = repository.importMigration(plan, accountEpoch, vehicleEpoch)
-                                    status = context.getString(R.string.cm_success, report.accounts, report.samples, report.charges, report.settings, report.rides, report.images)
-                                } catch (error: Exception) { failure(error) }
-                                finally { plan.close(); pending = null; busy = false }
-                            } }
+                    item { BasicComponent(summary = stringResource(R.string.cm_merge_policy)) }
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(onClick = { discard(); status = "" }, enabled = !busy,
+                                modifier = Modifier.weight(1f), minWidth = 0.dp,
+                                colors = ButtonDefaults.buttonColors()) { Text(stringResource(R.string.cm_import_cancel)) }
+                            LoadingButton(text = stringResource(R.string.cm_import_confirm), enabled = !busy, isLoading = busy,
+                                modifier = Modifier.weight(1f), minWidth = 0.dp,
+                                colors = ButtonDefaults.textButtonColorsPrimary(), onClick = {
+                                    if (!busy) { busy = true; status = context.getString(R.string.cm_working)
+                                        scope.launch { withContext(NonCancellable) {
+                                            try { val report = repository.importMigration(plan, accountEpoch, vehicleEpoch)
+                                                status = context.getString(R.string.cm_success, report.accounts, report.samples, report.charges, report.settings, report.rides, report.images)
+                                            } catch (error: Exception) { failure(error) }
+                                            finally { plan.close(); pending = null; busy = false }
+                                        } }
+                                    }
+                                })
                         }
-                    }) }
-                    item { ArrowPreference(title = stringResource(R.string.cm_import_cancel), enabled = !busy, onClick = { discard(); status = "" }) }
+                    }
                 }
             }
         } }

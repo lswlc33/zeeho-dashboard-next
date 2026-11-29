@@ -253,7 +253,7 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
                 onDismissRequest = { confirmReset = null }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { confirmReset = null }),
-                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), onClick = {
+                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), recommended = true, onClick = {
                         confirmReset = null
                         if (reset != null && reset.id == selectedId) restoreDefaults(reset)
                     }),

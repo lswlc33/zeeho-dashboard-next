@@ -423,29 +423,32 @@ private fun PhoneCaptchaSlider(captcha: PhoneCaptcha, enabled: Boolean, onSubmit
     }
     Spacer(Modifier.height(8.dp))
     val active = adjustment
-    Button(
-        enabled = enabled && !touching && (active == null || canSubmit),
-        onClick = {
-            if (enabled && !touching) {
-                val current = adjustment
-                if (current == null) {
-                    left = 0f
-                    adjustment = CouiCaptchaAdjustment(System.currentTimeMillis(), SystemClock.uptimeMillis(), maxStep)
-                } else {
-                    current.finish(SystemClock.uptimeMillis())?.let { samples ->
-                        canSubmit = false
-                        val track = JSONArray()
-                        samples.forEach { sample ->
-                            track.put(JSONObject().put("t", sample.elapsed).put("type", sample.type)
-                                .put("x", sample.x).put("y", captcha.pieceY))
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Button(
+            colors = if (active == null) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColorsPrimary(),
+            enabled = enabled && !touching && (active == null || canSubmit),
+            onClick = {
+                if (enabled && !touching) {
+                    val current = adjustment
+                    if (current == null) {
+                        left = 0f
+                        adjustment = CouiCaptchaAdjustment(System.currentTimeMillis(), SystemClock.uptimeMillis(), maxStep)
+                    } else {
+                        current.finish(SystemClock.uptimeMillis())?.let { samples ->
+                            canSubmit = false
+                            val track = JSONArray()
+                            samples.forEach { sample ->
+                                track.put(JSONObject().put("t", sample.elapsed).put("type", sample.type)
+                                    .put("x", sample.x).put("y", captcha.pieceY))
+                            }
+                            latestSubmit(track, current.startTime, System.currentTimeMillis())
                         }
-                        latestSubmit(track, current.startTime, System.currentTimeMillis())
                     }
                 }
-            }
-        },
-    ) {
-        Text(stringResource(if (active == null) R.string.cat_captcha_adjust else R.string.cat_captcha_submit))
+            },
+        ) {
+            Text(stringResource(if (active == null) R.string.cat_captcha_adjust else R.string.cat_captcha_submit))
+        }
     }
 }
 

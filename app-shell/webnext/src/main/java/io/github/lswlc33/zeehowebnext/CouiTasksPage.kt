@@ -464,6 +464,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                                     isLoading = runningCode == "prize",
                                     loadingText = stringResource(R.string.cfr_task_prize_claiming),
                                     enabled = !state.demo && (!busy || runningCode == "prize"),
+                                    colors = ButtonDefaults.textButtonColorsPrimary(),
                                     minWidth = ButtonDefaults.MinWidthSmall,
                                     minHeight = ButtonDefaults.MinHeightSmall,
                                     insideMargin = ButtonDefaults.InsideMarginSmall,

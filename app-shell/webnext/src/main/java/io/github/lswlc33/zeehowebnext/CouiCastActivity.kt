@@ -19,7 +19,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -551,6 +553,7 @@ class CouiCastActivity : ComponentActivity() {
                         onClick = ::connectWifi,
                         enabled = controlsEnabled,
                         isLoading = autoPending || autoAfterLookup != null,
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
                         modifier = castButtonModifier(),
                     )
                 } else {
@@ -596,20 +599,30 @@ class CouiCastActivity : ComponentActivity() {
                     report(R.string.cm_stop_requested, "cast-stop-requested")
                 } else {
                     MediaCard { item { BasicComponent(summary = stringResource(R.string.cmc_start_hint)) } }
-                    LoadingButton(
-                        text = stringResource(when {
-                            pendingConsent -> R.string.cmc_projection_waiting
-                            startBusy -> R.string.cmc_cast_starting
-                            else -> R.string.cm_start
-                        }),
-                        onClick = { requestStart(tier) },
-                        enabled = controlsEnabled && !autoPending && autoAfterLookup == null,
-                        isLoading = startBusy || pendingConsent,
-                        modifier = castButtonModifier(),
-                    )
-                    if (startBusy && confirmation == null) CastButton(R.string.cm_cancel) {
-                        cancelStart()
-                        CastService.record("cast-start-cancelled", JSONObject())
+                    Row(castButtonModifier(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (startBusy && confirmation == null) Button(
+                            onClick = {
+                                cancelStart()
+                                CastService.record("cast-start-cancelled", JSONObject())
+                            },
+                            modifier = Modifier.weight(1f),
+                            minWidth = 0.dp,
+                            colors = ButtonDefaults.buttonColors(),
+                            materialBackdrop = false,
+                        ) { Text(stringResource(R.string.cm_cancel), style = COUITheme.textStyles.buttonM) }
+                        LoadingButton(
+                            text = stringResource(when {
+                                pendingConsent -> R.string.cmc_projection_waiting
+                                startBusy -> R.string.cmc_cast_starting
+                                else -> R.string.cm_start
+                            }),
+                            onClick = { requestStart(tier) },
+                            enabled = controlsEnabled && !autoPending && autoAfterLookup == null,
+                            isLoading = startBusy || pendingConsent,
+                            modifier = Modifier.weight(1f),
+                            minWidth = 0.dp,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                        )
                     }
                 }
                 if (active || phase == CastService.PHASE_FAILED) MediaCard {

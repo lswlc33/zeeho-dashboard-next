@@ -13,12 +13,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.InputView
@@ -114,8 +118,14 @@ internal fun CouiRangeSourceCard(
                 title = stringResource(R.string.crp_full_title), label = stringResource(R.string.crp_full_hint),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
-            androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                SmallSecondaryButton(stringResource(R.string.crp_save)) { save("custom") }
+            androidx.compose.foundation.layout.Box(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Button(onClick = { save("custom") }, enabled = !busy,
+                    colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
+                    Text(stringResource(R.string.crp_save))
+                }
             }
         }
     }

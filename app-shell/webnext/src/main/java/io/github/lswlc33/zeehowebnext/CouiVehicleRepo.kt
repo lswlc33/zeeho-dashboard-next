@@ -98,19 +98,28 @@ internal object CouiVehicleRepo {
             val length = connection.contentLengthLong
             if (length > 0 && length > limit) return false
             connection.inputStream.use { input ->
-                val head = ByteArray(32)
-                val read = input.read(head)
-                if (read < 12) return false
+                val head = ByteArray(12)
+                var read = 0
+                // 网络流的一次 read 不保证填满；只凑齐格式头，不下载完整素材。
+                while (read < head.size) {
+                    val count = input.read(head, read, head.size - read)
+                    if (count < 0) return false
+                    if (count == 0) {
+                        // 防止异常流连续返回 0 时空转；单字节读取仍受连接超时约束。
+                        val value = input.read()
+                        if (value < 0) return false
+                        head[read++] = value.toByte()
+                    } else {
+                        read += count
+                    }
+                }
                 when {
-                    // glTF 二进制魔数
-                    channel3d -> head[0].toInt() == 0x67 && head[1].toInt() == 0x6c && head[2].toInt() == 0x54
-                    // PNG
-                    head[0].toInt() == 0x89 && head[1].toInt() == 0x50 -> true
-                    // JPEG
-                    head[0].toInt() == 0xff && head[1].toInt() == 0xd8 -> true
-                    // WebP
-                    head[0].toInt() == 0x52 && head[8].toInt() == 0x57 -> true
-                    else -> false
+                    // 仓库 3D 通道沿用 GLB 容器，校验完整 glTF 魔数与版本 2。
+                    channel3d -> matches(head, 0, 0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0)
+                    matches(head, 0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) -> true
+                    matches(head, 0, 0xff, 0xd8, 0xff) -> true
+                    else -> matches(head, 0, 0x52, 0x49, 0x46, 0x46) &&
+                        matches(head, 8, 0x57, 0x45, 0x42, 0x50)
                 }
             }
         } catch (failure: Exception) {
@@ -120,6 +129,10 @@ internal object CouiVehicleRepo {
             connection?.disconnect()
         }
     }
+
+    /** Byte.toInt() 会保留符号；格式头按 0..255 的无符号字节比较。 */
+    private fun matches(head: ByteArray, start: Int, vararg signature: Int): Boolean =
+        signature.indices.all { (head[start + it].toInt() and 0xff) == signature[it] }
 
     private fun fetchText(address: String, limit: Int): String? {
         var connection: HttpURLConnection? = null
