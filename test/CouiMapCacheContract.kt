@@ -16,11 +16,19 @@ fun main() = runBlocking {
     var lastImageProvider = ""
     var imageCalls = 0
     var success = true
+    val normalJson = """{"status":"1","infocode":"10000","regeocode":{"formatted_address":"fixture-address"}}""".toByteArray()
+    var responseJson = normalJson
+    var responseLength = -1L
+    var addressBytesRead = 0
+    var addressStreamsOpened = 0
+    var addressStreamsClosed = 0
+    var addressConnectionsClosed = 0
+    var addressRedirects: Boolean? = null
     var block: CountDownLatch? = null
     URL.setURLStreamHandlerFactory { protocol -> if (protocol != "https") null else object: URLStreamHandler() {
         override fun openConnection(url: URL) = object: HttpURLConnection(url) {
             override fun connect() {}
-            override fun disconnect() {}
+            override fun disconnect() { if (url.path.contains("regeo")) addressConnectionsClosed++ }
             override fun usingProxy() = false
             override fun getResponseCode(): Int {
                 if (url.path.contains("staticmap") || url.path.contains("appmaptile")) {
@@ -29,11 +37,23 @@ fun main() = runBlocking {
                     if(lastImageProvider == "amap2") { check(url.query.contains("size=256*256") || url.query.contains("size=256%2A256")); check(url.query.contains("scale=2")) }
                     return if(imageSuccess) 200 else 503
                 }
+                addressRedirects = instanceFollowRedirects
                 calls.incrementAndGet()
                 check(block?.await(5, TimeUnit.SECONDS) != false)
                 return if(success) 200 else 503
             }
-            override fun getInputStream() = if(url.path.contains("staticmap")) ByteArrayInputStream("512".toByteArray()) else if(url.path.contains("appmaptile")) ByteArrayInputStream("256".toByteArray()) else ByteArrayInputStream("""{"status":"1","infocode":"10000","regeocode":{"formatted_address":"fixture-address"}}""".toByteArray())
+            override fun getContentLengthLong() = responseLength
+            override fun getInputStream(): java.io.InputStream {
+                if (url.path.contains("staticmap")) return ByteArrayInputStream("512".toByteArray())
+                if (url.path.contains("appmaptile")) return ByteArrayInputStream("256".toByteArray())
+                addressStreamsOpened++
+                val body = ByteArrayInputStream(responseJson)
+                return object : java.io.InputStream() {
+                    override fun read(): Int = body.read().also { if (it >= 0) addressBytesRead++ }
+                    override fun read(bytes: ByteArray, offset: Int, length: Int): Int = body.read(bytes, offset, length).also { if (it > 0) addressBytesRead += it }
+                    override fun close() { addressStreamsClosed++; body.close() }
+                }
+            }
         }
     } }
     val base = CouiMapTileRequest("amap",15,27446,13401,false)
@@ -75,6 +95,22 @@ fun main() = runBlocking {
     check(CouiAmapRegeo.address(31.3,121.5)=="fixture-address");settle()
     check(calls.get()==invalid+1){"清缓存后不能重新取地址"}
     println("PASS map cache: success hit, failure throttle, shared inflight, invalid coordinates and explicit clear; production Kotlin with fake HTTPS only")
+    val jsonLimit = 512 * 1024
+    CouiAmapRegeo.clear(); responseLength = jsonLimit + 1L
+    val beforeHeader = addressStreamsOpened
+    val beforeHeaderClose = addressConnectionsClosed
+    check(CouiAmapRegeo.address(31.2,121.4) == null); settle()
+    check(addressStreamsOpened == beforeHeader && addressConnectionsClosed == beforeHeaderClose + 1) { "Oversized address header opened a stream or leaked its connection" }
+    CouiAmapRegeo.clear(); responseLength = -1L
+    responseJson = normalJson + ByteArray(jsonLimit + 3 * 8192) { 32 }
+    val beforeBody = addressBytesRead
+    val beforeBodyClose = addressStreamsClosed
+    check(CouiAmapRegeo.address(31.2,121.4) == null); settle()
+    check(addressBytesRead - beforeBody <= jsonLimit + 8192 && addressStreamsClosed == beforeBodyClose + 1) { "Chunked address response was not bounded and closed" }
+    CouiAmapRegeo.clear(); responseJson = normalJson + ByteArray(jsonLimit - normalJson.size) { 32 }; responseLength = jsonLimit.toLong()
+    check(CouiAmapRegeo.address(31.2,121.4) == "fixture-address"); settle()
+    check(addressRedirects == false) { "Signed address requests must not follow redirects" }
+    println("PASS address HTTP bounds: header rejection, unknown-length cap, exact limit, closed resources and no redirect (fake HTTPS)")
 }
 
 private fun testInertia() {

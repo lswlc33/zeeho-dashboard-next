@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
@@ -261,6 +263,7 @@ fun CouiControllerPage(repository: CouiRepository, onBack: () -> Unit, modifier:
                     else -> R.string.cc_retry
                 }),
                 actionEnabled = resumed,
+                primaryAction = scanPermission && bluetooth && location,
                 onAction = {
                     when {
                         !scanPermission -> context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
@@ -292,7 +295,7 @@ fun CouiControllerPage(repository: CouiRepository, onBack: () -> Unit, modifier:
 @Composable
 internal fun CouiControllerConnectionCard(
     title: String, summary: String, actionLabel: String?, actionEnabled: Boolean,
-    onAction: () -> Unit, modifier: Modifier = Modifier,
+    onAction: () -> Unit, modifier: Modifier = Modifier, primaryAction: Boolean = false,
 ) {
     Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         CardListGroup {
@@ -301,7 +304,13 @@ internal fun CouiControllerConnectionCard(
             if (actionLabel != null) item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.End) {
-                    SmallSecondaryButton(actionLabel, enabled = actionEnabled, onClick = onAction)
+                    if (primaryAction) Button(
+                        onClick = onAction, enabled = actionEnabled,
+                        minWidth = 0.dp, minHeight = 32.dp, cornerRadius = 16.dp,
+                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) { Text(actionLabel, style = COUITheme.textStyles.bodyS) }
+                    else SmallSecondaryButton(actionLabel, enabled = actionEnabled, onClick = onAction)
                 }
             }
         }
@@ -332,12 +341,12 @@ internal fun CouiControllerControls(
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LoadingButton(text = stringResource(R.string.cc_nitro_preset), onClick = onNitro, modifier = Modifier.weight(1f),
+                minWidth = 0.dp, minHeight = 48.dp, enabled = canSend || nitroSaving, isLoading = nitroSaving,
+                loadingText = stringResource(R.string.cc_writing), colors = ButtonDefaults.textButtonColorsPrimary())
             LoadingButton(text = stringResource(R.string.cc_save), onClick = onSave, modifier = Modifier.weight(1f),
                 minWidth = 0.dp, minHeight = 48.dp, enabled = canSend || saving, isLoading = saving,
                 loadingText = stringResource(R.string.cc_writing), colors = ButtonDefaults.textButtonColorsPrimary())
-            LoadingButton(text = stringResource(R.string.cc_nitro_preset), onClick = onNitro, modifier = Modifier.weight(1f),
-                minWidth = 0.dp, minHeight = 48.dp, enabled = canSend || nitroSaving, isLoading = nitroSaving,
-                loadingText = stringResource(R.string.cc_writing))
         }
     }
 }

@@ -605,7 +605,7 @@ fun CouiWallpaperPage(
             }), summary = if (action?.kind == "delete") context.getString(R.string.cw_delete_confirm_body, action.row?.id.orEmpty())
             else context.getString(R.string.cw_apply_confirm_body), onDismissRequest = { pending = null }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { pending = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable && !busy) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable && !busy, recommended = true) {
                         val accepted = pending ?: return@DialogButtonBarAction
                         pending = null
                         operationJob = scope.launch { execute(accepted) }
@@ -835,17 +835,16 @@ private fun WallDetailCard(
                 speed = { WallThumb(speedUrl, it, stringResource(R.string.cw_speed_area)) })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 WallActionButton(
-                    text = stringResource(if (row.inUse) R.string.cw_reapply else R.string.cw_apply),
-                    enabled = applyEnabled,
-                    onClick = onApply,
-                    modifier = Modifier.weight(1f),
-                )
-                WallActionButton(
                     text = stringResource(R.string.cw_delete),
                     enabled = writable,
                     onClick = onDelete,
                     modifier = Modifier.weight(1f),
-                    secondary = true,
+                )
+                WallActionButton(
+                    text = stringResource(if (row.inUse) R.string.cw_reapply else R.string.cw_apply),
+                    enabled = applyEnabled,
+                    onClick = onApply,
+                    modifier = Modifier.weight(1f),
                 )
             }
             // 发布到车友商城：只有审核通过、且可写的作品才出现（商城不允许绕过官方审核）。
@@ -855,7 +854,6 @@ private fun WallDetailCard(
                     enabled = true,
                     onClick = onPublish,
                     modifier = Modifier.fillMaxWidth(),
-                    secondary = true,
                 )
             }
         }
@@ -875,37 +873,59 @@ private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, c
         return runCatching {
             val target = java.net.URI(url)
             if (target.scheme != "https" || target.host.isNullOrBlank() || target.userInfo != null) return null
-            val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 20_000
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "okhttp/4.9.2")
+            val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            val bytes = try {
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 20_000
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("User-Agent", "okhttp/4.9.2")
+                if (connection.responseCode != java.net.HttpURLConnection.HTTP_OK) return null
+                if (connection.contentLengthLong > CouiWallpaperUpload.MAX_SOURCE_BYTES.toLong()) return null
+                connection.inputStream.use { it.takeBoundedBytes(CouiWallpaperUpload.MAX_SOURCE_BYTES) }
+            } finally {
+                connection.disconnect()
             }
-            connection.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+            if (bytes.isEmpty()) return null
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+                bounds.outWidth.toLong() * bounds.outHeight.toLong() > 32_000_000L) return null
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }.getOrNull()
     }
 
     fun encode(source: android.graphics.Bitmap?, width: Int, height: Int): CouiWallpaperUpload.Image? {
         if (source == null) return null
-        // cover：按较大缩放比铺满目标框，再居中裁切，保持比例不变形。
-        val scale = maxOf(width.toFloat() / source.width, height.toFloat() / source.height)
-        val scaledW = (source.width * scale).toInt().coerceAtLeast(width)
-        val scaledH = (source.height * scale).toInt().coerceAtLeast(height)
-        val scaled = android.graphics.Bitmap.createScaledBitmap(source, scaledW, scaledH, true)
-        val left = ((scaledW - width) / 2).coerceAtLeast(0)
-        val top = ((scaledH - height) / 2).coerceAtLeast(0)
-        val cropped = android.graphics.Bitmap.createBitmap(scaled, left, top, width, height)
-        val out = java.io.ByteArrayOutputStream()
-        val pressed = runCatching { cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out) }.getOrDefault(false)
-        if (scaled !== source) scaled.recycle()
-        cropped.recycle()
-        if (!pressed) return null
-        val bytes = out.toByteArray()
-        if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return null
-        return CouiWallpaperUpload.Image(
-            fileName = "wallpaper-${width}x$height.jpg",
-            bytes = bytes, width = width, height = height,
-        )
+        var output: android.graphics.Bitmap? = null
+        return try {
+            if (width !in 1..4096 || height !in 1..4096) return null
+            // cover：只分配目标画布，以居中目标矩形绘制，避免极端长宽比放大中间图。
+            val scale = maxOf(width.toDouble() / source.width, height.toDouble() / source.height)
+            val scaledW = source.width * scale
+            val scaledH = source.height * scale
+            val left = ((width - scaledW) / 2).toFloat()
+            val top = ((height - scaledH) / 2).toFloat()
+            val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+            output = bitmap
+            android.graphics.Canvas(bitmap).apply {
+                drawColor(android.graphics.Color.BLACK)
+                drawBitmap(source, null, android.graphics.RectF(left, top, left + scaledW.toFloat(), top + scaledH.toFloat()),
+                    android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+            }
+            val out = java.io.ByteArrayOutputStream()
+            if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)) return null
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return null
+            CouiWallpaperUpload.Image(
+                fileName = "wallpaper-${width}x$height.jpg",
+                bytes = bytes, width = width, height = height,
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            output?.recycle()
+            source.recycle()
+        }
     }
 
     val mainUrl = wallAreaUrl(raw, 2).ifBlank { wallImageUrls(raw).firstOrNull().orEmpty() }
@@ -915,23 +935,20 @@ private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, c
     return main to speed
 }
 
-/** 底部操作条按钮（主色实心 / 次要灰底）。 */
+/** 底部实际操作按钮（主色实心）。 */
 @Composable
 private fun WallActionButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    secondary: Boolean = false,
 ) {
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
+        minWidth = 0.dp,
         minHeight = 44.dp,
-        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
-            color = if (secondary) COUITheme.colorScheme.secondaryButton else COUITheme.colorScheme.primary,
-            contentColor = if (secondary) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.onPrimary,
-        ),
+        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColorsPrimary(),
     ) { Text(text, style = COUITheme.textStyles.bodyM) }
 }

@@ -233,7 +233,7 @@ fun CouiFeaturePage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cf_cancel), enabled = !writing) { pending = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cf_confirm), enabled = change != null && !busy) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cf_confirm), recommended = true, enabled = change != null && !busy) {
                         val frozen = pending ?: return@DialogButtonBarAction
                         pending = null
                         scope.launch {
@@ -304,7 +304,7 @@ fun CouiFeaturePage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cf_cancel)) { dateDialog = false },
-                    positive = DialogButtonBarAction(stringResource(R.string.cf_confirm)) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cf_confirm), recommended = true) {
                         date = LocalDate.of(dateDraft.year, dateDraft.month, dateDraft.day).toString()
                         page = 1
                         dateDialog = false
@@ -327,7 +327,7 @@ fun CouiFeaturePage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cf_cancel)) { confirmAction = "" },
-                    positive = DialogButtonBarAction(stringResource(R.string.cf_confirm), enabled = !busy) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cf_confirm), recommended = true, enabled = !busy) {
                         val action = confirmAction
                         confirmAction = ""
                         scope.launch {

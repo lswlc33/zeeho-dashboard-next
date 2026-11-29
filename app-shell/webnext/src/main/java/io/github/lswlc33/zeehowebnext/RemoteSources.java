@@ -86,6 +86,9 @@ final class RemoteSources {
             new Source("jsdelivr", "jsDelivr镜像", "cdn", JSDELIVR),
             CF_SOURCE,
     };
+    private static final Source[] APK_SOURCES = {
+            CF_SOURCE, OFFICIAL[3], OFFICIAL[0], OFFICIAL[1], OFFICIAL[2], OFFICIAL[4],
+    };
     // 只记录进程内线路世代；调用方还要比较捕获的线路，不能代替持久化选择。
     private static final AtomicLong LINE_EPOCH = new AtomicLong();
     private static final int MAX_REDIRECTS = 5;
@@ -208,6 +211,39 @@ final class RemoteSources {
 
     static String sourceName(String line, int index) {
         return source(line, index).name;
+    }
+
+    static int apkSourceCount() { return APK_SOURCES.length; }
+
+    static String apkSourceId(int index) { return APK_SOURCES[index].id; }
+
+    static String apkSourceName(int index) { return APK_SOURCES[index].name; }
+
+    static int apkSourceIndex(String id) {
+        if (id == null) return -1;
+        for (int i = 0; i < APK_SOURCES.length; i++) if (APK_SOURCES[i].id.equals(id)) return i;
+        return -1;
+    }
+
+    static String apkSourceUrl(String line, String sourceId, String primary, String relPath) {
+        try {
+            relativePath(relPath);
+            int index = apkSourceIndex(sourceId);
+            if (index < 0) throw new IOException("Unknown APK source");
+            Source selected = APK_SOURCES[index];
+            String root = !cfLine(line) && "origin".equals(selected.id) && primary != null ? primary : selected.base;
+            URI baseUri = checkedUri(root);
+            boolean cfOnly = "cf".equals(selected.id);
+            if (!recognized(baseUri, cfOnly) && !(loopback(baseUri) && !cfOnly))
+                throw new IOException("Unknown release source");
+            if (baseUri.getRawQuery() != null || baseUri.getRawFragment() != null
+                    || !baseUri.getRawPath().endsWith("/")) throw new IOException("Invalid source root");
+            String result = root + relPath;
+            checkedUri(result);
+            return result;
+        } catch (IOException invalid) {
+            throw new IllegalArgumentException("Invalid release source path", invalid);
+        }
     }
 
     static long lineEpoch() {

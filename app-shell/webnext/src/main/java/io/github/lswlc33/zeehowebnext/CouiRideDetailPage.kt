@@ -453,7 +453,7 @@ private fun RideListCard(content: CardListGroupScope.() -> Unit) {
 /** 本页身份快照：换账号/车辆后丢弃迟到响应（和 CouiHistoryPage 同一口径）。 */
 private fun rideDetailIdentity(state: CouiState): List<String> {
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
-    return listOf(state.demo.toString(), state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(), state.selectedVin,
+    return listOf(state.accountEpoch.toString(), state.vehicleEpoch.toString(), state.demo.toString(), state.currentAccountId, state.account?.token.orEmpty(), state.account?.userid.orEmpty(), state.selectedVin,
         state.vehicle?.ownerAccountId.orEmpty(), owner?.token.orEmpty(), owner?.userid.orEmpty())
 }
 

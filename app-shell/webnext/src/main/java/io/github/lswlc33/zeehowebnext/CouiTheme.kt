@@ -3,34 +3,43 @@ package io.github.lswlc33.zeehowebnext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import io.github.suqi8.coui.kmp.theme.COUIThemeColor
+import io.github.suqi8.coui.kmp.theme.Colors
+import io.github.suqi8.coui.kmp.theme.darkColorScheme
+import io.github.suqi8.coui.kmp.theme.lightColorScheme
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
 
 /**
- * 主题色键 "monet" 使用系统动态色板。
- *
- * 不直接走库的 `ColorSchemeMode.Monet*`：库在没有 keyColor 时，`currentColors()`
- * **每次重组**都调用 `platformDynamicColors()`（跨进程读系统设置 + JSON 解析 +
- * materialkolor 重建色板，外加每帧日志），这就是选中 Monet 后整页卡顿的根因。
- * 这里把同一函数的结果按进程缓存一次，作为 lightColors/darkColors 注入普通的
- * System/Light/Dark 模式（themeColor 留空），色值与 Monet 模式逐项一致。
- *
- * 预设色也交给库的 Monet TonalSpot 生成明暗色阶；fromColor 只复制 seed 和透明度，
- * 不会生成深浅 tonal roles。带 keyColor 的官方 Monet 分支内部使用 remember，
- * 仅在 seed/明暗变化时重建色板，不会逐帧读取系统或重建。
+ * 取色来源与莫奈开关独立：关闭时只覆盖强调色，保留 COUI 普通明暗色板。
+ * 开启时预设色使用官方 TonalSpot；系统色直接复用进程缓存，避免库在没有
+ * keyColor 的 Monet 分支中每次重组都读取系统设置并重新生成色板。
  */
 @Composable
-internal fun rememberCouiThemeController(themeMode: String, accentKey: String): ThemeController {
-    val monet = accentKey == "monet"
-    val system = if (monet) rememberCouiSystemPalette() else null
-    return remember(themeMode, accentKey, system) {
+internal fun rememberCouiThemeController(
+    themeMode: String,
+    accentKey: String,
+    monetEnabled: Boolean,
+): ThemeController {
+    val system = if (accentKey == "monet") rememberCouiSystemPalette() else null
+    return remember(themeMode, accentKey, monetEnabled, system) {
         val mode = when (themeMode) {
             "light" -> ColorSchemeMode.Light
             "dark" -> ColorSchemeMode.Dark
             else -> ColorSchemeMode.System
         }
-        if (system != null) {
-            // themeColor 为空 ⇒ themed() 原样返回缓存色板，不再逐帧重算。
+        if (!monetEnabled) {
+            val lightAccent = system?.light?.primary ?: accentColor(accentKey)
+            val darkAccent = system?.dark?.primary ?: accentColor(accentKey)
+            ThemeController(
+                colorSchemeMode = mode,
+                lightColors = accentBaseColors(lightColorScheme(), lightAccent),
+                darkColors = accentBaseColors(darkColorScheme(), darkAccent),
+                themeColor = COUIThemeColor.fromColor(lightAccent, darkAccent),
+            )
+        } else if (system != null) {
+            // themeColor 为空，直接返回缓存的完整系统色板。
             ThemeController(
                 colorSchemeMode = mode,
                 lightColors = system.light,
@@ -47,6 +56,17 @@ internal fun rememberCouiThemeController(themeMode: String, accentKey: String): 
             )
         }
     }
+}
+
+// 官方 themeColor 覆盖强调色；配对实心强调色上的前景，不改变中性色与语义色。
+private fun accentBaseColors(base: Colors, accent: Color): Colors {
+    val luminance = accent.luminance()
+    val onAccent = if ((luminance + 0.05f) / 0.05f >= 1.05f / (luminance + 0.05f)) Color.Black else Color.White
+    return base.copy(
+        onPrimary = onAccent,
+        labelOnColor = onAccent,
+        disabledOnPrimaryButton = onAccent.copy(alpha = base.disabledOnPrimaryButton.alpha),
+    )
 }
 
 /** 主题色预设；根层由 COUI 生成对应的强调色槽位。 */

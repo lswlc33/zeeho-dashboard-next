@@ -96,7 +96,7 @@ internal class CouiApi : CouiTransport {
  override suspend fun execute(request:Request):CouiReply=error("真实网络被禁用：必须注入离线 CouiTransport")
 }
 internal object BuildConfig {const val DEBUG=true}
-internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;${authResources}}}
+internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;const val coui_control_pending=3;const val coui_control_timeout=4;${authResources}}}
 internal object CouiDemo {fun read(c:Context)=CouiState(demo=true)}
 internal object ApiClient {
  const val APP_ID="fixture";const val APP_SECRET="fixture";const val H5_APP_ID="fixture";const val H5_SECRET="fixture"
@@ -114,10 +114,12 @@ internal object CouiMigrationStore {
 internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<CouiVehicle>()
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
-internal object CouiNativeFeed {fun apply(c:Context,s:CouiState){}}
-internal object NativeStore {fun updateSessionV2(c:Context,doc:JSONObject){}}
+internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
+internal object NativeStore {class Session; fun snapshot(c:Context)=Session(); fun updateSessionV2(c:Context,doc:JSONObject){}}
 internal object AccountPool {const val KEY="fixture_accounts"}
 internal object PanelStore {
+ data class ReadState(val available:Boolean,val value:String?)
+ fun readState(c:Context,key:String)=ReadState(true,get(c,key))
  private val docs=java.util.IdentityHashMap<Context,MutableMap<String,String>>()
  fun get(c:Context,key:String):String?=docs[c]?.get(key)
  fun put(c:Context,key:String,value:String):Boolean {docs.getOrPut(c){mutableMapOf()}[key]=value;return true}
@@ -128,7 +130,7 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 const capturedIdentity = put('HomeSpeedLimitCapturedIdentity.kt', 'package io.github.lswlc33.zeehowebnext\n\n' + homeIdentity.replace('private fun homeIdentity', 'internal fun speedLimitCapturedIdentity'));
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
- 'CouiRepository.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+ 'CouiRepository.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,capturedIdentity,path.join(root,'test/CouiHomeSpeedLimitContract.kt')]},

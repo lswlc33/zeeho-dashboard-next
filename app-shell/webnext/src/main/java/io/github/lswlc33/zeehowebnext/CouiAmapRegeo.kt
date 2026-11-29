@@ -1,7 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -54,6 +53,7 @@ object CouiAmapRegeo {
     private const val STATIC_ENDPOINT = "https://restapi.amap.com/v3/staticmap"
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 8_000
+    private const val MAX_RESPONSE_BYTES = 512 * 1024
 
     private val HEX = "0123456789ABCDEF".toCharArray()
 
@@ -213,7 +213,9 @@ object CouiAmapRegeo {
         val who = readIdentity() ?: return null
         val location = locationText(lng, lat)
         if (location.isEmpty()) return null
-        val size = widthPx.coerceIn(1, 1024).toString() + "*" + heightPx.coerceIn(1, 1024)
+        val width = widthPx.coerceIn(1, 1024)
+        val height = heightPx.coerceIn(1, 1024)
+        val size = "$width*$height"
         val url = signedUrl(
             STATIC_ENDPOINT,
             listOf(
@@ -228,7 +230,15 @@ object CouiAmapRegeo {
             who,
             System.currentTimeMillis(),
         )
-        return withContext(Dispatchers.IO) { requestImage(url) }
+        // An IO result can be discarded by prompt cancellation on the return dispatch.
+        var undelivered: Bitmap? = null
+        try {
+            val result = withContext(Dispatchers.IO) {
+                requestImage(url, width * 2, height * 2).also { undelivered = it }
+            }
+            undelivered = null
+            return result
+        } finally { undelivered?.recycle() }
     }
 
     /**
@@ -300,15 +310,26 @@ object CouiAmapRegeo {
         return try {
             val connection = (URL(address).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 setRequestProperty("User-Agent", "okhttp/4.9.2")
             }
             try {
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                if (connection.responseCode != HttpURLConnection.HTTP_OK || connection.contentLengthLong > MAX_RESPONSE_BYTES) {
                     null
                 } else {
-                    val text = connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                    val bytes = java.io.ByteArrayOutputStream()
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (bytes.size() + count > MAX_RESPONSE_BYTES) return null
+                            bytes.write(buffer, 0, count)
+                        }
+                    }
+                    val text = bytes.toString(Charsets.UTF_8.name())
                     val json = JSONObject(text)
                     // status=1 + infocode=10000 才是业务成功；Key 过期/超额/签名错都落到这里。
                     if (json.optString("status") == "1" && json.optString("infocode") == "10000") json else null
@@ -325,19 +346,19 @@ object CouiAmapRegeo {
      * 静态地图取 PNG。与 [request] 一样：不把异常原文（含 URL 里的 key/scode）抛出去，
      * 失败只返回 null——上层看到 null 就回退瓦片。
      */
-    private fun requestImage(address: String): Bitmap? = try {
-        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            setRequestProperty("User-Agent", "okhttp/4.9.2")
-        }
+    private fun requestImage(address: String, expectedWidth: Int, expectedHeight: Int): Bitmap? = try {
+        val connection = URL(address).openConnection() as HttpURLConnection
         try {
-            // 业务失败时高德返回的是 JSON 而不是 PNG，decodeStream 自然返回 null，不需要额外判 infocode。
+            connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.setRequestProperty("User-Agent", "okhttp/4.9.2")
+            // JSON errors and images with an unexpected scale/extent fail before pixel allocation.
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
                 null
             } else {
-                connection.inputStream.use { BitmapFactory.decodeStream(it) }
+                couiReadMapImage(connection, expectedWidth, expectedHeight)
             }
         } finally {
             runCatching { connection.disconnect() }

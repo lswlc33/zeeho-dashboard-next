@@ -48,11 +48,25 @@ data class CouiState(
     val demo: Boolean = false,
     val failedAccountIds: Set<String> = emptySet(),
     val vehicleListRefreshing: Boolean = false,
+    val selectedVehicleAccountId: String = "",
 ) {
     val account: CouiAccount? get() = accounts.firstOrNull { it.id == currentAccountId }
-    val vehicle: CouiVehicle? get() = vehicles.firstOrNull { it.vin == selectedVin }
+    val vehicle: CouiVehicle? get() = vehicles.firstOrNull {
+        it.vin == selectedVin && it.ownerAccountId == selectedVehicleAccountId
+    } ?: vehicles.filter { it.vin == selectedVin }.minByOrNull { if (it.isSharedVehicle()) 1 else 0 }
     fun obj(id: String): JSONObject = responses[id]?.obj() ?: JSONObject()
 }
+
+/** 同 VIN 可关联多个账号；只有聚合切车视图去重，账号台数始终读取完整关联。 */
+internal fun CouiState.vehiclePickerVehicles(aggregate: Boolean): List<CouiVehicle> {
+    val candidates = if (aggregate) vehicles else vehicles.filter { it.ownerAccountId == currentAccountId }
+    val ordered = candidates.sortedBy { if (it.isSharedVehicle()) 1 else 0 }
+    return if (aggregate) ordered.distinctBy { it.vin } else ordered
+}
+
+/** sharedFlag 为 1/true 或 shared 为 true 表示别人分享给该账号的车。 */
+internal fun CouiVehicle.isSharedVehicle(): Boolean =
+    raw.optString("sharedFlag") in setOf("1", "true") || raw.optBoolean("shared", false)
 
 internal fun JSONObject.vehicleMessageUnread(): Boolean = when (val value = opt("unread")) {
     is Boolean -> value

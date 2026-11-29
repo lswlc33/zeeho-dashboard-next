@@ -178,6 +178,7 @@ fun CouiExternalDevicesPage(
                     negative = DialogButtonBarAction(stringResource(R.string.cext_cancel)) { dismissConnect() },
                     positive = DialogButtonBarAction(
                         stringResource(R.string.cext_connect_remember),
+                        recommended = true,
                         enabled = chosen != null && family != ExternalFamily.UNKNOWN && family.supportsConnection && secretValid,
                     ) {
                         val device = candidate
@@ -194,9 +195,8 @@ fun CouiExternalDevicesPage(
                 onDismissRequest = { forgetCandidate = null },
             ) {
                 DialogButtonBar(
-                    negative = null,
-                    positive = DialogButtonBarAction(stringResource(R.string.cext_keep)) { forgetCandidate = null },
-                    neutral = DialogButtonBarAction(stringResource(R.string.cext_forget)) {
+                    negative = DialogButtonBarAction(stringResource(R.string.cext_keep)) { forgetCandidate = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.cext_forget), recommended = true) {
                         val forgotten = forgetCandidate
                         forgetCandidate = null
                         if (forgotten != null && controller.state.value.remembered?.id == forgotten.id) controller.forget()

@@ -157,8 +157,10 @@ fun CouiHomePage(
     onDarkChanged: (Boolean) -> Unit = {},
     themeMode: String = "system",
     accentKey: String = "blue",
+    monetEnabled: Boolean = false,
     onThemeModeChanged: (String) -> Unit = {},
     onAccentChanged: (String) -> Unit = {},
+    onMonetChanged: (Boolean) -> Unit = {},
     active: Boolean = true,
     topTip: (@Composable () -> Unit)? = null,
     externalDevices: ExternalDevicesState = ExternalDevicesState(),
@@ -256,7 +258,9 @@ fun CouiHomePage(
     val fallbackImageUrl = imageUrl.takeIf { styleResolved && styleChoice?.hasVisual != true }.orEmpty()
     var image by remember(identity, fallbackImageUrl) { mutableStateOf(HomeVehicleImageCache.peek(fallbackImageUrl)) }
     var imageLoading by remember(identity, fallbackImageUrl) { mutableStateOf(fallbackImageUrl.isNotBlank() && image == null) }
-    var sending by remember(repository) { mutableStateOf(false) }
+    val controlRequests by repository.controlRequests.collectAsState()
+    val sending = controlRequests.isNotEmpty()
+    var preparingConfirmation by remember(repository) { mutableStateOf(false) }
     var selecting by remember(repository) { mutableStateOf(false) }
     var confirmation by remember(repository) { mutableStateOf<HomeConfirmation?>(null) }
     var localIdentityEpoch by remember(repository) { mutableStateOf(0L) }
@@ -324,7 +328,7 @@ fun CouiHomePage(
     // headLock/headLockState 为真表示整车已关锁，此时应提供「解锁」；否则提供「上锁」。
     val locked = homeTruthy(home, "headLock", "headLockState")
     val seatVisibility = rememberHomeSeatVisibility(vehicle?.vin.orEmpty(), state.demo)
-    val controls = CouiRemoteControlPolicy.evaluate(state, busy, seatVisibility.hidesOpenAction)
+    val controls = CouiRemoteControlPolicy.evaluate(vehicle?.vin.orEmpty(), controlRequests)
     val hornCommand = HomeCommand("horn", R.string.home_horn, COUIIcons.SearchDevice, controls.horn)
     val loudCommand = HomeCommand("loud", R.string.home_loud, COUIIcons.VolumeUp, controls.horn)
     val lockCommand = if (locked) HomeCommand("unlock", R.string.home_unlock, COUIIcons.Unlock, controls.lock)
@@ -367,9 +371,10 @@ fun CouiHomePage(
     // 统一 helper 负责令牌、跨帧翻转和等待空闲；业务 busy 不再直接驱动手势状态。
     val (refreshing, onPullRefresh) = rememberCouiPullRefresh(busy) { refresh() }
     fun confirm(command: HomeCommand) {
-        if (busy || !command.allowed || vehicle == null || account == null || owner == null) return
+        if (preparingConfirmation || confirmation != null || vehicle == null || account == null) return
+        if (!CouiRemoteControlPolicy.evaluate(vehicle.vin, repository.controlRequests.value).allows(command.action)) return
         val epoch = localIdentityEpoch
-        selecting = true
+        preparingConfirmation = true
         scope.launch {
             try {
                 val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
@@ -380,7 +385,7 @@ fun CouiHomePage(
                 confirmation = HomeConfirmation(command, identity, captured, vehicleName, accountName, ownerName)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result)) }
-            finally { selecting = false }
+            finally { preparingConfirmation = false }
         }
     }
     val voltageText = homeUnit(voltage, R.string.home_unit_v)
@@ -485,6 +490,7 @@ fun CouiHomePage(
                 val expected = speedLimitRequest
                 io.github.suqi8.coui.kmp.basic.LoadingButton(
                     text = stringResource(R.string.cui_home_speed_enable), isLoading = enablingSpeedLimit,
+                    colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.textButtonColorsPrimary(),
                     enabled = expected != null && !state.demo,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     onClick = {
@@ -548,7 +554,7 @@ fun CouiHomePage(
                     if (route != null) onOpen(route)
                 },
             ) {
-                // 原版 themeSheet 三段：外观模式（跟随系统/浅色/深色）+ 主题色色板 + 个性化两卡。
+                // 三段设置：外观模式与莫奈开关、主题色、个性化。
                 PreferenceCategory(title = stringResource(R.string.home_theme_mode))
                 SegmentButton(
                     items = listOf(
@@ -564,8 +570,18 @@ fun CouiHomePage(
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp),
                 )
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    CardListGroup { item {
+                        SwitchPreference(
+                            title = stringResource(R.string.home_theme_monet),
+                            summary = stringResource(R.string.home_theme_monet_hint),
+                            checked = monetEnabled,
+                            onCheckedChange = onMonetChanged,
+                        )
+                    } }
+                }
                 PreferenceCategory(title = stringResource(R.string.home_theme_color))
-                // 主题色改为下拉选择器（用户要求），10 个预设，选中即驱动 keyColor 全站换色。
+                // 取色来源独立于莫奈开关，关闭时仍驱动全站强调色。
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                     CardListGroup { item {
                         CouiAccentDropdown(accentKey) { picked ->
@@ -600,21 +616,10 @@ fun CouiHomePage(
             // 顶栏车辆切换弹出的选择框（原网页 vswitch → 车辆列表弹层）。
             // 列表内容按「车辆显示」偏好过滤（APP 设置里选）：
             //  · 分离模式（separate，默认）：只列当前账号自己的车；
-            //  · 聚合模式（aggregate）：列出所有账号的车，但车主车优先、共享车靠后；
-            //    只要有车主车可列就不再显示共享车（用户口径：「优先显示车主车辆，不显示共享车车辆」）。
+            //  · 聚合模式（aggregate）：同 VIN 只显示一次，车主优先；没有车主的共享车仍显示。
             // 页级订阅 coui_ui；设置页改 acc_mode 后列表立即按新口径重算。
             val pickerVehicles = remember(state.vehicles, state.currentAccountId, displayMode) {
-                val owned = state.vehicles.filter { vehicle -> !vehicle.isSharedVehicle() }
-                val shared = state.vehicles.filter { vehicle -> vehicle.isSharedVehicle() }
-                if (displayMode == "aggregate") {
-                    // 聚合：所有账号的车，车主车优先；有车主车时不再列共享车。
-                    owned.takeIf { it.isNotEmpty() } ?: shared
-                } else {
-                    // 分离：只列当前账号的车，但**车主车与共享车都要列**（之前把共享车过滤掉了，
-                    // 两辆车的账号只显示一辆）。车主车排前面。
-                    val mine = state.vehicles.filter { it.ownerAccountId == state.currentAccountId }
-                    mine.filter { !it.isSharedVehicle() } + mine.filter { it.isSharedVehicle() }
-                }
+                state.vehiclePickerVehicles(aggregate = displayMode == "aggregate")
             }
             CouiBottomSheet(
                 show = vehiclePicker,
@@ -629,18 +634,18 @@ fun CouiHomePage(
                             item { BasicComponent(summary = stringResource(R.string.home_no_vehicle)) }
                         }
                         pickerVehicles.forEach { item ->
-                            item(key = item.vin) {
+                            item(key = item.ownerAccountId to item.vin) {
                                 // 车辆选择没有编辑需求，用不带 divider 的勾选行（用户要求）；
                                 // 点整行即选中，勾选圈同步反映当前车辆。
                                 MarkPreference(
-                                    checked = item.vin == state.selectedVin,
+                                    checked = item.vin == state.selectedVin && item.ownerAccountId == state.vehicle?.ownerAccountId,
                                     onClick = {
-                                        if (item.vin != state.selectedVin && !busy) {
+                                        if ((item.vin != state.selectedVin || item.ownerAccountId != state.vehicle?.ownerAccountId) && !busy) {
                                             vehiclePicker = false
                                             confirmation = null
                                             selecting = true
                                             scope.launch {
-                                                try { repository.selectVehicle(item.vin) }
+                                                try { repository.selectVehicle(item.vin, item.ownerAccountId) }
                                                 catch (cancelled: CancellationException) { throw cancelled }
                                                 catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_refresh_failed)) }
                                                 finally { selecting = false }
@@ -720,14 +725,14 @@ fun CouiHomePage(
                 show = frozen != null,
                 title = frozen?.let { stringResource(R.string.home_control_confirm, stringResource(it.command.title)) },
                 summary = frozen?.let { stringResource(R.string.home_control_body, it.vehicleName, it.accountName, it.ownerName) },
-                onDismissRequest = { if (!sending) confirmation = null },
+                onDismissRequest = { confirmation = null },
             ) {
                 DialogButtonBar(
-                    negative = DialogButtonBarAction(stringResource(R.string.home_cancel), enabled = !sending) { confirmation = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.home_confirm), enabled = frozen != null && !busy) {
+                    negative = DialogButtonBarAction(stringResource(R.string.home_cancel)) { confirmation = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.home_confirm), recommended = true,
+                        enabled = frozen != null && controls.allows(frozen.command.action)) {
                         val pending = confirmation ?: return@DialogButtonBarAction
                         confirmation = null
-                        sending = true
                         scope.launch {
                             try {
                                 val currentState = repository.state.value
@@ -737,8 +742,7 @@ fun CouiHomePage(
                                         NativeStore.sameVehicle(context, pending.session) && homeNativeMatches(now, currentState) &&
                                         (pending.command.action != "seat" || !NativeStore.hideSeatCushionFor(context, now.vin))
                                 }
-                                if (!matches || pending.identity != homeIdentity(repository.state.value) ||
-                                    !CouiRemoteControlPolicy.evaluate(repository.state.value).allows(pending.command.action)) {
+                                if (!matches || pending.identity != homeIdentity(repository.state.value)) {
                                     snackbar.showSnackbar(context.getString(R.string.home_control_stale))
                                     return@launch
                                 }
@@ -750,7 +754,12 @@ fun CouiHomePage(
                                     return@launch
                                 }
                                 if (!reply.ok || reply.data == false) {
-                                    snackbar.showSnackbar(context.getString(R.string.coui_request_failed))
+                                    val message = when (reply.code) {
+                                        "CONTROL_PENDING" -> R.string.coui_control_pending
+                                        "CONTROL_TIMEOUT" -> R.string.coui_control_timeout
+                                        else -> R.string.coui_request_failed
+                                    }
+                                    snackbar.showSnackbar(context.getString(message))
                                     return@launch
                                 }
                                 val before = repository.state.value.responses["vehicle_home"]
@@ -764,7 +773,6 @@ fun CouiHomePage(
                                     R.string.home_control_readback else R.string.home_control_unconfirmed))
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.home_control_unknown_result)) }
-                            finally { sending = false }
                         }
                     },
                 )
@@ -977,7 +985,7 @@ fun CouiHomePage(
                     HomeControlButton(
                         title = stringResource(hornCommand.title),
                         icon = hornCommand.icon,
-                        enabled = hornCommand.allowed && !busy,
+                        enabled = hornCommand.allowed,
                         onClick = { confirm(hornCommand) },
                         onLongClick = { confirm(loudCommand) },
                         modifier = Modifier.weight(1f),
@@ -985,14 +993,14 @@ fun CouiHomePage(
                     HomeControlButton(
                         title = stringResource(lockCommand.title),
                         icon = lockCommand.icon,
-                        enabled = lockCommand.allowed && !busy,
+                        enabled = lockCommand.allowed,
                         onClick = { confirm(lockCommand) },
                         modifier = Modifier.weight(1f),
                     )
                     if (!seatVisibility.hidesOpenAction) HomeControlButton(
                         title = stringResource(seatCommand.title),
                         icon = seatCommand.icon,
-                        enabled = seatCommand.allowed && !busy,
+                        enabled = seatCommand.allowed,
                         onClick = { confirm(seatCommand) },
                         modifier = Modifier.weight(1f),
                     )
@@ -1600,10 +1608,6 @@ private fun homeRideDays(ride: org.json.JSONObject): List<Pair<String, Double>> 
         java.time.format.DateTimeFormatter.ofPattern("d").format(date) to km
     }
 }
-
-/** 共享车判定：车辆清单里 sharedFlag 为 1/true 表示「别人分享给我的车」。 */
-internal fun CouiVehicle.isSharedVehicle(): Boolean =
-    raw.optString("sharedFlag") in setOf("1", "true") || raw.optBoolean("shared", false)
 
 /** 车辆清单自带的车型文案：真实字段是 vehicleType / typeName / type，缺了返回空串。 */
 internal fun CouiVehicle.vehicleModelText(): String =

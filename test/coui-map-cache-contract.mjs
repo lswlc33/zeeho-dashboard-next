@@ -33,8 +33,35 @@ const put = (file,text) => { const target=path.join(temp,file);mkdirSync(path.di
 const javaFiles = Object.entries(jsonStubs).map(([file,text])=>put(file,text));
 javaFiles.push(put('androidx/annotation/WorkerThread.java','package androidx.annotation; public @interface WorkerThread {}'));
 const images = put('MapBoundary.kt',String.raw`package android.graphics
-class Bitmap(val width:Int=256,val height:Int=256) { fun recycle() {} }
-object BitmapFactory { @JvmStatic fun decodeStream(input:java.io.InputStream):Bitmap? { val size=input.readBytes().toString(Charsets.UTF_8).toIntOrNull() ?: return null; return Bitmap(size,size) } }
+// Synthetic decoder: records pixel-decode calls, never allocates a width*height pixel buffer.
+// Options emulates only the bounds/size contract; this does not validate Android codecs.
+class Bitmap(val width:Int=256,val height:Int=256) {
+    var isRecycled=false; private set
+    var recycleCalls=0; private set
+    init { created.add(this); onCreated?.invoke(this) }
+    fun recycle() { recycleCalls++; check(!isRecycled); isRecycled=true }
+    companion object { val created=mutableListOf<Bitmap>(); var onCreated:((Bitmap)->Unit)?=null }
+}
+object BitmapFactory {
+    class Options { var inJustDecodeBounds=false; var inScaled=true; var outWidth=-1; var outHeight=-1 }
+    var boundsDecodes=0
+    var pixelDecodes=0
+    fun reset() { boundsDecodes=0; pixelDecodes=0; Bitmap.onCreated=null; Bitmap.created.clear() }
+    private fun decode(data:ByteArray,offset:Int,length:Int,options:Options?):Bitmap? {
+        val header=String(data,offset,minOf(length,96),Charsets.UTF_8).substringBefore('|').trim()
+        val parts=header.split(',').mapNotNull { it.toIntOrNull() }
+        val dims=when(parts.size) { 1 -> listOf(parts[0],parts[0],parts[0],parts[0]); 4 -> parts; else -> emptyList() }
+        if(options?.inJustDecodeBounds == true) {
+            boundsDecodes++
+            options.outWidth=dims.getOrElse(0){-1}; options.outHeight=dims.getOrElse(1){-1}
+            return null
+        }
+        pixelDecodes++
+        return if(dims.size==4) Bitmap(dims[2],dims[3]) else null
+    }
+    @JvmStatic fun decodeStream(input:java.io.InputStream):Bitmap? = input.readBytes().let { decode(it,0,it.size,null) }
+    @JvmStatic fun decodeByteArray(data:ByteArray,offset:Int,length:Int,options:Options?=null):Bitmap? = decode(data,offset,length,options)
+}
 `);
 const identity = put('IdentityBoundary.kt',String.raw`package io.github.lswlc33.zeehowebnext
 fun mapDarkenedCopy(src:android.graphics.Bitmap)=android.graphics.Bitmap(src.width,src.height)
@@ -48,7 +75,7 @@ assert.doesNotMatch(canvas, /staticShot|AmapStaticMap|STATIC_DEBOUNCE/);
 assert.ok(canvas.includes('CouiMapTileGeometry.zoom(provider, zoom)'));
 assert.ok(canvas.includes('CouiMapTileRequest(provider, tile.z, tile.x, tile.y, dark)'));
 assert.match(canvas, /couiMapGestures/);
-const providerSource=readFileSync(path.join(sourceDir,'CouiMapTiles.kt'),'utf8');
+const providerSource=readFileSync(path.join(sourceDir,'CouiMapTiles.kt'),'utf8').replace(/\r\n/g, '\n');
 const provider=put('MapProvider.kt', 'package io.github.lswlc33.zeehowebnext\n'+providerSource.slice(providerSource.indexOf('object CouiMapProvider {'),providerSource.indexOf('/**\n * 读取并订阅地图源')));
 const coordinates = map.match(/private fun mapNormX\([\s\S]*?(?=\n\/\*\*\n \* 两点都装进视野)/)?.[0];
 assert.ok(coordinates, 'Missing production Mercator helpers');
@@ -116,8 +143,11 @@ try {
   run(javac,['-J-Duser.language=en','-J-Duser.country=US','-encoding','UTF-8','-cp',gson,'-d',classes,...javaFiles]);
   const runtime=[classes,std,annotations,coroutines,gson].join(path.delimiter);
   run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',runtime,'-d',classes,
-    source,images,identity,geometry,provider,path.join(sourceDir,'CouiMapTileGeometry.kt'),path.join(sourceDir,'CouiMapInertia.kt'),path.join(sourceDir,'CouiMapTileSource.kt'),path.join(sourceDir,'CouiMapTileQueue.kt'),path.join(root,'test/CouiMapCacheContract.kt')]);
+    source,images,identity,geometry,provider,path.join(sourceDir,'CouiMapTileGeometry.kt'),path.join(sourceDir,'CouiMapInertia.kt'),path.join(sourceDir,'CouiMapTileSource.kt'),path.join(sourceDir,'CouiMapTileQueue.kt'),
+    ...(existsSync(path.join(sourceDir,'CouiMapImage.kt')) ? [path.join(sourceDir,'CouiMapImage.kt')] : []),
+    path.join(root,'test/CouiMapCacheContract.kt'),path.join(root,'test/CouiMapImageContract.kt')]);
   run(java,['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiMapCacheContractKt']);
+  run(java,['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiMapImageContractKt']);
 } finally {
   const resolved=path.resolve(temp);
   assert.equal(path.dirname(resolved),path.resolve(tmpdir()));

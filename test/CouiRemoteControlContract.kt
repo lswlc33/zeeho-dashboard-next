@@ -4,10 +4,11 @@ import android.content.Context
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 
-// 合成账号与车辆；不访问网络、账号存储或实车。
+// Synthetic accounts and vehicles only; no network, credential store, or real vehicle.
 private val active = CouiAccount("active_fixture", "synthetic_active", "active_uid")
 private val shared = CouiAccount("shared_fixture", "synthetic_shared", "shared_uid")
 private fun home() = JSONObject().put("onlineStatus", "ONLINE").put("supportNetworkUnlock", 1).put("supportUnlock", 0)
@@ -15,59 +16,40 @@ private fun capability(code: String, supported: Any = true) = JSONObject().put("
     .put("isSupport", supported).put("isSupportSetting", false)
 private fun capabilities() = JSONArray().put(capability("LOUDLY_SEARCH_CAR", "1"))
     .put(capability("OPEN_CUSHION", 1)).put(capability("ON_AND_OFF"))
-private fun state(sharedVehicle: Boolean = true, home: JSONObject = home(), items: Any = capabilities()): CouiState {
+private fun state(sharedVehicle: Boolean = true, vin: String = "SYNTHETIC_CONTROL_VIN"): CouiState {
     val route = if (sharedVehicle) shared else active
-    val vehicle = CouiVehicle("SYNTHETIC_CONTROL_VIN", "synthetic", route.id, JSONObject().put("sharedFlag", if (sharedVehicle) "1" else "0"))
+    val vehicle = CouiVehicle(vin, "synthetic", route.id, JSONObject().put("sharedFlag", if (sharedVehicle) "1" else "0"))
     return CouiState(accounts = listOf(active, shared), currentAccountId = active.id,
         vehicles = listOf(vehicle), selectedVin = vehicle.vin,
-        responses = mapOf("vehicle_home" to CouiReply(ok = true, data = home), "vehicle_set_items" to CouiReply(ok = true, data = items)))
+        responses = mapOf("vehicle_home" to CouiReply(ok = true, data = home()), "vehicle_set_items" to CouiReply(ok = true, data = capabilities())))
 }
 private val actions = listOf("horn", "loud", "lock", "unlock", "seat")
-private fun noControls(state: CouiState) = check(actions.none { CouiRemoteControlPolicy.evaluate(state).allows(it) })
+private fun request(vin: String, action: String) = checkNotNull(CouiRemoteControlPolicy.request(vin, action))
+private val waiting get() = request("SYNTHETIC_CONTROL_VIN", "horn")
+
 private fun policies() {
-    for (isShared in listOf(false, true)) {
-        val controls = CouiRemoteControlPolicy.evaluate(state(isShared))
-        check(actions.all { controls.allows(it) }) { "Owner/shared supported controls must be identical" }
-        check(!controls.allows("unregistered"))
+    val available = CouiRemoteControlPolicy.Availability()
+    check(available.horn && available.lock && available.seat)
+    check(!available.allows("unregistered"))
+    for (action in actions) {
+        val mapped = request("SYNTHETIC_CONTROL_VIN", action)
+        check(mapped.vin == "SYNTHETIC_CONTROL_VIN")
+        check(!CouiRemoteControlPolicy.evaluate("SYNTHETIC_CONTROL_VIN", setOf(mapped)).allows(action))
     }
-    println("PASS owner/shared numeric/string capabilities work despite isSupportSetting=false")
-    for (value in listOf(false, 0, "0", "false", "unexpected")) {
-        val disabled = home().put("openCushionFlag", value).put("loudlySearchCar", value)
-        val controls = CouiRemoteControlPolicy.evaluate(state(home = disabled))
-        check(!controls.seat && !controls.horn && controls.lock)
-    }
-    for (value in listOf(true, 1, "1", "TRUE")) {
-        check(CouiRemoteControlPolicy.evaluate(state(home = home().put("openCushionFlag", value))).seat)
-    }
-    check(!CouiRemoteControlPolicy.evaluate(state(home = home().put("supportNetworkUnlock", false).put("supportUnlock", false))).lock)
-    check(CouiRemoteControlPolicy.evaluate(state(home = home().put("supportNetworkUnlock", false).apply { remove("supportUnlock") })).lock)
-    check(!CouiRemoteControlPolicy.evaluate(state(home = home().put("supportNetworkUnlock", false).put("supportUnlock", false), items = JSONArray().put(capability("ON_AND_OFF", false)))).lock)
-    val advertised = home().put("homePagePermanentFunctionList", JSONArray().put(JSONObject().put("functionCode", "OPEN_CUSHION")))
-    check(CouiRemoteControlPolicy.evaluate(state(home = advertised, items = JSONArray())).seat)
-    check(!CouiRemoteControlPolicy.evaluate(state(home = advertised.put("openCushionFlag", false), items = JSONArray())).seat)
-    val unsupported = JSONArray().put(capability("OPEN_CUSHION", false)).put(capability("LOUDLY_SEARCH_CAR", "0"))
-    val rejected = CouiRemoteControlPolicy.evaluate(state(home = home().put("openCushionFlag", true).put("loudlySearchCar", true), items = unsupported))
-    check(!rejected.seat && !rejected.horn)
-    noControls(state(home = JSONObject(), items = JSONArray()))
-    val failedItems = state().copy(responses = state().responses + ("vehicle_set_items" to CouiReply(ok = false, data = capabilities())))
-    check(!CouiRemoteControlPolicy.evaluate(failedItems).seat && !CouiRemoteControlPolicy.evaluate(failedItems).horn)
-    println("PASS missing fields use confirmed capabilities; explicit unavailable and unsupported stay disabled")
-    for (offline in listOf("OFFLINE", "0", "false")) noControls(state(home = home().put("onlineStatus", offline)))
-    noControls(state().copy(busy = true)); noControls(state().copy(demo = true))
-    noControls(state().copy(accounts = listOf(active))); noControls(state().copy(currentAccountId = "missing"))
-    noControls(state().copy(accounts = listOf(active, shared.copy(token = ""))))
-    noControls(state().copy(responses = emptyMap()))
-    check(actions.none { CouiRemoteControlPolicy.evaluate(state(), busy = true).allows(it) })
-    val hidden = CouiRemoteControlPolicy.evaluate(state(), seatHidden = true)
-    check(!hidden.seat && hidden.horn && hidden.lock)
-    println("PASS offline/busy/demo/missing identity/no home stay disabled; seat visibility affects seat only")
+    check(request("SYNTHETIC_CONTROL_VIN", "horn") == request("SYNTHETIC_CONTROL_VIN", "loud"))
+    check(request("SYNTHETIC_CONTROL_VIN", "lock") == request("SYNTHETIC_CONTROL_VIN", "unlock"))
+    check(request("SYNTHETIC_CONTROL_VIN", "horn") != request("OTHER_SYNTHETIC_VIN", "horn"))
+    check(CouiRemoteControlPolicy.request("SYNTHETIC_CONTROL_VIN", "unknown") == null)
+    println("PASS button policy defaults enabled and maps only exact VIN/button pending keys")
 }
 
 private data class Fixture(val repository: CouiRepository, val state: MutableStateFlow<CouiState>, val calls: MutableList<CouiApi.Request>)
 private fun fixture(root: File, name: String, sharedVehicle: Boolean = true,
+    controlDeadlineMs: Long = 25_000,
     response: suspend (CouiApi.Request) -> CouiReply = { CouiReply(ok = true, data = true) }): Fixture {
     val calls = mutableListOf<CouiApi.Request>()
-    val repo = CouiRepository(Context(File(root, name)), CouiTransport { request -> calls += request; response(request) })
+    val repo = CouiRepository(Context(File(root, name)), CouiTransport { request -> calls += request; response(request) },
+        controlDeadlineMs = controlDeadlineMs)
     CouiRepository::class.java.getDeclaredField("initialized").apply { isAccessible = true }.setBoolean(repo, true)
     @Suppress("UNCHECKED_CAST")
     val mutable = CouiRepository::class.java.getDeclaredField("mutableState").apply { isAccessible = true }.get(repo) as MutableStateFlow<CouiState>
@@ -79,6 +61,10 @@ private fun mark(repo: CouiRepository, field: String) {
     val set = CouiRepository::class.java.getDeclaredField(field).apply { isAccessible = true }.get(repo) as MutableSet<String>
     set += shared.id
 }
+private suspend fun awaitWaiting(repo: CouiRepository, key: CouiRemoteControlPolicy.Request) {
+    withTimeout(2_000) { repo.controlRequests.first { key in it } }
+}
+
 fun main(args: Array<String>) = runBlocking {
     policies()
     val root = File(args.single())
@@ -89,16 +75,107 @@ fun main(args: Array<String>) = runBlocking {
         check(f.repository.control(action).ok)
         check(f.calls.map { it.endpoint.id } == expected.getValue(action))
         check(f.calls.all { it.token == if (isShared) shared.token else active.token })
+        check(f.repository.controlRequests.value.isEmpty())
         if (action == "seat") check(f.calls.single().body?.let { it.optString("commond") == "28" && it.optString("commondParam") == "1" && it.optString("vcu") == f.state.value.selectedVin } == true)
         if (action == "loud") check(f.calls.single().body?.optString("param") == "4")
     }
-    println("PASS all five remote actions use captured owner/shared route token and unchanged endpoint sequence")
+    println("PASS all five actions preserve owner/shared routes, payloads, and endpoint sequence")
+
+    // Same VIN/button requests are single-flight; separate buttons and vehicles do not block one another.
+    val firstEntered = CompletableDeferred<Unit>()
+    val releaseFirst = CompletableDeferred<Unit>()
+    val f = fixture(root, "same-button-pending") { firstEntered.complete(Unit); releaseFirst.await(); CouiReply(ok = true, data = true) }
+    val first = async { f.repository.control("horn") }
+    withTimeout(2_000) { firstEntered.await() }
+    awaitWaiting(f.repository, waiting)
+    val duplicate = f.repository.control("loud")
+    check(duplicate.code == "CONTROL_PENDING")
+    check(f.calls.size == 1)
+    releaseFirst.complete(Unit)
+    check(withTimeout(2_000) { first.await() }.ok)
+    check(f.repository.controlRequests.value.isEmpty())
+
+    val lockEntered = CompletableDeferred<Unit>()
+    val releaseLock = CompletableDeferred<Unit>()
+    val lockGroup = fixture(root, "lock-alias-pending") { lockEntered.complete(Unit); releaseLock.await(); CouiReply(ok = true, data = true) }
+    val lock = async { lockGroup.repository.control("lock") }
+    withTimeout(2_000) { lockEntered.await() }
+    awaitWaiting(lockGroup.repository, request("SYNTHETIC_CONTROL_VIN", "lock"))
+    check(lockGroup.repository.control("unlock").code == "CONTROL_PENDING")
+    check(lockGroup.calls.size == 1)
+    releaseLock.complete(Unit)
+    check(withTimeout(2_000) { lock.await() }.ok)
+    check(lockGroup.repository.controlRequests.value.isEmpty())
+
+    val gateHorn = CompletableDeferred<Unit>()
+    val gateLoud = CompletableDeferred<Unit>()
+    val enteredHorn = CompletableDeferred<Unit>()
+    val enteredSeat = CompletableDeferred<Unit>()
+    val independent = fixture(root, "independent-buttons") { apiRequest ->
+        when (apiRequest.endpoint.id) {
+            "car_cmd" -> { enteredHorn.complete(Unit); gateHorn.await() }
+            "set_property2" -> { enteredSeat.complete(Unit); gateLoud.await() }
+        }
+        CouiReply(ok = true, data = true)
+    }
+    val horn = async { independent.repository.control("horn") }
+    withTimeout(2_000) { enteredHorn.await() }
+    val seat = async { independent.repository.control("seat") }
+    withTimeout(2_000) { enteredSeat.await() }
+    val expectedPending = setOf(waiting, request("SYNTHETIC_CONTROL_VIN", "seat"))
+    withTimeout(2_000) { independent.repository.controlRequests.first { it == expectedPending } }
+    gateLoud.complete(Unit); gateHorn.complete(Unit)
+    check(withTimeout(2_000) { horn.await() }.ok && withTimeout(2_000) { seat.await() }.ok)
+    check(independent.repository.controlRequests.value.isEmpty())
+
+    val vinGate = CompletableDeferred<Unit>()
+    val vinEntered = CompletableDeferred<Unit>()
+    val byVin = fixture(root, "vehicle-isolation") { vinEntered.complete(Unit); vinGate.await(); CouiReply(ok = true, data = true) }
+    val oldVinRequest = async { byVin.repository.control("horn") }
+    withTimeout(2_000) { vinEntered.await() }
+    byVin.state.value = byVin.state.value.copy(selectedVin = "SYNTHETIC_OTHER_VIN", vehicleEpoch = 1)
+    val newVinRequest = request("SYNTHETIC_OTHER_VIN", "horn")
+    check(CouiRemoteControlPolicy.evaluate("SYNTHETIC_OTHER_VIN", byVin.repository.controlRequests.value).horn)
+    vinGate.complete(Unit)
+    check(!withTimeout(2_000) { oldVinRequest.await() }.ok)
+    check(byVin.repository.controlRequests.value.isEmpty())
+    check(byVin.calls.map { it.endpoint.id } == listOf("car_cmd"))
+    check(newVinRequest !in byVin.repository.controlRequests.value)
+    println("PASS single-flight, independent controls, VIN isolation, and stale second-step suppression")
+
+    // Pending key must clear on each terminal path.
+    val failed = fixture(root, "failed-cleanup") { CouiReply(ok = false, code = "FORBIDDEN", message = "synthetic denial") }
+    check(failed.repository.control("seat").code == "FORBIDDEN" && failed.repository.controlRequests.value.isEmpty())
+
+    val exceptionEntered = CompletableDeferred<Unit>()
+    val throwing = fixture(root, "exception-cleanup") { exceptionEntered.complete(Unit); throw IllegalStateException("synthetic transport exception") }
+    val thrown = async { runCatching { throwing.repository.control("seat") }.exceptionOrNull() }
+    withTimeout(2_000) { exceptionEntered.await() }
+    check(withTimeout(2_000) { thrown.await() } is Exception)
+    check(throwing.repository.controlRequests.value.isEmpty())
+
+    val timeoutEntered = CompletableDeferred<Unit>()
+    val timed = fixture(root, "timeout-cleanup", controlDeadlineMs = 50) { timeoutEntered.complete(Unit); awaitCancellation() }
+    check(timed.repository.control("seat").code == "CONTROL_TIMEOUT")
+    check(timeoutEntered.isCompleted && timed.repository.controlRequests.value.isEmpty())
+
+    val cancelEntered = CompletableDeferred<Unit>()
+    val cancelled = fixture(root, "cancel-cleanup") { cancelEntered.complete(Unit); awaitCancellation() }
+    val job = launch { cancelled.repository.control("seat") }
+    withTimeout(2_000) { cancelEntered.await() }
+    awaitWaiting(cancelled.repository, request("SYNTHETIC_CONTROL_VIN", "seat"))
+    job.cancelAndJoin()
+    check(cancelled.repository.controlRequests.value.isEmpty())
+    println("PASS pending key cleanup on reply failure, exception, timeout, and cancellation")
+
+    // Preserve the existing route, owner-credential, authentication, and stale-identity coverage.
     for (action in actions) for (failedStep in expected.getValue(action).indices) {
         var step = 0
         val f = fixture(root, "denied-$action-$failedStep") { if (step++ == failedStep) CouiReply(ok = true, data = false) else CouiReply(ok = true) }
         val reply = f.repository.control(action)
         check(!reply.ok && reply.data == false)
         check(f.calls.size == failedStep + 1)
+        check(f.repository.controlRequests.value.isEmpty())
     }
     for (action in actions) {
         val f = fixture(root, "forbidden-$action") { CouiReply(ok = false, code = "FORBIDDEN", message = "synthetic denial") }
@@ -111,8 +188,8 @@ fun main(args: Array<String>) = runBlocking {
         check(unavailable.repository.control(action).code == "ROUTE_UNAVAILABLE" && unavailable.calls.isEmpty())
         val stale = fixture(root, "cancelled-$action")
         check(!stale.repository.control(action, isCurrent = { false }).ok && stale.calls.isEmpty())
+        check(stale.repository.controlRequests.value.isEmpty())
     }
-    println("PASS each action preserves data=false/forbidden/auth/unavailable results and prevents cancelled sends")
     for (switch in listOf("account", "vehicle", "credentials")) {
         lateinit var f: Fixture
         f = fixture(root, "switch-$switch") {
@@ -124,6 +201,7 @@ fun main(args: Array<String>) = runBlocking {
             CouiReply(ok = true, data = true)
         }
         check(!f.repository.control("horn").ok && f.calls.size == 1)
+        check(f.repository.controlRequests.value.isEmpty())
     }
-    println("PASS account/vehicle/credential switch rejects late results and stops the remaining horn step")
+    println("PASS all five routes retain auth/owner/stale checks and stop late multi-step requests")
 }

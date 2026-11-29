@@ -486,6 +486,7 @@ private fun CouiBatterySettingsSheet(show: Boolean, repository: CouiRepository, 
         if (!valid || failed) Text(stringResource(if (failed) R.string.cb_save_failed else R.string.cb_invalid),
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = COUITheme.textStyles.bodyS)
         LoadingButton(text = stringResource(R.string.cb_save), isLoading = busy, enabled = valid && !state.demo,
+            colors = ButtonDefaults.textButtonColorsPrimary(),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), onClick = {
                 busy = true
                 scope.launch {

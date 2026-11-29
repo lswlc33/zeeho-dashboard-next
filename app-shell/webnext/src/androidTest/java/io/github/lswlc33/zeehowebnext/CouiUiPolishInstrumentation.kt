@@ -10,6 +10,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 
 /** 可复现页面截图矩阵；只允许独立uiprobe包，禁止操作真实账号、车辆或系统权限。 */
@@ -54,7 +55,10 @@ class CouiUiPolishInstrumentation : Instrumentation() {
             if (args.getString("mapGestures") == "true") captures += mapGestures(directory)
             if (args.getString("systemDialogs") == "true") captures += systemDialogs(directory)
             if (args.getString("notificationsAccent") == "true") captures += notificationsAccent(directory)
-            out.putString("stream", "PASS UI matrix: $captures screen captures; offline debug demo only; $directory")
+            val updateNotesEnabled = args.getString("updateNotes") == "true"
+            if (updateNotesEnabled) captures += updateNotes(directory)
+            val boundary = if (updateNotesEnabled) "offline update-manifest fixture; isolated debug package" else "offline debug demo only"
+            out.putString("stream", "PASS UI matrix: $captures screen captures; $boundary; $directory")
             finish(0, out)
         } catch (failure: Throwable) { out.putString("stream", "FAIL UI matrix: $failure"); finish(1,out) }
     }
@@ -110,6 +114,50 @@ class CouiUiPolishInstrumentation : Instrumentation() {
         (startActivitySync(Intent(targetContext, CouiUiProbeActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("screen", screen).putExtra("dark", dark)
             .putExtra("font", if (dark) 1.3f else 1f).apply(configure)) as CouiUiProbeActivity).also { waitForIdleSync() }
+
+    private fun updateNotes(directory: File): Int {
+        // Only this isolated test process substitutes HTTPS; production parser/package checks remain active.
+        val manifest = java.util.concurrent.atomic.AtomicReference(ByteArray(0))
+        java.net.URL.setURLStreamHandlerFactory { protocol ->
+            if (protocol != "https") null else object : java.net.URLStreamHandler() {
+                override fun openConnection(url: java.net.URL): java.net.URLConnection {
+                    check(url.path.endsWith("/app/version3.json")) { "Offline notes fixture rejects non-manifest requests" }
+                    val bytes = manifest.get()
+                    return object : java.net.HttpURLConnection(url) {
+                        override fun connect() {}
+                        override fun disconnect() {}
+                        override fun usingProxy() = false
+                        override fun getResponseCode() = 200
+                        override fun getContentLengthLong() = bytes.size.toLong()
+                        override fun getInputStream() = java.io.ByteArrayInputStream(bytes)
+                    }
+                }
+            }
+        }
+        val notes = "Synthetic release note one.\nSynthetic release note two.\nSynthetic release note three."
+        for (hasUpdate in listOf(false, true)) for (dark in listOf(false, true)) {
+            manifest.set(org.json.JSONObject().put("versionCode", BuildConfig.VERSION_CODE + if (hasUpdate) 1 else 0)
+                .put("versionName", "Synthetic update").put("packageName", targetContext.packageName)
+                .put("notes", notes).toString().toByteArray(Charsets.UTF_8))
+            val page = launchProbe("update", dark)
+            try {
+                tapProbe(page.probeText(R.string.cuu_check))
+                val action = if (hasUpdate) R.string.cuu_download else R.string.cuu_latest
+                awaitProbe("Fixture update check did not finish", 10_000) { probeNode(page.probeText(action)) != null }
+                fun notesVisible() = probeNodes().any { it.isVisibleToUser && it.text?.toString() == notes }
+                repeat(6) {
+                    if (!notesVisible()) {
+                        probeNodes().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        Thread.sleep(200)
+                    }
+                }
+                check(notesVisible()) { "Full inline release notes are not visible" }
+                check(probeNode(page.probeText(R.string.cuu_notes)) != null) { "Inline release-notes heading missing" }
+                saveProbeImage(directory, "update-notes-${if (hasUpdate) "new" else "latest"}-${if (dark) "dark-large" else "light"}")
+            } finally { runOnMainSync { page.finish() } }
+        }
+        return 4
+    }
 
     private fun navigationFeedback(directory: File): Int {
         val message = "Offline navigation feedback"
@@ -443,7 +491,15 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 val intro = welcome.probeText(R.string.cuu_welcome_body)
                 val confirm = welcome.probeText(R.string.cuu_welcome_continue)
                 awaitProbe("User statement is missing") { probeNode(intro) != null && probeNode(confirm) != null }
-                check(probeNode(welcome.probeText(R.string.cuu_permission_network)) != null)
+                for (permission in listOf(
+                    R.string.cuu_permission_network, R.string.cuu_permission_nearby,
+                    R.string.cuu_permission_location, R.string.cuu_permission_notifications,
+                    R.string.cuu_permission_projection, R.string.cuu_permission_microphone,
+                )) {
+                    check(probeNode(welcome.probeText(permission)) == null) {
+                        "Permission details are absent from the declaration"
+                    }
+                }
                 sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 tapAt(welcome.resources.displayMetrics.widthPixels / 2, 32)
                 check(probeNode(confirm) != null && welcome.dialogResult == null) { "Welcome can be skipped" }
@@ -451,28 +507,84 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 tapProbe(confirm)
                 awaitProbe("User statement did not confirm") { welcome.dialogResult == true }
             } finally { runOnMainSync { welcome.finish() } }
-            val notice = launchProbe("announcement", dark)
+            val longTitle = "离线合成公告标题：验证大字体下的多行排版，以及长标题尾部仍然可以完整阅读"
+            val notice = launchProbe("announcement", dark) {
+                if (dark) {
+                    putExtra("noticeTitle", longTitle)
+                    putExtra("noticeText", "离线合成正文，用于验证长内容滚动时，取消和确认按钮仍然可见。".repeat(30))
+                }
+            }
             try {
                 val remember = notice.probeText(R.string.cuu_notice_remember)
-                awaitProbe("Announcement checkbox missing") { probeNode(remember) != null }
+                val confirm = notice.probeText(R.string.cuu_notice_done)
+                val cancel = notice.probeText(android.R.string.cancel)
+                awaitProbe("Announcement checkbox or actions missing") {
+                    probeNode(remember) != null && probeNode(confirm) != null && probeNode(cancel) != null
+                }
+                tapAt(notice.resources.displayMetrics.widthPixels / 2, 32)
+                check(probeNode(remember) != null && notice.dialogResult == null) { "Outside tap dismissed announcement" }
+                val cancelBounds = bounds(checkNotNull(probeNode(cancel)))
+                val confirmBounds = bounds(checkNotNull(probeNode(confirm)))
+                val navigation = WindowInsetsCompat.toWindowInsetsCompat(
+                    checkNotNull(notice.window.decorView.rootWindowInsets),
+                ).getInsets(WindowInsetsCompat.Type.navigationBars())
+                val safeBounds = Rect(navigation.left, navigation.top,
+                    notice.resources.displayMetrics.widthPixels - navigation.right,
+                    notice.resources.displayMetrics.heightPixels - navigation.bottom)
+                check(safeBounds.contains(cancelBounds) && safeBounds.contains(confirmBounds)) {
+                    "Announcement footer overlaps navigation bars: $cancelBounds / $confirmBounds / $safeBounds"
+                }
+                if (dark) {
+                    val titleBounds = bounds(checkNotNull(probeNode(longTitle)))
+                    check(titleBounds.height() > confirmBounds.height()) { "Long announcement title did not wrap" }
+                }
+                check(if (cancelBounds.bottom > confirmBounds.top && confirmBounds.bottom > cancelBounds.top)
+                    cancelBounds.right <= confirmBounds.left else confirmBounds.bottom <= cancelBounds.top) {
+                    "Announcement actions must put Cancel before the trailing Main action: $cancelBounds / $confirmBounds"
+                }
                 tapProbe(remember)
                 saveProbeImage(directory, "system-notice-$suffix"); captures++
-                tapProbe(notice.probeText(R.string.cuu_notice_done))
+                tapProbe(confirm)
                 awaitProbe("Announcement did not return the checkbox selection") { notice.dialogResult == true }
             } finally { runOnMainSync { notice.finish() } }
+            for (cancelByBack in listOf(false, true)) {
+                val dismissed = launchProbe("announcement", dark)
+                try {
+                    val remember = dismissed.probeText(R.string.cuu_notice_remember)
+                    awaitProbe("Announcement dismissal probe missing") { probeNode(remember) != null }
+                    tapProbe(remember)
+                    if (cancelByBack) sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    else tapProbe(dismissed.probeText(android.R.string.cancel))
+                    awaitProbe("Announcement did not close through Cancel/Back") { probeNode(remember) == null }
+                    check(dismissed.dialogResult == null) { "Cancel/Back committed announcement preference" }
+                } finally { runOnMainSync { dismissed.finish() } }
+            }
 
+            targetContext.getSharedPreferences("coui_update", android.content.Context.MODE_PRIVATE).edit().clear().commit()
             val line = launchProbe("update", dark)
             try {
+                val sources = listOf(
+                    R.string.cuu_route_cloudflare, R.string.cuu_route_github_file, R.string.cuu_route_github_page,
+                    R.string.cuu_route_ghfast, R.string.cuu_route_ghproxy, R.string.cuu_route_jsdelivr,
+                ).map(line::probeText)
                 tapProbe(line.probeText(R.string.cuu_source))
-                awaitProbe("Update channel list did not show both channels") {
-                    probeNode(line.probeText(R.string.cuu_github)) != null && probeNode(line.probeText(R.string.cuu_cf)) != null
+                awaitProbe("Update source list did not show every flat route") {
+                    sources.all { probeNode(it) != null }
                 }
-                check(probeNodes().any { it.className?.toString()?.endsWith("RadioButton") == true && it.isChecked }) {
-                    "Active update channel is not marked with a radio button"
+                // COUI also exposes a decorative RadioButton child without checkable state.
+                val radios = probeNodes().filter {
+                    it.isVisibleToUser && it.isCheckable && it.className?.toString()?.endsWith("RadioButton") == true
                 }
                 saveProbeImage(directory, "system-update-sources-$suffix"); captures++
+                check(radios.size == sources.size && radios.first().isChecked && radios.drop(1).none { it.isChecked }) {
+                    "Cloudflare must be the only initially selected update source; states=${radios.map { it.isChecked }}"
+                }
+                val sourceTops = sources.map { bounds(checkNotNull(probeNode(it))).top }
+                check(sourceTops.zipWithNext().all { (first, second) -> first < second }) {
+                    "Update sources must keep Cloudflare, official files, then mirrors in visual order"
+                }
                 sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                awaitProbe("Update channel list did not close") { probeNode(line.probeText(R.string.cuu_cf)) == null }
+                awaitProbe("Update source list did not close") { probeNode(sources[1]) == null }
             } finally { runOnMainSync { line.finish() } }
 
             val progress = launchProbe("update_progress", dark)

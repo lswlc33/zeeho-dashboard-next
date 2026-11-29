@@ -34,7 +34,7 @@ import java.time.format.DateTimeFormatter
  * A successful write is an API acknowledgement, not proof that the vehicle executed it.
  */
 class CouiRepository internal constructor(context: Context, private val api: CouiTransport,
-    private val refreshDeadlineMs: Long = 25_000) {
+    private val refreshDeadlineMs: Long = 25_000, private val controlDeadlineMs: Long = 25_000) {
     constructor(context: Context) : this(context, CouiApi())
     private val app = context.applicationContext
     private val storage = CouiAccountStorage(app)
@@ -46,6 +46,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private var authHydration: Job? = null
     private val mutableState = MutableStateFlow(CouiState())
     val state: StateFlow<CouiState> = mutableState.asStateFlow()
+    private val mutableControlRequests = MutableStateFlow<Set<CouiRemoteControlPolicy.Request>>(emptySet())
+    internal val controlRequests: StateFlow<Set<CouiRemoteControlPolicy.Request>> = mutableControlRequests.asStateFlow()
     private var initialized = false
     private var storageBroken = false
     private var accountEpoch = 0L
@@ -81,14 +83,14 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     val (loaded, restored) = withContext(Dispatchers.IO) {
                         CouiMigrationStore.recover(app)
                         val saved = storage.load()
-                        saved to restoreCouiRoutes(app, saved.accounts)
+                        saved to (saved.vehicles ?: restoreCouiRoutes(app, saved.accounts))
                     }
                     commitCouiState {
                         // 先恢复上次已验证且凭据仍完全一致的路由，离线刷新不能把原生选车清空。
                         // 云写入口保持关闭，直到本次列表查询成功；退出/删号不会使用这个恢复路径。
                         unavailableRoutes.addAll(loaded.accounts.map { it.id })
                         mutableState.value = CouiState(accounts = loaded.accounts, currentAccountId = loaded.activeId,
-                            vehicles = restored, selectedVin = loaded.selectedVin)
+                            vehicles = restored, selectedVin = loaded.selectedVin, selectedVehicleAccountId = loaded.selectedVehicleAccountId)
                         initialized = true
                         advanceAccountLocked()
                         syncNativeLocked()
@@ -98,8 +100,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 } catch (_: Exception) {
                     storageBroken = true
                     initialized = true
+                    // 读取失败不等于空账号；保留账号池和原生会话供恢复。
                     mutableState.value = CouiState(error = "账号私有存储无法读取；已保留原文件，请勿清除应用数据")
-                    syncNativeLocked()
                 }
             }
         }
@@ -162,7 +164,9 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     val vehicles = mergeVehicles(old.vehicles.filterNot { it.ownerAccountId == account.id } + parseVehicles(verified.vehicles, account.id), accounts)
                     val next = old.copy(accounts = accounts, currentAccountId = old.currentAccountId.ifEmpty { account.id },
                         vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } }
-                            ?: vehicles.firstOrNull()?.vin.orEmpty(), error = "", responses = emptyMap())
+                            ?: vehicles.firstOrNull()?.vin.orEmpty(), error = "", responses = emptyMap()).let {
+                        it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
+                    }
                     commitCouiState {
                         persistLocked(next)
                         failedCredentials.remove(account.id)
@@ -210,7 +214,9 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 vehicles = mergeVehicles(vehicles, accounts)
                 val next = old.copy(accounts = accounts.toList(), currentAccountId = old.currentAccountId.ifEmpty { accounts.first().id },
                     vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } }
-                        ?: vehicles.firstOrNull()?.vin.orEmpty(), responses = emptyMap(), error = "")
+                        ?: vehicles.firstOrNull()?.vin.orEmpty(), responses = emptyMap(), error = "").let {
+                    it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
+                }
                 commitCouiState {
                     persistLocked(next)
                     verified.forEach { entry -> accounts.firstOrNull { it.token == entry.token }?.let { failedCredentials.remove(it.id) } }
@@ -239,11 +245,15 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     val result = withContext(NonCancellable + Dispatchers.IO) {
                         CouiMigrationStore.apply(app, plan, merged.snapshot, merged.ids, storage)
                     }
-                    val restored = withContext(Dispatchers.IO) { restoreCouiRoutes(app, merged.snapshot.accounts) }
+                    val restored = withContext(Dispatchers.IO) {
+                        (merged.snapshot.vehicles.orEmpty() + restoreCouiRoutes(app, merged.snapshot.accounts))
+                            .distinctBy { it.ownerAccountId to it.vin }
+                    }
                     failedCredentials.clear(); unavailableRoutes.clear()
                     unavailableRoutes.addAll(merged.snapshot.accounts.map { it.id })
                     mutableState.value = CouiState(accounts = merged.snapshot.accounts,
                         currentAccountId = merged.snapshot.activeId, vehicles = restored, selectedVin = merged.snapshot.selectedVin,
+                        selectedVehicleAccountId = merged.snapshot.selectedVehicleAccountId,
                         accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
                     syncNativeLocked()
                     result
@@ -283,18 +293,19 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 // 等 refresh 回来后再由 refreshVehicleLists 兜底成第一辆。
                 val target = if (followVehicle) old.vehicles
                     .filter { it.ownerAccountId == id }
-                    .sortedBy { if (it.raw.optString("sharedFlag") in setOf("1", "true")) 1 else 0 }
-                    .firstOrNull()?.vin else null
+                    .sortedBy { if (it.isSharedVehicle()) 1 else 0 }
+                    .firstOrNull() else null
                 val next = old.copy(
                     currentAccountId = id,
-                    selectedVin = target ?: old.selectedVin,
+                    selectedVin = target?.vin ?: old.selectedVin,
+                    selectedVehicleAccountId = (target ?: old.vehicle)?.ownerAccountId.orEmpty(),
                     responses = emptyMap(),
                     error = "",
                 )
                 commitCouiState {
                     persistLocked(next)
                     advanceAccountLocked()
-                    if (target != null && target != old.selectedVin) advanceVehicleLocked()
+                    if (target != null && (target.vin != old.selectedVin || target.ownerAccountId != old.vehicle?.ownerAccountId)) advanceVehicleLocked()
                     mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch, busy = false)
                     syncNativeLocked()
                 }
@@ -315,14 +326,16 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 val next = old.copy(accounts = accounts,
                     currentAccountId = old.currentAccountId.takeIf { current -> accounts.any { it.id == current } } ?: accounts.firstOrNull()?.id.orEmpty(),
                     vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } } ?: vehicles.firstOrNull()?.vin.orEmpty(),
-                    responses = emptyMap(), error = "")
+                    responses = emptyMap(), error = "").let {
+                    it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
+                }
                 commitCouiState {
                     persistLocked(next)
                     failedCredentials.remove(id)
                     unavailableRoutes.remove(id)
-                    // 被删账号名下的车辆不会再出现，但它们的样式选择与本机素材会一直留在私有目录
-                    //（最多几十 MB）。这里按 VIN 一并清掉，避免「重新添加同 VIN 时旧立绘静默复活」。
-                    val removedVins = old.vehicles.filter { it.ownerAccountId == id }.map { it.vin }
+                    // 样式与素材按 VIN 保存；同车仍关联其他账号时必须保留。
+                    val removedVins = old.vehicles.filter { it.ownerAccountId == id && vehicles.none { remaining -> remaining.vin == it.vin } }
+                        .map { it.vin }.distinct()
                     withContext(Dispatchers.IO) {
                         removedVins.forEach { vin ->
                             runCatching { CouiVehicleStyle.clear(app, vin) }
@@ -339,15 +352,17 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         refresh()
     }
 
-    suspend fun selectVehicle(vin: String) {
+    suspend fun selectVehicle(vin: String, ownerAccountId: String? = null) {
         if (state.value.demo) return
         ensureInitialized()
         guardedMutation {
             mutex.withLock {
                 val old = mutableState.value
-                if (old.vehicles.none { it.vin == vin }) throw Rejected("车辆不在已验证的账号列表中")
-                if (old.selectedVin == vin) return@withLock
-                val next = old.copy(selectedVin = vin,
+                val target = if (ownerAccountId != null) old.vehicles.firstOrNull { it.vin == vin && it.ownerAccountId == ownerAccountId }
+                    else old.vehicles.filter { it.vin == vin }.minByOrNull { if (it.isSharedVehicle()) 1 else 0 }
+                if (target == null) throw Rejected("车辆不在已验证的账号列表中")
+                if (old.selectedVin == vin && old.vehicle?.ownerAccountId == target.ownerAccountId) return@withLock
+                val next = old.copy(selectedVin = vin, selectedVehicleAccountId = target.ownerAccountId,
                     responses = old.responses.filterKeys { !isVehicle(it) }, error = "")
                 commitCouiState {
                     persistLocked(next)
@@ -456,8 +471,14 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 mutableState.value = mutableState.value.copy(updatedAt = System.currentTimeMillis())
             }
         }
-        if (mutex.withLock { run == refreshEpoch && currentLocked(frame, true) }) {
-            CouiNativeFeed.apply(app, mutableState.value)
+        val nativeProjection = mutex.withLock {
+            if (run == refreshEpoch && currentLocked(frame, true)) {
+                // Bind response data to its session before IO dispatch; never rebind after an A-B-A switch.
+                mutableState.value to NativeStore.snapshot(app)
+            } else null
+        }
+        nativeProjection?.let { projection ->
+            CouiNativeFeed.apply(app, projection.first, projection.second)
         }
     }
 
@@ -489,35 +510,52 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         }
     }
 
-    /** UI confirmation is required before entry. Each step is sent at most once. */
+    /** UI confirmation is required before entry. The whole button request is reserved until its reply. */
     suspend fun control(action: String, isCurrent: (() -> Boolean)? = null): CouiReply {
         if (state.value.demo) return failure("DEMO", app.getString(R.string.coui_demo_readonly))
         ensureInitialized()
-        val frame = mutex.withLock {
+        val (frame, pending) = mutex.withLock {
             if (isCurrent != null && !isCurrent()) return stale()
-            captureLocked()
+            val frame = captureLocked()
+            val vin = frame.vehicle?.vin ?: return failure("NO_VEHICLE", "请先选择已验证车辆")
+            val pending = CouiRemoteControlPolicy.request(vin, action)
+                ?: return failure("UNSUPPORTED_ACTION", "不支持的车控动作")
+            if (pending in mutableControlRequests.value) {
+                return failure("CONTROL_PENDING", app.getString(R.string.coui_control_pending))
+            }
+            mutableControlRequests.value = mutableControlRequests.value + pending
+            frame to pending
         }
-        val vin = frame.vehicle?.vin ?: return failure("NO_VEHICLE", "请先选择已验证车辆")
-        fun point(function: String, type: String): JSONObject = JSONObject().put("eventId", 11631)
-            .put("param", JSONObject().put("vinNo", vin).put("functionCode", function).put("type", type).toString())
-            .put("uuid", "").put("zeehoParamTypeBO", JSONObject.NULL)
-        return when (action) {
-            "horn" -> {
-                val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame)
-                if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame)
-            }
-            "lock", "unlock" -> {
-                val flag = if (action == "unlock") 1 else 0
-                val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame)
-                if (!first.ok) first else {
-                    val encrypted = try { CouiCredentials.unlockSecret(vin, flag) }
-                        catch (_: Exception) { return failure("ENCRYPTION", "云解锁加密失败，未发送") }
-                    callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame)
+        try {
+            return withTimeoutOrNull(controlDeadlineMs) {
+                val vin = pending.vin
+                fun point(function: String, type: String): JSONObject = JSONObject().put("eventId", 11631)
+                    .put("param", JSONObject().put("vinNo", vin).put("functionCode", function).put("type", type).toString())
+                    .put("uuid", "").put("zeehoParamTypeBO", JSONObject.NULL)
+                when (action) {
+                    "horn" -> {
+                        val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame)
+                        if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame)
+                    }
+                    "lock", "unlock" -> {
+                        val flag = if (action == "unlock") 1 else 0
+                        val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame)
+                        if (!first.ok) first else {
+                            val encrypted = try { CouiCredentials.unlockSecret(vin, flag) }
+                                catch (_: Exception) { return@withTimeoutOrNull failure("ENCRYPTION", "云解锁加密失败，未发送") }
+                            callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame)
+                        }
+                    }
+                    "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame)
+                    "loud" -> callCaptured("car_ctrl_v2", emptyMap(), JSONObject().put("param", "4").put("vin", vin), frame)
+                    else -> failure("UNSUPPORTED_ACTION", "不支持的车控动作")
                 }
+            } ?: failure("CONTROL_TIMEOUT", app.getString(R.string.coui_control_timeout))
+        } finally {
+            // Release on reply, failure, timeout or cancellation, before UI readback and feedback.
+            withContext(NonCancellable) {
+                mutex.withLock { mutableControlRequests.value = mutableControlRequests.value - pending }
             }
-            "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame)
-            "loud" -> callCaptured("car_ctrl_v2", emptyMap(), JSONObject().put("param", "4").put("vin", vin), frame)
-            else -> failure("UNSUPPORTED_ACTION", "不支持的车控动作")
         }
     }
 
@@ -714,8 +752,10 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 val oldRoutes = old.vehicles.map { it.vin to it.ownerAccountId }
                 val newRoutes = merged.map { it.vin to it.ownerAccountId }
                 val next = old.copy(vehicles = merged, selectedVin = selected, error = error,
-                    responses = if (oldRoutes == newRoutes && old.selectedVin == selected) old.responses else old.responses.filterKeys { !isVehicle(it) })
-                if (old.selectedVin != selected) persistLocked(next)
+                    responses = if (oldRoutes == newRoutes && old.selectedVin == selected) old.responses else old.responses.filterKeys { !isVehicle(it) }).let {
+                    it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
+                }
+                persistLocked(next)
                 if (oldRoutes != newRoutes || old.selectedVin != selected) advanceVehicleLocked()
                 mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
                 syncNativeLocked()
@@ -852,7 +892,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
 
     private fun captureLocked(): Frame {
         val s = mutableState.value
-        val vehicle = s.vehicles.firstOrNull { it.vin == s.selectedVin }
+        val vehicle = s.vehicle
         return Frame(accountEpoch, vehicleEpoch, s.account, vehicle,
             vehicle?.let { v -> s.accounts.firstOrNull { it.id == v.ownerAccountId } })
     }
@@ -860,6 +900,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         val s = mutableState.value
         return accountEpoch == frame.accountEpoch && CouiAccountNamePolicy.sameIdentity(s.account, frame.account) &&
             (!vehicle || vehicleEpoch == frame.vehicleEpoch && s.selectedVin == frame.vehicle?.vin &&
+                s.vehicle?.ownerAccountId == frame.owner?.id &&
                 s.vehicles.any { it.vin == frame.vehicle.vin && it.ownerAccountId == frame.owner?.id } &&
                 s.accounts.any { CouiAccountNamePolicy.sameIdentity(it, frame.owner) })
     }
@@ -884,7 +925,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         requests.entries.removeAll { it.value.vehicle }
     }
     private suspend fun persistLocked(next: CouiState) = withContext(Dispatchers.IO) {
-        storage.save(CouiAccountStorage.Snapshot(next.accounts, next.currentAccountId, next.selectedVin))
+        storage.save(CouiAccountStorage.Snapshot(next.accounts, next.currentAccountId, next.selectedVin,
+            next.vehicle?.ownerAccountId.orEmpty(), next.vehicles))
     }
     private suspend fun syncNativeLocked() {
         // 与原生路由使用同一份认证证据；网络错误不冒充 token 失效。
@@ -892,7 +934,10 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         val s = mutableState.value
         val account = s.account
         val routes = JSONArray()
-        s.vehicles.forEach { vehicle ->
+        // 原生桥以 VIN 寻址，只投影一条执行路由；当前明确选中的账号优先，不能覆盖完整账号关联。
+        s.vehicles.groupBy { it.vin }.values.forEach { entries ->
+            val vehicle = entries.firstOrNull { it.vin == s.selectedVin && it.ownerAccountId == s.vehicle?.ownerAccountId }
+                ?: entries.minBy { if (it.isSharedVehicle()) 1 else 0 }
             val owner = s.accounts.firstOrNull { it.id == vehicle.ownerAccountId }
             // 只用 failedCredentials（凭据真失效）判定，不再看 unavailableRoutes：
             // 后者是「这一次请求没拿到」，一次网络抖动就会把原生车控凭据清空并抬 vehicleEpoch，
@@ -900,15 +945,22 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             if (owner != null && owner.id !in failedCredentials) routes.put(JSONObject().put("vin", vehicle.vin).put("name", vehicle.name)
                 .put("accountId", owner.id).put("token", owner.token).put("uid", owner.userid))
         }
+        val selectedOwner = s.accounts.firstOrNull { it.id == s.vehicle?.ownerAccountId }
         val doc = JSONObject().put("accountId", account?.id ?: "coui_empty").put("token", account?.token ?: "")
             .put("uid", account?.userid ?: "").put("vin", s.selectedVin).put("name", s.vehicle?.name ?: "").put("vehicles", routes)
+            .put("vehicleAccountId", selectedOwner?.id.orEmpty()).put("vehicleToken", selectedOwner?.token.orEmpty())
+            .put("vehicleUid", selectedOwner?.userid.orEmpty())
         try {
             withContext(NonCancellable + Dispatchers.IO) {
                 // 读-改-写：PanelStore 里的账号档案还带着 vehicles / vin / bindingUid /
                 // credentialRev / addedAt / mode / aggregateVin / legacyClosed 以及用户的
                 // noSign（「参与批量签到」）。旧实现用只含 6 个字段的新对象整体覆盖，
                 // 会把用户的开关与档案静默重置，必须先把原文档读出来再逐字段合并。
-                val previous = runCatching { JSONObject(PanelStore.get(app, AccountPool.KEY).orEmpty()) }.getOrNull()
+                val poolState = PanelStore.readState(app, AccountPool.KEY)
+                check(poolState.available)
+                val previous = poolState.value?.let { raw ->
+                    JSONObject(raw).also { check(it.optDouble("v", 0.0) == 1.0 && it.optJSONArray("accounts") != null) }
+                }
                 val existing = HashMap<String, JSONObject>()
                 previous?.optJSONArray("accounts")?.couiObjects()?.forEach { row ->
                     row.optString("id").takeIf { it.isNotBlank() }?.let { existing[it] = row }
@@ -1027,8 +1079,9 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     }
     private fun mergeVehicles(vehicles: List<CouiVehicle>, accounts: List<CouiAccount>): List<CouiVehicle> {
         val rank = accounts.mapIndexed { index, a -> a.id to index }.toMap()
-        return vehicles.groupBy(CouiVehicle::vin).values.map { rows -> rows.minWith(compareBy<CouiVehicle>(
-            { if (it.raw.optString("sharedFlag") in setOf("1", "true")) 1 else 0 }, { rank[it.ownerAccountId] ?: Int.MAX_VALUE })) }
+        // 列表属于账号，不是全局车库；同 VIN 在不同账号下的车主/共享权限都要保留。
+        return vehicles.filter { it.ownerAccountId in rank }.distinctBy { it.ownerAccountId to it.vin }
+            .sortedBy { rank.getValue(it.ownerAccountId) }
     }
     private fun propertyBody(command: String, value: String, vin: String, version: String = "v2") = JSONObject()
         .put("commond", command).put("commondParam", value).put("relatedFunctions", JSONObject.NULL).put("vcu", vin).put("version", version)

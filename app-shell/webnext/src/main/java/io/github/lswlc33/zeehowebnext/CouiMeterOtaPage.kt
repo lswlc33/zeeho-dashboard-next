@@ -498,7 +498,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
         ) {
             DialogButtonBar(
                 negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { flashAsk = false }),
-                positive = DialogButtonBarAction(stringResource(R.string.cmota_start), onClick = { flashAsk = false; push() }),
+                positive = DialogButtonBarAction(stringResource(R.string.cmota_start), recommended = true, onClick = { flashAsk = false; push() }),
             )
         }
     }
@@ -511,7 +511,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
         ) {
             DialogButtonBar(
                 negative = DialogButtonBarAction(stringResource(R.string.cmota_stay), onClick = { leaveAsk = false }),
-                positive = DialogButtonBarAction(stringResource(R.string.cmota_leave_ok), onClick = { leaveAsk = false; onBack() }),
+                positive = DialogButtonBarAction(stringResource(R.string.cmota_leave_ok), recommended = true, onClick = { leaveAsk = false; onBack() }),
             )
         }
     }

@@ -199,16 +199,19 @@ public final class AutoTaskJobService extends JobService {
     /**
      * 本轮跑哪些账号。
      *
-     * 账号池里有参与账号 → **逐账号各跑一次**（一个账号一条通知）；池子为空/读不出来 →
-     * 退回老的单账号路径（用当前会话），行为与升级前完全一致。
+     * 账号池里有参与账号 → **逐账号各跑一次**（一个账号一条通知）。缺 key/合法空池仍走
+     * 老的当前会话回退；读取失败/损坏/未知版本不跑，当前账号明确 noSign 时也不补回。
      *
      * 当前会话若也是池子里的账号，只在池子里跑一次（不重复），并沿用当前会话的老记账槽位
      * ——见 {@link AutoTaskRunner.Control} 与 NativeStore.accountSlot 的说明。
      */
     private List<AutoTaskRunner.Control> controls() {
         List<AutoTaskRunner.Control> list = new ArrayList<>();
-        List<AccountPool.Entry> pool = NativeStore.autoTaskPool(this);
+        AccountPool.Selection selection = AccountPool.selection(this);
+        if (!selection.available) return list;
+        List<AccountPool.Entry> pool = selection.participants;
         String currentId = NativeStore.currentAccountId(this);
+        boolean allowCurrent = selection.allowsCurrent(currentId);
         Set<String> seen = new HashSet<>();
         for (AccountPool.Entry entry : pool) {
             if (!seen.add(entry.id)) continue;
@@ -219,14 +222,14 @@ public final class AutoTaskJobService extends JobService {
             list.add(new AutoTaskRunner.Control(this, entry));
         }
         if (!list.isEmpty()) {
-            // 当前会话不在池子里（没参与/没加进账号池）也要跑：它就是用户正在用的登录态。
+            // 保留未收录当前会话的补齐；明确 noSign 的当前账号不能借此绕过排除。
             boolean covered = false;
             for (AccountPool.Entry entry : pool) if (entry.id.equals(currentId)) covered = true;
-            if (!covered && NativeStore.snapshot(this).signinReady()) list.add(new AutoTaskRunner.Control(this));
+            if (allowCurrent && !covered && NativeStore.snapshot(this).signinReady()) list.add(new AutoTaskRunner.Control(this));
             Notify.cancelTasksExcept(this, seen);
             return list;
         }
-        if (NativeStore.snapshot(this).signinReady()) list.add(new AutoTaskRunner.Control(this));
+        if (allowCurrent && NativeStore.snapshot(this).signinReady()) list.add(new AutoTaskRunner.Control(this));
         return list;
     }
 

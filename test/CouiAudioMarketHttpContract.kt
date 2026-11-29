@@ -1,0 +1,118 @@
+// Appended unchanged after the production network helpers so private functions remain file-private.
+private class AudioHttpFixture(
+    val body: ByteArray = "{\"ids\":[]}".toByteArray(),
+    val status: Int = 200,
+    val type: String = "audio/mpeg",
+    val declaredLength: Long = body.size.toLong(),
+    val failOnRead: Boolean = false,
+) {
+    var disconnected = 0
+    var closed = 0
+    var opened = 0
+    var read = 0
+    var followsRedirects: Boolean? = null
+}
+
+private lateinit var audioHttpFixture: AudioHttpFixture
+private var audioHttpChecks = 0
+private val audioHttpFailures = mutableListOf<String>()
+private fun audioHttpCheck(value: Boolean, label: String) {
+    audioHttpChecks++
+    if (!value) audioHttpFailures += label
+}
+private fun audioHttpHidden(fixture: AudioHttpFixture): Set<String>? {
+    audioHttpFixture = fixture
+    val result = fetchAudioHidden()
+    audioHttpCheck(fixture.disconnected == 1, "hidden connection closes exactly once")
+    return result
+}
+private fun audioHttpDownload(fixture: AudioHttpFixture, url: String = "https://synthetic.invalid/tone.mp3"): MarketAudioDownloader.Download {
+    audioHttpFixture = fixture
+    val result = MarketAudioDownloader.download(Context(), JSONObject().put("url", url))
+    audioHttpCheck(fixture.disconnected == 1, "download connection closes exactly once")
+    return result
+}
+
+fun main() {
+    URL.setURLStreamHandlerFactory { scheme ->
+        if (scheme != "https") null else object : java.net.URLStreamHandler() {
+            override fun openConnection(url: URL): java.net.URLConnection {
+                val fixture = audioHttpFixture
+                return object : HttpURLConnection(url) {
+                    override fun connect() = Unit
+                    override fun usingProxy() = false
+                    override fun disconnect() { fixture.disconnected++ }
+                    override fun getResponseCode(): Int {
+                        fixture.followsRedirects = instanceFollowRedirects
+                        return fixture.status
+                    }
+                    override fun getContentType() = fixture.type
+                    override fun getContentLengthLong() = fixture.declaredLength
+                    override fun getInputStream(): java.io.InputStream {
+                        fixture.opened++
+                        val stream = java.io.ByteArrayInputStream(fixture.body)
+                        return object : java.io.InputStream() {
+                            override fun read(): Int {
+                                if (fixture.failOnRead) throw java.io.IOException("synthetic read failure")
+                                val value = stream.read()
+                                if (value >= 0) fixture.read++
+                                return value
+                            }
+                            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                                if (fixture.failOnRead) throw java.io.IOException("synthetic read failure")
+                                val count = stream.read(bytes, offset, length)
+                                if (count > 0) fixture.read += count
+                                return count
+                            }
+                            override fun close() { fixture.closed++; stream.close() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val valid = AudioHttpFixture("{\"ids\":[\"synthetic-hidden\"]}".toByteArray())
+    audioHttpCheck(audioHttpHidden(valid) == setOf("synthetic-hidden"), "valid moderation list is preserved")
+    audioHttpCheck(valid.closed == 1 && valid.followsRedirects == false, "moderation stream closes and redirect following is disabled")
+    audioHttpCheck(audioHttpHidden(AudioHttpFixture()) == emptySet<String>(), "a confirmed empty moderation list stays usable")
+    for (status in listOf(302, 404, 503)) {
+        val fixture = AudioHttpFixture(status = status)
+        audioHttpCheck(audioHttpHidden(fixture) == null && fixture.opened == 0, "HTTP $status is rejected before body parsing")
+    }
+    for (body in listOf("invalid", "{}", "{\"ids\":{}}")) {
+        audioHttpCheck(audioHttpHidden(AudioHttpFixture(body.toByteArray())) == null, "malformed moderation data remains unavailable")
+    }
+    audioHttpCheck(audioHttpHidden(AudioHttpFixture(failOnRead = true)) == null, "read failure remains unavailable")
+    val jsonLimit = 512 * 1024
+    val oversizedHeader = AudioHttpFixture(declaredLength = jsonLimit + 1L)
+    audioHttpCheck(audioHttpHidden(oversizedHeader) == null && oversizedHeader.opened == 0, "oversized moderation Content-Length is rejected")
+    val oversizedBody = AudioHttpFixture(("{\"ids\":[]}" + " ".repeat(jsonLimit + 3 * 8192)).toByteArray(), declaredLength = -1)
+    audioHttpCheck(audioHttpHidden(oversizedBody) == null && oversizedBody.read <= jsonLimit + 8192 && oversizedBody.closed == 1,
+        "chunked moderation body is capped and closed")
+    val atLimit = ("{\"ids\":[]}" + " ".repeat(jsonLimit - 10)).toByteArray()
+    audioHttpCheck(atLimit.size == jsonLimit, "limit fixture is exactly 512 KiB")
+    audioHttpCheck(audioHttpHidden(AudioHttpFixture(atLimit)) == emptySet<String>(), "moderation body at limit is accepted")
+
+    val small = AudioHttpFixture(byteArrayOf(1, 2, 3))
+    val downloaded = audioHttpDownload(small)
+    audioHttpCheck(downloaded is MarketAudioDownloader.Download.Ok && downloaded.picked.bytes.contentEquals(small.body), "small audio bytes are preserved")
+    audioHttpCheck(small.closed == 1 && small.followsRedirects == false, "audio stream closes and redirects remain disabled")
+    val httpFailure = AudioHttpFixture(status = 503)
+    audioHttpCheck(audioHttpDownload(httpFailure) == MarketAudioDownloader.Download.Failed && httpFailure.opened == 0, "audio HTTP rejection opens no stream")
+    val wrongType = AudioHttpFixture(type = "application/json")
+    audioHttpCheck(audioHttpDownload(wrongType, "https://synthetic.invalid/not-audio") == MarketAudioDownloader.Download.Failed && wrongType.opened == 0,
+        "audio type rejection opens no stream")
+    val downloadLimit = 8 * 1024 * 1024
+    val largeHeader = AudioHttpFixture(declaredLength = downloadLimit + 1L)
+    audioHttpCheck(audioHttpDownload(largeHeader) == MarketAudioDownloader.Download.TooLarge && largeHeader.opened == 0, "audio header cap is preserved")
+    val largeBody = AudioHttpFixture(ByteArray(downloadLimit + 8192), declaredLength = -1)
+    audioHttpCheck(audioHttpDownload(largeBody) == MarketAudioDownloader.Download.TooLarge && largeBody.closed == 1, "audio streaming cap closes its stream")
+    val empty = AudioHttpFixture(ByteArray(0))
+    audioHttpCheck(audioHttpDownload(empty) == MarketAudioDownloader.Download.Failed && empty.closed == 1, "empty audio remains a failure")
+    val unreadable = AudioHttpFixture(failOnRead = true)
+    audioHttpCheck(audioHttpDownload(unreadable) == MarketAudioDownloader.Download.Failed && unreadable.closed == 1, "audio read failure closes its stream")
+    val transcode = AudioHttpFixture(ByteArray(CouiAudioUpload.MAX_BYTES + 1))
+    audioHttpCheck(audioHttpDownload(transcode) is MarketAudioDownloader.Download.Ok && transcode.closed == 1, "transcoding path still closes the source")
+    check(audioHttpFailures.isEmpty()) { audioHttpFailures.joinToString("\n") }
+    println("PASS audio market HTTP: $audioHttpChecks checks; synthetic HTTPS and codec boundaries only")
+}

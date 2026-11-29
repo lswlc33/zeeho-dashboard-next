@@ -290,6 +290,11 @@ class RemoteSources {
     static int count(String line) { return 1; } static String sourceId(String line,int index) { return line; }
     static String sourceName(String line,int index) { return line; }
     static String sourceUrl(String line,int index,String root,String relative) { return root+relative; }
+    static int apkSourceCount() { return 6; }
+    static String apkSourceId(int index) { String[] ids={"cf","raw","origin","ghfast","ghproxy","jsdelivr"}; return index>=0&&index<ids.length?ids[index]:""; }
+    static String apkSourceName(int index) { return apkSourceId(index); }
+    static int apkSourceIndex(String id) { for(int i=0;i<apkSourceCount();i++) if(apkSourceId(i).equals(id)) return i; return -1; }
+    static String apkSourceUrl(String line,String sourceId,String primary,String relative) { return "https://fixture.invalid/"+sourceId+"/"+relative; }
     static boolean manifestOverrideAllowed(String line,String url) { return true; }
     static String fetchTextRace(String line,String root,String relative,int limit,Predicate<String> valid,HttpURLConnection[] connections) {
         if(manifest.isEmpty())throw new AssertionError("回归不得访问网络");return manifest;

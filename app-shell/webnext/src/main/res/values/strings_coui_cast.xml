@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cmc_step_wifi">1. 连接车机 Wi-Fi</string>
-    <string name="cmc_step_projection">2. 投屏授权</string>
-    <string name="cmc_step_cast">3. 开始投屏</string>
+    <string name="cmc_step_cast">2. 开始投屏</string>
     <string name="cmc_loading_profile">正在读取车辆资料…</string>
     <string name="cmc_profile_unavailable">未取得当前车辆的投屏资料，请稍后重试。</string>
     <string name="cmc_vehicle_required">请先在爱车页选择一辆车。</string>
@@ -20,11 +19,9 @@
     <string name="cmc_wifi_settings_failed">无法打开系统 Wi-Fi 设置，请手动打开。</string>
     <string name="cmc_wifi_unverified">未验证到车机 Wi-Fi，请检查网络和定位服务。</string>
     <string name="cmc_wifi_verified">已连接车机 Wi-Fi。</string>
-    <string name="cmc_projection_allow">授权录屏</string>
     <string name="cmc_projection_waiting">等待录屏授权…</string>
-    <string name="cmc_projection_granted">已授权录屏</string>
-    <string name="cmc_projection_cancel">取消录屏授权</string>
-    <string name="cmc_projection_needed">请先授权录屏，再开始投屏。</string>
+    <string name="cmc_cast_starting">正在开始投屏…</string>
+    <string name="cmc_start_hint">点击开始后按系统提示授权，即会自动投屏。</string>
     <string name="cmc_log_title">详细日志</string>
     <string name="cmc_log_empty">暂无投屏日志。</string>
 </resources>

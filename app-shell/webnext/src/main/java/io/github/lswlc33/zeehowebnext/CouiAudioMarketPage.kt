@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -157,7 +159,7 @@ fun CouiAudioMarketPage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.coui_cancel), enabled = !useBusy) { useAction = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), enabled = !useBusy) {
+                    positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), enabled = !useBusy, recommended = true) {
                         if (useBusy) return@DialogButtonBarAction
                         val target = action ?: return@DialogButtonBarAction
                         useAction = null
@@ -346,6 +348,7 @@ private fun AudioMarketStatus(
 }
 
 /** 单条音效行：名称 / 作者·分类·时长 / 试听 + 使用。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AudioMarketRow(
     item: JSONObject,
@@ -388,7 +391,11 @@ private fun AudioMarketRow(
                 style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.error,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SmallSecondaryButton(
                     text = stringResource(if (playing) R.string.am_stop else R.string.am_preview),
                     onClick = onPreview,
@@ -438,8 +445,9 @@ private object MarketAudioDownloader {
 
     fun download(context: Context, item: JSONObject): Download {
         val url = safeAudioUrl(item.optString("url")) ?: return Download.Failed
-        return runCatching {
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 15000
                 instanceFollowRedirects = false
@@ -483,7 +491,11 @@ private object MarketAudioDownloader {
             // 压不下来就返回 TooLarge，界面如实说明，不拿超限文件去上传。
             val shrunk = CouiAudioTranscode.transcode(context, picked, MAX_BYTES) ?: return Download.TooLarge
             Download.Ok(shrunk)
-        }.getOrElse { Download.Failed }
+        } catch (_: Exception) {
+            Download.Failed
+        } finally {
+            runCatching { connection?.disconnect() }
+        }
     }
 }
 
@@ -493,16 +505,34 @@ private fun safeAudioUrl(url: String): String? = runCatching {
 }.getOrNull()
 
 /** 拉下架名单（公开只读，不带会话票据；失败返回 null 让调用方 fail-closed）。 */
+private const val AUDIO_HIDDEN_MAX_BYTES = 512 * 1024
+
 private fun fetchAudioHidden(): Set<String>? = runCatching {
     val base = "https://zeeho.wintsa123.top"
     val connection = (URL("$base/audio/hidden").openConnection() as HttpURLConnection).apply {
         connectTimeout = 8000
         readTimeout = 8000
+        instanceFollowRedirects = false
         setRequestProperty("User-Agent", "okhttp/4.9.2")
     }
-    val text = connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-    val ids = JSONObject(text).optJSONArray("ids") ?: return null
-    (0 until ids.length()).mapNotNull { ids.optString(it).takeIf(String::isNotBlank) }.toSet()
+    try {
+        if (connection.responseCode != HttpURLConnection.HTTP_OK || connection.contentLengthLong > AUDIO_HIDDEN_MAX_BYTES) return null
+        val text = connection.inputStream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (out.size() + count > AUDIO_HIDDEN_MAX_BYTES) return null
+                out.write(buffer, 0, count)
+            }
+            out.toString("UTF-8")
+        }
+        val ids = JSONObject(text).optJSONArray("ids") ?: return null
+        (0 until ids.length()).mapNotNull { ids.optString(it).takeIf(String::isNotBlank) }.toSet()
+    } finally {
+        runCatching { connection.disconnect() }
+    }
 }.getOrNull()
 
 /** 时长格式化：1:23 / 0:35。 */

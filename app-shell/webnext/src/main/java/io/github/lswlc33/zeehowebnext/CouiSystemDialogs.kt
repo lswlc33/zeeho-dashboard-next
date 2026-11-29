@@ -2,11 +2,22 @@ package io.github.lswlc33.zeehowebnext
 
 import android.app.Activity
 import android.content.SharedPreferences
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
+import io.github.suqi8.coui.kmp.basic.Checkbox
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -27,7 +38,7 @@ import io.github.suqi8.coui.kmp.layout.ListDialogItem
 import io.github.suqi8.coui.kmp.overlay.OverlayListDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayLoadingDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayProgressDialog
-import io.github.suqi8.coui.kmp.overlay.OverlaySecurityDialog
+import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
 import io.github.suqi8.coui.kmp.overlay.OverlaySingleChoiceDialog
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import kotlinx.coroutines.delay
@@ -43,6 +54,15 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
         private set
     var progress by mutableStateOf(-2f)
     var error by mutableStateOf("")
+    var cardProgress by mutableStateOf(-2f)
+        private set
+    var cardError by mutableStateOf("")
+        private set
+    var cardOwned by mutableStateOf(false)
+        private set
+    var downloadBusy by mutableStateOf(false)
+        private set
+    private var cardGeneration = 0
     private var ticket: DialogCoordinator.Ticket? = null
     private var lastDownload: UpdateChecker.Metadata? = null
 
@@ -56,9 +76,34 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
         ticket = DialogCoordinator.acquireWithoutPage(host, if (sourcePicker) "update-source" else "update", {
             dispose()
         }) ?: return
+        cardOwned = false
+        cardProgress = -2f
+        cardError = ""
         val candidate = Choice(metadata)
         if (sourcePicker) choice = candidate else notes = candidate
     }
+
+    fun startFromCard(metadata: UpdateChecker.Metadata, sourceId: String): Boolean {
+        if (ticket != null || error.isNotEmpty() || UpdateChecker.downloadInProgress() ||
+            !UpdateChecker.composeUpdateAvailable(host, metadata) || !UpdateChecker.hasUpdateSource(metadata, sourceId)) return false
+        ticket = DialogCoordinator.acquireWithoutPage(host, "update-download", { cancel(); dispose() }) ?: return false
+        cardOwned = true
+        cardProgress = -1f
+        cardError = ""
+        lastDownload = metadata
+        cardGeneration = UpdateChecker.composeStartCardDownload(host, metadata, sourceId)
+        poll()
+        if (!UpdateChecker.downloadInProgress()) {
+            DialogCoordinator.release(ticket)
+            ticket = null
+            cardProgress = -2f
+            if (cardError.isBlank()) cardOwned = false
+            return cardError.isNotBlank()
+        }
+        return true
+    }
+
+    fun clearCardError() { cardError = "" }
 
     fun confirm(candidate: Choice) {
         if (notes !== candidate) return
@@ -83,6 +128,8 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
         val sourceId = selectedSourceId ?: return
         if (!copy) {
             ticket = DialogCoordinator.transfer(host, ticket, "update-download", { cancel(); dispose() }) ?: return
+            cardOwned = false
+            cardProgress = -2f
             lastDownload = candidate.metadata
         }
         choice = null
@@ -118,9 +165,21 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
     fun poll() {
         val candidate = notes ?: choice
         if (candidate != null && !candidate.metadata.current(host)) dispose()
+        downloadBusy = UpdateChecker.downloadInProgress()
         progress = UpdateChecker.composeDownloadProgress(host)
-        UpdateChecker.composeDownloadError(host).takeIf { it.isNotBlank() }?.let { error = it }
-        if (notes == null && choice == null && progress < -1f) dispose()
+        cardProgress = if (cardOwned) progress else -2f
+        UpdateChecker.composeDownloadFailure(host)?.let { failure ->
+            // 安装前复验可晚于下载结束；按下载代次保留内联错误归属。
+            if ((failure.generation != 0 && failure.generation == cardGeneration) ||
+                (cardOwned && cardGeneration == 0)) cardError = failure.error else error = failure.error
+        }
+        if (notes == null && choice == null && progress < -1f) {
+            if (cardOwned) {
+                ticket?.let { DialogCoordinator.release(it) }
+                ticket = null
+                cardOwned = false
+            } else if (ticket != null) dispose()
+        }
     }
 }
 
@@ -190,12 +249,14 @@ internal fun CouiSystemDialogs(updates: CouiUpdateDialogsState?, foregroundOpen:
                 },
             )
         }
-        CouiDownloadDialog(updates.progress, onCancel = updates::cancel)
-        if (updates.error.isNotEmpty()) CouiChoiceDialog(
-            title = stringResource(R.string.update_failed), summary = updates.error,
-            items = listOf(ListDialogItem(stringResource(R.string.update_reselect_source))),
-            onSelect = { updates.retry() }, onDismiss = { updates.error = "" },
-        )
+        if (!updates.cardOwned) {
+            CouiDownloadDialog(updates.progress, onCancel = updates::cancel)
+            if (updates.error.isNotEmpty()) CouiChoiceDialog(
+                title = stringResource(R.string.update_failed), summary = updates.error,
+                items = listOf(ListDialogItem(stringResource(R.string.update_reselect_source))),
+                onSelect = { updates.retry() }, onDismiss = { updates.error = "" },
+            )
+        }
     }
     val incoming = notice?.takeUnless { it === dismissedNotice || it !== Notices.composeNotice(context) }
     if (incoming != null && updates?.notes == null && updates?.choice == null && (updates?.progress ?: -2f) < -1f && updates?.error.isNullOrBlank()) {
@@ -231,15 +292,49 @@ internal fun CouiAnnouncementDialog(notice: JSONObject, onConfirm: (Boolean) -> 
     val blur = panelBlur(MaterialBlurDefaults::dialog)
     val title = notice.optString("title").ifBlank { stringResource(R.string.notice_title) }
     val date = notice.optString("date").trim()
+    val hasReminder = notice.optString("id").isNotBlank()
+    var dontRemind by remember(notice.optString("id")) { mutableStateOf(false) }
     CouiOverlayLifetime {
-        OverlaySecurityDialog(show = true, title = if (date.isEmpty()) title else "$title · $date",
-            summary = notice.optString("text"),
-            checkboxText = stringResource(R.string.cuu_notice_remember).takeIf { notice.optString("id").isNotBlank() },
-            confirmText = stringResource(R.string.cuu_notice_done), cancelText = stringResource(android.R.string.cancel),
-            onConfirm = onConfirm, onCancel = onClose,
+        // The security dialog does not expose its action style. Keep its outside/back
+        // dismissal rules with a non-draggable COUI panel and explicit action slots.
+        OverlayBottomSheet(
+            show = true, title = null,
+            onDismissRequest = onClose, dismissOnClickOutside = false,
+            draggable = false, enablePullUp = false, showDragHandle = false,
+            cornerRadius = DialogDefaults.CornerRadius, sheetMaxWidth = DialogDefaults.MaxWidth,
+            outsideMargin = DialogDefaults.outsideMargin, insideMargin = DpSize(0.dp, 0.dp),
             backgroundModifier = blur?.backgroundModifier ?: Modifier,
             backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(), materialStroke = blur != null,
-        )
+        ) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                Column(Modifier.weight(1f, fill = false).heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+                    Text(if (date.isEmpty()) title else "$title · $date",
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        textAlign = TextAlign.Center, style = COUITheme.textStyles.headlineS,
+                        color = COUITheme.colorScheme.labelPrimary)
+                    Text(notice.optString("text"), modifier = Modifier.padding(bottom = 12.dp),
+                        style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                }
+                if (hasReminder) Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)
+                        .toggleable(value = dontRemind, interactionSource = null, indication = null,
+                            role = Role.Checkbox, onValueChange = { dontRemind = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(state = ToggleableState(dontRemind), onClick = null)
+                    Text(stringResource(R.string.cuu_notice_remember),
+                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                }
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(android.R.string.cancel), onClick = onClose),
+                    positive = DialogButtonBarAction(stringResource(R.string.cuu_notice_done), recommended = true) {
+                        onConfirm(hasReminder && dontRemind)
+                    },
+                )
+            }
+        }
     }
 }
 

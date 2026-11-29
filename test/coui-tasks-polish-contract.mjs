@@ -30,12 +30,28 @@ function run(command, args, cwd = root) {
   assert.equal(result.status, 0, 'Tasks polish contract failed');
 }
 const page = readFileSync(path.join(source, 'CouiTasksPage.kt'), 'utf8');
+const accountDefinition = readFileSync(path.join(source, 'CouiModels.kt'), 'utf8').match(/data class CouiAccount\([\s\S]*?\r?\n\)/)?.[0];
+const accountIdentity = readFileSync(path.join(source, 'CouiAccountNamePolicy.kt'), 'utf8').match(/    fun sameIdentity\([\s\S]*?(?=\r?\n\r?\n    private fun clean)/)?.[0];
+assert.ok(accountDefinition?.includes('confirmedName') && accountIdentity, 'Missing actual account metadata or identity policy');
+const currentLine = page.split(/\r?\n/).find(line => line.trimStart().startsWith('fun isCurrent(): Boolean = '));
+const previousLine = page.split(/\r?\n/).find(line => line.includes('if (repository.state.value.account == identity) {'));
+const uiIdentityExpression = currentLine ? currentLine.trim().slice('fun isCurrent(): Boolean = '.length) : previousLine?.trim().slice(4, -3);
+assert.ok(uiIdentityExpression, 'Missing production task-page identity predicate');
+if (currentLine) {
+  assert.ok(page.includes('remember(account?.id, account?.token, account?.userid, accountEpoch)'));
+  const keyed = page.split(/\r?\n/).filter(line => line.includes(' by remember(identity'));
+  assert.ok(keyed.length >= 11, 'Task identity state holders must stay covered');
+  for (const line of keyed) assert.ok(line.includes('remember(identity, accountEpoch)'), 'Missing epoch state key: ' + line.trim());
+  assert.ok(!page.includes('repository.state.value.account == identity') && !page.includes('repository.state.value.account != identity'), 'Every async result/confirmation gate must include the epoch predicate');
+}
+
 const sign = page.slice(page.indexOf('    fun runSignIn()'), page.indexOf('    fun runQuick()'));
 assert.match(sign, /service\.signIn\(\)/);
 assert.doesNotMatch(sign, /runDaily|single\.complete|claimPrize/);
 assert.match(sign, /runner\?\.isActive == true/);
 assert.match(sign, /repository\.state\.value\.demo/);
-assert.match(page, /DisposableEffect\(identity\) \{ onDispose \{ runner\?\.cancel\(\) \} \}/);
+assert.match(page, /DisposableEffect\(identity, accountEpoch\)\s*\{\s*onDispose\s*\{\s*runner\?\.cancel\(\)\s+noticeJob\.cancel\(\)\s*\}\s*\}/);
+assert.match(page, /val noticeJob = remember\(identity, accountEpoch\) \{ Job\(scope\.coroutineContext\[Job\]\) \}/);
 const card = page.slice(page.indexOf('item(key = "signin")'), page.indexOf('item(key = "blindbox")'));
 assert.match(card, /onClick = \{ confirmSign = true \}/);
 assert.match(card, /R\.string\.ctp_sign/);
@@ -45,7 +61,7 @@ const log = page.slice(page.indexOf('item(key = "log")'), page.indexOf('/** 一�
 assert.ok(log.indexOf('R.string.cat_task_quick') < log.indexOf('R.string.cat_task_log_title'));
 assert.match(log, /modifier = Modifier\.fillMaxWidth\(\)\.padding\(horizontal = 16\.dp\)/);
 assert.match(log, /materialBackdrop = false/);
-assert.match(page, /LaunchedEffect\(identity, revealLog\)[\s\S]*?withFrameNanos[\s\S]*?scrollToItem/);
+assert.match(page, /LaunchedEffect\(identity(?:, accountEpoch)?, revealLog\)[\s\S]*?withFrameNanos[\s\S]*?scrollToItem/);
 assert.match(page, /listState = listState/);
 assert.match(page, /running = true\s+revealLog\+\+/);
 assert.match(page, /running = false\s+revealLog\+\+/);
@@ -67,8 +83,9 @@ const coroutine = artifact('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm
 const gson = artifact('com.google.code.gson', 'gson');
 const compiler = [artifact('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.4.20'), std, annotations,
   artifact('org.jetbrains.kotlin', 'kotlin-script-runtime', '2.4.20'), artifact('org.jetbrains.kotlin', 'kotlin-reflect'), coroutine].join(path.delimiter);
-const local = readFileSync(path.join(root, 'app-shell/local.properties'), 'utf8');
-const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || local.match(/^sdk\.dir=(.+)$/m)?.[1].trim().replaceAll('\\:', ':').replaceAll('\\\\', '\\');
+const local = path.join(root, 'app-shell/local.properties');
+const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || (existsSync(local) ? readFileSync(local, 'utf8') : '').match(/^sdk\.dir=(.+)$/m)?.[1].trim().replaceAll('\\:', ':').replaceAll('\\\\', '\\');
+assert.ok(sdk, 'Set ANDROID_HOME/ANDROID_SDK_ROOT or sdk.dir in app-shell/local.properties');
 const android = ['android-37.0', 'android-37'].map(version => path.join(sdk, 'platforms', version, 'android.jar')).find(existsSync);
 assert.ok(android, 'Missing local Android 37 SDK');
 const temp = mkdtempSync(path.join(tmpdir(), 'coui-tasks-polish-'));
@@ -98,11 +115,56 @@ try {
     run(bin('jar'), ['xf', artifact(group, name, group.startsWith('io.github.') ? '2.1.0' : '1.11.2', 'aar'), 'classes.jar'], directory);
     dependencies.push(path.join(directory, 'classes.jar'));
   }
+  const uiIdentitySource = path.join(temp, 'TaskUiIdentity.kt');
+  writeFileSync(uiIdentitySource, 'package io.github.lswlc33.zeehowebnext\n// Actual production account declaration, identity policy and page expression; no Compose runtime.\n' + accountDefinition + '\ninternal object CouiAccountNamePolicy {\n' + accountIdentity + '\n}\nfun actualTasksUiCurrent(repository: CouiRepository, identity: CouiAccount?, accountEpoch: Long): Boolean = ' + uiIdentityExpression + '\n');
+  const block = (start, end) => {
+    const from = page.indexOf(start), to = page.indexOf(end, from + start.length);
+    assert.ok(from >= 0 && to > from, 'Missing production extraction boundary: ' + start);
+    return page.slice(from, to);
+  };
+  const quickBody = block('    fun runQuick()', '    fun runPrize()');
+  const prizeBody = block('    fun runPrize()', '    fun runOne(');
+  const readHeader = '    LaunchedEffect(state.demo, identity, accountEpoch, refresh) {';
+  const readBody = block(readHeader, '    // 日志始终').slice(readHeader.length).replace(/\r?\n    }\s*$/, '');
+  const dispose = page.match(/DisposableEffect\(identity, accountEpoch\)\s*\{\s*onDispose\s*\{([\s\S]*?)\}\s*\}/);
+  assert.ok(dispose, 'Missing actual task-page dispose body');
+  const noticeJob = page.match(/val noticeJob = remember\(identity, accountEpoch\) \{ ([^\r\n]+) \}/)?.[1];
+  const uiPublicationSource = path.join(temp, 'TaskPagePublicationProbe.kt');
+  writeFileSync(uiPublicationSource, [
+    'package io.github.lswlc33.zeehowebnext',
+    'import android.content.Context',
+    'import kotlinx.coroutines.*',
+    '// Unchanged production runQuick/runPrize, read-effect body, identity predicate and dispose body.',
+    '// Only Service Outcome, NativeStore IO and Snackbar are synthetic; no Compose runtime.',
+    'internal class TaskPagePublicationProbe(val repository: CouiRepository, val scope: CoroutineScope, val context: Context, val service: TaskPublicationService, val snackbar: TaskNoticeProbe) {',
+    '    val state = repository.state.value',
+    '    val identity = state.account',
+    '    val accountEpoch = state.accountEpoch',
+    '    var snapshot: CouiTaskService.Snapshot? = null',
+    '    var claimedToday = false',
+    '    var prizeMessage: String? = null',
+    '    var reading = false',
+    '    var running = false',
+    '    var runningCode = ""',
+    '    var revealLog = 0',
+    '    var content = "synthetic-confirmed-content"',
+    '    var runner: Job? = null',
+    ...(noticeJob ? ['    val noticeJob = ' + noticeJob] : []),
+    '    val busy get() = reading || running || runningCode.isNotEmpty()',
+    '    val logs = mutableListOf<Pair<String, List<Int>>>()',
+    '    fun append(key: String?, ids: List<Int>) { if (key != null) logs += key to ids }',
+    '    fun beijingDay() = "synthetic-day"',
+    currentLine,
+    quickBody, prizeBody,
+    '    fun runInitialRead() { runner = scope.launch LaunchedEffect@ {' + readBody + '\n    } }',
+    '    fun dispose() {' + dispose[1] + '}',
+    '}',
+  ].join('\n'));
   run(bin('java'), ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', compiler,
     'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-jvm-target', '17',
     '-Xplugin=' + artifact('org.jetbrains.kotlin', 'kotlin-compose-compiler-plugin-embeddable', '2.4.20'),
     '-classpath', dependencies.join(path.delimiter), '-d', classes, ...targets.map(file => path.join(source, file)),
-    path.join(root, 'test/CouiTasksPolishContract.kt')]);
+    path.join(root, 'test/CouiTasksPolishContract.kt'), uiIdentitySource, uiPublicationSource]);
   console.log('PASS: 两个任务页及真实 TaskService 通过 Android 37 / Compose / COUI 2.1.0 定向编译');
   run(bin('java'), ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', dependencies.join(path.delimiter),
     'io.github.lswlc33.zeehowebnext.CouiTasksPolishContractKt']);

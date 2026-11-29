@@ -42,6 +42,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.LoadingButton
@@ -264,7 +266,7 @@ fun CouiCapturePage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
             ) {
                 DialogButtonBar(
                     negative = null,
-                    positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), onClick = { imported = false; onBack() }),
+                    positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), recommended = true, onClick = { imported = false; onBack() }),
                     neutral = null,
                 )
             }
@@ -274,24 +276,31 @@ fun CouiCapturePage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
                 title = stringResource(R.string.ccap_diag),
                 onDismissRequest = { diag = null },
                 customContent = {
-                    Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                        SelectionContainer {
-                            Text(
-                                diag.orEmpty().ifBlank { diagEmptyText },
-                                style = COUITheme.textStyles.bodyS,
-                                color = COUITheme.colorScheme.labelSecondary,
-                            )
+                    Column(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                            SelectionContainer {
+                                Text(
+                                    diag.orEmpty().ifBlank { diagEmptyText },
+                                    style = COUITheme.textStyles.bodyS,
+                                    color = COUITheme.colorScheme.labelSecondary,
+                                )
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
+                            Button(
+                                onClick = {
+                                    runCatching { CaptureLog.clear(context) }
+                                    diag = diagEmptyText
+                                },
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                            ) { Text(stringResource(R.string.ccap_diag_clear)) }
                         }
                     }
                 },
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.coui_cancel), onClick = { diag = null }),
-                    positive = DialogButtonBarAction(stringResource(R.string.ccap_diag_copy), onClick = { copyDiag(diag.orEmpty()) }),
-                    neutral = DialogButtonBarAction(stringResource(R.string.ccap_diag_clear), onClick = {
-                        runCatching { CaptureLog.clear(context) }
-                        diag = diagEmptyText
-                    }),
+                    positive = DialogButtonBarAction(stringResource(R.string.ccap_diag_copy), recommended = true, onClick = { copyDiag(diag.orEmpty()) }),
                 )
             }
         },
@@ -348,6 +357,8 @@ fun CouiCapturePage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
                         else -> stringResource(R.string.ccap_btn_start_vpn)
                     },
                     isLoading = starting,
+                    colors = if (snapshot.state == "ready" || snapshot.state == "waiting")
+                        ButtonDefaults.textButtonColors() else ButtonDefaults.textButtonColorsPrimary(),
                     enabled = canStart || snapshot.state == "ready" || snapshot.state == "waiting",
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
@@ -428,6 +439,7 @@ fun CouiCapturePage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
                     text = stringResource(R.string.ccap_confirm),
                     isLoading = importing,
                     loadingText = stringResource(R.string.ccap_importing),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
                     enabled = target != null && !importing && !repoState.busy,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = { target?.let { importToken(it) } },

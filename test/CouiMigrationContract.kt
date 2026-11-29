@@ -159,6 +159,32 @@ fun main(args: Array<String>) {
         check(result.isNull("current") && result.getInt("state") == -1)
         check(JSONObject(source.readText()).getJSONArray("segments").length() == 2)
     }
+    scenario("migration with same-VIN membership cache verifies JSON content and retains rollback") {
+        val context = Context(File(root, "membership-cache")); val storage = CouiAccountStorage(context)
+        val local = account("local", "uid-A"); val shared = account("shared", "uid-B")
+        val owned = CouiVehicle("VIN_FIXTURE", "Synthetic owner", local.id,
+            JSONObject().put("sharedFlag", 0).put("details", JSONObject().put("synthetic", true)))
+        val member = owned.copy(ownerAccountId = shared.id, raw = JSONObject().put("sharedFlag", 1))
+        storage.save(CouiAccountStorage.Snapshot(listOf(local, shared), local.id, owned.vin, shared.id, listOf(owned, member)))
+        val before = storage.load()
+        val old = account("old", "uid-C")
+        val merged = CouiAccountStorage.mergeMigration(before, listOf(old), old.id, "")
+        val migration = plan(null, listOf(old))
+        val bytes = files(context.filesDir)
+        PanelStore.failNext = true
+        expectFailure("WRITE_FAILED") { CouiMigrationStore.apply(context, migration, merged.snapshot, merged.ids, storage) }
+        check(files(context.filesDir) == bytes && storage.load().hasSameContentAs(before))
+        repeat(2) {
+            CouiMigrationStore.apply(context, migration, merged.snapshot, merged.ids, storage)
+            val loaded = storage.load()
+            check(loaded.hasSameContentAs(merged.snapshot) && loaded.vehicles?.size == 2)
+            check(loaded.selectedVehicleAccountId == shared.id)
+            check(loaded.vehicles!!.map { row -> row.ownerAccountId } == listOf(local.id, shared.id))
+        }
+        val changed = merged.snapshot.copy(vehicles = listOf(owned.copy(raw = JSONObject().put("sharedFlag", 1)), member))
+        check(!storage.load().hasSameContentAs(changed))
+        check(!storage.load().hasSameContentAs(merged.snapshot.copy(selectedVehicleAccountId = local.id)))
+    }
     scenario("bounded old charging ledger with 18000 samples survives migration") {
         val context = Context(File(root, "dense-ledger")); val storage = CouiAccountStorage(context)
         val source = File(root, "dense-ledger-source"); val old = account("old", "uid-A")

@@ -59,7 +59,7 @@ cbf43926
 - 小帧 payload 上限 **240 字节**；未知 protobuf 字段和未标定单位不能当车辆协议全部验证。
 - `SharedProtocol` / v4 编码的无效输入返回 `error:<原因>`；JSON facade 的参数失败返回 `{"ok":false,"error":"<原因>"}`。例如非 ASCII hex 返回 `error:hex_format`。Java byte facade 保留异常契约，不把错误当空字节。
 - 电流未知用 `NaN`，`-1 A` 仍是有效放电值；未知充电态为 `-1`，不能当未充电。历史只使用真实、归属一致的采样；超过 **5 分钟**的间隔不积分，不插值。
-- 历史保留 **31 天 / 最多 100000 点**，充电账本最多 **12 场 / 每场曲线 600 点**。共享 facade 返回 `persisted:false`；必须由平台实际写盘成功后确认持久化。
+- 历史保留 **31 天 / 最多 100000 点**，充电账本按 **31 天** 保留，每场曲线最多 **600 点**。共享 facade 返回 `persisted:false`；必须由平台实际写盘成功后确认持久化。
 - `SharedTransport.execute(json, completion)` 异步回执；请求体上限 **8 MiB**、响应上限 **4 MiB**，截断用 `truncated:true` 标记。默认超时 **12000 ms**、最多 **60000 ms**；传输失败用 `http:0` / `bodyB64:null` / `err`，真实 HTTP 401 不改成网络错误。签名仍来自网页，不能重编码 multipart 或补发请求。
 
 ## Apple 构建

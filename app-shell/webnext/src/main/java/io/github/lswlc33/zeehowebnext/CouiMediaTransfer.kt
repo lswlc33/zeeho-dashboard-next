@@ -9,6 +9,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+/** 先拒绝非法文件；开流后仍限制实际读取量，防止检查长度后文件继续增长。 */
+internal fun readMediaAudioFile(
+    file: java.io.File,
+    openInput: (java.io.File) -> java.io.InputStream = { it.inputStream() },
+): ByteArray? {
+    if (!file.isFile || file.length() !in 1L..CouiMediaTransfer.MAX_AUDIO_BYTES) return null
+    return openInput(file).use { it.takeBoundedBytes(CouiMediaTransfer.MAX_AUDIO_BYTES.toInt()) }
+}
+
 /** 只接已知契约。multipart 的文件 part 名尚缺抓包证据，因此没有可发送的上传方法。 */
 internal object CouiMediaTransfer {
     const val MAX_AUDIO_BYTES = 200_000L
@@ -33,7 +42,7 @@ internal object CouiMediaTransfer {
         file: java.io.File,
     ): Pair<SelectedAudio, CouiAudioUpload.Picked>? = withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = file.readBytes()
+            val bytes = readMediaAudioFile(file) ?: return@runCatching null
             if (bytes.isEmpty() || bytes.size > MAX_AUDIO_BYTES || !CouiAudioClip.looksLikeAudio(bytes)) return@runCatching null
             val retriever = MediaMetadataRetriever()
             val duration = try {

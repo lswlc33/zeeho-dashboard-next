@@ -280,9 +280,8 @@ fun CouiSocialSheet(
         onDismissRequest = { confirmRow = null },
     ) {
         DialogButtonBar(
-            negative = null,
-            positive = DialogButtonBarAction(stringResource(R.string.coui_cancel)) { confirmRow = null },
-            neutral = DialogButtonBarAction(stringResource(R.string.cp_post_delete_confirm),
+            negative = DialogButtonBarAction(stringResource(R.string.coui_cancel)) { confirmRow = null },
+            positive = DialogButtonBarAction(stringResource(R.string.cp_post_delete_confirm), recommended = true,
                 enabled = deletingId.isBlank()) {
                 val target = pending ?: return@DialogButtonBarAction
                 confirmRow = null

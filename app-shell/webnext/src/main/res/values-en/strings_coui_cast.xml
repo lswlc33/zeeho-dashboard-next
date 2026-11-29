@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cmc_step_wifi">1. Connect to vehicle Wi-Fi</string>
-    <string name="cmc_step_projection">2. Allow screen capture</string>
-    <string name="cmc_step_cast">3. Start casting</string>
+    <string name="cmc_step_cast">2. Start casting</string>
     <string name="cmc_loading_profile">Reading vehicle details…</string>
     <string name="cmc_profile_unavailable">Could not get casting details for this vehicle. Try again later.</string>
     <string name="cmc_vehicle_required">Select a vehicle on the My Vehicle page first.</string>
@@ -20,11 +19,9 @@
     <string name="cmc_wifi_settings_failed">Could not open Wi-Fi settings. Open them from the Settings app.</string>
     <string name="cmc_wifi_unverified">Vehicle Wi-Fi could not be verified. Check the network and location services.</string>
     <string name="cmc_wifi_verified">Connected to vehicle Wi-Fi.</string>
-    <string name="cmc_projection_allow">Allow screen capture</string>
     <string name="cmc_projection_waiting">Waiting for screen capture approval…</string>
-    <string name="cmc_projection_granted">Screen capture allowed</string>
-    <string name="cmc_projection_cancel">Cancel screen capture permission</string>
-    <string name="cmc_projection_needed">Allow screen capture before casting.</string>
+    <string name="cmc_cast_starting">Starting casting…</string>
+    <string name="cmc_start_hint">After you start, approve screen capture when prompted. Casting will begin automatically.</string>
     <string name="cmc_log_title">Detailed log</string>
     <string name="cmc_log_empty">No casting logs yet.</string>
 </resources>

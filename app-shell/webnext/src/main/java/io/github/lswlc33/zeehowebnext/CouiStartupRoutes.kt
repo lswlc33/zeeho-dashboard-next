@@ -13,4 +13,4 @@ internal fun restoreCouiRoutes(context: Context, accounts: List<CouiAccount>): L
         // 原生路由不包含共享权限与车型能力，未知时按共享车收敛，联网回读前不开放属主专用写入。
         CouiVehicle(route.vin, route.name, owner.id, JSONObject().put("vinNo", route.vin)
             .put("vehicleName", route.name).put("sharedFlag", "1"))
-    }.distinctBy { it.vin }
+    }.distinctBy { it.ownerAccountId to it.vin }

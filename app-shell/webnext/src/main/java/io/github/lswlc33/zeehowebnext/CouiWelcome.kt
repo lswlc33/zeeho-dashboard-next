@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.drawable.toBitmap
 import io.github.suqi8.coui.kmp.basic.Scaffold
-import io.github.suqi8.coui.kmp.layout.UserStatementListItem
 import io.github.suqi8.coui.kmp.overlay.OverlayUserStatementDialog
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -29,7 +28,7 @@ internal fun CouiWelcome(onContinue: () -> Unit, onExit: () -> Unit, onDarkChang
     val context = LocalContext.current
     val prefs = context.getSharedPreferences("coui_ui", Context.MODE_PRIVATE)
     val controller = rememberCouiThemeController(prefs.getString("theme_mode", "system").orEmpty(),
-        prefs.getString("accent", "blue").orEmpty())
+        prefs.getString("accent", "blue").orEmpty(), prefs.getBoolean("monet_enabled", false))
     COUITheme(controller = controller, textStyles = CouiFonts.textStyles()) {
         val dark = COUITheme.colorScheme.isDark
         DisposableEffect(dark) { onDarkChanged(dark); onDispose {} }
@@ -44,16 +43,7 @@ internal fun CouiWelcome(onContinue: () -> Unit, onExit: () -> Unit, onDarkChang
                 OverlayUserStatementDialog(
                     show = true, onConfirm = onContinue, onExit = onExit,
                     logo = logo, appName = stringResource(R.string.app_name),
-                    // COUI 的 appMessage 和 listItems 二选一；首行保留软件介绍。
-                    listItems = listOf(
-                        UserStatementListItem(stringResource(R.string.cuu_welcome_body)),
-                        UserStatementListItem(stringResource(R.string.cuu_permission_network), stringResource(R.string.cuu_permission_network_hint)),
-                        UserStatementListItem(stringResource(R.string.cuu_permission_nearby), stringResource(R.string.cuu_permission_nearby_hint)),
-                        UserStatementListItem(stringResource(R.string.cuu_permission_location), stringResource(R.string.cuu_permission_location_hint)),
-                        UserStatementListItem(stringResource(R.string.cuu_permission_notifications), stringResource(R.string.cuu_permission_notifications_hint)),
-                        UserStatementListItem(stringResource(R.string.cuu_permission_projection), stringResource(R.string.cuu_permission_projection_hint)),
-                        UserStatementListItem(stringResource(R.string.cuu_permission_microphone), stringResource(R.string.cuu_permission_microphone_hint)),
-                    ),
+                    appMessage = stringResource(R.string.cuu_welcome_body),
                     confirmText = stringResource(R.string.cuu_welcome_continue),
                     exitText = stringResource(R.string.cuu_welcome_exit),
                     enableWindowDim = true, onDismissRequest = null,

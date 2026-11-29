@@ -18,9 +18,24 @@ assert.match(notesUi,/negative = DialogButtonBarAction\(stringResource\(android\
 assert.match(notesUi,/positive = DialogButtonBarAction\(stringResource\(R\.string\.update_action_download\), recommended = true, onClick = onDownload\)/);
 const pickerUi=dialogs.split('val selectedIndex = entries.indexOfFirst')[1].split('CouiDownloadDialog(')[0];
 assert.match(pickerUi,/onSelect = .*updates\.selectSource/);
-assert.match(pickerUi,/negative = DialogButtonBarAction\(stringResource\(R\.string\.update_action_copy\).*\n\s*updates\.actOnSource\(selected, copy = true\)/);
-assert.match(pickerUi,/positive = DialogButtonBarAction\(stringResource\(R\.string\.update_action_download\),\s*enabled = selectedIndex >= 0, recommended = true\) \{\s*updates\.actOnSource\(selected, copy = false\)/);
-assert.ok(/updateDialogs\?\.choose\(metadata\)/.test(source('CouiUpdateCard.kt')), 'update card must open notes with captured metadata');
+assert.match(pickerUi,/negative = DialogButtonBarAction\(stringResource\(R\.string\.update_action_copy\)[\s\S]*?updates\.actOnSource\(selected, copy = true\)/);
+assert.match(pickerUi,/positive = DialogButtonBarAction\(stringResource\(R\.string\.update_action_download\),[\s\S]*?updates\.actOnSource\(selected, copy = false\)/);
+const card=source('CouiUpdateCard.kt');
+assert.doesNotMatch(card,/updateDialogs\?\.choose\(metadata\)|CouiUpdateNotesDialog/);
+const inlineNotes=card.slice(card.indexOf('if (answer?.optBoolean("ok") == true)'));
+assert.match(inlineNotes,/R\.string\.cuu_notes/);
+assert.match(inlineNotes,/answer\.optString\("notes"\)\.ifBlank/);
+assert.match(inlineNotes,/R\.string\.update_no_notes/);
+assert.ok(card.indexOf('R.string.cuu_notes')>card.indexOf('LoadingButton('),'release notes follow the action row');
+assert.doesNotMatch(inlineNotes,/available|hasUpdate/,'latest-version results also expose their notes');
+assert.equal((card.match(/CouiUpdateLineDialog\(/g)||[]).length,1,'My page has only its concrete route selector');
+assert.match(card,/getString\("apk_source", "cf"\)/,'Cloudflare is the persisted default route');
+assert.match(card,/updateDialogs\?\.startFromCard\(candidate, selectedSourceId\)/,'My page starts the captured update directly');
+assert.match(card,/LinearProgressIndicator\(/);
+assert.match(card,/R\.string\.cuu_busy/);
+assert.match(card,/text = stringResource\(if \(available\) R\.string\.cuu_download else R\.string\.cuu_check\)/);
+const remoteSources=source('RemoteSources.java');
+assert.match(remoteSources,/APK_SOURCES = \{\s*CF_SOURCE, OFFICIAL\[3\], OFFICIAL\[0\], OFFICIAL\[1\], OFFICIAL\[2\], OFFICIAL\[4\]/,'Cloudflare, official Git file/page, then mirrors');
 assert.match(source('CouiStartupUpdateTip.kt'),/updates\?\.choose\(candidate\)/);
 assert.match(source('ShellBridge.java'),/UpdateChecker\.downloadLatest\(/);
 assert.match(source('RecoveryActivity.java'),/UpdateChecker\.checkNative\(/);
@@ -61,9 +76,11 @@ replace('public static ClipData newPlainText(String label,String text) { return 
 replace('public class ClipboardManager { public void setPrimaryClip(ClipData data) {} }',
   'public class ClipboardManager { public static int copies; public static String lastText; public void setPrimaryClip(ClipData data) { copies++; lastText=data.text; } }');
 replace('static int count(String line) { return 1; } static String sourceId(String line,int index) { return line; }',
-  'static int count(String line) { return 2; } static String sourceId(String line,int index) { return index==0?line:"mirror"; }');
+  'static int count(String line) { return 2; } static String sourceId(String line,int index) { return index==0?"origin":"ghfast"; }');
 replace('static String sourceUrl(String line,int index,String root,String relative) { return root+relative; }',
   'static String sourceUrl(String line,int index,String root,String relative) { return "https://fixture.invalid/"+sourceId(line,index)+"/"+relative; }');
+replace('static String sourceName(String line,int index) { return line; }',
+  'static String sourceName(String line,int index) { return sourceId(line,index); }');
 replace('throw new AssertionError("不得准备下载目录");','throw new IllegalStateException("offline fixture: stop before cache or network I/O");');
 replace('    static void updateTests() throws Exception {',String.raw`
     static AlertDialog updateWindow() throws Exception { return (AlertDialog)update("dialogWindow"); }
@@ -97,7 +114,7 @@ replace('    static void updateTests() throws Exception {',String.raw`
                 android.content.ClipboardManager.copies==copies&&!UpdateChecker.downloadInProgress(),"row changes selection only");
             AlertDialog.deferDismissCallback=true; picker.click(NEG);
             check(android.content.ClipboardManager.copies==copies+1&&
-                android.content.ClipboardManager.lastText.endsWith("/mirror/app/zhbnext.apk"),"Copy targets last chosen source");
+                android.content.ClipboardManager.lastText.endsWith("/ghfast/app/zhbnext.apk"),"Copy targets last chosen source");
             picker.negative.onClick(picker,NEG);
             check(android.content.ClipboardManager.copies==copies+1&&!UpdateChecker.downloadInProgress()&&!DialogCoordinator.busy(),"copy consumes ticket before onDismiss");
             AlertDialog.deferDismissCallback=false; Handler.drain();
@@ -119,8 +136,8 @@ replace('    static void updateTests() throws Exception {',String.raw`
             picker=updateWindow(); picker.selection.onClick(picker,1); picker.click(POS);
             Object token=update("activeDownload");
             check(token!=null&&DialogCoordinator.showing("update-download"),"Download atomically enters progress");
-            check(get(token.getClass(),token,"sourceId").equals("mirror")&&
-                  ((String)get(token.getClass(),token,"url")).endsWith("/mirror/app/zhbnext.apk"),"Download targets selected source");
+            check(get(token.getClass(),token,"sourceId").equals("ghfast")&&
+                  ((String)get(token.getClass(),token,"url")).endsWith("/ghfast/app/zhbnext.apk"),"Download targets selected source");
             picker.positive.onClick(picker,POS); UpdateChecker.downloadLatest(host);
             check(update("activeDownload")==token&&android.content.ClipboardManager.copies==copies,"duplicate Download has no effect");
             Thread worker=(Thread)get(token.getClass().getSuperclass(),token,"thread");

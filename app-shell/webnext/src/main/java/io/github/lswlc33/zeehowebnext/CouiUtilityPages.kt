@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CardListGroupScope
@@ -439,7 +440,7 @@ fun CouiUtilityPage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cu_cancel)) { timeDialog = false },
-                    positive = DialogButtonBarAction(stringResource(R.string.cu_confirm)) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cu_confirm), recommended = true) {
                         draft = draft?.copy(time = String.format(Locale.ROOT, "%02d:%02d", timeDraft.hour, timeDraft.minute)); timeDialog = false
                     },
                 )
@@ -476,7 +477,7 @@ fun CouiUtilityPage(
                         if (confirmAction == "automation") draft = baseline
                         confirmAction = ""
                     },
-                    positive = DialogButtonBarAction(stringResource(R.string.cu_confirm), enabled = !busy) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cu_confirm), enabled = !busy, recommended = true) {
                         val action = confirmAction
                         val frozenBaseline = baseline
                         val frozenDraft = draft
@@ -630,10 +631,12 @@ fun CouiUtilityPage(
                                 })
                         }
                         item { LoadingButton(text = stringResource(R.string.cu_export), onClick = { confirmAction = "export" }, enabled = !busy && Build.VERSION.SDK_INT >= 29,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
                             modifier = Modifier.fillMaxWidth().padding(16.dp)) }
                         if (Build.VERSION.SDK_INT < 29) item { BasicComponent(summary = stringResource(R.string.cu_export_old_android)) }
                         // 页内清空走和缓存页同一条 confirmAction 通道（action = "logs"），确认框、忙碌锁和清理逻辑都不另起一套。
                         item { LoadingButton(text = stringResource(R.string.cu_clear_logs), onClick = { confirmAction = "logs" },
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
                             enabled = !busy && rows.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(16.dp)) }
                     }
                 }
@@ -697,6 +700,7 @@ fun CouiUtilityPage(
                         item { BasicComponent(summary = if (pickedClearable.isEmpty()) stringResource(R.string.cu_cache_none_selected)
                             else stringResource(R.string.cu_cache_selected_count, pickedClearable.size)) }
                         item { LoadingButton(text = stringResource(R.string.cu_cache_clear_selected), isLoading = busy,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
                             // charge 类别要绑定当前车辆才有意义，未绑定车辆时不能勾选，也不能批量提交。
                             enabled = !busy && pickedClearable.isNotEmpty() && pickedClearable.none { it.id == "charge" && state.vehicle == null },
                             modifier = Modifier.fillMaxWidth().padding(16.dp), onClick = { confirmAction = "cache_selected" }) }
@@ -777,7 +781,8 @@ fun CouiUtilityPage(
                     }
                     item(key = "auto_save") {
                         UtilityCard {
-                            item { LoadingButton(text = stringResource(R.string.cu_save), isLoading = busy, modifier = Modifier.fillMaxWidth().padding(16.dp), onClick = {
+                            item { LoadingButton(text = stringResource(R.string.cu_save), isLoading = busy,
+                                colors = ButtonDefaults.textButtonColorsPrimary(), modifier = Modifier.fillMaxWidth().padding(16.dp), onClick = {
                                 val now = draft
                                 if (now == null || now.accounts.any { it.available && (it.content.length > 2000 || it.gapMs.toIntOrNull()?.let { number -> number in 0..60000 } != true) })
                                     feedback = R.string.cu_auto_validation

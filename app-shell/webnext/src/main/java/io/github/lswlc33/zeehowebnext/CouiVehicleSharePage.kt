@@ -123,7 +123,7 @@ fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifie
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cap_cancel)) { editShown = false },
-                    positive = DialogButtonBarAction(stringResource(R.string.cap_confirm), enabled = !busy && phone.matches(Regex("[0-9]{11}"))) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cap_confirm), recommended = true, enabled = !busy && phone.matches(Regex("[0-9]{11}"))) {
                         val page = handle
                         val draft = edit?.copy(positioning = positioning, rideHistory = history)
                             ?: CouiPermanentShare("", phone, "", "", positioning, history)
@@ -138,9 +138,8 @@ fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifie
                 onDismissRequest = { cancel = null },
             ) {
                 DialogButtonBar(
-                    negative = null,
-                    positive = DialogButtonBarAction(stringResource(R.string.cap_keep)) { cancel = null },
-                    neutral = DialogButtonBarAction(stringResource(R.string.cap_share_cancel), enabled = !busy) {
+                    negative = DialogButtonBarAction(stringResource(R.string.cap_keep)) { cancel = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.cap_share_cancel), recommended = true, enabled = !busy) {
                         val row = cancel; val page = handle
                         cancel = null
                         if (row != null && page != null) run(R.string.cap_share_cancelled) { page.shares.cancel(row) }
