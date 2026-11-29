@@ -1,4 +1,5 @@
 """离线执行车模清单缓存契约，并用缓存 Android/COUI 2.1.0 依赖独立编译页面；不运行 Gradle。"""
+import json
 import os
 import re
 import subprocess
@@ -26,8 +27,14 @@ def jar(group, artifact, version=None):
     raise RuntimeError('Missing cached jar: ' + artifact)
 
 def run(args):
-    result = subprocess.run([str(JAVA), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', *args],
-                            capture_output=True, encoding='utf-8', timeout=60)
+    # Keep the launcher command bounded when the cached Android classpath is long.
+    with tempfile.TemporaryDirectory(prefix='coui-model-java-args-') as folder:
+        argfile = Path(folder) / 'java.args'
+        java_args = ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', *args]
+        argfile.write_text('\n'.join(json.dumps(str(arg), ensure_ascii=False) for arg in java_args),
+                           encoding='utf-8')
+        result = subprocess.run([str(JAVA), '@' + str(argfile)],
+                                capture_output=True, encoding='utf-8', timeout=60)
     print(result.stdout, end='')
     print(result.stderr, end='')
     assert result.returncode == 0, 'Independent Kotlin contract or compile failed'
