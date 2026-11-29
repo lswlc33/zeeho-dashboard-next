@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const javaRoot = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
-const history = readFileSync(path.join(javaRoot, 'CouiHistoryPage.kt'), 'utf8');
+const history = readFileSync(path.join(javaRoot, 'CouiHistoryPage.kt'), 'utf8').replace(/\r\n/g, '\n');
 const chart = readFileSync(path.join(javaRoot, 'CouiRideCharts.kt'), 'utf8');
 const detail = readFileSync(path.join(javaRoot, 'CouiRideDetailPage.kt'), 'utf8');
 const slice = (source, start, end) => {

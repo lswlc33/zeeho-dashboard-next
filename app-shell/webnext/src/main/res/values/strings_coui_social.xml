@@ -39,4 +39,6 @@
     <string name="cp_legend_supplement">可补签</string>
     <string name="cp_legend_missed">未签到</string>
     <string name="cp_legend_unknown">未到/未知</string>
+    <string name="cp_post_image_number">动态图片 %1$d / %2$d</string>
+    <string name="cp_post_image_preview">放大查看图片</string>
 </resources>
