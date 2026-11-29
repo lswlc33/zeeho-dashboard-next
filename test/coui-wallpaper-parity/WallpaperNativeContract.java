@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
@@ -31,17 +32,109 @@ public final class WallpaperNativeContract {
         return new JSONObject().put("fileName", "fixture.zip").put("wallpaperNum", "4").put("displayWallpaperSet", "1")
             .put("mainWidth", mw).put("mainHeight", mh).put("speedWidth", sw).put("speedHeight", sh);
     }
-    static byte[] ack(int property, String body) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(); DataOutputStream d = new DataOutputStream(out);
-        byte[] json = body.getBytes(StandardCharsets.UTF_8);
-        d.writeByte(WallpaperWire.VERSION); d.writeByte(WallpaperWire.CONTROL_ACK); d.writeInt(property); d.writeInt(json.length); d.write(json);
+    // Synthetic byte goldens pin the existing strict contract, not captured vehicle responses.
+    // Headers deliberately do not depend on WallpaperWire constants.
+    static final byte[] ACK_67 = HexFormat.of().parseHex("0102800000430000000c7b22636f6465223a2231227d");
+    static final byte[] ACK_69 = HexFormat.of().parseHex("0102800000450000000c7b22636f6465223a2231227d");
+    static final byte[] ACK_70 = HexFormat.of().parseHex("0102100000460000000c7b22636f6465223a2231227d");
+
+    static byte[] concat(byte[]... parts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] part : parts) out.writeBytes(part);
         return out.toByteArray();
     }
-    static byte[] replies(boolean verify, boolean numeric) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        String body = numeric ? "{\"code\":1}" : "{\"code\":\"1\"}";
-        out.write(ack(WallpaperWire.INFO_ACK, body)); out.write(ack(WallpaperWire.COMPLETE_ACK, body));
-        if (verify) out.write(ack(WallpaperWire.VERIFY, body)); return out.toByteArray();
+    static final class FragmentedInput extends ByteArrayInputStream {
+        int bulkReads;
+        FragmentedInput(byte[] bytes) { super(bytes); }
+        @Override public synchronized int read(byte[] bytes, int offset, int length) {
+            return super.read(bytes, offset, Math.min(length, 1 + bulkReads++ % 3));
+        }
+    }
+    static void frame(DataInputStream input, byte[] header, byte[] body, String label) throws Exception {
+        verify(Arrays.equals(input.readNBytes(10), header), label + " exact 10-byte header");
+        verify(Arrays.equals(input.readNBytes(body.length), body), label + " exact body");
+    }
+    static void wireGolden(File directory, int size) throws Exception {
+        byte[] payload = new byte[size];
+        for (int i = 0; i < payload.length; i++) payload[i] = (byte)(i * 31 + 7);
+        String name = "wire-" + size + "-\u5408\u6210.zip";
+        File sample = new File(directory, name);
+        // Raw synthetic bytes isolate framing; ZIP validation has separate package tests.
+        Files.write(sample.toPath(), payload);
+        try {
+            FragmentedInput replies = new FragmentedInput(concat(ACK_67, ACK_69, ACK_70));
+            ByteArrayOutputStream sent = new ByteArrayOutputStream();
+            List<WallpaperWire.Stage> stages = new ArrayList<>(); List<Long> progress = new ArrayList<>();
+            new WallpaperWire(replies, sent).transfer(sample, "4", "1", (stage, count, total) -> {
+                stages.add(stage); verify(total == size, "wire total is the actual file length");
+                if (stage == WallpaperWire.Stage.SENDING) progress.add(count);
+            });
+            verify(stages.stream().filter(stage -> stage != WallpaperWire.Stage.SENDING).toList().equals(List.of(
+                WallpaperWire.Stage.HASHING, WallpaperWire.Stage.WAITING_INFO_ACK,
+                WallpaperWire.Stage.WAITING_COMPLETE_ACK, WallpaperWire.Stage.WAITING_VERIFICATION,
+                WallpaperWire.Stage.VERIFIED)), "independent ACK 67/69/70 stages stay ordered");
+            verify(replies.bulkReads > 3 && replies.available() == 0, "ACK bodies tolerate fragmented input and are consumed");
+            String md5 = HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(payload));
+            byte[] metadata = ("{\"fileName\":\"" + name + "\",\"fileSize\":" + size
+                + ",\"md5\":\"" + md5 + "\",\"wallpaperNum\":\"4\",\"displayWallpaperSet\":\"1\"}")
+                .getBytes(StandardCharsets.UTF_8);
+            byte[] metadataHeader = concat(HexFormat.of().parseHex("010110000043"), new byte[]{
+                (byte)(metadata.length >>> 24), (byte)(metadata.length >>> 16),
+                (byte)(metadata.length >>> 8), (byte)metadata.length});
+            DataInputStream frames = new DataInputStream(new ByteArrayInputStream(sent.toByteArray()));
+            frame(frames, metadataHeader, metadata, "67 metadata uses UTF-8 byte length, numeric size and actual MD5");
+            int[] lengths = size == 65535 ? new int[]{65535}
+                : size == 65536 ? new int[]{65536} : new int[]{65536, 1};
+            String[] headers = size == 65535 ? new String[]{"0100100000440000ffff"}
+                : size == 65536 ? new String[]{"01001000004400010000"}
+                : new String[]{"01001000004400010000", "01001000004400000001"};
+            int offset = 0; List<Long> expectedProgress = new ArrayList<>();
+            for (int i = 0; i < lengths.length; i++) {
+                frame(frames, HexFormat.of().parseHex(headers[i]),
+                    Arrays.copyOfRange(payload, offset, offset + lengths[i]), "68 slice " + i + " for " + size);
+                offset += lengths[i]; expectedProgress.add((long)offset);
+            }
+            verify(offset == size && progress.equals(expectedProgress), "slices cover each file byte exactly once");
+            frame(frames, HexFormat.of().parseHex("01011000004500000000"), new byte[0], "69 completion has empty body");
+            verify(frames.read() == -1, "no extra requests or invented ACK after completion");
+        } finally { Files.deleteIfExists(sample.toPath()); }
+    }
+    static void wireRejected(File zip, byte[] replies, WallpaperWire.Stage forbidden, String label) throws Exception {
+        List<WallpaperWire.Stage> stages = new ArrayList<>();
+        rejected(() -> new WallpaperWire(new FragmentedInput(replies), new ByteArrayOutputStream())
+            .transfer(zip, "4", "1", (stage, sent, total) -> stages.add(stage)), label);
+        verify(!stages.contains(WallpaperWire.Stage.VERIFIED), label + " never reports VERIFIED");
+        if (forbidden != WallpaperWire.Stage.VERIFIED)
+            verify(!stages.contains(forbidden), label + " cannot advance past the missing or invalid ACK");
+    }
+    static void wireContracts(File directory, File zip) throws Exception {
+        for (int size : new int[]{65535, 65536, 65537}) wireGolden(directory, size);
+        List<WallpaperWire.Stage> stages = new ArrayList<>();
+        new WallpaperWire(new FragmentedInput(concat(ACK_67, ACK_69, ACK_70)), new ByteArrayOutputStream())
+            .transfer(zip, "4", "1", (stage, sent, total) -> stages.add(stage));
+        verify(stages.get(stages.size() - 1) == WallpaperWire.Stage.VERIFIED, "real protocol VERIFY gates verified stage");
+        wireRejected(zip, new byte[0], WallpaperWire.Stage.SENDING, "missing ACK 67");
+        wireRejected(zip, ACK_67, WallpaperWire.Stage.WAITING_VERIFICATION, "missing ACK 69");
+        wireRejected(zip, concat(ACK_67, ACK_69), WallpaperWire.Stage.VERIFIED, "missing ACK 70");
+        wireRejected(zip, concat(ACK_69, ACK_70), WallpaperWire.Stage.SENDING, "ACK 69 cannot replace ACK 67");
+        wireRejected(zip, concat(ACK_70, ACK_69, ACK_70), WallpaperWire.Stage.SENDING, "early ACK 70 cannot replace ACK 67");
+        wireRejected(zip, concat(ACK_67, ACK_70, ACK_70), WallpaperWire.Stage.WAITING_VERIFICATION, "ACK 70 cannot replace ACK 69");
+        wireRejected(zip, concat(ACK_67, ACK_70, ACK_69), WallpaperWire.Stage.WAITING_VERIFICATION, "ACK 69/70 reordered");
+        wireRejected(zip, concat(ACK_67, ACK_67, ACK_69, ACK_70), WallpaperWire.Stage.WAITING_VERIFICATION, "duplicate ACK 67");
+        wireRejected(zip, concat(ACK_67, ACK_69, ACK_69), WallpaperWire.Stage.VERIFIED, "duplicate ACK 69 cannot replace ACK 70");
+        wireRejected(zip, concat(ACK_67, ACK_69, ACK_67), WallpaperWire.Stage.VERIFIED, "stale ACK 67 cannot replace ACK 70");
+        for (int command : new int[]{0x44, 0x47}) {
+            byte[] unknown = ACK_67.clone(); unknown[5] = (byte)command;
+            wireRejected(zip, concat(unknown, ACK_69, ACK_70), WallpaperWire.Stage.SENDING, "unknown ACK command " + command);
+        }
+        wireRejected(zip, concat(HexFormat.of().parseHex("0102800000430000000a7b22636f6465223a317d"), ACK_69, ACK_70),
+            WallpaperWire.Stage.SENDING, "numeric ACK code remains rejected in strict mode");
+        for (int index : new int[]{0, 1, 2}) {
+            byte[] wrong = ACK_67.clone(); wrong[index] = (byte)(index == 0 ? 2 : index == 1 ? 1 : 0x10);
+            wireRejected(zip, concat(wrong, ACK_69, ACK_70), WallpaperWire.Stage.SENDING, "wrong fixed ACK header byte " + index);
+        }
+        wireRejected(zip, Arrays.copyOf(ACK_67, 9), WallpaperWire.Stage.SENDING, "truncated ACK header");
+        wireRejected(zip, Arrays.copyOf(ACK_67, ACK_67.length - 1), WallpaperWire.Stage.SENDING, "truncated ACK body");
     }
     public static void main(String[] args) throws Exception {
         Context context = new Context(); NativeStore.Session first = session(1, 2, "owner", "TESTVIN"); NativeStore.current = first;
@@ -91,12 +184,7 @@ public final class WallpaperNativeContract {
         int[] calls = {0}; rejected(() -> WallpaperLocalPackage.build(directory, cancelled, main, speed, () -> { if (++calls[0] > 4) throw new IOException("cancelled/timeout"); }), "cancellation interrupts preparation");
         verify(!new File(directory, "cancel.zip").exists() && !new File(directory, "main-source.png").exists(), "cancel removes partial package and sources");
         spec = WallpaperLocalPackage.build(directory, request, main, speed, () -> {});
-        List<WallpaperWire.Stage> stages = new ArrayList<>();
-        new WallpaperWire(new ByteArrayInputStream(replies(true, false)), new ByteArrayOutputStream()).transfer(zip, "4", "1", (stage, sent, total) -> stages.add(stage));
-        verify(stages.get(stages.size()-1) == WallpaperWire.Stage.VERIFIED, "real protocol VERIFY gates verified stage");
-        stages.clear(); rejected(() -> new WallpaperWire(new ByteArrayInputStream(replies(false, false)), new ByteArrayOutputStream()).transfer(zip, "4", "1", (stage, sent, total) -> stages.add(stage)), "missing VERIFY cannot succeed");
-        verify(!stages.contains(WallpaperWire.Stage.VERIFIED), "complete ACK alone never shows verified");
-        rejected(() -> new WallpaperWire(new ByteArrayInputStream(replies(true, true)), new ByteArrayOutputStream()).transfer(zip, "4", "1", null), "numeric ACK cannot fake string success code");
+        wireContracts(directory, zip);
         WallpaperActivity.Spec noMac = WallpaperActivity.Spec.parse(new JSONObject().put("wallpaperNum", "4").put("displayWallpaperSet", "1")
             .put("wifiAddress", "v=1&action=9&modelid=1&ssid=TEST-CAR&pwd=fixture-pass").toString());
         verify(noMac.profile != null && !noMac.autoAvailable, "valid pairing without MAC allows manual path");

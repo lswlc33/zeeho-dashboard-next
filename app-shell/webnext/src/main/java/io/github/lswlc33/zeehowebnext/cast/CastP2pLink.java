@@ -136,6 +136,7 @@ public final class CastP2pLink {
     private volatile long diagnosticStartedAt = System.nanoTime();
     private final Object lifecycleLock = new Object();
     private final AtomicLong listenerSerial = new AtomicLong();
+    private final AtomicLong connectionInfoSerial = new AtomicLong();
     private long probeSerial;
     private boolean probeRunning;
     private boolean listenersOpen;
@@ -446,8 +447,9 @@ public final class CastP2pLink {
             }
             registerReceiver();
             scheduleTimeout();
+            final long initialRequest = connectionInfoSerial.incrementAndGet();
             manager.requestGroupInfo(channel, group -> {
-                if (!isActive()) return;
+                if (!isActive() || connectionInfoSerial.get() != initialRequest) return;
                 try {
                     // 已由系统/车机建好的目标连接直接复用，不能先断开再要求重新连接。
                     if (matchesTargetGroup(group)) {
@@ -579,34 +581,40 @@ public final class CastP2pLink {
         }
     }
 
-    /** 组形成后拿 GO 地址，然后做 10930 探测。 */
+    /** 组形成后先验证目标组主和真实 IPv4，再做 10930 探测。 */
     private void requestConnectionInfo() {
         if (!isActive()) {
             return;
         }
+        final long request = connectionInfoSerial.incrementAndGet();
         try {
             manager.requestConnectionInfo(channel, new WifiP2pManager.ConnectionInfoListener() {
                 @Override
                 public void onConnectionInfoAvailable(WifiP2pInfo info) {
-                    if (!isActive()) {
-                        return;
-                    }
+                    if (!isActive() || connectionInfoSerial.get() != request) return;
                     if (info == null || !info.groupFormed) {
                         log("p2p-group-not-formed", null);
-                        if ((networkOnly || existingOnly) && targetGroupConfirmed && goAddress != null) {
-                            reportTargetGroupLost();
-                        }
+                        if (targetGroupConfirmed && goAddress != null) reportTargetGroupLost();
                         return;
                     }
-                    String host = info.groupOwnerAddress == null
-                            ? CastWire.FALLBACK_GO_IP
-                            : info.groupOwnerAddress.getHostAddress();
+                    if (info.isGroupOwner) {
+                        callback.onError(CastErrors.P2P_CONNECT_FAILED, "phone became group owner");
+                        stop();
+                        return;
+                    }
+                    // 只接受系统实际给出的单播 IPv4，不能猜测默认地址。
+                    InetAddress address = info.groupOwnerAddress;
+                    if (!(address instanceof Inet4Address) || address.isLoopbackAddress()
+                            || (address.getAddress()[0] & 0xff) == 0
+                            || (address.getAddress()[0] & 0xff) >= 224) {
+                        if (targetGroupConfirmed && goAddress != null) reportTargetGroupLost();
+                        return;
+                    }
+                    final String host = address.getHostAddress();
                     log("p2p-group-formed", payload("groupOwnerAddress", host));
-                    if (!info.isGroupOwner && (networkOnly || existingOnly)) {
-                        // 广播只说明存在组，仍需核对组主是配对的目标车机。
-                        if (info.groupOwnerAddress == null) return;
+                    try {
                         manager.requestGroupInfo(channel, group -> {
-                            if (!isActive()) return;
+                            if (!isActive() || connectionInfoSerial.get() != request) return;
                             if (!matchesTargetGroup(group)) {
                                 if (targetGroupConfirmed && goAddress != null) reportTargetGroupLost();
                                 return;
@@ -621,12 +629,11 @@ public final class CastP2pLink {
                                 probe(host);
                             }
                         });
-                    } else if (!info.isGroupOwner) {
-                        goAddress = host;
-                        probe(host);
-                    } else {
-                        // 车机没抢到 GO：这套协议不支持手机当组主（车机只连 192.168.0.1 自己的网段）
-                        callback.onError(CastErrors.P2P_CONNECT_FAILED, "phone became group owner");
+                    } catch (SecurityException error) {
+                        callback.onError(CastErrors.WIFI_PERMISSION_DENIED, "requestGroupInfo: " + error);
+                        stop();
+                    } catch (RuntimeException error) {
+                        callback.onError(CastErrors.P2P_CONNECT_FAILED, "requestGroupInfo: " + error);
                         stop();
                     }
                 }
@@ -642,6 +649,7 @@ public final class CastP2pLink {
         // 当前组已不可验证，收尾时不能删掉系统刚切到的其它组。
         targetGroupConfirmed = false;
         connectRequested = false;
+        keepGroup = true;
         callback.onError(CastErrors.VEHICLE_DISCONNECTED, "target P2P group lost");
         stop();
     }
@@ -1018,10 +1026,11 @@ public final class CastP2pLink {
             NetworkInfo networkInfo = intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO);
             boolean connected = networkInfo != null && networkInfo.isConnected();
             log("p2p-connection-changed", payload("connected", connected));
-            if (connected || ((networkOnly || existingOnly) && networkInfo == null)) {
+            if (connected || networkInfo == null) {
                 requestConnectionInfo();
-            } else if ((networkOnly || existingOnly) && targetGroupConfirmed && goAddress != null) {
-                reportTargetGroupLost();
+            } else {
+                connectionInfoSerial.incrementAndGet();
+                if (targetGroupConfirmed && goAddress != null) reportTargetGroupLost();
             }
             return;
         }
@@ -1142,6 +1151,7 @@ public final class CastP2pLink {
         if (!stopped.compareAndSet(false, true)) {
             return;
         }
+        connectionInfoSerial.incrementAndGet();
         cancelTimeout();
         synchronized (lifecycleLock) {
             // 先使旧 accept/probe 失效，再主动 close。主动换代不能报端口故障。

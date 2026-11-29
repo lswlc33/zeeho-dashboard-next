@@ -41,11 +41,13 @@ interface ExternalDeviceProtocol {
     }
 }
 
-/** 固定容量逐字节解帧，校验失败滑动一个字节；前方伪造长度不阻塞后方有效完整帧。 */
+/** 固定容量逐字节解帧；默认滑动重同步，可按协议隔离声明长度内的载荷与坏帧。 */
 private class ExternalFrameBuffer(
     capacity: Int,
     private val length: (ByteArray, Int, Int) -> Int,
     private val valid: (ByteArray, Int, Int) -> Boolean,
+    private val resyncIncomplete: (ByteArray, Int) -> Boolean = { _, _ -> true },
+    private val discardInvalidFrame: Boolean = false,
 ) {
     private val buffer = ByteArray(capacity)
     private var count = 0
@@ -59,6 +61,7 @@ private class ExternalFrameBuffer(
                 val size = length(buffer, 0, count)
                 if (size < 0 || size > buffer.size) { discard(1); continue }
                 if (size == 0 || count < size) {
+                    if (!resyncIncomplete(buffer, count)) break
                     val next = (1 until count).firstOrNull { offset ->
                         val available = count - offset
                         val candidate = length(buffer, offset, available)
@@ -67,7 +70,7 @@ private class ExternalFrameBuffer(
                     if (next != null) { discard(next); continue }
                     break
                 }
-                if (!valid(buffer, 0, size)) { discard(1); continue }
+                if (!valid(buffer, 0, size)) { discard(if (discardInvalidFrame) size else 1); continue }
                 out += buffer.copyOfRange(0, size)
                 discard(size)
             }
@@ -197,22 +200,86 @@ private class LuXingExternalProtocol : ExternalDeviceProtocol {
     }
 }
 
-private class AntExternalProtocol : ExternalDeviceProtocol {
-    // 实时数据在第一段内完整；组合帧其余段另有 CRC，无头段不当作新实时帧。
+/** Motexa ANT framing only: legacy fields and indexed/extended response semantics remain unverified. */
+internal data class AntExternalFrame(val bytes: ByteArray, val isLegacy: Boolean, val hasExtensions: Boolean, val index: Int?)
+
+internal class AntExternalFrameBuffer {
+    private val legacyHeader = byteArrayOf(0xAA.toByte(), 0x55, 0xAA.toByte(), 0xFF.toByte())
     private val buffer = ExternalFrameBuffer(512,
-        length = { b, at, n -> when {
-            b.u8(at) != 0x7E -> -1
-            n < 3 -> 0
-            b.u8(at + 1) != 0xA1 || b.u8(at + 2) != 0x11 -> -1
-            n < 6 -> 0
-            b.le16(at + 3) != 0 -> -1
-            else -> 8 + b.u8(at + 5)
-        } }, valid = { b, at, n -> crc(b, at + 1, at + n - 2) == b.le16(at + n - 2) })
+        length = ::frameLength, valid = ::validFrame,
+        // Await the declared frame before resync; payload bytes cannot bypass opcode/address gates.
+        // A false length can delay recovery until the bounded frame length or a session reset.
+        resyncIncomplete = { _, _ -> false }, discardInvalidFrame = true)
+
+    fun reset() = buffer.reset()
+    fun feed(bytes: ByteArray): List<AntExternalFrame> = buffer.feed(bytes).map { frame ->
+        val legacy = isLegacy(frame, 0, frame.size)
+        var index: Int? = null
+        var cursor = if (legacy) frame.size else 8 + frame.u8(5)
+        val extended = !legacy && cursor + 2 < frame.size
+        while (!legacy && cursor + 2 < frame.size) {
+            if (frame.u8(cursor) == 0xFF) index = frame.le16(cursor + 1)
+            cursor += 6 + frame.u8(cursor + 3)
+        }
+        AntExternalFrame(frame, legacy, extended, index)
+    }
+
+    private fun isLegacy(b: ByteArray, at: Int, n: Int): Boolean =
+        n >= 4 && legacyHeader.indices.all { b[at + it] == legacyHeader[it] }
+
+    private fun frameLength(b: ByteArray, at: Int, n: Int): Int {
+        if (b.u8(at) == 0xAA) {
+            if ((0 until minOf(n, 4)).any { b[at + it] != legacyHeader[it] }) return -1
+            return if (n < 4) 0 else 140
+        }
+        if (b.u8(at) != 0x7E || (n >= 2 && b.u8(at + 1) != 0xA1)) return -1
+        if (n < 6) return 0
+        var cursor = 8 + b.u8(at + 5)
+        while (cursor + 2 <= 512) {
+            if (n < cursor + 2) return 0
+            when (b.u8(at + cursor)) {
+                0xFE, 0xFF -> {
+                    if (cursor + 8 > 512) return 512
+                    if (n < cursor + 4) return 0
+                    val extensionCrc = cursor + 4 + b.u8(at + cursor + 3)
+                    if (extensionCrc >= 509) return 512
+                    cursor = extensionCrc + 2
+                }
+                else -> return cursor + 2 // Include a malformed tail in the rejected frame.
+            }
+        }
+        return 512
+    }
+
+    private fun validFrame(b: ByteArray, at: Int, n: Int): Boolean {
+        if (isLegacy(b, at, n)) return n == 140 &&
+            ((at + 4 until at + 138).sumOf { b.u8(it) } and 0xFFFF) == b.be16(at + 138)
+        val mainCrc = 6 + b.u8(at + 5)
+        if (n < mainCrc + 4 || crc(b, at + 1, at + mainCrc) != b.le16(at + mainCrc)) return false
+        var cursor = mainCrc + 2
+        while (cursor + 2 <= n) {
+            if (cursor + 2 == n) return b.u8(at + cursor) == 0xAA && b.u8(at + cursor + 1) == 0x55
+            if (b.u8(at + cursor) !in setOf(0xFE, 0xFF) || cursor + 4 > n) return false
+            val extensionCrc = cursor + 4 + b.u8(at + cursor + 3)
+            if (extensionCrc >= 509 || extensionCrc + 4 > n) return false
+            if (crc(b, at + cursor, at + extensionCrc) != b.le16(at + extensionCrc)) return false
+            cursor = extensionCrc + 2
+        }
+        return false
+    }
+}
+
+private class AntExternalProtocol : ExternalDeviceProtocol {
+    private val buffer = AntExternalFrameBuffer()
     override fun initialFrames(): List<ByteArray> = listOf(query())
     override fun nextPollFrames(): List<ByteArray> = listOf(query())
     override fun reset() = buffer.reset()
-    override fun onNotification(bytes: ByteArray): List<ExternalReading> = buffer.feed(bytes).mapNotNull { frame ->
-        val data = frame.copyOfRange(6, frame.size - 2)
+    override fun onNotification(bytes: ByteArray): List<ExternalReading> = buffer.feed(bytes).mapNotNull { parsed ->
+        // Legacy units and production handling of FE/FF/indexed responses need independent evidence.
+        if (parsed.isLegacy || parsed.hasExtensions) return@mapNotNull null
+        val frame = parsed.bytes
+        if (frame.u8(2) != 0x11 || frame.le16(3) != 0) return@mapNotNull null
+        val data = frame.copyOfRange(6, 6 + frame.u8(5))
         if (data.size < 28) return@mapNotNull null
         val sensors = data.u8(2); val cells = data.u8(3)
         val offset = 28 + 2 * cells + 2 * sensors
