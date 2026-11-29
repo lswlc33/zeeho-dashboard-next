@@ -58,7 +58,7 @@ internal fun CouiVehiclePropertiesCard(
                 item {
                     VehiclePropertyRow(
                         title = stringResource(R.string.coui_vin),
-                        value = vehicle.vin,
+                        value = vehicle.vin.ifBlank { "—" },
                         icon = COUIIcons.Scan,
                     )
                 }

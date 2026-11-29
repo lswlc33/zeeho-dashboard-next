@@ -42,7 +42,7 @@
     <string name="cs_notify_capture">登录信息导入</string>
     <string name="cs_notify_action">车控结果</string>
     <!-- 通知分组说明：原版 NOTIFY_GROUPS 的 desc，写清"什么时候会提交通知"。 -->
-    <string name="cs_notify_service_desc">未添加桌面小组件时，常驻通知有助于后台同步。关闭后仍会尝试同步，但服务更容易被系统停止。</string>
+    <string name="cs_notify_service_desc">后台同步时常驻显示车辆电量、电压和续航，不受桌面小组件影响。</string>
     <string name="cs_notify_message_desc">有新消息或未读数增加时提醒。</string>
     <string name="cs_notify_charge_start_desc">检测到插枪开始充电时提醒一次。</string>
     <string name="cs_notify_charge_progress_desc">充电时显示电量和剩余时间。</string>
@@ -55,7 +55,6 @@
     <string name="cs_notify_auth_desc">登录失效时提醒重新登录。</string>
     <string name="cs_notify_capture_desc">抓取 token 的等待、成功或失败通知。</string>
     <string name="cs_notify_action_desc">桌面快捷方式执行车控后的结果提示。</string>
-    <string name="cs_notify_service_blocked">已添加桌面小组件，常驻通知和前台保护暂停。同步可能延迟；小组件仅显示最近记录。</string>
     <string name="cs_notify_denied_hint">请先在系统设置中允许通知，否则以下提醒不会发送。</string>
     <string name="cs_notify_allowed">已允许</string>
     <string name="cs_notify_denied">未允许</string>
@@ -65,7 +64,7 @@
     <string name="cs_updated_at">数据上次同步</string>
     <string name="cs_never">还没有记录</string>
     <string name="cs_widget_bound">桌面小组件</string>
-    <string name="cs_widget_bound_yes">已挂载，常驻通知被屏蔽</string>
+    <string name="cs_widget_bound_yes">已添加</string>
     <string name="cs_widget_bound_no">未挂载</string>
     <string name="cs_system_permissions">系统权限</string>
     <string name="cs_battery_optimization">电池优化</string>

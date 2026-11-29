@@ -51,7 +51,7 @@
     <string name="cbg_recents">Lock in recent apps</string>
     <string name="cbg_recents_hint">Configure this in recent apps. Its current state cannot be reliably detected.</string>
     <string name="cbg_recents_body">In Recents, touch and hold the app card or open its menu and choose Lock. Skip if unavailable. Android may still stop the app.</string>
-    <string name="cbg_widget_tradeoff">Your widget and persistent notification settings affect background protection. Current status is shown below.</string>
+    <string name="cbg_widget_tradeoff">Home widgets and the persistent notification can be used together.</string>
     <string name="cbg_check">Check again</string>
     <string name="cbg_done">Got it</string>
     <string name="cbg_loading">Checking…</string>

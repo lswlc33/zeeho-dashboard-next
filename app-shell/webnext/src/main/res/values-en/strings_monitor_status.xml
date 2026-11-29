@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="monitor_status_title">My vehicle「%1$s」</string>
+    <string name="monitor_status_values">%1$s %2$s %3$s %4$s</string>
+    <string name="monitor_status_unknown">—</string>
+    <string name="monitor_status_soc">%1$d%%</string>
+    <string name="monitor_status_voltage">%1$sV</string>
+    <string name="monitor_status_range">%1$skm</string>
+</resources>

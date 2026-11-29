@@ -111,6 +111,10 @@ fun CouiVehicleSettingsPage(
     onMonetChanged: (Boolean) -> Unit = {},
 ) {
     val state by repository.state.collectAsState()
+    if (state.previewMode != CouiPreviewMode.None) {
+        CouiReadOnlyVehicleSettings(state, onBack, modifier) { onOpen("accounts") }
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vin = state.selectedVin
@@ -680,7 +684,7 @@ private fun vehicleEntryHint(id: String): Int = when (id) {
 
 /** 每个分组对应的图标（原版 group-head .gi 里那组线性图标）。 */
 // 组图标 2026-11-28 按车主指定换 Material Symbols（车主列了九组；音效/快捷方式/行车记录仪保持 COUI 图标）。
-private fun groupIcon(group: VehicleGroup) = when (group) {
+internal fun groupIcon(group: VehicleGroup) = when (group) {
     VehicleGroup.Key -> CouiMaterialSymbols.Key
     VehicleGroup.Ride -> CouiMaterialSymbols.CarGear
     VehicleGroup.Assist -> CouiMaterialSymbols.AssistantNavigation
@@ -704,7 +708,7 @@ private fun groupIcon(group: VehicleGroup) = when (group) {
  * 箭头在展开时旋转 180°（原版 `.group-head.open .gv`）。
  */
 @Composable
-private fun GroupHeaderRow(
+internal fun GroupHeaderRow(
     title: String,
     count: Int?,
     expanded: Boolean,
@@ -867,7 +871,7 @@ private fun optionLabel(spec: VehicleSetting, value: String, context: android.co
     }
 }
 
-private fun settingValueLabel(spec: VehicleSetting, raw: String, context: android.content.Context): String = when {
+internal fun settingValueLabel(spec: VehicleSetting, raw: String, context: android.content.Context): String = when {
     raw.isBlank() -> context.getString(R.string.cv_not_available)
     // 按键测试就是用户主动输入的试验值，确认框必须如实保留它，不能替换成另一个动作名称。
     spec.bodyKind == "button_test" -> raw

@@ -1,0 +1,8 @@
+<resources>
+    <string name="coui_preview_no_account">当前还未添加账号，仅可查看虚拟数据示例，请在右上角设置添加账号</string>
+    <string name="coui_preview_no_vehicle">当前账号暂无车辆，仅可查看虚拟体验车辆。请为账号绑定车辆</string>
+    <string name="coui_preview_vehicle">示例小车</string>
+    <string name="coui_preview_user">示例骑友</string>
+    <string name="coui_preview_signature">周末骑行，沿途慢慢看</string>
+    <string name="coui_preview_location">示例充电站</string>
+</resources>
