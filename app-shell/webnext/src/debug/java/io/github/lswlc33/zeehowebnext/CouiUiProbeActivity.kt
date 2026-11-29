@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.runtime.*
@@ -26,6 +30,7 @@ class CouiUiProbeActivity : ComponentActivity() {
     internal val authVehicleRequests = AtomicInteger()
     internal val authVehicleCancelled = AtomicInteger()
     internal var dialogResult: Boolean? = null
+    @Volatile internal var updateLayoutBounds: android.graphics.Rect? = null
     internal fun probeText(id: Int): String {
         val zh = android.content.res.Configuration(resources.configuration).apply { setLocale(java.util.Locale.SIMPLIFIED_CHINESE) }
         return createConfigurationContext(zh).getString(id)
@@ -196,6 +201,23 @@ class CouiUiProbeActivity : ComponentActivity() {
                         "catalog" -> CouiPageScaffold(stringResourceForProbe(), modifier, onBack = back) { page -> CouiSettingsContent(state, {}, Modifier.fillMaxSize().then(Modifier.padding(page.contentPadding))) }
                         "social" -> CouiUiSocialProbe(repository, back)
                         "update" -> CouiPage(stringResourceForProbe(), modifier, onBack = back) { item { CouiUpdateCard() } }
+                        "update_inline_layout" -> {
+                            // Component-only layout fixture: this ComponentActivity is not a native download host.
+                            androidx.compose.foundation.layout.Box(modifier, contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                                CouiPage(stringResourceForProbe(), Modifier.width(intent.getIntExtra("widthDp", 320).dp)
+                                    .fillMaxHeight().onGloballyPositioned { coordinates ->
+                                        val bounds = coordinates.boundsInWindow()
+                                        updateLayoutBounds = android.graphics.Rect(bounds.left.toInt(), bounds.top.toInt(), bounds.right.toInt(), bounds.bottom.toInt())
+                                    }, onBack = back) {
+                                    item {
+                                        CouiStartupUpdateBanner(onUpdate = {}, onDismiss = {},
+                                            progress = intent.getFloatExtra("progress", 0.43f),
+                                            notes = "Synthetic component layout only.\n100% does not mean installation completed.",
+                                            onCancel = { dialogResult = true })
+                                    }
+                                }
+                            }
+                        }
                         "announcement", "update_progress" -> CouiPage(stringResourceForProbe(), modifier, onBack = back, overlays = {
                             var shown by remember { mutableStateOf(true) }
                             if (shown && route == "announcement") CouiAnnouncementDialog(
