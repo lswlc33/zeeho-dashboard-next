@@ -352,16 +352,23 @@ public final class UpdateChecker {
     }
 
     static boolean hasUpdateSource(Metadata metadata, String sourceId) {
-        return sourceIndex(metadata.line, sourceId) >= 0;
+        return RemoteSources.apkSourceIndex(sourceId) >= 0;
     }
 
     static void composeSelectSource(Activity activity, Metadata metadata, String sourceId, boolean copy) {
         if (!composeUpdateAvailable(activity, metadata) || downloading) return;
-        int index = sourceIndex(metadata.line, sourceId);
-        if (index < 0) return;
-        String url = RemoteSources.sourceUrl(metadata.line, index, root(metadata.line), APK_REL);
+        if (RemoteSources.apkSourceIndex(sourceId) < 0) return;
+        String url = RemoteSources.apkSourceUrl(metadata.line, sourceId, root(metadata.line), APK_REL);
         if (copy) copyDownloadLink(activity, url);
         else download(activity, metadata, sourceId, url, null);
+    }
+
+    static int composeStartCardDownload(Activity activity, Metadata metadata, String sourceId) {
+        synchronized (STATE_LOCK) {
+            if (downloading) return 0;
+            composeSelectSource(activity, metadata, sourceId, false);
+            return composeDownloadGeneration(activity);
+        }
     }
 
     // -2 未下载；-1 未知总长度或正在准备。只投影当前宿主的票据。
@@ -377,13 +384,26 @@ public final class UpdateChecker {
         if (token != null && token.host == activity) token.cancel();
     }
 
-    static String composeDownloadError(Activity activity) {
+    static int composeDownloadGeneration(Activity activity) {
         synchronized (STATE_LOCK) {
-            if (nativeManualHost != activity || nativeError == null) return "";
+            DownloadToken token = activeDownload;
+            return token != null && token.host == activity ? token.generation : 0;
+        }
+    }
+
+    static PendingError composeDownloadFailure(Activity activity) {
+        synchronized (STATE_LOCK) {
+            if (nativeManualHost != activity || nativeError == null) return null;
             PendingError failure = nativeError;
             nativeError = null;
-            return failure.metadata.current(activity) ? failure.error : "";
+            return failure.metadata.current(activity) &&
+                (failure.generation == 0 || failure.generation == downloadGeneration.get()) ? failure : null;
         }
+    }
+
+    static String composeDownloadError(Activity activity) {
+        PendingError failure = composeDownloadFailure(activity);
+        return failure == null ? "" : failure.error;
     }
 
     /** 原生手动检查复用普通 query，异步结果只属于发起窗口，不放开公告/pageReady。 */
@@ -496,10 +516,14 @@ public final class UpdateChecker {
         final Metadata metadata;
         PendingDialog(Metadata metadata) { this.metadata = metadata; }
     }
-    private static final class PendingError {
+    static final class PendingError {
         final Metadata metadata;
         final String error;
-        PendingError(Metadata metadata, String error) { this.metadata = metadata; this.error = error; }
+        final int generation;
+        PendingError(Metadata metadata, String error) { this(metadata, error, 0); }
+        PendingError(Metadata metadata, String error, int generation) {
+            this.metadata = metadata; this.error = error; this.generation = generation;
+        }
     }
     /** 保留旧调用形状；地址参数不可信，下载始终按捕获线路和 sourceId 拼出。 */
     static void queueDialog(Context c, String name, long code, String url, String notes) {
@@ -653,7 +677,7 @@ public final class UpdateChecker {
     private static void download(Activity activity, Metadata metadata, String sourceId, String url, DialogCoordinator.Ticket parent) {
         final DownloadToken token;
         synchronized (STATE_LOCK) {
-            if (downloading || !metadata.current(activity) || sourceIndex(metadata.line, sourceId) < 0) return;
+            if (downloading || !metadata.current(activity) || RemoteSources.apkSourceIndex(sourceId) < 0) return;
             if (pendingInstall != null && !pendingInstall.handedOff) pendingInstall.cancel();
             pendingApk = null; pendingInstall = null;
             token = new DownloadToken(activity, metadata, sourceId, url); activeDownload = token; downloading = true;
@@ -713,7 +737,7 @@ public final class UpdateChecker {
                     activeDownload = null; downloading = false; downloadWindow = null;
                     if (token.cancelled()) { part.delete(); if (!token.handedOff) token.apk.delete(); DialogCoordinator.wake(); return; }
                     if (result != null) {
-                        PendingError failure = new PendingError(metadata, result);
+                        PendingError failure = new PendingError(metadata, result, token.generation);
                         if (nativeManualHost == activity) nativeError = failure; else pendingError = failure;
                     }
                     else if (alive(activity)) { pendingInstall = token; install(activity, token.apk); }
@@ -742,9 +766,11 @@ public final class UpdateChecker {
                 status = connection.getResponseCode(); RemoteSources.logHeaders(observation, status);
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     if (redirects >= 5) throw new IOException("too many redirects");
-                    // CF 线路（以及官方线路中用户选定的 CF 源）只能在 CF 站内重定向。
-                    target = RemoteSources.redirectTarget(target, connection.getHeaderField("Location"),
-                        "cf".equals(token.line) || (token instanceof DownloadToken && "cf".equals(((DownloadToken) token).sourceId)));
+                    // Redirect policy follows the selected APK source, not the metadata line.
+                    boolean cfOnly = token instanceof DownloadToken
+                        ? "cf".equals(((DownloadToken) token).sourceId)
+                        : "cf".equals(token.line);
+                    target = RemoteSources.redirectTarget(target, connection.getHeaderField("Location"), cfOnly);
                     connection.disconnect(); token.check(); continue;
                 }
                 break;
@@ -832,7 +858,7 @@ public final class UpdateChecker {
                     if (pendingInstall != token) return;
                     pendingInstall = null; pendingApk = null;
                     if (token.current()) {
-                        PendingError error = new PendingError(token.metadata, activity.getString(R.string.update_verify_failed));
+                        PendingError error = new PendingError(token.metadata, activity.getString(R.string.update_verify_failed), token.generation);
                         if (nativeManualHost == activity) nativeError = error; else pendingError = error;
                         UI.post(DialogCoordinator::wake);
                     }

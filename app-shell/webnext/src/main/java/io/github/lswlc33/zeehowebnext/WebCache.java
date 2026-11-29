@@ -100,7 +100,7 @@ final class WebCache {
     static final String K_PANEL_LINE = "panel_line";
 
     static String panelLine(Context context) {
-        return "cf".equals(context.getSharedPreferences(SP, Context.MODE_PRIVATE).getString(K_PANEL_LINE, "github")) ? "cf" : "github";
+        return "cf".equals(context.getSharedPreferences(SP, Context.MODE_PRIVATE).getString(K_PANEL_LINE, "cf")) ? "cf" : "github";
     }
 
     /** 用户是否显式选过线路（偏好键存在）。网页据此只弹一次线路选择。 */

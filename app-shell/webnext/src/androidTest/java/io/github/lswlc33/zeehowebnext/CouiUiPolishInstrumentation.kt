@@ -443,7 +443,15 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 val intro = welcome.probeText(R.string.cuu_welcome_body)
                 val confirm = welcome.probeText(R.string.cuu_welcome_continue)
                 awaitProbe("User statement is missing") { probeNode(intro) != null && probeNode(confirm) != null }
-                check(probeNode(welcome.probeText(R.string.cuu_permission_network)) != null)
+                for (permission in listOf(
+                    R.string.cuu_permission_network, R.string.cuu_permission_nearby,
+                    R.string.cuu_permission_location, R.string.cuu_permission_notifications,
+                    R.string.cuu_permission_projection, R.string.cuu_permission_microphone,
+                )) {
+                    check(probeNode(welcome.probeText(permission)) == null) {
+                        "Permission details are absent from the declaration"
+                    }
+                }
                 sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 tapAt(welcome.resources.displayMetrics.widthPixels / 2, 32)
                 check(probeNode(confirm) != null && welcome.dialogResult == null) { "Welcome can be skipped" }

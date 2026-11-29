@@ -43,6 +43,15 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
         private set
     var progress by mutableStateOf(-2f)
     var error by mutableStateOf("")
+    var cardProgress by mutableStateOf(-2f)
+        private set
+    var cardError by mutableStateOf("")
+        private set
+    var cardOwned by mutableStateOf(false)
+        private set
+    var downloadBusy by mutableStateOf(false)
+        private set
+    private var cardGeneration = 0
     private var ticket: DialogCoordinator.Ticket? = null
     private var lastDownload: UpdateChecker.Metadata? = null
 
@@ -56,9 +65,34 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
         ticket = DialogCoordinator.acquireWithoutPage(host, if (sourcePicker) "update-source" else "update", {
             dispose()
         }) ?: return
+        cardOwned = false
+        cardProgress = -2f
+        cardError = ""
         val candidate = Choice(metadata)
         if (sourcePicker) choice = candidate else notes = candidate
     }
+
+    fun startFromCard(metadata: UpdateChecker.Metadata, sourceId: String): Boolean {
+        if (ticket != null || error.isNotEmpty() || UpdateChecker.downloadInProgress() ||
+            !UpdateChecker.composeUpdateAvailable(host, metadata) || !UpdateChecker.hasUpdateSource(metadata, sourceId)) return false
+        ticket = DialogCoordinator.acquireWithoutPage(host, "update-download", { cancel(); dispose() }) ?: return false
+        cardOwned = true
+        cardProgress = -1f
+        cardError = ""
+        lastDownload = metadata
+        cardGeneration = UpdateChecker.composeStartCardDownload(host, metadata, sourceId)
+        poll()
+        if (!UpdateChecker.downloadInProgress()) {
+            DialogCoordinator.release(ticket)
+            ticket = null
+            cardProgress = -2f
+            if (cardError.isBlank()) cardOwned = false
+            return cardError.isNotBlank()
+        }
+        return true
+    }
+
+    fun clearCardError() { cardError = "" }
 
     fun confirm(candidate: Choice) {
         if (notes !== candidate) return
@@ -83,6 +117,8 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
         val sourceId = selectedSourceId ?: return
         if (!copy) {
             ticket = DialogCoordinator.transfer(host, ticket, "update-download", { cancel(); dispose() }) ?: return
+            cardOwned = false
+            cardProgress = -2f
             lastDownload = candidate.metadata
         }
         choice = null
@@ -118,9 +154,21 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
     fun poll() {
         val candidate = notes ?: choice
         if (candidate != null && !candidate.metadata.current(host)) dispose()
+        downloadBusy = UpdateChecker.downloadInProgress()
         progress = UpdateChecker.composeDownloadProgress(host)
-        UpdateChecker.composeDownloadError(host).takeIf { it.isNotBlank() }?.let { error = it }
-        if (notes == null && choice == null && progress < -1f) dispose()
+        cardProgress = if (cardOwned) progress else -2f
+        UpdateChecker.composeDownloadFailure(host)?.let { failure ->
+            // 安装前复验可晚于下载结束；按下载代次保留内联错误归属。
+            if ((failure.generation != 0 && failure.generation == cardGeneration) ||
+                (cardOwned && cardGeneration == 0)) cardError = failure.error else error = failure.error
+        }
+        if (notes == null && choice == null && progress < -1f) {
+            if (cardOwned) {
+                ticket?.let { DialogCoordinator.release(it) }
+                ticket = null
+                cardOwned = false
+            } else if (ticket != null) dispose()
+        }
     }
 }
 
@@ -190,12 +238,14 @@ internal fun CouiSystemDialogs(updates: CouiUpdateDialogsState?, foregroundOpen:
                 },
             )
         }
-        CouiDownloadDialog(updates.progress, onCancel = updates::cancel)
-        if (updates.error.isNotEmpty()) CouiChoiceDialog(
-            title = stringResource(R.string.update_failed), summary = updates.error,
-            items = listOf(ListDialogItem(stringResource(R.string.update_reselect_source))),
-            onSelect = { updates.retry() }, onDismiss = { updates.error = "" },
-        )
+        if (!updates.cardOwned) {
+            CouiDownloadDialog(updates.progress, onCancel = updates::cancel)
+            if (updates.error.isNotEmpty()) CouiChoiceDialog(
+                title = stringResource(R.string.update_failed), summary = updates.error,
+                items = listOf(ListDialogItem(stringResource(R.string.update_reselect_source))),
+                onSelect = { updates.retry() }, onDismiss = { updates.error = "" },
+            )
+        }
     }
     val incoming = notice?.takeUnless { it === dismissedNotice || it !== Notices.composeNotice(context) }
     if (incoming != null && updates?.notes == null && updates?.choice == null && (updates?.progress ?: -2f) < -1f && updates?.error.isNullOrBlank()) {
