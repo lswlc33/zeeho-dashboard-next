@@ -51,6 +51,9 @@ final class MessageNotifier {
      */
     static boolean notifyUnread(Context c, NativeStore.Session session) {
         if (session == null || !session.accountReady()) return false;
+        synchronized (NativeStore.LOCK) {
+            if (!NativeStore.sameAccount(c, session)) return false;
+        }
         long now = System.currentTimeMillis();
         if (now < retryAfter) return false;
         // 整类被系统拦掉时连列表都不用拉：先把退避时间推远，再如实返回 false
@@ -94,16 +97,21 @@ final class MessageNotifier {
                 // unread 反向：1=已读 / 0=未读（2026-10-28 字节码实证）。缺证据按已读，避免重发。
                 if (!"0".equals(ApiClient.text(m, "unread"))) continue;
                 unreadSeen++;
-                if (Notify.messageAlreadySent(c, session.accountId, mid)) continue;   // 已提醒过，不重发
                 String content = ApiClient.text(m, "content");
                 String ts = ApiClient.text(m, "messageTime");
                 String official = officialTime(ts, ApiClient.text(m, "messageTimeStr"));
                 long when = officialMillis(ts);
-                if (Notify.messageOne(c, mid, content, official, when)) {
-                    Notify.markMessageSent(c, session.accountId, mid);
-                    dispatched++;
-                } else {
-                    all = false;   // 渠道被拦/提交失败：不记 tombstone，下一轮再试
+                // 消息归账号：锁内重验账号代次/凭据，提交与去重记账不能被切号穿插。
+                // 列表网络请求仍在锁外；单纯换车不会作废当前账号的消息。
+                synchronized (NativeStore.LOCK) {
+                    if (!NativeStore.sameAccount(c, session)) return false;
+                    if (Notify.messageAlreadySent(c, session.accountId, mid)) continue;
+                    if (Notify.messageOne(c, mid, content, official, when)) {
+                        Notify.markMessageSent(c, session.accountId, mid);
+                        dispatched++;
+                    } else {
+                        all = false;   // 渠道被拦/提交失败：不记 tombstone，下一轮再试
+                    }
                 }
             }
             if (!progressed || list.length() < PAGE_SIZE) { allPagesScanned = true; break; }   // 到底了

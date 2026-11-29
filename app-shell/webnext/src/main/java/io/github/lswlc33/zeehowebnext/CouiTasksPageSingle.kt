@@ -30,15 +30,17 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
 
     /** 把「账号已切换 / 登录态失效」这两种可解释的失败单独拿出来，界面按资源键落日志。 */
     private class Halt(val note: Int) : Exception()
+    private class Identity(val id: String, val token: String, val userid: String, val epoch: Long)
 
     /** 返回本次执行的文案键（R.string.*），界面按时间倒序写进任务日志。 */
     suspend fun complete(code: String, content: String): List<Int> {
         // 排队等同一把锁之前捕获账号，避免等待期间切号后改用新账号发送。
-        val account = repository.state.value.account ?: return listOf(R.string.cat_task_none)
-        return complete(account, code, content)
+        val state = repository.state.value
+        val account = state.account ?: return listOf(R.string.cat_task_none)
+        return complete(Identity(account.id, account.token, account.userid, state.accountEpoch), code, content)
     }
 
-    private suspend fun complete(account: CouiAccount, code: String, content: String): List<Int> = CouiTaskService.singleRun.withLock {
+    private suspend fun complete(account: Identity, code: String, content: String): List<Int> = CouiTaskService.singleRun.withLock {
         val notes = ArrayList<Int>()
         val body = content.trim().take(2000).ifBlank { app.getString(R.string.cat_task_default_post) }
         try {
@@ -62,7 +64,7 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
 
     /** 每次调用前核对账号身份：中途切换账号就立刻停下，不能让旧账号的写操作落到新会话上。 */
     private suspend fun call(
-        account: CouiAccount,
+        account: Identity,
         id: String,
         values: Map<String, String> = emptyMap(),
         body: JSONObject? = null,
@@ -77,13 +79,13 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
         return reply
     }
 
-    private fun isCurrent(account: CouiAccount): Boolean {
+    private fun isCurrent(account: Identity): Boolean {
         val state = repository.state.value
         val now = state.account
-        return !state.demo && now?.id == account.id && now.token == account.token && now.userid == account.userid
+        return !state.demo && state.accountEpoch == account.epoch && now?.id == account.id && now.token == account.token && now.userid == account.userid
     }
 
-    private suspend fun checkCurrent(account: CouiAccount) {
+    private suspend fun checkCurrent(account: Identity) {
         currentCoroutineContext().ensureActive()
         if (repository.state.value.demo) throw Halt(R.string.coui_demo_readonly)
         if (!isCurrent(account)) throw Halt(R.string.cat_task_stale)
@@ -99,7 +101,7 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
         data = this@native.data
     }
 
-    private suspend fun react(account: CouiAccount, share: Boolean, notes: MutableList<Int>): Boolean {
+    private suspend fun react(account: Identity, share: Boolean, notes: MutableList<Int>): Boolean {
         val square = call(account, "post_square")
         val id = ApiClient.squarePostId(square.native())
         if (!square.ok || id.isNullOrBlank()) {
@@ -125,15 +127,16 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
      * 发帖任务：与 CouiTaskService.publish 同一顺序——先取发布前证据、再记日闸门、再发、
      * 最后只在「证据唯一」时删掉本次动态。日闸门是账号级的（同一天同账号只发一次）。
      */
-    private suspend fun publish(account: CouiAccount, content: String, notes: MutableList<Int>): Boolean {
+    private suspend fun publish(account: Identity, content: String, notes: MutableList<Int>): Boolean {
         val today = LocalDate.now().toString()
         // 与 CouiTaskService.publish 同一口径：日闸门「读 + 占位写」在同一临界区内，
         // 并且同样走 CouiTaskService.singleRun 那把锁（见 complete()），否则一键完成与单条完成
         // 并发时两边都会判定「今天还没发」而重复发帖。
         val native = withContext(Dispatchers.IO) { NativeStore.snapshot(app) }
+        checkCurrent(account)
         val gate = withContext(Dispatchers.IO) {
             synchronized(NativeStore.LOCK) {
-                if (!NativeStore.sameAccount(app, native)) return@synchronized 2
+                if (!isCurrent(account) || !NativeStore.sameAccount(app, native)) return@synchronized 2
                 val already = NativeStore.autoPostedOn(app, account.id, today) ||
                     app.getSharedPreferences("coui_manual_tasks", Context.MODE_PRIVATE)
                         .getString(account.id, "") == today
@@ -179,7 +182,7 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
     }
 
     /** 收尾复核：以服务端任务表的 completeFlag（"0" = 已完成）为准，不用「请求成功」冒充完成。 */
-    private suspend fun verify(account: CouiAccount, code: String, notes: MutableList<Int>) {
+    private suspend fun verify(account: Identity, code: String, notes: MutableList<Int>) {
         val reply = call(account, "integral_tasks")
         val rows = if (reply.ok) reply.obj().optJSONArray("ps0003_01_002_VOList") else null
         val row = rows?.let { array ->

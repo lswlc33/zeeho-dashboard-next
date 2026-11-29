@@ -33,7 +33,14 @@ internal class BatteryHistory {
         private fun bucketMs(range: String): Long = when (range) {
             "3d" -> 900_000; "7d" -> 1_800_000; "30d" -> 7_200_000; else -> 300_000
         }
-        private fun round2(value: Double): Double = BatteryReading.rounded(value * 100) / 100
+        private fun round2(value: Double): Double =
+            if (abs(value) > Double.MAX_VALUE / 100) value else BatteryReading.rounded(value * 100) / 100
+        private fun energyKwh(a: BatteryRecord, b: BatteryRecord, dt: Long): Double {
+            val legacy = (abs(a.w) + abs(b.w)) / 2 * dt / 3_600_000_000.0
+            // 普通数值保留既有计算顺序，避免半分边界因浮点舍入改变；仅溢出时换序。
+            return if (legacy.isFinite()) legacy else
+                (abs(a.w) / 2 + abs(b.w) / 2) * (dt.toDouble() / 3_600_000_000.0)
+        }
         private const val OCV_MAX_POINTS = 6_000
 
         /** OCV 用紧凑原始采样，不复用按时间桶降采样的展示报告。 */
@@ -79,7 +86,7 @@ internal class BatteryHistory {
                 val dt = BatteryReading.intervalMillis(a.t, b.t)
                 if (dt == 0L || a.state != 1 || b.state != 1) continue
                 // 仅真实相邻两端积分；时间窗外/缺测区间不补点、不插值、不延伸到墙钟 now。
-                chargeKwh += (abs(a.w) + abs(b.w)) / 2 * dt / 3_600_000_000.0
+                chargeKwh += energyKwh(a, b, dt)
                 chargeMs += dt
             }
             val totalBuckets = max(1, (now - from) / bucket + 1)
@@ -96,7 +103,7 @@ internal class BatteryHistory {
                 put("summary", buildJsonObject {
                     put("socMax", inRange.maxOfOrNull { it.soc }?.let { JsonPrimitive(it) } ?: JsonNull)
                     put("socMin", inRange.minOfOrNull { it.soc }?.let { JsonPrimitive(it) } ?: JsonNull)
-                    put("chargeKwh", round2(chargeKwh)); put("chargeMin", BatteryReading.rounded(chargeMs / 60_000.0).toLong())
+                    put("chargeKwh", finiteJson(round2(chargeKwh))); put("chargeMin", BatteryReading.rounded(chargeMs / 60_000.0).toLong())
                     put("sampleCount", inRange.size); put("coverage", coverage)
                 })
                 put("lastCharge", lastCharge(retained, now) ?: JsonNull)
@@ -120,13 +127,14 @@ internal class BatteryHistory {
             var kwh = 0.0; var ms = 0L
             for (i in 0 until last.lastIndex) {
                 val dt = BatteryReading.intervalMillis(last[i].t, last[i + 1].t)
-                kwh += (abs(last[i].w) + abs(last[i + 1].w)) / 2 * dt / 3_600_000_000.0; ms += dt
+                kwh += energyKwh(last[i], last[i + 1], dt); ms += dt
             }
             val start = last.first(); val end = last.last()
+            val peak = BatteryReading.rounded(last.maxOf { abs(it.w) })
             return buildJsonObject {
                 put("start", start.t); put("end", end.t); put("startSoc", start.soc); put("endSoc", end.soc)
-                put("minutes", BatteryReading.rounded(ms / 60_000.0).toLong()); put("kwh", round2(kwh))
-                put("peakW", BatteryReading.rounded(last.maxOf { abs(it.w) }).toLong())
+                put("minutes", BatteryReading.rounded(ms / 60_000.0).toLong()); put("kwh", finiteJson(round2(kwh)))
+                put("peakW", if (peak.isFinite() && peak < Long.MAX_VALUE.toDouble()) JsonPrimitive(peak.toLong()) else JsonNull)
                 put("ongoing", records.lastOrNull()?.t == end.t && now - end.t <= BatteryReading.MAX_GAP_MS)
                 put("charging", true)
             }
@@ -139,6 +147,7 @@ internal class BatteryHistory {
         val previous = records.lastOrNull()
         if (previous != null && record.t <= previous.t) return "out_of_order"
         if (!wanted(previous, record)) return "throttled"
+        require(revision < Long.MAX_VALUE) { "revision_overflow" }
         val cutoff = now - RETENTION_MS
         while (records.isNotEmpty() && records.first().t < cutoff) records.removeAt(0)
         if (records.size >= MAX_RECORDS) return "overloaded"
@@ -155,7 +164,10 @@ internal class BatteryHistory {
         // 冷启动重放不是新的采样；恢复已保存水位，不让下一次accept的revision退回1/2。
         revision = maxOf(revision, savedRevision)
     }
-    fun clear() { records.clear(); revision++ }
+    fun clear() {
+        require(revision < Long.MAX_VALUE) { "revision_overflow" }
+        records.clear(); revision++
+    }
 }
 
 /** 每个实例只绑定一台车；持久化由 Swift/Android 平台负责，本 facade 不宣称已落盘。 */

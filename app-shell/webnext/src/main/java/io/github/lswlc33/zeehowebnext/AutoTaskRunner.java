@@ -49,7 +49,8 @@ final class AutoTaskRunner {
         boolean active(Context c) {
             if (cancelled || Thread.currentThread().isInterrupted()
                 || generation != GENERATION.get() || !NativeStore.autoEnabled(c)) return false;
-            if (account == null) return session.signinReady() && NativeStore.sameAccount(c, session);
+            if (account == null) return session.signinReady() && NativeStore.sameAccount(c, session)
+                && AccountPool.selection(c).allowsCurrent(session.accountId);
             // 账号池跑批：账号必须还在池里、还参与、凭据没被换掉（换 token = 换了身份）。
             AccountPool.Entry now = NativeStore.autoTaskPoolEntry(c, account.id);
             return now != null && now.participating && account.sameCredential(now);

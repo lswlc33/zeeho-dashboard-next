@@ -7,9 +7,8 @@ import org.json.JSONObject
 
 /** 沿用已经验证的采样归一化；响应时间仍是实际请求结束时间，不能在画图时抬高。 */
 internal object CouiNativeFeed {
-    suspend fun apply(context: Context, state: CouiState) = withContext(Dispatchers.IO) {
+    suspend fun apply(context: Context, state: CouiState, captured: NativeStore.Session) = withContext(Dispatchers.IO) {
         if (state.demo) return@withContext
-        val captured = NativeStore.snapshot(context)
         val account = state.account ?: return@withContext
         val vehicle = state.vehicle ?: return@withContext
         val owner = state.accounts.firstOrNull { it.id == vehicle.ownerAccountId } ?: return@withContext

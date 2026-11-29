@@ -85,6 +85,112 @@ private class Fixture(root: File, id: String, accounts: List<CouiAccount> = list
 
 fun main(args: Array<String>) = runBlocking {
     val root = File(args.single()).apply { mkdirs() }
+    scenario("损坏私有账号存储保留既有账号池与原生会话") {
+        // 全部为临时目录内的合成账号；实际执行 Storage.load 与 Repository.initialize。
+        for ((name, raw) in listOf("json" to "{", "version" to """{"v":2,"accounts":[]}""")) {
+            val context = Context(File(root, "initialize_broken_$name"))
+            val file = File(context.filesDir, "coui_accounts_v1.json")
+            file.writeText(raw)
+            val pool = JSONObject().put("v", 1).put("active", viewer.id).put("accounts", JSONArray().put(
+                JSONObject().put("id", viewer.id).put("token", viewer.token).put("uid", viewer.userid)
+                    .put("noSign", true).put("credentialRev", 7))).toString()
+            val native = JSONObject().put("accountId", viewer.id).put("token", viewer.token)
+                .put("uid", viewer.userid).put("vin", carA.vin)
+            PanelStore.put(context, AccountPool.KEY, pool)
+            NativeStore.updateSessionV2(context, native)
+            val beforeNative = NativeStore.session(context).toString()
+            val api = Transport()
+            val repo = CouiRepository(context, api)
+            repo.initialize()
+            eq(repo.state.value.accounts.size, 0, "$name: 不把未验证的存储当成可用账号")
+            eq(repo.state.value.error.isNotBlank(), true, "$name: 保留可见恢复错误")
+            eq(file.readText(), raw, "$name: 不改写损坏私有文件")
+            eq(PanelStore.get(context, AccountPool.KEY), pool, "$name: 不把错误空状态投影为清空账号池")
+            eq(NativeStore.session(context).toString(), beforeNative, "$name: 不注销仍有效的原生会话")
+            eq(api.calls.size, 0, "$name: 不发起后台刷新")
+            eq(runCatching { repo.exportAccounts() }.exceptionOrNull()?.message,
+                "ACCOUNT_STORAGE_UNAVAILABLE", "$name: 损坏状态禁止导出空备份")
+            repo.initialize()
+            eq(PanelStore.get(context, AccountPool.KEY), pool, "$name: 重复初始化仍保留账号池")
+        }
+    }
+    scenario("首次安装缺少私有文件仍同步明确空账号状态") {
+        val context = Context(File(root, "initialize_first_install"))
+        val api = Transport()
+        val repo = CouiRepository(context, api)
+        repo.initialize()
+        eq(repo.state.value.accounts.size, 0, "首次安装账号为空")
+        eq(repo.state.value.demo, false, "首次安装不启用演示")
+        eq(repo.state.value.error, "", "文件不存在不是存储损坏")
+        eq(JSONObject(PanelStore.get(context, AccountPool.KEY)!!).getJSONArray("accounts").length(), 0,
+            "明确空账号正常投影")
+        eq(NativeStore.session(context).optString("accountId"), "coui_empty", "首次安装原生会话明确为空")
+        eq(api.calls.size, 0, "首次安装不自动登录或请求")
+    }
+    scenario("正常私有账号不能把损坏或未知账号池重建为默认参与") {
+        val failures = listOf(
+            "json" to "{", "blank" to "", "null" to "null",
+            "version" to """{"v":2,"accounts":[]}""",
+            "fractional_version" to """{"v":1.5,"accounts":[]}""",
+            "whitespace" to "   ",
+            "missing_version" to """{"accounts":[]}""",
+            "wrong_accounts" to """{"v":1,"accounts":{}}""",
+            "missing_accounts" to """{"v":1}""",
+            "unavailable" to JSONObject().put("v", 1).put("accounts", JSONArray().put(
+                JSONObject().put("id", viewer.id).put("token", viewer.token).put("uid", viewer.userid).put("noSign", true))).toString())
+        for ((name, raw) in failures) {
+            val context = Context(File(root, "initialize_pool_$name"))
+            val storage = CouiAccountStorage(context)
+            storage.save(CouiAccountStorage.Snapshot(listOf(viewer), viewer.id, ""))
+            PanelStore.put(context, AccountPool.KEY, raw)
+            val puts = PanelStore.putCount(context)
+            NativeStore.updateSessionV2(context, JSONObject().put("accountId", viewer.id)
+                .put("token", viewer.token).put("uid", viewer.userid).put("marker", "synthetic-preserved"))
+            val beforeNative = NativeStore.session(context).toString()
+            val nativeUpdates = NativeStore.updateCount(context)
+            if (name == "unavailable") PanelStore.setAvailable(context, false)
+            val repo = CouiRepository(context, CouiTransport { CouiReply(code = "OFFLINE") })
+            repo.initialize()
+            eq(repo.state.value.accounts.single().id, viewer.id, "$name: 私有账号仍可读取")
+            eq(repo.state.value.error.contains("同步失败"), true, "$name: 原生同步失败可见")
+            eq(PanelStore.putCount(context), puts, "$name: 校验失败不尝试覆盖账号池")
+            PanelStore.setAvailable(context, true)
+            eq(PanelStore.get(context, AccountPool.KEY), raw, "$name: 启动保留损坏或未知池原值")
+            eq(NativeStore.session(context).toString(), beforeNative, "$name: 启动不改写原生会话")
+            eq(NativeStore.updateCount(context), nativeUpdates, "$name: 不调用会推进原生代次的写入口")
+            if (name == "unavailable") PanelStore.setAvailable(context, false)
+            repo.refresh()
+            PanelStore.setAvailable(context, true)
+            eq(NativeStore.session(context).toString(), beforeNative, "$name: 刷新不改写原生会话")
+            eq(NativeStore.updateCount(context), nativeUpdates, "$name: 刷新不调用原生代次写入口")
+            eq(PanelStore.get(context, AccountPool.KEY), raw, "$name: 后续刷新不把坏池重建为参与")
+            eq(PanelStore.putCount(context), puts, "$name: 后续刷新仍不写坏池")
+            eq(storage.load().accounts, listOf(viewer), "$name: 不损坏正常私有账号数据")
+        }
+    }
+    scenario("缺失和合法账号池正常同步并保留明确退出参与及未知档案字段") {
+        for (kind in listOf("missing", "empty", "noSign", "string_version")) {
+            val context = Context(File(root, "initialize_pool_valid_$kind"))
+            CouiAccountStorage(context).save(CouiAccountStorage.Snapshot(listOf(viewer), viewer.id, ""))
+            if (kind != "missing") {
+                val rows = JSONArray()
+                if (kind == "noSign") rows.put(JSONObject().put("id", viewer.id).put("token", viewer.token)
+                    .put("uid", viewer.userid).put("noSign", true).put("credentialRev", 7))
+                PanelStore.put(context, AccountPool.KEY, JSONObject().put("v", if (kind == "string_version") "1" else 1).put("accounts", rows)
+                    .put("marker", "synthetic-preserved").toString())
+            }
+            val repo = CouiRepository(context, CouiTransport { CouiReply(code = "OFFLINE") })
+            repo.initialize()
+            val pool = JSONObject(PanelStore.get(context, AccountPool.KEY)!!)
+            val row = pool.getJSONArray("accounts").getJSONObject(0)
+            eq(row.optString("id"), viewer.id, "$kind: 正常账号继续投影")
+            eq(row.optBoolean("noSign"), kind == "noSign", "$kind: 参与开关按已有明确状态保留")
+            eq(NativeStore.session(context).optString("accountId"), viewer.id, "$kind: 原生会话正常同步")
+            if (kind != "missing") eq(pool.optString("marker"), "synthetic-preserved", "$kind: 保留顶层未知档案")
+            if (kind == "noSign") eq(row.optLong("credentialRev"), 7L, "保留已有凭据版本")
+            eq(repo.state.value.error.contains("同步失败"), false, "$kind: 兼容对照不误报同步失败")
+        }
+    }
     scenario("解析实际嵌套档案，仅接受成功且身份相符的字符串用户名") {
         for (key in listOf("nickName", "nickname", "userName", "username")) {
             val info = JSONObject().put("uid", viewer.userid).put(key, "  真实名字  ")
