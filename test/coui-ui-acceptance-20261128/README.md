@@ -27,20 +27,22 @@ adb -s emulator-5580 shell am instrument -w -r io.github.lswlc33.zeehocoui.uiacc
 
 APK 名称以本次 output-metadata 核对，安装前确认 applicationId。不能清除正式 io.github.lswlc33.zeehocoui 或旧版数据。隔离构建使用常规 debug 输出路径；之后正式构建不带 -I 重新产出，不能发布本 APK。无版本或签名变更。
 
-每个单页失败都会记录 screenshot、树、栈并继续，最终统一返回失败；隔离/GPS初始化失败会终止。命令的 INSTRUMENTATION_CODE: 0 且报告 PASS ALL AUTOMATED CHECKS 才表示自动断言通过；仍须人工视觉验收。
+单页断言或清理失败单独记录并计入失败；仅当隔离 Activity 位于前台时才抓失败图和树。隔离/GPS 初始化失败会终止。命令的 INSTRUMENTATION_CODE: 0 且报告 PASS ALL AUTOMATED CHECKS 才表示自动断言通过；仍须人工视觉验收。可用 `-e scenes map-hidden-light,replay-dark-landscape` 指定逗号分隔的场景名跑最小复现；空选项或不存在的场景不通过，部分通过只覆盖所选场景。
 
 ## 拉取与证据命名
 
-设备输出目录：
+隔离 Debug 包私有输出目录：
 
 ~~~text
-/sdcard/Android/data/io.github.lswlc33.zeehocoui.uiaccept20261128/files/ui-acceptance-20261128/
+files/ui-acceptance-20261128/
 ~~~
 
 从仓库根拉取到本轮专属目录；人工修正横屏键盘布局后的复核轮使用 docs/verification/ui-acceptance-20261128-delivery/，先前轮次证据分别保留，不能混用旧 PNG：
 
 ~~~bash
-adb -s emulator-5580 pull /sdcard/Android/data/io.github.lswlc33.zeehocoui.uiaccept20261128/files/ui-acceptance-20261128 docs/verification/ui-acceptance-20261128-delivery
+mkdir -p docs/verification/ui-acceptance-20261128-delivery
+adb -s emulator-5580 exec-out run-as io.github.lswlc33.zeehocoui.uiaccept20261128 tar -C files -cf - ui-acceptance-20261128 > ui-acceptance-20261128.tar
+tar -xf ui-acceptance-20261128.tar -C docs/verification/ui-acceptance-20261128-delivery
 ~~~
 
 每张 PNG 都有同名 .accessibility.json（text/description/visible/enabled/clickable/bounds）；report.txt 列出断言、fixture 请求与失败。运行前清隔离包避免旧证据误判。任何 *-failure.png 均需关联报告排查，不能当通过证据。
