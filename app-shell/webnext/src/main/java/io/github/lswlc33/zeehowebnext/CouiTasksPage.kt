@@ -84,7 +84,8 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     val context = LocalContext.current
     val state by repository.state.collectAsState()
     val account = state.account
-    val identity = remember(account?.id, account?.token, account?.userid) { account }
+    val accountEpoch = state.accountEpoch
+    val identity = remember(account?.id, account?.token, account?.userid, accountEpoch) { account }
     val service = remember(repository) { CouiTaskService(context, repository) }
     val single = remember(repository) { CouiTaskSingleRunner(context, repository) }
     val scope = rememberCoroutineScope()
@@ -92,22 +93,29 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     val listState = rememberLazyListState()
 
     var content by remember { mutableStateOf("") }
-    var snapshot by remember(identity) { mutableStateOf<CouiTaskService.Snapshot?>(null) }
-    var claimedToday by remember(identity) { mutableStateOf(false) }
-    var prizeMessage by remember(identity) { mutableStateOf<String?>(null) }
-    var reading by remember(identity) { mutableStateOf(false) }
-    var running by remember(identity) { mutableStateOf(false) }
-    var runningCode by remember(identity) { mutableStateOf("") }
+    var snapshot by remember(identity, accountEpoch) { mutableStateOf<CouiTaskService.Snapshot?>(null) }
+    var claimedToday by remember(identity, accountEpoch) { mutableStateOf(false) }
+    var prizeMessage by remember(identity, accountEpoch) { mutableStateOf<String?>(null) }
+    var reading by remember(identity, accountEpoch) { mutableStateOf(false) }
+    var running by remember(identity, accountEpoch) { mutableStateOf(false) }
+    var runningCode by remember(identity, accountEpoch) { mutableStateOf("") }
     var switching by remember { mutableStateOf(false) }
-    var refresh by remember(identity) { mutableIntStateOf(0) }
-    var confirmSign by remember(identity) { mutableStateOf(false) }
-    var confirmQuick by remember(identity) { mutableStateOf(false) }
-    var revealLog by remember(identity) { mutableIntStateOf(0) }
-    var runner by remember(identity) { mutableStateOf<Job?>(null) }
+    var refresh by remember(identity, accountEpoch) { mutableIntStateOf(0) }
+    var confirmSign by remember(identity, accountEpoch) { mutableStateOf(false) }
+    var confirmQuick by remember(identity, accountEpoch) { mutableStateOf(false) }
+    var revealLog by remember(identity, accountEpoch) { mutableIntStateOf(0) }
+    var runner by remember(identity, accountEpoch) { mutableStateOf<Job?>(null) }
+    val noticeJob = remember(identity, accountEpoch) { Job(scope.coroutineContext[Job]) }
     // 日志按账号分开保存（原版每个账号一个 view.log），切账号不会串台。
     var logs by remember { mutableStateOf<Map<String, List<TaskLogLine>>>(emptyMap()) }
-    DisposableEffect(identity) { onDispose { runner?.cancel() } }
+    DisposableEffect(identity, accountEpoch) {
+        onDispose {
+            runner?.cancel()
+            noticeJob.cancel()
+        }
+    }
 
+    fun isCurrent(): Boolean = repository.state.value.let { !it.demo && CouiAccountNamePolicy.sameIdentity(it.account, identity) && it.accountEpoch == accountEpoch }
     val busy = reading || running || runningCode.isNotEmpty() || switching
 
     fun append(key: String?, ids: List<Int>) {
@@ -121,61 +129,62 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         logs = logs + (key to if (old.size > 300) old.takeLast(300) else old)
     }
 
-    LaunchedEffect(state.demo, identity, refresh) {
+    LaunchedEffect(state.demo, identity, accountEpoch, refresh) {
         if (state.demo || identity == null || reading || running || runningCode.isNotEmpty()) return@LaunchedEffect
         reading = true
         try {
             val read = service.read()
-            if (repository.state.value.account == identity) {
+            if (isCurrent()) {
                 snapshot = read
                 claimedToday = withContext(Dispatchers.IO) {
                     NativeStore.prizeOn(context.applicationContext, identity.id, beijingDay())
                 }
+                if (!isCurrent()) return@LaunchedEffect
                 append(identity.id, listOf(R.string.cat_task_log_read))
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             snackbar.showSnackbar(context.getString(R.string.cat_task_read_failed))
-            if (repository.state.value.account == identity) append(identity.id, listOf(R.string.cat_task_read_failed))
+            if (isCurrent()) append(identity.id, listOf(R.string.cat_task_read_failed))
         } finally {
             reading = false
         }
     }
 
     // 日志始终是列表最后一个业务项；共享 CouiPage 仅在其后补一个尾部留白项。
-    LaunchedEffect(identity, revealLog) {
+    LaunchedEffect(identity, accountEpoch, revealLog) {
         if (revealLog == 0) return@LaunchedEffect
         withFrameNanos { }
-        if (repository.state.value.account == identity) {
+        if (isCurrent()) {
             listState.scrollToItem((listState.layoutInfo.totalItemsCount - 2).coerceAtLeast(0))
         }
     }
 
     fun runSignIn() {
         if (busy || runner?.isActive == true || identity == null || repository.state.value.demo ||
-            repository.state.value.account != identity || CouiTaskService.signed(snapshot?.signin?.takeIf { it.ok }?.obj())) return
+            !isCurrent() || CouiTaskService.signed(snapshot?.signin?.takeIf { it.ok }?.obj())) return
         runningCode = "signin"
         runner = scope.launch {
             try {
                 // 只签到与回读，不执行发帖、点赞、分享或盲盒领取。
                 val outcome = service.signIn()
-                if (repository.state.value.account != identity) return@launch
+                if (!isCurrent()) return@launch
                 snapshot = outcome.snapshot
                 append(identity.id, outcome.notes)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (repository.state.value.account == identity) append(identity.id, listOf(R.string.cat_task_sign_failed))
+                if (isCurrent()) append(identity.id, listOf(R.string.cat_task_sign_failed))
             } finally {
-                if (repository.state.value.account == identity) runningCode = ""
+                if (isCurrent()) runningCode = ""
             }
         }
     }
 
     fun runQuick() {
         if (busy || runner?.isActive == true || identity == null || repository.state.value.demo ||
-            repository.state.value.account != identity) return
+            !isCurrent()) return
         running = true
         revealLog++
         val actualContent = content
@@ -183,20 +192,23 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
             try {
                 // 一键完成 = 签到 + 未完成主动任务 + 收尾复核 + 符合资格时领取盲盒。
                 val outcome = service.runDaily(actualContent)
-                if (repository.state.value.account != identity) return@launch
+                if (!isCurrent()) return@launch
                 snapshot = outcome.snapshot
                 claimedToday = withContext(Dispatchers.IO) {
                     NativeStore.prizeOn(context.applicationContext, identity.id, beijingDay())
                 }
+                if (!isCurrent()) return@launch
                 append(identity.id, outcome.notes)
                 prizeMessage = outcome.prizeMessage
-                outcome.prizeMessage?.let { message -> scope.launch { snackbar.showSnackbar(message) } }
+                outcome.prizeMessage?.let { message ->
+                    scope.launch(noticeJob) { if (isCurrent()) snackbar.showSnackbar(message) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (repository.state.value.account == identity) append(identity.id, listOf(R.string.cat_task_failed))
+                if (isCurrent()) append(identity.id, listOf(R.string.cat_task_failed))
             } finally {
-                if (repository.state.value.account == identity) {
+                if (isCurrent()) {
                     running = false
                     revealLog++
                 }
@@ -206,42 +218,45 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
 
     fun runPrize() {
         if (busy || runner?.isActive == true || identity == null || repository.state.value.demo ||
-            repository.state.value.account != identity) return
+            !isCurrent()) return
         runningCode = "prize"
         runner = scope.launch {
             try {
                 val outcome = service.claimPrize()
-                if (repository.state.value.account != identity) return@launch
+                if (!isCurrent()) return@launch
                 snapshot = outcome.snapshot
                 claimedToday = withContext(Dispatchers.IO) {
                     NativeStore.prizeOn(context.applicationContext, identity.id, beijingDay())
                 }
+                if (!isCurrent()) return@launch
                 append(identity.id, outcome.notes)
                 prizeMessage = outcome.prizeMessage
-                outcome.prizeMessage?.let { message -> scope.launch { snackbar.showSnackbar(message) } }
+                outcome.prizeMessage?.let { message ->
+                    scope.launch(noticeJob) { if (isCurrent()) snackbar.showSnackbar(message) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (repository.state.value.account == identity) {
+                if (isCurrent()) {
                     append(identity.id, listOf(R.string.cfr_task_prize_failed))
                     prizeMessage = context.getString(R.string.cfr_task_prize_failed)
-                    scope.launch { snackbar.showSnackbar(context.getString(R.string.cfr_task_prize_failed)) }
+                    scope.launch(noticeJob) { if (isCurrent()) snackbar.showSnackbar(context.getString(R.string.cfr_task_prize_failed)) }
                 }
             } finally {
-                if (repository.state.value.account == identity) runningCode = ""
+                if (isCurrent()) runningCode = ""
             }
         }
     }
 
     fun runOne(code: String) {
         if (busy || runner?.isActive == true || identity == null || repository.state.value.demo ||
-            repository.state.value.account != identity) return
+            !isCurrent()) return
         runningCode = code
         val actualContent = content
         runner = scope.launch {
             try {
                 val notes = single.complete(code, actualContent)
-                if (repository.state.value.account != identity) return@launch
+                if (!isCurrent()) return@launch
                 append(identity.id, notes)
                 // 复核读数失败只影响展示，不把本轮结果改写成失败。
                 val read = try {
@@ -251,13 +266,13 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
                 } catch (_: Exception) {
                     null
                 }
-                if (repository.state.value.account == identity && read != null) snapshot = read
+                if (isCurrent() && read != null) snapshot = read
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (repository.state.value.account == identity) append(identity.id, listOf(R.string.cat_task_failed))
+                if (isCurrent()) append(identity.id, listOf(R.string.cat_task_failed))
             } finally {
-                if (repository.state.value.account == identity) runningCode = ""
+                if (isCurrent()) runningCode = ""
             }
         }
     }

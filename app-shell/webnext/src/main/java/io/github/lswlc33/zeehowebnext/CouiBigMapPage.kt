@@ -1215,6 +1215,8 @@ private fun mapTruthy(row: JSONObject, vararg keys: String): Boolean =
 private fun mapIdentity(state: CouiState): List<String> {
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
     return listOf(
+        state.accountEpoch.toString(),
+        state.vehicleEpoch.toString(),
         state.currentAccountId,
         state.account?.token.orEmpty(),
         state.account?.userid.orEmpty(),

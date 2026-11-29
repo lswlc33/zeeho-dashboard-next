@@ -49,39 +49,57 @@ final class AccountPool {
     private AccountPool() {
     }
 
-    /**
-     * 参与后台任务的有效账号，顺序就是页面里的账号顺序。
-     *
-     * 与任务面板「全部账号」同一口径：有 token、没被单独关掉参与（noSign）、登录态没被标记失效
-     * （invalidAt）。**读不到/解析失败返回空列表**——调用方据此退回单账号老路径，不能因为
-     * 存储坏了就把当前会话当成"池子里只有它"再跑一遍（那会重复签到/发帖）。
-     */
+    /** 参与账号、显式排除和读取状态来自同一份文档，不能把未知状态当成允许当前会话回退。 */
+    static final class Selection {
+        final boolean available;
+        final List<Entry> participants;
+        private final Set<String> noSignIds;
+
+        Selection(boolean available, List<Entry> participants, Set<String> noSignIds) {
+            this.available = available;
+            this.participants = participants;
+            this.noSignIds = noSignIds;
+        }
+
+        boolean allowsCurrent(String id) {
+            return available && !noSignIds.contains(id);
+        }
+    }
+
+    /** 有 token、未 noSign、未 invalidAt 的账号，保留页面顺序、首个 id 和最多 20 个的既有口径。 */
     static List<Entry> participants(Context c) {
+        return selection(c).participants;
+    }
+
+    static Selection selection(Context c) {
         List<Entry> out = new ArrayList<>();
+        Set<String> noSignIds = new HashSet<>();
         JSONObject doc;
         try {
             doc = document(c);
         } catch (Exception broken) {
-            return out;
+            return new Selection(false, out, noSignIds);
         }
-        if (doc == null) return out;
+        // 缺少 key 的旧版与合法 v1 空池仍允许老的单账号回退。
+        if (doc == null) return new Selection(true, out, noSignIds);
         JSONArray rows = doc.optJSONArray("accounts");
-        if (rows == null) return out;
         Set<String> ids = new HashSet<>();
-        for (int i = 0; i < rows.length() && out.size() < MAX_ACCOUNTS; i++) {
+        for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             if (row == null) continue;
             String id = text(row, "id");
             // 页面 id 规则：^[A-Za-z0-9_-]{1,80}$；不合法的不认，免得两账号撞键。
             if (id.isEmpty() || id.length() > 80 || !id.matches("[A-Za-z0-9_-]+") || !ids.add(id)) continue;
+            // 即使 token 缺失或已收满参与账号，也不能让明确 noSign 的当前账号被补回。
+            if (row.optBoolean("noSign", false)) { noSignIds.add(id); continue; }
+            if (out.size() >= MAX_ACCOUNTS) continue;
             String token = cleanToken(text(row, "token"));
             if (token.isEmpty()) continue;
-            if (row.optBoolean("noSign", false)) continue;
             if (number(row.opt("invalidAt")) > 0) continue;
             String uid = scalar(row.opt("uid"));
             out.add(new Entry(id, token, uid, labelOf(row, uid, out.size()), true));
         }
-        return out;
+        return new Selection(true, out, noSignIds);
     }
 
     /** 账号池里 id 对应的那条（不筛参与标记）：用来判断"这个 run 的账号还在不在、凭据变没变"。 */
@@ -109,12 +127,15 @@ final class AccountPool {
         return null;
     }
 
-    /** 页面账号档案原文；没有/解析不了就 null（≠ 空池：调用方用它区分"没有多账号"与"读不出来"）。 */
+    /** 只有 key 确实缺失才返回 null；读取失败、损坏或未知档案必须与空池区分。 */
     private static JSONObject document(Context c) throws Exception {
-        String raw = PanelStore.get(c, KEY);
-        if (raw == null || raw.trim().isEmpty()) return null;
-        JSONObject doc = new JSONObject(raw);
-        return doc.optInt("v", 0) == 1 ? doc : null;
+        PanelStore.ReadState state = PanelStore.readState(c, KEY);
+        if (!state.available) throw new IllegalStateException("account_pool_unavailable");
+        if (state.value == null) return null;
+        JSONObject doc = new JSONObject(state.value);
+        if (doc.optDouble("v", 0) != 1 || doc.optJSONArray("accounts") == null)
+            throw new IllegalArgumentException("unsupported_account_pool");
+        return doc;
     }
 
     /**

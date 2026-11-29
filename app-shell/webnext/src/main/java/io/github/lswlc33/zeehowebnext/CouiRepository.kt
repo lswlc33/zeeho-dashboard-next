@@ -100,8 +100,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 } catch (_: Exception) {
                     storageBroken = true
                     initialized = true
+                    // 读取失败不等于空账号；保留账号池和原生会话供恢复。
                     mutableState.value = CouiState(error = "账号私有存储无法读取；已保留原文件，请勿清除应用数据")
-                    syncNativeLocked()
                 }
             }
         }
@@ -471,8 +471,14 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 mutableState.value = mutableState.value.copy(updatedAt = System.currentTimeMillis())
             }
         }
-        if (mutex.withLock { run == refreshEpoch && currentLocked(frame, true) }) {
-            CouiNativeFeed.apply(app, mutableState.value)
+        val nativeProjection = mutex.withLock {
+            if (run == refreshEpoch && currentLocked(frame, true)) {
+                // Bind response data to its session before IO dispatch; never rebind after an A-B-A switch.
+                mutableState.value to NativeStore.snapshot(app)
+            } else null
+        }
+        nativeProjection?.let { projection ->
+            CouiNativeFeed.apply(app, projection.first, projection.second)
         }
     }
 
@@ -950,7 +956,11 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 // credentialRev / addedAt / mode / aggregateVin / legacyClosed 以及用户的
                 // noSign（「参与批量签到」）。旧实现用只含 6 个字段的新对象整体覆盖，
                 // 会把用户的开关与档案静默重置，必须先把原文档读出来再逐字段合并。
-                val previous = runCatching { JSONObject(PanelStore.get(app, AccountPool.KEY).orEmpty()) }.getOrNull()
+                val poolState = PanelStore.readState(app, AccountPool.KEY)
+                check(poolState.available)
+                val previous = poolState.value?.let { raw ->
+                    JSONObject(raw).also { check(it.optDouble("v", 0.0) == 1.0 && it.optJSONArray("accounts") != null) }
+                }
                 val existing = HashMap<String, JSONObject>()
                 previous?.optJSONArray("accounts")?.couiObjects()?.forEach { row ->
                     row.optString("id").takeIf { it.isNotBlank() }?.let { existing[it] = row }

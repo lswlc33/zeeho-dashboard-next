@@ -114,10 +114,12 @@ internal object CouiMigrationStore {
 internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<CouiVehicle>()
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
-internal object CouiNativeFeed {fun apply(c:Context,s:CouiState){}}
-internal object NativeStore {fun updateSessionV2(c:Context,doc:JSONObject){}}
+internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
+internal object NativeStore {class Session; fun snapshot(c:Context)=Session(); fun updateSessionV2(c:Context,doc:JSONObject){}}
 internal object AccountPool {const val KEY="fixture_accounts"}
 internal object PanelStore {
+ data class ReadState(val available:Boolean,val value:String?)
+ fun readState(c:Context,key:String)=ReadState(true,get(c,key))
  private val docs=java.util.IdentityHashMap<Context,MutableMap<String,String>>()
  fun get(c:Context,key:String):String?=docs[c]?.get(key)
  fun put(c:Context,key:String,value:String):Boolean {docs.getOrPut(c){mutableMapOf()}[key]=value;return true}

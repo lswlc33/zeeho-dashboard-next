@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -17,12 +18,13 @@ import java.time.LocalDate
 private var checks = 0
 private fun expect(value: Boolean, message: String) { checks++; check(value) { message } }
 
-data class CouiAccount(val id: String, val token: String, val userid: String)
 data class CouiState(
     val account: CouiAccount? = null,
     val demo: Boolean = false,
     val accounts: List<CouiAccount> = listOfNotNull(account),
     val currentAccountId: String? = account?.id,
+    val accountEpoch: Long = 0,
+    val vehicleEpoch: Long = 0,
 )
 data class CouiReply(
     val ok: Boolean = true, val auth: Boolean = false, val http: Int = 200,
@@ -48,6 +50,10 @@ object TaskProbe {
     val a = CouiAccount("synthetic-a", "synthetic-token-a", "synthetic-user-a")
     val b = CouiAccount("synthetic-b", "synthetic-token-b", "synthetic-user-b")
     var nativeAccount = a
+    var nativeEpoch = 0L
+    var beforeSnapshot: (() -> Unit)? = null
+    @Volatile var beforePrizeOn: (() -> Unit)? = null
+    var postDateWrites = 0
     val calls = mutableListOf<Pair<String, String>>()
     var signed = false
     var task = "1026"
@@ -55,8 +61,15 @@ object TaskProbe {
     var authEndpoint = ""
     val writes = setOf("signin", "post_like", "post_share", "adjust_by_share", "post_publish", "post_delete", "supplement_prize")
     fun reset(): CouiRepository {
-        calls.clear(); nativeAccount = a; signed = false; done = false; task = "1026"; authEndpoint = ""
+        calls.clear(); nativeAccount = a; nativeEpoch = 0; beforeSnapshot = null; postDateWrites = 0
+        signed = false; done = false; task = "1026"; authEndpoint = ""; beforePrizeOn = null
         return CouiRepository(CouiState(a))
+    }
+    fun moveAccount(repository: CouiRepository, account: CouiAccount) = synchronized(NativeStore.LOCK) {
+        val state = repository.state.value
+        repository.state.value = CouiState(account, accountEpoch = state.accountEpoch + 1, vehicleEpoch = state.vehicleEpoch)
+        nativeAccount = account
+        nativeEpoch++
     }
     fun reply(token: String, id: String): ApiClient.Result {
         calls += token to id
@@ -111,12 +124,17 @@ class ApiClient(private val token: String) {
 }
 object NativeStore {
     val LOCK = Any()
-    data class Session(val account: CouiAccount)
-    fun snapshot(context: Context) = Session(TaskProbe.nativeAccount)
-    fun sameAccount(context: Context, session: Session) = TaskProbe.nativeAccount == session.account
+    data class Session(val account: CouiAccount, val epoch: Long)
+    fun snapshot(context: Context): Session = synchronized(LOCK) {
+        TaskProbe.beforeSnapshot?.invoke()
+        Session(TaskProbe.nativeAccount, TaskProbe.nativeEpoch)
+    }
+    fun sameAccount(context: Context, session: Session) = synchronized(LOCK) {
+        CouiAccountNamePolicy.sameIdentity(TaskProbe.nativeAccount, session.account) && TaskProbe.nativeEpoch == session.epoch
+    }
     fun autoPostedOn(context: Context, id: String, day: String) = false
-    fun setAutoPostDate(context: Context, id: String, day: String) {}
-    fun prizeOn(context: Context, id: String, day: String) = false
+    fun setAutoPostDate(context: Context, id: String, day: String) { TaskProbe.postDateWrites++ }
+    fun prizeOn(context: Context, id: String, day: String): Boolean { TaskProbe.beforePrizeOn?.invoke(); return false }
     fun setPrize(context: Context, id: String, name: String, integral: Int, type: String, day: String) {}
     fun setPrizeClaimed(context: Context, id: String, day: String) {}
 }
@@ -140,6 +158,145 @@ fun CouiOverlayDialog(show: Boolean, title: String, summary: String, onDismissRe
                       customContent: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {}
 @Composable
 fun rememberCouiPullRefresh(busy: Boolean, refresh: () -> Unit): Pair<Boolean, () -> Unit> = false to refresh
+
+private class TaskQueuedDispatcher : CoroutineDispatcher() {
+    private val pending = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+    override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { pending.add(block) }
+    fun runNext() { checkNotNull(pending.poll(8, java.util.concurrent.TimeUnit.SECONDS)) { "bounded dispatcher wait expired" }.run() }
+    fun runAll() {
+        repeat(512) { (pending.poll() ?: return).run() }
+        error("bounded dispatcher drain exceeded")
+    }
+}
+
+// Synthetic publication boundaries; generated probe executes unchanged production bodies, not Compose.
+internal class TaskPublicationService {
+    val outcome = CouiTaskService.Outcome(listOf(R.string.cat_task_verified),
+        CouiTaskService.Snapshot(CouiReply(), CouiReply(), CouiReply()), "synthetic-prize")
+    val calls = mutableListOf<String>()
+    var failPrize = false
+    suspend fun runDaily(content: String): CouiTaskService.Outcome { calls += "quick"; return outcome }
+    suspend fun claimPrize(): CouiTaskService.Outcome {
+        calls += "prize"
+        if (failPrize) error("synthetic-prize-failure")
+        return outcome
+    }
+    suspend fun read(): CouiTaskService.Snapshot { calls += "read"; return outcome.snapshot }
+}
+class TaskNoticeProbe {
+    val shown = mutableListOf<String>()
+    val active = mutableSetOf<String>()
+    val cancelled = mutableListOf<String>()
+    suspend fun showSnackbar(message: String) {
+        shown += message; active += message
+        try { awaitCancellation() }
+        finally { active -= message; cancelled += message }
+    }
+}
+private class TaskPublicationFixture(context: Context) {
+    val repository = TaskProbe.reset()
+    val dispatcher = TaskQueuedDispatcher()
+    val parent = SupervisorJob()
+    val scope = CoroutineScope(parent + dispatcher)
+    val service = TaskPublicationService()
+    val notice = TaskNoticeProbe()
+    val page = TaskPagePublicationProbe(repository, scope, context, service, notice)
+    private val entered = java.util.concurrent.CountDownLatch(1)
+    private val release = java.util.concurrent.CountDownLatch(1)
+    fun start(action: String, pauseIO: Boolean = true) {
+        if (pauseIO) TaskProbe.beforePrizeOn = {
+            entered.countDown()
+            check(release.await(8, java.util.concurrent.TimeUnit.SECONDS)) { "bounded prizeOn latch expired" }
+        }
+        when (action) {
+            "quick" -> page.runQuick()
+            "prize" -> page.runPrize()
+            "read" -> page.runInitialRead()
+            else -> error("unknown publication action")
+        }
+        dispatcher.runNext()
+        if (pauseIO) check(entered.await(8, java.util.concurrent.TimeUnit.SECONDS)) { "prizeOn was not reached" }
+    }
+    fun resumeIO() { release.countDown(); dispatcher.runNext() }
+    fun change(aba: Boolean) {
+        TaskProbe.moveAccount(repository, TaskProbe.b)
+        if (aba) TaskProbe.moveAccount(repository, TaskProbe.a)
+    }
+    suspend fun close() {
+        release.countDown(); TaskProbe.beforePrizeOn = null
+        scope.cancel(); dispatcher.runAll()
+        withTimeout(8_000) { parent.join() }
+    }
+}
+private suspend fun publicationContracts(context: Context) {
+    val failures = mutableListOf<String>()
+    suspend fun scenario(name: String, block: suspend (TaskPublicationFixture) -> Unit) {
+        val fixture = TaskPublicationFixture(context)
+        try { block(fixture); println("PASS publication: $name") }
+        catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            failures += "$name: "+failure.message
+            println("FAIL publication: "+failures.last())
+        } finally { fixture.close() }
+    }
+    for (action in listOf("quick", "prize", "read")) for (aba in listOf(false, true)) {
+        scenario("$action post-IO "+if (aba) "A-B-A before recomposition" else "A-B before recomposition") { f ->
+            f.start(action)
+            expect(f.page.runner?.isActive == true && f.service.calls == listOf(action), "真实函数已通过首个身份门并停在 prizeOn IO")
+            f.change(aba); f.resumeIO(); f.dispatcher.runAll()
+            expect(f.page.logs.isEmpty(), "旧 IO continuation 不得晚写共享日志；actual="+f.page.logs)
+            expect(f.notice.shown.isEmpty(), "旧 IO continuation 不得启动奖品提示；actual="+f.notice.shown)
+        }
+    }
+    for (action in listOf("quick", "prize")) {
+        scenario("$action current result releases busy and dispose cancels shown notice") { f ->
+            f.start(action); f.resumeIO(); f.dispatcher.runAll()
+            expect(f.page.logs == listOf(TaskProbe.a.id to f.service.outcome.notes) &&
+                f.page.snapshot == f.service.outcome.snapshot && f.page.prizeMessage == "synthetic-prize", "当前结果保持原账号日志与读数")
+            expect(f.page.runner?.isCompleted == true && !f.page.running && f.page.runningCode.isEmpty() &&
+                f.notice.active == setOf("synthetic-prize"), "Snackbar 等待不延长业务 busy")
+            f.page.dispose(); f.dispatcher.runAll()
+            expect(f.notice.active.isEmpty() && f.notice.cancelled == listOf("synthetic-prize"), "实际 onDispose 必须取消已显示提示")
+        }
+        for (aba in listOf(false, true)) {
+            scenario("$action queued notice "+if (aba) "A-B-A before recomposition" else "A-B before recomposition") { f ->
+                f.start(action); f.resumeIO()
+                expect(f.page.runner?.isCompleted == true && f.notice.shown.isEmpty(), "结果已发布但提示协程仍在真实队列中")
+                f.change(aba); f.dispatcher.runAll()
+                expect(f.notice.shown.isEmpty(), "排队提示开始显示前必须复验 epoch")
+            }
+        }
+        scenario("$action page-scope cancellation owns shown notice") { f ->
+            f.start(action); f.resumeIO(); f.dispatcher.runAll()
+            f.scope.cancel(); f.dispatcher.runAll()
+            expect(f.notice.active.isEmpty() && f.notice.cancelled == listOf("synthetic-prize"), "提示 Job 必须保留页面父 Job")
+        }
+    }
+    for (aba in listOf(false, true)) {
+        scenario("prize failure queued notice "+if (aba) "A-B-A" else "A-B") { f ->
+            f.service.failPrize = true; f.start("prize", pauseIO = false)
+            expect(f.page.logs.isNotEmpty() && f.notice.shown.isEmpty(), "失败提示已排队，尚未显示")
+            f.change(aba); f.dispatcher.runAll()
+            expect(f.notice.shown.isEmpty(), "失败提示开始显示前也必须复验 epoch")
+        }
+    }
+    for (action in listOf("quick", "prize", "read")) for (field in listOf("name", "confirmedName")) {
+        scenario("$action same-credential $field update during IO releases busy") { f ->
+            f.start(action)
+            val updated = if (field == "name") TaskProbe.a.copy(name = "synthetic-note")
+                else TaskProbe.a.copy(confirmedName = "synthetic-profile")
+            f.repository.state.value = f.repository.state.value.copy(account = updated, accounts = listOf(updated))
+            TaskProbe.nativeAccount = updated
+            f.resumeIO(); f.dispatcher.runAll()
+            val notes = if (action == "read") listOf(R.string.cat_task_log_read) else f.service.outcome.notes
+            expect(f.page.logs == listOf(TaskProbe.a.id to notes), "档案元数据更新不能丢弃当前账号结果")
+            expect(f.page.runner?.isCompleted == true && !f.page.reading && !f.page.running && f.page.runningCode.isEmpty(),
+                "档案元数据更新不能让 busy 留在运行中")
+        }
+    }
+    expect(failures.isEmpty(), "结果发布生命周期失败："+failures.joinToString(" | "))
+    println("PASS: source-extracted publication probes use real coroutines; no Compose/Android Snackbar runtime")
+}
 
 fun main() = runBlocking {
     val context = Context()
@@ -215,5 +372,147 @@ fun main() = runBlocking {
     CouiTaskService(context, repository).runDaily("")
     expect(TaskProbe.sentWrites() == listOf("signin", "post_like"), "一键流程仍包含签到及主动任务")
     expect(TaskProbe.done && TaskProbe.sent().contains("integral_tasks"), "一键流程保留官方任务回读")
-    println("PASS: $checks 项生产执行链断言（合成数据；无设备或真实账号请求）")
+    val identityFailures = ArrayList<String>()
+    suspend fun identityCase(name: String, block: suspend () -> Unit) {
+        try { block(); println("PASS identity: $name") }
+        catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            identityFailures += "$name: "+failure.message
+            println("FAIL identity: "+identityFailures.last())
+        }
+    }
+    suspend fun <T> behindMutex(operation: suspend () -> T, change: () -> Unit): T = coroutineScope {
+        CouiTaskService.singleRun.lock()
+        var ownLock = true
+        try {
+            val queued = async(start = CoroutineStart.UNDISPATCHED) { operation() }
+            expect(!queued.isCompleted, "任务必须在受控等待点尚未完成")
+            change()
+            ownLock = false
+            CouiTaskService.singleRun.unlock()
+            withTimeout(8_000) { queued.await() }
+        } finally {
+            if (ownLock) CouiTaskService.singleRun.unlock()
+        }
+    }
+    identityCase("single queued account A-B-A") {
+        val repo = TaskProbe.reset()
+        val result = behindMutex({ CouiTaskSingleRunner(context, repo).complete("1026", "") }) {
+            TaskProbe.moveAccount(repo, TaskProbe.b); TaskProbe.moveAccount(repo, TaskProbe.a)
+        }
+        expect(result == listOf(R.string.cat_task_stale) && TaskProbe.sent().isEmpty(),
+            "旧单条任务不能被 A2 重新接纳；actual="+TaskProbe.sent())
+    }
+    for (action in listOf("signIn", "claimPrize", "runDaily")) for (aba in listOf(false, true)) {
+        identityCase("$action queued "+if (aba) "A-B-A" else "A-B") {
+            val repo = TaskProbe.reset()
+            val service = CouiTaskService(context, repo)
+            val result = behindMutex({ runCatching {
+                when (action) {
+                    "signIn" -> service.signIn()
+                    "claimPrize" -> service.claimPrize()
+                    else -> service.runDaily("synthetic-confirmed-content")
+                }
+            } }) {
+                TaskProbe.moveAccount(repo, TaskProbe.b)
+                if (aba) TaskProbe.moveAccount(repo, TaskProbe.a)
+            }
+            expect(result.isFailure && TaskProbe.sent().isEmpty(),
+                "确认属于锁前账号会话，不能在锁内改绑；actual="+TaskProbe.sent())
+        }
+    }
+    identityCase("single repository capture A-B-A") {
+        val repo = TaskProbe.reset()
+        repo.beforeCapture = {
+            repo.beforeCapture = null
+            TaskProbe.moveAccount(repo, TaskProbe.b); TaskProbe.moveAccount(repo, TaskProbe.a)
+        }
+        val result = CouiTaskSingleRunner(context, repo).complete("1026", "")
+        expect(result == listOf(R.string.cat_task_stale) && TaskProbe.sent().isEmpty(),
+            "仓库捕获前往返切号也必须中止；actual="+TaskProbe.sent())
+    }
+    identityCase("single late read A-B-A") {
+        val repo = TaskProbe.reset()
+        repo.afterCall = { id -> if (id == "post_square") {
+            repo.afterCall = null
+            TaskProbe.moveAccount(repo, TaskProbe.b); TaskProbe.moveAccount(repo, TaskProbe.a)
+        } }
+        val result = CouiTaskSingleRunner(context, repo).complete("1026", "")
+        expect(result == listOf(R.string.cat_task_stale) && TaskProbe.sent() == listOf("post_square"),
+            "旧只读回复不能继续点赞；actual="+TaskProbe.sent())
+    }
+    identityCase("service native snapshot A-B-A") {
+        val repo = TaskProbe.reset()
+        TaskProbe.beforeSnapshot = {
+            TaskProbe.beforeSnapshot = null
+            TaskProbe.moveAccount(repo, TaskProbe.b); TaskProbe.moveAccount(repo, TaskProbe.a)
+        }
+        val result = runCatching { CouiTaskService(context, repo).signIn() }
+        expect(result.isFailure && TaskProbe.sent().isEmpty(),
+            "IO 捕获原生会话期间不能重绑 A2；actual="+TaskProbe.sent())
+    }
+    identityCase("single publish gate native snapshot A-B-A") {
+        val repo = TaskProbe.reset()
+        TaskProbe.beforeSnapshot = {
+            TaskProbe.beforeSnapshot = null
+            TaskProbe.moveAccount(repo, TaskProbe.b); TaskProbe.moveAccount(repo, TaskProbe.a)
+        }
+        CouiTaskSingleRunner(Context(), repo).complete("1023", "synthetic-content")
+        expect(TaskProbe.sent().isEmpty() && TaskProbe.postDateWrites == 0,
+            "原生快照捕获后切号不能占用发帖日闸门；requests="+TaskProbe.sent()+" gateWrites="+TaskProbe.postDateWrites)
+    }
+    identityCase("vehicle-only change preserves single account task") {
+        val repo = TaskProbe.reset()
+        val result = behindMutex({ CouiTaskSingleRunner(context, repo).complete("1026", "") }) {
+            repo.state.value = repo.state.value.copy(vehicleEpoch = 1)
+        }
+        expect(result == listOf(R.string.cat_task_like_ok, R.string.cat_task_verified) &&
+            TaskProbe.sentWrites() == listOf("post_like"), "账号任务不因仅换车辆而失效")
+    }
+    identityCase("vehicle-only change preserves service account task") {
+        val repo = TaskProbe.reset()
+        val result = behindMutex({ runCatching { CouiTaskService(context, repo).signIn() } }) {
+            repo.state.value = repo.state.value.copy(vehicleEpoch = 1)
+        }
+        expect(result.isSuccess && TaskProbe.sentWrites() == listOf("signin"), "签到不因仅换车辆而失效")
+    }
+    identityCase("UI account A-B-A coalescing rejects old completion and keeps vehicle-only changes") {
+        val repo = TaskProbe.reset()
+        val dispatcher = TaskQueuedDispatcher()
+        val seen = ArrayList<CouiState>()
+        val observer = launch(dispatcher) { repo.state.collect { seen += it } }
+        try {
+            dispatcher.runAll()
+            val captured = repo.state.value
+            expect(actualTasksUiCurrent(repo, captured.account, captured.accountEpoch), "当前页面身份可接受")
+            TaskProbe.moveAccount(repo, TaskProbe.b); TaskProbe.moveAccount(repo, TaskProbe.a)
+            dispatcher.runAll()
+            expect(seen.map { it.account } == listOf(TaskProbe.a, TaskProbe.a) && seen.last().accountEpoch == 2L,
+                "真实 StateFlow 必须确定性合流掉中间 B，只观察 A1/A2")
+            expect(!actualTasksUiCurrent(repo, captured.account, captured.accountEpoch), "旧页面结果不能被 A2 接纳")
+            val current = seen.last()
+            expect(actualTasksUiCurrent(repo, current.account, current.accountEpoch), "新页面当前会话仍可接受")
+            repo.state.value = current.copy(vehicleEpoch = current.vehicleEpoch + 1)
+            expect(actualTasksUiCurrent(repo, current.account, current.accountEpoch), "仅换车辆不撤销账号页身份")
+        } finally {
+            observer.cancel(); dispatcher.runAll(); observer.join()
+        }
+    }
+    for (field in listOf("name", "confirmedName")) {
+        identityCase("UI same-credential $field metadata remains current") {
+            val repo = TaskProbe.reset()
+            val captured = repo.state.value
+            val updated = if (field == "name") TaskProbe.a.copy(name = "synthetic-note")
+                else TaskProbe.a.copy(confirmedName = "synthetic-profile")
+            repo.state.value = captured.copy(account = updated, accounts = listOf(updated))
+            TaskProbe.nativeAccount = updated
+            expect(actualTasksUiCurrent(repo, captured.account, captured.accountEpoch),
+                "同凭据档案补全不推进 epoch，也不能锁死页面")
+            expect(!actualTasksUiCurrent(repo, TaskProbe.b, captured.accountEpoch), "元数据兼容不能放宽其他账号")
+        }
+    }
+    expect(identityFailures.isEmpty(), "账号会话边界失败："+identityFailures.joinToString(" | "))
+    println("PASS: $checks 项原生产执行链断言（合成数据；无设备或真实账号请求）")
+    publicationContracts(context)
+    println("PASS: $checks 项总断言（包括生产函数体提取的结果发布生命周期探针）")
 }

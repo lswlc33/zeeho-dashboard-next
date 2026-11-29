@@ -19,7 +19,7 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
     private val app = context.applicationContext
     data class Snapshot(val signin: CouiReply, val tasks: CouiReply, val integral: CouiReply)
     data class Outcome(val notes: List<Int>, val snapshot: Snapshot, val prizeMessage: String? = null)
-    private data class Identity(val account: CouiAccount, val native: NativeStore.Session)
+    private data class Identity(val account: CouiAccount, val native: NativeStore.Session, val epoch: Long)
     private class Halt(val resource: Int) : Exception()
 
     suspend fun read(): Snapshot {
@@ -27,23 +27,20 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
         return read(identity)
     }
 
-    suspend fun signIn(): Outcome = singleRun.withLock {
-        val identity = capture()
+    suspend fun signIn(): Outcome = withIdentityLock { identity ->
         val notes = ArrayList<Int>()
         sign(identity, notes)
         Outcome(notes, read(identity))
     }
 
-    suspend fun claimPrize(): Outcome = singleRun.withLock {
-        val identity = capture()
+    suspend fun claimPrize(): Outcome = withIdentityLock { identity ->
         val notes = ArrayList<Int>()
         val message = claimPrize(identity, notes)
         Outcome(notes, read(identity), message)
     }
 
     /** Caller shows confirmation including the actual public post content before entering. */
-    suspend fun runDaily(content: String): Outcome = singleRun.withLock {
-        val identity = capture()
+    suspend fun runDaily(content: String): Outcome = withIdentityLock { identity ->
         val notes = ArrayList<Int>()
         val body = content.trim().take(2000).ifBlank { app.getString(R.string.cat_task_default_post) }
         sign(identity, notes)
@@ -52,7 +49,7 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
         if (!tasks.ok || rows == null) {
             notes += R.string.cat_task_read_failed
             val prizeMessage = claimPrize(identity, notes)
-            return@withLock Outcome(notes, read(identity), prizeMessage)
+            return@withIdentityLock Outcome(notes, read(identity), prizeMessage)
         }
         val attempted = HashSet<String>()
         for (i in 0 until rows.length()) {
@@ -141,19 +138,30 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
         return app.getString(R.string.cfr_task_prize_result, name)
     }
 
+    private suspend fun <T> withIdentityLock(operation: suspend (Identity) -> T): T {
+        // 用户确认绑定锁前会话，等待期间切号不能改用新会话执行。
+        val identity = capture()
+        return singleRun.withLock {
+            check(identity)
+            operation(identity)
+        }
+    }
+
     private suspend fun capture(): Identity {
-        check(!repository.state.value.demo) { app.getString(R.string.coui_demo_readonly) }
-        val account = repository.state.value.account ?: throw IllegalStateException(app.getString(R.string.cat_task_none))
+        val state = repository.state.value
+        check(!state.demo) { app.getString(R.string.coui_demo_readonly) }
+        val account = state.account ?: throw IllegalStateException(app.getString(R.string.cat_task_none))
         val native = withContext(Dispatchers.IO) { NativeStore.snapshot(app) }
-        val identity = Identity(account, native)
+        val identity = Identity(account, native, state.accountEpoch)
         check(identity)
         return identity
     }
 
     private suspend fun check(identity: Identity) {
         currentCoroutineContext().ensureActive()
-        val account = repository.state.value.account
-        val valid = account?.id == identity.account.id && account.token == identity.account.token && account.userid == identity.account.userid &&
+        val state = repository.state.value
+        val account = state.account
+        val valid = !state.demo && state.accountEpoch == identity.epoch && account?.id == identity.account.id && account.token == identity.account.token && account.userid == identity.account.userid &&
             withContext(Dispatchers.IO) { NativeStore.sameAccount(app, identity.native) }
         if (!valid) throw IllegalStateException(app.getString(R.string.cat_task_stale))
     }

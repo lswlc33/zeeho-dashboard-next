@@ -298,7 +298,7 @@ final class StatusFeed {
                 // 逐条通知（2026-11-01 用户要求：每条单独发，**绝不合并**，要带官方时间）。
                 // ⚠️ 这里在 NativeStore.LOCK 内被调用，所以**不能**发网络请求：拉列表会持锁十几秒，
                 // 切号/后台开关/主线程的状态读取都会被卡住（P1）。改成：锁内只做"该去提醒了"的判定，
-                // 锁外异步执行整条逐条链路（拉列表 + 逐条派发 + 成功记账）。
+                // 锁外异步拉列表；逐条派发与成功记账各自回到身份锁内重验账号会话。
                 //
                 // 失败也不降级成合并通知——用户明确禁止合并。失败就保留重试机会：
                 // 不推进 seenNoRead，靠下轮轮询/对账再试；tombstone 让已发过的消息不会重发。
@@ -315,10 +315,11 @@ final class StatusFeed {
                         Log.w(TAG, "per-message notify failed", e);
                     }
                     if (!ok) return;   // 有失败：不推进水位，下一轮重试（已发的靠 tombstone 去重）
-                    // 只有身份没变才推进水位（期间换号/换车就别替别人记账）
-                    NativeStore.Session now = NativeStore.snapshot(app);
-                    if (now.accountId.equals(session.accountId) && now.uid.equals(session.uid)) {
-                        NativeStore.setSeen(app, expectNoRead, expectMsgId);
+                    // 消息只归账号；代次/凭据校验与水位提交必须和切号共用同一把锁。
+                    synchronized (NativeStore.LOCK) {
+                        if (NativeStore.sameAccount(app, session)) {
+                            NativeStore.setSeen(app, expectNoRead, expectMsgId);
+                        }
                     }
                 });
             }

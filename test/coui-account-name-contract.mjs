@@ -94,17 +94,27 @@ internal object CouiMigrationStore {
 internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<CouiVehicle>()
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
-internal object CouiNativeFeed {fun apply(c:Context,s:CouiState){}}
+internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
 internal object NativeStore {
+ class Session
+ fun snapshot(c:Context)=Session()
  private val sessions=java.util.IdentityHashMap<Context,JSONObject>()
- fun updateSessionV2(c:Context,doc:JSONObject){sessions[c]=JSONObject(doc.toString())}
+ private val updateCounts=java.util.IdentityHashMap<Context,Int>()
+ fun updateCount(c:Context):Int=updateCounts[c]?:0
+ fun updateSessionV2(c:Context,doc:JSONObject){updateCounts[c]=updateCount(c)+1;sessions[c]=JSONObject(doc.toString())}
  fun session(c:Context):JSONObject=sessions[c]?:JSONObject()
 }
 internal object AccountPool {const val KEY="fixture_accounts"}
 internal object PanelStore {
+ data class ReadState(val available:Boolean,val value:String?)
  private val docs=java.util.IdentityHashMap<Context,MutableMap<String,String>>()
- fun get(c:Context,key:String):String?=docs[c]?.get(key)
- fun put(c:Context,key:String,value:String):Boolean {docs.getOrPut(c){mutableMapOf()}[key]=value;return true}
+ private val unavailable=java.util.IdentityHashMap<Context,Boolean>()
+ private val puts=java.util.IdentityHashMap<Context,Int>()
+ fun setAvailable(c:Context,available:Boolean){unavailable[c]=!available}
+ fun putCount(c:Context):Int=puts[c]?:0
+ fun get(c:Context,key:String):String?=if(unavailable[c]==true)null else docs[c]?.get(key)
+ fun readState(c:Context,key:String)=ReadState(unavailable[c]!=true,get(c,key))
+ fun put(c:Context,key:String,value:String):Boolean {puts[c]=putCount(c)+1;if(unavailable[c]==true)return false;docs.getOrPut(c){mutableMapOf()}[key]=value;return true}
 }
 internal object AppLog {fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}}
 internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:Int)=n in 0..255}
