@@ -56,6 +56,8 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
     var error by mutableStateOf("")
     var cardProgress by mutableStateOf(-2f)
         private set
+    var cardMetadata by mutableStateOf<UpdateChecker.Metadata?>(null)
+        private set
     var cardError by mutableStateOf("")
         private set
     var cardOwned by mutableStateOf(false)
@@ -83,6 +85,9 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
         if (sourcePicker) choice = candidate else notes = candidate
     }
 
+    fun startFromSelectedSource(metadata: UpdateChecker.Metadata): Boolean =
+        startFromCard(metadata, UpdateChecker.preferredApkSource(host))
+
     fun startFromCard(metadata: UpdateChecker.Metadata, sourceId: String): Boolean {
         if (ticket != null || error.isNotEmpty() || UpdateChecker.downloadInProgress() ||
             !UpdateChecker.composeUpdateAvailable(host, metadata) || !UpdateChecker.hasUpdateSource(metadata, sourceId)) return false
@@ -90,6 +95,7 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
         cardOwned = true
         cardProgress = -1f
         cardError = ""
+        cardMetadata = metadata
         lastDownload = metadata
         cardGeneration = UpdateChecker.composeStartCardDownload(host, metadata, sourceId)
         poll()

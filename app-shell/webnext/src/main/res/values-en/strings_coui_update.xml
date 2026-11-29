@@ -18,13 +18,13 @@
     <string name="cuu_notice_remember">Do not remind me about this notice</string>
     <string name="cuu_notice_done">Got it</string>
     <string name="cuu_download_percent">%1$d%% downloaded</string>
+    <string name="cuu_downloading_percent">Downloading %1$d%%</string>
     <string name="cuu_home_available">An update is available</string>
     <string name="cuu_home_update">Update</string>
     <string name="cuu_title">Check for updates</string>
     <string name="cuu_current">Installed version</string>
     <string name="cuu_check">Check now</string>
     <string name="cuu_checking">Checking…</string>
-    <string name="cuu_idle">Checks Android releases of 几何面板</string>
     <string name="cuu_latest">You are up to date</string>
     <string name="cuu_available">Version %1$s is available</string>
     <string name="cuu_failed">Could not check. Try again later.</string>
@@ -41,7 +41,6 @@
     <string name="cuu_route_ghfast">ghfast mirror</string>
     <string name="cuu_route_ghproxy">gh-proxy mirror</string>
     <string name="cuu_route_jsdelivr">jsDelivr mirror</string>
-    <string name="cuu_source_hint">Choose a download source. The Cloudflare mirror is selected by default.</string>
     <string name="cuu_busy">Downloading</string>
     <string name="cuu_cancel_download">Cancel download</string>
     <string name="cuu_download_start_failed">Could not start the download. Check for updates again.</string>

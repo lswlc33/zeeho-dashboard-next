@@ -18,13 +18,13 @@
     <string name="cuu_notice_remember">本条不再提醒</string>
     <string name="cuu_notice_done">我知道了</string>
     <string name="cuu_download_percent">已下载 %1$d%%</string>
+    <string name="cuu_downloading_percent">下载中 %1$d%%</string>
     <string name="cuu_home_available">当前有新的更新</string>
     <string name="cuu_home_update">更新</string>
     <string name="cuu_title">检查更新</string>
     <string name="cuu_current">当前版本</string>
     <string name="cuu_check">检查新版本</string>
     <string name="cuu_checking">正在检查…</string>
-    <string name="cuu_idle">仅检查几何面板安卓版本</string>
     <string name="cuu_latest">已是最新版本</string>
     <string name="cuu_available">发现新版本 %1$s</string>
     <string name="cuu_failed">检查失败，请稍后重试</string>
@@ -41,7 +41,6 @@
     <string name="cuu_route_ghfast">ghfast 镜像</string>
     <string name="cuu_route_ghproxy">gh-proxy 镜像</string>
     <string name="cuu_route_jsdelivr">jsDelivr 镜像</string>
-    <string name="cuu_source_hint">选择更新下载来源，Cloudflare 镜像为默认选项。</string>
     <string name="cuu_busy">下载中</string>
     <string name="cuu_cancel_download">取消下载</string>
     <string name="cuu_download_start_failed">无法启动下载，请重新检查更新</string>

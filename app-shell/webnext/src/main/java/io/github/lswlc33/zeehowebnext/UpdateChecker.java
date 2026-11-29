@@ -70,6 +70,20 @@ public final class UpdateChecker {
     /** 软件与网页使用同一个产物线路键；这不是账号 API 的 transport。 */
     public static String softwareLine(Context context) { return WebCache.panelLine(context); }
 
+    /** Both native update surfaces use the same validated APK route; the manifest line stays independent. */
+    static String preferredApkSource(Context context) {
+        String source = context.getApplicationContext().getSharedPreferences("coui_update", Context.MODE_PRIVATE)
+            .getString("apk_source", "cf");
+        return RemoteSources.apkSourceIndex(source) >= 0 ? source : "cf";
+    }
+
+    static boolean setPreferredApkSource(Context context, String sourceId) {
+        if (RemoteSources.apkSourceIndex(sourceId) < 0) return false;
+        context.getApplicationContext().getSharedPreferences("coui_update", Context.MODE_PRIVATE)
+            .edit().putString("apk_source", sourceId).apply();
+        return true;
+    }
+
     /**
      * 必须由宿主 worker 调用；返回 true 才可刷新线路选择。只接受稳定 id，不接受 URL。
      * 不持有 STATE_LOCK 做磁盘提交，避免 UI 检查/弹窗被偏好落盘堵住。

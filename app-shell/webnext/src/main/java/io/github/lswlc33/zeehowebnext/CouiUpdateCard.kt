@@ -5,11 +5,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -18,10 +16,8 @@ import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.LoadingButton
-import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.layout.ListDialogItem
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
@@ -61,9 +57,8 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     val host = remember(context) { updateActivity(context) }
     val updateDialogs = LocalCouiUpdateDialogs.current
     val scope = rememberCoroutineScope()
-    val updatePrefs = remember(context) { context.getSharedPreferences("coui_update", Context.MODE_PRIVATE) }
     var line by remember(context) { mutableStateOf(UpdateChecker.softwareLine(context)) }
-    var sourceId by remember(updatePrefs) { mutableStateOf(updatePrefs.getString("apk_source", "cf") ?: "cf") }
+    var sourceId by remember(context) { mutableStateOf(UpdateChecker.preferredApkSource(context)) }
     var current by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<JSONObject?>(null) }
@@ -80,14 +75,11 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     val downloading = cardDownloading || (updateDialogs?.progress ?: -2f) >= -1f || updateDialogs?.downloadBusy == true
     val cardError = updateDialogs?.cardError.orEmpty()
     val answer = result
-    val available = answer?.optBoolean("ok") == true && answer.optBoolean("hasUpdate") &&
-        host != null && metadata?.current(host) == true
-    LaunchedEffect(sourceId, selectedSourceId) {
-        if (sourceId != selectedSourceId) {
-            sourceId = selectedSourceId
-            updatePrefs.edit().putString("apk_source", selectedSourceId).apply()
-        }
-    }
+    val retainedMetadata = updateDialogs?.cardMetadata?.takeIf { host != null && it.current(host) }
+    val downloadMetadata = retainedMetadata?.takeIf { cardDownloading } ?: metadata ?: retainedMetadata
+    val available = host != null && UpdateChecker.composeUpdateAvailable(host, downloadMetadata)
+    val visibleNotes = if (cardDownloading) retainedMetadata?.notes
+        else if (answer?.optBoolean("ok") == true) answer.optString("notes") else retainedMetadata?.notes
     LaunchedEffect(host) {
         if (host == null) return@LaunchedEffect
         val status = withContext(Dispatchers.IO) { JSONObject(UpdateChecker.statusJson(host)) }
@@ -120,14 +112,14 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     }
     fun beginDownload() {
         val activity = host ?: return
-        val candidate = metadata ?: return
+        val candidate = downloadMetadata ?: return
         if (!candidate.current(activity) || !UpdateChecker.hasUpdateSource(candidate, selectedSourceId)) {
             result = null
             metadata = null
             return
         }
         actionError = ""
-        val started = updateDialogs?.startFromCard(candidate, selectedSourceId) == true
+        val started = updateDialogs?.startFromSelectedSource(candidate) == true
         if (!started && updateDialogs?.cardError.isNullOrBlank()) {
             actionError = context.getString(R.string.cuu_download_start_failed)
         }
@@ -142,7 +134,7 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                 if (busy || downloading) return@select
                 sourceId = selected
                 actionError = ""
-                updatePrefs.edit().putString("apk_source", selected).apply()
+                UpdateChecker.setPreferredApkSource(context, selected)
             })
     }
     Column(modifier) {
@@ -157,49 +149,31 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                 ) }
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
-                        Text(stringResource(R.string.cuu_source_hint), style = COUITheme.textStyles.bodyS,
-                            color = COUITheme.colorScheme.labelSecondary)
-                        Text(when {
-                            busy -> stringResource(R.string.cuu_checking)
-                            downloading -> stringResource(R.string.cuu_busy)
-                            answer == null -> stringResource(R.string.cuu_idle)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val status = when {
+                            busy || cardDownloading || answer == null -> null
                             !answer.optBoolean("ok") -> stringResource(R.string.cuu_failed)
-                            available -> stringResource(R.string.cuu_available, answer.optString("latestName"))
+                            available -> stringResource(R.string.cuu_available, downloadMetadata?.name.orEmpty())
                             else -> stringResource(R.string.cuu_latest)
-                        }, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                        if (cardDownloading) {
-                            LinearProgressIndicator(
-                                progress = cardProgress.takeIf { it >= 0f }?.coerceIn(0f, 1f),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
+                        if (status != null) Text(status, style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary)
                         val visibleError = actionError.ifBlank { cardError }
                         if (visibleError.isNotBlank()) Text(visibleError, style = COUITheme.textStyles.bodyS,
                             color = COUITheme.colorScheme.error)
-                        Row(Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (cardDownloading) Button(
-                                onClick = { updateDialogs?.cancel() }, modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(), materialBackdrop = false,
-                            ) {
-                                Text(stringResource(R.string.cuu_cancel_download))
-                            }
-                            LoadingButton(
-                                text = stringResource(if (available) R.string.cuu_download else R.string.cuu_check),
-                                onClick = { action() },
-                                modifier = if (cardDownloading) Modifier.weight(1f) else Modifier,
-                                isLoading = busy || cardDownloading,
-                                loadingText = stringResource(if (busy) R.string.cuu_checking else R.string.cuu_busy),
-                                enabled = host != null && !busy && !downloading,
-                                colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false,
-                            )
-                        }
-                        if (answer?.optBoolean("ok") == true) {
+                        if (cardDownloading) {
+                            CouiUpdateDownloadActions(cardProgress, onCancel = { updateDialogs?.cancel() })
+                        } else LoadingButton(
+                            text = stringResource(if (available) R.string.cuu_download else R.string.cuu_check),
+                            onClick = { action() }, modifier = Modifier.fillMaxWidth(),
+                            isLoading = busy, loadingText = stringResource(R.string.cuu_checking),
+                            enabled = host != null && !busy && !downloading,
+                            colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false,
+                        )
+                        if (visibleNotes != null) {
                             Text(stringResource(R.string.cuu_notes), style = COUITheme.textStyles.bodyM,
                                 color = COUITheme.colorScheme.labelPrimary)
-                            Text(answer.optString("notes").ifBlank { stringResource(R.string.update_no_notes) },
+                            Text(visibleNotes.ifBlank { stringResource(R.string.update_no_notes) },
                                 style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                         }
                     }

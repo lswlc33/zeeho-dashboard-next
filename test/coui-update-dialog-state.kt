@@ -102,12 +102,37 @@ fun main() {
     state.dispose()
     idle()
 
+    check(UpdateChecker.preferredApkSource(host) == "cf")
+    val originalLine = UpdateChecker.softwareLine(host)
+    val originalEpoch = RemoteSources.epoch
+    check(UpdateChecker.setPreferredApkSource(host, "raw"))
+    check(!UpdateChecker.setPreferredApkSource(host, "invalid"))
+    check(UpdateChecker.preferredApkSource(host) == "raw")
+    check(UpdateChecker.softwareLine(host) == originalLine && RemoteSources.epoch == originalEpoch)
     val cardMetadata = fresh()
-    check(state.startFromCard(cardMetadata, "cf"))
+    check(state.startFromSelectedSource(cardMetadata))
     val cardToken = RuntimeRegressions.update("activeDownload")!!
-    check(state.cardOwned && state.notes == null && state.choice == null && DialogCoordinator.showing("update-download"))
-    check(RuntimeRegressions.get(cardToken.javaClass, cardToken, "sourceId") == "cf")
-    check((RuntimeRegressions.get(cardToken.javaClass, cardToken, "url") as String).endsWith("/cf/app/zhbnext.apk"))
+    check(state.cardOwned && state.cardMetadata === cardMetadata && state.notes == null && state.choice == null && DialogCoordinator.showing("update-download"))
+    check(RuntimeRegressions.get(cardToken.javaClass, cardToken, "sourceId") == "raw")
+    check((RuntimeRegressions.get(cardToken.javaClass, cardToken, "url") as String).endsWith("/raw/app/zhbnext.apk"))
+    check(state.cardProgress == -1f)
+    fun bytes(name: String, value: Long) {
+        cardToken.javaClass.getDeclaredField(name).apply { isAccessible = true }.setLong(cardToken, value)
+    }
+    bytes("totalBytes", 100)
+    bytes("progressBytes", 43)
+    state.poll()
+    check(state.cardProgress == 0.43f && state.cardMetadata === cardMetadata)
+    bytes("progressBytes", 150)
+    state.poll()
+    check(state.cardProgress == 1f)
+    bytes("totalBytes", 0)
+    state.poll()
+    check(state.cardProgress == -1f)
+    check(UpdateChecker.setPreferredApkSource(host, "ghfast"))
+    check(!state.startFromSelectedSource(fresh()))
+    check(RuntimeRegressions.update("activeDownload") === cardToken)
+    check(RuntimeRegressions.get(cardToken.javaClass, cardToken, "sourceId") == "raw")
     val cardWorker = RuntimeRegressions.get(cardToken.javaClass.superclass, cardToken, "thread") as Thread
     cardWorker.join(3000)
     check(!cardWorker.isAlive)
@@ -126,7 +151,9 @@ fun main() {
     check(state.cardError.isBlank() && state.error == "unrelated failure")
     state.error = ""
 
-    check(state.startFromCard(fresh(), "cf"))
+    host.getSharedPreferences("coui_update", 0).edit().putString("apk_source", "invalid").apply()
+    check(UpdateChecker.preferredApkSource(host) == "cf")
+    check(state.startFromSelectedSource(fresh()))
     val cancelledCard = RuntimeRegressions.update("activeDownload")!!
     state.cancel()
     check(state.downloadBusy && state.cardProgress < -1f)
@@ -143,11 +170,16 @@ fun main() {
     state.poll()
     check(state.cardError.isBlank() && state.error.isBlank())
 
+    val staleDirect = fresh()
+    RemoteSources.epoch++
+    check(!state.startFromSelectedSource(staleDirect))
+    check(!UpdateChecker.downloadInProgress() && !DialogCoordinator.busy())
+
     val destroyPicker = openPicker()
     state.selectSource(destroyPicker, "ghfast")
     callbacks.onActivityDestroyed(host)
     idle()
     state.actOnSource(destroyPicker, copy = false)
     check(!UpdateChecker.downloadInProgress())
-    println("PASS production Kotlin state: legacy dialogs and direct card download/error ownership")
+    println("PASS production Kotlin state: saved home/My source, real byte progress, legacy dialogs and generation-bound cancellation/errors")
 }
