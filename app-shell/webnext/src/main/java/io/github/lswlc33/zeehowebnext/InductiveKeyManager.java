@@ -1443,6 +1443,11 @@ final class InductiveKeyManager implements AutoCloseable {
         catch (RuntimeException failed) { event("listener_failed", json("reason", "ui_unavailable")); }
     }
     private void stale(String action) { event("stale_result", json("operation", action, "operationId", operation.get())); }
+    /** 只记录固定生命周期元数据，不携带账号、车辆、凭据或协议正文。 */
+    void gaugeSessionEvent(String stage, String cause, int retries, long durationMs) {
+        if (userEntry && readOnly) event("gauge_session", json("stage", stage, "reason", cause,
+            "retryCount", retries, "durationMs", durationMs));
+    }
     private void event(String kind, JSONObject value) { try { log.event(kind, value); } catch (RuntimeException ignored) { } }
     private static JSONObject copy(JSONObject value) {
         try { return new JSONObject(value.toString()); } catch (Exception invalid) { return new JSONObject(); }

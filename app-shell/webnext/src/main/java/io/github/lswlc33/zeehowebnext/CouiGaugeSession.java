@@ -23,12 +23,22 @@ final class CouiGaugeSession implements AutoCloseable {
     private String chain = "refresh";
     private int managerGeneration, retryAttempts;
     private boolean periodUnavailable;
+    private static final long STABLE_CONNECTION_MS = 30_000L;
     private final Runnable retry = this::openManager;
+    private final Runnable stable = () -> {
+        if (!current() || manager == null || !chain.isEmpty()) return;
+        manager.gaugeSessionEvent("stable", "connected", retryAttempts, STABLE_CONNECTION_MS);
+        retryAttempts = 0;
+    };
     private final Runnable watch = new Runnable() {
         @Override public void run() {
             if (!current()) { stale(); return; }
             InductiveKeyManager held = manager;
-            if (held != null) held.checkSession();
+            if (held != null) {
+                held.checkSession();
+                // checkSession 可能同步关闭或替换 manager，不能给退役连接续权。
+                if (current() && manager == held) held.renewReadOnly();
+            }
             if (!closed.get()) actor.postDelayed(this, 1000);
         }
     };
@@ -95,18 +105,29 @@ final class CouiGaugeSession implements AutoCloseable {
                 if (!periodUnavailable) {
                     chain = "period"; emit(value); held.startTelemetry(); return;
                 }
-                chain = ""; retryAttempts = 0;
-            } else if (chain.equals("period")) { chain = ""; retryAttempts = 0; }
+                connected();
+            } else if (chain.equals("period")) { connected(); }
         }
         emit(value);
-        if (state.equals("error") || state.equals("stale_session") || state.equals("disconnected")) close();
+        if (state.equals("error") || state.equals("stale_session") || state.equals("disconnected")) close("terminal_state");
+    }
+
+    /** 订阅回执不能证明链路稳定；短时间反复掉线仍共用同一轮重试预算。 */
+    private void connected() {
+        chain = "";
+        actor.removeCallbacks(stable);
+        if (retryAttempts > 0) actor.postDelayed(stable, STABLE_CONNECTION_MS);
     }
 
     /** 只恢复用户已发起的前台只读会话；每次重建均重新核验属主/授权，不重放车辆写操作。 */
     private void reconnect(String reason) {
+        actor.removeCallbacks(stable);
         InductiveKeyManager old = manager;
         manager = null; managerGeneration++;
-        if (old != null) { old.setForeground(false); old.close(); }
+        if (old != null) {
+            old.gaugeSessionEvent("reconnecting", reason, retryAttempts + 1, 1000L << retryAttempts);
+            old.setForeground(false); old.close();
+        }
         emit(InductiveKeyManager.json("state", "reconnecting", "busy", true, "reason", reason));
         actor.postDelayed(retry, 1000L << retryAttempts++);
     }
@@ -118,14 +139,16 @@ final class CouiGaugeSession implements AutoCloseable {
     }
     private void failed(String reason) {
         if (!closed.get()) listener.accept(InductiveKeyManager.json("state", "error", "reason", reason));
-        close();
+        close("terminal_state");
     }
     private void stale() {
         if (!closed.get()) listener.accept(InductiveKeyManager.json("state", "stale_session"));
-        close();
+        close("identity_changed");
     }
 
-    @Override public void close() {
+    @Override public void close() { close("session_closed"); }
+
+    void close(String reason) {
         if (!closed.compareAndSet(false, true)) return;
         InductiveKeyManager held = manager;
         // 即时原子撤权先于 actor 清理，已排队的云/BLE 回调不能继续握手或订阅。
@@ -134,8 +157,12 @@ final class CouiGaugeSession implements AutoCloseable {
             try {
                 actor.removeCallbacks(watch);
                 actor.removeCallbacks(retry);
+                actor.removeCallbacks(stable);
                 InductiveKeyManager current = manager;
-                if (current != null) { current.setForeground(false); current.close(); }
+                if (current != null) {
+                    current.gaugeSessionEvent("close", reason, retryAttempts, 0);
+                    current.setForeground(false); current.close();
+                }
             } finally {
                 manager = null;
                 if (leased) { leased = false; InductiveKeyManager.releaseUserTransport(); }

@@ -26,12 +26,12 @@ assert.match(page, /endActions = \{\s*IconButton\(onClick = copy\)[\s\S]+COUIIco
 assert.match(page, /ClipDescription.EXTRA_IS_SENSITIVE/);
 assert.match(start, /LoadingButton\([\s\S]+onClick = \{ requestStart\(tier\) \}[\s\S]+enabled = controlsEnabled && !autoPending && autoAfterLookup == null[\s\S]+isLoading = startBusy \|\| pendingConsent/);
 assert.match(start, /SegmentButton\([\s\S]+enabled = controlsEnabled/);
-assert.match(start, /if \(startBusy && confirmation == null\) CastButton\(R.string.cm_cancel\)[\s\S]+cancelStart\(\)/);
+assert.match(start, /if \(startBusy && confirmation == null\) Button\([\s\S]+onClick = \{[\s\S]+cancelStart\(\)[\s\S]+Text\(stringResource\(R.string.cm_cancel\)/);
 assert.match(page, /val controlsEnabled = !active && !startBusy && !pendingConsent/);
 assert.match(page, /item\(key = "diagnostics"\)[\s\S]*SelectionContainer/);
 assert.match(page, /CastProfile.redact\(it\)/);
 
-const lookup = between(page, 'LaunchedEffect(owner, profileAttempt)', 'LaunchedEffect(Unit)');
+const lookup = between(page, 'LaunchedEffect(owner, profileAttempt)', 'CouiPagePolling(1_000)');
 assert.match(lookup, /ApiClient\(captured.vehicleToken\).vehicleHome\(captured.vin\)/);
 assert.match(lookup, /it.requestVin == captured.vin[\s\S]+it.opt\("vinNo"\) == captured.vin/);
 assert.match(lookup, /syncVehicle\(\)\s*if \(captured === vehicleScope\)/);
