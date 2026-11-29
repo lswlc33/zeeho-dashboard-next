@@ -268,10 +268,13 @@ private val vehicleSettings = listOf(
     VehicleSetting(VehicleGroup.Battery, R.string.cv_battery_info, "chargingPower", setOf("BATTERY_INFO_AND_SETTINGS"), "", VehicleControl.Value, noWrite = true, unit = "W", dedupeKey = "batteryInfo"),
     VehicleSetting(VehicleGroup.Battery, R.string.cv_lowpower, "lowPower", setOf("LOW_BATTERY_WARN"), "", VehicleControl.Slider, range = 10f..50f, steps = 7, endpoint = "set_lowpower", supportParents = setOf("LOW_BATTERY_WARN"), bodyKind = "lowpower"),
     // 档位来自本车 options；45 的参数只发瓦数，version 按官方实码为空串。
+    // 锂电车型由页面改画成 350–1750 W 每 100 W 一档 + 1900 W「无限制」滑块。
     VehicleSetting(VehicleGroup.Battery, R.string.cv_chargepower, "chargingPower", setOf("CHARGING_POWER_AE8", "CHARGING_POWER_STANDARD", "BATTERY_INFO_AND_SETTINGS"), "45", VehicleControl.Choice, bodyKind = "chargePower", version = "", dedupeKey = "chargePower"),
     VehicleSetting(VehicleGroup.Battery, R.string.cvp_phone_reminder, "lowPowerPhoneReminder", setOf("LOW_POWER_PHONE_REMIND"), "", VehicleControl.Switch, endpoint = "set_low_power_phone_remind", bodyKind = "phoneReminder", noState = true),
-    // AE7 专属：充电信息（current/voltage 来自 battery_info 实时字段，只有读数、没有设置码）。
-    VehicleSetting(VehicleGroup.Battery, R.string.cv_charge_info, "current", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "A", modelAe7 = true, fromBattery = true),
+    // 锂电实时读数（电压/温度/健康）合并进「电池信息与设置」一行，标题下直接显示；
+    // 点进去还有二级菜单与 App 本地采样的电压/温度历史，不再单列三条只读行。
+    // 充电信息：current/voltage/power 来自 battery_info 实时字段，只有读数、没有设置码。
+    VehicleSetting(VehicleGroup.Battery, R.string.cv_charge_info, "current", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "A", fromBattery = true, dedupeKey = "chargeInfo"),
 
     // ---- 智能外设（原版只剩本机胎压区间这一项；投屏 Motoplay 已在 REMOVED_CODES 里） ----
     VehicleSetting(VehicleGroup.Smart, R.string.cv_tire_band, "tireBand", emptySet(), "", VehicleControl.Choice, bodyKind = "tire_band"),
@@ -300,6 +303,9 @@ private fun legacyButtonLabel(value: Int): Int = when (value) {
     17 -> R.string.cv_button_17; 18 -> R.string.cv_button_18; 19 -> R.string.cv_button_19; 20 -> R.string.cv_button_20
     21 -> R.string.cv_button_21; 28 -> R.string.cv_button_28; 31 -> R.string.cv_button_31; else -> R.string.cv_button_6
 }
+
+private fun couiBatteryLiveText(value: Double?, digits: Int): String =
+    value?.let { String.format(java.util.Locale.getDefault(), "%.${digits}f", it) } ?: "—"
 
 /** Capability-gated COUI settings; every cloud write is confirmed once and verified by server read-back. */
 @Composable
@@ -336,6 +342,8 @@ fun CouiVehicleSettingsPage(
     var seatSaving by remember(vehicleIdentity) { mutableStateOf(false) }
 
     var tireBandSheet by remember(vehicleIdentity) { mutableStateOf(false) }
+    // 「电池信息与设置」二级菜单：实时读数 + 本机电压/温度历史入口。
+    var batteryInfoSheet by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandEdit by remember(vehicleIdentity) { mutableStateOf<TireBandEdit?>(null) }
     var tireBandSaving by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandError by remember(vehicleIdentity) { mutableStateOf<Int?>(null) }
@@ -423,12 +431,20 @@ fun CouiVehicleSettingsPage(
             if (off) return "0"
             return values.vehicleSettingValue(spec.displayKey ?: spec.key)
         }
-        // AE7 的「充电信息」读 battery_info 实时字段（current / voltage），不是 vehicleSetInfo。
-        if (spec.fromBattery) return battery.vehicleSettingValue(spec.key)
+        // 电池实时字段读 battery_info（含 batteryInfoList 首项），不是 vehicleSetInfo。
+        if (spec.fromBattery) {
+            val nested = couiBatteryNativeNumber(battery, spec.key)
+            if (nested != null) return nested.toString().removeSuffix(".0")
+            return battery.vehicleSettingValue(spec.key)
+        }
         return values.vehicleSettingValue(spec.key)
     }
 
     val confirmedModel = home?.optString("vehicleType").orEmpty()
+    // 锂电车型由原生报文证明：有电池温度或健康状态读数才开放锂电读数行。
+    val lithiumBattery = CouiVehicleSettingPolicy.isLithiumBattery(
+        couiBatteryNativeTempC(battery), couiBatteryNativeSoh(battery),
+    )
     val controllerSupported = CouiVehicleSettingPolicy.controllerSupported(confirmedModel)
 
     fun supported(spec: VehicleSetting): Boolean {
@@ -462,6 +478,8 @@ fun CouiVehicleSettingsPage(
         }
         // 纯本地项（胎压区间）没有能力字段，也不写车机：永远可用。
         if (spec.bodyKind == "tire_band") return true
+        // 锂电实时读数：仅原生报文证明该车的电池类型时可用，且必须有真实读数。
+        if (spec.bodyKind == "lithiumReadout") return lithiumBattery && valueOf(spec).isNotBlank()
         // 只读行只看「这辆车的能力表/回读里有没有这个值」：
         // 没有值就不算支持（否则列表里会有一堆恒为「—」的空开关）。
         if (spec.noWrite) {
@@ -500,8 +518,11 @@ fun CouiVehicleSettingsPage(
         val owner = frozenState.accounts.firstOrNull { it.id == frozenState.vehicle?.ownerAccountId } ?: return
         if (!CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState) || frozenState.selectedVin != vin ||
             frozenState.accountEpoch != state.accountEpoch || frozenState.vehicleEpoch != state.vehicleEpoch || loading || writing) return
+        // 充电功率的 45 请求只认瓦数，和下拉 options 的档位码无关；
+        // 即使车辆当前档位不在 options 里，也不能在这里把写入悄悄丢掉。
         if ((spec.control == VehicleControl.Choice || spec.control == VehicleControl.Palette) &&
-            spec.bodyKind != "button_test" && !spec.bodyKind.startsWith("speed:") && spec.options.none { it.first == value }) return
+            spec.bodyKind !in setOf("button_test", "chargePower") && !spec.bodyKind.startsWith("speed:") &&
+            spec.options.none { it.first == value }) return
         if (spec.bodyKind == "button_test" && CouiVehicleSettingPolicy.customValue(value, speed = false) == null) return
         if (spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(value, speed = true) == null) return
         val fingerprint = comparisonValue(values, spec)
@@ -613,7 +634,7 @@ fun CouiVehicleSettingsPage(
     var ckModeCombo by remember(vin) { mutableStateOf(CkModeStore.isCombo(context, vin)) }
     val allByGroup = vehicleSettings
         .filter { CouiVehicleSettingPolicy.customKeyRowVisible(it.rowKey, joystickModel, ckModeCombo, state.demo) }
-        .map { resolveVehicleSetting(it, capabilities, chargeOptions, inductiveGeneration, context) }
+        .map { resolveVehicleSetting(it, capabilities, chargeOptions, inductiveGeneration, lithiumBattery, context) }
         .distinctBy(VehicleSetting::rowKey).groupBy(VehicleSetting::group).mapValues { (group, rows) ->
             CouiSettingDisplayPolicy.vehicleRows(group.name, rows, VehicleSetting::rowKey)
         }
@@ -734,6 +755,30 @@ fun CouiVehicleSettingsPage(
                 ) {
                     Text(stringResource(if (tireBandSaving) R.string.ctsp_tire_saving else R.string.cv_tire_band_save),
                         style = COUITheme.textStyles.bodyL)
+                }
+            }
+            // 「电池信息与设置」二级菜单：三项实时读数 + App 本地电压/温度历史入口。
+            CouiBottomSheet(
+                show = batteryInfoSheet,
+                title = stringResource(R.string.cv_battery_info),
+                subtitle = stringResource(R.string.cbt_live_hint),
+                onDismiss = { batteryInfoSheet = false },
+            ) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.cbt_live_title), style = COUITheme.textStyles.headlineS)
+                        Text(stringResource(R.string.cbt_live_summary,
+                            couiBatteryLiveText(couiBatteryNativeNumber(battery, "voltage"), 1),
+                            couiBatteryLiveText(couiBatteryNativeTempC(battery), 1),
+                            couiBatteryLiveText(couiBatteryNativeSoh(battery), 0)), style = COUITheme.textStyles.bodyL)
+                    }
+                }
+                CardListGroup {
+                    item {
+                        ArrowPreference(title = stringResource(R.string.cbt_title),
+                            summary = stringResource(R.string.cbt_hint),
+                            onClick = { batteryInfoSheet = false; onOpen("battery_telemetry_history") })
+                    }
                 }
             }
             CouiCommonTopBarSheets(
@@ -887,7 +932,9 @@ fun CouiVehicleSettingsPage(
                                         missingValue = missing,
                                         invalidValue = !actionOnly && raw.isNotBlank() && when (spec.control) {
                                             VehicleControl.Switch -> raw !in listOf("0", "1")
-                                            VehicleControl.Slider -> raw.toFloatOrNull()?.let { it.isFinite() && it in spec.range } != true
+                                            VehicleControl.Slider -> if (spec.bodyKind == "chargePower")
+                                                spec.options.none { it.first == raw }
+                                            else raw.toFloatOrNull()?.let { it.isFinite() && it in spec.range } != true
                                             VehicleControl.Palette -> raw.toIntOrNull() !in 1..24
                                             else -> spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(raw, speed = true) == null
                                         },
@@ -911,6 +958,10 @@ fun CouiVehicleSettingsPage(
                                         else -> null
                                     }
                                     val descriptor = when {
+                                        spec.rowKey == "batteryInfo" -> context.getString(R.string.cbt_live_summary,
+                                            couiBatteryLiveText(couiBatteryNativeNumber(battery, "voltage"), 1),
+                                            couiBatteryLiveText(couiBatteryNativeTempC(battery), 1),
+                                            couiBatteryLiveText(couiBatteryNativeSoh(battery), 0))
                                         spec.bodyKind.startsWith("speed:") -> if (usable) settingValueLabel(spec, raw, context)
                                             else context.getString(R.string.cvs_speed_not_applicable)
                                         !modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)
@@ -942,6 +993,14 @@ fun CouiVehicleSettingsPage(
                                                     }
                                                 } catch (_: Exception) { status = context.getString(R.string.ctsp_tire_read_failed) }
                                             },
+                                        )
+                                    } else if (spec.rowKey == "batteryInfo") {
+                                        // 电压/温度/健康合并到本行；点开是二级菜单（实时读数 + 本机历史入口）。
+                                        ArrowPreference(
+                                            title = stringResource(spec.title),
+                                            summary = descriptor,
+                                            enabled = usable && !loading,
+                                            onClick = { batteryInfoSheet = true },
                                         )
                                     } else if (spec.bodyKind == "ck_mode") {
                                         // 原版 local_ck_mode：独立/组合只是本页显示口径（按 VIN 存本机），
@@ -1027,16 +1086,33 @@ fun CouiVehicleSettingsPage(
                                             )
                                         }
                                         VehicleControl.Slider -> {
-                                            val current = raw.toFloatOrNull()
+                                            // 功率滑块的值是「档位下标」；其余滑块的值就是实际数值。
+                                            val power = spec.bodyKind == "chargePower"
+                                            val current = if (power) {
+                                                spec.options.indexOfFirst { it.first == raw }.takeIf { it >= 0 }?.toFloat()
+                                            } else raw.toFloatOrNull()
                                             var draft by remember(spec.rowKey, raw) { mutableStateOf(current ?: spec.range.start) }
                                             if (current == null || current !in spec.range) BasicComponent(title = stringResource(spec.title), summary = descriptor, enabled = false)
                                             else SliderPreference(value = draft, onValueChange = { draft = it },
                                                 title = stringResource(spec.title), summary = descriptor,
-                                                valueText = "${draft.roundToInt()}%", enabled = usable && !writing && !loading,
+                                                valueText = if (power) {
+                                                    spec.options.getOrNull(draft.roundToInt())?.first?.let { watt ->
+                                                        spec.optionLabels[watt] ?: CouiVehicleSettingPolicy.chargePowerStepText(watt.toIntOrNull() ?: 0)
+                                                    } ?: context.getString(R.string.cv_not_available)
+                                                } else "${draft.roundToInt()}%",
+                                                enabled = usable && !writing && !loading,
                                                 valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
-                                                    val increment = if (spec.key == "soundEffectSetting.soundSize") 10 else 5
-                                                    val rounded = (draft / increment).roundToInt() * increment
-                                                    if (rounded.toFloat() != current) offer(spec, rounded.toString())
+                                                    // 功率滑块的 draft 是档位下标，但写入参数必须是瓦数本身；
+                                                    // 之前把取到的瓦数又当下标查 options，必然拿到 null 而不发请求。
+                                                    val value = if (power) {
+                                                        CouiVehicleSettingPolicy.chargePowerWriteValue(
+                                                            draft.roundToInt(),
+                                                            spec.options.mapNotNull { it.first.toIntOrNull() })
+                                                    } else {
+                                                        val increment = if (spec.key == "soundEffectSetting.soundSize") 10 else 5
+                                                        (draft / increment).roundToInt().let { (it * increment).toString() }
+                                                    }
+                                                    if (value != null && value != raw) offer(spec, value)
                                                     draft = current
                                                 })
                                         }
@@ -1205,6 +1281,7 @@ private fun resolveVehicleSetting(
     capabilities: List<JSONObject>,
     powers: List<CouiVehicleSettingPolicy.ChargePowerOption>,
     inductiveGeneration: Int,
+    lithium: Boolean,
     context: android.content.Context,
 ): VehicleSetting {
     if (spec.bodyKind.startsWith("speed:")) {
@@ -1216,10 +1293,22 @@ private fun resolveVehicleSetting(
             .map { it.toString() to 0 })
     }
     if (spec.bodyKind == "chargePower") {
-        val options = powers.ifEmpty { CouiVehicleSettingPolicy.chargePowerOptions(emptyList()) }
-        return spec.copy(options = options.map { it.watts.toString() to 0 }, optionLabels = options.associate {
-            it.watts.toString() to context.getString(R.string.cvp_watts, it.watts)
-        })
+        // 锂电按车主指定固定滑块档位；其它车型继续用本车 options 下拉。
+        val watts = if (lithium) {
+            // 固定刻度优先；车辆当前档位若不在固定刻度里（例如 200 W），补进刻度，
+            // 否则 current 算不出下标，整行会被禁用，用户根本没机会改。
+            (CouiVehicleSettingPolicy.chargePowerSlideWatts + powers.map { it.watts }
+                .filter { it > 0 && it !in CouiVehicleSettingPolicy.chargePowerSlideWatts }).sorted()
+        } else powers.map { it.watts }.ifEmpty { CouiVehicleSettingPolicy.chargePowerOptions(emptyList()).map { it.watts } }
+        return spec.copy(
+            control = if (lithium) VehicleControl.Slider else VehicleControl.Choice,
+            range = 0f..(watts.size - 1).toFloat(), steps = watts.size - 1,
+            options = watts.map { it.toString() to 0 },
+            optionLabels = watts.associate { watt ->
+                watt.toString() to if (watt == 1900) context.getString(R.string.cv_unlimited)
+                    else context.getString(R.string.cvp_watts, watt)
+            },
+        )
     }
     if (spec.group == VehicleGroup.Shortcut && spec.bodyKind !in setOf("button_test", "ck_mode")) {
         val combination = spec.command == "149"
@@ -1435,6 +1524,7 @@ private fun settingValueLabel(spec: VehicleSetting, raw: String, context: androi
         spec.key == "mediaBluetoothMusicChannel" -> context.getString(R.string.csd_channel_unrecognized)
         else -> context.getString(R.string.csd_unknown_value)
     }
+    spec.bodyKind == "chargePower" -> optionLabel(spec, raw, context)
     spec.control == VehicleControl.Slider && raw.toFloatOrNull()?.isFinite() == true -> "$raw%"
     spec.options.any { it.first == raw } || spec.bodyKind.startsWith("speed:") -> optionLabel(spec, raw, context)
     else -> context.getString(R.string.csd_unknown_value)
