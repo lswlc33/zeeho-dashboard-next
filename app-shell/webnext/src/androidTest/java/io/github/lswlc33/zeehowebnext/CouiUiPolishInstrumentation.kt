@@ -469,18 +469,31 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 awaitProbe("Announcement did not return the checkbox selection") { notice.dialogResult == true }
             } finally { runOnMainSync { notice.finish() } }
 
+            targetContext.getSharedPreferences("coui_update", android.content.Context.MODE_PRIVATE).edit().clear().commit()
             val line = launchProbe("update", dark)
             try {
+                val sources = listOf(
+                    R.string.cuu_route_cloudflare, R.string.cuu_route_github_file, R.string.cuu_route_github_page,
+                    R.string.cuu_route_ghfast, R.string.cuu_route_ghproxy, R.string.cuu_route_jsdelivr,
+                ).map(line::probeText)
                 tapProbe(line.probeText(R.string.cuu_source))
-                awaitProbe("Update channel list did not show both channels") {
-                    probeNode(line.probeText(R.string.cuu_github)) != null && probeNode(line.probeText(R.string.cuu_cf)) != null
+                awaitProbe("Update source list did not show every flat route") {
+                    sources.all { probeNode(it) != null }
                 }
-                check(probeNodes().any { it.className?.toString()?.endsWith("RadioButton") == true && it.isChecked }) {
-                    "Active update channel is not marked with a radio button"
+                // COUI also exposes a decorative RadioButton child without checkable state.
+                val radios = probeNodes().filter {
+                    it.isVisibleToUser && it.isCheckable && it.className?.toString()?.endsWith("RadioButton") == true
                 }
                 saveProbeImage(directory, "system-update-sources-$suffix"); captures++
+                check(radios.size == sources.size && radios.first().isChecked && radios.drop(1).none { it.isChecked }) {
+                    "Cloudflare must be the only initially selected update source; states=${radios.map { it.isChecked }}"
+                }
+                val sourceTops = sources.map { bounds(checkNotNull(probeNode(it))).top }
+                check(sourceTops.zipWithNext().all { (first, second) -> first < second }) {
+                    "Update sources must keep Cloudflare, official files, then mirrors in visual order"
+                }
                 sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                awaitProbe("Update channel list did not close") { probeNode(line.probeText(R.string.cuu_cf)) == null }
+                awaitProbe("Update source list did not close") { probeNode(sources[1]) == null }
             } finally { runOnMainSync { line.finish() } }
 
             val progress = launchProbe("update_progress", dark)
