@@ -59,19 +59,12 @@ internal data class VehicleSettingsPageModel(
 internal object CouiVehicleSettingResolver {
     fun valueOf(spec: VehicleSetting, snapshot: VehicleSettingsSnapshot): String {
         val values = snapshot.values
-        val battery = snapshot.battery
         val speedReadValid = snapshot.speedReadValid
         if (spec.bodyKind.startsWith("speed:")) return if (speedReadValid)
             CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key)).orEmpty() else ""
-        val gate = spec.gateKey
-        if (gate != null) {
-            val g = values.vehicleSettingValue(gate)
-            val off = g.isBlank() || g == "0" || g.equals("false", ignoreCase = true)
-            if (off) return "0"
-            return values.vehicleSettingValue(spec.displayKey ?: spec.key)
-        }
+        if (spec.gateKey != null) return specValueOf(values, spec)
         // AE7 的「充电信息」读 battery_info 实时字段（current / voltage），不是 vehicleSetInfo。
-        if (spec.fromBattery) return battery.vehicleSettingValue(spec.key)
+        if (spec.fromBattery) return snapshot.battery.vehicleSettingValue(spec.key)
         return values.vehicleSettingValue(spec.key)
     }
 

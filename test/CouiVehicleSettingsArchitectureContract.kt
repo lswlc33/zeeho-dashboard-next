@@ -199,6 +199,14 @@ private fun resolverContract() {
     }
     eq(CouiVehicleSettingResolver.valueOf(spec("maximumSpeed"), snapshot), "20", "maximum speed gate resolves display value")
     eq(CouiVehicleSettingResolver.valueOf(spec("maximumSpeed"), snapshot.copy(values = json("maximumSpeed" to 0, "maximumSpeedLimit" to 20))), "0", "closed speed gate resolves off")
+    for (missing in listOf(json("maximumSpeedLimit" to 20), json("maximumSpeed" to "unknown", "maximumSpeedLimit" to 20))) {
+        val resolved = resolve("maximumSpeed", ae7, snapshot.copy(values = missing))
+        eq(resolved.raw, "", "missing or malformed maximum-speed gate remains unknown")
+        expect(!resolved.canEdit && !resolved.canOpen, "unknown maximum-speed gate cannot open a write affordance")
+        eq(CouiVehicleSettingActions.comparisonValue(missing, spec("maximumSpeed")), "", "write comparison preserves unknown gate")
+    }
+    val enabledWithoutLimit = json("maximumSpeed" to 1)
+    eq(resolve("maximumSpeed", ae7, snapshot.copy(values = enabledWithoutLimit)).raw, "", "enabled gate without limit remains unknown")
     eq(CouiVehicleSettingResolver.valueOf(spec("current"), snapshot.copy(battery = json("current" to 3.5))), "3.5", "charge current reads battery boundary")
     val movedCapabilities = listOf("easyReadyGo" to "EASY_RIDE", "easyReadyGoV2" to "EASY_RIDE",
         "cushionSensor" to "E_CUSHION_SENSOR", "edgeSupportSensing" to "EDGE_SUPPORT_SENSING",
@@ -458,6 +466,10 @@ private suspend fun serviceContract() {
     run { val host = SyntheticHost(); host.read(before); host.steps += Step("set_property", fail = IllegalStateException("synthetic transport failure")); host.execute(write)
         eq(host.finalStatus(), "cv_unconfirmed", "write exception cannot become success"); eq(host.writingKeys.last(), null, "exception releases writing") }
     val maxBefore = json("maximumSpeed" to 0, "maximumSpeedLimit" to 10)
+    run { val host = SyntheticHost(); host.read(json("maximumSpeedLimit" to 10))
+        host.execute(pending(spec("maximumSpeed"), "25", maxBefore))
+        expect(host.writes.isEmpty(), "missing fresh gate cannot match a confirmed off state")
+        eq(host.finalStatus(), "cv_current_changed", "missing gate aborts the confirmed write before sending") }
     val maxWrite = pending(spec("maximumSpeed"), "25", maxBefore)
     run { val host = SyntheticHost(); host.read(maxBefore); host.write(CouiReply(ok = true, data = false)); host.execute(maxWrite)
         eq(host.writes.size, 1, "first-step ack=false blocks second command") }
@@ -494,6 +506,18 @@ private suspend fun serviceContract() {
         eq(host.updates.single().optInt("syntheticFresh"), 1, "noState publishes fresh response"); eq(host.finalStatus(), "cvp_phone_accepted", "noState reports accepted without fabricated verification"); expect("cv_verified" !in host.statuses, "noState never claims switch readback") }
     run { val host = SyntheticHost(); host.read(phoneBefore); host.steps += Step("set_low_power_phone_remind"); host.steps += Step("vehicle_set_info", CouiReply(ok = false)); host.execute(pending(phoneSpec, "1", phoneBefore))
         expect(host.updates.isEmpty(), "failed noState refresh publishes no fabricated values"); eq(host.finalStatus(), "cvp_phone_accepted", "accepted noState write does not fabricate verified state after failed refresh") }
+    run { val host = SyntheticHost(); host.read(phoneBefore); host.steps += Step("set_low_power_phone_remind")
+        host.steps += Step("vehicle_set_info", CouiReply(ok = true, data = JSONArray()))
+        host.execute(pending(phoneSpec, "1", phoneBefore))
+        expect(host.updates.isEmpty(), "non-object phone refresh cannot erase the previous snapshot")
+        eq(host.finalStatus(), "cvp_phone_accepted", "malformed read does not change accepted-only phone status") }
+    run { val host = SyntheticHost(); host.read(before); host.write(); host.read(before)
+        host.steps += Step("vehicle_set_info", CouiReply(ok = true, data = null))
+        host.steps += Step("vehicle_set_info", CouiReply(ok = true, data = JSONArray()))
+        host.execute(write)
+        eq(host.updates, listOf(before), "malformed verification attempts cannot replace the last valid snapshot")
+        eq(host.pauses, List(3) { 650L }, "malformed readback still uses bounded retries")
+        eq(host.finalStatus(), "cv_toast_not_applied", "malformed readback never verifies") }
     run { val host = SyntheticHost(); val easyBefore = json("easyReadyGo" to 0, "kineticEnergyRecovery" to 0); host.read(easyBefore); host.write(); host.read(json("easyReadyGo" to 1, "kineticEnergyRecovery" to 1))
         host.execute(pending(spec("easyReadyGo"), "1", easyBefore)); expect(host.finalStatus().startsWith("cv_verified") && host.finalStatus().contains("cv_side_changed"), "observed side effect disclosed without failing primary verification") }
 }

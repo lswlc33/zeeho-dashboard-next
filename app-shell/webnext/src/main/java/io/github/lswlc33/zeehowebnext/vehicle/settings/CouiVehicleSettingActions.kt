@@ -66,13 +66,13 @@ internal object CouiVehicleSettingActions {
 
 }
 
-/** gate 行按开关位与限速值合成，与原页面写前快照的口径一致。 */
+/** 展示和写前比较共用；门控缺失或非法时为未知，不能冒充关闭。 */
 internal fun specValueOf(info: JSONObject?, spec: VehicleSetting): String {
     val gate = spec.gateKey
-    if (gate != null) {
-        val g = info.vehicleSettingValue(gate)
-        if (g.isBlank() || g == "0" || g.equals("false", ignoreCase = true)) return "0"
-        return info.vehicleSettingValue(spec.displayKey ?: spec.key)
+    if (gate != null) return when (info.vehicleSettingValue(gate).lowercase()) {
+        "0", "false" -> "0"
+        "1", "true" -> info.vehicleSettingValue(spec.displayKey ?: spec.key)
+        else -> ""
     }
     if (spec.bodyKind.startsWith("speed:")) return CouiTireSpeedPolicy.currentSpeed(info?.opt(spec.key)).orEmpty()
     return info.vehicleSettingValue(spec.key)

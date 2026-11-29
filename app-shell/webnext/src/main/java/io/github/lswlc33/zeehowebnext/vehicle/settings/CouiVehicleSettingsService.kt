@@ -156,7 +156,7 @@ internal class CouiVehicleSettingsService(
                 if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
                 val refreshed = host.call("vehicle_set_info")
                 if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-                if (refreshed.ok) host.updateValues(refreshed.obj())
+                if (refreshed.ok && refreshed.data is JSONObject) host.updateValues(refreshed.data)
                 host.status(host.text(R.string.cvp_phone_accepted))
                 return
             }
@@ -170,14 +170,15 @@ internal class CouiVehicleSettingsService(
                 if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
                 val read = host.call("vehicle_set_info")
                 if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-                if (read.ok) {
-                    host.updateValues(read.obj())
+                val snapshot = read.data
+                if (read.ok && snapshot is JSONObject) {
+                    host.updateValues(snapshot)
                     verified = targets.all { (key, want) ->
                         val actual = if (write.setting.bodyKind.startsWith("speed:"))
-                            CouiTireSpeedPolicy.currentSpeed(read.obj().opt(key)) else read.obj().vehicleSettingValue(key)
+                            CouiTireSpeedPolicy.currentSpeed(snapshot.opt(key)) else snapshot.vehicleSettingValue(key)
                         actual == want
                     }
-                    sideChanges = observed.filter { before.obj().vehicleSettingValue(it) != read.obj().vehicleSettingValue(it) }
+                    sideChanges = observed.filter { before.obj().vehicleSettingValue(it) != snapshot.vehicleSettingValue(it) }
                 }
                 if (verified) break
             }
