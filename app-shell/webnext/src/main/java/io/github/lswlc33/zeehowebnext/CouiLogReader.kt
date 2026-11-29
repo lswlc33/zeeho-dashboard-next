@@ -22,7 +22,6 @@ internal data class CouiJournalRow(
     val level: String,
     val category: String,
     val json: JSONObject,
-    val searchText: String,
 )
 internal data class CouiJournalPage(val rows: List<CouiJournalRow>, val next: String, val generation: Long, val scanned: Int = rows.size)
 internal data class CouiStorageSize(val id: String, val title: Int, val bytes: Long?, val files: Long?)
@@ -60,26 +59,15 @@ internal object CouiLogReader {
         currentCoroutineContext().ensureActive()
         if (root.optBoolean("resetRequired")) throw CouiLogSearch.Invalidated()
         val rows = root.optJSONArray("entries") ?: throw IOException("journal_shape")
-        val result = ArrayList<CouiJournalRow>()
+        val result = ArrayList<CouiJournalRow>(rows.length())
+        val mask = SecretMask(context, secrets)
         for (index in 0 until rows.length()) {
             currentCoroutineContext().ensureActive()
             val input = rows.optJSONObject(index) ?: continue
-            val clean = scrub(context, input, secrets) as? JSONObject ?: continue
-            // 同时保留 JSON 字段和实际字符串值；带引号/换行的正文也能按用户看到的内容搜索。
-            val text = buildString {
-                append(clean.toString())
-                fun appendValues(value: Any?) {
-                    when (value) {
-                        is JSONObject -> value.keys().forEach { appendValues(value.opt(it)) }
-                        is JSONArray -> for (i in 0 until value.length()) appendValues(value.opt(i))
-                        is String -> { append('\n'); append(value) }
-                    }
-                }
-                appendValues(clean)
-            }
+            val clean = scrub(input, mask) as? JSONObject ?: continue
             result += CouiJournalRow(clean.optString("id"), clean.optString("accountId"), clean.optString("account"),
                 clean.optString("title"), clean.optLong("at"), clean.optString("kind"), clean.optString("level"),
-                clean.optString("category"), clean, text)
+                clean.optString("category"), clean)
         }
         CouiJournalPage(result, root.optString("nextAfter"), root.optLong("generation", -1), rows.length())
     }
@@ -96,36 +84,52 @@ internal object CouiLogReader {
                 val page = read(context, after, secrets, limit)
                 CouiLogSearch.Page(page.rows, page.next, page.generation, page.scanned)
             },
-            id = CouiJournalRow::id, text = CouiJournalRow::searchText,
+            id = CouiJournalRow::id, text = { searchText(it.json) },
             current = current,
             publish = { progress -> withContext(Dispatchers.Main.immediate) { if (current()) publish(progress) } },
         )
     }
 
+    // 仅搜索时展开已脱敏的 JSON，不让普通翻页或匹配结果持有全文副本。
+    private fun searchText(clean: JSONObject) = buildString {
+        append(clean.toString())
+        fun appendValues(value: Any?) {
+            when (value) {
+                is JSONObject -> value.keys().forEach { appendValues(value.opt(it)) }
+                is JSONArray -> for (i in 0 until value.length()) appendValues(value.opt(i))
+                is String -> { append('\n'); append(value) }
+            }
+        }
+        appendValues(clean)
+    }
+
     fun safeText(context: Context, text: String, secrets: List<String>): String {
-        return AppLog.sanitize(maskKnownSecrets(context, text, secrets))
+        return AppLog.sanitize(SecretMask(context, secrets).applyTo(text))
     }
 
-    private fun maskKnownSecrets(context: Context, text: String, secrets: List<String>): String {
-        var clean = text
-        val hidden = context.getString(R.string.cu_token_hidden)
-        for (secret in secrets.filter { it.length >= 8 }.distinct().sortedByDescending { it.length }) clean = clean.replace(secret, hidden)
-        return clean
+    private class SecretMask(context: Context, secrets: List<String>) {
+        val hidden: String = context.getString(R.string.cu_token_hidden)
+        private val ordered = secrets.filter { it.length >= 8 }.distinct().sortedByDescending { it.length }
+        fun applyTo(text: String): String {
+            var clean = text
+            for (secret in ordered) clean = clean.replace(secret, hidden)
+            return clean
+        }
     }
 
-    private fun scrub(context: Context, value: Any?, secrets: List<String>, depth: Int = 0): Any? {
-        if (depth > 24) return context.getString(R.string.cu_token_hidden)
+    private fun scrub(value: Any?, mask: SecretMask, depth: Int = 0): Any? {
+        if (depth > 24) return mask.hidden
         return when (value) {
             is JSONObject -> JSONObject().also { output ->
                 val keys = value.keys()
                 while (keys.hasNext()) {
                     val key = keys.next()
                     output.put(key, if (key.contains("token", true) || key.equals("Authorization", true))
-                        context.getString(R.string.cu_token_hidden) else scrub(context, value.opt(key), secrets, depth + 1))
+                        mask.hidden else scrub(value.opt(key), mask, depth + 1))
                 }
             }
-            is JSONArray -> JSONArray().also { output -> for (i in 0 until value.length()) output.put(scrub(context, value.opt(i), secrets, depth + 1)) }
-            is String -> AppLog.sanitizeJournalField(maskKnownSecrets(context, value, secrets))
+            is JSONArray -> JSONArray().also { output -> for (i in 0 until value.length()) output.put(scrub(value.opt(i), mask, depth + 1)) }
+            is String -> AppLog.sanitizeJournalField(mask.applyTo(value))
             else -> value ?: JSONObject.NULL
         }
     }
