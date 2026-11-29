@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="cv_ck_mode_save_failed">Could not save the button mode. Try again.</string>
     <string name="cv_button_hello">Hello sound</string>
     <string name="cv_button_cushion_unlock">Open seat</string>
     <string name="cv_button_steep_slope_descent">Hill descent settings</string>

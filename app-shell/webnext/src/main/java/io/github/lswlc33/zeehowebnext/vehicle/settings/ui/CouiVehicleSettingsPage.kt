@@ -85,10 +85,14 @@ internal object CkModeStore {
     fun isCombo(context: android.content.Context, vin: String): Boolean =
         vin.isNotBlank() && context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
             .getString("ck_mode_$vin", null) == CouiVehicleSettingPolicy.CkMode.Combo.key
-    fun write(context: android.content.Context, vin: String, combo: Boolean): Boolean =
-        vin.isNotBlank() && context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
-            .putString("ck_mode_$vin", if (combo) CouiVehicleSettingPolicy.CkMode.Combo.key
-            else CouiVehicleSettingPolicy.CkMode.Independent.key).commit()
+    suspend fun write(context: android.content.Context, vin: String, combo: Boolean, isCurrent: () -> Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            if (vin.isBlank() || !isCurrent()) return@withContext false
+            val editor = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+                .putString("ck_mode_$vin", if (combo) CouiVehicleSettingPolicy.CkMode.Combo.key
+                else CouiVehicleSettingPolicy.CkMode.Independent.key)
+            isCurrent() && editor.commit()
+        }
 }
 
 /** Capability-gated COUI settings; every cloud write is confirmed once and verified by server read-back. */
@@ -203,7 +207,8 @@ fun CouiVehicleSettingsPage(
     }
 
     val confirmedModel = home?.optString("vehicleType").orEmpty()
-    var ckModeCombo by remember(vin) { mutableStateOf(CkModeStore.isCombo(context, vin)) }
+    var ckModeCombo by remember(context, localIdentity) { mutableStateOf(CkModeStore.isCombo(context, vin)) }
+    var ckModeSaving by remember(localIdentity) { mutableStateOf(false) }
     fun settingSnapshot() = VehicleSettingsSnapshot(values, battery, capabilities, chargeOptions,
         inductiveGeneration, speedReadValid)
     val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle, loading, writing,
@@ -535,12 +540,23 @@ fun CouiVehicleSettingsPage(
                                             selectedIndex = if (ckModeCombo) 1 else 0,
                                             title = stringResource(spec.title),
                                             summary = stringResource(R.string.cv_ck_mode_hint),
-                                            enabled = resolved.canEdit,
-                                            onSelectedIndexChange = { index ->
+                                            enabled = resolved.canEdit && !ckModeSaving,
+                                            onSelectedIndexChange = select@{ index ->
                                                 val combo = index == 1
-                                                if (combo != ckModeCombo) {
-                                                    ckModeCombo = combo
-                                                    CkModeStore.write(context, vin, combo)
+                                                val current = { repository.state.value.tireBandIdentity() == localIdentity }
+                                                if (index !in 0..1 || !resolved.canEdit || ckModeSaving || combo == ckModeCombo || !current()) return@select
+                                                ckModeSaving = true
+                                                scope.launch {
+                                                    try {
+                                                        val saved = CkModeStore.write(context, localIdentity.vin, combo, current)
+                                                        if (!current()) return@launch
+                                                        if (saved) ckModeCombo = combo
+                                                        else status = context.getString(R.string.cv_ck_mode_save_failed)
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (_: Exception) {
+                                                        if (current()) status = context.getString(R.string.cv_ck_mode_save_failed)
+                                                    } finally { ckModeSaving = false }
                                                 }
                                             },
                                         )

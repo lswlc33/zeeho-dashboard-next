@@ -121,6 +121,11 @@ assert re.search(r'spec.bodyKind.startsWith\("speed:"\) -> if \(usable\) setting
     r'else context.getString\(R.string.cvs_speed_not_applicable\)', PAGE), 'Three speed rows must have a single fallback'
 assert PAGE.count('R.string.cvs_speed_ae7_only') == 1
 assert '!resolved.modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)' in PAGE
+ck_mode = PAGE[PAGE.index('} else if (spec.bodyKind == "ck_mode")'):PAGE.index('} else if (spec.bodyKind in setOf("share", "nfc"))')]
+assert 'enabled = resolved.canEdit && !ckModeSaving' in ck_mode
+assert re.search(r'if \(!current\(\)\) return@launch\s+if \(saved\) ckModeCombo = combo', ck_mode)
+for locale in ('values', 'values-en'):
+    assert ET.parse(RES / locale / 'strings_coui_vehicle.xml').getroot().findtext('string[@name="cv_ck_mode_save_failed"]')
 print('PASS bilingual resources, production UI wiring and shared bottom spacing')
 
 with tempfile.TemporaryDirectory(prefix='coui-tire-speed-policy-') as folder:
@@ -140,10 +145,13 @@ interface SharedPreferences {
     store = temp / 'ProductionTireBandStore.kt'
     start = PAGE.index('internal object TireBandStore {')
     end = PAGE.index('/** 官方分类标题', start)
-    store.write_text('package io.github.lswlc33.zeehowebnext\n' + PAGE[start:end], encoding='utf-8')
-    compile_kotlin(temp, POLICIES + [context, store, ROOT / 'test/CouiTireSpeedPolishContract.kt'], [stdlib, annotations])
+    ck_start = PAGE.index('internal object CkModeStore {')
+    ck_end = PAGE.index('/** Capability-gated COUI settings', ck_start)
+    store.write_text('package io.github.lswlc33.zeehowebnext\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext\n'
+        + PAGE[start:end] + PAGE[ck_start:ck_end], encoding='utf-8')
+    compile_kotlin(temp, POLICIES + [context, store, ROOT / 'test/CouiTireSpeedPolishContract.kt'], [stdlib, annotations, coroutines])
     run([str(JAVA), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp',
-        os.pathsep.join(map(str, [temp / 'classes', stdlib])), 'io.github.lswlc33.zeehowebnext.CouiTireSpeedPolishContractKt'])
+        os.pathsep.join(map(str, [temp / 'classes', stdlib, coroutines])), 'io.github.lswlc33.zeehowebnext.CouiTireSpeedPolishContractKt'])
 
 if '--ui' in sys.argv:
     sdk = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or 'E:/Android/Sdk')
