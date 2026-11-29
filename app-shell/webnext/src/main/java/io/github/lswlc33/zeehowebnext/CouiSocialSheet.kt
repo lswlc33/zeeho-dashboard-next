@@ -3,21 +3,29 @@ package io.github.lswlc33.zeehowebnext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,11 +42,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.LocalCardListPosition
+import io.github.suqi8.coui.kmp.basic.cardListPositionOf
 import io.github.suqi8.coui.kmp.basic.CompProgressIndicator
 import io.github.suqi8.coui.kmp.basic.CompProgressIndicatorType
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -52,7 +67,17 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.IdentityHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -69,8 +94,8 @@ import org.json.JSONObject
  *   · 签到月历卡片化并补了当月统计与五态图例；碳贡献同样卡片化；
  *   · 「我的文章」每行加缩略图与删除按钮（删除前二次确认、走 post_delete）。
  *
- * 注意：底部弹层自身是可滚动的 Column（`SocialBottomSheet` 内部就是 verticalScroll），
- * 所以这里**不能**再套 LazyColumn（无限高度约束会直接崩）；「加载更多」用追加 + 按钮实现。
+ * 内容流使用固定高度弹层和独立懒列表，离屏头像与缩略图随组合释放。
+ * 签到与碳贡献保留原有内容滚动。
  */
 @Composable
 fun CouiSocialSheet(
@@ -81,8 +106,14 @@ fun CouiSocialSheet(
 ) {
     val state by repository.state.collectAsState()
     val account = state.account
-    val scope = rememberCoroutineScope()
+    val parentScope = rememberCoroutineScope()
+    val accountId = account?.id.orEmpty()
+    val accountEpoch = state.accountEpoch
     var sheetShown by remember(kind) { mutableStateOf(true) }
+    val scope = remember(accountId, accountEpoch, kind, sheetShown) {
+        CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+    }
+    DisposableEffect(scope) { onDispose { scope.cancel() } }
     val context = LocalContext.current
     val title = when (kind) {
         "signin" -> R.string.cp_signin
@@ -94,41 +125,57 @@ fun CouiSocialSheet(
         "follows" -> R.string.cp_follows
         else -> R.string.cp_profile
     }
-    var rows by remember(account, kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var note by remember(account, kind) { mutableStateOf("") }
-    var loading by remember(account, kind) { mutableStateOf(true) }
-    var refresh by remember(account, kind) { mutableIntStateOf(0) }
+    var rows by remember(accountId, accountEpoch, kind) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var note by remember(accountId, accountEpoch, kind) { mutableStateOf("") }
+    var loading by remember(accountId, accountEpoch, kind) { mutableStateOf(true) }
+    var refresh by remember(accountId, accountEpoch, kind) { mutableIntStateOf(0) }
     // 分页：page 给粉丝/关注用，cursor 给「我的文章」用（服务端按最后一条的日期取更旧的）
-    var page by remember(account, kind) { mutableIntStateOf(1) }
-    var cursor by remember(account, kind) { mutableStateOf("") }
-    var more by remember(account, kind) { mutableStateOf(false) }
-    var loadingMore by remember(account, kind) { mutableStateOf(false) }
-    var moreNote by remember(account, kind) { mutableStateOf("") }
+    var page by remember(accountId, accountEpoch, kind) { mutableIntStateOf(1) }
+    var cursor by remember(accountId, accountEpoch, kind) { mutableStateOf("") }
+    var more by remember(accountId, accountEpoch, kind) { mutableStateOf(false) }
+    var loadingMore by remember(accountId, accountEpoch, kind) { mutableStateOf(false) }
+    var moreNote by remember(accountId, accountEpoch, kind) { mutableStateOf("") }
     // 删帖：确认框、正在删的那条、结果提示
-    var confirmRow by remember(account, kind) { mutableStateOf<JSONObject?>(null) }
-    var deletingId by remember(account, kind) { mutableStateOf("") }
-    var deleteNote by remember(account, kind) { mutableStateOf("") }
+    var confirmRow by remember(accountId, accountEpoch, kind) { mutableStateOf<JSONObject?>(null) }
+    var deletingId by remember(accountId, accountEpoch, kind) { mutableStateOf("") }
+    var deleteNote by remember(accountId, accountEpoch, kind) { mutableStateOf("") }
     // 图片放大预览
-    var previewUrl by remember(account, kind) { mutableStateOf<String?>(null) }
+    var previewUrl by remember(accountId, accountEpoch, kind) { mutableStateOf<String?>(null) }
+    val rowKeys = remember(accountId, accountEpoch, kind) { SocialRowKeyRegistry() }
+    val listState = remember(accountId, accountEpoch, kind) { LazyListState() }
+    val requestRefresh = refresh
+    val isCurrent = {
+        scope.isActive && sheetShown && socialSessionMatches(repository.state.value, accountId, accountEpoch) && refresh == requestRefresh
+    }
 
     // 碳贡献本机已有（车况接口里就带着），不打接口；
     // 签到月历不在默认刷新批次里（默认只拉 signin_count），进弹层时按当月补拉一次。
     val local = kind == "green"
-    LaunchedEffect(account, kind, refresh) {
+    LaunchedEffect(accountId, accountEpoch, kind, refresh, sheetShown) {
+        if (!sheetShown) return@LaunchedEffect
         if (local) { loading = false; return@LaunchedEffect }
         if (account == null) { loading = false; return@LaunchedEffect }
         loading = true
+        loadingMore = false
         note = ""
         moreNote = ""
         deleteNote = ""
         page = 1
         cursor = ""
-        val result = runCatching { socialLoad(repository, kind, 1, "") }.getOrNull()
+        val result = try {
+            socialLoad(repository, kind, 1, "", isCurrent)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (!isCurrent()) return@LaunchedEffect
         loading = false
         if (result == null) { note = context.getString(R.string.cp_error); return@LaunchedEffect }
         if (!result.ok) { note = result.message; return@LaunchedEffect }
         val first = result.page ?: return@LaunchedEffect
-        rows = first.rows
+        rowKeys.clear()
+        rows = socialAppendRows(emptyList(), first.rows)
         cursor = first.cursor
         more = first.more
     }
@@ -155,6 +202,7 @@ fun CouiSocialSheet(
 
     SocialBottomSheet(
         show = sheetShown,
+        kind = kind,
         title = stringResource(title),
         subtitle = subtitle,
         // 先把 show 置为 false，由库播放收起动画；动画结束后才让调用方移除组合。
@@ -169,105 +217,105 @@ fun CouiSocialSheet(
         when {
             kind == "signin" -> SigninSection(state, stableHeight)
             kind == "green" -> GreenSection(state, stableHeight)
-            // 加载中画骨架而不是一个空面板：高度与数据回来后的列表基本一致
-            loading -> SocialSkeleton(stableHeight)
-            rows.isEmpty() -> Column(Modifier.fillMaxWidth().heightIn(min = stableHeight)) {
-                Text(
-                    stringResource(R.string.cp_no_data),
-                    Modifier.fillMaxWidth().padding(20.dp),
-                    style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyM,
-                    color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondary,
-                )
-            }
-            else -> Column(Modifier.fillMaxWidth().heightIn(min = stableHeight)) {
-                // 用户要求：积分明细是账目流水，不需要顶部再放一张「本人昵称」卡，去掉。
-                // 点赞列表仍保留本人条（它是内容流，露一次身份有用）。
-                if (kind == "likes") SocialAccountCard(state)
-                // 不再画重复的分组标题：面板标题已经是「我的粉丝/积分明细」，
-                // 再加一行 PreferenceCategory 会与上面的「共 N 条」左边不对齐（用户反馈）。
-                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    CardListGroup {
-                        rows.forEach { row ->
-                            item(key = socialId(row).ifBlank { "social_row_" + row.toString().hashCode() }) {
-                                when (kind) {
-                                    // 积分行也要有头像：行里有就用行里的，没有就用本人的
-                                    "integral" -> IntegralRow(row, myAvatar(state))
-                                    // 帖子行：头像 + 正文/图片缩略图 + 删除按钮
-                                    "posts" -> PostRow(
-                                        row = row,
-                                        deletable = true,
-                                        deleting = deletingId.isNotBlank() && deletingId == socialId(row),
-                                        onDelete = { confirmRow = row },
-                                        onPreview = { previewUrl = it },
-                                    )
-                                    "likes" -> PostRow(
-                                        row = row,
-                                        deletable = false,
-                                        deleting = false,
-                                        onDelete = {},
-                                        onPreview = { previewUrl = it },
-                                    )
-                                    "fans", "follows" -> PersonRow(row)
-                                    else -> BasicComponent(
-                                        title = row.couiText("nickName", "name", fallback = stringResource(R.string.cp_no_data)),
-                                        summary = row.couiText("signature", fallback = "").takeIf { it.isNotBlank() && it != "\u2014" },
-                                        startAction = { SocialAvatar(socialAvatar(row), 44.dp) },
-                                    )
+            else -> {
+                val keys = remember(rows, rowKeys) { rowKeys.keysFor(rows) }
+                LazyColumn(
+                    modifier = modifier.fillMaxWidth().fillMaxHeight(),
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                ) {
+                    when {
+                        loading -> item(key = "loading") { SocialSkeleton(stableHeight) }
+                        rows.isEmpty() -> item(key = "empty") {
+                            Text(
+                                stringResource(R.string.cp_no_data),
+                                Modifier.fillMaxWidth().padding(20.dp),
+                                style = COUITheme.textStyles.bodyM,
+                                color = COUITheme.colorScheme.labelSecondary,
+                            )
+                        }
+                        else -> {
+                            if (kind == "likes") item(key = "account") { SocialAccountCard(state) }
+                            itemsIndexed(rows, key = { index, _ -> keys[index] }) { index, row ->
+                                SocialFeedRow(index, rows.size) {
+                                    when (kind) {
+                                        "integral" -> IntegralRow(row, myAvatar(state))
+                                        "posts" -> PostRow(
+                                            row = row,
+                                            deletable = true,
+                                            deleting = deletingId.isNotBlank() || loadingMore,
+                                            onDelete = { if (!loadingMore && deletingId.isBlank() && isCurrent()) confirmRow = row },
+                                            onPreview = { if (isCurrent()) previewUrl = it },
+                                        )
+                                        "likes" -> PostRow(
+                                            row = row,
+                                            deletable = false,
+                                            deleting = false,
+                                            onDelete = {},
+                                            onPreview = { if (isCurrent()) previewUrl = it },
+                                        )
+                                        "fans", "follows" -> PersonRow(row)
+                                        else -> BasicComponent(
+                                            title = row.couiText("nickName", "name", fallback = stringResource(R.string.cp_no_data)),
+                                            summary = row.couiText("signature", fallback = "").takeIf { it.isNotBlank() && it != "\u2014" },
+                                            startAction = { SocialAvatar(socialAvatar(row), 44.dp) },
+                                        )
+                                    }
                                 }
                             }
+                            if (kind == "integral") item(key = "recent") { HintText(stringResource(R.string.cp_recent_only)) }
+                            if (kind == "posts") item(key = "posts_hint") { HintText(stringResource(R.string.cp_posts_hint)) }
+                            if (more) {
+                                item(key = "pagination") {
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp)) {
+                                        SmallSecondaryButton(
+                                            text = if (kind == "posts") stringResource(R.string.cp_load_more)
+                                                else stringResource(R.string.cp_load_more_people),
+                                            enabled = !loadingMore && deletingId.isBlank() && isCurrent(),
+                                            onClick = {
+                                                if (loadingMore || deletingId.isNotBlank() || !isCurrent()) return@SmallSecondaryButton
+                                                loadingMore = true
+                                                moreNote = ""
+                                                val nextPage = page + 1
+                                                val nextCursor = cursor
+                                                scope.launch {
+                                                    val result = try {
+                                                        socialLoad(repository, kind, nextPage, nextCursor, isCurrent)
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (_: Exception) {
+                                                        null
+                                                    }
+                                                    if (!isCurrent()) return@launch
+                                                    loadingMore = false
+                                                    if (result == null || !result.ok) {
+                                                        moreNote = context.getString(R.string.cp_more_failed, result?.message.orEmpty())
+                                                        return@launch
+                                                    }
+                                                    val next = result.page ?: return@launch
+                                                    rows = socialAppendRows(rows, next.rows)
+                                                    page = nextPage
+                                                    cursor = next.cursor
+                                                    more = next.more
+                                                }
+                                            },
+                                        )
+                                        if (loadingMore) Text(
+                                            stringResource(R.string.cp_loading),
+                                            Modifier.padding(top = 6.dp),
+                                            style = COUITheme.textStyles.bodyXS,
+                                            color = COUITheme.colorScheme.labelTertiary,
+                                        )
+                                    }
+                                }
+                            } else item(key = "end") { HintText(stringResource(R.string.cp_end_of_list)) }
                         }
                     }
-                }
-                // 积分明细的「不支持翻页」说明照实写，不装作是全部。
-                if (kind == "integral") HintText(stringResource(R.string.cp_recent_only))
-                if (kind == "posts") HintText(stringResource(R.string.cp_posts_hint))
-                // 分页：粉丝/关注按页码追加，「我的文章」按游标追加；到底了就明说。
-                if (more) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp)) {
-                        SmallSecondaryButton(
-                            text = if (kind == "posts") stringResource(R.string.cp_load_more)
-                            else stringResource(R.string.cp_load_more_people),
-                            onClick = {
-                                if (loadingMore) return@SmallSecondaryButton
-                                loadingMore = true
-                                moreNote = ""
-                                val nextPage = page + 1
-                                val nextCursor = cursor
-                                scope.launch {
-                                    val result = runCatching { socialLoad(repository, kind, nextPage, nextCursor) }.getOrNull()
-                                    loadingMore = false
-                                    if (result == null || !result.ok) {
-                                        moreNote = context.getString(R.string.cp_more_failed,
-                                            result?.message.orEmpty())
-                                        return@launch
-                                    }
-                                    val next = result.page ?: return@launch
-                                    // 翻页边界上服务端偶尔重复下发同一条，按 id 去重后再拼
-                                    val seen = rows.map { socialId(it) }.filter { it.isNotBlank() }.toSet()
-                                    rows = rows + next.rows.filter { row ->
-                                        val id = socialId(row)
-                                        id.isBlank() || id !in seen
-                                    }
-                                    page = nextPage
-                                    cursor = next.cursor
-                                    more = next.more
-                                }
-                            },
-                        )
-                        if (loadingMore) Text(
-                            stringResource(R.string.cp_loading),
-                            Modifier.padding(top = 6.dp),
-                            style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyXS,
-                            color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelTertiary,
-                        )
-                    }
-                } else if (rows.isNotEmpty()) {
-                    HintText(stringResource(R.string.cp_end_of_list))
+                    if (moreNote.isNotBlank()) item(key = "more_note") { HintText(moreNote) }
+                    if (deleteNote.isNotBlank()) item(key = "delete_note") { HintText(deleteNote) }
                 }
             }
         }
-        if (moreNote.isNotBlank()) HintText(moreNote)
-        if (deleteNote.isNotBlank()) HintText(deleteNote)
     }
 
     // 删帖确认：与弹层同层再压一个对话框（不要塞进弹层内容里，否则会跟着弹层的布局走）。
@@ -282,7 +330,8 @@ fun CouiSocialSheet(
         DialogButtonBar(
             negative = DialogButtonBarAction(stringResource(R.string.coui_cancel)) { confirmRow = null },
             positive = DialogButtonBarAction(stringResource(R.string.cp_post_delete_confirm), recommended = true,
-                enabled = deletingId.isBlank()) {
+                enabled = deletingId.isBlank() && !loadingMore && isCurrent()) {
+                if (loadingMore || deletingId.isNotBlank() || !isCurrent()) return@DialogButtonBarAction
                 val target = pending ?: return@DialogButtonBarAction
                 confirmRow = null
                 val id = socialId(target)
@@ -293,7 +342,14 @@ fun CouiSocialSheet(
                 deletingId = id
                 deleteNote = ""
                 scope.launch {
-                    val reply = runCatching { repository.call("post_delete", mapOf("postId" to id)) }.getOrNull()
+                    val reply = try {
+                        repository.call("post_delete", mapOf("postId" to id), isCurrent = isCurrent)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (!isCurrent()) return@launch
                     deletingId = ""
                     if (reply == null || !reply.ok) {
                         deleteNote = context.getString(R.string.cp_post_delete_failed,
@@ -317,7 +373,9 @@ fun CouiSocialSheet(
         customContent = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                previewUrl?.let { SocialPreviewImage(it) }
+                previewUrl?.let { url ->
+                    key(accountId, accountEpoch, kind, url) { SocialPreviewImage(url) }
+                }
             }
         },
     ) {
@@ -332,6 +390,66 @@ fun CouiSocialSheet(
 
 /** 每页条数与接口一致（mine_fans / mine_follows / mine_article 都是 20 一页）。 */
 private const val SOCIAL_PAGE_SIZE = 20
+
+internal fun socialSessionMatches(state: CouiState, accountId: String, accountEpoch: Long): Boolean =
+    accountId.isNotBlank() && state.currentAccountId == accountId &&
+        state.account?.id == accountId && state.accountEpoch == accountEpoch
+
+internal fun socialAppendRows(current: List<JSONObject>, next: List<JSONObject>): List<JSONObject> {
+    val seen = HashSet<String>()
+    current.forEach { row -> socialId(row).takeIf { it.isNotBlank() }?.let(seen::add) }
+    val out = ArrayList<JSONObject>(current.size + next.size)
+    out.addAll(current)
+    next.forEach { row ->
+        val id = socialId(row)
+        if (id.isBlank() || seen.add(id)) out.add(row)
+    }
+    return out
+}
+
+internal class SocialRowKeyRegistry {
+    private val keysByRow = IdentityHashMap<JSONObject, MutableList<Long>>()
+    private val keysById = HashMap<String, MutableList<Long>>()
+    private var nextKey = 0L
+
+    fun keysFor(rows: List<JSONObject>): List<Long> {
+        val anonymousOccurrences = IdentityHashMap<JSONObject, Int>()
+        val idOccurrences = HashMap<String, Int>()
+        val presentRows = IdentityHashMap<JSONObject, Boolean>()
+        val presentIds = HashSet<String>()
+        val result = ArrayList<Long>(rows.size)
+        rows.forEach { row ->
+            val id = socialId(row)
+            val occurrence: Int
+            val keys: MutableList<Long>
+            if (id.isNotBlank()) {
+                presentIds.add(id)
+                occurrence = idOccurrences[id] ?: 0
+                idOccurrences[id] = occurrence + 1
+                keys = keysById.getOrPut(id) { mutableListOf() }
+            } else {
+                presentRows[row] = true
+                occurrence = anonymousOccurrences[row] ?: 0
+                anonymousOccurrences[row] = occurrence + 1
+                keys = keysByRow.getOrPut(row) { mutableListOf() }
+            }
+            while (keys.size <= occurrence) {
+                check(nextKey != Long.MAX_VALUE) { "Social row key space exhausted" }
+                keys.add(nextKey++)
+            }
+            result.add(keys[occurrence])
+        }
+        val iterator = keysByRow.keys.iterator()
+        while (iterator.hasNext()) if (!presentRows.containsKey(iterator.next())) iterator.remove()
+        keysById.keys.retainAll(presentIds)
+        return result
+    }
+
+    fun clear() {
+        keysByRow.clear()
+        keysById.clear()
+    }
+}
 
 /** 骨架行数：与一页列表的视觉高度对齐，加载态与加载完的弹层高度基本一致。 */
 private const val SOCIAL_SKELETON_ROWS = 5
@@ -361,15 +479,16 @@ private suspend fun socialLoad(
     kind: String,
     page: Int,
     cursor: String,
+    isCurrent: () -> Boolean,
 ): SocialResult {
     val size = SOCIAL_PAGE_SIZE.toString()
     val reply = when (kind) {
-        "signin" -> repository.call("signin_info")
-        "fans" -> repository.call("mine_fans", mapOf("page" to page.toString(), "pageSize" to size))
-        "follows" -> repository.call("mine_follows", mapOf("page" to page.toString(), "pageSize" to size))
-        "likes" -> repository.call("mine_like")
-        "posts" -> if (cursor.isBlank()) repository.call("mine_article")
-        else repository.call("mine_article_more", mapOf("cursor" to cursor))
+        "signin" -> repository.call("signin_info", isCurrent = isCurrent)
+        "fans" -> repository.call("mine_fans", mapOf("page" to page.toString(), "pageSize" to size), isCurrent = isCurrent)
+        "follows" -> repository.call("mine_follows", mapOf("page" to page.toString(), "pageSize" to size), isCurrent = isCurrent)
+        "likes" -> repository.call("mine_like", isCurrent = isCurrent)
+        "posts" -> if (cursor.isBlank()) repository.call("mine_article", isCurrent = isCurrent)
+        else repository.call("mine_article_more", mapOf("cursor" to cursor), isCurrent = isCurrent)
         "integral" -> {
             // integralId = totalIntegral 的 uuid。拿不到就交给仓库自己从 responses 里补，
             // 显式传空串会让参数模板解析失败（MISSING_PARAMETER）。
@@ -377,7 +496,7 @@ private suspend fun socialLoad(
                 ?.takeIf { it.ok }?.obj()?.optString("uuid").orEmpty()
             val values = mutableMapOf("page" to "1", "pageSize" to "50")
             if (id.isNotBlank()) values["integralId"] = id
-            repository.call("integral_detail", values)
+            repository.call("integral_detail", values, isCurrent = isCurrent)
         }
         else -> return SocialResult(true, "", null)
     }
@@ -733,6 +852,29 @@ private fun IntegralRow(row: JSONObject, fallbackAvatar: String) {
     )
 }
 
+/** 每个懒列表项独立组合，首尾使用同一组卡片的圆角和行内间距。 */
+@Composable
+private fun SocialFeedRow(index: Int, count: Int, content: @Composable () -> Unit) {
+    val colors = CardDefaults.defaultColors()
+    val top = if (index == 0) CardDefaults.CornerRadius else 0.dp
+    val bottom = if (index == count - 1) CardDefaults.CornerRadius else 0.dp
+    CompositionLocalProvider(
+        LocalCardListPosition provides cardListPositionOf(index, count),
+        LocalContentColor provides colors.contentColor,
+    ) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            .semantics(mergeDescendants = false) { isTraversalGroup = true }
+            .squircleSurface(
+            color = colors.color,
+            topStart = top,
+            topEnd = top,
+            bottomEnd = bottom,
+            bottomStart = bottom,
+            weight = COUIRoundCorner.Normal.Weight,
+        )) { content() }
+    }
+}
+
 /**
  * 粉丝 / 关注一行：圆形头像 + 昵称 + 次级信息 + 行尾标记。
  * 次级信息按「签名 > 备注 > 关注时间 > 等级」取第一个有效的，避免空行。
@@ -806,9 +948,11 @@ private fun PostRow(
                 }
                 if (pictures.isNotEmpty()) {
                     // 缩略图 72dp 圆角方块横向排列；图太多时自己横向滚动，不撑破卡片
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    LazyRow(Modifier.fillMaxWidth().height(72.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pictures.forEach { url -> PostThumb(url, onPreview) }
+                        itemsIndexed(pictures, key = { index, url -> "image:$index:$url" }) { index, url ->
+                            PostThumb(url, stringResource(R.string.cp_post_image_number, index + 1, pictures.size), onPreview)
+                        }
                     }
                 }
                 if (time.isNotBlank()) {
@@ -821,7 +965,7 @@ private fun PostRow(
 
 /** 帖子缩略图：正方形圆角，点开看大图；加载失败就留一个空色块，不画破图标。 */
 @Composable
-private fun PostThumb(url: String, onPreview: (String) -> Unit) {
+private fun PostThumb(url: String, description: String, onPreview: (String) -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     LaunchedEffect(url) {
@@ -830,7 +974,8 @@ private fun PostThumb(url: String, onPreview: (String) -> Unit) {
     }
     Box(Modifier.size(72.dp).clip(shape)
         .background(io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.container8)
-        .clickable { onPreview(url) }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = description }
+        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.cp_post_image_preview)) { onPreview(url) }, contentAlignment = Alignment.Center) {
         val image = bitmap
         if (image != null) {
             Image(bitmap = image.asImageBitmap(), contentDescription = null,
@@ -936,14 +1081,18 @@ private fun HintText(text: String) {
 @Composable
 private fun SocialBottomSheet(
     show: Boolean,
+    kind: String,
     title: String,
     subtitle: String?,
     onDismissRequest: () -> Unit,
     onDismissFinished: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val lazyFeed = kind in setOf("integral", "posts", "likes", "fans", "follows")
     CouiBottomSheet(
         show = show,
+        heightFraction = if (lazyFeed) 0.85f else null,
+        scrollContent = !lazyFeed,
         title = title,
         subtitle = subtitle,
         onDismiss = onDismissRequest,

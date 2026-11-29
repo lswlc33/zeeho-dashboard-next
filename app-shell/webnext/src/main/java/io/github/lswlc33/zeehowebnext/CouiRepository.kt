@@ -494,7 +494,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             captureLocked()
         }
         suspend fun send() = callCaptured(id, values.toMap(), body?.let { JSONObject(it.toString()) }, frame,
-            isMessageCurrent = isCurrent.takeIf { id in setOf("msg_list", "msg_unread", "msg_read_all") })
+            isMessageCurrent = isCurrent)
         if (id != "msg_read_all") return send()
         val owned = CompletableDeferred<CouiReply>()
         val pending = mutex.withLock {
@@ -534,16 +534,19 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     .put("uuid", "").put("zeehoParamTypeBO", JSONObject.NULL)
                 when (action) {
                     "horn" -> {
-                        val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame)
-                        if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame)
+                        val point = callCaptured("car_cmd", emptyMap(), point("LOUDLY_SEARCH_CAR", "LOW"), frame,
+                            isMessageCurrent = isCurrent)
+                        if (!point.ok) point else callCaptured("car_horn", emptyMap(), null, frame, isMessageCurrent = isCurrent)
                     }
                     "lock", "unlock" -> {
                         val flag = if (action == "unlock") 1 else 0
-                        val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame)
+                        val first = callCaptured("car_cmd", emptyMap(), point("ON_AND_OFF", if (flag == 1) "ON" else "OFF"), frame,
+                            isMessageCurrent = isCurrent)
                         if (!first.ok) first else {
                             val encrypted = try { CouiCredentials.unlockSecret(vin, flag) }
                                 catch (_: Exception) { return@withTimeoutOrNull failure("ENCRYPTION", "云解锁加密失败，未发送") }
-                            callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame)
+                            callCaptured("net_unlock", emptyMap(), JSONObject().put("secret", encrypted).put("vinNo", vin).put("lockFlag", flag), frame,
+                                isMessageCurrent = isCurrent)
                         }
                     }
                     "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame)

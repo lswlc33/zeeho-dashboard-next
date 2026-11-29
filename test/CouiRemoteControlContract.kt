@@ -81,6 +81,41 @@ fun main(args: Array<String>) = runBlocking {
     }
     println("PASS all five actions preserve owner/shared routes, payloads, and endpoint sequence")
 
+    // A revoked confirmation must stop unsent steps without changing the captured identity.
+    val guardFailures = mutableListOf<String>()
+    for (isShared in listOf(false, true)) for (action in listOf("horn", "lock", "unlock")) {
+        for (revoke in listOf(false, true)) {
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val current = MutableStateFlow(true)
+            val f = fixture(root, "confirmation-$isShared-$action-$revoke", isShared) { apiRequest ->
+                if (apiRequest.endpoint.id == "car_cmd") { entered.complete(Unit); release.await() }
+                CouiReply(ok = true, data = true)
+            }
+            val captured = f.state.value
+            val pending = async { f.repository.control(action, isCurrent = { current.value }) }
+            withTimeout(2_000) { entered.await() }
+            awaitWaiting(f.repository, request(captured.selectedVin, action))
+            check(f.calls.map { it.endpoint.id } == listOf("car_cmd"))
+            current.value = !revoke
+            release.complete(Unit)
+            val reply = withTimeout(2_000) { pending.await() }
+            val now = f.state.value
+            check(now.currentAccountId == captured.currentAccountId && now.selectedVin == captured.selectedVin &&
+                now.accountEpoch == captured.accountEpoch && now.vehicleEpoch == captured.vehicleEpoch &&
+                now.accounts == captured.accounts && now.vehicles == captured.vehicles)
+            check(f.repository.controlRequests.value.isEmpty()) { "$action left a pending key after confirmation change" }
+            val ids = f.calls.map { it.endpoint.id }
+            val expectedIds = if (revoke) listOf("car_cmd") else expected.getValue(action)
+            val validReply = if (revoke) !reply.ok && reply.code == "STALE" else reply.ok
+            if (ids != expectedIds || !validReply) {
+                guardFailures += "$action shared=$isShared revoked=$revoke calls=$ids reply=${reply.code}"
+            }
+        }
+    }
+    check(guardFailures.isEmpty()) { "Confirmation guard failures: ${guardFailures.joinToString("; ")}" }
+    println("PASS 12 owner/shared two-step confirmation cases stop revoked steps and release pending keys")
+
     // Same VIN/button requests are single-flight; separate buttons and vehicles do not block one another.
     val firstEntered = CompletableDeferred<Unit>()
     val releaseFirst = CompletableDeferred<Unit>()

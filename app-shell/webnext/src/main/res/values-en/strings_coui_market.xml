@@ -81,6 +81,8 @@
     <string name="mk_stale">The account, owner or vehicle changed; the old result was discarded</string>
     <string name="mk_plan_invalid">The plan file is missing or invalid and cannot be saved</string>
     <string name="mk_plan_mismatch">The plan image size does not match its manifest; composition is not possible</string>
+    <string name="mk_open_details">View wallpaper details</string>
+    <string name="mk_open_menu">Open wallpaper menu</string>
     <string name="mk_menu_preview">Preview</string>
     <string name="mk_menu_apply">Apply</string>
     <string name="mk_image_failed">Preview failed to load</string>

@@ -3,6 +3,7 @@ package io.github.lswlc33.zeehowebnext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -214,6 +215,7 @@ fun CouiDashboard(
                     var searching by rememberSaveable { mutableStateOf(false) }
                     var query by rememberSaveable { mutableStateOf("") }
                     val searchState = rememberTopAppBarSearchState(active = searching)
+                    val catalogScrollState = rememberScrollState()
                     CouiPageScaffold(
                         title = stringResource(R.string.coui_settings),
                         modifier = modifier,
@@ -233,7 +235,8 @@ fun CouiDashboard(
                         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
                             if (searchState.isContentVisible) {
                                 CouiSettingsContent(state, { openRoute(it) },
-                                    Modifier.couiPageScroll(page).topAppBarSearchContent(searchState), page.contentPadding)
+                                    Modifier.couiPageScroll(page).topAppBarSearchContent(searchState), page.contentPadding,
+                                    scrollState = catalogScrollState)
                             }
                             if (searchState.isResultsVisible) {
                                 CouiSettingsResults(state, query, { openRoute(it) },
