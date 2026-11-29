@@ -78,7 +78,7 @@
 | [CouiVehicleModelPage.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiVehicleModelPage.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
 | [CouiVehicleModelPageStage.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiVehicleModelPageStage.kt) | WebView透明底是3D内容合成，保留。 |
 | [CouiVehiclePropertiesCard.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiVehiclePropertiesCard.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
-| [CouiVehicleSettingsPage.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiVehicleSettingsPage.kt) | LIGHT_PALETTE_HEX是车辆灯光实际指令色样，保留；由vehicle-access拥有。 |
+| [CouiVehicleSettingsPage.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt) | LIGHT_PALETTE_HEX是车辆灯光实际指令色样，保留；由vehicle-access拥有。 |
 | [CouiVehicleSharePage.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiVehicleSharePage.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
 | [CouiWallpaperExperimental.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiWallpaperExperimental.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
 | [CouiWallpaperMarket.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiWallpaperMarket.kt) | 离屏壁纸bitmap黑底是导出图像内容，保留。 |

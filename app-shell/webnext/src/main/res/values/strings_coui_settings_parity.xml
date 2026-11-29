@@ -4,7 +4,7 @@
     <string name="cvp_reverse_image">倒车影像</string>
     <string name="cvp_easy_two">简易骑行 2</string>
     <string name="cvp_phone_reminder">超低电量电话提醒</string>
-    <string name="cvp_button_test">自定义按键测试</string>
+    <string name="cvp_button_test">自定义单键测试</string>
     <string name="cvp_button_test_hint">输入 0–9999 的整数。确认后发送并核对。</string>
     <string name="cvp_button_test_warning">测试值可能改变按键功能，车机也可能拒绝；请在安全停车后操作。</string>
     <string name="cvp_button_unknown">功能 %1$d</string>

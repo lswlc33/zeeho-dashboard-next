@@ -26,7 +26,7 @@ const compiler = [jar('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.4.2
   jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm')].join(path.delimiter);
 const temp = mkdtempSync(path.join(tmpdir(),'coui-settings-contract-'));
 const classes = path.join(temp,'classes'); mkdirSync(classes);
-const source = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiVehicleSettingPolicy.kt');
+const source = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt');
 const contract = path.join(root,'test/CouiVehicleSettingPolicyContract.kt');
 const commands = [
   { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations].join(path.delimiter),'-d',classes,source,contract] },
