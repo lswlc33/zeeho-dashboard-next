@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -157,7 +159,7 @@ fun CouiAudioMarketPage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.coui_cancel), enabled = !useBusy) { useAction = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), enabled = !useBusy) {
+                    positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), enabled = !useBusy, recommended = true) {
                         if (useBusy) return@DialogButtonBarAction
                         val target = action ?: return@DialogButtonBarAction
                         useAction = null
@@ -346,6 +348,7 @@ private fun AudioMarketStatus(
 }
 
 /** 单条音效行：名称 / 作者·分类·时长 / 试听 + 使用。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AudioMarketRow(
     item: JSONObject,
@@ -388,7 +391,11 @@ private fun AudioMarketRow(
                 style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.error,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SmallSecondaryButton(
                     text = stringResource(if (playing) R.string.am_stop else R.string.am_preview),
                     onClick = onPreview,

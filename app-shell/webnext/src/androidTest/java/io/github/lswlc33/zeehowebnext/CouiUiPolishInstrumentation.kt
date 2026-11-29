@@ -10,6 +10,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 
 /** 可复现页面截图矩阵；只允许独立uiprobe包，禁止操作真实账号、车辆或系统权限。 */
@@ -459,15 +460,58 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 tapProbe(confirm)
                 awaitProbe("User statement did not confirm") { welcome.dialogResult == true }
             } finally { runOnMainSync { welcome.finish() } }
-            val notice = launchProbe("announcement", dark)
+            val longTitle = "离线合成公告标题：验证大字体下的多行排版，以及长标题尾部仍然可以完整阅读"
+            val notice = launchProbe("announcement", dark) {
+                if (dark) {
+                    putExtra("noticeTitle", longTitle)
+                    putExtra("noticeText", "离线合成正文，用于验证长内容滚动时，取消和确认按钮仍然可见。".repeat(30))
+                }
+            }
             try {
                 val remember = notice.probeText(R.string.cuu_notice_remember)
-                awaitProbe("Announcement checkbox missing") { probeNode(remember) != null }
+                val confirm = notice.probeText(R.string.cuu_notice_done)
+                val cancel = notice.probeText(android.R.string.cancel)
+                awaitProbe("Announcement checkbox or actions missing") {
+                    probeNode(remember) != null && probeNode(confirm) != null && probeNode(cancel) != null
+                }
+                tapAt(notice.resources.displayMetrics.widthPixels / 2, 32)
+                check(probeNode(remember) != null && notice.dialogResult == null) { "Outside tap dismissed announcement" }
+                val cancelBounds = bounds(checkNotNull(probeNode(cancel)))
+                val confirmBounds = bounds(checkNotNull(probeNode(confirm)))
+                val navigation = WindowInsetsCompat.toWindowInsetsCompat(
+                    checkNotNull(notice.window.decorView.rootWindowInsets),
+                ).getInsets(WindowInsetsCompat.Type.navigationBars())
+                val safeBounds = Rect(navigation.left, navigation.top,
+                    notice.resources.displayMetrics.widthPixels - navigation.right,
+                    notice.resources.displayMetrics.heightPixels - navigation.bottom)
+                check(safeBounds.contains(cancelBounds) && safeBounds.contains(confirmBounds)) {
+                    "Announcement footer overlaps navigation bars: $cancelBounds / $confirmBounds / $safeBounds"
+                }
+                if (dark) {
+                    val titleBounds = bounds(checkNotNull(probeNode(longTitle)))
+                    check(titleBounds.height() > confirmBounds.height()) { "Long announcement title did not wrap" }
+                }
+                check(if (cancelBounds.bottom > confirmBounds.top && confirmBounds.bottom > cancelBounds.top)
+                    cancelBounds.right <= confirmBounds.left else confirmBounds.bottom <= cancelBounds.top) {
+                    "Announcement actions must put Cancel before the trailing Main action: $cancelBounds / $confirmBounds"
+                }
                 tapProbe(remember)
                 saveProbeImage(directory, "system-notice-$suffix"); captures++
-                tapProbe(notice.probeText(R.string.cuu_notice_done))
+                tapProbe(confirm)
                 awaitProbe("Announcement did not return the checkbox selection") { notice.dialogResult == true }
             } finally { runOnMainSync { notice.finish() } }
+            for (cancelByBack in listOf(false, true)) {
+                val dismissed = launchProbe("announcement", dark)
+                try {
+                    val remember = dismissed.probeText(R.string.cuu_notice_remember)
+                    awaitProbe("Announcement dismissal probe missing") { probeNode(remember) != null }
+                    tapProbe(remember)
+                    if (cancelByBack) sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    else tapProbe(dismissed.probeText(android.R.string.cancel))
+                    awaitProbe("Announcement did not close through Cancel/Back") { probeNode(remember) == null }
+                    check(dismissed.dialogResult == null) { "Cancel/Back committed announcement preference" }
+                } finally { runOnMainSync { dismissed.finish() } }
+            }
 
             targetContext.getSharedPreferences("coui_update", android.content.Context.MODE_PRIVATE).edit().clear().commit()
             val line = launchProbe("update", dark)

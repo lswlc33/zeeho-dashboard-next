@@ -236,10 +236,7 @@ internal fun CouiAppSettingsSheet(
                     onClick = { detailAccount = null; pendingDelete = shown.id },
                     modifier = Modifier.weight(1f),
                     minHeight = 44.dp,
-                    colors = ButtonDefaults.buttonColors(
-                        color = COUITheme.colorScheme.secondaryButton,
-                        contentColor = COUITheme.colorScheme.error,
-                    ),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
                 ) { Text(stringResource(R.string.coui_delete), style = COUITheme.textStyles.bodyM) }
                 Button(
                     onClick = {
@@ -254,6 +251,7 @@ internal fun CouiAppSettingsSheet(
                         }
                     },
                     enabled = !isCurrent,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
                     modifier = Modifier.weight(1f),
                     minHeight = 44.dp,
                 ) {
@@ -273,9 +271,8 @@ internal fun CouiAppSettingsSheet(
         onDismissRequest = { pendingDelete = "" },
     ) {
         DialogButtonBar(
-            negative = null,
-            positive = DialogButtonBarAction(stringResource(R.string.home_cancel)) { pendingDelete = "" },
-            neutral = DialogButtonBarAction(stringResource(R.string.coui_delete)) {
+            negative = DialogButtonBarAction(stringResource(R.string.home_cancel)) { pendingDelete = "" },
+            positive = DialogButtonBarAction(stringResource(R.string.coui_delete), recommended = true) {
                 val id = pendingDelete
                 pendingDelete = ""
                 if (id.isNotBlank()) scope.launch {

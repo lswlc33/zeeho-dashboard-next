@@ -220,7 +220,7 @@ fun CouiMediaFeaturePage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cm_cancel), enabled = !busy) { deleting = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cm_delete), enabled = !busy && deleting != null) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cm_delete), recommended = true, enabled = !busy && deleting != null) {
                         val row = deleting ?: return@DialogButtonBarAction
                         deleting = null
                         player.stop()
@@ -259,7 +259,7 @@ fun CouiMediaFeaturePage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cm_cancel), enabled = !busy) { volumeChange = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cm_confirm), enabled = !busy && change != null) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cm_confirm), recommended = true, enabled = !busy && change != null) {
                         val frozen = volumeChange ?: return@DialogButtonBarAction
                         volumeChange = null
                         scope.launch {

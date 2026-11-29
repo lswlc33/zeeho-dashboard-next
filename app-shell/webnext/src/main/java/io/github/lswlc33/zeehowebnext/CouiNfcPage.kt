@@ -125,7 +125,7 @@ fun CouiNfcPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifi
                 summary = stringResource(R.string.cap_learn_confirm), onDismissRequest = { confirmLearn = false }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cap_cancel)) { confirmLearn = false },
-                    positive = DialogButtonBarAction(stringResource(R.string.cap_start), enabled = !busy && !cleanupPending) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cap_start), recommended = true, enabled = !busy && !cleanupPending) {
                         confirmLearn = false; startLearning()
                     },
                 )
@@ -141,7 +141,7 @@ fun CouiNfcPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifi
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cap_cancel)) { rename = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cap_confirm), enabled = !busy && draft.trim().isNotEmpty()) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cap_confirm), recommended = true, enabled = !busy && draft.trim().isNotEmpty()) {
                         val row = rename; val name = draft; val page = handle; rename = null
                         if (row != null && page != null) launchAction({ page.nfc.rename(row, name) }, R.string.cap_nfc_renamed)
                     },
@@ -151,9 +151,8 @@ fun CouiNfcPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifi
                 summary = stringResource(R.string.cap_nfc_delete_confirm, remove?.name.orEmpty()),
                 onDismissRequest = { remove = null }) {
                 DialogButtonBar(
-                    negative = null,
-                    positive = DialogButtonBarAction(stringResource(R.string.cap_keep)) { remove = null },
-                    neutral = DialogButtonBarAction(stringResource(R.string.cap_nfc_delete), enabled = !busy) {
+                    negative = DialogButtonBarAction(stringResource(R.string.cap_keep)) { remove = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.cap_nfc_delete), recommended = true, enabled = !busy) {
                         val row = remove; val page = handle; remove = null
                         if (row != null && page != null) launchAction({ page.nfc.remove(row) }, R.string.cap_nfc_deleted)
                     },

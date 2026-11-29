@@ -488,6 +488,7 @@ fun CouiHomePage(
                 val expected = speedLimitRequest
                 io.github.suqi8.coui.kmp.basic.LoadingButton(
                     text = stringResource(R.string.cui_home_speed_enable), isLoading = enablingSpeedLimit,
+                    colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.textButtonColorsPrimary(),
                     enabled = expected != null && !state.demo,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     onClick = {
@@ -726,7 +727,7 @@ fun CouiHomePage(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.home_cancel)) { confirmation = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.home_confirm),
+                    positive = DialogButtonBarAction(stringResource(R.string.home_confirm), recommended = true,
                         enabled = frozen != null && controls.allows(frozen.command.action)) {
                         val pending = confirmation ?: return@DialogButtonBarAction
                         confirmation = null

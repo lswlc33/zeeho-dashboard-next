@@ -1447,9 +1447,8 @@ fun CouiWallpaperMarketTab(
                 onDismissRequest = { ui.pendingDelete = null },
             ) {
                 DialogButtonBar(
-                    negative = null,
-                    positive = DialogButtonBarAction(stringResource(R.string.mk_cancel)) { ui.pendingDelete = null },
-                    neutral = DialogButtonBarAction(stringResource(R.string.coui_delete), enabled = !ui.saving) {
+                    negative = DialogButtonBarAction(stringResource(R.string.mk_cancel)) { ui.pendingDelete = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.coui_delete), recommended = true, enabled = !ui.saving) {
                         val target = ui.pendingDelete
                         ui.pendingDelete = null
                         if (target != null) adminRemove(target)
@@ -1518,7 +1517,7 @@ fun CouiWallpaperMarketTab(
             ) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.mk_cancel)) { ui.pending = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.mk_confirm)) {
+                    positive = DialogButtonBarAction(stringResource(R.string.mk_confirm), recommended = true) {
                         ui.pending?.let { execute(it) }
                     },
                 )
@@ -1954,48 +1953,44 @@ private fun MarketDetailContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Button(
-                onClick = onSave,
-                enabled = !saving,
-                modifier = Modifier.weight(1f),
-                minHeight = 44.dp,
-                colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.primary,
-                    contentColor = COUITheme.colorScheme.onPrimary),
-            ) { Text(stringResource(R.string.mk_save_plan), style = COUITheme.textStyles.bodyM) }
-            Button(
                 onClick = onFavorite,
                 enabled = !saving,
                 modifier = Modifier.weight(1f),
                 minHeight = 44.dp,
-                colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.secondaryButton,
-                    contentColor = COUITheme.colorScheme.labelPrimary),
+                colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
                 Text(stringResource(if (item.favorited) R.string.mk_unfavorite else R.string.mk_favorite),
                     style = COUITheme.textStyles.bodyM)
             }
+            Button(
+                onClick = onSave,
+                enabled = !saving,
+                modifier = Modifier.weight(1f),
+                minHeight = 44.dp,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) { Text(stringResource(R.string.mk_save_plan), style = COUITheme.textStyles.bodyM) }
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Button(
-                onClick = onApply,
-                enabled = !saving,
-                modifier = Modifier.weight(1f),
-                minHeight = 44.dp,
-                colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.secondaryButton,
-                    contentColor = COUITheme.colorScheme.labelPrimary),
-            ) { Text(stringResource(R.string.mk_apply_to_car), style = COUITheme.textStyles.bodyM) }
-            Button(
                 onClick = onDislike,
                 enabled = !saving,
                 modifier = Modifier.weight(1f),
                 minHeight = 44.dp,
-                colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.secondaryButton,
-                    contentColor = COUITheme.colorScheme.labelPrimary),
+                colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
                 Text(stringResource(if (item.disliked) R.string.mk_undislike else R.string.mk_dislike),
                     style = COUITheme.textStyles.bodyM)
             }
+            Button(
+                onClick = onApply,
+                enabled = !saving,
+                modifier = Modifier.weight(1f),
+                minHeight = 44.dp,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) { Text(stringResource(R.string.mk_apply_to_car), style = COUITheme.textStyles.bodyM) }
         }
         if (canDelete) {
             // 超管专属：不可恢复删除。普通用户看不到这一行（服务端 admin 由 VIN 判定）。
@@ -2004,8 +1999,7 @@ private fun MarketDetailContent(
                 enabled = !saving,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 minHeight = 44.dp,
-                colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.secondaryButton,
-                    contentColor = COUITheme.colorScheme.error),
+                colors = ButtonDefaults.buttonColorsPrimary(),
             ) { Text(stringResource(R.string.mk_admin_delete), style = COUITheme.textStyles.bodyM) }
         }
         // ---- 评论 ----

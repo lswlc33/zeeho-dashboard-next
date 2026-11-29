@@ -199,7 +199,9 @@ class CouiUiProbeActivity : ComponentActivity() {
                         "announcement", "update_progress" -> CouiPage(stringResourceForProbe(), modifier, onBack = back, overlays = {
                             var shown by remember { mutableStateOf(true) }
                             if (shown && route == "announcement") CouiAnnouncementDialog(
-                                JSONObject().put("id", "offline-fixture").put("title", "公告样例").put("text", "离线公告"),
+                                JSONObject().put("id", "offline-fixture")
+                                    .put("title", intent.getStringExtra("noticeTitle") ?: "公告样例")
+                                    .put("text", intent.getStringExtra("noticeText") ?: "离线公告"),
                                 onConfirm = { dialogResult = it; shown = false }, onClose = { shown = false },
                             )
                             if (shown && route == "update_progress") CouiDownloadDialog(0.43f) {

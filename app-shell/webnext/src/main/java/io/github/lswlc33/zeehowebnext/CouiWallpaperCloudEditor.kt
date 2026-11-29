@@ -171,7 +171,7 @@ internal fun CouiWallpaperCloudEditor(
                     r.speed?.let { context.getString(R.string.cw_confirm_speed_size, it.width, it.height) }.orEmpty()) },
                 onDismissRequest = { pending = null }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(R.string.cw_cancel)) { pending = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), enabled = writable && !busy && review != null) {
+                    positive = DialogButtonBarAction(stringResource(R.string.cw_confirm), recommended = true, enabled = writable && !busy && review != null) {
                         if (review != null) confirm(review)
                     })
             }
@@ -236,7 +236,8 @@ internal fun WallpaperCloudEditorLayout(
                         if (message != 0) Text(stringResource(message), color = COUITheme.colorScheme.labelSecondary,
                             modifier = Modifier.padding(bottom = 12.dp))
                         LoadingButton(text = stringResource(R.string.cw_upload_send), loadingText = stringResource(R.string.cw_uploading),
-                            isLoading = busy, enabled = submitEnabled, onClick = onSubmit, modifier = Modifier.fillMaxWidth())
+                            isLoading = busy, enabled = submitEnabled, onClick = onSubmit, modifier = Modifier.fillMaxWidth(),
+                            colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
                     }
                 }
             }

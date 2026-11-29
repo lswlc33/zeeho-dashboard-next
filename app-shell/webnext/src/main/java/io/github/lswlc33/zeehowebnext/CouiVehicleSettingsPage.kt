@@ -782,7 +782,7 @@ fun CouiVehicleSettingsPage(
                 onDismissRequest = { if (!writing) pending = null }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cv_cancel), onClick = { pending = null }),
-                    positive = DialogButtonBarAction(stringResource(R.string.cv_confirm), enabled = !writing, onClick = {
+                    positive = DialogButtonBarAction(stringResource(R.string.cv_confirm), recommended = true, enabled = !writing, onClick = {
                         val selected = pending ?: return@DialogButtonBarAction
                         pending = null
                         scope.launch { execute(selected) }

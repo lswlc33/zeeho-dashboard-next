@@ -3,10 +3,13 @@ package io.github.lswlc33.zeehowebnext
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -170,22 +173,29 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                                 progress = cardProgress.takeIf { it >= 0f }?.coerceIn(0f, 1f),
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Button(onClick = { updateDialogs?.cancel() }, modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
-                                Text(stringResource(R.string.cuu_cancel_download))
-                            }
                         }
                         val visibleError = actionError.ifBlank { cardError }
                         if (visibleError.isNotBlank()) Text(visibleError, style = COUITheme.textStyles.bodyS,
                             color = COUITheme.colorScheme.error)
-                        LoadingButton(
-                            text = stringResource(if (available) R.string.cuu_download else R.string.cuu_check),
-                            onClick = { action() }, modifier = Modifier.fillMaxWidth(),
-                            isLoading = busy || cardDownloading,
-                            loadingText = stringResource(if (busy) R.string.cuu_checking else R.string.cuu_busy),
-                            enabled = host != null && !busy && !downloading,
-                            colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false,
-                        )
+                        Row(Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (cardDownloading) Button(
+                                onClick = { updateDialogs?.cancel() }, modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(), materialBackdrop = false,
+                            ) {
+                                Text(stringResource(R.string.cuu_cancel_download))
+                            }
+                            LoadingButton(
+                                text = stringResource(if (available) R.string.cuu_download else R.string.cuu_check),
+                                onClick = { action() },
+                                modifier = if (cardDownloading) Modifier.weight(1f) else Modifier,
+                                isLoading = busy || cardDownloading,
+                                loadingText = stringResource(if (busy) R.string.cuu_checking else R.string.cuu_busy),
+                                enabled = host != null && !busy && !downloading,
+                                colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false,
+                            )
+                        }
                     }
                 }
             }

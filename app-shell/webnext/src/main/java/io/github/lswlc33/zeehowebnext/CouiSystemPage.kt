@@ -318,13 +318,13 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
             CouiOverlayDialog(show = confirmBackground, title = stringResource(R.string.cs_enable_confirm), summary = stringResource(R.string.cs_enable_body), onDismissRequest = { confirmBackground = false }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { confirmBackground = false }),
-                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), onClick = { confirmBackground = false; background(true) }),
+                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), recommended = true, onClick = { confirmBackground = false; background(true) }),
                 )
             }
             CouiOverlayDialog(show = confirmOverlay, title = stringResource(R.string.cbg_overlay_confirm), summary = stringResource(R.string.cbg_overlay_body), onDismissRequest = { confirmOverlay = false }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { confirmOverlay = false }),
-                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), onClick = {
+                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), recommended = true, onClick = {
                         confirmOverlay = false; BackgroundProtection.setEnabled(context, true); revision++
                         if (!Settings.canDrawOverlays(context)) openOverlaySettings()
                     }),
@@ -333,13 +333,13 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
             CouiOverlayDialog(show = confirmRoot, title = stringResource(R.string.crp_confirm), summary = stringResource(R.string.crp_confirm_body), onDismissRequest = { confirmRoot = false }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { confirmRoot = false }),
-                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), onClick = {
+                    positive = DialogButtonBarAction(stringResource(R.string.cs_confirm), recommended = true, onClick = {
                         confirmRoot = false; RootSupervisor.request(context); revision++
                     }),
                 )
             }
             CouiOverlayDialog(show = showRecentsHelp, title = stringResource(R.string.cbg_recents), summary = stringResource(R.string.cbg_recents_body), onDismissRequest = { showRecentsHelp = false }) {
-                DialogButtonBar(negative = null, positive = DialogButtonBarAction(stringResource(R.string.cbg_done), onClick = { showRecentsHelp = false }))
+                DialogButtonBar(negative = null, positive = DialogButtonBarAction(stringResource(R.string.cbg_done), recommended = true, onClick = { showRecentsHelp = false }))
             }
         },
     ) {
