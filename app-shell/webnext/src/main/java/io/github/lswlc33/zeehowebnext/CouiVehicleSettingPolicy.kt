@@ -149,6 +149,13 @@ internal object CouiVehicleSettingPolicy {
 
     fun chargePowerStepText(watts: Int): String = if (watts == 1900) "无限制" else "$watts W"
 
+    /**
+     * 滑块松手时只做一次「下标 → 瓦数」换算，返回的就是 45 的 commondParam。
+     * 绝不能再拿瓦数当 options 下标查第二遍——那会让写入值永远为 null。
+     */
+    fun chargePowerWriteValue(index: Int, watts: List<Int>): String? =
+        watts.getOrNull(index)?.takeIf { it > 0 }?.toString()
+
     /** options 的 key 是瓦数，value 是可能不连续的档位（包括 0）；不根据位置重算档位。 */
     fun chargePowerOptions(raw: List<Pair<String, String>>): List<ChargePowerOption> {
         val valid = raw.mapNotNull { (key, gear) ->

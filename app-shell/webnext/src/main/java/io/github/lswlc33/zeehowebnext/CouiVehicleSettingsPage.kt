@@ -518,8 +518,11 @@ fun CouiVehicleSettingsPage(
         val owner = frozenState.accounts.firstOrNull { it.id == frozenState.vehicle?.ownerAccountId } ?: return
         if (!CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState) || frozenState.selectedVin != vin ||
             frozenState.accountEpoch != state.accountEpoch || frozenState.vehicleEpoch != state.vehicleEpoch || loading || writing) return
+        // 充电功率的 45 请求只认瓦数，和下拉 options 的档位码无关；
+        // 即使车辆当前档位不在 options 里，也不能在这里把写入悄悄丢掉。
         if ((spec.control == VehicleControl.Choice || spec.control == VehicleControl.Palette) &&
-            spec.bodyKind != "button_test" && !spec.bodyKind.startsWith("speed:") && spec.options.none { it.first == value }) return
+            spec.bodyKind !in setOf("button_test", "chargePower") && !spec.bodyKind.startsWith("speed:") &&
+            spec.options.none { it.first == value }) return
         if (spec.bodyKind == "button_test" && CouiVehicleSettingPolicy.customValue(value, speed = false) == null) return
         if (spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(value, speed = true) == null) return
         val fingerprint = comparisonValue(values, spec)
@@ -1102,7 +1105,9 @@ fun CouiVehicleSettingsPage(
                                                     // 功率滑块的 draft 是档位下标，但写入参数必须是瓦数本身；
                                                     // 之前把取到的瓦数又当下标查 options，必然拿到 null 而不发请求。
                                                     val value = if (power) {
-                                                        spec.options.getOrNull(draft.roundToInt())?.first
+                                                        CouiVehicleSettingPolicy.chargePowerWriteValue(
+                                                            draft.roundToInt(),
+                                                            spec.options.mapNotNull { it.first.toIntOrNull() })
                                                     } else {
                                                         val increment = if (spec.key == "soundEffectSetting.soundSize") 10 else 5
                                                         (draft / increment).roundToInt().let { (it * increment).toString() }
@@ -1289,8 +1294,12 @@ private fun resolveVehicleSetting(
     }
     if (spec.bodyKind == "chargePower") {
         // 锂电按车主指定固定滑块档位；其它车型继续用本车 options 下拉。
-        val watts = if (lithium) CouiVehicleSettingPolicy.chargePowerSlideWatts
-            else powers.map { it.watts }.ifEmpty { CouiVehicleSettingPolicy.chargePowerOptions(emptyList()).map { it.watts } }
+        val watts = if (lithium) {
+            // 固定刻度优先；车辆当前档位若不在固定刻度里（例如 200 W），补进刻度，
+            // 否则 current 算不出下标，整行会被禁用，用户根本没机会改。
+            (CouiVehicleSettingPolicy.chargePowerSlideWatts + powers.map { it.watts }
+                .filter { it > 0 && it !in CouiVehicleSettingPolicy.chargePowerSlideWatts }).sorted()
+        } else powers.map { it.watts }.ifEmpty { CouiVehicleSettingPolicy.chargePowerOptions(emptyList()).map { it.watts } }
         return spec.copy(
             control = if (lithium) VehicleControl.Slider else VehicleControl.Choice,
             range = 0f..(watts.size - 1).toFloat(), steps = watts.size - 1,

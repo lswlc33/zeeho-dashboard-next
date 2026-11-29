@@ -18,9 +18,12 @@ function section(source, first, next) {
 
 // 滑块：draft 是档位下标，取出的就是瓦数，直接交给 offer；不能再拿瓦数当下标查一次。
 const slider = section(settings, 'valueRange = spec.range, steps = spec.steps, onValueChangeFinished', 'VehicleControl.Value ->');
-assert.match(slider, /spec\.options\.getOrNull\(draft\.roundToInt\(\)\)\?\.first/);
+assert.match(slider, /CouiVehicleSettingPolicy\.chargePowerWriteValue\(\s*draft\.roundToInt\(\),/);
 assert.match(slider, /if \(value != null && value != raw\) offer\(spec, value\)/);
 assert.doesNotMatch(slider, /spec\.options\.getOrNull\(chosen\.toInt\(\)\)/);
+const offer = section(settings, 'fun offer(spec: VehicleSetting, value: String)', 'suspend fun execute(');
+assert.match(offer, /spec\.bodyKind !in setOf\("button_test", "chargePower"\)/);
+assert.match(settings, /chargePowerSlideWatts \+ powers\.map \{ it\.watts \}/);
 
 // 三条只读行已合并进电池信息与设置一行。
 assert.doesNotMatch(settings, /dedupeKey = "lithium(Voltage|Temp|Soh)"/);
