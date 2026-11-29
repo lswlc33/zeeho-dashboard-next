@@ -401,6 +401,7 @@ final class Poller {
             int chargedMin = ApiClient.chargedMinutes(charged);
             if (chargedMin >= 0) j.put("chargedMin", chargedMin);
         }
+        CouiRangeStore.attachStatusInputs(j, h, b);
         int fullMin = ApiClient.fullMinutes(h);
         if (fullMin <= 0) fullMin = ApiClient.fullMinutes(b);
         if (fullMin > 0) j.put("fullMin", fullMin);

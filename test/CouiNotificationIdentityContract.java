@@ -215,6 +215,8 @@ final class ApiClient {
         return m.optString(key);
     }
 }
+final class MonitorService { static void refreshServiceReadingNow() {} }
+
 final class Notify {
     static final String CH_MSG="synthetic-channel";
     static int sends,marks,stale,unlocked,cards;static boolean submitOk;

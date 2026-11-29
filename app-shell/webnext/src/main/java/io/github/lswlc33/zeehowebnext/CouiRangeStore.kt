@@ -60,22 +60,47 @@ internal object CouiRangeStore {
         fun reply(id: String) = state.responses[id]?.takeIf { it.ok && it.requestAt > 0 && it.receivedAt >= it.requestAt }
         val homeReply = reply("vehicle_home")
         val batteryReply = reply("battery_info")
-        val home = homeReply?.obj() ?: JSONObject()
-        val battery = batteryReply?.obj() ?: JSONObject()
+        return reading(homeReply?.obj() ?: JSONObject(), batteryReply?.obj() ?: JSONObject(),
+            homeReply?.receivedAt ?: 0L, batteryReply?.receivedAt ?: 0L)
+    }
+
+    private fun reading(home: JSONObject, battery: JSONObject, homeAt: Long, batteryAt: Long): CouiRangeReading {
         val batterySoc = number(battery, "bmssoc", "soc", "batteryLevel")
         val soc = batterySoc ?: number(home, "bmssoc", "soc", "batteryLevel")
         val code = home.optString("chargeState")
         return CouiRangeReading(soc, when (code) { "1" -> true; "0", "2" -> false; else -> null },
-            number(home, "totalRideMile"), homeReply?.receivedAt ?: 0L,
-            (if (batterySoc != null) batteryReply?.receivedAt else homeReply?.receivedAt) ?: 0L)
+            number(home, "totalRideMile"), homeAt, if (batterySoc != null) batteryAt else homeAt)
     }
+
+    /** 只随各自接口的采样时钟合并，不使用小组件的仪表读数或里程兜底。 */
+    @JvmStatic
+    fun attachStatusInputs(packet: JSONObject, home: JSONObject?, battery: JSONObject?) {
+        if (home != null) packet.put("homeRangeInputs", JSONObject()
+            .put("bmssoc", number(home, "bmssoc", "soc", "batteryLevel") ?: JSONObject.NULL)
+            .put("chargeState", home.optString("chargeState"))
+            .put("totalRideMile", number(home, "totalRideMile") ?: JSONObject.NULL)
+            .put("hmiRidableMile", number(home, "hmiRidableMile") ?: JSONObject.NULL).toString())
+        if (battery != null) packet.put("batteryRangeInputs", JSONObject()
+            .put("bmssoc", number(battery, "bmssoc", "soc", "batteryLevel") ?: JSONObject.NULL).toString())
+    }
+
+    fun statusDisplay(status: NativeStore.Status, ledger: ChargeLedger, prefs: CouiRangePreferences,
+        now: Long = System.currentTimeMillis()): CouiRangeDisplay {
+        fun inputs(raw: String) = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+        val home = inputs(status.homeRangeInputs)
+        val read = reading(home, inputs(status.batteryRangeInputs), status.updatedAt, status.batteryAt)
+        val estimate = if (prefs.mode == "estimated") estimate(ledger, read, now) else CouiRangeEstimate()
+        return CouiRangePolicy.display(prefs, read, number(home, "hmiRidableMile"), estimate)
+    }
+
+    private fun estimate(ledger: ChargeLedger, reading: CouiRangeReading, now: Long) = CouiRangePolicy.estimate(
+        ledger.sessions.filter { it.ended }.mapNotNull { it.rangeCycle }, reading, now, ledger.current?.rangeCycle)
 
     fun snapshot(state: CouiState, ledger: ChargeLedger, prefs: CouiRangePreferences,
         manualAh: Double? = null, now: Long = System.currentTimeMillis()): CouiRangeSnapshot {
         val reading = reading(state)
         val rows = ledger.sessions.filter { it.ended }.mapNotNull { it.rangeCycle }
-        val current = ledger.current?.rangeCycle
-        val estimate = CouiRangePolicy.estimate(rows, reading, now, current)
+        val estimate = estimate(ledger, reading, now)
         val usage = CouiRangePolicy.usage(rows.maxByOrNull { it.endAt }, reading, now)
         val api = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()?.let { number(it, "hmiRidableMile") }
         val display = CouiRangePolicy.display(prefs, reading, api, estimate)

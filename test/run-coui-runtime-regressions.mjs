@@ -254,8 +254,8 @@ class NativeStore {
     static boolean monitorConfigured(Context context) { return configured; }
     static boolean sameVehicle(Context context,Session session) { return session!=null&&session.epoch==now.epoch&&session.accountId.equals(now.accountId); }
     static Session snapshot(Context context) { reads++; if(failSnapshot)throw new IllegalStateException("fixture-read");return now; }
-    static boolean notifyOn(Context context,String key) { return true; }
-    static Status status(Context context) { return null; }
+    static volatile Status sample = new Status();
+    static Status status(Context context) { return sample; }
 }
 class AppLog {
     static class Scope { Scope withRun(String id) { return this; } }
@@ -266,12 +266,23 @@ class AppLog {
 }
 class Notify {
     static final int ID_SERVICE=1;
+    static volatile boolean enabled=true;
+    static final List<CouiMonitorNotification.Content> readings=new CopyOnWriteArrayList<>();
+    static boolean serviceOn(Context context) { return enabled; }
+    static boolean updateServiceReading(Context context,CouiMonitorNotification.Content reading) { readings.add(reading); return true; }
     static void ensureChannels(Context context) {} static Object service(Context context) { return new Object(); }
     static void cancelService(Context context) {} static void foregroundResult(Context context,AppLog.Scope scope,int id,boolean submitted,String reason) {}
 }
+class CouiMonitorNotification {
+    record Content(String id,long at) {}
+    static Runnable beforePublish=()->{};
+    static Content content(Context context,NativeStore.Session session,NativeStore.Status status) {
+        beforePublish.run(); return new Content(session.accountId,status.updatedAt);
+    }
+}
 class BackgroundProtection { static void runtimeChanged(Context context) {} }
 class RootSupervisor { static long retryAt() { return 0; } static void coolingDown(Context context,long time) {} }
-class WidgetProviders { static boolean anyBound(Context context) { return false; } }
+class WidgetProviders { static boolean anyBound(Context context) { return true; } }
 class MonitorScheduler { static void ensure(Context context) {} }
 class AutoTaskScheduler { static void ensure(Context context) {} }
 class Poller {
@@ -361,6 +372,8 @@ public final class RuntimeRegressions {
     static MonitorService service() throws Exception {
         stopService();
         NativeStore.now=new NativeStore.Session("A",1);
+        NativeStore.sample=new NativeStore.Status();
+        Notify.enabled=true; Notify.readings.clear(); CouiMonitorNotification.beforePublish=()->{};
         NativeStore.background=true; NativeStore.configured=true; NativeStore.failSnapshot=false;
         NativeStore.backgroundRevision=0; NativeStore.reads=0;
         MonitorService service=new MonitorService();
@@ -391,6 +404,33 @@ public final class RuntimeRegressions {
         check(Poller.calls.stream().allMatch(s->s.accountId.equals(id)&&s.epoch==epoch),"只能轮询当前身份，旧身份不得送达 Poller");
     }
     static void monitorTests() throws Exception {
+        test("monitor/widget leaves status notification available at startup and on toggle",()->{
+            MonitorService service=service();
+            put(MonitorService.class,service,"foreground",false);
+            service.onStartCommand(null,0,1); settle(service);
+            check(MonitorService.isForeground()&&!Notify.readings.isEmpty(),"添加小组件也能启动和更新常驻通知");
+            Notify.enabled=false;
+            MonitorService.refreshServiceNotificationNow(service); settle(service);
+            check(!MonitorService.isForeground(),"关开关撤掉前台态");
+            Notify.enabled=true;
+            MonitorService.refreshServiceNotificationNow(service); settle(service);
+            check(MonitorService.isForeground(),"开回后小组件不阻断前台态");
+        });
+        test("monitor/visible reading updates once and discards a changed identity",()->{
+            service();
+            MonitorService.refreshServiceReadingNow(); backgroundIdle();
+            MonitorService.refreshServiceReadingNow(); backgroundIdle();
+            check(Notify.readings.size()==1,"相同内容不重复通知");
+            NativeStore.Status fresh=new NativeStore.Status(); fresh.updatedAt=100L; NativeStore.sample=fresh;
+            MonitorService.refreshServiceReadingNow(); backgroundIdle();
+            check(Notify.readings.size()==2&&Notify.readings.get(1).at()==100L,"新采样原位更新");
+            CouiMonitorNotification.beforePublish=()->NativeStore.now=new NativeStore.Session("B",2);
+            MonitorService.refreshServiceReadingNow(); backgroundIdle();
+            check(Notify.readings.size()==2,"已切身份的内容不提交");
+            CouiMonitorNotification.beforePublish=()->Notify.enabled=false;
+            MonitorService.refreshServiceReadingNow(); backgroundIdle();
+            check(Notify.readings.size()==2,"已关闭的通知不能复活");
+        });
         test("monitor/current identity starts polling",()->{
             MonitorService service=service(); read(service); settle(service);
             expectPoll("A",1); check(MonitorService.isRunning(),"正常启动保持运行");

@@ -196,7 +196,6 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                 batteryIgnoring = power?.isIgnoringBatteryOptimizations(context.packageName) == true,
                 exactAlarm = AlarmScheduler.exactAllowed(context),
                 lastPoll = NativeStore.lastPoll(context), updatedAt = status.updatedAt,
-                // 挂件存在时会取消常驻通知（见 MonitorService.refreshServiceNotification）。
                 widgetBound = WidgetProviders.anyBound(context),
             )
         }
@@ -442,21 +441,19 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                             item(key = "notify_allowed") { BasicComponent(summary = stringResource(R.string.cs_notify_denied_hint)) }
                         }
                         couiNotifyGroups.forEach { (group, title) ->
-                            // 挂了桌面小组件时原生会直接取消「后台常驻通知」（见 MonitorService），
-                            // 开关这时没有意义，置灰并说明原因，别让用户拨一个不生效的开关。
-                            val blocked = group == "service" && snapshot.widgetBound
                             item(key = group) {
                                 SwitchPreference(
                                     title = stringResource(title),
-                                    summary = stringResource(if (blocked) R.string.cs_notify_service_blocked else couiNotifyHints.getValue(group)),
+                                    summary = stringResource(couiNotifyHints.getValue(group)),
                                     checked = snapshot.notifications[group] == true,
-                                    enabled = snapshot.loaded && !busy && !blocked,
+                                    enabled = snapshot.loaded && !busy,
                                     onCheckedChange = { on ->
                                         save {
                                             NativeStore.setNotifyOn(context, group, on)
                                             // 关组时必须真的撤掉已弹出的那几张卡：光写偏好只是「以后不再发」，
                                             // 已经挂在通知栏里的（尤其 startForeground 的常驻通知）不会自己消失。
                                             if (!on) Notify.cancelGroup(context, group)
+                                            else if (group == NativeStore.N_SERVICE && NativeStore.backgroundEnabled(context)) MonitorService.start(context)
                                             StatusFeed.reconcileBackground(context)
                                         }
                                     },

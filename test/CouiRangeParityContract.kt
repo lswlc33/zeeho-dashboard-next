@@ -171,6 +171,21 @@ fun main(args: Array<String>) {
     eq(NativeStore.vehicleStored?.remaining, 66.0, "迟到设置投影不覆盖每VIN新样本")
     val ledger = ChargeLedger(listOf(ChargeSession("last", true, latest), ChargeSession("old", true, older)))
     val snapshot = CouiRangeStore.snapshot(state, ledger, software, 40.0, now)
+    val inputs = JSONObject()
+    CouiRangeStore.attachStatusInputs(inputs, state.responses.getValue("vehicle_home").obj(),
+        state.responses.getValue("battery_info").obj().put("hmiRidableMile", 33))
+    val status = NativeStore.Status("VIN-A", now, now, remaining = 666.0,
+        homeRangeInputs = inputs.optString("homeRangeInputs"), batteryRangeInputs = inputs.optString("batteryRangeInputs"))
+    for ((prefs, expected) in listOf(CouiRangePreferences() to 999.0, custom to 85.0, software to 68.0)) {
+        val notification = CouiRangeStore.statusDisplay(status, ledger, prefs, now)
+        eq(notification, CouiRangeStore.snapshot(state, ledger, prefs, now = now).display, "通知和爱车同口径 ${prefs.mode}")
+        eq(notification.value, expected, "通知不使用电池仪表或小组件兜底 ${prefs.mode}")
+    }
+    eq(CouiRangeStore.statusDisplay(status.copy(homeRangeInputs = "{}"), ledger, CouiRangePreferences(), now).value,
+        null, "缺首页默认续航不回退到小组件")
+    eq(CouiRangeStore.statusDisplay(status.copy(batteryRangeInputs = "{\"bmssoc\":0}"), ledger, custom, now).empty,
+        true, "耗尽状态沿用爱车规则")
+    eq(CouiRangeStore.statusDisplay(status, ChargeLedger(), software, now).value, null, "无历史不猜智能续航")
     val packet = JSONObject()
     CouiRangeStore.attach(packet, snapshot)
     for (field in listOf("chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh")) eq(packet.has(field), true, "六字段接线 $field")

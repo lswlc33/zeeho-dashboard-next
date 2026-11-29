@@ -467,6 +467,7 @@ final class NativeStore {
         int todayMile = -1;          // 今日里程，米（接口给 km，带一位小数）
         int totalMile = -1;          // 累计总里程，米（homeRideInfo.totalRideMile）
         int rangeMile = -1;          // 仪表续航，米（battery_info.hmiRidableMile，官方未校准，仅展示）
+        String homeRangeInputs = "", batteryRangeInputs = "";
         double batteryTemp = Double.NaN; // 电池温度 °C；接口 0 表示未上报
         double soh = Double.NaN;       // BMS SOH %；0/空表示未标定
         int chargeCount = -1;          // BMS 累计充电次数，0 是有效值
@@ -495,6 +496,7 @@ final class NativeStore {
             s.tireFront = tireFront; s.tireRear = tireRear;
             s.tireTempFront = tireTempFront; s.tireTempRear = tireTempRear;
             s.todayMile = todayMile; s.totalMile = totalMile; s.rangeMile = rangeMile;
+            s.homeRangeInputs = homeRangeInputs; s.batteryRangeInputs = batteryRangeInputs;
             s.batteryTemp = batteryTemp; s.soh = soh; s.chargeCount = chargeCount;
             s.chargeDays = chargeDays; s.chargeKm = chargeKm; s.chargeUsed = chargeUsed;
             s.per10 = per10; s.remaining = remaining; s.perAh = perAh;
@@ -564,6 +566,8 @@ final class NativeStore {
             if (j.has("todayMile")) todayMile = j.optInt("todayMile", todayMile);
             if (j.has("totalMile")) totalMile = j.optInt("totalMile", totalMile);
             if (j.has("rangeMile")) rangeMile = j.isNull("rangeMile") ? -1 : j.optInt("rangeMile", rangeMile);
+            if (j.has("homeRangeInputs")) homeRangeInputs = j.optString("homeRangeInputs", "");
+            if (j.has("batteryRangeInputs")) batteryRangeInputs = j.optString("batteryRangeInputs", "");
             if (j.has("batteryTemp")) batteryTemp = j.isNull("batteryTemp") ? Double.NaN : finite(j.optDouble("batteryTemp", Double.NaN));
             if (j.has("soh")) soh = j.isNull("soh") ? Double.NaN : finite(j.optDouble("soh", Double.NaN));
             if (j.has("chargeCount")) chargeCount = j.isNull("chargeCount") ? -1 : j.optInt("chargeCount", chargeCount);
@@ -1108,6 +1112,7 @@ final class NativeStore {
             .remove(K_FULL_NOTIFIED).remove(K_STOP_NOTIFIED).remove(K_LOW_NOTIFIED).remove(K_TIRE_NOTIFIED)
             .remove(K_TIRE_FRONT).remove(K_TIRE_REAR).remove(K_TIRE_TEMP_F).remove(K_TIRE_TEMP_R)
             .remove(K_TODAY_MILE).remove(K_TOTAL_MILE).remove(K_RANGE_MILE)
+            .remove("range_home_inputs").remove("range_battery_inputs")
             .remove(K_BATTERY_TEMP_BITS).remove(K_BATTERY_TEMP).remove(K_SOH_BITS).remove(K_SOH).remove(K_CHARGE_COUNT)
             .remove(K_CHARGE_DAYS).remove(K_CHARGE_KM_BITS).remove(K_CHARGE_USED_BITS).remove(K_PER_10_BITS)
             .remove(K_REMAINING_BITS).remove(K_PER_AH_BITS)
@@ -1176,6 +1181,8 @@ final class NativeStore {
         s.todayMile = p.getInt(K_TODAY_MILE, -1);
         s.totalMile = p.getInt(K_TOTAL_MILE, -1);
         s.rangeMile = p.getInt(K_RANGE_MILE, -1);
+        s.homeRangeInputs = p.getString("range_home_inputs", "");
+        s.batteryRangeInputs = p.getString("range_battery_inputs", "");
         s.batteryTemp = readNumber(p, K_BATTERY_TEMP_BITS, K_BATTERY_TEMP);
         s.soh = readNumber(p, K_SOH_BITS, K_SOH);
         s.chargeCount = p.getInt(K_CHARGE_COUNT, -1);
@@ -1212,6 +1219,7 @@ final class NativeStore {
             .putInt(K_TIRE_TEMP_F, s.tireTempFront).putInt(K_TIRE_TEMP_R, s.tireTempRear)
             .putInt(K_TODAY_MILE, s.todayMile).putInt(K_TOTAL_MILE, s.totalMile)
             .putInt(K_RANGE_MILE, s.rangeMile)
+            .putString("range_home_inputs", s.homeRangeInputs).putString("range_battery_inputs", s.batteryRangeInputs)
             .putLong(K_BATTERY_TEMP_BITS, Double.doubleToLongBits(finite(s.batteryTemp)))
             .putLong(K_SOH_BITS, Double.doubleToLongBits(finite(s.soh))).putInt(K_CHARGE_COUNT, s.chargeCount)
             .putInt(K_CHARGE_DAYS, s.chargeDays)

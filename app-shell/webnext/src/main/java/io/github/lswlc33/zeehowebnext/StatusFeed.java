@@ -18,14 +18,14 @@ final class StatusFeed {
     private static long lastWidgetAt;
     private static final String[] VEHICLE_FIELDS = {
         "lock", "seat", "online", "eta", "charged", "chargedMin", "tireFront", "tireRear",
-        "tireTempFront", "tireTempRear", "todayMile", "totalMile", "lastRideMile", "lastRideMin"
+        "tireTempFront", "tireTempRear", "todayMile", "totalMile", "lastRideMile", "lastRideMin", "homeRangeInputs"
     };
     private static final String[] READING_FIELDS = {
         "soc", "charging", "power", "voltage", "current", "voltageText", "fullMin"
     };
     // 仪表续航、电池温度/SOH、充电次数及页面同口径的充后统计只随新鲜 battery_info 接受。
     private static final String[] BATTERY_FIELDS = {
-        "rangeMile", "batteryTemp", "soh", "chargeCount", "chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh"
+        "rangeMile", "batteryTemp", "soh", "chargeCount", "chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh", "batteryRangeInputs"
     };
     private static final String[] MESSAGE_FIELDS = { "noRead", "msgTitle", "msgId", "msgTime", "integral" };
 
@@ -276,6 +276,7 @@ final class StatusFeed {
             if (!foreground && NativeStore.backgroundEnabled(c) && freshVehicle(s)) {
                 Notify.retryVehicleEvents(c, session, s);
             }
+            MonitorService.refreshServiceReadingNow();
         } catch (Exception e) {
             Log.w(TAG, "apply status failed", e);
         }

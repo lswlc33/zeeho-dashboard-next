@@ -78,7 +78,10 @@ internal fun CouiRangeSourceCard(
                     val captured = NativeStore.snapshot(context)
                     if (!CouiRangeStore.matches(context, state, captured)) false
                     else CouiRangeStore.save(context, captured, value).also {
-                        if (it) CouiRangeStore.syncSaved(context, state, captured)
+                        if (it) {
+                            CouiRangeStore.syncSaved(context, state, captured)
+                            MonitorService.refreshServiceReadingNow()
+                        }
                     }
                 }
                 if (couiBatteryIdentity(repository.state.value) == identity) {

@@ -90,7 +90,8 @@ internal object NativeStore {
  fun snapshot(c:Context)=checkNotNull(active)
  fun sameVehicle(c:Context,s:Session)=s==active
  fun withVehicle(c:Context,s:Session,write:Runnable):Boolean {if(!sameVehicle(c,s))return false;write.run();return true}
- data class Status(val vin:String="",val updatedAt:Long=0,val batteryAt:Long=0,var remaining:Double=Double.NaN) {fun apply(j:JSONObject){remaining=j.optDouble("remaining",Double.NaN)}}
+ data class Status(val vin:String="",val updatedAt:Long=0,val batteryAt:Long=0,var remaining:Double=Double.NaN,
+  val homeRangeInputs:String="",val batteryRangeInputs:String="") {fun apply(j:JSONObject){remaining=j.optDouble("remaining",Double.NaN)}}
  fun status(c:Context)=stored
  fun statusFor(c:Context,vin:String)=vehicleStored
  fun saveStatus(c:Context,s:Session,status:Status){stored=status}

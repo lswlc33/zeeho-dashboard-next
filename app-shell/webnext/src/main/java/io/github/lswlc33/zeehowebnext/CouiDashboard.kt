@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.utils.COUIPopupUtils.Companion.COUIPopupHost
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.Home
 import io.github.suqi8.coui.kmp.icon.extended.Settings
@@ -601,7 +602,8 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
         // ---- 骑行分析卡 ----
         item("ride_analyse") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(Modifier.fillMaxWidth().clickable { onOpen("ride") }.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.coui_ride_analyse), style = COUITheme.textStyles.headlineS)
@@ -610,11 +612,8 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                             }, style = COUITheme.textStyles.bodyS,
                                 color = COUITheme.colorScheme.labelSecondary)
                         }
-                        // 卡头右侧入口：原版是 .btn.text.sm —— 小号次要按钮，不是普通文字链。
-                        SmallSecondaryButton(
-                            text = stringResource(R.string.coui_ride_records),
-                            onClick = { onOpen("ride") },
-                        )
+                        Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp),
+                            tint = COUITheme.colorScheme.labelTertiary)
                     }
                     // analyse 的真实字段：rideMileage / ridingTimeUnitMinute / maxSpeed / accelerationTimes。
                     // 缺字段显示「—」，绝不拿样例数冒充真实数据。
@@ -662,15 +661,14 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
         // ---- 电池信息卡 ----
         item("battery_card") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(Modifier.fillMaxWidth().clickable { onOpen("battery_history") }.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.me_battery_info), style = COUITheme.textStyles.headlineS)
                         }
-                        SmallSecondaryButton(
-                            text = stringResource(R.string.me_view_detail),
-                            onClick = { onOpen("battery_history") },
-                        )
+                        Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp),
+                            tint = COUITheme.colorScheme.labelTertiary)
                     }
                     // 与旧版 healthPair 一致：只展示本机历史反解容量与手填整包规格的成对结果。
                     CouiBatteryHealthPair(repository, state)

@@ -17,8 +17,7 @@ protection = (SOURCE / 'CouiBackgroundProtection.kt').read_text(encoding='utf-8'
 
 # 只检查页面正文的互斥分支，不把公共回调和 overlays 误认成跨页入口。
 body = page[page.index('        if (id == "background") {\n            item("background")'):]
-background, rest = body.split('        } else if (id == "notifications") {', 1)
-notifications, widgets = rest.split('        } else if (id == "widgets") {', 1)
+background, notifications = body.split('        } else if (id == "notifications") {', 1)
 for entry in ['item("background")', 'item("background_protection")', 'item("runtime")', 'item("system")',
               'cs_battery_optimization', 'cs_exact_alarm', 'cbg_autostart', 'cbg_recents']:
     assert entry in background, '后台保护入口缺失: ' + entry
@@ -28,7 +27,7 @@ for entry in ['notification_permission', 'notify_history_entry', 'cs_notificatio
 for entry in ['cs_background_enabled', 'CouiBackgroundProtectionCards', 'openBatterySettings()',
               'openExactAlarmSettings()', 'openAutostart()', 'onRootRequest', 'onOverlay']:
     assert entry not in notifications, '通知页包含后台保护操作: ' + entry
-assert 'snapshot.widgets.forEach' in widgets and 'requestPinAppWidget' in widgets, '小组件分支丢失'
+assert 'if (id == "widgets")' in page and 'CouiWidgetSettingsPage(' in page, '小组件分支丢失'
 assert '"notifications" -> R.string.cbs_notifications_title' in page
 assert 'else -> R.string.cbs_background_title' in page
 assert 'coui_background' not in page, '仍复用后台与通知混合标题'
@@ -47,7 +46,7 @@ assert 'if (id == "background") BackgroundProtection.refresh(context)' in page
 assert page.count('while (true)') == 1
 assert 'if (id == "background" && resumed) while (true)' in page
 assert page.count('LaunchedEffect(id, revision, state.currentAccountId, state.selectedVin)') == 1
-notify_read = page.split('if (id == "notifications") return@withContext SystemSnapshot(', 1)[1].split('            val ids', 1)[0]
+notify_read = page.split('if (id == "notifications") return@withContext SystemSnapshot(', 1)[1].split('\n            )', 1)[0]
 for reader in ['NativeStore.notifyOn(context, it)', 'Notify.allowed(context)', 'WidgetProviders.anyBound(context)']:
     assert reader in notify_read
 assert 'RootSupervisor' not in notify_read and 'BackgroundProtection' not in notify_read
@@ -60,11 +59,17 @@ assert 'positive = DialogButtonBarAction' in root_confirm and 'RootSupervisor.re
 assert 'onOverlay = { if (it) confirmOverlay = true' in background
 assert 'if (!on) Notify.cancelGroup(context, group)' in notifications
 assert 'StatusFeed.reconcileBackground(context)' in notifications
-assert 'val blocked = group == "service" && snapshot.widgetBound' in notifications
-assert 'enabled = snapshot.loaded && !busy && !blocked' in notifications
+assert 'snapshot.widgetBound' not in notifications and '&& !blocked' not in notifications
+assert 'group == NativeStore.N_SERVICE && NativeStore.backgroundEnabled(context)' in notifications
+dashboard = (SOURCE / 'CouiDashboard.kt').read_text(encoding='utf-8')
+for key, route in [('ride_analyse', 'ride'), ('battery_card', 'battery_history')]:
+    card = dashboard.split(f'item("{key}")', 1)[1].split('        item(', 1)[0]
+    assert f'.clickable {{ onOpen("{route}") }}.padding(16.dp)' in card
+    assert 'COUIIcons.ChevronForward' in card and 'SmallSecondaryButton' not in card
 
 # 历史保持原生日志来源与失败原因，未读完不显示零条；记录只在用户打开时读取。
-assert page.count('NotifyLog.read(context)') == 1
+system_page = page.split('fun CouiSystemPage(', 1)[1]
+assert system_page.count('NotifyLog.read(context)') == 1
 assert 'if (id != "notifications" || !notifyHistory) return@LaunchedEffect' in page
 assert 'historyRows = withContext(Dispatchers.IO) { NotifyLog.read(context) }' in page
 assert 'if (!historyLoaded)' in page and 'else if (historyRows.isEmpty())' in page
@@ -80,6 +85,13 @@ for locale in [zh, en]:
     assert len(keys) == len(set(keys)), '重复资源键'
     assert all((row.text or '').strip() for row in locale), '空白资源'
 assert {row.attrib['name'] for row in zh} == {row.attrib['name'] for row in en}, '双语键不一致'
+status_zh = {row.attrib['name']: row.text for row in ET.parse(RES / 'values/strings_monitor_status.xml').getroot()}
+status_en = {row.attrib['name']: row.text for row in ET.parse(RES / 'values-en/strings_monitor_status.xml').getroot()}
+assert status_zh.keys() == status_en.keys()
+assert status_zh['monitor_status_title'] == '我的小车「%1$s」'
+assert status_zh['monitor_status_values'] == '%1$s %2$s %3$s %4$s'
+assert status_zh['monitor_status_soc'] == '%1$d%%'
+assert status_zh['monitor_status_voltage'] == '%1$sV' and status_zh['monitor_status_range'] == '%1$skm'
 for folder in ['values', 'values-en']:
     counts = {}
     for resource in (RES / folder).glob('*.xml'):
@@ -148,6 +160,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import kotlinx.coroutines.flow.MutableStateFlow
 class CouiRepository { val state = MutableStateFlow(CouiState()) }
+@Composable fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier) {}
 @Composable fun CouiPage(title: String, modifier: Modifier = Modifier, onBack: (() -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null, overlays: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit) {}

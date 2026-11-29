@@ -187,18 +187,29 @@ final class Notify {
     }
 
     /**
-     * 前台服务的常驻通知。是否真的挂出来由 MonitorService 决定（见 refreshServiceNotification）：
-     * 挂了桌面小组件或用户关掉这个分组时**直接取消这条通知**（不是静默渠道——通知就是不发），
-     * 前台服务本身不受影响。充电开始/进度/充满/停止、消息、任务等业务通知永远不走这里。
+     * 启动时先提交不读取车况的占位通知，后台读取完成后原位更新同一个 ID。
      */
     static Notification service(Context c) {
+        return serviceBuilder(c).build();
+    }
+
+    private static Notification.Builder serviceBuilder(Context c) {
         return base(c, CH_SERVICE, R.string.monitor_running, R.string.monitor_running_text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPriority(Notification.PRIORITY_MIN)
             .setCategory(Notification.CATEGORY_SERVICE)
-            .setShowWhen(false)
-            .build();
+            .setShowWhen(false);
+    }
+
+    static boolean updateServiceReading(Context c, CouiMonitorNotification.Content reading) {
+        if (!allowed(c, CH_SERVICE)) return false;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return false;
+        nm.notify(ID_SERVICE, serviceBuilder(c)
+            .setContentTitle(reading.getTitle()).setContentText(reading.getText()).build());
+        return true;
     }
 
     /**
