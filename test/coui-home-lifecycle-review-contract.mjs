@@ -40,8 +40,10 @@ function put(directory, name, text) {
   return target;
 }
 function adapters(input) {
-  const call = input.match(/^\s*val nearby = (rememberCouiNearbyVehicle\([^\n]+\))\s*$/m)?.[1];
-  assert.ok(call, '必须提取实际 Home 的 Nearby 调用与隐私表达式');
+  const call = input.match(/^    val nearby = (.+)$/m)?.[1];
+  const location = input.match(/^    val locationVisibility = (.+\r?\n        else rememberCouiMapVisibility\([^\r\n]+\))$/m)?.[1];
+  const readOnly = input.match(/^    val readOnly = (previewMode[^\r\n]+)$/m)?.[1];
+  assert.ok(call?.includes('rememberCouiNearbyVehicle(') && location && readOnly, '必须提取实际 Home 的预览和 Nearby 隐私分支');
   const sheetAt = input.indexOf('show = speedLimitRequest != null');
   assert.ok(sheetAt >= 0, '必须找到实际限速确认面板');
   const nextSheet = input.indexOf('CouiBottomSheet(', sheetAt + 1);
@@ -62,9 +64,11 @@ ${declaration(input, 'internal fun rememberCouiMapVisibility(')}
 ${declaration(input, 'private fun homeIdentity(')}
 ${declaration(input, 'internal fun homeAccountLabel(')}
 internal fun reviewIdentity(state:CouiState)=homeIdentity(state)
-internal data class ReviewHomeFrame(val visibility:CouiMapVisibility,val nearby:CouiNearbyState)
+internal data class ReviewHomeFrame(val visibility:CouiMapVisibility,val nearby:CouiNearbyState?)
 internal fun reviewHomeFrame(state:CouiState,repository:CouiRepository,active:Boolean):ReviewHomeFrame {
- val locationVisibility=rememberCouiMapVisibility("home",listOf("home"))
+ val previewMode=couiPreviewMode(state.accountsLoaded,state.accounts.size,state.selectedVin)
+ val readOnly=${readOnly}
+ val locationVisibility=${location}
  val nearby=${call}
  return ReviewHomeFrame(locationVisibility,nearby)
 }
@@ -161,7 +165,7 @@ ${declaration(projection, 'internal fun couiWidgetIdentityMatches(')}
   commands[0].args.push(...javaFiles.filter(file => !commands[0].args.includes(file)));
   commands[1].args = commands[1].args.filter(file => !file.endsWith('CouiAccountNameContract.kt'));
   commands[1].args.push(...kotlinFiles, generated, path.join(source, 'CouiNearbyVehicle.kt'),
-    path.join(source, 'CouiNearbyPolicy.kt'), path.join(root, 'test/CouiHomeLifecycleReviewContract.kt'));
+    path.join(source, 'CouiNearbyPolicy.kt'), path.join(source, 'CouiPreviewPolicy.kt'), path.join(root, 'test/CouiHomeLifecycleReviewContract.kt'));
   commands[2].args[commands[2].args.length - 2] = 'io.github.lswlc33.zeehowebnext.CouiHomeLifecycleReviewContractKt';
   execute(commands[0].command, commands[0].args);
   function compile(input) {
