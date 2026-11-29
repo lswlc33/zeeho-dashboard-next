@@ -34,6 +34,7 @@ internal fun CouiProfileBackgroundCard(
     notificationsAllowed: Boolean?,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    interactive: Boolean = true,
 ) {
     Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Column(Modifier.fillMaxWidth()) {
@@ -57,7 +58,7 @@ internal fun CouiProfileBackgroundCard(
                                 CouiProfileSummary.Runtime.SCHEDULED -> R.string.cps_guard_scheduled
                                 CouiProfileSummary.Runtime.STOPPED -> R.string.cs_stopped
                             },
-                        onClick = { onOpen("background") },
+                        enabled = interactive, onClick = { onOpen("background") },
                     )
                 }
                 item {
@@ -66,7 +67,7 @@ internal fun CouiProfileBackgroundCard(
                         summary = taskDetail(tasks),
                         icon = rememberVectorPainter(COUIIcons.Tasks),
                         status = CouiProfileSummary.taskIndicator(tasks),
-                        onClick = { onOpen("automation") },
+                        enabled = interactive, onClick = { onOpen("automation") },
                     )
                 }
                 item {
@@ -75,7 +76,7 @@ internal fun CouiProfileBackgroundCard(
                         summary = notificationDetail(notifications),
                         icon = rememberVectorPainter(COUIIcons.Alarm),
                         status = CouiProfileSummary.notificationIndicator(notifications, notificationsAllowed),
-                        onClick = { onOpen("notifications") },
+                        enabled = interactive, onClick = { onOpen("notifications") },
                     )
                 }
             }
@@ -84,12 +85,13 @@ internal fun CouiProfileBackgroundCard(
 }
 
 @Composable
-private fun BackgroundPreference(title: String, summary: String?, icon: Painter, status: BackgroundIndicator, label: Int? = null, onClick: () -> Unit) {
+private fun BackgroundPreference(title: String, summary: String?, icon: Painter, status: BackgroundIndicator, label: Int? = null, enabled: Boolean, onClick: () -> Unit) {
     ArrowPreference(
         title = title,
         summary = summary,
         startAction = { Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelPrimary) },
         endActions = { BackgroundStatusTag(status, label) },
+        enabled = enabled,
         onClick = onClick,
     )
 }

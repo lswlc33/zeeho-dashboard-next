@@ -49,6 +49,7 @@ data class CouiState(
     val failedAccountIds: Set<String> = emptySet(),
     val vehicleListRefreshing: Boolean = false,
     val selectedVehicleAccountId: String = "",
+    val accountsLoaded: Boolean = false,
 ) {
     val account: CouiAccount? get() = accounts.firstOrNull { it.id == currentAccountId }
     val vehicle: CouiVehicle? get() = vehicles.firstOrNull {

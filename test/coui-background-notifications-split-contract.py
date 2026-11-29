@@ -64,7 +64,7 @@ assert 'group == NativeStore.N_SERVICE && NativeStore.backgroundEnabled(context)
 dashboard = (SOURCE / 'CouiDashboard.kt').read_text(encoding='utf-8')
 for key, route in [('ride_analyse', 'ride'), ('battery_card', 'battery_history')]:
     card = dashboard.split(f'item("{key}")', 1)[1].split('        item(', 1)[0]
-    assert f'.clickable {{ onOpen("{route}") }}.padding(16.dp)' in card
+    assert f'.clickable(enabled = !readOnly) {{ onOpen("{route}") }}.padding(16.dp)' in card
     assert 'COUIIcons.ChevronForward' in card and 'SmallSecondaryButton' not in card
 
 # 历史保持原生日志来源与失败原因，未读完不显示零条；记录只在用户打开时读取。

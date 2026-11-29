@@ -94,7 +94,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                         // 云写入口保持关闭，直到本次列表查询成功；退出/删号不会使用这个恢复路径。
                         unavailableRoutes.addAll(loaded.accounts.map { it.id })
                         mutableState.value = CouiState(accounts = loaded.accounts, currentAccountId = loaded.activeId,
-                            vehicles = restored, selectedVin = loaded.selectedVin, selectedVehicleAccountId = loaded.selectedVehicleAccountId)
+                            vehicles = restored, selectedVin = loaded.selectedVin, selectedVehicleAccountId = loaded.selectedVehicleAccountId,
+                            accountsLoaded = true)
                         initialized = true
                         advanceAccountLocked()
                         syncNativeLocked()
@@ -109,7 +110,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 }
             }
         }
-        // 首次安装保持空账号待登录，不用演示车辆、统计值或历史记录填充真实页面。
+        // 首次安装保持真实会话为空；只读预览由界面独立提供。
         if (!storageBroken && mutableState.value.accounts.isNotEmpty()) refresh()
     }
 
@@ -258,7 +259,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     mutableState.value = CouiState(accounts = merged.snapshot.accounts,
                         currentAccountId = merged.snapshot.activeId, vehicles = restored, selectedVin = merged.snapshot.selectedVin,
                         selectedVehicleAccountId = merged.snapshot.selectedVehicleAccountId,
-                        accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                        accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch, accountsLoaded = true)
                     syncNativeLocked()
                     result
                 }

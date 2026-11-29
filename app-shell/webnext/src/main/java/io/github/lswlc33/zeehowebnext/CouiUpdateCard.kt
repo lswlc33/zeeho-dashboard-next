@@ -52,7 +52,7 @@ internal fun updateActivity(context: Context): Activity? {
 
 /** 无账号也可更新；只消费独立 Android 清单，沿用有取消/验证/来源选择的下载与安装通道。 */
 @Composable
-internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
+internal fun CouiUpdateCard(modifier: Modifier = Modifier, checkOnly: Boolean = false) {
     val context = LocalContext.current
     val host = remember(context) { updateActivity(context) }
     val updateDialogs = LocalCouiUpdateDialogs.current
@@ -71,7 +71,7 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
     val selectedIndex = routeIds.indexOf(selectedSourceId)
     val selectedLabel = labels.getOrNull(selectedIndex).orEmpty()
     val cardProgress = updateDialogs?.cardProgress ?: -2f
-    val cardDownloading = cardProgress >= -1f
+    val cardDownloading = !checkOnly && cardProgress >= -1f
     val downloading = cardDownloading || (updateDialogs?.progress ?: -2f) >= -1f || updateDialogs?.downloadBusy == true
     val cardError = updateDialogs?.cardError.orEmpty()
     val answer = result
@@ -124,8 +124,8 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
             actionError = context.getString(R.string.cuu_download_start_failed)
         }
     }
-    fun action() { if (available) beginDownload() else check() }
-    if (choosing) {
+    fun action() { if (available && !checkOnly) beginDownload() else check() }
+    if (choosing && !checkOnly) {
         CouiUpdateLineDialog(items = labels.map { ListDialogItem(it) }, selectedIndex = selectedIndex,
             onDismiss = { choosing = false },
             onSelect = select@ { index ->
@@ -145,7 +145,7 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                     endActions = { CouiTrailingValue(current.ifBlank { BuildConfig.VERSION_NAME }) }) }
                 item { ArrowPreference(
                     title = stringResource(R.string.cuu_source), endActions = { CouiTrailingValue(selectedLabel) },
-                    enabled = !busy && !downloading, onClick = { choosing = true },
+                    enabled = !checkOnly && !busy && !downloading, onClick = { choosing = true },
                 ) }
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
@@ -164,7 +164,7 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier) {
                         if (cardDownloading) {
                             CouiUpdateDownloadActions(cardProgress, onCancel = { updateDialogs?.cancel() })
                         } else LoadingButton(
-                            text = stringResource(if (available) R.string.cuu_download else R.string.cuu_check),
+                            text = stringResource(if (available && !checkOnly) R.string.cuu_download else R.string.cuu_check),
                             onClick = { action() }, modifier = Modifier.fillMaxWidth(),
                             isLoading = busy, loadingText = stringResource(R.string.cuu_checking),
                             enabled = host != null && !busy && !downloading,

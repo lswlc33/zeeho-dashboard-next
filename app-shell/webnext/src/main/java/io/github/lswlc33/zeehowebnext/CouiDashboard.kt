@@ -390,6 +390,9 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     onMonetChanged: (Boolean) -> Unit = {},
 ) {
     val account = state.account
+    val previewMode = state.previewMode
+    val preview = if (previewMode == CouiPreviewMode.FirstRun) rememberCouiFirstRunPreview(state) else null
+    val readOnly = previewMode == CouiPreviewMode.FirstRun
     val context = LocalContext.current
     // 摘要按真实偏好和系统事实异步读取；切号、换车与返回系统授权页都会作废旧结果。
     var backgroundSummary by remember(state.demo, state.accountEpoch, state.vehicleEpoch, state.currentAccountId, state.selectedVin) {
@@ -406,9 +409,12 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     }
     LaunchedEffect(state.demo, state.accounts, state.accountEpoch, state.vehicleEpoch,
         state.currentAccountId, state.selectedVin, state.updatedAt, profileStatusRevision) {
-        backgroundSummary = withContext(Dispatchers.IO) { readProfileBackgroundSnapshot(context, state) }
+        if (!readOnly) backgroundSummary = withContext(Dispatchers.IO) { readProfileBackgroundSnapshot(context, state) }
     }
     val showAppSettingsState = remember { mutableStateOf(false) }
+    fun openAccountSettings() {
+        if (readOnly) onOpen("accounts") else showAppSettingsState.value = true
+    }
     // 手势独立于业务请求，慢接口不再无限锁住页面滚动。
     var profileBusy by remember { mutableStateOf(false) }
     var profileRefreshToken by remember { mutableIntStateOf(0) }
@@ -423,17 +429,21 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     val (profilePulling, onProfileRefresh) = rememberCouiPullRefresh(profileBusy) { profileRefreshToken++ }
     // 统计格明细：直接在当前「我的」页弹底部面板，不走路由（用户反馈：不要跳新页面再弹）。
     var socialKind by remember { mutableStateOf<String?>(null) }
-    val home = state.obj("vehicle_home")
-    val analyse = state.obj("analyse")
+    val home = preview?.home ?: state.obj("vehicle_home")
+    val analyse = preview?.analyse ?: state.obj("analyse")
     val integral = state.obj("integral_total")
-    val user = state.obj("user_info")
+    val user = preview?.user ?: state.obj("user_info")
     // 顶栏右侧：用户要求只保留三颗（消息通知 / 主题 / APP 设置），消息仍然有未读才出现。
     val topBar = rememberCouiCommonTopBarState()
     CouiPage(title = stringResource(R.string.coui_me), modifier = modifier,
         refreshing = profilePulling,
-        onRefresh = onProfileRefresh,
-        actions = { CouiCommonTopBarActions(state = state, bar = topBar) },
+        onRefresh = onProfileRefresh.takeUnless { readOnly },
+        actions = {
+            if (readOnly) CouiPreviewAccountAction { onOpen("accounts") }
+            else CouiCommonTopBarActions(state = state, bar = topBar)
+        },
         overlays = {
+        if (!readOnly) {
         CouiCommonTopBarSheets(
             state = state,
             repository = repository,
@@ -464,14 +474,16 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        }
     }) {
+        if (readOnly) item("preview_notice") { CouiPreviewNotice(previewMode) }
         if (state.demo) item(key = "me_demo") {
             TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp))
         }
         // ---- 用户属性卡（按实际页面 1:1）----
         // 结构：主题浅色「智能服务」胶囊 + 到期天数 / 头像 + SVIP 昵称 + 签名 + 「任务」按钮 /
         //       3×2 统计格（积分·签到·碳贡献 / 发帖·关注·粉丝）/ 右下角皇冠水印。
-        if (account != null) item("user_card") {
+        if (account != null || readOnly) item("user_card") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     // 官方浅主题容器，文字跟随明暗色板
@@ -495,9 +507,9 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                         val serviceVehicle = service.optJSONArray("serviceRechargeVehicleList")?.couiObjects()
                             ?.firstOrNull { it.optString("vinNo") == state.selectedVin }
                             ?: service.optJSONArray("serviceRechargeVehicleList")?.couiObjects()?.firstOrNull()
-                        val endDate = serviceVehicle?.couiText("rechargeEndDate", "rechargeEndTime", fallback = "")
+                        val endDate = if (readOnly) java.time.LocalDate.now().plusDays(180).toString() else serviceVehicle?.couiText("rechargeEndDate", "rechargeEndTime", fallback = "")
                             ?.take(10).orEmpty()
-                        val daysLeft = historyNumber(serviceVehicle?.opt("lastUseDate"))?.toInt() ?: daysBetween(endDate)
+                        val daysLeft = if (readOnly) 180 else historyNumber(serviceVehicle?.opt("lastUseDate"))?.toInt() ?: daysBetween(endDate)
                         Text(
                             text = if (endDate.isBlank()) stringResource(R.string.me_service_none)
                             else stringResource(R.string.me_service_expiry, daysLeft, endDate),
@@ -538,6 +550,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                         // 之前用默认 Button，尺寸跟整行一样高、把昵称挤成一列（用户反馈太长）。
                         SmallSecondaryButton(
                             text = stringResource(R.string.me_tasks),
+                            enabled = !readOnly,
                             onClick = { onOpen("tasks") },
                         )
                     }
@@ -551,7 +564,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                                 integral.couiText("integralTotal", "availableIntegralTotal", fallback = "—")
                             }, "", "integral"),
                         ProfileStatCell(stringResource(R.string.coui_sign_days),
-                            state.obj("signin_count").couiText("signCount", "count", fallback = "—"),
+                            if (readOnly) "16" else state.obj("signin_count").couiText("signCount", "count", fallback = "—"),
                             stringResource(R.string.coui_unit_day), "signin"),
                         ProfileStatCell(stringResource(R.string.coui_green),
                             home.couiText("greenContribution", "green", fallback = "—"),
@@ -580,7 +593,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                             rowStats.forEach { cell ->
                                 Column(
                                     Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                        .clickable { socialKind = cell.kind }
+                                        .clickable(enabled = !readOnly) { socialKind = cell.kind }
                                         .padding(vertical = 2.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
@@ -602,7 +615,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
         // ---- 骑行分析卡 ----
         item("ride_analyse") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().clickable { onOpen("ride") }.padding(16.dp),
+                Column(Modifier.fillMaxWidth().clickable(enabled = !readOnly) { onOpen("ride") }.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         Column(Modifier.weight(1f)) {
@@ -661,7 +674,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
         // ---- 电池信息卡 ----
         item("battery_card") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().clickable { onOpen("battery_history") }.padding(16.dp),
+                Column(Modifier.fillMaxWidth().clickable(enabled = !readOnly) { onOpen("battery_history") }.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         Column(Modifier.weight(1f)) {
@@ -671,20 +684,24 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                             tint = COUITheme.colorScheme.labelTertiary)
                     }
                     // 与旧版 healthPair 一致：只展示本机历史反解容量与手填整包规格的成对结果。
-                    CouiBatteryHealthPair(repository, state)
+                    if (readOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        BatteryStat(stringResource(R.string.cb_health), "96.5", "%", Modifier.weight(1f))
+                        BatteryStat(stringResource(R.string.cb_capacity), "38.6", "Ah", Modifier.weight(1f))
+                    } else CouiBatteryHealthPair(repository, state)
                 }
             }
         }
-        state.vehicle?.let { vehicle ->
+        (preview?.vehicle ?: state.vehicle)?.let { vehicle ->
             item("vehicle_props") { CouiVehiclePropertiesCard(vehicle, home) }
         }
         item("background_card") {
             CouiProfileBackgroundCard(
-                guard = backgroundSummary.guard,
-                tasks = backgroundSummary.tasks,
-                notifications = backgroundSummary.notifications,
-                notificationsAllowed = backgroundSummary.notificationsAllowed,
+                guard = if (readOnly) CouiProfileSummary.guard(CouiProfileSummary.GuardFacts(background = true, scheduled = true)) else backgroundSummary.guard,
+                tasks = if (readOnly) CouiProfileSummary.tasks(false) else backgroundSummary.tasks,
+                notifications = if (readOnly) CouiProfileSummary.notifications(listOf(true, true, false)) else backgroundSummary.notifications,
+                notificationsAllowed = if (readOnly) true else backgroundSummary.notificationsAllowed,
                 onOpen = onOpen,
+                interactive = !readOnly,
             )
         }
         // ---- 登录与账号卡（原版 devCard）----
@@ -714,7 +731,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                         title = stringResource(R.string.coui_login_credential),
                         summary = state.account?.let { maskToken(it.token) } ?: stringResource(R.string.me_token_missing),
                         chip = null,
-                        onClick = { showAppSettingsState.value = true },
+                        onClick = ::openAccountSettings,
                     )
                     // 用户要求不显示账号 ID：这一行改成账号名（用户名）。
                     BgEntryRow(
@@ -723,11 +740,11 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                         summary = state.account?.let { homeAccountLabel(it, state, state.accounts.indexOfFirst { a -> a.id == it.id }) }
                             ?: stringResource(R.string.home_settings_pending),
                         chip = null,
-                        onClick = { showAppSettingsState.value = true },
+                        onClick = ::openAccountSettings,
                     )
                     Button(
                         // 用户要求：APP 设置改成底部面板，不再跳整页。
-                        onClick = { showAppSettingsState.value = true },
+                        onClick = ::openAccountSettings,
                         modifier = Modifier.fillMaxWidth(),
                         minHeight = 44.dp,
                         colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
@@ -737,6 +754,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                     ) { Text(stringResource(R.string.me_open_settings), style = COUITheme.textStyles.bodyM) }
                     Button(
                         onClick = { onOpen("cache") },
+                        enabled = !readOnly,
                         modifier = Modifier.fillMaxWidth(),
                         minHeight = 44.dp,
                         colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
@@ -747,6 +765,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                     // 原版 devCard 的第三颗按钮是「应用日志」（rawlist）。
                     Button(
                         onClick = { onOpen("logs") },
+                        enabled = !readOnly,
                         modifier = Modifier.fillMaxWidth(),
                         minHeight = 44.dp,
                         colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
@@ -757,7 +776,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                 }
             }
         }
-        item("app_update") { CouiUpdateCard() }
+        item("app_update") { CouiUpdateCard(checkOnly = readOnly) }
     }
 }
 

@@ -166,10 +166,14 @@ fun CouiHomePage(
     externalDevices: ExternalDevicesState = ExternalDevicesState(),
 ) {
     val context = LocalContext.current
+    val preview = rememberCouiFirstRunPreview(state)
+    val previewMode = state.previewMode
+    val readOnly = previewMode != CouiPreviewMode.None
     // 主题/深色偏好与「我的」页共用同一份 coui_ui，避免两处开关不同步。
     val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
     val scope = rememberCoroutineScope()
-    val locationVisibility = rememberCouiMapVisibility("home", listOf("home"))
+    val locationVisibility = if (readOnly) CouiMapVisibility(shown = false, ready = false, busy = false, toggle = {})
+        else rememberCouiMapVisibility("home", listOf("home"))
     val uiRevision = rememberUiPrefsRevision()
     val displayMode = remember(preferences, uiRevision) {
         preferences.getString("acc_mode", "separate").orEmpty()
@@ -177,10 +181,10 @@ fun CouiHomePage(
     val appFeedback = LocalCouiAppFeedback.current
     val snackbar = appFeedback ?: remember { SnackbarHostState() }
     val homeReply = state.responses["vehicle_home"]?.takeIf { it.ok }
-    val home = homeReply?.obj() ?: JSONObject()
-    val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj() ?: JSONObject()
-    val ride = state.responses["ride_home"]?.takeIf { it.ok }?.obj() ?: JSONObject()
-    val vehicle = state.vehicle
+    val home = preview?.home ?: homeReply?.obj() ?: JSONObject()
+    val battery = preview?.battery ?: state.responses["battery_info"]?.takeIf { it.ok }?.obj() ?: JSONObject()
+    val ride = preview?.ride ?: state.responses["ride_home"]?.takeIf { it.ok }?.obj() ?: JSONObject()
+    val vehicle = preview?.vehicle ?: state.vehicle
     val account = state.account
     val owner = state.accounts.firstOrNull { it.id == vehicle?.ownerAccountId }
     val identity = homeIdentity(state)
@@ -192,7 +196,7 @@ fun CouiHomePage(
     val soc = homeNumber(home, "bmssoc")?.takeIf { it in 0.0..100.0 }
     val voltage = homeNumber(battery, "voltage", "bmsVoltage")?.takeIf { it > 0 }
         ?: homeNumber(home, "voltage", "bmsVoltage")?.takeIf { it > 0 }
-    val displayScale = rememberCouiBatteryScale(state)
+    val displayScale = if (readOnly) 1 else rememberCouiBatteryScale(state)
     val rawCurrent = homeNumber(battery, "current")
     val current = batteryDisplayValue(rawCurrent, "a", displayScale)
     // ---- 充电卡口径（原版 MODEL.powerWatt / currentAmp / chargeState）----
@@ -227,8 +231,9 @@ fun CouiHomePage(
             catch (_: Exception) { regeoAddress = "" }
         }
     }
-    val nearby = rememberCouiNearbyVehicle(state, repository, hidden = locationVisibility.ready && !locationVisibility.shown && active)
-    val locationText = if (!locationVisibility.shown) nearby.rssi?.let {
+    val nearby = if (readOnly) null else rememberCouiNearbyVehicle(state, repository, hidden = locationVisibility.ready && !locationVisibility.shown && active)
+    val locationText = if (preview != null) stringResource(R.string.coui_preview_location)
+    else if (!locationVisibility.shown) nearby?.rssi?.let {
         stringResource(R.string.cui_home_nearby_present)
     } ?: stringResource(R.string.cp_location_hidden)
     else regeoAddress.ifBlank { address }.ifBlank {
@@ -241,6 +246,7 @@ fun CouiHomePage(
     var styleChoice by remember(identity) { mutableStateOf<CouiVehicleStyle.Style?>(null) }
     var styleResolved by remember(identity) { mutableStateOf(false) }
     LaunchedEffect(identity, styleRevision, officialAssets) {
+        if (preview != null) return@LaunchedEffect
         val target = vehicle ?: return@LaunchedEffect
         styleChoice = withContext(Dispatchers.IO) {
             runCatching { CouiVehicleStyle.resolve(context, target.vin, officialAssets) }.getOrNull()
@@ -248,7 +254,7 @@ fun CouiHomePage(
         styleResolved = true
     }
     LaunchedEffect(identity, styleRevision, state.updatedAt, active) {
-        try { if (active) syncCouiWidgetCar(context, state) { repository.state.value } }
+        try { if (active && !readOnly) syncCouiWidgetCar(context, state) { repository.state.value } }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* 图片失败不影响首页，后续样式变化可重试。 */ }
     }
@@ -276,13 +282,13 @@ fun CouiHomePage(
     var appSettingsSheet by remember(repository) { mutableStateOf(false) }
     // 未读数决定顶栏消息角标是否出现：冷启动时 uid 可能还没就绪，这里在身份就绪后补拉一次，
     // 保证「有未读就一定出现图标 + 数量」（用户要求）。
-    LaunchedEffect(identity) { runCatching { repository.call("msg_unread") } }
+    LaunchedEffect(identity) { if (preview == null) runCatching { repository.call("msg_unread") } }
     // 上次充电来自本机原生的完整充电账本（ChargeLog），不是云端接口字段。
     // 充电账本全量读取（进行中的段 + 已结束的段），供「正在充电」卡与两个面板共用。
     // 跟着车况刷新一起重读：充电采样由原生服务持续写入，不重读面板里的曲线就不动了。
     var chargeLedger by remember(repository, identity, state.demo) { mutableStateOf(ChargeLedger()) }
     LaunchedEffect(identity, state.demo, state.updatedAt, charging) {
-        if (vehicle == null || state.demo) return@LaunchedEffect
+        if (vehicle == null || state.demo || readOnly) return@LaunchedEffect
         val ledger = withContext(Dispatchers.IO) {
             runCatching {
                 val captured = NativeStore.snapshot(context)
@@ -295,8 +301,11 @@ fun CouiHomePage(
     var chargeSheet by remember(identity) { mutableStateOf(false) }
     var chargeHistorySheet by remember(identity) { mutableStateOf(false) }
     var openHistoryAfterChargeSheet by remember(identity) { mutableStateOf(false) }
-    val rangeSnapshot = rememberCouiRangeSnapshot(state, chargeLedger)
-    var heroMetric by remember(preferences) { mutableStateOf(CouiHomeInteractionPolicy.metric(preferences.getString("hero_metric", "voltage"))) }
+    val rangeDisplay = if (preview != null) CouiRangeDisplay(preview.remainingKm, low = false, empty = false)
+        else if (readOnly) CouiRangeStore.snapshot(state, chargeLedger, CouiRangePreferences()).display
+        else rememberCouiRangeSnapshot(state, chargeLedger).display
+    var heroMetric by remember(preferences, preview) { mutableStateOf(if (preview != null) "range"
+        else CouiHomeInteractionPolicy.metric(preferences.getString("hero_metric", "voltage"))) }
     var versionTaps by remember(identity) { mutableStateOf(CouiVersionTapState()) }
     var speedLimitRequest by remember(identity) { mutableStateOf<List<String>?>(null) }
     var enablingSpeedLimit by remember(identity) { mutableStateOf(false) }
@@ -304,7 +313,7 @@ fun CouiHomePage(
     val latestActive by rememberUpdatedState(active)
     val latestBusy by rememberUpdatedState(busy)
     val haptic = rememberCouiHaptic()
-    val openGaugeFromArt: (() -> Unit)? = if (active && !busy && vehicle != null && account != null && !state.demo) {
+    val openGaugeFromArt: (() -> Unit)? = if (active && !readOnly && !busy && vehicle != null && account != null && !state.demo) {
         {
             val current = repository.state.value
             // 导航也重新验身份：旧车图、旧账号或失活首页的迟到 UP 不得打开新车辆仪表。
@@ -335,7 +344,7 @@ fun CouiHomePage(
 
     /** 从 tires 结果里取一条轮子读数；缺 pressure 就不画那个气泡（原版同样 return ''）。 */
     fun tireRow(pos: String): TireReading? {
-        val root = state.responses["tire_monitor"]?.takeIf { it.ok }?.data
+        val root = preview?.tires ?: state.responses["tire_monitor"]?.takeIf { it.ok }?.data
         // 真实响应的数组叫 realTimeData；wheels / tireList 是早期猜测，留作兜底。
         val wheels = when (root) {
             is JSONObject -> root.optJSONArray("realTimeData")
@@ -363,13 +372,13 @@ fun CouiHomePage(
         finally { selecting = false }
     }
     fun refresh() {
-        if (busy) return
+        if (busy || preview != null) return
         scope.launch { doRefresh() }
     }
     // 统一 helper 负责令牌、跨帧翻转和等待空闲；业务 busy 不再直接驱动手势状态。
     val (refreshing, onPullRefresh) = rememberCouiPullRefresh(busy) { refresh() }
     fun confirm(command: HomeCommand) {
-        if (preparingConfirmation || confirmation != null || vehicle == null || account == null) return
+        if (readOnly || preparingConfirmation || confirmation != null || vehicle == null || account == null) return
         if (!CouiRemoteControlPolicy.evaluate(vehicle.vin, repository.controlRequests.value).allows(command.action)) return
         val epoch = localIdentityEpoch
         preparingConfirmation = true
@@ -417,7 +426,7 @@ fun CouiHomePage(
     val anomalyCount = homeAnomalies(home, state, seatVisibility.hidesStatus).size
     // 只为实际出现的动作预留空间，车名尽量展开，且不会覆盖通知按钮。
     // 尺寸跟随 COUI 组件常量，不能把 40dp 按钮误算成 48dp。
-    val actionSlots = 3 + (if (anomalyCount > 0) 1 else 0)
+    val actionSlots = if (preview != null) 1 else 3 + (if (anomalyCount > 0) 1 else 0)
     val titleActionInset = 16.dp + IconButtonDefaults.MinWidth * actionSlots +
         TopAppBarDefaults.ActionItemSpacing * (actionSlots - 1)
     // semantics 的 lambda 不是 @Composable，stringResource 必须先在外面取好再塞进去。
@@ -454,7 +463,7 @@ fun CouiHomePage(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Icon(COUIIcons.ExpandMore, null, Modifier.size(20.dp),
+                    if (preview == null) Icon(COUIIcons.ExpandMore, null, Modifier.size(20.dp),
                         tint = COUITheme.colorScheme.labelSecondary)
                 }
             }
@@ -462,8 +471,11 @@ fun CouiHomePage(
         snackbarHostState = snackbar.takeIf { appFeedback == null },
         // 首页三页（爱车 / 车辆设置 / 我的）都要能下拉刷新：爱车刷云端车况，另外两页刷各自的数据。
         refreshing = refreshing,
-        onRefresh = onPullRefresh,
+        onRefresh = onPullRefresh.takeUnless { preview != null },
         actions = {
+            if (preview != null) {
+                CouiPreviewAccountAction { onOpen("accounts") }
+            } else {
             // 消息入口常驻；未读数只控制角标。异常入口仍按实际车况显示。
             if (anomalyCount > 0) {
                 HomeBadgedIcon(icon = COUIIcons.Report, count = anomalyCount,
@@ -476,6 +488,7 @@ fun CouiHomePage(
             }
             IconButton(onClick = { appSettingsSheet = true }) {
                 Icon(COUIIcons.Settings, stringResource(R.string.home_topbar_settings))
+            }
             }
         },
         overlays = {
@@ -777,10 +790,11 @@ fun CouiHomePage(
             }
         },
     ) {
+        if (readOnly) item(key = "preview_notice") { CouiPreviewNotice(previewMode) }
         if (state.demo) item(key = "demo_label") {
             TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
         }
-        if (account == null) {
+        if (account == null && preview == null) {
             item(key = "account_empty") {
                 EmptyState(
                     title = stringResource(R.string.home_no_account), subtitle = stringResource(R.string.home_no_account_hint),
@@ -869,6 +883,10 @@ fun CouiHomePage(
                                 val heroStyle = styleChoice
                                 val bitmap = image
                                 when {
+                                    preview != null -> androidx.compose.foundation.Image(
+                                        androidx.compose.ui.res.painterResource(R.drawable.widget_car_preview), vehicleName,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
                                     !styleResolved || imageLoading -> CompProgressIndicator(
                                         type = CompProgressIndicatorType.LargeWithTextVertical,
                                         text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f),
@@ -904,14 +922,14 @@ fun CouiHomePage(
                                     }
                                 }
                                 val showRange = heroMetric == "range"
-                                val shownValue = if (showRange) rangeSnapshot.display.value else voltage
+                                val shownValue = if (showRange) rangeDisplay.value else voltage
                                 val metricLabel = stringResource(if (showRange) R.string.crp_title else R.string.home_voltage)
                                 Column(
                                     modifier = Modifier.align(Alignment.CenterEnd)
                                         .widthIn(max = readoutWidth)
                                         .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
+                                        .clickable(enabled = !readOnly) {
                                             heroMetric = CouiHomeInteractionPolicy.nextMetric(heroMetric)
                                             preferences.edit().putString("hero_metric", heroMetric).apply()
                                         }.padding(vertical = 4.dp)
@@ -925,16 +943,16 @@ fun CouiHomePage(
                                         Text(metricLabel, style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         val rangeText = when {
-                                            showRange && rangeSnapshot.display.empty -> stringResource(R.string.cb_depleted)
-                                            showRange && rangeSnapshot.display.low -> stringResource(R.string.cb_reserve)
+                                            showRange && rangeDisplay.empty -> stringResource(R.string.cb_depleted)
+                                            showRange && rangeDisplay.low -> stringResource(R.string.cb_reserve)
                                             shownValue != null -> homeFormat(shownValue, if (showRange) 0 else 1)
                                             else -> "—"
                                         }
                                         Row(verticalAlignment = Alignment.Bottom) {
                                             Text(rangeText, style = if (rangeText.length > 5) COUITheme.textStyles.headlineS else COUITheme.textStyles.displayS,
-                                                color = if (shownValue != null || showRange && (rangeSnapshot.display.low || rangeSnapshot.display.empty))
+                                                color = if (shownValue != null || showRange && (rangeDisplay.low || rangeDisplay.empty))
                                                     COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelTertiary, maxLines = 1)
-                                            if (shownValue != null && !(showRange && (rangeSnapshot.display.low || rangeSnapshot.display.empty))) {
+                                            if (shownValue != null && !(showRange && (rangeDisplay.low || rangeDisplay.empty))) {
                                                 Text(if (showRange) "km" else stringResource(R.string.home_unit_v),
                                                     style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
                                                     modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
@@ -946,8 +964,9 @@ fun CouiHomePage(
                             // 胎压独占预留带；无读数时不留空白，单轮时仍保留对应左右位置。
                             // 原版胎压气泡是可点的：点开就是该轮的压力/温度历史曲线。
                             // 这里两个气泡都进同一个「胎压监测」页（页面里按前后轮分组看）。
-                            if (front != null) TireBubble(front, Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp)) { onOpen("tire") }
-                            if (rear != null) TireBubble(rear, Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp)) { onOpen("tire") }
+                            val openTire: (() -> Unit)? = if (readOnly) null else ({ onOpen("tire") })
+                            if (front != null) TireBubble(front, Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp), openTire)
+                            if (rear != null) TireBubble(rear, Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp), openTire)
                         }
                         // 第一笔 SOC 还没到时保留位置，但不把未知误画成 0%。
                         Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
@@ -972,7 +991,7 @@ fun CouiHomePage(
             }
         }
         if (topTip != null) item(key = "app_update_tip") { topTip() }
-        if (account != null && vehicle != null) {
+        if ((account != null || preview != null) && vehicle != null) {
             item(key = "vehicle_controls") {
                 // 三键车控：寻车（短按普通 / 长按高声）、开关锁（按当前状态二选一）、开坐垫。
                 // 不再显示「车辆控制」标题和「部分操作需…」说明（用户明确要求去掉）。
@@ -983,7 +1002,7 @@ fun CouiHomePage(
                     HomeControlButton(
                         title = stringResource(hornCommand.title),
                         icon = hornCommand.icon,
-                        enabled = hornCommand.allowed,
+                        enabled = !readOnly && hornCommand.allowed,
                         onClick = { confirm(hornCommand) },
                         onLongClick = { confirm(loudCommand) },
                         modifier = Modifier.weight(1f),
@@ -991,20 +1010,20 @@ fun CouiHomePage(
                     HomeControlButton(
                         title = stringResource(lockCommand.title),
                         icon = lockCommand.icon,
-                        enabled = lockCommand.allowed,
+                        enabled = !readOnly && lockCommand.allowed,
                         onClick = { confirm(lockCommand) },
                         modifier = Modifier.weight(1f),
                     )
                     if (!seatVisibility.hidesOpenAction) HomeControlButton(
                         title = stringResource(seatCommand.title),
                         icon = seatCommand.icon,
-                        enabled = seatCommand.allowed,
+                        enabled = !readOnly && seatCommand.allowed,
                         onClick = { confirm(seatCommand) },
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
-            if (externalDevices.telemetryDevice != null) item(key = "external_device") {
+            if (!readOnly && externalDevices.telemetryDevice != null) item(key = "external_device") {
                 CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
             }
@@ -1018,7 +1037,7 @@ fun CouiHomePage(
                 // 版式（用户指定）：算得出预计时间时，标题只放「预计 明天 01:34 充满」，
                 // 「充电中，已充时间 X」整句下沉为描述；算不出来时标题回到「充电中」。
                 val charged = chargedForMinutes?.let { homeDuration(it) }
-                val title = eta?.atMs?.let { stringResource(R.string.home_charge_eta_sub, chargeClock(it)) }
+                val title = (preview?.eta ?: eta?.atMs)?.let { stringResource(R.string.home_charge_eta_sub, chargeClock(it)) }
                     ?: stringResource(R.string.home_charging)
                 val subtitle = charged?.let { stringResource(R.string.home_charge_charging_sub, it) }
                     ?: stringResource(R.string.home_charge_charging_sub_plain)
@@ -1028,12 +1047,11 @@ fun CouiHomePage(
                     powerW = chargePowerW,
                     tempC = batteryTemp,
                     currentA = chargeCurrentA,
-                    onClick = { chargeSheet = true },
+                    onClick = if (readOnly) null else ({ chargeSheet = true }),
                 )
             }
             // ---- 车辆位置 + 最近骑行：原版 .duo 双列卡 ----
             item(key = "duo") {
-                val ride = state.obj("ride_home")
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 val cardWidth = ((maxWidth - 12.dp) / 2).coerceAtLeast(0.dp)
                 Row(
@@ -1059,7 +1077,7 @@ fun CouiHomePage(
                         modifier = Modifier.weight(1f),
                         visibility = locationVisibility,
                         // 原版未揭开时先显示位置；揭开后才能进入大地图。
-                        onClick = { if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() },
+                        onClick = if (readOnly) null else ({ if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() }),
                     )
                     // 真实字段名：vehicle_home 给 rideMileageMonth / avgVelocityMonth，
                     // ride_home 给 rideMileageDay / lastRideMileage / lastRidingTimeUnitMinute。
@@ -1074,24 +1092,24 @@ fun CouiHomePage(
                         // ride_month 的 mileages[]/ridingTimes[] 是按天的最近记录（原版 rm.days 来源）。
                         days = homeRideDays(ride),
                         modifier = Modifier.weight(1f),
-                        onClick = { onOpen("ride") },
+                        onClick = if (readOnly) null else ({ onOpen("ride") }),
                     )
                 }
                 }
             }
-            if (!charging && state.vehicle != null) item(key = "last_charge") {
+            if (!readOnly && !charging && state.vehicle != null) item(key = "last_charge") {
                 CouiRecentChargeCard(repository, state, chargeLedger, onOpenHistory = { chargeHistorySheet = true })
             }
             // 页脚只显示版本和更新时间，刷新沿用顶栏入口。
             item(key = "home_footer") {
-                val updated = homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
+                val updated = preview?.updatedAt ?: homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
                 val footer = buildList {
                     // 「演示模式」顶部已有 TagView，页脚不再重复写一次。
                     add("V" + BuildConfig.VERSION_NAME)
                     updated?.let { add(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) + " " + stringResource(R.string.home_updated)) }
                 }.joinToString("  ·  ")
                 Text(footer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
-                    .clickable(enabled = state.vehicle != null && !state.demo) {
+                    .clickable(enabled = !readOnly && state.vehicle != null && !state.demo) {
                         val tapped = CouiHomeInteractionPolicy.versionTap(versionTaps, android.os.SystemClock.elapsedRealtime())
                         versionTaps = tapped.first
                         if (tapped.second) speedLimitRequest = homeIdentity(state)
@@ -1378,12 +1396,12 @@ private fun HomeLocationCard(
     latLng: Pair<Double, Double>?,
     modifier: Modifier = Modifier,
     visibility: CouiMapVisibility,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     HomeCardBox(modifier = modifier, onClick = onClick) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             HomeCardHead(COUIIcons.Location, title) {
-                CouiMapPrivacyButton(visibility = visibility, track = false, modifier = Modifier.size(24.dp), compact = true)
+                if (onClick != null) CouiMapPrivacyButton(visibility = visibility, track = false, modifier = Modifier.size(24.dp), compact = true)
             }
             // 真实瓦片底图（原版 .mapbox 用 Leaflet + 高德瓦片）。
             // 有坐标就画地图，坐标缺失才退回文字占位。
@@ -1443,7 +1461,7 @@ private fun HomeRideCard(
     avgSpeed: Double?,
     days: List<Pair<String, Double>> = emptyList(),
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     HomeCardBox(modifier = modifier, onClick = onClick) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
