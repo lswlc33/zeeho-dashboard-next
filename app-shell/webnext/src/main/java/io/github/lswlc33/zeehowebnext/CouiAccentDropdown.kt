@@ -28,6 +28,29 @@ internal fun CouiAccentDropdown(accentKey: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
+internal fun CouiVehicleThemeDropdown(themeKey: String, onSelect: (String) -> Unit) {
+    val selectedKey = if (themeKey == VEHICLE_THEME_NINEBOT) VEHICLE_THEME_NINEBOT else VEHICLE_THEME_GEOMETRY
+    WindowDropdownPreference(
+        title = stringResource(R.string.home_theme_vehicle),
+        entry = DropdownEntry(listOf(
+            DropdownItem(
+                text = stringResource(R.string.home_theme_geometry),
+                selected = selectedKey == VEHICLE_THEME_GEOMETRY,
+                onClick = { onSelect(VEHICLE_THEME_GEOMETRY) },
+            ),
+            DropdownItem(
+                text = stringResource(R.string.home_theme_ninebot),
+                selected = selectedKey == VEHICLE_THEME_NINEBOT,
+                onClick = { onSelect(VEHICLE_THEME_NINEBOT) },
+            ),
+        )),
+    )
+}
+
+internal const val VEHICLE_THEME_GEOMETRY = "geometry"
+internal const val VEHICLE_THEME_NINEBOT = "ninebot"
+
+@Composable
 private fun AccentSwatch(key: String, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = androidx.compose.ui.Alignment.Center) {
         // Monet 没有固定色值：必须显示系统色板的当前主色，而不是"当前生效"的强调色
