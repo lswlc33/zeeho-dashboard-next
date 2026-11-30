@@ -68,7 +68,7 @@ const boundaries = put('AccountNameBoundaries.kt',String.raw`package io.github.l
 import android.content.Context
 import org.json.JSONObject
 internal object BuildConfig {const val DEBUG=true}
-internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;
+internal object R {object string {const val coui_repository_vehicle_list_unavailable=9001;const val coui_repository_vehicle_write_paused=9002;const val coui_demo_readonly=1;const val coui_no_data=2;
  const val cauth_cancelled=3;const val cauth_already_running=4;const val cauth_timeout=5
  const val cauth_expired=6;const val cauth_vehicle_failed=7;const val cauth_identity_failed=8;const val cauth_identity_mismatch=9
  const val coui_control_pending=10;const val coui_control_timeout=11
@@ -81,6 +81,8 @@ internal object ApiClient {
 }
 internal class CouiMigrationFailure(val reason:String):Exception(reason)
 internal data class CouiMigrationPlan(val accounts:List<CouiAccount>,val active:String,val selectedVin:String)
+// Full ZIP selection mapping is checked by the production migration contracts.
+internal object CouiFullMigration {fun <T> mergeSelection(plan:CouiMigrationPlan,merged:T):T=merged}
 internal class CouiMigrationReport
 internal object CouiMigrationStore {
  fun recover(c:Context){}

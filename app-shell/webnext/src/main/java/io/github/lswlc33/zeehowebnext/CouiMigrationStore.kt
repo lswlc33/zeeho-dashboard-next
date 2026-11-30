@@ -20,15 +20,18 @@ import java.util.UUID
 /** 凭据只存在私有暂存文件和内存，异常仅返回固定错误码，禁止打印源文档。 */
 internal class CouiMigrationFailure(val reason: String) : IOException(reason)
 internal data class CouiMigrationReport(val accounts: Int, val samples: Int, val charges: Int, val settings: Int,
-    val rides: Int = 0, val images: Int = 0, val retained: Int = 0, val inductive: Int = 0)
+    val rides: Int = 0, val images: Int = 0, val retained: Int = 0, val inductive: Int = 0,
+    val materials: Int = 0, val retainedUploads: Int = 0, val retainedStyles: Int = 0)
 internal data class CouiMigrationPreview(val samples: Int = 0, val charges: Int = 0, val rides: Int = 0,
-    val images: Int = 0, val settings: Int = 0, val retained: Int = 0, val inductive: Int = 0, val rebind: Int = 0)
+    val images: Int = 0, val settings: Int = 0, val retained: Int = 0, val inductive: Int = 0, val rebind: Int = 0,
+    val materials: Int = 0, val retainedUploads: Int = 0, val retainedStyles: Int = 0)
 internal class CouiMigrationPlan(
     val accounts: List<CouiAccount>, val active: String, val selectedVin: String,
     val accountRows: List<JSONObject>, val panel: JSONObject, val preferences: JSONObject,
     val source: File?, val accountOnly: Boolean,
     val preview: CouiMigrationPreview = CouiMigrationPreview(), val bundleId: String = "",
     val preferenceSets: JSONObject = JSONObject(),
+    val vehicleMaterials: CouiFullMigration.VehicleMaterials = CouiFullMigration.VehicleMaterials(),
 ) : Closeable {
     override fun close() { source?.deleteRecursively() }
 }
@@ -81,16 +84,17 @@ internal object CouiMigrationStore {
         }
         if (accounts.isEmpty() && pool == null && panel.optString("zeeho.session.cleared.v1") != "1") {
             val session = panel.optString("zeeho.session.v1").takeIf { it.isNotBlank() }?.let { strictObject(it, 1024 * 1024) }
-            val token = session?.optString("token").orEmpty().ifBlank { prefs.optString("token") }
-            val uid = (session?.opt("profileUid") ?: session?.opt("uid") ?: prefs.opt("uid"))
-                .let(CouiCredentials::normalizeUid)
-            if (uid != null && token.isNotBlank()) accounts += CouiAccount("single", CouiCredentials.cleanToken(token), uid, "")
+            val legacy = AccountBackupCodec.legacySession(session?.toString(), prefs.optString("token"), prefs.optString("uid"))
+            if (legacy != null) accounts += CouiAccount("single", legacy.token, legacy.userid, "")
         }
         if (accounts.isNotEmpty()) validateAccounts(accounts)
         val active = pool?.optString("active").orEmpty().ifBlank { accounts.firstOrNull()?.id.orEmpty() }
         if (active.isNotEmpty() && accounts.none { it.id == active }) fail("SOURCE_INVALID")
         val selected = if (pool?.optString("mode") == "aggregate") pool.optString("aggregateVin") else
-            accountRows.firstOrNull { it.optString("id") == active }?.optString("vin").orEmpty()
+            accountRows.firstOrNull { it.optString("id") == active }?.optString("vin").orEmpty().ifBlank {
+                panel.optString("zeeho.session.v1").takeIf { it.isNotBlank() }?.let { strictObject(it, 1024 * 1024).optString("vin") }.orEmpty()
+                    .ifBlank { prefs.optString("vin") }
+            }
         if (selected.length > 128 || selected.any { it.code < 32 }) fail("SOURCE_INVALID")
         return CouiMigrationPlan(accounts, active, selected, accountRows, panel, prefs, stage, false)
     }
@@ -134,6 +138,17 @@ internal object CouiMigrationStore {
                     }
                     val pool = JSONObject(currentPool.toString()).put("v", 1).put("accounts", mergedRows).put("active", after.activeId)
                     if (!pool.has("mode")) pool.put("mode", runCatching { JSONObject(plan.panel.optString(AccountPool.KEY)).optString("mode", "separate") }.getOrDefault("separate"))
+                    if (plan.bundleId.isNotEmpty()) {
+                        pool.put("aggregateVin", after.selectedVin)
+                        for (i in 0 until mergedRows.length()) {
+                            val row = mergedRows.getJSONObject(i); val vehicles = JSONArray()
+                            after.vehicles.orEmpty().filter { it.ownerAccountId == row.optString("id") }.forEach { vehicle ->
+                                vehicles.put(JSONObject(vehicle.raw.toString()).put("vin", vehicle.vin).put("name", vehicle.name))
+                            }
+                            row.put("vehicles", vehicles)
+                            if (row.optString("id") == after.activeId) row.put("vin", after.selectedVin)
+                        }
+                    }
                     puts.put(AccountPool.KEY, pool.toString())
                     val prefChanges = preferencesFor(context, plan, pool)
                     val writes = LinkedHashMap<String, File>()
@@ -194,13 +209,18 @@ internal object CouiMigrationStore {
                         if (!storage.load().hasSameContentAs(after)) fail("WRITE_FAILED")
                         atomicWrite(File(transaction, "committed"), byteArrayOf(1))
                     } catch (failure: Exception) {
-                        try { restore(context, transaction, journal); finishTransaction(transaction) }
+                        try {
+                            CouiAccountRetention.beginRecovery(context)
+                            restore(context, transaction, journal)
+                            finishTransaction(transaction)
+                            CouiAccountRetention.completeRecovery(context)
+                        }
                         catch (_: Exception) { fail("RECOVERY_REQUIRED") }
                         throw failure
                     }
                     finishTransaction(transaction)
                     CouiMigrationReport(plan.accounts.size, samples, charges, puts.length() - 1 + prefChanges.values.sumOf { it.length() },
-                        extra.rides, extra.images, extra.retained, extra.inductive)
+                        extra.rides, extra.images, extra.retained, extra.inductive, extra.materials, extra.retainedUploads, extra.retainedStyles)
                 } catch (failure: Exception) {
                     if (!File(transaction, "journal.json").exists()) transaction.deleteRecursively()
                     throw failure
@@ -214,14 +234,19 @@ internal object CouiMigrationStore {
     }
     private fun recoverLocked(context: Context) {
         val transaction = File(context.noBackupFilesDir, TRANSACTION)
-        if (!transaction.exists()) return
-        if (Files.isSymbolicLink(transaction.toPath())) fail("RECOVERY_REQUIRED")
-        if (File(transaction, "committed").exists() || !File(transaction, "journal.json").exists()) {
-            finishTransaction(transaction); return
+        if (!transaction.exists()) {
+            try { CouiAccountRetention.completeRecovery(context) }
+            catch (_: Exception) { fail("RECOVERY_REQUIRED") }
+            return
         }
-        try { restore(context, transaction, strictObject(File(transaction, "journal.json"), 4 * 1024 * 1024)) }
-        catch (_: Exception) { fail("RECOVERY_REQUIRED") }
-        finishTransaction(transaction)
+        CouiAccountRetention.beginRecovery(context)
+        if (Files.isSymbolicLink(transaction.toPath())) fail("RECOVERY_REQUIRED")
+        try {
+            if (!File(transaction, "committed").exists() && File(transaction, "journal.json").exists())
+                restore(context, transaction, strictObject(File(transaction, "journal.json"), 4 * 1024 * 1024))
+            finishTransaction(transaction)
+            CouiAccountRetention.completeRecovery(context)
+        } catch (_: Exception) { fail("RECOVERY_REQUIRED") }
     }
     private fun finishTransaction(transaction: File) {
         // 恢复入口必须先撤销：即使清理备份时中断，也不能重放已结束的事务。
@@ -245,7 +270,7 @@ internal object CouiMigrationStore {
         if (!PanelStore.commit(context, JSONObject().put("puts", puts).put("removes", removes).toString())) fail("RECOVERY_REQUIRED")
         val prefs = journal.getJSONObject("prefs")
         for (name in prefs.keys()) {
-            if (name !in setOf("webnext_native", "coui_ui", "market_routes", "zeeho_cast", "zeeho_cast_learned")) fail("RECOVERY_REQUIRED")
+            if (name !in setOf("webnext_native", "coui_ui", "market_routes", "zeeho_cast", "zeeho_cast_learned", "coui_vehicle_style")) fail("RECOVERY_REQUIRED")
             applyPreferences(context.getSharedPreferences(name, 0), prefs.getJSONObject(name))
         }
     }

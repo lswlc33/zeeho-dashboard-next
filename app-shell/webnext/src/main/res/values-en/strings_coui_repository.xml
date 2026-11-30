@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="coui_repository_vehicle_list_unavailable">The vehicle list is temporarily unavailable. The last known list has been kept.</string>
+    <string name="coui_repository_vehicle_write_paused">The vehicle list is temporarily unavailable. The last known list has been kept, and vehicle writes are paused.</string>
+</resources>

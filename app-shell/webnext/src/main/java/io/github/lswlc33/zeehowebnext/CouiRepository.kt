@@ -218,7 +218,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 if (expectedAccountEpoch != null && (accountEpoch != expectedAccountEpoch || vehicleEpoch != expectedVehicleEpoch))
                     throw CouiMigrationFailure("MIGRATION_IDENTITY_CHANGED")
                 val before = withContext(Dispatchers.IO) { storage.load() }
-                val merged = CouiAccountStorage.mergeMigration(before, plan.accounts, plan.active, plan.selectedVin)
+                val merged = CouiFullMigration.mergeSelection(plan, CouiAccountStorage.mergeMigration(before, plan.accounts, plan.active, plan.selectedVin))
                 commitCouiState {
                     // 在任何落盘之前取消旧身份请求，禁止迟到的车况再写回当前会话。
                     advanceAccountLocked()
@@ -741,7 +741,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         } catch (_: Exception) {
             mutex.withLock {
                 if (currentLocked(frame, false) && (run == null || run == refreshEpoch)) {
-                    mutableState.value = mutableState.value.copy(error = "车辆列表暂不可达，已保留上次列表")
+                    mutableState.value = mutableState.value.copy(error = app.getString(R.string.coui_repository_vehicle_list_unavailable))
                 }
             }
         } finally {
@@ -808,7 +808,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                             unavailableRoutes += account.id
                             // 暂时断网不能删除用户选车；保留已验证列表，但车辆写入口保持关闭。
                             vehicles += old.vehicles.filter { it.ownerAccountId == account.id }
-                            error = if (currentAuthFailure) "部分账号登录态失效，请重新粘贴 token" else "车辆列表暂不可达，已保留上次列表，车辆写入暂停"
+                            error = if (currentAuthFailure) "部分账号登录态失效，请重新粘贴 token" else app.getString(R.string.coui_repository_vehicle_write_paused)
                         }
                     }
                     val merged = mergeVehicles(vehicles, old.accounts)

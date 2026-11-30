@@ -30,7 +30,7 @@ const navigationFiles = {
 const legends = {
   visibility: {
     VehicleSelected: '选择车辆后按眼睛按钮筛选：默认隐藏不可用的灰显行；展示全部时保留禁用原因。已有有效回读的只读信息保留，临时加载/保存不触发行消失。',
-    CustomKey: '沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，buttonTest 始终保留，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。',
+    CustomKey: '先应用 visibleInLayout；buttonTest 已移出布局，在所有车型和 demo 均不显示，原协议规则仍保留。其余布局可见条目沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。',
     Independent: '选择车辆后显示独立卡片，不属于分组行数；仍计入 PageModel.visibleCount。',
     ExternalDeviceFallback: '有车时在目录指定分组内；无车时 Page 的专用布局保留外设入口。无车专用布局不在 resolvePage 返回的计数中。',
   },
@@ -244,7 +244,7 @@ export function renderIndex(entries, { sourceDir = defaultSourceDir, resources =
     '## 再生成与输出契约',
     ['~~~bash', 'node tools/vehicle-settings-index.mjs', 'node tools/vehicle-settings-index.mjs --write',
       'node tools/vehicle-settings-index.mjs --check', 'node tools/vehicle-settings-index.mjs --json', '~~~'].join('\n'),
-    '- 默认向 stdout 输出完整 Markdown；--write 更新本文件；--check 只读比较当前生成结果与本文件，缺失或不一致以非零状态退出。\n' +
+    '- 默认向 stdout 输出完整 Markdown；--write 更新本文件；--check 只读比较当前生成结果与本文件，缺失或不一致以非零状态退出。文件 IO 受 OPS 约束的代理应使用默认 stdout 取得内容，再通过 OPS CAS 写回本文件。\n' +
       '- --json 输出一个 JSON 对象，含 schemaVersion、scope、summary、entries；entries 是生产 --catalog-json JSONL 逐行解析得到的完整对象，保持生产顺序和全部定义，包括 visibleInLayout=false 的保留项；不把离线资源数字当 APK ID。\n' +
       '- group 是实际展示组，businessGroup 是原 setting.group（无 setting 时为 null），visibleInLayout 是布局资格布尔值。summary.entries/settings 为完整库存；visibleEntries/visibleSettings/groupedEntries/hiddenEntries 区分展示与保留项，groups/activeGroups/byGroup 只统计活动展示组。schemaVersion 保持 1，以新增字段扩展。\n' +
       '- 可用 --source-dir <生产 domain 目录> 指定完整源目录。每次调用复用 ' + fixture + ' 的 compileVehicleSettingsContract({sourceDir})，仅编译一次，并 run([\'--catalog-json\']) 一次，finally 清理临时类。\n' +

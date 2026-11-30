@@ -27,4 +27,5 @@
     <string name="cm_recovery_required">迁移恢复尚未完成，副本已保留。请重新打开应用恢复，勿清除应用数据。</string>
     <string name="cm_identity_changed">检查期间账号或车辆已变化。本次导入已取消，请重新选择文件。</string>
     <string name="cm_migration_status">导入状态</string>
+    <string name="cm_material_counts">已启用车图与车模 %1$d 份 · 仅留档样式 %2$d 份 · 仅留档待上传任务 %3$d 项。旧素材缺少属主证明，仅私有留档，不自动启用或上传。</string>
 </resources>

@@ -1,0 +1,29 @@
+// Opt-in only. Run from app-shell: gradlew -I ../test/android-migration-e2e.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
+allprojects { project ->
+    if (project.path == ':webnext') project.plugins.withId('com.android.application') {
+        def probe = new File(project.rootDir.parentFile, 'test')
+        def generatedProbe = project.layout.buildDirectory.dir('generated/migrationE2eSrc')
+        def stageProbe = project.tasks.register('stageMigrationE2eInstrumentation', org.gradle.api.tasks.Sync) {
+            from(probe) { include 'CouiMigrationE2eInstrumentation.kt' }
+            into(generatedProbe)
+            includeEmptyDirs = false
+        }
+        project.android {
+            defaultConfig {
+                testApplicationId = 'io.github.lswlc33.zeehocoui.migrationprobe.test'
+                testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiMigrationE2eInstrumentation'
+            }
+            sourceSets.androidTest.java.setSrcDirs([generatedProbe])
+            sourceSets.androidTest.kotlin.setSrcDirs([generatedProbe])
+            sourceSets.androidTest.manifest.srcFile(new File(probe, 'android-migration-e2e-AndroidManifest.xml'))
+        }
+        project.tasks.configureEach { task ->
+            if (task.name in ['preDebugAndroidTestBuild', 'compileDebugAndroidTestJavaWithJavac', 'compileDebugAndroidTestKotlin']) {
+                task.dependsOn(stageProbe)
+            }
+        }
+        project.androidComponents.finalizeDsl { android ->
+            android.buildTypes.getByName('debug').applicationIdSuffix = '.migrationprobe'
+        }
+    }
+}

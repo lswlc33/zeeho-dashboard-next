@@ -32,11 +32,12 @@ private fun plan(source: File?, rows: List<CouiAccount>, panel: JSONObject = JSO
 
 
 private fun fullArchive(root: File, owner: CouiAccount, extra: Map<String, ByteArray> = emptyMap(), prefs: JSONObject = JSONObject(),
-    web: JSONObject = JSONObject().put("version",1).put("localStorage",JSONObject()).put("databases",JSONObject().put("zeeho-vehicle-style",JSONArray()).put("zeeho-wallmarket-uploads",JSONArray())), scopes: JSONArray = JSONArray()): File {
+    web: JSONObject = JSONObject().put("version",1).put("localStorage",JSONObject()).put("databases",JSONObject().put("zeeho-vehicle-style",JSONArray()).put("zeeho-wallmarket-uploads",JSONArray())), scopes: JSONArray = JSONArray(), panelValues: JSONObject = JSONObject()): File {
     val directory = File(root,"input-" + java.util.UUID.randomUUID()).apply { mkdirs() }
     val row = JSONObject().put("id", owner.id).put("uid", owner.userid).put("token", owner.token).put("label", "Synthetic fixture").put("vin", "VIN_FIXTURE")
     val panel = JSONObject().put(AccountPool.KEY, JSONObject().put("v",1).put("active",owner.id).put("mode","separate").put("accounts",JSONArray().put(row)).toString())
         .put("zeeho.synthetic.preference", "source")
+    for (key in panelValues.keys()) panel.put(key, panelValues.getString(key))
     val values = linkedMapOf("panel.json" to panel.toString().toByteArray(), "preferences.json" to prefs.toString().toByteArray(),
         "inductive.json" to "[]".toByteArray(), "ride-scopes.json" to scopes.toString().toByteArray(), "web-data.json" to web.toString().toByteArray())
     values.putAll(extra)
@@ -44,12 +45,12 @@ private fun fullArchive(root: File, owner: CouiAccount, extra: Map<String, ByteA
     for ((path,bytes) in values) sources[path] = File(directory,path).apply { parentFile.mkdirs();writeBytes(bytes) }
     return File(root,"archive-" + java.util.UUID.randomUUID() + ".zip").also { FullMigrationArchive.encodeFiles(sources,it,1) }
 }
-private fun syntheticPng(): ByteArray {
+private fun syntheticPng(red: Int = 0): ByteArray {
     val out=java.io.ByteArrayOutputStream();out.write(byteArrayOf(-119,80,78,71,13,10,26,10))
     fun chunk(name:String,data:ByteArray){val type=name.toByteArray();val crc=java.util.zip.CRC32().apply{update(type);update(data)}
         java.io.DataOutputStream(out).apply{writeInt(data.size);write(type);write(data);writeInt(crc.value.toInt())}}
     chunk("IHDR",java.nio.ByteBuffer.allocate(13).putInt(1).putInt(1).put(8).put(6).put(0).put(0).put(0).array())
-    val pixels=java.io.ByteArrayOutputStream();java.util.zip.DeflaterOutputStream(pixels).use{it.write(byteArrayOf(0,0,0,0,-1))}
+    val pixels=java.io.ByteArrayOutputStream();java.util.zip.DeflaterOutputStream(pixels).use{it.write(byteArrayOf(0,red.toByte(),0,0,-1))}
     chunk("IDAT",pixels.toByteArray());chunk("IEND",byteArrayOf());return out.toByteArray()
 }
 private fun typed(type: String, value: Any) = JSONObject().put("type",type).put("value",value)
@@ -285,6 +286,64 @@ fun main(args: Array<String>) {
         CouiMigrationStore.apply(context, migration, merged.snapshot, merged.ids, storage)
         check(!context.getSharedPreferences("coui_ui", 0).contains("theme_mode"))
     }
+    for (rollbackFails in listOf(false, true)) scenario(if (rollbackFails)
+        "post-save rollback failure closes authority until same-process recovery" else
+        "post-save marker failure restores disk cache proofs archives and clear tombstones") {
+        val context = Context(File(root, "post-save-" + rollbackFails)); val storage = CouiAccountStorage(context)
+        val local = account("local", "uid-A"); val incoming = account("incoming", "uid-B")
+        val vin = "VIN_FIXTURE"; val key = CouiAccountRetention.scopeKey(local.id, local.userid, vin)
+        val session = NativeStore.Session("", "", "", "", "", "", "", "", 0, 0)
+        session.accountId = local.id; session.token = local.token; session.uid = local.userid
+        session.vehicleAccountId = local.id; session.vehicleToken = local.token; session.vehicleUid = local.userid
+        NativeStore.setVehicleSession(context, session)
+        val proof = CouiAccountRetention.verified(local, listOf(vin)).copy(historyVins = listOf(vin, "VIN_PREVIOUS"))
+        storage.save(snapshot(local).copy(proofs = listOf(proof)))
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }.take(16)
+        File(context.filesDir, "battery/hist-" + hash + ".bin").apply { parentFile.mkdirs(); writeText("synthetic-frozen-payload") }
+        fixtureFile(File(context.filesDir, "charge-history"), local.id, local.userid, ledger(local.id, local.userid))
+        val retired = CouiAccountRetention.freeze(context, local, listOf(vin))
+        storage.save(storage.load().copy(retired = listOf(retired)))
+        CouiAccountRetention.clearScope(context, key, "chargeHistory")
+        val before = storage.load(); val bytesBefore = files(context.filesDir)
+        check(CouiAccountRetention.frozenFiles(context, key, "batteryHistory").single().readText() == "synthetic-frozen-payload")
+        val archive = fullArchive(root, incoming)
+        CouiFullMigration.plan(context, archive.inputStream()).use { p ->
+            val merged = CouiFullMigration.mergeSelection(p, CouiAccountStorage.mergeMigration(before, p.accounts, p.active, p.selectedVin))
+            var sawSavedAuthority = false; var sawRecoveryClosed = false
+            android.util.AtomicFile.failedStarts = 0
+            android.util.AtomicFile.failStartName = "committed"
+            android.util.AtomicFile.failStartAfterName = if (rollbackFails) "coui_accounts_v1.json" else ""
+            android.util.AtomicFile.failureObserver = Runnable {
+                if (android.util.AtomicFile.failedStarts == 1) sawSavedAuthority = CouiAccountRetention.accountAllowed(context, incoming.id, incoming.token, incoming.userid)
+                if (android.util.AtomicFile.failedStarts == 2) sawRecoveryClosed = !CouiAccountRetention.accountAllowed(context, incoming.id, incoming.token, incoming.userid) &&
+                    !CouiAccountRetention.vehicleAllowed(context, local.id, local.token, local.userid, vin)
+            }
+            try {
+                expectFailure(if (rollbackFails) "RECOVERY_REQUIRED" else null) { CouiMigrationStore.apply(context, p, merged.snapshot, merged.ids, storage) }
+            } finally {
+                android.util.AtomicFile.failStartName = ""; android.util.AtomicFile.failStartAfterName = ""; android.util.AtomicFile.failureObserver = null
+            }
+            check(sawSavedAuthority) { "Fault did not occur after durable storage save and cache publication" }
+            if (rollbackFails) {
+                check(sawRecoveryClosed) { "Partially restored authority remained readable" }
+                check(storage.load().accounts.any { it.id == incoming.id }) { "Rollback file fault missed its intended window" }
+                check(!CouiAccountRetention.accountAllowed(context, incoming.id, incoming.token, incoming.userid))
+                check(!CouiAccountRetention.vehicleAllowed(context, local.id, local.token, local.userid, vin))
+                CouiMigrationStore.recover(context)
+            }
+            check(!CouiAccountRetention.accountAllowed(context, incoming.id, incoming.token, incoming.userid)) { "Rolled-back imported credentials survived in helper cache" }
+            check(CouiAccountRetention.accountAllowed(context, local.id, local.token, local.userid))
+            check(CouiAccountRetention.vehicleAllowed(context, local.id, local.token, local.userid, vin))
+            check(!CouiAccountRetention.vehicleAllowed(context, local.id, local.token, local.userid, "VIN_PREVIOUS"))
+            check(storage.load().hasSameContentAs(before) && files(context.filesDir) == bytesBefore)
+            check(CouiAccountRetention.frozenFiles(context, key, "batteryHistory").single().readText() == "synthetic-frozen-payload")
+            check(CouiAccountRetention.frozenFiles(context, key, "chargeHistory").isEmpty())
+            CouiMigrationStore.apply(context, p, merged.snapshot, merged.ids, storage)
+            check(storage.load().retired == before.retired && storage.load().proofs == before.proofs)
+            check(CouiAccountRetention.frozenFiles(context, key, "chargeHistory").isEmpty())
+            check(!CouiAccountRetention.vehicleAllowed(context, incoming.id, incoming.token, incoming.userid, vin))
+        }
+    }
     scenario("commit fault restores original account file, settings and history") {
         val context = Context(File(root, "rollback")); val storage = CouiAccountStorage(context)
         val local = account("local", "uid-A"); storage.save(snapshot(local))
@@ -332,6 +391,64 @@ fun main(args: Array<String>) {
             check(!context.getSharedPreferences("root_supervisor",0).contains("enabled"))
             check(!context.getSharedPreferences("WebViewChromiumPrefs",0).contains("platform_fixture"))
             check(File(context.filesDir,"migration-retained/"+p.bundleId+"/web-data.json").isFile)
+        }
+    }
+    scenario("repeat import preserves regenerated widget projection and retains source image") {
+        val context=Context(File(root,"widget-projection-repeat"));val storage=CouiAccountStorage(context)
+        val old=account("old","uid-A");val vin="VIN_FIXTURE"
+        val hash=FullMigrationArchive.scopeHash(old.id,old.userid,old.id,old.userid,vin)
+        val widget=FullMigrationArchive.sha(JSONArray().put(old.id).put(old.userid).put(vin).toString().toByteArray())
+        val path="widget_car_custom_$widget.png";val original=syntheticPng();val projected=syntheticPng(127)
+        val scope=JSONObject().put("accountId",old.id).put("uid",old.userid).put("ownerId",old.id).put("ownerUid",old.userid).put("vin",vin).put("hash",hash).put("widgetHash",widget)
+        val archive=fullArchive(root,old,mapOf(path to original),scopes=JSONArray().put(scope))
+        var bundle=""
+        fun applyArchive() { CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+            bundle=p.bundleId;val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin)
+            CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+        } }
+        applyArchive()
+        val active=File(context.filesDir,path);check(active.readBytes().contentEquals(original))
+        // Home/widget synchronization normally replaces this derived image after import.
+        active.writeBytes(projected)
+        repeat(2) { applyArchive();check(active.readBytes().contentEquals(projected)) }
+        val retained=File(context.filesDir,"migration-retained/$bundle/$path")
+        check(retained.readBytes().contentEquals(original))
+        check(context.filesDir.walkTopDown().count { it.isFile && it.name==path }==2)
+        retained.writeBytes(projected)
+        val before=files(context.filesDir);val commits=PanelStore.commits;val prefs=context.preferenceCommits()
+        expectFailure("ACCOUNT_CONFLICT") { applyArchive() }
+        check(files(context.filesDir)==before && PanelStore.commits==commits && context.preferenceCommits()==prefs)
+        check(!File(context.noBackupFilesDir,"coui-migration-transaction-v1").exists())
+    }
+    scenario("repeat import accepts only appended ride recovery and retains original bytes") {
+        val context=Context(File(root,"ride-recovery-repeat"));val storage=CouiAccountStorage(context)
+        val old=account("old","uid-A");val vin="VIN_FIXTURE"
+        val hash=FullMigrationArchive.scopeHash(old.id,old.userid,old.id,old.userid,vin)
+        val widget=FullMigrationArchive.sha(JSONArray().put(old.id).put(old.userid).put(vin).toString().toByteArray())
+        val scope=JSONObject().put("accountId",old.id).put("uid",old.userid).put("ownerId",old.id).put("ownerUid",old.userid).put("vin",vin).put("hash",hash).put("widgetHash",widget)
+        val id="00000000-0000-4000-8000-000000000002";val path="rides-v1/$hash/$id.jsonl"
+        val original=(JSONObject().put("type","header").put("version",1).put("recordingId",id).put("startedAt",1).toString()+"\n").toByteArray()
+        val marker=JSONObject().put("type","end").put("recordingId",id).put("state","interrupted").put("reason","unfinished_record")
+            .put("endedAt",2).put("recordedSamples",0).put("elapsedMs",0).put("countIsPartial",false)
+        val recovered=original+("\n"+marker+"\n").toByteArray()
+        val archive=fullArchive(root,old,mapOf(path to original),scopes=JSONArray().put(scope));var bundle=""
+        fun applyArchive() { CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+            bundle=p.bundleId;val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin)
+            CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+        } }
+        applyArchive();val active=File(context.filesDir,path);active.writeBytes(recovered)
+        repeat(2) { applyArchive();check(active.readBytes().contentEquals(recovered)) }
+        check(File(context.filesDir,"migration-retained/$bundle/$path").readBytes().contentEquals(original))
+        for (invalid in listOf(recovered.toString(Charsets.UTF_8).replace("startedAt\":1","startedAt\":2").toByteArray(),
+            original+("\n"+JSONObject(marker.toString()).put("reason","user_edit")+"\n").toByteArray(),
+            original+("\n"+JSONObject(marker.toString()).put("endedAt",2.5)+"\n").toByteArray(),
+            original+("\n"+JSONObject(marker.toString()).put("recordedSamples",0.5)+"\n").toByteArray(),
+            original+("\n"+JSONObject(marker.toString()).put("elapsedMs",0.5)+"\n").toByteArray(),
+            recovered+"{}\n".toByteArray())) {
+            active.writeBytes(invalid);val before=files(context.filesDir);val commits=PanelStore.commits;val prefs=context.preferenceCommits()
+            expectFailure("ACCOUNT_CONFLICT") { applyArchive() }
+            check(files(context.filesDir)==before && PanelStore.commits==commits && context.preferenceCommits()==prefs)
+            check(!File(context.noBackupFilesDir,"coui-migration-transaction-v1").exists())
         }
     }
     scenario("full ZIP rollback restores additional files and typed preferences") {
@@ -465,6 +582,95 @@ fun main(args: Array<String>) {
             val prefs=context.getSharedPreferences("webnext_native",0);check(prefs.all["auto_on"]==true && !prefs.contains("auto_tasks") && !prefs.contains("auto_time"))
             check(File(context.filesDir,"migration-retained/"+p.bundleId+"/preferences.json").readText().contains("synthetic-source-task"))
         }
+    }
+    scenario("unowned picture follows exact baseId but stays sealed across rollback and repeated import") {
+        val context=Context(File(root,"native-picture"));val storage=CouiAccountStorage(context);val old=account("old","uid-B")
+        val local=account("local","uid-A");val key=CouiAccountRetention.scopeKey(local.id,local.userid,"VIN_FIXTURE")
+        storage.save(snapshot(local).copy(proofs=listOf(CouiAccountRetention.verified(local,listOf("VIN_FIXTURE")))))
+        val styles=context.getSharedPreferences("coui_vehicle_style",0)
+        styles.edit().putString(key,"synthetic-existing-scoped-choice").commit()
+        val scoped=File(context.filesDir,"vehicle-art/pic-"+key.removePrefix("scope:")+".bin").apply{parentFile.mkdirs();writeText("synthetic-existing-scoped-image")}
+        val png=syntheticPng();val part="web-assets/blob-000001-part-000001.bin"
+        val blob=JSONObject().put("migrationBlob",1).put("name","").put("lastModified",0).put("size",png.size).put("mime","image/png").put("parts",JSONArray().put(part))
+        val rows=JSONArray().put(JSONObject().put("id","current").put("baseId","other-source").put("channel","pic").put("baseBlob",JSONObject(blob.toString()).put("parts",JSONArray().put("web-assets/blob-000002-part-000001.bin"))))
+            .put(JSONObject().put("id","selected-source").put("channel","pic").put("blob",blob))
+        val web=JSONObject().put("version",1).put("localStorage",JSONObject()).put("databases",JSONObject().put("zeeho-vehicle-style",rows)
+            .put("zeeho-wallmarket-uploads",JSONArray().put(JSONObject().put("id","pending-fixture").put("state","pending"))))
+        val choices=JSONObject().put("VIN_FIXTURE",JSONObject().put("channel","pic").put("kind","custom").put("customId","selected-source").put("customName","Fixture picture"))
+            .put("VIN_MISSING",JSONObject().put("channel","pic").put("kind","custom").put("customId","missing-source"))
+        val archive=fullArchive(root,old,mapOf(part to png,"web-assets/blob-000002-part-000001.bin" to png),web=web,panelValues=JSONObject().put("zeeho.vehicle.style.v1",JSONObject().put("vins",choices).toString()))
+        CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+            check(p.preview.materials==0 && p.preview.retainedUploads==1 && p.preview.retainedStyles==2)
+            check(p.vehicleMaterials.files.getValue("VIN_FIXTURE").getValue("vehicle-art/pic-VIN_FIXTURE.bin").readBytes().contentEquals(png))
+            val merged=CouiFullMigration.mergeSelection(p,CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin))
+            context.failPreferenceCommit("coui_ui")
+            expectFailure { CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage) }
+            check(!File(context.filesDir,"vehicle-art/pic-VIN_FIXTURE.bin").exists() && !styles.contains("VIN_FIXTURE"))
+            val report=CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+            check(report.materials==0 && report.retainedStyles==2 && report.retainedUploads==1)
+            check(!File(context.filesDir,"vehicle-art/pic-VIN_FIXTURE.bin").exists())
+            check(styles.all==mapOf(key to "synthetic-existing-scoped-choice") && scoped.readText()=="synthetic-existing-scoped-image")
+            check(File(context.filesDir,"migration-retained/"+p.bundleId+"/"+part).readBytes().contentEquals(png))
+            check(!CouiAccountRetention.vehicleAllowed(context,old.id,old.token,old.userid,"VIN_FIXTURE"))
+            val before=files(context.filesDir);val privateBefore=files(context.noBackupFilesDir)
+            CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+            check(before==files(context.filesDir) && privateBefore==files(context.noBackupFilesDir))
+        }
+    }
+    scenario("unowned GLB validates baked colors and keeps original bytes sealed without native activation") {
+        val context=Context(File(root,"native-glb"));val storage=CouiAccountStorage(context);val old=account("old","uid-A")
+        val nodes=JSONArray().put(JSONObject().put("name","ZEEHO").put("children",JSONArray().put(1).put(2).put(3)))
+            .put(JSONObject().put("mesh",0)).put(JSONObject().put("mesh",1)).put(JSONObject().put("mesh",2)).put(JSONObject().put("name","C-Plug"))
+        val materials=JSONArray();val meshes=JSONArray()
+        for((i,name) in listOf("A-Paint","A-Metal-H-Black","A-ABS").withIndex()) {
+            materials.put(JSONObject().put("name",name).put("pbrMetallicRoughness",JSONObject().put("baseColorFactor",JSONArray().put(.2).put(.2).put(.2).put(.5))))
+            meshes.put(JSONObject().put("primitives",JSONArray().put(JSONObject().put("material",i))))
+        }
+        val json=JSONObject().put("asset",JSONObject().put("version","2.0")).put("scene",0)
+            .put("scenes",JSONArray().put(JSONObject().put("nodes",JSONArray().put(0).put(4)))).put("nodes",nodes).put("meshes",meshes).put("materials",materials)
+        val encoded=json.toString().toByteArray();val padded=(encoded.size+3) and -4
+        val buffer=java.nio.ByteBuffer.allocate(32+padded).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buffer.putInt(0x46546c67).putInt(2).putInt(buffer.capacity()).putInt(padded).putInt(0x4e4f534a).put(encoded)
+        while(buffer.position()<20+padded)buffer.put(32.toByte())
+        buffer.putInt(4).putInt(0x004e4942).put(byteArrayOf(1,2,3,4));val glb=buffer.array()
+        val part="web-assets/blob-000001-part-000001.bin";val blob=JSONObject().put("migrationBlob",1).put("name","").put("lastModified",0).put("size",glb.size).put("mime","model/gltf-binary").put("parts",JSONArray().put(part))
+        val rows=JSONArray().put(JSONObject().put("id","current").put("baseId","selected-model").put("channel","pic3d").put("baseBlob",blob))
+        val web=JSONObject().put("version",1).put("localStorage",JSONObject()).put("databases",JSONObject().put("zeeho-vehicle-style",rows).put("zeeho-wallmarket-uploads",JSONArray()))
+        val choice=JSONObject().put("channel","pic3d").put("kind","custom").put("customId","selected-model").put("colors",JSONObject().put("paint","#ff0000"))
+        val archive=fullArchive(root,old,mapOf(part to glb),web=web,panelValues=JSONObject().put("zeeho.vehicle.style.v1",JSONObject().put("vins",JSONObject().put("VIN_FIXTURE",choice)).toString()))
+        CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+            check(p.preview.materials==0 && p.preview.retainedStyles==1)
+            val merged=CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin)
+            val report=CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+            check(report.materials==0 && report.retainedStyles==1)
+            check(!File(context.filesDir,"vehicle-art/3d-VIN_FIXTURE.bin").exists() && !context.getSharedPreferences("coui_vehicle_style",0).contains("VIN_FIXTURE"))
+            check(File(context.filesDir,"migration-retained/"+p.bundleId+"/"+part).readBytes().contentEquals(glb))
+            val result=p.vehicleMaterials.files.getValue("VIN_FIXTURE").getValue("vehicle-art/3d-VIN_FIXTURE.bin").readBytes();val b=java.nio.ByteBuffer.wrap(result).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val length=b.getInt(12);val model=JSONObject(String(result,20,length));val rgba=model.getJSONArray("materials").getJSONObject(0).getJSONObject("pbrMetallicRoughness").getJSONArray("baseColorFactor")
+            check((rgba.opt(0) as Number).toDouble()==1.0 && (rgba.opt(1) as Number).toDouble()==0.0 && (rgba.opt(3) as Number).toDouble()==.5)
+            check(model.getJSONArray("scenes").getJSONObject(0).getJSONArray("nodes").length()==1)
+            check(result.copyOfRange(result.size-4,result.size).contentEquals(byteArrayOf(1,2,3,4)))
+        }
+    }
+    scenario("aggregate import maps VIN membership and owner without borrowing active credentials") {
+        val context=Context(File(root,"aggregate-memberships"));val storage=CouiAccountStorage(context);val old=account("old","uid-A")
+        val rows=JSONArray().put(JSONObject().put("id","old").put("uid","uid-A").put("token",old.token).put("vehicles",JSONArray().put(JSONObject().put("vin","VIN_FIXTURE").put("name","Shared").put("shared",true))))
+            .put(JSONObject().put("id","owner").put("uid","uid-B").put("token","synthetic-owner-token").put("vehicles",JSONArray().put(JSONObject().put("vin","VIN_FIXTURE").put("name","Owner").put("shared",false))))
+        val pool=JSONObject().put("v",1).put("active","old").put("mode","aggregate").put("aggregateVin","VIN_FIXTURE").put("accounts",rows)
+        val archive=fullArchive(root,old,panelValues=JSONObject().put(AccountPool.KEY,pool.toString()))
+        CouiFullMigration.plan(context,archive.inputStream()).use { p ->
+            val merged=CouiFullMigration.mergeSelection(p,CouiAccountStorage.mergeMigration(storage.load(),p.accounts,p.active,p.selectedVin))
+            check(merged.snapshot.vehicles?.size==2 && merged.snapshot.activeId==merged.ids["old"] && merged.snapshot.selectedVehicleAccountId==merged.ids["owner"])
+            CouiMigrationStore.apply(context,p,merged.snapshot,merged.ids,storage)
+            val saved=storage.load();check(saved.vehicles?.size==2 && saved.selectedVehicleAccountId==merged.ids["owner"])
+        }
+    }
+    scenario("legacy session fallback never pairs a web token with an unrelated native UID") {
+        check(AccountBackupCodec.legacySession(null,"synthetic-native","uid-A").userid=="uid-A")
+        check(AccountBackupCodec.legacySession("{\"token\":\"synthetic-web\",\"profileUid\":\"uid-B\"}","synthetic-native","uid-A").userid=="uid-B")
+        check(AccountBackupCodec.legacySession("{\"token\":\"synthetic-native\"}","synthetic-native","uid-A").userid=="uid-A")
+        expectFailure { AccountBackupCodec.legacySession("{\"token\":\"synthetic-web\"}","synthetic-native","uid-A") }
+        expectFailure { AccountBackupCodec.legacySession("{\"token\":\"synthetic-native\",\"uid\":\"uid-B\"}","synthetic-native","uid-A") }
     }
     println("Migration contracts passed: " + count)
 }

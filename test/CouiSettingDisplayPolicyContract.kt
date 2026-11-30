@@ -29,14 +29,14 @@ fun main(args: Array<String>) {
     equal(pageModel.groups.keys.map { it.name }, groupOrder, "页面解析器保留生产目录分组顺序")
     equal(pageModel.groups.values.flatten().map { it.definition.id }, catalog.visibleEntries.filter { it.group != null }.map { it.id }, "页面渲染包含可见生产目录条目与附加入口")
     equal(pageModel.independent.map { it.definition.id }, listOf("widget_entry"), "小组件独立入口保留在分组之后")
-    equal(pageModel.visibleCount, 68, "演示页面只统计68个可见条目")
+    equal(pageModel.visibleCount, 67, "演示页面只统计67个可见条目")
     equal(pageModel.visibleCount, catalog.visibleEntries.size, "显示计数来自与渲染相同的条目")
     equal(catalog.entries.size, 69, "完整目录保留69个定义")
     equal(vehicleSettings.size, 60, "完整业务设置保留60项")
-    val hidden = catalog.entries.single { !it.visibleInLayout }
-    equal(hidden.id, "drivingRecorderSetting.privacyMode", "记录仪仅退出展示布局")
-    equal(hidden.setting, row("drivingRecorderSetting.privacyMode"), "隐藏记录仪仍可通过设置API取得")
-    expect(pageModel.groups.values.flatten().none { it.definition.id == hidden.id }, "演示页面不渲染隐藏记录仪")
+    val hidden = catalog.entries.filterNot { it.visibleInLayout }
+    equal(hidden.map { it.id }, listOf("buttonTest", "drivingRecorderSetting.privacyMode"), "测试入口和记录仪仅退出展示布局")
+    for (entry in hidden) equal(entry.setting, row(entry.id), "隐藏定义仍可通过设置API取得 " + entry.id)
+    expect(pageModel.groups.values.flatten().none { it.definition.id in hidden.map { it.id } }, "演示页面不渲染测试入口或记录仪")
     for (group in groupOrder) {
         val original = catalog.visibleEntries.filter { it.group?.name == group }
         val ordered = policy.vehicleRows(group, original, VehicleEntryDefinition::id)
@@ -57,7 +57,7 @@ fun main(args: Array<String>) {
     equal(ids("Battery"), listOf("precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder"), "精准续航在电池与充电首项，保留两条充电功率入口")
     equal(ids("Meter"), listOf("action-cast", "action-wallpaper", "mileageUnit", "temperatureUnit", "timeFormat", "action-firmware"), "仪表组先显示投屏和壁纸入口")
     equal(ids("Shortcut").first(), "ckMode", "独立/组合模式行在自定义按键组首行")
-    equal(ids("Shortcut"), listOf("ckMode", "customButtonSingle", "buttonTest", "customButtonLeft", "customButtonRight", "customButtonCombination"), "测试入口紧随单键设置")
+    equal(ids("Shortcut"), listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination"), "正式按键顺序不含测试入口")
     equal(ids("Ride"), listOf("etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "nitro", "local-controller"), "骑行组采用用户确认的完整顺序")
     equal(ids("Assist"), listOf("radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage"), "辅助组保留移动后的完整顺序")
     equal(row("automaticParking").group.name, "Assist", "自动驻车与辅助驾驶同组")
@@ -70,7 +70,7 @@ fun main(args: Array<String>) {
     adjacent("Ride", "streetMaxSpeed", "sportMaxSpeed")
     val unknown = mutableListOf("buttonTest", "futureB", "customButtonRight", "futureA", "customButtonSingle")
     val before = unknown.toList()
-    equal(policy.vehicleRows("Shortcut", unknown) { it }, listOf("customButtonSingle", "buttonTest", "customButtonRight", "futureB", "futureA"), "未来功能保留相对顺序并跟随已登记条目")
+    equal(policy.vehicleRows("Shortcut", unknown) { it }, listOf("customButtonSingle", "customButtonRight", "buttonTest", "futureB", "futureA"), "兼容排序保留未展示及未来条目的相对顺序")
     equal(unknown, before, "不修改共享输入集合")
     equal(policy.vehicleRows("Future", listOf("B", "A", "A")) { it }, listOf("B", "A", "A"), "未知组不排序也不去重")
     equal(policy.vehicleGroups(listOf("Recorder", "FutureB", "Ride", "FutureA", "Shortcut")) { it },
