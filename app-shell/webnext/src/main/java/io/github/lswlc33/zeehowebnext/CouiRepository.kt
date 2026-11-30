@@ -566,8 +566,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                                 isMessageCurrent = isCurrent)
                         }
                     }
-                    "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame)
-                    "loud" -> callCaptured("car_ctrl_v2", emptyMap(), JSONObject().put("param", "4").put("vin", vin), frame)
+                    "seat" -> callCaptured("set_property2", emptyMap(), propertyBody("28", "1", vin), frame, isMessageCurrent = isCurrent)
+                    "loud" -> callCaptured("car_ctrl_v2", emptyMap(), JSONObject().put("param", "4").put("vin", vin), frame, isMessageCurrent = isCurrent)
                     else -> failure("UNSUPPORTED_ACTION", "不支持的车控动作")
                 }
             } ?: failure("CONTROL_TIMEOUT", app.getString(R.string.coui_control_timeout))

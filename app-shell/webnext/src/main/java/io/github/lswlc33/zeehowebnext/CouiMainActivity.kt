@@ -16,10 +16,27 @@ import androidx.compose.runtime.setValue
 class CouiMainActivity : ComponentActivity() {
     private val backgroundRequests = mutableIntStateOf(0)
     private val foregroundOpens = mutableIntStateOf(0)
+    private var shortcutRequest by mutableStateOf<CouiShortcutRequest?>(null)
+
+    private fun acceptShortcut(incoming: Intent?, restore: Boolean = false) {
+        shortcutRequest?.cancel()
+        shortcutRequest = if (restore) null else CouiLauncherShortcuts.take(incoming)
+        // Never retain a launcher command or untrusted extras in the task / recreation Intent.
+        if (CouiShortcutCommands.parse(incoming?.action) != null) {
+            setIntent(Intent(this, CouiMainActivity::class.java).setAction(Intent.ACTION_MAIN))
+        }
+    }
+
+    override fun onPause() {
+        shortcutRequest?.cancel()
+        shortcutRequest = null
+        super.onPause()
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        acceptShortcut(intent)
         if (intent.action == BackgroundTileService.OPEN_SETTINGS) backgroundRequests.intValue++
     }
 
@@ -38,6 +55,7 @@ class CouiMainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        acceptShortcut(intent, restore = savedInstanceState != null)
         if (intent?.action == BackgroundTileService.OPEN_SETTINGS) backgroundRequests.intValue++
         DialogCoordinator.bindNative(this)
         setContent {
@@ -58,8 +76,16 @@ class CouiMainActivity : ComponentActivity() {
                 }, onExit = { finish() }, onDarkChanged = systemBars)
             } else {
                 val repository = remember { CouiRepository(applicationContext) }
-                CouiDashboard(repository, backgroundRequest = backgroundRequests.intValue,
-                    foregroundOpen = foregroundOpens.intValue, onDarkChanged = systemBars)
+                androidx.compose.foundation.layout.Box {
+                    CouiDashboard(repository, backgroundRequest = backgroundRequests.intValue,
+                        foregroundOpen = foregroundOpens.intValue, onDarkChanged = systemBars)
+                    shortcutRequest?.let { request ->
+                        CouiShortcutPage(repository, request, onClose = {
+                            request.cancel()
+                            if (shortcutRequest === request) shortcutRequest = null
+                        })
+                    }
+                }
             }
         }
     }

@@ -93,7 +93,7 @@ final class AlarmScheduler {
         String channel = tryAlarmClock(c, am, atMillis, pi);
         if (!channel.isEmpty()) {
             event(c, "scheduled", "ok", "channel=" + channel + " at=" + atMillis);
-            Log.i(TAG, "auto alarm via " + channel + " at=" + atMillis);
+
         } else {
             event(c, "failed", "err", "no_alarm_channel at=" + atMillis);
         }

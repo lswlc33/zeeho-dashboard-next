@@ -72,6 +72,7 @@ internal object R {object string {const val coui_demo_readonly=1;const val coui_
  const val cauth_cancelled=3;const val cauth_already_running=4;const val cauth_timeout=5
  const val cauth_expired=6;const val cauth_vehicle_failed=7;const val cauth_identity_failed=8;const val cauth_identity_mismatch=9
  const val coui_control_pending=10;const val coui_control_timeout=11
+ const val coui_repository_vehicle_list_unavailable=12;const val coui_repository_vehicle_write_paused=13
 }}
 internal object ApiClient {
  const val APP_ID="fixture";const val APP_SECRET="fixture";const val H5_APP_ID="fixture";const val H5_SECRET="fixture"
@@ -82,6 +83,11 @@ internal object ApiClient {
 internal class CouiMigrationFailure(val reason:String):Exception(reason)
 internal data class CouiMigrationPlan(val accounts:List<CouiAccount>,val active:String,val selectedVin:String)
 internal class CouiMigrationReport
+// Migration execution is outside this auth/remote-control fixture boundary.
+internal object CouiFullMigration {
+ fun mergeSelection(plan:CouiMigrationPlan,merged:CouiAccountStorage.MigrationMerge):CouiAccountStorage.MigrationMerge =
+  throw UnsupportedOperationException("Migration selection is outside the auth/remote-control fixture")
+}
 internal object CouiMigrationStore {
  fun recover(c:Context){}
  fun apply(c:Context,p:CouiMigrationPlan,s:CouiAccountStorage.Snapshot,ids:Map<String,String>,storage:CouiAccountStorage)=CouiMigrationReport()
@@ -105,7 +111,7 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
  'CouiRepository.kt','CouiApi.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt',
- 'CouiRemoteControlPolicy.kt'].map(file=>path.join(source,file));
+ 'CouiRemoteControlPolicy.kt','vehicle/settings/CouiTirePressurePolicy.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,path.join(root,'test/CouiAuthPerformanceContract.kt')]},

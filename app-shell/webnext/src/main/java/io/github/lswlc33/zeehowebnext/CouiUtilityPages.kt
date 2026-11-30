@@ -594,9 +594,16 @@ fun CouiUtilityPage(
                 }
                 visibleLogs.forEach { row -> item(key = row.id) {
                     UtilityCard {
-                        item { BasicComponent(title = row.title.ifBlank { row.category },
-                            summary = utilityTime(row.at) + "\n" + stringResource(R.string.cu_level, row.level, row.category) +
-                                "\n" + row.account.ifBlank { stringResource(R.string.cu_application) }, onClick = { detail = row }) }
+                        item {
+                            val requestTitle = CouiLogReader.requestSummary(row)
+                            BasicComponent(title = requestTitle ?: row.title.ifBlank { row.category },
+                                summary = listOfNotNull(
+                                    requestTitle?.let { row.title.takeIf { it.isNotBlank() } },
+                                    utilityTime(row.at),
+                                    stringResource(R.string.cu_level, row.level, row.category),
+                                    row.account.ifBlank { stringResource(R.string.cu_application) },
+                                ).joinToString("\n"), onClick = { detail = row })
+                        }
                     }
                 } }
                 if (visibleLogs.isEmpty() && !busy && !logSearching && logSearchFailure == 0) item(key = "no_logs") { EmptyState(title = stringResource(R.string.cu_empty), modifier = Modifier.fillMaxWidth().padding(16.dp)) }

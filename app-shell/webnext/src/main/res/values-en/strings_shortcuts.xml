@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="launcher_shortcut_title">Confirm launcher action</string>
+    <string name="launcher_shortcut_find">Find vehicle</string>
+    <string name="launcher_shortcut_horn">Horn</string>
+    <string name="launcher_shortcut_lock_control">Lock controls</string>
+    <string name="launcher_shortcut_lock">Lock vehicle</string>
+    <string name="launcher_shortcut_unlock">Unlock vehicle</string>
+    <string name="launcher_shortcut_seat">Open seat</string>
+    <string name="launcher_shortcut_back">Back to dashboard</string>
+    <string name="launcher_shortcut_preparing">Checking the current account and vehicle…</string>
+    <string name="launcher_shortcut_sending">Submitting the request. Leaving this page will never resend it automatically.</string>
+    <string name="launcher_shortcut_unavailable">This action is unavailable for the current vehicle or sign-in state. Check the dashboard.</string>
+    <string name="launcher_shortcut_retired">Use the new app shortcuts and confirm the action inside the app.</string>
+    <string name="launcher_shortcut_unnamed_account">Signed-in account</string>
+    <string name="launcher_shortcut_vehicle">Current vehicle</string>
+    <string name="launcher_shortcut_lock_unknown">The lock state is unknown. Refresh vehicle status on the dashboard before trying again.</string>
+</resources>

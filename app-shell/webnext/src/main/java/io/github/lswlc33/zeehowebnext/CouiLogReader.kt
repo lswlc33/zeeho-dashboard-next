@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.nio.file.Files
 import java.util.function.Consumer
 
@@ -132,6 +133,16 @@ internal object CouiLogReader {
             is String -> AppLog.sanitizeJournalField(mask.applyTo(value))
             else -> value ?: JSONObject.NULL
         }
+    }
+
+    /** Formats already-scrubbed journal data without exposing authority, query or fragment. */
+    fun requestSummary(row: CouiJournalRow): String? {
+        val method = row.json.optString("method").trim().uppercase()
+        val url = row.json.optString("url").trim()
+        if (method.isEmpty() || url.isEmpty()) return null
+        val pathUrl = url.substringBefore("#").substringBefore("?")
+        val path = runCatching { URI(pathUrl).rawPath.orEmpty().ifEmpty { "/" } }.getOrNull() ?: return null
+        return method + " " + path
     }
 
     fun displayJson(row: CouiJournalRow, pretty: Boolean): String {

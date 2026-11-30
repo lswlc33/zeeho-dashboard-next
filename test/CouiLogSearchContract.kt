@@ -129,6 +129,7 @@ fun main() = runBlocking {
     val longer = "${common}-long"
     val nested = "first line\n\"second line\""
     val records = JSONArray().put(JSONObject().put("id", "synthetic-1").put("title", "$longer + $common")
+        .put("method", "get").put("url", "https://example.invalid/v1/vehicles/abc/status?token=fixture-credential")
         .put("Authorization", "synthetic-unlisted-value").put("detail", JSONArray().put(JSONObject().put("nestedKey", nested))))
     AppLog.fixture = JSONObject().put("entries", records).put("generation", 12L).toString()
     val secrets = listOf(common, longer, common)
@@ -136,8 +137,19 @@ fun main() = runBlocking {
     equal(context.stringReads, 1, "每页只初始化一次脱敏词表及本地化占位文案")
     val row = parsed.rows.single()
     equal(row.title, "[hidden] + [hidden]", "相互包含的脱敏词从最长开始替换")
+    equal(CouiLogReader.requestSummary(row), "GET /v1/vehicles/abc/status", "网络摘要保留方法和完整路径且省略域名查询")
+    suspend fun summary(url: String, method: String = "get"): String? {
+        AppLog.fixture = JSONObject().put("entries", JSONArray().put(JSONObject().put("id", "edge").put("method", method).put("url", url))).toString()
+        return CouiLogReader.read(context, "", secrets).rows.single().let(CouiLogReader::requestSummary)
+    }
+    equal(summary("https://example.invalid/a/b?token=[hidden]#fragment[hidden]"), "GET /a/b", "已脱敏 query/fragment 不影响摘要")
+    equal(summary("https://example.invalid/v1/%E8%BD%A6/%2Fstatus?token=x"), "GET /v1/%E8%BD%A6/%2Fstatus", "percent 编码路径保持原样")
+    equal(summary("/relative/path/with/multiple/segments?x=[hidden]"), "GET /relative/path/with/multiple/segments", "相对路径保留完整路径")
+    equal(summary("https://bad host/path?x=x"), null, "非法 URI 不伪造摘要")
+    equal(summary("https://example.invalid/event", ""), null, "非请求记录不生成网络摘要")
     equal(row.json.optString("Authorization"), "[hidden]", "敏感字段即使未列入已知值也遮蔽")
     expect(!CouiLogReader.displayJson(row, false).contains(common), "浏览 JSON 不保留凭据原值")
+    AppLog.fixture = JSONObject().put("entries", records).put("generation", 12L).toString()
     Dispatchers.setMain(Dispatchers.Unconfined)
     try {
         suspend fun matches(query: String): List<String> {
