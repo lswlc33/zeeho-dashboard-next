@@ -69,6 +69,8 @@ data class CouiState(
     val vehicleListRefreshing: Boolean = false,
     val selectedVehicleAccountId: String = "",
     val accountsLoaded: Boolean = false,
+    // 仅本次会话完整账号池成功返回原始空车辆数组后为 true；不持久化。
+    val noVehicleConfirmed: Boolean = false,
     val batteryAlerts: Map<String, CouiBatteryAlert> = emptyMap(),
 ) {
     val account: CouiAccount? get() = accounts.firstOrNull { it.id == currentAccountId }

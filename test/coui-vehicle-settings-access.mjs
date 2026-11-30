@@ -10,8 +10,8 @@ import { compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const packageDir = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const settingsFiles = ['CouiVehicleSettingModels.kt', 'CouiVehicleSettingCatalog.kt', 'CouiVehicleSettingActions.kt',
-  'CouiVehicleSettingsService.kt', 'CouiVehicleSettingResolver.kt'];
-const supportingFiles = ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt', 'CouiSettingDisplayPolicy.kt', 'CouiModels.kt', 'CouiBatteryNative.kt'];
+  'CouiVehicleSettingsService.kt', 'CouiVehicleSettingResolver.kt', 'CouiVehicleSettingPreview.kt'];
+const supportingFiles = ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt', 'CouiSettingDisplayPolicy.kt', 'CouiModels.kt', 'CouiBatteryNative.kt', 'CouiPreviewPolicy.kt'];
 
 // Shared complete-production fixture for related offline contracts and catalog tooling.
 export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts = [] } = {}) {
@@ -24,7 +24,7 @@ export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts
     assert.ok(file, 'Missing production source ' + name + ' under ' + directory);
     return file;
   };
-  // All five refactored units and their policy share one directory; other support stays package-wide.
+  // Settings units, including the pure preview model, share one directory; other support stays package-wide.
   const sources = [...settingsFiles, ...supportingFiles].map(source);
   const resourceTexts = [...sources.map(file => readFileSync(file, 'utf8')), ...extraResourceTexts];
   const names = [...new Set(resourceTexts.flatMap(text => [...text.matchAll(/R\.string\.(\w+)/g)].map(match => match[1])))].sort();

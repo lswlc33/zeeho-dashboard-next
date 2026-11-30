@@ -117,7 +117,7 @@ fun CouiVehicleSettingsPage(
     onMonetChanged: (Boolean) -> Unit = {},
 ) {
     val state by repository.state.collectAsState()
-    if (state.previewMode != CouiPreviewMode.None) {
+    if (CouiVehicleSettingPreview.required(state.previewMode != CouiPreviewMode.None, state.accountsLoaded, state.noVehicleConfirmed)) {
         CouiReadOnlyVehicleSettings(state, onBack, modifier) { onOpen("accounts") }
         return
     }

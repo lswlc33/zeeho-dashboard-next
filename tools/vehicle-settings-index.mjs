@@ -29,19 +29,19 @@ const navigationFiles = {
 // Human-readable rule legend only. Permission decisions remain in the production Resolver/Guard.
 const legends = {
   visibility: {
-    VehicleSelected: '选择车辆后按眼睛按钮筛选：默认隐藏不可用的灰显行；展示全部时保留禁用原因。已有有效回读的只读信息保留，临时加载/保存不触发行消失。',
+    VehicleSelected: '真实车辆按眼睛按钮筛选：默认隐藏不可用的灰显行；展示全部时保留禁用原因，仍受布局与车型规则约束。已有有效回读的只读信息保留，临时加载/保存不触发行消失。账号加载完成后的 FirstRun/OfficialVehicle 或成功空车辆列表确认，改由纯样例模型展示全部布局行且禁用，不受眼睛影响；None 且未确认空列表或账号加载未完成不进入样例。',
     CustomKey: '先应用 visibleInLayout；buttonTest 已移出布局，在所有车型和 demo 均不显示，原协议规则仍保留。其余布局可见条目沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。',
-    Independent: '选择车辆后显示独立卡片，不属于分组行数；仍计入 PageModel.visibleCount。',
-    ExternalDeviceFallback: '有车时在目录指定分组内；无车时 Page 的专用布局保留外设入口。无车专用布局不在 resolvePage 返回的计数中。',
+    Independent: '真实车辆按原规则显示独立卡片；账号加载完成后的已确认无真实车辆只读样例也显示该入口，但不可打开。不属于分组行数，两条路径均计入 PageModel.visibleCount。',
+    ExternalDeviceFallback: '规则名保留既有元数据；真实车辆在目录指定分组内。账号加载完成后的 FirstRun/OfficialVehicle 或成功空车辆列表确认，使用统一离线样例，外设与其它布局行一样计数并禁用；None 且未确认空列表时仍保留原加载、无车或错误处理，不以样例替代。',
   },
   eligibility: {
     Speed: '速度分支先于 demo：拒绝 demo/shared；须通过现有 modeTopSpeedSupported（型号非空且不含 i/I、明确支持、每档有效回读），并有 speedReadValid 的成功读取证据。不能用其它档位成功放行本档。',
     Management: 'NFC/分享管理入口无可靠设置值：按 managementPanelSupported 检查 shared 与已报告 isSupport；能力缺项不等于拒绝，明确全部 false 禁用。demo 的 supported 早退仍保留，目标页继续执行自身门禁。',
-    RearCollision: 'RCW 直报 RADAR_RCW 存在时只以其 isSupport == true 返回；不存在时才检查 RADAR_BLIND_MONITOR 及其名为 RADAR_RCW 的子项。未新增 supportParents 兜底或更严格的设置标志条件。',
+    RearCollision: '沿用当前 Resolver：直报 RADAR_RCW 存在时要求 isSupport == true 且 isSupportSetting != false；不存在时才检查 RADAR_BLIND_MONITOR 父项支持且未拒绝设置，并要求名为 RADAR_RCW 的子项未明确拒绝支持/设置。仍受车型规则约束，未启用通用 supportParents 继承。',
     Local: '本机设置不产生设置行云端请求。ck_mode 只检查非 loading/非 writing；座桶附加行见附加入口规则。保存阶段仍验证本机身份与回执。',
     TirePressure: '逐轮取得本车云端胎压配置才支持；demo 不借用默认值，shared 仅查看。canOpen 使用 available，canEdit 还拒绝 shared/demo；传感器身份、范围及保存回读由独立胎压 Policy/Service 核验。',
     ReadOnly: 'noWrite 永不编辑/发送设置请求。有能力码时按现有非明确拒绝能力判断；无能力码时须有非空回读。demo 与车型门禁保留原先的早退顺序；界面只读展示不等于可编辑。',
-    ChargePower: 'supported 为当前功率值非空，或匹配能力中任一 isSupport == true；不额外因 isSupportSetting 或另一条拒绝能力收紧。canEditValue 允许从可信档位选择首个值，未知/加载中不会伪造当前值。',
+    ChargePower: '沿用当前 Resolver：匹配能力非空且全部明确拒绝支持或设置时禁用；否则以当前功率值非空，或匹配能力中任一 isSupport == true 且 isSupportSetting != false 判定。canEditValue 允许从可信档位选择首个值，未知/加载中不会伪造当前值。',
     Nitro: '未报告 NITRO 能力时以当前值非空判断；已报告时沿用普通 Capability 分支。仍受原车型/控件与 busy 门禁约束。',
     Capability: '保留 supported 原分支顺序：demo 早退、modelAe7/modelJoystick、能力与值。无能力码可支持；有能力码但完全未报告是未知而非直接拒绝；匹配能力允许非明确拒绝项，并要求 noState 或非空值。supportParents 仅保留原元数据，不引入新权限。',
     Navigation: '附加导航的可打开性见附加入口规则；导航不代表写入权限，目标页负责自己的读取、连接和确认。',
@@ -240,11 +240,11 @@ export function renderIndex(entries, { sourceDir = defaultSourceDir, resources =
   const sections = [
     '# 车辆设置可再生索引',
     '> 此文件由 ' + generator + ' 生成，请勿手工维护逐项表。行目录来自离线编译后的生产 ' + catalog + '；名称来自真实中英资源。',
-    '维护入口：' + sourceLink(path.join(root, 'docs/vehicle-settings-architecture.md'), '架构与扩展指南') + '，说明各层职责、写入约定和新增条目的回归流程。',
+    '维护入口：' + sourceLink(path.join(root, 'docs/vehicle-settings-architecture.md'), '架构与扩展指南') + '，说明各层职责、写入约定和新增条目的回归流程；' + sourceLink(path.join(root, 'docs/vehicle-settings-visibility.md'), '无车样例与真实车辆显隐') + '说明离线样例与真实车辆的边界。',
     '## 再生成与输出契约',
     ['~~~bash', 'node tools/vehicle-settings-index.mjs', 'node tools/vehicle-settings-index.mjs --write',
       'node tools/vehicle-settings-index.mjs --check', 'node tools/vehicle-settings-index.mjs --json', '~~~'].join('\n'),
-    '- 默认向 stdout 输出完整 Markdown；--write 更新本文件；--check 只读比较当前生成结果与本文件，缺失或不一致以非零状态退出。文件 IO 受 OPS 约束的代理应使用默认 stdout 取得内容，再通过 OPS CAS 写回本文件。\n' +
+    '- 默认向 stdout 输出完整 Markdown；--write 更新本文件；--check 只读比较当前生成结果与本文件，缺失或不一致以非零状态退出。\n' +
       '- --json 输出一个 JSON 对象，含 schemaVersion、scope、summary、entries；entries 是生产 --catalog-json JSONL 逐行解析得到的完整对象，保持生产顺序和全部定义，包括 visibleInLayout=false 的保留项；不把离线资源数字当 APK ID。\n' +
       '- group 是实际展示组，businessGroup 是原 setting.group（无 setting 时为 null），visibleInLayout 是布局资格布尔值。summary.entries/settings 为完整库存；visibleEntries/visibleSettings/groupedEntries/hiddenEntries 区分展示与保留项，groups/activeGroups/byGroup 只统计活动展示组。schemaVersion 保持 1，以新增字段扩展。\n' +
       '- 可用 --source-dir <生产 domain 目录> 指定完整源目录。每次调用复用 ' + fixture + ' 的 compileVehicleSettingsContract({sourceDir})，仅编译一次，并 run([\'--catalog-json\']) 一次，finally 清理临时类。\n' +
@@ -254,8 +254,8 @@ export function renderIndex(entries, { sourceDir = defaultSourceDir, resources =
       summary.groupedEntries + ' 个分组行 + ' + summary.independent + ' 个独立入口）/ ' + summary.hiddenEntries + ' 个移出展示项 / ' + summary.activeGroups +
       ' 个活动展示分组**。展示项中有 ' + summary.visibleSettings + ' 个协议构造和 ' + summary.additionalGrouped + ' 个附加分组行。上述数字及以下分组数全部从本次生产 JSON 导出计算，不是生成器常量。',
     'visibleInLayout=false 只移除页面布局，不删除定义、协议业务组或既有实现；下方单列保留项，继续展示原 action/wire 元数据。展示组调整不改变车型、能力、权限、确认、身份校验、请求字段/类型/顺序或回读语义。businessGroup 不同于 group 时逐项标出；原业务组枚举不计作活动展示组。',
-    '这不是某辆车当前可用数量：' + resolver + ' 的 PageModel.visibleCount、openableCount、editableCount 基于同一次 context/snapshot 解析；无车时模型为空，外设 fallback 由 ' + page +
-      ' 单独渲染。分组徽标使用已解析分组列表大小，而不是可编辑数；loading 或 values 缺失时暂不显示计数。本索引不提供任何伪造车型、车辆读数或运行时计数。',
+    '这不是某辆车当前可用数量：真实车辆由 ' + resolver + ' 基于同一次 context/snapshot 解析 PageModel.visibleCount、openableCount、editableCount；分组徽标使用已解析分组列表大小，而不是可编辑数，loading 或 values 缺失时暂不显示计数。仅账号加载完成且已确认 FirstRun（无账号）、OfficialVehicle（既有指定官方模拟 VIN）或当前全部普通账号成功返回原始空 JSONArray 且当前无车时，由 ' + page +
+      ' 提前进入 CouiReadOnlyVehicleSettings，消费纯 CouiVehicleSettingPreview 模型：共 ' + summary.visibleEntries + ' 个布局行（含独立小组件）/' + summary.activeGroups + ' 组，全部禁用、不可打开、不可编辑，不受眼睛影响；' + summary.hiddenEntries + ' 个移出定义仍不展示。样例数量由目录计算，合成值不表示真实车辆读数，不写入 state.responses，不伪造账号/VIN。Repository 仅增加成功空车辆列表的非持久化 noVehicleConfirmed 证据，不改变真实车辆门禁；缓存空列表、账号未加载、车辆列表查询未完成或失败不能作为该证据；新车辆列表查询撤销旧确认，普通资料/积分补全的 busy 保留添加账号验证已取得的证据，凭据失效或身份切换仍撤销确认。仅保留既有 FirstRun/OfficialVehicle 提示，普通账号空列表不新增横幅，Home 行为不变。required(preview, accountsLoaded, noVehicleConfirmed) 为 accountsLoaded && (preview || noVehicleConfirmed)；None 且未确认空列表时即使没有匹配车辆也保留原加载、无车或错误处理。账号尚未加载完成（含私有存储读取失败）、账号恢复尚无车辆列表证据、车辆列表查询未完成或失败时，均不能仅因车辆为空而使用样例。',
     table(['活动展示组', '中文 / English', '展示行（静态）', '其中协议构造', '附加行'], summary.byGroup.map(group => {
       const entry = visibleEntries.find(entry => entry.group === group.group);
       return [inline(group.group), localized(resources, entry.groupTitleResource, 'values') + ' / ' + localized(resources, entry.groupTitleResource, 'values-en'),
@@ -267,11 +267,11 @@ export function renderIndex(entries, { sourceDir = defaultSourceDir, resources =
     '旧页面 Key 的手写 extraEntries 仅补座桶行，漏算实际已渲染的感应解锁入口。现在从同一生产分组列表计数：Key 静态共 ' +
       visibleEntries.filter(entry => entry.group === 'Key').length + ' 个展示行，包含其附加入口；徽标与页面共用解析后的行列表，布局调整后的数量仍由目录计算，不修改可用性。',
     '## 规则图例（说明，不是第二套权限实现）',
-    '元数据枚举来自 ' + models + '，执行判断以 ' + resolver + '、' + policy + '、' + service + ' 为准。先检查 visibleInLayout，再应用原 visibilityRule 与运行时显隐；保留项列出的原规则不会使其重新出现。表中 modelAe7/modelJoystick/noWrite/noState 等标志仅投影原 spec。不可用灰显行默认隐藏，顶栏眼睛按钮可展示全部；临时 busy 不改变筛选结果，自定义按键显隐仍沿用既有规则。supported/控件可打开/可编辑/实际允许发送不是同一概念。',
+    '以下图例说明真实车辆的当前实现；仅上述已确认且账号加载完成的 FirstRun/OfficialVehicle 或成功空车辆列表采用全禁用样例，不套用这些可用性筛选。元数据枚举来自 ' + models + '，执行判断以 ' + resolver + '、' + policy + '、' + service + ' 为准。先检查 visibleInLayout，再应用现有 visibilityRule 与运行时显隐；保留项列出的原规则不会使其重新出现。表中 modelAe7/modelJoystick/noWrite/noState 等标志仅投影原 spec。不可用灰显行默认隐藏，眼睛按钮只恢复通过布局/车型规则的不可用行；临时 busy 不改变筛选结果，自定义按键显隐仍沿用既有规则。supported/控件可打开/可编辑/实际允许发送不是同一概念。',
     '### control-rules',
     '通用 available 为 supported 且非 loading/非 writing。Switch 还要求回读为 0/1；Choice/Palette 沿用 canEditValue；Slider 要求当前值可解析且在 spec.range 内。noState、button_test、speed 走原专用可编辑判断；noWrite 始终不编辑；管理入口 canEdit=false、canOpen=available。tire_band 见 TirePressure 图例，ck_mode 见 Local 图例。未知值不会补成零或成功。具体分支及 issue/explanation 见 ' + resolver + '，真实控件消费与本机保存见 ' + page + '。',
     '### additional-entry-rules',
-    '附加入口先按眼睛按钮筛选，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving，并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 ' + resolver + ' 的 resolvePage 与 ' + page + ' 的附加入口渲染；这些条件不授予目标页写入权限。',
+    '真实车辆附加入口先按既有显隐与眼睛按钮筛选，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving，并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 ' + resolver + ' 的 resolvePage 与 ' + page + ' 的附加入口渲染；这些条件不授予目标页写入权限。上述已确认无真实车辆只读样例中的全部附加入口均禁用且没有导航/保存回调。',
     '### action-rules',
     'actionRef 仅引用操作，不执行网络。云端请求由 ' + actions + ' 复用 ' + policy + ' 逐步计划，再由 ' + service +
       ' 确认、身份校验及回读；胎压由独立 CouiTirePressureService 逐轮 GET/POST 并回读，noWrite、本机项和管理导航不生成设置行云端请求。电话提醒使用执行前 withdrawalStartTime/withdrawalEndTime，且不能从时段推断开关状态；无可靠状态时不冒称已回读验证。观察副作用字段不替代必须命中的核对目标。表中的 endpoint/command/version 是生产元数据引用，具体请求字段、类型、顺序与 commond 拼写以 Actions/Policy 为准。',
