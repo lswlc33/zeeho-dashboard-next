@@ -193,11 +193,11 @@ internal fun CouiAe5iMeterControls(
             val settings = if (MeterDisplayWire.supportsCards(detected.version())) runCatching {
                 exchange { MeterDisplayWire.exchangeCard(it, detected.version(), MeterDisplayWire.CardRequest('?', 0)) }
             }.getOrNull() else null
-            val audio = (detected.version() == MeterDisplayWire.AUDIO_VERSION || detected.version() == "WS.2.03") &&
+            val audio = (detected.version() == MeterDisplayWire.AUDIO_VERSION || MeterDisplayWire.supportsKey(detected.version())) &&
                 runCatching { exchange { MeterDisplayWire.audioReady(it, detected.version()) } }.getOrDefault(false)
             Triple(detected, settings, audio)
         }
-        val key = if (detected.version() == "WS.2.03") withContext(Dispatchers.IO) {
+        val key = if (MeterDisplayWire.supportsKey(detected.version())) withContext(Dispatchers.IO) {
             runCatching { exchange { MeterDisplayWire.exchangeKey(it, detected.version(), null) } }.getOrNull()
         } else null
         requireCurrent()
@@ -261,8 +261,10 @@ internal fun CouiAe5iMeterControls(
                      hold: Int = draft.hold(), gapMs: Int = draft.gapMs(), holdMs: Int = draft.holdMs()) {
             draftKey = MeterDisplayWire.KeySettings(active, single, twice, hold, gapMs, holdMs)
         }
-        val actions = listOf(R.string.meter_key_none, R.string.meter_key_group, R.string.meter_key_mute,
-            R.string.meter_key_quieter).map { stringResource(it) }
+        val actions = buildList {
+            addAll(listOf(R.string.meter_key_none, R.string.meter_key_group, R.string.meter_key_mute, R.string.meter_key_quieter))
+            if (MeterDisplayWire.supportsSpeedGesture(speed?.version())) add(R.string.meter_key_speed)
+        }.map { stringResource(it) }
         PreferenceCategory(title = stringResource(R.string.meter_key_title))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {

@@ -78,6 +78,14 @@ public final class MeterDisplayWireContract {
                 s -> MeterDisplayWire.exchangeKey(s, "WS.2.03", keys));
             throw new AssertionError("Different settings accepted");
         } catch (IOException expected) { }
+        var displayKeys = new MeterDisplayWire.KeySettings(true, 4, 4, 4, 350, 800);
+        check(exchange(bytes("\u00ac\u00edZHKEY1144403500800\n"), "AE5I WS.2.04 KEY 144403500800\n",
+            s -> MeterDisplayWire.exchangeKey(s, "WS.2.04", displayKeys)).equals(displayKeys), "Speed display gesture save");
+        try {
+            exchange(bytes("\u00ac\u00edZHKEY1?\n"), "AE5I WS.2.03 KEY 144403500800\n",
+                s -> MeterDisplayWire.exchangeKey(s, "WS.2.03", null));
+            throw new AssertionError("Speed gesture accepted on WS.2.03");
+        } catch (IOException expected) { }
         System.out.println("AE5i instrument wire checks passed");
     }
 }
