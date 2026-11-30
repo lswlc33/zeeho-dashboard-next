@@ -1,0 +1,246 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
+package io.github.lswlc33.zeehocoui.platform
+
+import io.github.lswlc33.zeehocoui.data.AppFailure
+import io.github.lswlc33.zeehocoui.data.SecureAppStore
+import kotlinx.cinterop.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import platform.CoreCrypto.*
+import platform.CoreFoundation.CFDictionaryRef
+import platform.CoreFoundation.CFStringGetCString
+import platform.CoreFoundation.CFStringRef
+import platform.CoreFoundation.CFTypeRefVar
+import platform.CoreFoundation.kCFStringEncodingUTF8
+import platform.Foundation.*
+import platform.Security.*
+import platform.posix.size_tVar
+
+// One process-wide lock also serializes multiple store instances. This app has no shared App Group store.
+private val snapshotLock = NSRecursiveLock()
+private val manifestMagic = byteArrayOf(0x5a, 0x43, 0x53, 1)
+private val fileMagic = byteArrayOf(0x5a, 0x43, 0x46, 1)
+private const val MANIFEST_BYTES = 84 // version(4), generation(16), AES-256 key(32), HMAC key(32)
+private const val MAX_ENCRYPTED_BYTES = IOS_JSON_MAX_BYTES + 4 + 16 + 16 + 32
+
+/**
+ * Stores a <=1 MiB UTF-8 snapshot (including tokens) without placing a large value in Keychain.
+ * The Keychain holds only an 84-byte generation/key manifest, WhenUnlockedThisDeviceOnly.
+ * A protected, authenticated immutable file is written and synchronized before that single-item
+ * Keychain update commits it. Precommit failures leave the previous manifest/file intact; cleanup
+ * never throws after commit. Reads fail closed on locked/missing/corrupt state, never as no accounts.
+ */
+class KeychainAppStore : SecureAppStore {
+    override suspend fun read(): String? {
+        currentCoroutineContext().ensureActive()
+        snapshotLock.lock()
+        try { currentCoroutineContext().ensureActive(); return readLocked() } finally { snapshotLock.unlock() }
+    }
+
+    override suspend fun write(value: String) {
+        // No suspension or cancellation check after entry: a committed snapshot cannot be reported
+        // as cancelled. The repository additionally wraps commit/publication in NonCancellable.
+        currentCoroutineContext().ensureActive()
+        snapshotLock.lock()
+        try { currentCoroutineContext().ensureActive(); writeLocked(value) } finally { snapshotLock.unlock() }
+    }
+
+    private fun directory(): NSURL {
+        val parent = NSFileManager.defaultManager.URLsForDirectory(NSApplicationSupportDirectory,
+            inDomains = NSUserDomainMask).firstOrNull() as? NSURL ?: throw AppFailure("SECURE_STORE_DIRECTORY")
+        return iosProtectedDirectory(parent, "coui-secure-snapshots-v1")
+    }
+
+    private fun readLocked(): String? {
+        val dir = directory()
+        val manifest = readManifest()
+        if (manifest == null) {
+            // A surviving encrypted file with a lost Keychain item is not an empty first launch.
+            if (files(dir).isNotEmpty()) throw AppFailure("SECURE_STORE_MANIFEST_MISSING")
+            return null
+        }
+        try {
+            val blob = iosReadBounded(blobUrl(dir, manifest.generation), MAX_ENCRYPTED_BYTES)
+            try {
+                val plaintext = decryptBlob(blob, manifest)
+                try {
+                    return try { plaintext.decodeToString(throwOnInvalidSequence = true) }
+                        catch (_: CharacterCodingException) { throw AppFailure("SECURE_STORE_ENCODING") }
+                } finally { plaintext.fill(0) }
+            } finally { blob.fill(0) }
+        } finally { manifest.clear() }
+    }
+
+    private fun writeLocked(value: String) {
+        val plaintext = value.encodeToByteArray(throwOnInvalidSequence = true)
+        if (plaintext.isEmpty() || plaintext.size > IOS_JSON_MAX_BYTES) {
+            plaintext.fill(0)
+            throw AppFailure("SECURE_STORE_SIZE")
+        }
+        var old: Manifest? = null
+        var next: Manifest? = null
+        var newUrl: NSURL? = null
+        var committed = false
+        try {
+            val dir = directory()
+            old = readManifest()
+            if (old == null && files(dir).isNotEmpty()) throw AppFailure("SECURE_STORE_MANIFEST_MISSING")
+            // A missing/corrupt active generation must not be silently overwritten either.
+            if (old != null) {
+                val active = iosReadBounded(blobUrl(dir, old.generation), MAX_ENCRYPTED_BYTES)
+                try { decryptBlob(active, old).fill(0) } finally { active.fill(0) }
+            }
+            next = Manifest(iosSecureRandom(16), iosSecureRandom(32), iosSecureRandom(32))
+            val candidate = blobUrl(dir, next.generation)
+            if (NSFileManager.defaultManager.fileExistsAtPath(candidate.path ?: throw AppFailure("SECURE_STORE_PATH"))) {
+                // Do not assign newUrl: rollback must never delete a pre-existing generation.
+                throw AppFailure("SECURE_STORE_GENERATION")
+            }
+            newUrl = candidate
+            val blob = encryptBlob(plaintext, next)
+            try { iosWriteProtected(newUrl, blob) } finally { blob.fill(0) }
+            iosSync(newUrl)
+            iosSync(dir)
+            val manifestBytes = next.encode()
+            try { commitManifest(manifestBytes, replacing = old != null) } finally { manifestBytes.fill(0) }
+            committed = true // sole transaction commit point: SecItemUpdate / first SecItemAdd succeeded
+            // Nothing below this point is allowed to turn success into an apparent rollback.
+            try { files(dir).filter { it.lastPathComponent != newUrl.lastPathComponent }.forEach(::iosRemoveBestEffort) }
+            catch (_: Exception) { }
+        } finally {
+            if (!committed) newUrl?.let(::iosRemoveBestEffort)
+            plaintext.fill(0)
+            old?.clear()
+            next?.clear()
+        }
+    }
+
+    private fun files(dir: NSURL): List<NSURL> =
+        NSFileManager.defaultManager.contentsOfDirectoryAtURL(dir, includingPropertiesForKeys = null,
+            options = 0u, error = null)?.map { it as? NSURL ?: throw AppFailure("SECURE_STORE_DIRECTORY") }
+            ?: throw AppFailure("SECURE_STORE_DIRECTORY")
+
+    private fun blobUrl(dir: NSURL, generation: ByteArray): NSURL =
+        dir.URLByAppendingPathComponent(generation.hex() + ".bin", isDirectory = false)
+            ?: throw AppFailure("SECURE_STORE_PATH")
+
+    private class Manifest(val generation: ByteArray, val encryptionKey: ByteArray, val authenticationKey: ByteArray) {
+        fun encode(): ByteArray = manifestMagic + generation + encryptionKey + authenticationKey
+        fun clear() { generation.fill(0); encryptionKey.fill(0); authenticationKey.fill(0) }
+    }
+
+    private fun readManifest(): Manifest? = memScoped {
+        val result = alloc<CFTypeRefVar>()
+        result.value = null
+        val status = withDictionary(keychainQuery() + mapOf(
+            sec(kSecReturnData) to true, sec(kSecMatchLimit) to sec(kSecMatchLimitOne)
+        )) { SecItemCopyMatching(it, result.ptr) }
+        val objectValue = result.value?.let { CFBridgingRelease(it) }
+        if (status == errSecItemNotFound) return@memScoped null
+        if (status != errSecSuccess) throw AppFailure("SECURE_STORE_KEYCHAIN_READ")
+        val bytes = (objectValue as? NSData)?.iosBytes(MANIFEST_BYTES) ?: throw AppFailure("SECURE_STORE_MANIFEST")
+        try {
+            if (bytes.size != MANIFEST_BYTES || !bytes.copyOfRange(0, 4).contentEquals(manifestMagic)) {
+                throw AppFailure("SECURE_STORE_MANIFEST")
+            }
+            Manifest(bytes.copyOfRange(4, 20), bytes.copyOfRange(20, 52), bytes.copyOfRange(52, 84))
+        } finally { bytes.fill(0) }
+    }
+
+    private fun commitManifest(bytes: ByteArray, replacing: Boolean) {
+        val values = mapOf(sec(kSecValueData) to bytes.iosData(),
+            sec(kSecAttrAccessible) to sec(kSecAttrAccessibleWhenUnlockedThisDeviceOnly))
+        val status = if (replacing) withDictionary(keychainQuery()) { query ->
+            withDictionary(values) { SecItemUpdate(query, it) }
+        } else withDictionary(keychainQuery() + values) { SecItemAdd(it, null) }
+        // Duplicate/add or missing/update is a race/error, never an unconditional overwrite.
+        if (status != errSecSuccess) throw AppFailure("SECURE_STORE_KEYCHAIN_WRITE")
+    }
+
+    private fun keychainQuery(): Map<String, Any> = mapOf(
+        sec(kSecClass) to sec(kSecClassGenericPassword),
+        sec(kSecAttrService) to "io.github.lswlc33.zeehocoui.snapshot.v1",
+        sec(kSecAttrAccount) to "active-generation",
+        sec(kSecAttrSynchronizable) to false,
+        sec(kSecUseAuthenticationUI) to sec(kSecUseAuthenticationUIFail)
+    )
+
+    private fun encryptBlob(plaintext: ByteArray, manifest: Manifest): ByteArray {
+        val iv = iosSecureRandom(16)
+        try {
+            val cipher = aes(kCCEncrypt, plaintext, manifest.encryptionKey, iv)
+            try {
+                val authenticated = fileMagic + iv + cipher
+                return authenticated + hmac(authenticated, manifest.authenticationKey)
+            } finally { cipher.fill(0) }
+        } finally { iv.fill(0) }
+    }
+
+    private fun decryptBlob(blob: ByteArray, manifest: Manifest): ByteArray {
+        if (blob.size < 68 || blob.size > MAX_ENCRYPTED_BYTES ||
+            (blob.size - 4 - 16 - 32) % 16 != 0 || !blob.copyOfRange(0, 4).contentEquals(fileMagic)) {
+            throw AppFailure("SECURE_STORE_FORMAT")
+        }
+        val authenticated = blob.copyOfRange(0, blob.size - 32)
+        val expected = hmac(authenticated, manifest.authenticationKey)
+        var different = 0
+        for (i in expected.indices) different = different or (expected[i].toInt() xor blob[blob.size - 32 + i].toInt())
+        expected.fill(0)
+        authenticated.fill(0)
+        if (different != 0) throw AppFailure("SECURE_STORE_INTEGRITY")
+        val cipher = blob.copyOfRange(20, blob.size - 32)
+        val iv = blob.copyOfRange(4, 20)
+        try {
+            val plain = aes(kCCDecrypt, cipher, manifest.encryptionKey, iv)
+            if (plain.isEmpty() || plain.size > IOS_JSON_MAX_BYTES) {
+                plain.fill(0)
+                throw AppFailure("SECURE_STORE_SIZE")
+            }
+            return plain
+        } finally { cipher.fill(0); iv.fill(0) }
+    }
+
+    private fun aes(operation: CCOperation, source: ByteArray, key: ByteArray, iv: ByteArray): ByteArray = memScoped {
+        val output = ByteArray(source.size + 16)
+        val moved = alloc<size_tVar>()
+        moved.value = 0uL
+        try {
+            val status = key.usePinned { k -> iv.usePinned { v -> source.usePinned { s -> output.usePinned { o ->
+                CCCrypt(operation, kCCAlgorithmAES, kCCOptionPKCS7Padding, k.addressOf(0), key.size.convert(),
+                    v.addressOf(0), s.addressOf(0), source.size.convert(), o.addressOf(0), output.size.convert(), moved.ptr)
+            } } } }
+            if (status != kCCSuccess || moved.value == 0uL || moved.value > output.size.toULong()) {
+                throw AppFailure("SECURE_STORE_CRYPTO")
+            }
+            output.copyOf(moved.value.toInt())
+        } finally { output.fill(0) }
+    }
+
+    private fun hmac(bytes: ByteArray, key: ByteArray): ByteArray {
+        val output = ByteArray(32)
+        key.usePinned { k -> bytes.usePinned { b -> output.usePinned { o ->
+            CCHmac(kCCHmacAlgSHA256, k.addressOf(0), key.size.convert(), b.addressOf(0), bytes.size.convert(), o.addressOf(0))
+        } } }
+        return output
+    }
+}
+
+private fun ByteArray.hex(): String = joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+
+// Security constants are CFString pointers, NOT Objective-C dictionary keys until converted.
+private fun sec(value: CFStringRef?): String {
+    if (value == null) throw AppFailure("SECURE_STORE_BRIDGE")
+    val bytes = ByteArray(256)
+    return bytes.usePinned {
+        if (!CFStringGetCString(value, it.addressOf(0), bytes.size.toLong(), kCFStringEncodingUTF8)) {
+            throw AppFailure("SECURE_STORE_BRIDGE")
+        }
+        it.addressOf(0).toKString()
+    }
+}
+
+private inline fun <T> withDictionary(values: Map<String, Any>, block: (CFDictionaryRef?) -> T): T {
+    val retained = CFBridgingRetain(values) ?: throw AppFailure("SECURE_STORE_BRIDGE")
+    try { return block(retained.reinterpret()) } finally { CFBridgingRelease(retained) }
+}

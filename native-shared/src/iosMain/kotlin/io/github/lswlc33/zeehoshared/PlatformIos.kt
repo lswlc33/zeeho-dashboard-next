@@ -6,10 +6,13 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
 import platform.CoreCrypto.CCCrypt
 import platform.CoreCrypto.CC_SHA256
 import platform.CoreCrypto.kCCAlgorithmAES128
@@ -21,6 +24,7 @@ import platform.Foundation.NSDate
 import platform.Foundation.NSRecursiveLock
 import platform.Foundation.NSURLRequestReloadIgnoringLocalCacheData
 import platform.Foundation.timeIntervalSince1970
+import platform.posix.size_tVar
 
 internal actual fun platformNowMillis(): Long =
     (NSDate().timeIntervalSince1970 * 1000).toLong()
@@ -40,30 +44,34 @@ internal actual fun platformSha256(bytes: ByteArray): ByteArray {
     return digest
 }
 internal actual fun platformDecryptChallenge(encrypted: ByteArray, key: ByteArray): ByteArray = memScoped {
-    val output = ByteArray(encrypted.size + 16)
-    // CCCrypt 的最后一个参数 dataOutMoved 可为 null（调用方不需要实际写出长度）：
-    // 这里直接传 null，避免依赖 cinterop 的 Var 类型读写 API（ULongVarOf/LongVarOf 在本版
-    // Kotlin/Native 都不暴露 .value），随后用 PKCS7 去填充算出真实长度。
-    val status = key.usePinned { keyPtr -> encrypted.usePinned { source -> output.usePinned { target ->
-        CCCrypt(
-            kCCDecrypt, kCCAlgorithmAES128, kCCOptionECBMode or kCCOptionPKCS7Padding,
-            keyPtr.addressOf(0), key.size.convert(), null,
-            source.addressOf(0), encrypted.size.convert(), target.addressOf(0), output.size.convert(),
-            null
-        )
-    } } }
+    // Check before addressOf(0); valid PKCS7 ciphertext contains at least one AES block.
+    require(key.size == 16 || key.size == 24 || key.size == 32) { "challenge_decryption" }
+    require(encrypted.isNotEmpty() && encrypted.size % 16 == 0) { "challenge_decryption" }
+    // Decryption cannot produce more bytes than the ciphertext, including a full padding block.
+    val output = ByteArray(encrypted.size)
+    val dataOutMoved = alloc<size_tVar>()
+    dataOutMoved.value = 0uL
     try {
-        require(status == kCCSuccess) { "challenge_decryption" }
-        // PKCS7 去填充：末字节即填充长度（1..16）；不合法就说明密文/密钥不对。
-        val pad = output.last().toInt() and 0xff
-        require(pad in 1..16 && pad <= output.size) { "challenge_decryption" }
-        val plain = output.copyOf(output.size - pad)
-        require(pad == 1 || (output.size - pad until output.size).all { (output[it].toInt() and 0xff) == pad }) {
-            "challenge_decryption"
+        val status = key.usePinned { keyPtr ->
+            encrypted.usePinned { source ->
+                output.usePinned { target ->
+                    CCCrypt(
+                        kCCDecrypt, kCCAlgorithmAES128, kCCOptionECBMode or kCCOptionPKCS7Padding,
+                        keyPtr.addressOf(0), key.size.convert(), null,
+                        source.addressOf(0), encrypted.size.convert(), target.addressOf(0), output.size.convert(),
+                        dataOutMoved.ptr
+                    )
+                }
+            }
         }
-        plain
+        require(status == kCCSuccess) { "challenge_decryption" }
+        val length = dataOutMoved.value
+        require(length <= output.size.toULong()) { "challenge_decryption" }
+        // CCCrypt already removed PKCS7 padding. Only its reported bytes are plaintext.
+        output.copyOf(length.toInt())
     } finally { output.fill(0) }
 }
+
 internal actual fun platformHttpClient(): HttpClient = HttpClient(Darwin) {
     expectSuccess = false
     followRedirects = false

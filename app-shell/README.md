@@ -1,4 +1,8 @@
-# 几何面板 Android 壳（zeehowebnext）
+# COUI Android 工程与共享界面
+
+> 当前工程以仓库根 [README](../README.md)、[AGENTS.md](../AGENTS.md) 和实际 Gradle 配置为准。`:webnext` 是现有 COUI Android 应用，`:composeApp` 是新增 Compose Multiplatform 共享界面与 iOS 框架；iOS 构建见 [宿主说明](../ios-shell/README.md)。下方保留的是旧 WebView 壳的历史记录，其中包名、版本、网页和已失效的文档路径不代表本 COUI 工程的当前实现，也不能作为本轮验证证据。
+
+## 旧壳历史记录
 
 系统 WebView 宿主 + 原生后台能力。APK **不打包网页静态资源，也不内置 WebView 引擎**；首次联网仍下载完整 `index.html` 与原有资源，随后以同源 HTTPS URL 从应用私有快照加载。页面负责交互与签名，所有官方 API 固定经 `ZeehoShellTxn` 原生白名单代发；后台请求仍由原生独立执行。原生另负责快照、自更新、私有存储、任务、通知、小组件、感应连接测试和车机投屏。
 

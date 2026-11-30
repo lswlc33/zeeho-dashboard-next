@@ -1,0 +1,27 @@
+// Independent iOS identity; never changes the Android package or version source.
+PRODUCT_BUNDLE_IDENTIFIER = io.github.lswlc33.zeehocoui.ios
+PRODUCT_NAME = ZeehoCouiApp
+// Initial local host version mirrors the current source snapshot, not a release claim.
+MARKETING_VERSION = 0.9.0
+CURRENT_PROJECT_VERSION = 36
+IPHONEOS_DEPLOYMENT_TARGET = 15.0
+TARGETED_DEVICE_FAMILY = 1,2
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SDKROOT = iphoneos
+ARCHS = arm64
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+SWIFT_VERSION = 5.0
+CLANG_ENABLE_MODULES = YES
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+GENERATE_INFOPLIST_FILE = NO
+INFOPLIST_FILE = ZeehoCouiApp/Info.plist
+CODE_SIGN_STYLE = Automatic
+// Intentionally no DEVELOPMENT_TEAM, signing identity, or provisioning profile.
+// Kotlin 2.4.20 uses CONFIGURATION / SDK_NAME, not EFFECTIVE_PLATFORM_NAME.
+FRAMEWORK_SEARCH_PATHS = $(inherited) "$(BUILT_PRODUCTS_DIR)" "$(SRCROOT)/../app-shell/composeApp/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+OTHER_LDFLAGS = $(inherited) -framework ZeehoCoui -weak_framework ActivityKit
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
+CODE_SIGN_ENTITLEMENTS = Entitlements/App.entitlements
+// Optional machine-local team/profile settings; never commit signing credentials.
+#include? "Local.xcconfig"

@@ -1,0 +1,15 @@
+#include "Debug.xcconfig"
+PRODUCT_NAME = ZeehoCouiWidgets
+PRODUCT_MODULE_NAME = ZeehoCouiWidgets
+PRODUCT_BUNDLE_IDENTIFIER = io.github.lswlc33.zeehocoui.ios.widgets
+IPHONEOS_DEPLOYMENT_TARGET = 15.4
+INFOPLIST_FILE = Widgets/Info.plist
+CODE_SIGN_ENTITLEMENTS = Entitlements/Widgets.entitlements
+APPLICATION_EXTENSION_API_ONLY = YES
+SKIP_INSTALL = YES
+FRAMEWORK_SEARCH_PATHS = $(inherited) "$(BUILT_PRODUCTS_DIR)"
+OTHER_LDFLAGS = -framework WidgetKit -framework SwiftUI -weak_framework ActivityKit -weak_framework AppIntents
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../../Frameworks
+SWIFT_EMIT_LOC_STRINGS = YES
+// AppIntents extraction is the native Xcode processor, with its failures propagated.
+ENABLE_APP_INTENTS_METADATA_GENERATION = YES

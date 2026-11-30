@@ -1,0 +1,60 @@
+package io.github.lswlc33.zeehocoui.surfaces
+
+import io.github.lswlc33.zeehocoui.data.*
+import kotlinx.serialization.json.*
+import kotlin.test.*
+
+class SurfaceSnapshotSanitizerTest {
+    private val now=1_800_000_000_000L
+    private fun reply(json: String, age: Long=0)=AppReply(ok=true,data=Json.parseToJsonElement(json),receivedAt=now-age)
+    private fun snapshot(responses: Map<String,AppReply>,status: AppVehicleStatus=AppVehicleStatus(now))=
+        SurfaceSnapshotSanitizer.vehicle(syntheticState().copy(responses=responses,status=status),now,now)
+    @Test fun realNativeFieldAliasesAndElectricalCorrectionArePreserved() {
+        val v=snapshot(mapOf(
+            "vehicle_home" to reply("""{"bmssoc":40,"chargeState":1,"vehicleType":"Synthetic model","lockState":1,"seatLockState":0,"onlineStatus":1,"totalRideMile":123.5,"hmiRidableMile":88}"""),
+            "battery_info" to reply("""{"batteryInfoList":[{"bmssoc":61,"chargeState":0,"voltage":72,"current":1,"power":144}]}"""),
+            "ride_home" to reply("""{"rideMileageDay":3,"lastRideMileage":4,"lastRidingTimeUnitMinute":5}""")))
+        assertEquals(61.0,v.getValue("socPercent").jsonPrimitive.double)
+        assertFalse(v.getValue("charging").jsonPrimitive.boolean)
+        assertEquals("Synthetic model",v.getValue("name").jsonPrimitive.content)
+        assertEquals(2.0,v.getValue("current").jsonPrimitive.double)
+        assertEquals(123.5,v.getValue("totalMileKm").jsonPrimitive.double)
+        assertEquals(88.0,v.getValue("rangeKm").jsonPrimitive.double)
+        assertEquals(3.0,v.getValue("todayMileKm").jsonPrimitive.double)
+        assertEquals(4.0,v.getValue("lastMileKm").jsonPrimitive.double)
+        assertEquals(5.0,v.getValue("lastRideMinutes").jsonPrimitive.double)
+        assertEquals(0,v.getValue("seatState").jsonPrimitive.int)
+    }
+    @Test fun measurementsKeepSourceTimesAndStatisticsUseOldestContributingSource() {
+        val v=snapshot(mapOf(
+            "vehicle_home" to reply("""{"bmssoc":20,"totalRideMile":3}""",60_000),
+            "battery_info" to reply("""{"bmssoc":62,"chargeState":1,"voltage":72}""",1_000),
+            "ride_home" to reply("""{"rideMileageDay":4}""",120_000),
+            "user_info" to reply("""{"unread":1}""")))
+        assertEquals(now-1_000,v.getValue("socUpdatedAt").jsonPrimitive.long)
+        assertEquals(now-1_000,v.getValue("chargingUpdatedAt").jsonPrimitive.long)
+        assertEquals(now-120_000,v.getValue("statsUpdatedAt").jsonPrimitive.long)
+    }
+    @Test fun unrelatedFreshReplyCannotRenewExpiredBatteryOrCachedStatus() {
+        val v=snapshot(mapOf("battery_info" to reply("""{"bmssoc":90,"voltage":72}""",900_000),
+            "user_info" to reply("""{"unread":2}""")),AppVehicleStatus(now,soc=99.0,voltage=80.0))
+        assertFalse(v.containsKey("socPercent"));assertFalse(v.containsKey("socUpdatedAt"));assertFalse(v.containsKey("voltage"))
+        assertEquals(2,v.getValue("unread").jsonPrimitive.int)
+    }
+    @Test fun scalarAllowlistDoesNotExportLocationTokensOrRawIdentity() {
+        val v=snapshot(mapOf("vehicle_home" to reply("""{"bmssoc":60,"address":"SYNTHETIC_PRIVATE","latitude":1,"longitude":2,"token":"SYNTHETIC_PRIVATE","vin":"SYNTHETIC_PRIVATE","userid":"SYNTHETIC_PRIVATE"}""")))
+        for (key in listOf("address","latitude","longitude","token","vin","userid","raw")) assertFalse(v.containsKey(key))
+        assertFalse(v.toString().contains("SYNTHETIC_PRIVATE"))
+    }
+    @Test fun outOfRangeUnknownAndFutureReadingsStayUnknown() {
+        val v=snapshot(mapOf("vehicle_home" to reply("""{"bmssoc":101,"chargeState":2,"hmiRidableMile":-1}"""),
+            "battery_info" to reply("""{"bmssoc":40,"voltage":72}""",-31_000)))
+        assertFalse(v.containsKey("socPercent"));assertFalse(v.containsKey("charging"));assertFalse(v.containsKey("rangeKm"));assertFalse(v.containsKey("voltage"))
+    }
+    @Test fun validZeroIsDataAndNotUnknown() {
+        val v=snapshot(mapOf("battery_info" to reply("""{"bmssoc":0,"chargeState":0,"voltage":0,"current":0,"power":0}""")))
+        assertEquals(0.0,v.getValue("socPercent").jsonPrimitive.double)
+        assertEquals(0.0,v.getValue("voltage").jsonPrimitive.double)
+        assertFalse(v.getValue("charging").jsonPrimitive.boolean)
+    }
+}

@@ -2,11 +2,11 @@
 
 几何面板是面向 ZEEHO / 极核车主的 Android 客户端，采用 Kotlin、Jetpack Compose 和 COUI 构建。它把车辆状态、骑行与充电记录、电池信息和常用车机工具放在一个原生应用中；部分操作依赖车辆型号、账号权限、网络和车机连接状态。
 
-该应用使用独立包名 `io.github.lswlc33.zeehocoui`，可与旧版面板并行安装。当前分发平台为 Android；本项目不提供 iOS 或网页客户端。
+Android 应用使用独立包名 `io.github.lswlc33.zeehocoui`，可与旧版面板并行安装。当前分发平台为 Android；仓库另提供基于同一 COUI 2.1.0 的 iOS 源码与独立 Xcode 宿主，尚未在 Apple 环境完成编译、安装或实车验证，不表示已有 iOS 发布包。iOS 源码包含 COUI 账号/车辆页面、桌面小组件和锁屏/灵动岛接线；小组件数据共享与独立刷新授权均由用户显式开启。构建方法与当前功能边界见 [iOS 构建说明](ios-shell/README.md)。本项目不提供网页客户端。
 
 **项目阶段：Beta（0.x，持续迭代）**。源码版本不等于线上发布版本，最新可下载版本以应用内更新清单为准。当前版本不是稳定版承诺，功能覆盖、兼容性与车辆支持仍在迭代。
 
-## 功能
+## Android 功能
 
 - **车辆概览**：查看已关联车辆的状态、位置和常用信息；地址与地图默认隐藏，可在应用内显式开启。
 - **行程与用车记录**：浏览骑行统计、单次行程、充电记录与胎压历史。
@@ -44,13 +44,13 @@
 |---|---|---:|---|---|
 | [Gradle](https://github.com/gradle/gradle) | 构建自动化与依赖解析 | 9.6.1 | 构建时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Android Gradle Plugin](https://developer.android.com/build) | Android 打包、资源处理与构建任务 | 9.3.1 | 构建时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| [COUI](https://github.com/suqi8/coui) | 原生界面、偏好控件、图标与模糊效果 | 2.1.0 | 运行时 | [Apache-2.0](https://github.com/suqi8/coui/blob/550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0/LICENSE) |
+| [COUI](https://github.com/suqi8/coui) | 原生界面、偏好控件、图标、模糊效果及共享导航 | 2.1.0 | 运行时 | [Apache-2.0](https://github.com/suqi8/coui/blob/550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0/LICENSE) |
 | [Kotlin](https://github.com/JetBrains/kotlin) | Kotlin 编译器与序列化插件 | 2.4.20 | 构建时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) | Compose UI 构建插件与资源库 | 1.11.1 | 构建时 / 运行时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [AndroidX](https://github.com/androidx/androidx) | Activity Compose 与 Navigation 3 | 1.13.0 / 1.1.4 | 运行时 | [Apache-2.0](https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt) |
-| [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务与并发 | 1.11.0 | 运行时 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt) |
+| [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务与并发；coroutines-test 仅合成测试 | 1.11.0 | 运行时 / 测试时 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt) |
 | [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | 共享数据的 JSON 编解码 | 1.12.0 | 运行时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| [Ktor](https://github.com/ktorio/ktor) | 共享模块 HTTP 客户端及 JVM OkHttp 引擎 | 3.6.1 | 运行时 | [Apache-2.0](https://github.com/ktorio/ktor/blob/3.6.1/LICENSE) |
+| [Ktor](https://github.com/ktorio/ktor) | 共享 HTTP、JVM OkHttp 与 iOS Darwin 引擎；Mock 仅测试 | 3.6.1 | 运行时 / 测试时 | [Apache-2.0](https://github.com/ktorio/ktor/blob/3.6.1/LICENSE) |
 
 外设家族识别及部分只读协议移植自麻衣 BMS（maibms / ant_bms_open，Copyright © 2026 lswlc33），采用 MIT 许可证；属于适配源码，不是新增 Gradle 依赖。完整许可随 APK 的 `assets/third-party-notices/maibms-MIT.txt` 分发。
 
@@ -60,6 +60,6 @@ APK 的 `assets/third-party-notices/` 附带按实际 `releaseRuntimeClasspath` 
 
 ## 项目与许可
 
-本项目是旧 Web 面板的独立 Android 原生迁移工程，并复用部分 Java 业务能力。新安装默认空账号待登录。普通构建不包含演示数据与测试入口；迁移验证材料只由显式启用的隔离测试构建加载。
+本项目源自旧 Web 面板的独立 Android 原生迁移工程，并复用部分 Java 业务能力；iOS 使用新增的 Compose Multiplatform 共享界面与原生平台接口，不加载旧 Web 面板。新安装默认空账号待登录。普通构建不包含演示数据与测试入口；迁移验证材料只由显式启用的隔离测试构建加载。
 
 当前仓库没有发布本项目源码的开源许可证。上游依赖采用开源许可证，不代表本项目源码也已获准自由使用或再分发。
