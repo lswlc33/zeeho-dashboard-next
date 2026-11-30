@@ -16,6 +16,7 @@
     <string name="cb_30d">30天</string>
     <string name="cb_soc">电量</string>
     <string name="cb_voltage">电压</string>
+    <string name="cb_temperature">电池温度</string>
     <string name="cb_current">电流</string>
     <string name="cb_power">功率</string>
     <string name="cb_no_history">暂无采样，继续正常使用后再查看。</string>
@@ -75,4 +76,12 @@
     <string name="cb_open_records">查看充电记录</string>
     <string name="cb_charge_estimate_note">根据充电估算，仅供参考</string>
     <string name="cb_ocv_soc_axis">纵轴电量：0–100%</string>
+    <string name="cbt_title">电压与温度历史</string>
+    <string name="cbt_hint">由 App 本地采样的电池实时报文生成，只保存在本机，不上传。</string>
+    <string name="cbt_empty">暂无本地采样。保持 App 运行并收到车辆电池报文后再查看。</string>
+    <string name="cbt_refresh">刷新</string>
+    <string name="cbt_minmax">最低 %1$s · 最高 %2$s</string>
+    <string name="cbt_live_title">实时读数</string>
+    <string name="cbt_live_summary">电压 %1$s V · 温度 %2$s ℃ · 健康 %3$s%%</string>
+    <string name="cbt_live_hint">来自车辆电池实时报文</string>
 </resources>

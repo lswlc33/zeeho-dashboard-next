@@ -63,8 +63,7 @@ internal object CouiVehicleSettingResolver {
         if (spec.bodyKind.startsWith("speed:")) return if (speedReadValid)
             CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key)).orEmpty() else ""
         if (spec.gateKey != null) return specValueOf(values, spec)
-        // AE7 的「充电信息」读 battery_info 实时字段（current / voltage），不是 vehicleSetInfo。
-        if (spec.fromBattery) return snapshot.battery.vehicleSettingValue(spec.key)
+        if (spec.fromBattery) return couiBatteryNativeNumber(snapshot.battery, spec.key)?.toString()?.removeSuffix(".0").orEmpty()
         return values.vehicleSettingValue(spec.key)
     }
 
@@ -102,6 +101,7 @@ internal object CouiVehicleSettingResolver {
         if (spec.bodyKind == "tire_band") return true
         // 只读行只看「这辆车的能力表/回读里有没有这个值」：
         // 没有值就不算支持（否则列表里会有一堆恒为「—」的空开关）。
+        if (spec.rowKey == "batteryInfo" && hasLithiumReadings(snapshot)) return true
         if (spec.noWrite) {
             if (spec.capabilities.isNotEmpty()) {
                 return capabilities.any { cap -> cap.optString("functionCode") in spec.capabilities &&
@@ -111,8 +111,10 @@ internal object CouiVehicleSettingResolver {
             return valueOf(spec, snapshot).isNotBlank()
         }
         // 固定写法已知的行：能力缺项只代表未知，不据此误判不支持；明确拒绝的能力仍置灰。
-        if (spec.bodyKind == "chargePower") return valueOf(spec, snapshot).isNotBlank() || capabilities.any { cap ->
-            cap.optString("functionCode") in spec.capabilities && cap.opt("isSupport") == true
+        if (spec.bodyKind == "chargePower") {
+            val reported = capabilities.filter { it.optString("functionCode") in spec.capabilities }
+            if (reported.isNotEmpty() && reported.all { it.opt("isSupport") == false || it.opt("isSupportSetting") == false }) return false
+            return valueOf(spec, snapshot).isNotBlank() || reported.any { it.opt("isSupport") == true && it.opt("isSupportSetting") != false }
         }
         if (spec.key == "nitro" && capabilities.none { it.optString("functionCode") == "NITRO" }) return valueOf(spec, snapshot).isNotBlank()
         if (spec.capabilities.isEmpty()) return true
@@ -145,7 +147,8 @@ internal object CouiVehicleSettingResolver {
             missingValue = missing,
             invalidValue = !actionOnly && raw.isNotBlank() && when (spec.control) {
                 VehicleControl.Switch -> raw !in listOf("0", "1")
-                VehicleControl.Slider -> raw.toFloatOrNull()?.let { it.isFinite() && it in spec.range } != true
+                VehicleControl.Slider -> if (spec.bodyKind == "chargePower") spec.options.none { it.first == raw }
+                    else raw.toFloatOrNull()?.let { it.isFinite() && it in spec.range } != true
                 VehicleControl.Palette -> raw.toIntOrNull() !in 1..24
                 else -> spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(raw, speed = true) == null
             },
@@ -180,10 +183,15 @@ internal object CouiVehicleSettingResolver {
             spec.control == VehicleControl.Switch -> available && raw in listOf("0", "1")
             spec.control in setOf(VehicleControl.Choice, VehicleControl.Palette) ->
                 available && CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState)
-            spec.control == VehicleControl.Slider -> available && raw.toFloatOrNull()?.let { it in spec.range } == true
+            spec.control == VehicleControl.Slider -> available && if (spec.bodyKind == "chargePower")
+                spec.options.any { it.first == raw } else raw.toFloatOrNull()?.let { it in spec.range } == true
             else -> false
         }
-        val canOpen = if (spec.bodyKind in setOf("share", "nfc")) available else canEdit
+        val canOpen = when {
+            spec.rowKey == "batteryInfo" && hasLithiumReadings(snapshot) -> available
+            spec.bodyKind in setOf("share", "nfc") -> available
+            else -> canEdit
+        }
         val visible = context.hasVehicle && CouiVehicleSettingPolicy.customKeyRowVisible(spec.rowKey,
             CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo)
         return ResolvedVehicleSetting(spec, raw, usable, visible, modelAllowed, issue, explanation, canOpen, canEdit)
@@ -227,6 +235,10 @@ internal object CouiVehicleSettingResolver {
         return CouiVehicleSettingPolicy.chargePowerOptions(pairs)
     }
 
+    fun hasLithiumReadings(snapshot: VehicleSettingsSnapshot): Boolean = CouiVehicleSettingPolicy.isLithiumBattery(
+        couiBatteryNativeTempC(snapshot.battery), couiBatteryNativeSoh(snapshot.battery),
+    )
+
     fun options(spec: VehicleSetting, snapshot: VehicleSettingsSnapshot,
         text: (Int, List<Any>) -> String): VehicleSetting {
         val capabilities = snapshot.capabilities
@@ -243,9 +255,16 @@ internal object CouiVehicleSettingResolver {
     }
     if (spec.bodyKind == "chargePower") {
         val options = powers.ifEmpty { CouiVehicleSettingPolicy.chargePowerOptions(emptyList()) }
-        return spec.copy(options = options.map { it.watts.toString() to 0 }, optionLabels = options.associate {
-            it.watts.toString() to string(R.string.cvp_watts, it.watts)
-        })
+        val current = valueOf(spec, snapshot).toIntOrNull()?.takeIf { it > 0 }
+        val slider = hasLithiumReadings(snapshot) && current != null
+        val watts = if (slider) (CouiVehicleSettingPolicy.chargePowerSlideWatts + options.map { it.watts } + listOfNotNull(current))
+            .distinct().sorted() else options.map { it.watts }
+        return spec.copy(control = if (slider) VehicleControl.Slider else VehicleControl.Choice,
+            range = if (slider) 0f..watts.lastIndex.toFloat() else spec.range,
+            steps = if (slider) (watts.size - 2).coerceAtLeast(0) else spec.steps,
+            options = watts.map { it.toString() to 0 }, optionLabels = watts.associate {
+                it.toString() to if (slider && it == 1900) string(R.string.cv_unlimited) else string(R.string.cvp_watts, it)
+            })
     }
     if (spec.group == VehicleGroup.Shortcut && spec.bodyKind !in setOf("button_test", "ck_mode")) {
         val combination = spec.command == "149"

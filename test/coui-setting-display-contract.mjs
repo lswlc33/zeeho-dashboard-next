@@ -50,7 +50,7 @@ assert.doesNotMatch(formatting, /R\.string\.cv_(?:command_id|readonly_channel)/,
 assert.doesNotMatch(resolver, /cvp_power_gear|cvp_button_unknown/, 'No protocol gear or button codes in option labels');
 assert.match(service, /sideChanges\.joinToString\([^\n]+settingFieldTitle\(it\)/, 'Side changes must use human feature names');
 assert.match(page, /CouiVehicleSettingActions\.confirmationFields\(it\.setting\)/, 'Confirmation uses production human feature names');
-assert.match(page, /valueText = "\$\{draft\.roundToInt\(\)\}%"/, 'Slider end text contains only the value and unit');
+assert.match(page, /valueText = if \(power\)[\s\S]*?settingValueLabel\(spec, it, context\)[\s\S]*?else "\$\{draft\.roundToInt\(\)\}%"/, 'Power sliders show localized watts while percent sliders keep their unit');
 assert.doesNotMatch(page, /summary = stringResource\(R\.string\.cvp_speed_outside, current\)/);
 
 function stringsIn(file) {

@@ -97,14 +97,14 @@ internal object CouiVehicleSettingCatalog {
         VehicleSetting(VehicleGroup.Shortcut, R.string.cvp_button_test, "customButtonSingle", emptySet(), "142", VehicleControl.Choice, bodyKind = "button_test", dedupeKey = "buttonTest"),
 
         // ---- 电池与充电：读写行均保留，充电功率优先展示。----
-        // 电池信息与设置：原版 noWrite —— 只展示充电功率读数（W），没有写通道。
+        // 电池信息与设置为只读；锂电读数和本地历史复用这一行。
         VehicleSetting(VehicleGroup.Battery, R.string.cv_battery_info, "chargingPower", setOf("BATTERY_INFO_AND_SETTINGS"), "", VehicleControl.Value, noWrite = true, unit = "W", dedupeKey = "batteryInfo"),
         VehicleSetting(VehicleGroup.Battery, R.string.cv_lowpower, "lowPower", setOf("LOW_BATTERY_WARN"), "", VehicleControl.Slider, range = 10f..50f, steps = 7, endpoint = "set_lowpower", supportParents = setOf("LOW_BATTERY_WARN"), bodyKind = "lowpower"),
         // 档位来自本车 options；45 的参数只发瓦数，version 按官方实码为空串。
         VehicleSetting(VehicleGroup.Battery, R.string.cv_chargepower, "chargingPower", setOf("CHARGING_POWER_AE8", "CHARGING_POWER_STANDARD", "BATTERY_INFO_AND_SETTINGS"), "45", VehicleControl.Choice, bodyKind = "chargePower", version = "", dedupeKey = "chargePower"),
         VehicleSetting(VehicleGroup.Battery, R.string.cvp_phone_reminder, "lowPowerPhoneReminder", setOf("LOW_POWER_PHONE_REMIND"), "", VehicleControl.Switch, endpoint = "set_low_power_phone_remind", bodyKind = "phoneReminder", noState = true),
-        // AE7 专属：充电信息（current/voltage 来自 battery_info 实时字段，只有读数、没有设置码）。
-        VehicleSetting(VehicleGroup.Battery, R.string.cv_charge_info, "current", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "A", modelAe7 = true, fromBattery = true),
+        // 只使用 battery_info 的真实充电读数，不发设置请求。
+        VehicleSetting(VehicleGroup.Battery, R.string.cv_charge_info, "current", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "A", fromBattery = true),
 
         // ---- 智能外设（原版只剩本机胎压区间这一项；投屏 Motoplay 已在 REMOVED_CODES 里） ----
         VehicleSetting(VehicleGroup.Smart, R.string.cv_tire_band, "tireBand", emptySet(), "", VehicleControl.Choice, bodyKind = "tire_band"),
@@ -139,7 +139,7 @@ internal object CouiVehicleSettingCatalog {
             "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder",
         )),
         "Shortcut" to Order(listOf(
-            "ckMode", "customButtonSingle", "buttonTest", "customButtonLeft", "customButtonRight",
+            "ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight",
             "customButtonCombination",
         )),
         "Sound" to Order(listOf(
@@ -161,7 +161,7 @@ internal object CouiVehicleSettingCatalog {
     )
 
     /** 仅从设置页面移除；原协议定义与现有实现仍保留在完整目录中。 */
-    private val hiddenEntryIds = setOf("drivingRecorderSetting.privacyMode")
+    private val hiddenEntryIds = setOf("buttonTest", "drivingRecorderSetting.privacyMode")
 
     val orderedGroups: List<VehicleGroup> = groups.primary.map(VehicleGroup::valueOf)
 

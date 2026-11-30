@@ -272,6 +272,20 @@ private fun resolverContract() {
     val powerSpec = CouiVehicleSettingResolver.options(spec("chargePower"), snapshot.copy(powers = powers), text)
     eq(powerSpec.options.map { it.first }, listOf("350", "1900"), "power choices use watts not gear ordinal")
     eq(powerSpec.optionLabels["1900"], "cvp_watts:1900", "power label describes watts")
+    val lithium = snapshot.copy(values = json("chargingPower" to 200), powers = powers,
+        battery = json("batteryInfoList" to JSONArray().put(json("batteryTemp" to 24, "current" to 3.5))))
+    val slider = resolve("chargePower", snapshot = lithium)
+    expect(slider.canEdit && slider.spec.control == VehicleControl.Slider, "nested lithium evidence opens watt slider")
+    eq(slider.spec.options.first().first, "200", "out-of-range real watt reading stays selectable as current")
+    eq(slider.spec.steps, slider.spec.options.size - 2, "Compose slider has exactly one grid point per watt option")
+    eq(slider.spec.optionLabels["1900"], "cv_unlimited", "lithium last option has localized unlimited label")
+    expect(!resolve("chargePower", snapshot = lithium.copy(capabilities = listOf(capability("CHARGING_POWER_STANDARD", true, false)))).canEdit,
+        "explicit write denial defeats valid watt evidence")
+    eq(resolve("chargePower", snapshot = lithium.copy(values = json())).spec.control, VehicleControl.Choice,
+        "unknown current preserves the non-slider option path")
+    expect(resolve("batteryInfo", snapshot = lithium).canOpen && !resolve("batteryInfo", snapshot = lithium).canEdit,
+        "live battery information opens its read-only sheet")
+    eq(resolve("current", VehicleSettingsContext(model = "AE5"), lithium).raw, "3.5", "nested current is real data, independent of model")
 }
 
 private fun actionContract() {

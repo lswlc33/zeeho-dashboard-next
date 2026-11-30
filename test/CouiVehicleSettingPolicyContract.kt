@@ -108,7 +108,24 @@ fun main() {
     val charge = policy.propertyWrites("45", "1200", "chargePower").single().body("TEST-VIN")
     equal(charge, linkedMapOf<String, Any?>("commond" to "45", "commondParam" to "1200", "relatedFunctions" to null, "vcu" to "TEST-VIN", "version" to ""), "45只发瓦数字符串及空version")
     expect(charge["commondParam"] is String && "value" !in charge && "power" !in charge, "禁止把options形状或档位对象发给propertyOne")
-    equal(policy.chargePowerOptions(listOf("NaN" to "1", "-200" to "2", "0" to "3")).map { it.watts }, listOf(350,450,550,650,750,1900), "仅无有效本车档位时回退已知六档")
+    equal(policy.chargePowerOptions(listOf("NaN" to "1", "-200" to "2", "0" to "3")).map { it.watts },
+        (350..1750 step 100).toList() + 1900, "仅无有效本车档位时回退车主指定滑块档位")
+    equal(policy.chargePowerSlideWatts, (350..1750 step 100).toList() + 1900, "固定滑块档位：350 起每 100 W，末档 1900 W")
+    equal(policy.chargePowerStepText(1900), "无限制", "1900 W 显示为无限制")
+    equal(policy.chargePowerStepText(350), "350 W", "普通档位显示瓦数")
+    equal(policy.chargePowerWriteValue(2, policy.chargePowerSlideWatts), "550", "滑块下标只换算一次，写入的是瓦数")
+    equal(policy.chargePowerWriteValue(policy.chargePowerSlideWatts.lastIndex, policy.chargePowerSlideWatts), "1900", "末档写入 1900 W")
+    expect(policy.chargePowerWriteValue(999, policy.chargePowerSlideWatts) == null, "越界下标不写入")
+    expect(policy.isLithiumBattery(28.0, null), "原生电池温度证明锂电")
+    expect(policy.isLithiumBattery(null, 92.0), "原生健康状态证明锂电")
+    expect(!policy.isLithiumBattery(0.0, 0.0), "0 温度/健康不是有效报文")
+    expect(!policy.isLithiumBattery(null, null), "没有原生读数不判锂电")
+    val batteryPayload = mapOf<String, Any>("batteryInfoList" to listOf(
+        mapOf<String, Any>("batteryTemp" to 31, "soh" to "88")))
+    equal(policy.batteryInfoNumber(batteryPayload, "batteryTemp"), 31.0, "嵌套首项电池温度")
+    equal(policy.batteryInfoNumber(batteryPayload, "soh"), 88.0, "嵌套首项健康状态")
+    expect(policy.isLithiumBattery(policy.batteryInfoNumber(batteryPayload, "batteryTemp"),
+        policy.batteryInfoNumber(batteryPayload, "soh")), "嵌套报文同样可判定锂电")
     equal(policy.chargePowerOptions(listOf("900" to "8", "900" to "9")).single().gear, "8", "重复档位保留首项")
     expect(policy.propertyWrites("45", "200.5", "chargePower").isEmpty(), "功率不接受小数或档位对象")
     equal(policy.chargePowerOptions(listOf("1200" to "0", "200" to "1")).map { it.watts to it.gear }, listOf(200 to "1", 1200 to "0"), "功率排序不改原始档位码")
@@ -189,6 +206,17 @@ fun main() {
     expect(policy.validButtonCode("142", 9999), "手填按键测试上限保留")
     expect(!policy.validButtonCode("142", 10000), "单键云端超界拒绝")
     println("PASS 云端按键候选与仓库值域共用生产策略")
+
+    equal(policy.telemetryVoltage(52.4), 52.4, "本地电压历史接受真实电压")
+    expect(policy.telemetryVoltage(0.0) == null, "零电压不是有效采样")
+    expect(policy.telemetryVoltage(200.0) == null, "越界电压不是有效采样")
+    equal(policy.telemetryTemperature(31.5), 31.5, "本地温度历史接受真实温度")
+    expect(policy.telemetryTemperature(0.0) == null, "0 ℃ 是未上报，不进历史")
+    expect(policy.telemetryTemperature(-60.0) == null, "越界温度不进历史")
+    expect(policy.telemetrySame(52.40, 52.43, 0.05), "同一轮重组不重复落点")
+    expect(!policy.telemetrySame(52.4, 53.2, 0.05), "读数真变化要更新采样")
+    expect(policy.telemetrySame(null, null, 0.05), "双缺测也算无变化")
+    println("PASS 本地电压/温度采样门禁")
 
     println("$assertions assertions passed; production Kotlin policy executed without Gradle/Android/network")
 }

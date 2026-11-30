@@ -207,10 +207,12 @@ fun CouiHomePage(
     val chargePowerW = batteryDisplayValue(chargeWatt(voltage, rawCurrent, declaredWatt), "w", displayScale)
     val chargeCurrentA = batteryDisplayValue(chargeAmp(voltage, rawCurrent, declaredWatt), "a", displayScale)
     // 电池温度：车机没上报时写 "0"（实测未充电时如此），0 ℃ 不是有效读数，按没上报处理。
+    // 与 Zeeho APP 同口径：battery_info 顶层优先，缺失再取 batteryInfoList 首项，最后退车况。
     val batteryTemp = listOfNotNull(
-        homeNumber(battery, "batteryTemp", "temp"),
+        couiBatteryNativeTempC(battery),
+        homeNumber(battery, "temp"),
         homeNumber(home, "batteryTemp", "temp"),
-    ).firstOrNull { it != 0.0 }
+    ).firstOrNull { it != 0.0 && it in -50.0..150.0 }
     val totalKm = homeNumber(home, "totalRideMile")?.takeIf { it >= 0 }
     val todayKm = homeNumber(ride, "rideMileageDay")?.takeIf { it >= 0 }
     val lastKm = homeNumber(ride, "lastRideMileage")?.takeIf { it >= 0 }
