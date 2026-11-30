@@ -134,6 +134,7 @@ fun CouiVehicleSettingsPage(
     var seatSaving by remember(vehicleIdentity) { mutableStateOf(false) }
 
     var tireBandSheet by remember(vehicleIdentity) { mutableStateOf(false) }
+    var batteryInfoSheet by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandEdit by remember(vehicleIdentity) { mutableStateOf<TireBandEdit?>(null) }
     var tireBandSaving by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandError by remember(vehicleIdentity) { mutableStateOf<Int?>(null) }
@@ -215,6 +216,11 @@ fun CouiVehicleSettingsPage(
     var ckModeSaving by remember(localIdentity) { mutableStateOf(false) }
     fun settingSnapshot() = VehicleSettingsSnapshot(values, battery, capabilities, chargeOptions,
         inductiveGeneration, speedReadValid)
+    val lithiumReadings = CouiVehicleSettingResolver.hasLithiumReadings(settingSnapshot())
+    val batterySummary = stringResource(R.string.cbt_live_summary,
+        couiBatteryNativeNumber(battery, "voltage")?.let { couiHistoryNumber(it, 1) } ?: "—",
+        couiBatteryNativeTempC(battery)?.let { couiHistoryNumber(it, 1) } ?: "—",
+        couiBatteryNativeSoh(battery)?.let { couiHistoryNumber(it, 0) } ?: "—")
     val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle, loading, writing,
         state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.editable(localIdentity), seatSaving)
     val settingText: (Int, List<Any>) -> String = { resource, args -> context.getString(resource, *args.toTypedArray()) }
@@ -369,6 +375,23 @@ fun CouiVehicleSettingsPage(
                         style = COUITheme.textStyles.bodyL)
                 }
             }
+            CouiBottomSheet(show = batteryInfoSheet && lithiumReadings,
+                title = stringResource(R.string.cv_battery_info),
+                subtitle = stringResource(R.string.cbt_live_hint),
+                onDismiss = { batteryInfoSheet = false }) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    CardListGroup {
+                        item { BasicComponent(title = stringResource(R.string.cbt_live_title), summary = batterySummary) }
+                        item { ArrowPreference(title = stringResource(R.string.cbt_title),
+                            summary = stringResource(R.string.cbt_hint), onClick = {
+                                if (repository.state.value.tireBandIdentity() == localIdentity) {
+                                    batteryInfoSheet = false
+                                    onOpen("battery_telemetry_history")
+                                }
+                            }) }
+                    }
+                }
+            }
             CouiCommonTopBarSheets(
                 state = state,
                 repository = repository,
@@ -508,7 +531,10 @@ fun CouiVehicleSettingsPage(
                                             !resolved.modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)
                                             else -> settingDescriptor(spec, raw, issue, resolved.explanation, context)
                                         }
-                                    if (spec.bodyKind == "tire_band") {
+                                    if (spec.rowKey == "batteryInfo" && lithiumReadings) {
+                                        ArrowPreference(title = stringResource(spec.title), summary = batterySummary,
+                                            enabled = resolved.canOpen, onClick = { batteryInfoSheet = true })
+                                    } else if (spec.bodyKind == "tire_band") {
                                         // 原版 local_tire_band：本机胎压警戒区间（不写车机）。
                                         // 交互按用户要求：行内只显示当前区间，点行展开底部面板，
                                         // 面板里前轮 / 后轮各一个区间滑块（1.5–3.0 bar），底部一颗长按钮保存。
@@ -627,16 +653,24 @@ fun CouiVehicleSettingsPage(
                                             )
                                         }
                                         VehicleControl.Slider -> {
-                                            val current = raw.toFloatOrNull()
-                                            var draft by remember(spec.rowKey, raw) { mutableStateOf(current ?: spec.range.start) }
+                                            val power = spec.bodyKind == "chargePower"
+                                            val current = if (power) spec.options.indexOfFirst { it.first == raw }
+                                                .takeIf { it >= 0 }?.toFloat() else raw.toFloatOrNull()
+                                            var draft by remember(spec.rowKey, raw, spec.options) { mutableStateOf(current ?: spec.range.start) }
                                             if (current == null || current !in spec.range) BasicComponent(title = stringResource(spec.title), summary = descriptor, enabled = false)
                                             else SliderPreference(value = draft, onValueChange = { draft = it },
                                                 title = stringResource(spec.title), summary = descriptor,
-                                                valueText = "${draft.roundToInt()}%", enabled = resolved.canOpen,
+                                                valueText = if (power) spec.options.getOrNull(draft.roundToInt())?.first
+                                                    ?.let { settingValueLabel(spec, it, context) }.orEmpty() else "${draft.roundToInt()}%",
+                                                enabled = resolved.canOpen,
                                                 valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
-                                                    val increment = if (spec.key == "soundEffectSetting.soundSize") 10 else 5
-                                                    val rounded = (draft / increment).roundToInt() * increment
-                                                    if (rounded.toFloat() != current) offer(spec, rounded.toString())
+                                                    val value = if (power) CouiVehicleSettingPolicy.chargePowerWriteValue(
+                                                        draft.roundToInt(), spec.options.mapNotNull { it.first.toIntOrNull() },
+                                                    ) else {
+                                                        val increment = if (spec.key == "soundEffectSetting.soundSize") 10 else 5
+                                                        ((draft / increment).roundToInt() * increment).toString()
+                                                    }
+                                                    if (value != null && value != raw) offer(spec, value)
                                                     draft = current
                                                 })
                                         }
@@ -885,6 +919,7 @@ internal fun settingValueLabel(spec: VehicleSetting, raw: String, context: andro
         spec.key == "mediaBluetoothMusicChannel" -> context.getString(R.string.csd_channel_unrecognized)
         else -> context.getString(R.string.csd_unknown_value)
     }
+    spec.bodyKind == "chargePower" -> optionLabel(spec, raw, context)
     spec.control == VehicleControl.Slider && raw.toFloatOrNull()?.isFinite() == true -> "$raw%"
     spec.options.any { it.first == raw } || spec.bodyKind.startsWith("speed:") -> optionLabel(spec, raw, context)
     else -> context.getString(R.string.csd_unknown_value)

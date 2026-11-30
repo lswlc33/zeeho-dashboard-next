@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const packageDir = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const settingsFiles = ['CouiVehicleSettingModels.kt', 'CouiVehicleSettingCatalog.kt', 'CouiVehicleSettingActions.kt',
   'CouiVehicleSettingsService.kt', 'CouiVehicleSettingResolver.kt'];
-const supportingFiles = ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt', 'CouiSettingDisplayPolicy.kt', 'CouiModels.kt'];
+const supportingFiles = ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt', 'CouiSettingDisplayPolicy.kt', 'CouiModels.kt', 'CouiBatteryNative.kt'];
 
 // Shared complete-production fixture for related offline contracts and catalog tooling.
 export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts = [] } = {}) {

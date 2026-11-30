@@ -65,6 +65,7 @@ internal object CouiVehicleWriteGuard {
             frozenState.accountEpoch != accountEpoch || frozenState.vehicleEpoch != vehicleEpoch || loading || writing) return null
         if ((spec.control == VehicleControl.Choice || spec.control == VehicleControl.Palette) &&
             spec.bodyKind != "button_test" && !spec.bodyKind.startsWith("speed:") && spec.options.none { it.first == value }) return null
+        if (spec.bodyKind == "chargePower" && spec.options.none { it.first == value }) return null
         if (spec.bodyKind == "button_test" && CouiVehicleSettingPolicy.customValue(value, speed = false) == null) return null
         if (spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(value, speed = true) == null) return null
         return PreparedVehicleWrite(
