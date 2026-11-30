@@ -1,0 +1,169 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        B20000000000000000000064 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGroup.swift; sourceTree = "<group>"; };
+        C20000000000000000000064 = {isa = PBXBuildFile; fileRef = B20000000000000000000064; };
+        B20000000000000000000065 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemActivityPolicy.swift; sourceTree = "<group>"; };
+        C20000000000000000000065 = {isa = PBXBuildFile; fileRef = B20000000000000000000065; };
+        B20000000000000000000066 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSnapshot.swift; sourceTree = "<group>"; };
+        C20000000000000000000066 = {isa = PBXBuildFile; fileRef = B20000000000000000000066; };
+        B20000000000000000000067 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSnapshotStore.swift; sourceTree = "<group>"; };
+        C20000000000000000000067 = {isa = PBXBuildFile; fileRef = B20000000000000000000067; };
+        B20000000000000000000068 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemWidgetArt.swift; sourceTree = "<group>"; };
+        C20000000000000000000068 = {isa = PBXBuildFile; fileRef = B20000000000000000000068; };
+        B20000000000000000000069 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemWidgetSettings.swift; sourceTree = "<group>"; };
+        C20000000000000000000069 = {isa = PBXBuildFile; fileRef = B20000000000000000000069; };
+        B2000000000000000000006A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetCommandMailbox.swift; sourceTree = "<group>"; };
+        C2000000000000000000006A = {isa = PBXBuildFile; fileRef = B2000000000000000000006A; };
+        B2000000000000000000006B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetCredential.swift; sourceTree = "<group>"; };
+        C2000000000000000000006B = {isa = PBXBuildFile; fileRef = B2000000000000000000006B; };
+        B2000000000000000000006C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetDataSource.swift; sourceTree = "<group>"; };
+        C2000000000000000000006C = {isa = PBXBuildFile; fileRef = B2000000000000000000006C; };
+        B2000000000000000000006D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetDiagnostics.swift; sourceTree = "<group>"; };
+        C2000000000000000000006D = {isa = PBXBuildFile; fileRef = B2000000000000000000006D; };
+        B2000000000000000000006E = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetFetchCache.swift; sourceTree = "<group>"; };
+        C2000000000000000000006E = {isa = PBXBuildFile; fileRef = B2000000000000000000006E; };
+        B2000000000000000000006F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetStatField.swift; sourceTree = "<group>"; };
+        C2000000000000000000006F = {isa = PBXBuildFile; fileRef = B2000000000000000000006F; };
+        B20000000000000000000070 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetVehicleClient.swift; sourceTree = "<group>"; };
+        C20000000000000000000070 = {isa = PBXBuildFile; fileRef = B20000000000000000000070; };
+        B20000000000000000000071 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeehoActivityAttributes.swift; sourceTree = "<group>"; };
+        C20000000000000000000071 = {isa = PBXBuildFile; fileRef = B20000000000000000000071; };
+        B200000000000000000000C8 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityWidget.swift; sourceTree = "<group>"; };
+        C200000000000000000000C8 = {isa = PBXBuildFile; fileRef = B200000000000000000000C8; };
+        B200000000000000000000C9 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetArt.swift; sourceTree = "<group>"; };
+        C200000000000000000000C9 = {isa = PBXBuildFile; fileRef = B200000000000000000000C9; };
+        B200000000000000000000CA = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetCommands.swift; sourceTree = "<group>"; };
+        C200000000000000000000CA = {isa = PBXBuildFile; fileRef = B200000000000000000000CA; };
+        B200000000000000000000CB = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetPresentation.swift; sourceTree = "<group>"; };
+        C200000000000000000000CB = {isa = PBXBuildFile; fileRef = B200000000000000000000CB; };
+        B200000000000000000000CC = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetStyle.swift; sourceTree = "<group>"; };
+        C200000000000000000000CC = {isa = PBXBuildFile; fileRef = B200000000000000000000CC; };
+        B200000000000000000000CD = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeehoWidgets.swift; sourceTree = "<group>"; };
+        C200000000000000000000CD = {isa = PBXBuildFile; fileRef = B200000000000000000000CD; };
+        B20000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSurfacesBridge.swift; sourceTree = "<group>"; };
+        C20000000000000000000001 = {isa = PBXBuildFile; fileRef = B20000000000000000000001; };
+        B20000000000000000000002 = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = ZeehoCouiWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+        B20000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = ZeehoSystemShared.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+        B20000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        B20000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+        C20000000000000000000005 = {isa = PBXBuildFile; fileRef = B20000000000000000000005; };
+        B2000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WidgetsDebug.xcconfig; sourceTree = "<group>"; };
+        B2000000000000000000000B = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = WidgetsRelease.xcconfig; sourceTree = "<group>"; };
+        B2000000000000000000000C = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = SharedDebug.xcconfig; sourceTree = "<group>"; };
+        B2000000000000000000000D = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = SharedRelease.xcconfig; sourceTree = "<group>"; };
+        A20000000000000000000001 = {isa = PBXGroup; children = (B20000000000000000000064, B20000000000000000000065, B20000000000000000000066, B20000000000000000000067, B20000000000000000000068, B20000000000000000000069, B2000000000000000000006A, B2000000000000000000006B, B2000000000000000000006C, B2000000000000000000006D, B2000000000000000000006E, B2000000000000000000006F, B20000000000000000000070, B20000000000000000000071); path = Shared; sourceTree = "<group>"; };
+        A20000000000000000000002 = {isa = PBXGroup; children = (B200000000000000000000C8, B200000000000000000000C9, B200000000000000000000CA, B200000000000000000000CB, B200000000000000000000CC, B200000000000000000000CD, B20000000000000000000004, B20000000000000000000005); path = Widgets; sourceTree = "<group>"; };
+        C20000000000000000000006 = {isa = PBXBuildFile; fileRef = B20000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy); }; };
+        C20000000000000000000007 = {isa = PBXBuildFile; fileRef = B20000000000000000000003; };
+        C20000000000000000000008 = {isa = PBXBuildFile; fileRef = B20000000000000000000003; };
+        D2000000000000000000000A = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (C20000000000000000000006); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+        D2000000000000000000000B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C200000000000000000000C8, C200000000000000000000C9, C200000000000000000000CA, C200000000000000000000CB, C200000000000000000000CC, C200000000000000000000CD); runOnlyForDeploymentPostprocessing = 0; };
+        D2000000000000000000000C = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (C20000000000000000000008); runOnlyForDeploymentPostprocessing = 0; };
+        D2000000000000000000000D = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (C20000000000000000000005); runOnlyForDeploymentPostprocessing = 0; };
+        D2000000000000000000000E = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C20000000000000000000064, C20000000000000000000065, C20000000000000000000066, C20000000000000000000067, C20000000000000000000068, C20000000000000000000069, C2000000000000000000006A, C2000000000000000000006B, C2000000000000000000006C, C2000000000000000000006D, C2000000000000000000006E, C2000000000000000000006F, C20000000000000000000070, C20000000000000000000071); runOnlyForDeploymentPostprocessing = 0; };
+        D2000000000000000000000F = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        D20000000000000000000010 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        A30000000000000000000001 = {isa = PBXContainerItemProxy; containerPortal = D10000000000000000000002; proxyType = 1; remoteGlobalIDString = D20000000000000000000001; remoteInfo = ZeehoCouiWidgets; };
+        A40000000000000000000001 = {isa = PBXTargetDependency; target = D20000000000000000000001; targetProxy = A30000000000000000000001; };
+        A30000000000000000000002 = {isa = PBXContainerItemProxy; containerPortal = D10000000000000000000002; proxyType = 1; remoteGlobalIDString = D20000000000000000000002; remoteInfo = ZeehoSystemShared; };
+        A40000000000000000000002 = {isa = PBXTargetDependency; target = D20000000000000000000002; targetProxy = A30000000000000000000002; };
+        A40000000000000000000003 = {isa = PBXTargetDependency; target = D20000000000000000000002; targetProxy = A30000000000000000000002; };
+        D20000000000000000000001 = {isa = PBXNativeTarget; buildConfigurationList = F20000000000000000000001; buildPhases = (D2000000000000000000000B, D2000000000000000000000C, D2000000000000000000000D); buildRules = (); dependencies = (A40000000000000000000003); name = ZeehoCouiWidgets; productName = ZeehoCouiWidgets; productReference = B20000000000000000000002; productType = "com.apple.product-type.app-extension"; };
+        D20000000000000000000002 = {isa = PBXNativeTarget; buildConfigurationList = F20000000000000000000002; buildPhases = (D2000000000000000000000E, D2000000000000000000000F, D20000000000000000000010); buildRules = (); dependencies = (); name = ZeehoSystemShared; productName = ZeehoSystemShared; productReference = B20000000000000000000003; productType = "com.apple.product-type.framework"; };
+        E20000000000000000000001 = {isa = XCBuildConfiguration; baseConfigurationReference = B2000000000000000000000A; buildSettings = {}; name = Debug; };
+        E20000000000000000000002 = {isa = XCBuildConfiguration; baseConfigurationReference = B2000000000000000000000B; buildSettings = {}; name = Release; };
+        E20000000000000000000003 = {isa = XCBuildConfiguration; baseConfigurationReference = B2000000000000000000000C; buildSettings = {}; name = Debug; };
+        E20000000000000000000004 = {isa = XCBuildConfiguration; baseConfigurationReference = B2000000000000000000000D; buildSettings = {}; name = Release; };
+        F20000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (E20000000000000000000001, E20000000000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        F20000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (E20000000000000000000003, E20000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* Begin PBXBuildFile section */
+        C10000000000000000000001 /* ZeehoCouiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* ZeehoCouiApp.swift */; };
+        C10000000000000000000002 /* ComposeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* ComposeView.swift */; };
+        C10000000000000000000003 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* PrivacyInfo.xcprivacy */; };
+/* End PBXBuildFile section */
+/* Begin PBXFileReference section */
+        B10000000000000000000001 /* ZeehoCouiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeehoCouiApp.swift; sourceTree = "<group>"; };
+        B10000000000000000000002 /* ComposeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeView.swift; sourceTree = "<group>"; };
+        B10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        B10000000000000000000004 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+        B10000000000000000000005 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+        B10000000000000000000006 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+        B10000000000000000000007 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+        B10000000000000000000008 /* ZeehoCouiApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZeehoCouiApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+/* Begin PBXFrameworksBuildPhase section */
+        D10000000000000000000005 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (C20000000000000000000007); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+/* Begin PBXGroup section */
+        A10000000000000000000001 = {isa = PBXGroup; children = (A10000000000000000000002 /* ZeehoCouiApp */, A10000000000000000000003 /* Configuration */, A10000000000000000000004 /* Products */, A20000000000000000000001, A20000000000000000000002); sourceTree = "<group>"; };
+        A10000000000000000000002 /* ZeehoCouiApp */ = {isa = PBXGroup; children = (B10000000000000000000001, B10000000000000000000002, B10000000000000000000003, B10000000000000000000004, B20000000000000000000001); path = ZeehoCouiApp; sourceTree = "<group>"; };
+        A10000000000000000000003 /* Configuration */ = {isa = PBXGroup; children = (B10000000000000000000007, B10000000000000000000005, B10000000000000000000006, B2000000000000000000000A, B2000000000000000000000B, B2000000000000000000000C, B2000000000000000000000D); path = Configuration; sourceTree = "<group>"; };
+        A10000000000000000000004 /* Products */ = {isa = PBXGroup; children = (B10000000000000000000008, B20000000000000000000002, B20000000000000000000003); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+/* Begin PBXNativeTarget section */
+        D10000000000000000000001 /* ZeehoCouiApp */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = F10000000000000000000002;
+            buildPhases = (D10000000000000000000003 /* Build Kotlin and sync Compose resources */, D10000000000000000000004 /* Sources */, D10000000000000000000005 /* Frameworks */, D10000000000000000000006 /* Resources */, D2000000000000000000000A /* Embed App Extensions */);
+            buildRules = ();
+            dependencies = (A40000000000000000000001, A40000000000000000000002);
+            name = ZeehoCouiApp;
+            productName = ZeehoCouiApp;
+            productReference = B10000000000000000000008;
+            productType = "com.apple.product-type.application";
+        };
+/* End PBXNativeTarget section */
+/* Begin PBXProject section */
+        D10000000000000000000002 /* Project object */ = {
+            isa = PBXProject;
+            attributes = {BuildIndependentTargetsInParallel = YES; LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = {D10000000000000000000001 = {CreatedOnToolsVersion = 16.0; SystemCapabilities = {com.apple.ApplicationGroups.iOS = {enabled = 1; }; }; }; D20000000000000000000001 = {CreatedOnToolsVersion = 16.0; SystemCapabilities = {com.apple.ApplicationGroups.iOS = {enabled = 1; }; }; }; D20000000000000000000002 = {CreatedOnToolsVersion = 16.0; }; }; };
+            buildConfigurationList = F10000000000000000000001;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base, "zh-Hans");
+            mainGroup = A10000000000000000000001;
+            productRefGroup = A10000000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (D10000000000000000000001, D20000000000000000000001, D20000000000000000000002);
+        };
+/* End PBXProject section */
+/* Begin PBXResourcesBuildPhase section */
+        D10000000000000000000006 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000003 /* PrivacyInfo.xcprivacy in Resources */); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+/* Begin PBXShellScriptBuildPhase section */
+        D10000000000000000000003 /* Build Kotlin and sync Compose resources */ = {
+            isa = PBXShellScriptBuildPhase;
+            alwaysOutOfDate = 1;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = ();
+            name = "Build Kotlin and sync Compose resources";
+            outputPaths = ();
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/bash;
+            shellScript = "/bin/bash \"$SRCROOT/scripts/embed-framework.sh\"\n";
+            showEnvVarsInLog = 0;
+        };
+/* End PBXShellScriptBuildPhase section */
+/* Begin PBXSourcesBuildPhase section */
+        D10000000000000000000004 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000001, C10000000000000000000002, C20000000000000000000001); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+/* Begin XCBuildConfiguration section */
+        E10000000000000000000001 /* Project Debug */ = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_OBJC_ARC = YES; CLANG_WARN_DOCUMENTATION_COMMENTS = YES; GCC_C_LANGUAGE_STANDARD = gnu17; GCC_NO_COMMON_BLOCKS = YES; }; name = Debug; };
+        E10000000000000000000002 /* Project Release */ = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_OBJC_ARC = YES; CLANG_WARN_DOCUMENTATION_COMMENTS = YES; GCC_C_LANGUAGE_STANDARD = gnu17; GCC_NO_COMMON_BLOCKS = YES; }; name = Release; };
+        E10000000000000000000003 /* Target Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = B10000000000000000000005; buildSettings = {}; name = Debug; };
+        E10000000000000000000004 /* Target Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = B10000000000000000000006; buildSettings = {}; name = Release; };
+/* End XCBuildConfiguration section */
+/* Begin XCConfigurationList section */
+        F10000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (E10000000000000000000001, E10000000000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        F10000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (E10000000000000000000003, E10000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+    };
+    rootObject = D10000000000000000000002;
+}

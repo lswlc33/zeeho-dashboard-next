@@ -218,7 +218,9 @@ fun CouiSocialSheet(
             kind == "signin" -> SigninSection(state, stableHeight)
             kind == "green" -> GreenSection(state, stableHeight)
             else -> {
-                val keys = remember(rows, rowKeys) { rowKeys.keysFor(rows) }
+                // LazyListScope 可晚于本次组合执行；行和 key 必须捕获同一份快照。
+                val feedRows = rows
+                val keys = remember(feedRows, rowKeys) { rowKeys.keysFor(feedRows) }
                 LazyColumn(
                     modifier = modifier.fillMaxWidth().fillMaxHeight(),
                     state = listState,
@@ -226,7 +228,7 @@ fun CouiSocialSheet(
                 ) {
                     when {
                         loading -> item(key = "loading") { SocialSkeleton(stableHeight) }
-                        rows.isEmpty() -> item(key = "empty") {
+                        feedRows.isEmpty() -> item(key = "empty") {
                             Text(
                                 stringResource(R.string.cp_no_data),
                                 Modifier.fillMaxWidth().padding(20.dp),
@@ -236,8 +238,8 @@ fun CouiSocialSheet(
                         }
                         else -> {
                             if (kind == "likes") item(key = "account") { SocialAccountCard(state) }
-                            itemsIndexed(rows, key = { index, _ -> keys[index] }) { index, row ->
-                                SocialFeedRow(index, rows.size) {
+                            itemsIndexed(feedRows, key = { index, _ -> keys[index] }) { index, row ->
+                                SocialFeedRow(index, feedRows.size) {
                                     when (kind) {
                                         "integral" -> IntegralRow(row, myAvatar(state))
                                         "posts" -> PostRow(

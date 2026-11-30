@@ -60,7 +60,6 @@ final class AutoTaskScheduler {
             JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null) return;
             boolean pending = js.getPendingJob(JOB) != null;
-            Log.d(TAG, "auto ensure enabled pending=" + pending);
             if (!pending) scheduleInternal(c, true);
             else {
                 // Job 已在队列里：**不动 Job**，但闹钟仍要重排一次。

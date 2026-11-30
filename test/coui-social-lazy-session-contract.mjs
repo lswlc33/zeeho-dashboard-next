@@ -166,6 +166,17 @@ check('feed is one flat LazyColumn with keyed row items and COUI row positions',
         assert.doesNotMatch(codeOnly(column.args), /\bverticalScroll\s*\(/, 'A scrollable Column cannot contain the feed');
     }
 });
+check('delayed feed provider uses one immutable row snapshot for keys, items and count', () => {
+    const list = calls(main.body, 'LazyColumn')[0];
+    const before = codeOnly(main.body.slice(0, list.start));
+    assert.match(before, /val\s+feedRows\s*=\s*rows\b/, 'Capture state before the delayed LazyListScope builder');
+    assert.match(before, /remember\s*\(\s*feedRows\s*,\s*rowKeys\s*\)\s*\{\s*rowKeys\.keysFor\(feedRows\)/);
+    const items = calls(list.body, 'itemsIndexed');
+    assert.ok(items.some(call => /^\s*feedRows\s*,/.test(call.args)), 'Items and keys must come from the same snapshot');
+    assert.match(codeOnly(list.body), /feedRows\.isEmpty\(\)/);
+    assert.match(codeOnly(list.body), /SocialFeedRow\(index,\s*feedRows\.size\)/);
+    assert.doesNotMatch(codeOnly(list.body), /\brows\.(?:isEmpty|size)\b|itemsIndexed\(rows\b/);
+});
 check('feed notes and pagination are inside lazy item boundaries', () => {
     const list = calls(source, 'LazyColumn')[0];
     assert.ok(list, 'Missing feed lazy list');

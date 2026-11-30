@@ -35,7 +35,6 @@ final class MonitorScheduler {
         // ensure 保留已有周期 Job，但先中断上一登录态/VIN/后台代次的请求。
         MonitorJobService.cancelStale(c);
         if (js.getPendingJob(JOB) != null) {
-            Log.d(TAG, "monitor ensure pending");
             return;
         }
         JobInfo job = new JobInfo.Builder(JOB, new ComponentName(c, MonitorJobService.class))

@@ -2,7 +2,7 @@
 
 在 Windows 验证协议与算法；在 Mac 生成供 Swift 链接的 `ZeehoShared` framework。**本轮源码尚未发布，没有 Apple framework 或 IPA**；JVM 通过不等于 iOS 编译通过。
 
-`native-shared/` 是独立 Kotlin Multiplatform 工程，不依赖 Android Gradle Plugin 或 Android SDK。网页仍是唯一业务 UI 与请求签名实现，Swift UIKit / WKWebView 和 Android WebView 提供各自的系统入口；这里不使用 Compose Multiplatform UI 或 Skia。
+`native-shared/` 是独立 Kotlin Multiplatform 协议与算法工程，不依赖 Android Gradle Plugin 或 Android SDK，也不持有 UI。COUI Android 应用复用它的 JVM 变体；新增 `app-shell/composeApp` 使用 KMP 根坐标接入，并负责共享 COUI 界面、业务状态与请求签名。旧 WebView / WKWebView 的描述不再代表当前 COUI 客户端架构。
 
 ## 接入边界
 
@@ -17,25 +17,19 @@
 Android 通过 `app-shell/settings.gradle.kts` 的 composite build 和固定坐标 `io.github.lswlc33:zeeho-native-shared:1.0.0` 接入本工作树 JVM jar，Java 目标仍为 17。
 当前只委托已经接线的帧 / 校验 / hex / UTF-8 / challenge 与电池数值规则。Android 原 `WebRequestBridge` 仍用 `HttpURLConnection`，原磁盘账本、历史二进制读写和 BLE `Stream` 保留；**没有把 Android 官方请求迁成 Ktor，也没有统一所有账本 / streams**。共享库自身的 JVM Ktor 引擎供对应接口与离线测试使用，不代表 Android 正在用它发请求。
 
-Swift 直接 `import ZeehoShared`，没有缺框架时绕过导入的替代实现。`ios-shell/History.swift` 调用共享采样 / 账本算法后再负责本机持久化；BLE 与定位生命周期仍在 Swift 系统服务中。
+COUI 的 Swift 宿主直接 `import ZeehoCoui`，由 `MainViewControllerKt.MainViewController()` 进入共享 UI。`ZeehoShared` 仍可单独构建供需要协议 facade 的消费者使用，但不是本仓库 COUI 宿主直接导入的框架。iOS 当前只接入账号 JSON、车辆与只读云端数据、本地观察和需确认的部分云控；BLE、GPS、旧充电账本等没有因此自动迁移，详见 [iOS 构建与能力说明](../ios-shell/README.md)。
 
-## Windows 离线验证
+## 主机代码验证
 
-需要现有 **JDK 21、Python 3.9+、Git、缓存 Gradle 9.6.1 与本工程依赖**。JDK 21 是工具要求，JVM 输出目标是 Java 17；版本以 Gradle 源文件和 wrapper 为准。
+需要 JDK 21 运行 Gradle；本模块 JVM 字节码仍为 Java 17。首次解析 wrapper 或依赖需要网络，缓存齐全后才可加 `--offline`。在本目录执行：
 
-本机可复现入口：
-
-```powershell
-powershell -NoProfile -File D:/zeeho-ios-20261110/source/ios-shell/build-windows.ps1 `
-  -Mode Test -GradleUserHome C:/Users/lswlc/.gradle `
-  -PythonPath C:/Users/lswlc/AppData/Local/Programs/Python/Python312/python.exe
+```bash
+./gradlew jvmTest --no-daemon --console=plain
 ```
 
-`-JavaHome` 默认 `E:/Java/jdk-21.0.12.1+1`；其他机器须换成已有 JDK 21。`-PythonPath` 可省略让预检寻找现有解释器；Microsoft Store 别名不算已安装 Python。
-入口先执行 iOS 源码检查，再用缓存中的真实 Gradle `--offline :jvmTest`，不是把 `NO-SOURCE` 当成功。不下载缺失 wrapper / 依赖、不安装工具、不联系 Mac。工程缓存写在 `ios-shell/.build-local/`，JVM 输出在 `native-shared/build/`；默认专用 Gradle 缓存不一定已有依赖，本机用上面显式缓存路径。
+2026-11-30 的 JVM 验证为 **27 tests / 0 failures / 0 errors**：共享核心 6、JVM 传输 5、电池边界 6、挑战解密 10。挑战测试包含 AES-128/192/256、不同填充边界、坏填充、错误密钥、无效密文/UTF-8 与输入不变性。全部使用合成数据或 MockEngine，不访问真实账号或车辆。当前结果应以 `build/test-results/jvmTest/` 的 XML 为准，不能沿用早期 9 项计数。
 
-2026-11-10 最终 `:jvmTest` 为 **9 tests / 0 failures / 0 errors / 0 skipped**（4 common + 5 JVM）。真实 XML 在 `build/test-results/jvmTest/TEST-io.github.lswlc33.zeehoshared.SharedCoreTest.xml` 与 `TEST-io.github.lswlc33.zeehoshared.SharedJvmTest.xml`；它们是本地构建输出，不随源码分发。测试体在 [SharedCoreTest.kt](src/commonTest/kotlin/io/github/lswlc33/zeehoshared/SharedCoreTest.kt) 和 [SharedJvmTest.kt](src/jvmTest/kotlin/io/github/lswlc33/zeehoshared/SharedJvmTest.kt)。包含真实 AES 夹具、未知充电态、快照水位、缺口，以及 MockEngine 的原始字节 / 取消 / 超时 / 截断检查，不连接真实 API。
-完整本轮计数与尚未执行项见 [验证记录](../docs/iOS能力与Windows构建.md#验证记录)，不要把旧 8 项结果或重复运行相加。
+iOS 的 `CCCrypt` 使用真实 `dataOutMoved` 截取输出，PKCS7 由系统解密 API 处理，不重复去填充。JVM 合成向量验证协议约定，不能证明 Apple API 已编译或运行。
 
 ## 调用约定
 
@@ -64,6 +58,6 @@ cbf43926
 
 ## Apple 构建
 
-Mac 上才配置 `iosArm64` 与 `iosSimulatorArm64`，输出静态 `ZeehoShared` framework。设备包使用 `:linkReleaseFrameworkIosArm64`；完整流程由 `ios-shell/build.sh` 执行，不用单独拼接未验证框架。Windows 的对应 Apple 任务会明确失败，不能用空 framework 代替；Kotlin/Native 的最终 Apple framework 编译 / 链接仍需 macOS 与 Xcode，官方限制见 https://kotlinlang.org/docs/native-target-support.html 。
+Mac 上才配置 `iosArm64` 与 `iosSimulatorArm64`，可单独输出静态 `ZeehoShared` framework。COUI 完整应用通过 [iOS Xcode 宿主](../ios-shell/README.md) 构建 `ZeehoCoui`，不使用旧项目的 `ios-shell/build.sh` 或公开镜像 CI。
 
-完整 App 链接 `ZeehoShared`，CI 上由 Gradle 任务真实生成该 framework，不做空 framework 回退。iOS 壳整体只通过公开镜像仓库 `zh-dashboard-ios-shell` 的 GitHub Actions 构建（未签名 ad-hoc IPA），边界见 [iOS 能力与构建路线](../docs/iOS能力与Windows构建.md)。
+Windows 的对应 Apple framework 任务会明确失败，不能用空 framework、跳过任务或 JVM 通过代替 Apple 编译。macOS 上仍需实际执行设备与模拟器 Debug / Release 编译链接；签名、安装、真实账号与实车验证是独立步骤，本次没有执行。

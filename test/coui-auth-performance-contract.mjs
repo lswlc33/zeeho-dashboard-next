@@ -83,8 +83,10 @@ internal object ApiClient {
 internal class CouiMigrationFailure(val reason:String):Exception(reason)
 internal data class CouiMigrationPlan(val accounts:List<CouiAccount>,val active:String,val selectedVin:String)
 internal class CouiMigrationReport
+// Migration execution is outside this auth/remote-control fixture boundary.
 internal object CouiFullMigration {
- fun mergeSelection(plan:CouiMigrationPlan,merged:CouiAccountStorage.MigrationMerge)=merged
+ fun mergeSelection(plan:CouiMigrationPlan,merged:CouiAccountStorage.MigrationMerge):CouiAccountStorage.MigrationMerge =
+  throw UnsupportedOperationException("Migration selection is outside the auth/remote-control fixture")
 }
 internal object CouiMigrationStore {
  fun recover(c:Context){}

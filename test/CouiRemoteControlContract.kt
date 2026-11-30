@@ -81,6 +81,16 @@ fun main(args: Array<String>) = runBlocking {
     }
     println("PASS all five actions preserve owner/shared routes, payloads, and endpoint sequence")
 
+    // Revoke the foreground confirmation after capture, before any transport step.
+    for (isShared in listOf(false, true)) for (action in actions) {
+        val f = fixture(root, "before-send-$isShared-$action", isShared)
+        var checks = 0
+        val reply = f.repository.control(action, isCurrent = { ++checks == 1 })
+        check(!reply.ok && reply.code == "STALE" && f.calls.isEmpty()) { "$action sent after foreground confirmation was revoked" }
+        check(f.repository.controlRequests.value.isEmpty())
+    }
+    println("PASS all five owner/shared controls stop revoked confirmations before transport")
+
     // A revoked confirmation must stop unsent steps without changing the captured identity.
     val guardFailures = mutableListOf<String>()
     for (isShared in listOf(false, true)) for (action in listOf("horn", "lock", "unlock")) {

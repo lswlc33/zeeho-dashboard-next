@@ -1,0 +1,240 @@
+package io.github.lswlc33.zeehocoui.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
+import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesController
+import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.nav.core.NavDisplay
+import io.github.suqi8.coui.kmp.nav.core.NavKey
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
+import io.github.suqi8.coui.kmp.theme.ThemeController
+import kotlinx.serialization.Serializable
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
+
+@Serializable
+internal sealed interface AppRoute : NavKey {
+    @Serializable data object Home : AppRoute
+    @Serializable data object Accounts : AppRoute
+    @Serializable data object AddToken : AppRoute
+    @Serializable data object Vehicles : AppRoute
+    @Serializable data object History : AppRoute
+    @Serializable data object Settings : AppRoute
+    @Serializable data object SystemSurfaces : AppRoute
+    @Serializable data object Capabilities : AppRoute
+}
+
+@Composable
+public fun ZeehoCouiApp(
+    repository: AppRepository,
+    files: PlatformFileExchange,
+    modifier: Modifier = Modifier,
+    surfaces: SystemSurfacesController? = null,
+) {
+    val state by repository.state.collectAsState()
+    val surfaceTicket = if (surfaces != null) surfaces.pendingControl.collectAsState().value else null
+    val surfaceError = if (surfaces != null) surfaces.state.collectAsState().value.errorCode else ""
+    val initialTask = rememberUiTask()
+    val stack = rememberAppBackStack()
+    val theme = remember { ThemeController(ColorSchemeMode.System) }
+    fun back() { if (stack.size > 1) stack.removeLastOrNull() }
+    fun open(route: AppRoute) { if (stack.lastOrNull() != route) stack.add(route) }
+    LaunchedEffect(repository) { initialTask.run { repository.load() } }
+    LaunchedEffect(surfaceTicket?.id) { if (surfaceTicket != null) open(AppRoute.Home) }
+
+    COUITheme(controller = theme) {
+        Scaffold(modifier = modifier.fillMaxSize()) {
+            NavDisplay(backStack = stack, onBack = ::back, modifier = Modifier.fillMaxSize()) {
+                appEntry(AppRoute.Home) {
+                    HomePage(repository, state, initialTask, pendingControl = surfaceTicket, surfaceError = surfaceError, onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open)
+                }
+                appEntry(AppRoute.Accounts) {
+                    AccountsPage(repository, state, files, onBack = ::back, onAdd = { open(AppRoute.AddToken) })
+                }
+                appEntry(AppRoute.AddToken) { AddTokenPage(repository, onBack = ::back) }
+                appEntry(AppRoute.Vehicles) { VehiclesPage(repository, state, onBack = ::back) }
+                appEntry(AppRoute.History) { HistoryPage(state, onBack = ::back) }
+                appEntry(AppRoute.Settings) {
+                    SettingsPage(repository, state, onBack = ::back, onCapabilities = { open(AppRoute.Capabilities) }, onWidgets = surfaces?.let { { open(AppRoute.SystemSurfaces) } })
+                }
+                appEntry(AppRoute.SystemSurfaces) {
+                    if (surfaces != null) SystemSurfacesPage(surfaces, state, onBack = ::back)
+                    else CapabilitiesPage(onBack = ::back)
+                }
+                appEntry(AppRoute.Capabilities) { CapabilitiesPage(onBack = ::back) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomePage(
+    repository: AppRepository,
+    state: AppState,
+    initialTask: UiTask,
+    pendingControl: AppControlTicket? = null,
+    surfaceError: String = "",
+    onDismissPending: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    onOpen: (AppRoute) -> Unit,
+) {
+    val task = rememberUiTask()
+    var control by remember { mutableStateOf<AppControlTicket?>(null) }
+    LaunchedEffect(state.accountEpoch, state.vehicleEpoch) { control = null }
+    val busy = task.busy || state.busy || initialTask.busy
+    val currentTicket = control ?: pendingControl
+    val (pulling, pull) = rememberCouiPullRefresh(busy) { task.run { repository.refresh() } }
+    CouiPage(
+        title = stringResource(Res.string.ios_home),
+        modifier = modifier,
+        refreshing = pulling,
+        onRefresh = pull,
+        overlays = {
+            CouiOverlayDialog(
+                show = currentTicket != null,
+                title = stringResource(Res.string.ios_control_review),
+                summary = stringResource(Res.string.ios_control_review_body, stringResource(controlResource(currentTicket?.action.orEmpty()))),
+                onDismissRequest = { control = null; onDismissPending() },
+            ) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(Res.string.ios_cancel)) { control = null; onDismissPending() },
+                    positive = DialogButtonBarAction(stringResource(Res.string.ios_confirm), recommended = true) {
+                        val ticket = currentTicket ?: return@DialogButtonBarAction
+                        control = null
+                        onDismissPending()
+                        task.run { repository.confirmControl(ticket.id) }
+                    },
+                )
+            }
+        },
+    ) {
+        item { OperationNotice(task.error.ifBlank { initialTask.error.ifBlank { state.error.ifBlank { surfaceError } } }) }
+        if (!state.accountsLoaded) {
+            item {
+                EmptyState(
+                    title = stringResource(if (busy) Res.string.ios_working else Res.string.ios_error_storage),
+                    actionText = stringResource(Res.string.ios_retry),
+                    onActionClick = { initialTask.run { repository.load() } },
+                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                )
+            }
+        } else if (state.account == null) {
+            item {
+                EmptyState(
+                    title = stringResource(Res.string.ios_no_account),
+                    subtitle = stringResource(Res.string.ios_no_account_hint),
+                    actionText = stringResource(Res.string.ios_add_account),
+                    onActionClick = { onOpen(AppRoute.Accounts) },
+                    modifier = Modifier.fillMaxWidth().height(280.dp).padding(horizontal = 16.dp),
+                )
+            }
+        } else {
+            item {
+                RowsCard {
+                    item { BasicComponent(title = stringResource(Res.string.ios_account_manage), summary = accountLabel(state.accounts, state.currentAccountId), onClick = { onOpen(AppRoute.Accounts) }) }
+                    item { BasicComponent(title = stringResource(Res.string.ios_vehicles), summary = state.vehicle?.name?.ifBlank { null } ?: stringResource(Res.string.ios_no_vehicle), onClick = { onOpen(AppRoute.Vehicles) }) }
+                }
+            }
+            item {
+                LoadingButton(
+                    text = stringResource(Res.string.ios_refresh),
+                    isLoading = busy,
+                    loadingText = stringResource(Res.string.ios_working),
+                    enabled = true,
+                    onClick = { task.run { repository.refresh() } },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            }
+            if (state.vehicle == null) {
+                item {
+                    EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint), modifier = Modifier.fillMaxWidth().height(180.dp))
+                }
+            } else {
+                item {
+                    RowsCard {
+                        item { BasicComponent(title = stringResource(Res.string.ios_vehicle_status), summary = state.vehicle?.name.orEmpty()) }
+                        item { BasicComponent(title = stringResource(Res.string.ios_soc), summary = reading(state.status?.soc, "%")) }
+                        item { BasicComponent(title = stringResource(Res.string.ios_voltage), summary = reading(state.status?.voltage, " V")) }
+                        item { BasicComponent(title = stringResource(Res.string.ios_temperature), summary = reading(state.status?.temperatureC, " °C")) }
+                        item { BasicComponent(title = stringResource(Res.string.ios_mileage), summary = reading(state.status?.mileageKm, " km")) }
+                        item { BasicComponent(title = stringResource(Res.string.ios_refresh_hint)) }
+                        item {
+                            BasicComponent(
+                                title = stringResource(Res.string.ios_location),
+                                summary = if (!state.mapVisible) stringResource(Res.string.ios_location_hidden)
+                                else serverAddressForDisplay(true, state.status) ?: stringResource(Res.string.ios_location_unavailable),
+                            )
+                        }
+                        item { BasicComponent(title = stringResource(Res.string.ios_history), onClick = { onOpen(AppRoute.History) }) }
+                    }
+                }
+                item {
+                    RowsCard {
+                        item { BasicComponent(title = stringResource(Res.string.ios_cloud_controls)) }
+                        listOf("horn", "seat", "loud").forEach { action ->
+                            item {
+                                BasicComponent(
+                                    title = stringResource(controlResource(action)),
+                                    enabled = !busy,
+                                    onClick = { task.run { control = repository.prepareControl(action) } },
+                                )
+                            }
+                        }
+                        state.control?.takeIf { it.phase in setOf("ACKNOWLEDGED", "FAILED", "OUTCOME_UNKNOWN") }?.let { result ->
+                            item {
+                                BasicComponent(title = stringResource(when {
+                                    result.phase == "OUTCOME_UNKNOWN" -> Res.string.ios_control_unknown
+                                    result.accepted -> Res.string.ios_control_accepted
+                                    else -> Res.string.ios_control_failed
+                                }))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            RowsCard {
+                item { BasicComponent(title = stringResource(Res.string.ios_settings), onClick = { onOpen(AppRoute.Settings) }) }
+                item { BasicComponent(title = stringResource(Res.string.ios_capabilities), onClick = { onOpen(AppRoute.Capabilities) }) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RowsCard(modifier: Modifier = Modifier, content: io.github.suqi8.coui.kmp.basic.CardListGroupScope.() -> Unit) {
+    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        CardListGroup(content = content)
+    }
+}
+
+@Composable
+internal fun accountLabel(accounts: List<AppAccount>, id: String): String {
+    val index = accounts.indexOfFirst { it.id == id }
+    val account = accounts.getOrNull(index)
+    return account?.name?.takeIf { it.isNotBlank() } ?: account?.confirmedName?.takeIf { it.isNotBlank() }
+        ?: stringResource(Res.string.ios_account_fallback, index + 1)
+}
+
+@Composable
+internal fun reading(value: Double?, unit: String = ""): String = value?.takeIf { it.isFinite() }?.let {
+    val rounded = kotlin.math.round(it * 100.0) / 100.0
+    rounded.toString() + unit
+} ?: stringResource(Res.string.ios_unknown)
+
+internal fun controlResource(action: String): StringResource = when (action) {
+    "seat" -> Res.string.ios_seat
+    "loud" -> Res.string.ios_loud
+    else -> Res.string.ios_horn
+}

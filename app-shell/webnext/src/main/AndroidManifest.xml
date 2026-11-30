@@ -101,6 +101,7 @@
 
         <activity
             android:name=".CouiMainActivity"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|density|fontScale|layoutDirection|locale|navigation|smallestScreenSize|touchscreen|uiMode"
             android:exported="true"
             android:screenOrientation="portrait"
@@ -109,6 +110,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
         <activity
@@ -140,7 +142,7 @@
             android:exported="false"
             android:screenOrientation="portrait" />
 
-        <!-- 桌面快捷方式/小组件按钮的透明执行页；只认带本机 secret 的 Intent -->
+        <!-- 旧桌面快捷方式只转入原生确认；小组件执行仍校验本机 secret 与绑定。 -->
         <activity
             android:name=".ActionActivity"
             android:excludeFromRecents="true"

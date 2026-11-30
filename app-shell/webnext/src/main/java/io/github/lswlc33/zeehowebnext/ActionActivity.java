@@ -17,9 +17,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * App Shortcut / 小组件按钮的透明执行页：发一条车控指令，显示一句结果后自动关闭。
+ * 旧桌面快捷方式只转入 COUI 确认；小组件保留原有绑定执行链路。
  *
- * 安全性：只有携带本机随机 secret 的 Intent 才执行（见 ShortcutHelper），否则退回主界面。
+ * 旧 Launcher 不发车控；小组件仍校验本机 secret、车辆绑定及会话代次。
  */
 public final class ActionActivity extends Activity {
 
@@ -73,6 +73,12 @@ public final class ActionActivity extends Activity {
         super.onCreate(savedInstanceState);
         try {
             String action = getIntent().getStringExtra(EXTRA_ACTION);
+            if ("current".equals(getIntent().getStringExtra(EXTRA_SOURCE))) {
+                // Rebuild a command-only Intent; never forward old credentials or vehicle bindings.
+                startActivity(CouiLauncherShortcuts.forwardLegacy(this, action));
+                finish();
+                return;
+            }
             String secret = getIntent().getStringExtra(EXTRA_SECRET);
             synchronized (NativeStore.LOCK) {
                 targetVin = getIntent().getStringExtra(EXTRA_VIN);

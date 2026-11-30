@@ -10,6 +10,7 @@ class CouiApp : Application() {
         AppLog.initialize(this)
         Notify.ensureChannels(this)
         BackgroundProtection.initialize(this)
+        CouiLauncherShortcuts.ensure(this)
         Thread({
             if (!FullMigrationArchive.clearStages(migrationStale)) android.util.Log.w("Migration", "Private staging cleanup incomplete")
             PanelStore.warmBatteryDisplay(this)

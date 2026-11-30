@@ -1,0 +1,257 @@
+import Foundation
+import Darwin
+#if os(iOS)
+import CryptoKit
+import Security
+#endif
+
+// Never export credentials without explicit independent-refresh approval.
+public struct WidgetCredential: Codable, Equatable, Sendable {
+    /// 匿名 owner id（accountVINHash.scopeID），与快照/车模素材同一拼法。
+    /// 空串表示「没绑定具体车辆」，此时扩展不自己拉，只用快照兜底。
+    public var ownerID: String
+    /// 原始 VIN：接口路径要它。只存在 App Group 内部，绝不进快照/日志。
+    public var vin: String
+    /// app 域 token（tapi.zeehoev.com）。
+    public var token: String
+    /// app 域 appId / 签名密钥。
+    public var appID: String
+    public var appSecret: String
+    /// 写入时刻（毫秒）。扩展据此判断这份凭据是否还有效，过期就只用快照。
+    public var updatedAt: Int64
+
+    public init(ownerID: String, vin: String, token: String, appID: String,
+                appSecret: String, updatedAt: Int64) {
+        self.ownerID = ownerID
+        self.vin = vin
+        self.token = token
+        self.appID = appID
+        self.appSecret = appSecret
+        self.updatedAt = updatedAt
+    }
+
+    /// 与 `IOSBackgroundCredential.isValid` 同一套判据：非空、长度受限、无控制字符。
+    public var isValid: Bool {
+        [ownerID, vin, token, appID, appSecret].allSatisfy { value in
+            !value.isEmpty && value.utf8.count <= 4096
+                && !value.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+        }
+            && SystemSnapshotStore.ownerIdentifier(ownerID) != nil
+            && updatedAt > 0
+    }
+
+    /// 续期只允许同一份前台授权材料；时间戳不同不代表可以用旧 Keychain 覆盖新 token。
+    public func matchesMaterial(_ other: WidgetCredential) -> Bool {
+        ownerID == other.ownerID && vin == other.vin && token == other.token
+            && appID == other.appID && appSecret == other.appSecret
+    }
+
+    /// In-memory delivery proof; never persisted in snapshots or written to diagnostics.
+    /// Covers the complete material and grant timestamp without carrying secrets into entries.
+    public var deliveryProof: String? {
+        #if os(iOS)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let bytes = try? encoder.encode(self) else { return nil }
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        #else
+        return nil
+        #endif
+    }
+
+    /// 是否还在可用期内。
+    ///
+    /// 窗口给 30 天：用户完全可能连续几周不开 App，而小组件仍应该能自己刷新车况
+    /// （这正是「不依赖宿主存活」的意义）。后台每次成功采样都会续期（BackgroundRunner
+    /// 的 refreshWidgetSurface），窗口只兜「后台长期没跑成」的缺口——一旦过期，扩展
+    /// fail-closed 退化成读快照，卡片就只能停在旧值。真正失效由接口 401 立即反映，
+    /// 窗口只是防止一份很久以前的前台凭据被无限期使用。
+    public func isUsable(at date: Date = Date(), maxAgeSeconds: Double = 30 * 24 * 3600) -> Bool {
+        guard isValid else { return false }
+        let age = date.timeIntervalSince1970 - Double(updatedAt) / 1000
+        return age >= -SystemSnapshotFreshness.futureToleranceSeconds && age < maxAgeSeconds
+    }
+}
+
+
+/// Optional read-only refresh credential. Only AES-GCM ciphertext enters the isolated
+/// App Group; the random key lives in a nonsynchronizing, device-only shared Keychain.
+public enum WidgetCredentialStore {
+    private static let directoryName = "WidgetCredentials-v1"
+    private static let fileName = "widget-credential.aesgcm"
+    private static let maxBytes = 20 * 1024
+    private static let service = "io.github.lswlc33.zeehocoui.widget-key.v1"
+    private static let lock = NSRecursiveLock()
+
+    private static func directoryURL() throws -> URL {
+        try SystemSnapshotStore.containerURL().appendingPathComponent(directoryName, isDirectory: true)
+    }
+    private static func fileURL() throws -> URL { try directoryURL().appendingPathComponent(fileName) }
+
+    // Cross-process lock: a refresh cannot renew across logout/revocation.
+    private static func coordinated<T>(_ body: () throws -> T) throws -> T {
+        lock.lock(); defer { lock.unlock() }
+        let root = try SystemSnapshotStore.containerURL()
+        let fd = open(root.appendingPathComponent(".credential.lock").path,
+                      O_CREAT | O_RDWR | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        guard fd >= 0 else { throw SystemSnapshotError("credential_lock_unavailable") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw SystemSnapshotError("credential_lock_unavailable") }
+        defer { _ = flock(fd, LOCK_UN) }
+        return try body()
+    }
+
+    #if os(iOS)
+    private static func keyQuery() throws -> [String: Any] {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "ZeehoWidgetKeychainAccessGroup") as? String,
+              !group.isEmpty, !group.contains("$("), group.hasSuffix("io.github.lswlc33.zeehocoui.widgets") else {
+            throw SystemSnapshotError("widget_keychain_group_unavailable")
+        }
+        return [kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service, kSecAttrAccount as String: "aes-gcm-key",
+                kSecAttrAccessGroup as String: group, kSecAttrSynchronizable as String: false]
+    }
+    private static func key(create: Bool) throws -> SymmetricKey {
+        var query = try keyQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data, data.count == 32 {
+            return SymmetricKey(data: data)
+        }
+        guard status == errSecItemNotFound, create else { throw SystemSnapshotError("widget_key_unavailable") }
+        let key = SymmetricKey(size: .bits256)
+        var add = try keyQuery()
+        add[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else {
+            throw SystemSnapshotError("widget_key_save_failed")
+        }
+        return key
+    }
+    private static func readUnlocked(at date: Date) -> WidgetCredential? {
+        guard let url = try? fileURL(),
+              let meta = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              meta.isRegularFile == true, meta.isSymbolicLink != true,
+              let size = meta.fileSize, size > 0, size <= maxBytes,
+              let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: maxBytes + 1), data.count <= maxBytes,
+              let key = try? key(create: false),
+              let box = try? AES.GCM.SealedBox(combined: data),
+              let plain = try? AES.GCM.open(box, using: key),
+              let value = try? JSONDecoder().decode(WidgetCredential.self, from: plain),
+              value.isUsable(at: date),
+              let active = try? SystemSnapshotStore.currentOwner(),
+              active.ownerIdentifierString == value.ownerID else { return nil }
+        return value
+    }
+    #endif
+
+    public static func read(at date: Date = Date()) -> WidgetCredential? {
+        #if os(iOS)
+        return (try? coordinated { readUnlocked(at: date) }) ?? nil
+        #else
+        return nil
+        #endif
+    }
+
+    @discardableResult public static func save(_ value: WidgetCredential) -> Bool {
+        #if os(iOS)
+        return (try? coordinated {
+            if readUnlocked(at: Date()) != value {
+                guard WidgetFetchCache.clear() else { return false }
+            }
+            return try saveUnlocked(value)
+        }) ?? false
+        #else
+        return false
+        #endif
+    }
+    #if os(iOS)
+    private static func saveUnlocked(_ value: WidgetCredential) throws -> Bool {
+        guard value.isUsable(), let active = try SystemSnapshotStore.currentOwner(),
+              active.ownerIdentifierString == value.ownerID else { return false }
+        let data = try JSONEncoder().encode(value)
+        guard data.count <= maxBytes - 64 else { return false }
+        let encoded = try AES.GCM.seal(data, using: key(create: true)).combined
+        guard let encoded = encoded else { return false }
+        let directory = try directoryURL()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                              ofItemAtPath: directory.path)
+        var url = try fileURL()
+        try encoded.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var resource = URLResourceValues(); resource.isExcludedFromBackup = true
+        try url.setResourceValues(resource)
+        return true
+    }
+    #endif
+
+    @discardableResult public static func renew(matching value: WidgetCredential) -> Bool {
+        #if os(iOS)
+        return (try? coordinated {
+            guard let current = readUnlocked(at: Date()), current.matchesMaterial(value),
+                  value.updatedAt >= current.updatedAt else { return false }
+            return try saveUnlocked(value)
+        }) ?? false
+        #else
+        return false
+        #endif
+    }
+
+    /// Lock order: credential -> snapshot store. Host releases its owner lock before clear().
+    /// No await or recursive coordinated call is allowed inside this cross-process lock.
+    public static func commitRefresh(_ snapshot: SystemSnapshot, matching credential: WidgetCredential) -> Bool {
+        #if os(iOS)
+        return (try? coordinated {
+            guard readUnlocked(at: Date()) == credential,
+                  let owner = try SystemSnapshotStore.currentOwner(), owner == snapshot.owner,
+                  owner.ownerIdentifierString == credential.ownerID else { return false }
+            guard WidgetFetchCache.write(snapshot) else { return false }
+            // Owner revocation can run independently of this lock; remove any late write.
+            guard (try SystemSnapshotStore.currentOwner()) == owner else {
+                _ = WidgetFetchCache.clear()
+                return false
+            }
+            return true
+        }) ?? false
+        #else
+        return false
+        #endif
+    }
+
+    public static func permitsDelivery(owner: SystemSnapshotOwner, matching credential: WidgetCredential) -> Bool {
+        #if os(iOS)
+        return (try? coordinated {
+            guard readUnlocked(at: Date()) == credential else { return false }
+            return try SystemSnapshotStore.currentOwner() == owner
+        }) ?? false
+        #else
+        return false
+        #endif
+    }
+
+    /// Revoke cache and key in the same lock as refresh commit; failures remain observable.
+    @discardableResult public static func clear() -> Bool {
+        do {
+            try coordinated {
+                let cacheCleared = WidgetFetchCache.clear()
+                #if os(iOS)
+                let query = try keyQuery()
+                let status = SecItemDelete(query as CFDictionary)
+                guard status == errSecSuccess || status == errSecItemNotFound else {
+                    throw SystemSnapshotError("widget_key_delete_failed")
+                }
+                #endif
+                let directory = try directoryURL()
+                if FileManager.default.fileExists(atPath: directory.path) {
+                    try FileManager.default.removeItem(at: directory)
+                }
+                guard cacheCleared else { throw SystemSnapshotError("widget_cache_delete_failed") }
+            }
+            return true
+        } catch { return false }
+    }
+}

@@ -1,0 +1,423 @@
+package io.github.lswlc33.zeehocoui.data
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.*
+
+/** StateFlow is the sole published state. No constructor/load method sends requests or imports accounts. */
+public class AppRepository(
+    private val store: SecureAppStore, private val platform: AppPlatform, private val transport: AppTransport,
+) {
+    private val mutex = Mutex()
+    private val authentication = Mutex()
+    private val mutableState = MutableStateFlow(AppState())
+    public val state: StateFlow<AppState> = mutableState.asStateFlow()
+    private var initialized = false
+    private var storageBroken = false
+    private var refreshSequence = 0L
+    private val verifiedRoutes = mutableSetOf<String>()
+    private val imports = mutableMapOf<String, PendingImport>()
+    private val controls = mutableMapOf<String, Pair<AppControlTicket, Frame>>()
+    private var controlPending = false
+
+    private data class Frame(val accountEpoch: Long, val vehicleEpoch: Long, val account: AppAccount?, val vehicle: AppVehicle?, val owner: AppAccount?)
+    private data class Verified(val token: String, val uid: String, val vehicles: JsonArray)
+    private data class PendingImport(val rows: List<AppAccountCodec.Entry>, val frame: Frame, val expiresAt: Long)
+
+    public suspend fun load() {
+        mutex.withLock {
+            if (initialized) return
+            try {
+                val raw = store.read()
+                val restored = if (raw == null) AppState(accountsLoaded=true) else AppSnapshotCodec.decode(raw)
+                mutableState.value = restored.copy(accountEpoch=1,vehicleEpoch=1)
+                storageBroken = false; initialized = true
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                storageBroken = true; initialized = false
+                mutableState.value = mutableState.value.copy(error="STORAGE_READ",accountsLoaded=false)
+            }
+        }
+    }
+
+    private suspend fun ensureLoaded() {
+        load()
+        if (storageBroken) fail("STORAGE_UNAVAILABLE")
+    }
+    private fun frameLocked(): Frame {
+        val s=state.value
+        return Frame(s.accountEpoch,s.vehicleEpoch,s.account,s.vehicle,s.accounts.firstOrNull { it.id==s.vehicle?.ownerAccountId })
+    }
+    private fun currentLocked(f: Frame, vehicle: Boolean = true): Boolean {
+        val s=state.value
+        return s.accountEpoch==f.accountEpoch && (!vehicle || s.vehicleEpoch==f.vehicleEpoch) && s.account==f.account &&
+            (!vehicle || (s.vehicle?.vin==f.vehicle?.vin && s.vehicle?.ownerAccountId==f.vehicle?.ownerAccountId &&
+                s.accounts.firstOrNull { it.id==f.owner?.id }==f.owner))
+    }
+    private fun requireCurrent(f: Frame, vehicle: Boolean = true) { if (!currentLocked(f,vehicle)) fail("STALE_RESULT") }
+
+    private suspend fun <T> operation(f: Frame? = null, relevant: () -> Boolean = { true }, block: suspend () -> T): T {
+        ensureLoaded()
+        val captured=f ?: mutex.withLock { frameLocked() }
+        try { return block() }
+        catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            mutex.withLock { if (currentLocked(captured) && relevant()) mutableState.value=state.value.copy(error="REQUEST_TIMEOUT",busy=false,vehicleListRefreshing=false) }
+            fail("REQUEST_TIMEOUT")
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { mutex.withLock {
+                if (currentLocked(captured) && relevant()) mutableState.value=state.value.copy(error="CANCELLED",busy=false,vehicleListRefreshing=false)
+            } }
+            throw cancelled
+        } catch (failure: Exception) {
+            val safe=(failure as? AppFailure)?.code ?: "OPERATION_FAILED"
+            mutex.withLock { if (safe!="STALE_RESULT" && currentLocked(captured) && relevant()) mutableState.value=state.value.copy(error=safe,busy=false,vehicleListRefreshing=false) }
+            throw if (failure is AppFailure) failure else AppFailure(safe)
+        }
+    }
+
+    /** Caller holds mutex. NonCancellable makes a successful platform write and state publication one commit. */
+    private suspend fun commitLocked(next: AppState) {
+        currentCoroutineContext().ensureActive()
+        val text=AppSnapshotCodec.encode(next)
+        withContext(NonCancellable) {
+            try { store.write(text) } catch (_: Exception) { fail("STORAGE_WRITE") }
+            mutableState.value=next
+        }
+    }
+    private fun advanced(s: AppState): AppState = s.copy(accountEpoch=state.value.accountEpoch+1,
+        vehicleEpoch=state.value.vehicleEpoch+1,responses=emptyMap(),status=null,control=null,busy=false,
+        vehicleListRefreshing=false,error="",failedAccountIds=emptySet())
+    private fun clearAccountWork() { verifiedRoutes.clear(); imports.clear(); controls.clear(); refreshSequence++ }
+    private fun choose(s: AppState): AppState {
+        if (s.vehicle != null) return s
+        val next=s.vehicles.firstOrNull { it.ownerAccountId==s.currentAccountId } ?: s.vehicles.firstOrNull()
+        return s.copy(selectedVin=next?.vin.orEmpty(),selectedVehicleAccountId=next?.ownerAccountId.orEmpty())
+    }
+
+    public suspend fun selectAccount(id: String) = operation {
+        ensureLoaded()
+        mutex.withLock {
+            val old=state.value
+            if (old.accounts.none { it.id==id }) fail("ACCOUNT_NOT_FOUND")
+            if (old.currentAccountId==id) return@withLock
+            val target=old.vehicles.firstOrNull { it.ownerAccountId==id }
+            val next=advanced(old.copy(currentAccountId=id,selectedVin=target?.vin.orEmpty(),selectedVehicleAccountId=target?.ownerAccountId.orEmpty()))
+            commitLocked(next); clearAccountWork()
+        }
+    }
+
+    public suspend fun selectVehicle(ownerId: String, vin: String) = operation {
+        ensureLoaded()
+        mutex.withLock {
+            val s=state.value
+            if (s.vehicles.none { it.ownerAccountId==ownerId && it.vin==vin }) fail("VEHICLE_NOT_FOUND")
+            if (s.selectedVin==vin && s.selectedVehicleAccountId==ownerId) return@withLock
+            commitLocked(s.copy(selectedVin=vin,selectedVehicleAccountId=ownerId,vehicleEpoch=s.vehicleEpoch+1,
+                responses=emptyMap(),status=null,control=null,busy=false,error="",vehicleListRefreshing=false))
+            controls.clear(); imports.clear(); refreshSequence++
+        }
+    }
+
+    public suspend fun removeAccount(id: String) = operation {
+        ensureLoaded()
+        mutex.withLock {
+            val s=state.value
+            if (s.accounts.none { it.id==id }) fail("ACCOUNT_NOT_FOUND")
+            val accounts=s.accounts.filterNot { it.id==id }
+            val candidate=s.copy(accounts=accounts,currentAccountId=s.currentAccountId.takeIf { it!=id } ?: accounts.firstOrNull()?.id.orEmpty(),
+                vehicles=s.vehicles.filterNot { it.ownerAccountId==id },history=s.history.filterNot { it.accountId==id || it.ownerAccountId==id })
+            commitLocked(advanced(choose(candidate))); clearAccountWork()
+        }
+    }
+
+    public suspend fun setMapVisible(visible: Boolean) = operation {
+        ensureLoaded(); mutex.withLock { if (state.value.mapVisible!=visible) commitLocked(state.value.copy(mapVisible=visible,error="")) }
+    }
+
+    public suspend fun exportAccounts(): String = operation {
+        ensureLoaded(); mutex.withLock { AppAccountCodec.encode(state.value.accounts) }
+    }
+
+    /** Explicit preflight only. No network/storage effects; ticket is one-use, expires in two minutes. */
+    public suspend fun importAccounts(text: String): AppImportPreview = operation {
+        ensureLoaded()
+        val rows=AppAccountCodec.decode(text)
+        mutex.withLock {
+            val id=newId(); val expires=platform.nowMillis()+120_000
+            imports.clear(); imports[id]=PendingImport(rows,frameLocked(),expires)
+            AppImportPreview(id,rows.size,expires)
+        }
+    }
+
+    /** Only invoke after the user confirms the preview. Every token/UID is verified before one durable commit. */
+    public suspend fun confirmImport(ticketId: String) {
+        ensureLoaded()
+        val pending=mutex.withLock { imports.remove(ticketId) ?: fail("CONFIRMATION_REQUIRED") }
+        operation(pending.frame) {
+            if (platform.nowMillis()>=pending.expiresAt) fail("CONFIRMATION_EXPIRED")
+            if (!authentication.tryLock()) fail("AUTH_BUSY")
+            try {
+                mutex.withLock { requireCurrent(pending.frame) }
+                val verified=pending.rows.map { verify(it.token,it.userid,pending.frame) }
+                saveVerified(verified,pending.frame,"")
+            } finally { authentication.unlock() }
+        }
+    }
+
+    public suspend fun addToken(tokenInput: String, userId: String = "", name: String = "") = operation {
+        ensureLoaded()
+        val token=AppCredentials.extractToken(tokenInput) ?: fail("TOKEN_INVALID")
+        if (userId.isNotEmpty() && !AppCredentials.validUid(userId)) fail("USERID_INVALID")
+        if (name.length>80 || name.any { it.code<32 || it.code==127 }) fail("ACCOUNT_NAME")
+        if (!authentication.tryLock()) fail("AUTH_BUSY")
+        try {
+            val f=mutex.withLock { frameLocked() }
+            operation(f) { saveVerified(listOf(verify(token,userId.takeIf { it.isNotEmpty() },f)),f,name.trim()) }
+        } finally { authentication.unlock() }
+    }
+
+    private suspend fun verify(token: String, expectedUid: String?, f: Frame): Verified = withTimeout(16_000) {
+        coroutineScope {
+            val list=async { withTimeoutOrNull(8_000) { request("vehicle_list",token,f) } ?: fail("AUTH_TIMEOUT") }
+            var uid: String?=null
+            for (id in listOf("account_uid_like","account_uid_favorite","account_uid_activity")) {
+                val reply=withTimeoutOrNull(4_000) { request(id,token,f) } ?: continue
+                if (reply.auth) fail("AUTH_EXPIRED")
+                if (reply.ok) uid=(reply.obj()["ps0004_01_004_VO"] as? JsonObject)?.text("id")
+                    ?.takeIf { AppCredentials.validUid(it) && it!="0" }
+                if (uid!=null) break
+            }
+            val identity=uid ?: fail("AUTH_IDENTITY")
+            if (expectedUid!=null && expectedUid!=identity) fail("AUTH_IDENTITY_MISMATCH")
+            val vehicles=list.await()
+            if (vehicles.auth) fail("AUTH_EXPIRED")
+            if (!vehicles.ok) fail(if (vehicles.code=="NETWORK_TIMEOUT") "AUTH_TIMEOUT" else "AUTH_VEHICLES")
+            val array=vehicles.data as? JsonArray ?: fail("AUTH_VEHICLES")
+            parseVehicles(array,"verification")
+            Verified(token,identity,array)
+        }
+    }
+
+    private suspend fun saveVerified(entries: List<Verified>, f: Frame, name: String) {
+        mutex.withLock {
+            requireCurrent(f)
+            val old=state.value; val accounts=old.accounts.toMutableList(); var vehicles=old.vehicles
+            for (entry in entries) {
+                if (accounts.any { it.token==entry.token && it.userid!=entry.uid }) fail("ACCOUNT_CONFLICT")
+                val existing=accounts.firstOrNull { it.userid==entry.uid }
+                val account=existing?.copy(token=entry.token,name=name.ifEmpty { existing.name })
+                    ?: AppAccount("a_"+newId(),entry.token,entry.uid,name)
+                if (existing==null) accounts+=account else accounts[accounts.indexOf(existing)]=account
+                if (accounts.size>AppAccountCodec.MAX_ACCOUNTS) fail("ACCOUNT_LIMIT")
+                vehicles=vehicles.filterNot { it.ownerAccountId==account.id }+parseVehicles(entry.vehicles,account.id)
+            }
+            val next=advanced(choose(old.copy(accounts=accounts,vehicles=vehicles,
+                currentAccountId=old.currentAccountId.ifEmpty { accounts.firstOrNull()?.id.orEmpty() })))
+            commitLocked(next); clearAccountWork()
+            for (entry in entries) accounts.firstOrNull { it.userid==entry.uid }?.let { verifiedRoutes+=it.id }
+        }
+    }
+
+    public suspend fun refresh() {
+        ensureLoaded()
+        val start=mutex.withLock {
+            val s=state.value
+            if (s.accounts.isEmpty()) { mutableState.value=s.copy(busy=false,vehicleListRefreshing=false,error=""); return }
+            val serial=++refreshSequence
+            mutableState.value=s.copy(busy=true,vehicleListRefreshing=true,error="")
+            Triple(frameLocked(),serial,s.accounts)
+        }
+        val f=start.first; val serial=start.second
+        operation(f,relevant={ serial==refreshSequence }) {
+            try {
+                withTimeout(25_000) {
+                    val replies=coroutineScope { start.third.map { a -> async { a to request("vehicle_list",a.token,f) } }.awaitAll() }
+                    val nextFrame=mutex.withLock {
+                        requireCurrent(f); if (serial!=refreshSequence) fail("STALE_RESULT")
+                        var vehicles=state.value.vehicles
+                        val failed=mutableSetOf<String>()
+                        for ((account,reply) in replies) {
+                            if (reply.ok && reply.data is JsonArray) {
+                                val parsed=parseVehicles(reply.data,account.id)
+                                vehicles=vehicles.filterNot { it.ownerAccountId==account.id }+parsed
+                                verifiedRoutes+=account.id
+                            } else { failed+=account.id; verifiedRoutes-=account.id }
+                        }
+                        val s=state.value
+                        var next=choose(s.copy(vehicles=vehicles,failedAccountIds=failed,vehicleListRefreshing=false,
+                            error=if (failed.isEmpty()) "" else if (replies.any { it.second.auth }) "AUTH_EXPIRED" else "VEHICLE_LIST_FAILED"))
+                        if (next.selectedVin!=s.selectedVin || next.selectedVehicleAccountId!=s.selectedVehicleAccountId) {
+                            next=next.copy(vehicleEpoch=s.vehicleEpoch+1,responses=emptyMap(),status=null,control=null)
+                            controls.clear(); imports.clear()
+                        }
+                        commitLocked(next)
+                        frameLocked()
+                    }
+                    val readIds=buildList {
+                        if (nextFrame.account!=null) { add("user_info"); add("integral_total") }
+                        if (nextFrame.vehicle!=null && nextFrame.owner?.id in verifiedRoutes) { add("vehicle_home"); add("battery_info"); add("vehicle_set_info"); add("ride_home"); add("ota_records") }
+                    }
+                    val details=coroutineScope { readIds.map { id -> async {
+                        val endpoint=AppEndpoints.all.getValue(id)
+                        val account=if (endpoint.vehicle) nextFrame.owner else nextFrame.account
+                        id to request(id,account?.token ?: fail("NO_ACCOUNT"),nextFrame)
+                    } }.awaitAll().toMap() }
+                    mutex.withLock {
+                        requireCurrent(nextFrame); if (serial!=refreshSequence) fail("STALE_RESULT")
+                        val s=state.value
+                        val battery=details["battery_info"]?.takeIf { it.ok }?.obj()
+                        val home=details["vehicle_home"]?.takeIf { it.ok }?.obj()
+                        val at=details.values.maxOfOrNull { it.receivedAt }?.takeIf { it>0 } ?: platform.nowMillis()
+                        val status=if (battery==null && home==null) null else status(home,battery,at)
+                        val history=appendHistory(s,nextFrame,battery,at)
+                        val error=s.error.ifEmpty { details.values.firstOrNull { !it.ok }?.let { if (it.auth) "AUTH_EXPIRED" else it.code.ifEmpty { "READ_FAILED" } }.orEmpty() }
+                        commitLocked(s.copy(responses=details,status=status,history=history,updatedAt=at,busy=false,error=error))
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) { mutex.withLock {
+                    if (serial==refreshSequence) mutableState.value=state.value.copy(busy=false,vehicleListRefreshing=false)
+                } }
+            }
+        }
+    }
+
+    /** Only known command bodies below are supported; no general arbitrary write API exists. */
+    public suspend fun prepareControl(action: String): AppControlTicket = operation {
+        ensureLoaded()
+        if (action !in setOf("horn","seat","loud")) fail("UNSUPPORTED_ACTION")
+        mutex.withLock {
+            val f=frameLocked(); val vehicle=f.vehicle ?: fail("NO_VEHICLE")
+            val owner=f.owner ?: fail("VEHICLE_OWNER_MISSING")
+            if (owner.id !in verifiedRoutes) fail("VEHICLE_VERIFICATION_REQUIRED")
+            if (controlPending) fail("CONTROL_PENDING")
+            val ticket=AppControlTicket(newId(),action,owner.id,vehicle.vin,f.accountEpoch,f.vehicleEpoch,platform.nowMillis()+30_000)
+            controls.clear(); controls[ticket.id]=ticket to f
+            mutableState.value=state.value.copy(control=AppControlResult(action,"PREPARED"),error="")
+            ticket
+        }
+    }
+
+    public suspend fun confirmControl(ticketId: String): AppControlResult {
+        ensureLoaded()
+        val captured=mutex.withLock {
+            val pair=controls.remove(ticketId) ?: fail("CONFIRMATION_REQUIRED")
+            requireCurrent(pair.second)
+            if (platform.nowMillis()>=pair.first.expiresAt) fail("CONFIRMATION_EXPIRED")
+            if (controlPending) fail("CONTROL_PENDING")
+            if (pair.first.ownerAccountId !in verifiedRoutes) fail("VEHICLE_VERIFICATION_REQUIRED")
+            controlPending=true
+            pair
+        }
+        val ticket=captured.first; val f=captured.second
+        var sent=false; var accepted=false
+        suspend fun publish(result: AppControlResult) { mutex.withLock { if (currentLocked(f)) mutableState.value=state.value.copy(control=result,error=result.error) } }
+        try {
+            return withTimeout(25_000) {
+                val owner=f.owner ?: fail("VEHICLE_OWNER_MISSING")
+                val vin=f.vehicle?.vin ?: fail("NO_VEHICLE")
+                mutex.withLock { requireCurrent(f); currentCoroutineContext().ensureActive(); sent=true }
+                publish(AppControlResult(ticket.action,"SENDING",sent=true))
+                val reply=when (ticket.action) {
+                    "horn" -> {
+                        val point=buildJsonObject {
+                            put("eventId",11631)
+                            put("param",buildJsonObject { put("vinNo",vin); put("functionCode","LOUDLY_SEARCH_CAR"); put("type","LOW") }.toString())
+                            put("uuid",""); put("zeehoParamTypeBO",JsonNull)
+                        }
+                        val first=request("car_cmd",owner.token,f,point)
+                        if (!first.ok) first else request("car_horn",owner.token,f)
+                    }
+                    "seat" -> request("set_property2",owner.token,f,buildJsonObject {
+                        put("commond","28"); put("commondParam","1"); put("relatedFunctions",JsonNull); put("vcu",vin); put("version","v2")
+                    })
+                    "loud" -> request("car_ctrl_v2",owner.token,f,buildJsonObject { put("param","4"); put("vin",vin) })
+                    else -> fail("UNSUPPORTED_ACTION")
+                }
+                accepted=reply.ok
+                publish(AppControlResult(ticket.action,"READING_BACK",sent=true,accepted=accepted))
+                val readback=request(if (ticket.action=="seat") "vehicle_set_info" else "vehicle_home",owner.token,f)
+                val unknown=(!reply.ok && reply.http==0) || !readback.ok
+                val result=AppControlResult(ticket.action,if (unknown) "OUTCOME_UNKNOWN" else if (accepted) "ACKNOWLEDGED" else "FAILED",
+                    sent=true,accepted=accepted,readback=readback,error=when { unknown -> "CONTROL_OUTCOME_UNKNOWN"; !accepted -> reply.code.ifEmpty { "CONTROL_REJECTED" }; else -> "" })
+                mutex.withLock {
+                    requireCurrent(f)
+                    val readId=if (ticket.action=="seat") "vehicle_set_info" else "vehicle_home"
+                    mutableState.value=state.value.copy(control=result,error=result.error,responses=state.value.responses+(readId to readback))
+                }
+                result
+            }
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { publish(AppControlResult(ticket.action,if (sent) "OUTCOME_UNKNOWN" else "FAILED",sent,accepted,error=if (sent) "CONTROL_OUTCOME_UNKNOWN" else "CANCELLED")) }
+            throw cancelled
+        } catch (failure: Exception) {
+            val result=AppControlResult(ticket.action,if (sent) "OUTCOME_UNKNOWN" else "FAILED",sent,accepted,
+                error=if (sent) "CONTROL_OUTCOME_UNKNOWN" else (failure as? AppFailure)?.code ?: "CONTROL_FAILED")
+            publish(result); return result
+        } finally { withContext(NonCancellable) { mutex.withLock { controlPending=false } } }
+    }
+
+    private suspend fun request(id: String, token: String, f: Frame, body: JsonObject? = null): AppReply {
+        currentCoroutineContext().ensureActive()
+        val endpoint=AppEndpoints.all[id] ?: fail("ENDPOINT_UNKNOWN")
+        mutex.withLock { requireCurrent(f) }
+        val path=endpoint.path.replace("{vin}",f.vehicle?.vin.orEmpty()).replace("{uid}",encodePath(f.account?.userid.orEmpty()))
+        val query=if (id in setOf("ride_home","ota_records")) mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE"))) else emptyMap()
+        val result=try { transport.execute(AppRequest(id,path,token,query,endpoint.method,body)) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { AppReply(code="NETWORK",receivedAt=platform.nowMillis()) }
+        currentCoroutineContext().ensureActive()
+        mutex.withLock {
+            requireCurrent(f)
+            if (result.auth) {
+                val rejected=state.value.accounts.filter { it.token==token }.map { it.id }.toSet()
+                verifiedRoutes.removeAll(rejected)
+                controls.entries.removeAll { it.value.first.ownerAccountId in rejected }
+            }
+        }
+        return result
+    }
+
+    private fun parseVehicles(array: JsonArray, owner: String): List<AppVehicle> {
+        if (array.size>200) fail("VEHICLE_LIMIT")
+        val seen=mutableSetOf<String>()
+        return array.mapNotNull { element ->
+            val row=element as? JsonObject ?: fail("VEHICLE_FIELDS")
+            val vin=row.text("vinNo").trim()
+            if (!AppSnapshotCodec.validVin(vin)) fail("VEHICLE_FIELDS")
+            if (!seen.add(vin)) null else AppVehicle(vin,row.text("vehicleName"),owner,row)
+        }
+    }
+    private fun status(home: JsonObject?, battery: JsonObject?, at: Long): AppVehicleStatus = AppVehicleStatus(at,
+        soc=battery?.let { batteryNumber(it,"soc") }?.takeIf { it in 0.0..100.0 },voltage=battery?.let { batteryNumber(it,"voltage") }?.takeIf { it in 0.0..300.0 },
+        temperatureC=battery?.let { batteryNumber(it,"batteryTemp") }?.takeIf { it in -50.0..150.0 },mileageKm=home?.number("totalMileage","mileage")?.takeIf { it>=0 },
+        raw=home ?: JsonObject(emptyMap()))
+    private fun batteryNumber(battery: JsonObject, key: String): Double? = battery.number(key)
+        ?: ((battery["batteryInfoList"] as? JsonArray)?.firstOrNull() as? JsonObject)?.number(key)
+    private fun appendHistory(s: AppState, f: Frame, battery: JsonObject?, at: Long): List<AppHistorySample> {
+        val now=platform.nowMillis()
+        val retained=s.history.filter { it.timeMs>=now-AppSnapshotCodec.RETENTION_MS && it.timeMs<=now+60_000 }
+        if (battery==null || at<=0 || at>now+60_000 || at<now-AppSnapshotCodec.RETENTION_MS) return retained
+        val account=f.account ?: return retained; val vehicle=f.vehicle ?: return retained; val owner=f.owner ?: return retained
+        val status=status(null,battery,at)
+        if (status.voltage==null && status.temperatureC==null && status.soc==null) return retained
+        val sample=AppHistorySample(account.id,owner.id,vehicle.vin,at,status.voltage,status.temperatureC,status.soc)
+        val prior=retained.lastOrNull { it.accountId==account.id && it.ownerAccountId==owner.id && it.vin==vehicle.vin }
+        if (prior!=null && prior.timeMs>=at) return retained
+        val filtered=if (prior!=null && at-prior.timeMs<60_000) retained.filterNot { it===prior } else retained
+        return (filtered+sample).sortedBy { it.timeMs }.takeLast(AppSnapshotCodec.MAX_HISTORY)
+    }
+    private fun newId(): String {
+        val id=platform.randomId().replace("-","")
+        if (!Regex("[A-Za-z0-9_]{16,64}").matches(id)) fail("RANDOM_ID")
+        return id
+    }
+    private fun encodePath(value: String): String = value.encodeToByteArray().joinToString("") {
+        val n=it.toInt() and 255
+        if (n in 65..90 || n in 97..122 || n in 48..57 || n in listOf(45,46,95,126)) n.toChar().toString()
+        else "%"+n.toString(16).uppercase().padStart(2,'0')
+    }
+}
