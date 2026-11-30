@@ -31,3 +31,14 @@ release/
 **/*.pfx
 
 /docs/verification/
+
+# 本机构建环境笔记：记录的是这台机器上的 SDK / JDK / aapt2 路径，不随仓库共享。
+/BUILD-ENV.md
+
+# deck 插件生成的工作区配置，本机使用，不入库。
+/docs/agents/
+
+# 本地构建残留与调试产物（gradle/kotlin 已有通用规则，这里补充 Android 常见产物）。
+**/.cxx/
+**/captures/
+*.hprof
