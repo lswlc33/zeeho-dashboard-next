@@ -57,14 +57,26 @@ public final class MeterDisplayWireContract {
             s -> MeterDisplayWire.exchangeCard(s, "WS.2.02", new MeterDisplayWire.CardRequest('O', 45))).opacity() == 45, "Speed card opacity");
         String http = "HTTP/1.1 200 OK\r\n\r\n";
         String audio = "AE5I WS.2.02 AUDIO ";
-        check(exchange(audioRequest("read", new byte[0]), http + audio + "READY\n", MeterDisplayWire::audioReady), "Audio capability");
-        check(!exchange(audioRequest("read", new byte[0]), http + "AE5I WS.2.01 AUDIO READY\n", MeterDisplayWire::audioReady), "Ignore old version for audio");
+        check(exchange(audioRequest("read", new byte[0]), http + audio + "READY\n", s -> MeterDisplayWire.audioReady(s, "WS.2.02")), "Audio capability");
+        check(!exchange(audioRequest("read", new byte[0]), http + "AE5I WS.2.01 AUDIO READY\n", s -> MeterDisplayWire.audioReady(s, "WS.2.02")), "Ignore old version for audio");
         byte[] mp3 = bytes("ID3\u0004");
-        check(exchange(audioRequest("3", mp3), http + audio + "QUEUED 3\n", s -> MeterDisplayWire.sendAudio(s, 3, mp3)), "Matching audio slot");
-        check(!exchange(audioRequest("3", mp3), http + audio + "REJECTED\n", s -> MeterDisplayWire.sendAudio(s, 3, mp3)), "Queue rejection");
+        check(exchange(audioRequest("3", mp3), http + audio + "QUEUED 3\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3)), "Matching audio slot");
+        check(!exchange(audioRequest("3", mp3), http + audio + "REJECTED\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3)), "Queue rejection");
         try {
-            exchange(audioRequest("3", mp3), http + audio + "QUEUED 4\n", s -> MeterDisplayWire.sendAudio(s, 3, mp3));
+            exchange(audioRequest("3", mp3), http + audio + "QUEUED 4\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3));
             throw new AssertionError("Mismatched audio slot accepted");
+        } catch (IOException expected) { }
+        check(exchange(audioRequest("read", new byte[0]), http + "AE5I WS.2.03 AUDIO READY\n",
+            s -> MeterDisplayWire.audioReady(s, "WS.2.03")), "Audio retained on gesture firmware");
+        var keys = new MeterDisplayWire.KeySettings(true, 1, 2, 3, 350, 800);
+        check(exchange(bytes("\u00ac\u00edZHKEY1?\n"), "AE5I WS.2.03 KEY 112303500800\n",
+            s -> MeterDisplayWire.exchangeKey(s, "WS.2.03", null)).equals(keys), "Custom key detection");
+        check(exchange(bytes("\u00ac\u00edZHKEY1112303500800\n"), "AE5I WS.2.03 KEY 112303500800\n",
+            s -> MeterDisplayWire.exchangeKey(s, "WS.2.03", keys)).equals(keys), "Custom key save");
+        try {
+            exchange(bytes("\u00ac\u00edZHKEY1112303500800\n"), "AE5I WS.2.03 KEY 112303510800\n",
+                s -> MeterDisplayWire.exchangeKey(s, "WS.2.03", keys));
+            throw new AssertionError("Different settings accepted");
         } catch (IOException expected) { }
         System.out.println("AE5i instrument wire checks passed");
     }

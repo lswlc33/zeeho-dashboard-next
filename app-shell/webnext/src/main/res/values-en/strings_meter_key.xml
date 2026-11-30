@@ -1,0 +1,17 @@
+<resources>
+    <string name="meter_key_title">★ Custom button</string>
+    <string name="meter_key_enable">Enable instrument gestures</string>
+    <string name="meter_key_hint">Single clicks wait until the double-click window ends. First set the factory custom key to Cycle information or Media mute.</string>
+    <string name="meter_key_none">No action</string>
+    <string name="meter_key_group">Cycle information</string>
+    <string name="meter_key_mute">Toggle media mute</string>
+    <string name="meter_key_quieter">Lower media volume</string>
+    <string name="meter_key_single">Single click</string>
+    <string name="meter_key_double">Double click</string>
+    <string name="meter_key_long">Long press</string>
+    <string name="meter_key_gap">Double-click window (ms)</string>
+    <string name="meter_key_hold">Long-press threshold (ms)</string>
+    <string name="meter_key_save">Save button settings</string>
+    <string name="meter_key_saved">Instrument saved the button settings.</string>
+    <string name="meter_key_confirm">Save custom button settings to the connected instrument?</string>
+</resources>

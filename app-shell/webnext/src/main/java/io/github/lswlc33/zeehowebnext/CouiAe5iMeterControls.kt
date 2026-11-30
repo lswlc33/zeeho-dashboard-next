@@ -26,6 +26,8 @@ import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SliderPreference
 import kotlinx.coroutines.CancellationException
@@ -102,6 +104,8 @@ internal fun CouiAe5iMeterControls(
     var speed by remember { mutableStateOf<MeterDisplayWire.Speed?>(null) }
     var card by remember { mutableStateOf<MeterDisplayWire.Card?>(null) }
     var opacity by remember { mutableIntStateOf(100) }
+    var storedKey by remember { mutableStateOf<MeterDisplayWire.KeySettings?>(null) }
+    var draftKey by remember { mutableStateOf<MeterDisplayWire.KeySettings?>(null) }
     var audioReady by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var slot by remember { mutableIntStateOf(1) }
@@ -131,7 +135,7 @@ internal fun CouiAe5iMeterControls(
             try { operation() }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                speed = null; card = null; audioReady = false
+                speed = null; card = null; audioReady = false; storedKey = null; draftKey = null
                 feedback = R.string.ae5i_unconfirmed
             } finally { busy = false; onBusy(false) }
         }
@@ -161,11 +165,15 @@ internal fun CouiAe5iMeterControls(
                             val detected = exchange { MeterDisplayWire.exchange(it, null) }
                             val settings = if (MeterDisplayWire.supportsCards(detected.version()))
                                 exchange { MeterDisplayWire.exchangeCard(it, detected.version(), MeterDisplayWire.CardRequest('?', 0)) } else null
-                            val audio = detected.version() == MeterDisplayWire.AUDIO_VERSION &&
-                                exchange { MeterDisplayWire.audioReady(it) }
+                            val audio = (detected.version() == MeterDisplayWire.AUDIO_VERSION || detected.version() == "WS.2.03") &&
+                                runCatching { exchange { MeterDisplayWire.audioReady(it, detected.version()) } }.getOrDefault(false)
                             Triple(detected, settings, audio)
                         }
+                        val key = if (detected.version() == "WS.2.03") withContext(Dispatchers.IO) {
+                            runCatching { exchange { MeterDisplayWire.exchangeKey(it, detected.version(), null) } }.getOrNull()
+                        } else null
                         requireCurrent()
+                        storedKey = key; draftKey = key
                         speed = detected; card = settings; opacity = settings?.opacity() ?: 100; audioReady = available
                     } })
             }
@@ -203,13 +211,56 @@ internal fun CouiAe5iMeterControls(
             }
         }
     }
+    draftKey?.let { draft ->
+        val editable = enabled && !busy
+        fun setDraft(active: Boolean = draft.enabled(), single: Int = draft.single(), twice: Int = draft.twice(),
+                     hold: Int = draft.hold(), gapMs: Int = draft.gapMs(), holdMs: Int = draft.holdMs()) {
+            draftKey = MeterDisplayWire.KeySettings(active, single, twice, hold, gapMs, holdMs)
+        }
+        val actions = listOf(R.string.meter_key_none, R.string.meter_key_group, R.string.meter_key_mute,
+            R.string.meter_key_quieter).map { stringResource(it) }
+        PreferenceCategory(title = stringResource(R.string.meter_key_title))
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            CardListGroup {
+                item { SwitchPreference(title = stringResource(R.string.meter_key_enable),
+                    summary = stringResource(R.string.meter_key_hint), checked = draft.enabled(),
+                    enabled = editable, onCheckedChange = { setDraft(active = it) }) }
+                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_single), items = actions,
+                    selectedIndex = draft.single(), enabled = editable, onSelectedIndexChange = { setDraft(single = it) }) }
+                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_double), items = actions,
+                    selectedIndex = draft.twice(), enabled = editable, onSelectedIndexChange = { setDraft(twice = it) }) }
+                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_long), items = actions,
+                    selectedIndex = draft.hold(), enabled = editable, onSelectedIndexChange = { setDraft(hold = it) }) }
+                item { SliderPreference(title = stringResource(R.string.meter_key_gap), value = draft.gapMs().toFloat(),
+                    valueRange = 150f..700f, valueText = "${draft.gapMs()} ms", enabled = editable,
+                    onValueChange = { setDraft(gapMs = it.roundToInt()) }) }
+                item { SliderPreference(title = stringResource(R.string.meter_key_hold), value = draft.holdMs().toFloat(),
+                    valueRange = 400f..4000f, valueText = "${draft.holdMs()} ms", enabled = editable,
+                    onValueChange = { setDraft(holdMs = it.roundToInt()) }) }
+                item { BasicComponent(title = stringResource(R.string.meter_key_save), enabled = editable && draft != storedKey,
+                    onClick = {
+                        val version = speed?.version()
+                        if (version != null) pending = R.string.meter_key_save to suspend {
+                            val reply = withContext(Dispatchers.IO) {
+                                exchange { MeterDisplayWire.exchangeKey(it, version, draft) }
+                            }
+                            requireCurrent()
+                            draftKey = reply; storedKey = reply; feedback = R.string.meter_key_saved
+                        }
+                    }) }
+            }
+        }
+    }
     val picked = audio
     val change = pending
     fun dismiss() { audio = null; pending = null }
     CouiOverlayDialog(show = picked != null || change != null,
         title = stringResource(change?.first ?: R.string.ae5i_audio_send),
-        summary = if (change != null) stringResource(R.string.ae5i_confirm_display)
-            else stringResource(R.string.ae5i_audio_confirm, slot), onDismissRequest = ::dismiss) {
+        summary = when (change?.first) {
+            R.string.meter_key_save -> stringResource(R.string.meter_key_confirm)
+            null -> stringResource(R.string.ae5i_audio_confirm, slot)
+            else -> stringResource(R.string.ae5i_confirm_display)
+        }, onDismissRequest = ::dismiss) {
         DialogButtonBar(
             negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = ::dismiss),
             positive = DialogButtonBarAction(stringResource(R.string.cm_confirm), enabled = enabled && !busy,
@@ -221,11 +272,12 @@ internal fun CouiAe5iMeterControls(
                 }
                 if (picked == null || !audioReady) return@DialogButtonBarAction
                 val destination = slot
+                val version = speed?.version() ?: return@DialogButtonBarAction
                 perform {
                     val accepted = withContext(Dispatchers.IO) {
                         val body = readMeterAudio(context, picked)
-                        if (!exchange { MeterDisplayWire.audioReady(it) }) throw IOException("Audio unavailable")
-                        exchange { MeterDisplayWire.sendAudio(it, destination, body) }
+                        if (!exchange { MeterDisplayWire.audioReady(it, version) }) throw IOException("Audio unavailable")
+                        exchange { MeterDisplayWire.sendAudio(it, version, destination, body) }
                     }
                     requireCurrent()
                     feedback = if (accepted) R.string.ae5i_audio_queued else R.string.ae5i_audio_rejected
