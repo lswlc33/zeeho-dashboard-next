@@ -1,5 +1,20 @@
 import org.gradle.api.tasks.compile.JavaCompile
 import java.io.File
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.w3c.dom.Element
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.transform.OutputKeys
+import javax.xml.transform.TransformerFactory
+import javax.xml.transform.dom.DOMSource
+import javax.xml.transform.stream.StreamResult
 
 plugins {
     id("com.android.application")
@@ -66,7 +81,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    androidResources { localeFilters += listOf("zh", "en") }
+    androidResources { localeFilters += listOf("zh", "b+zh+Hant", "en") }
     packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
 }
 
@@ -75,6 +90,72 @@ androidComponents.finalizeDsl { dsl ->
     if (dsl.buildTypes.getByName("debug").applicationIdSuffix.isNullOrBlank()) {
         dsl.sourceSets.getByName("debug").setRoot("src/isolated-debug-disabled")
     }
+}
+
+/** Keep default Chinese as the single source, but also declare it to Android's locale matcher. */
+@CacheableTask
+abstract class GenerateChineseLocaleResources : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val builder = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
+            setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+        }.newDocumentBuilder()
+        val document = builder.newDocument()
+        val resources = document.createElement("resources")
+        document.appendChild(resources)
+        var entries = 0
+        sourceDirectory.get().asFile.listFiles { file -> file.extension == "xml" }
+            .orEmpty().sortedBy { it.name }.forEach { file ->
+                val source = builder.parse(file).documentElement
+                for (i in 0 until source.attributes.length) {
+                    val attribute = source.attributes.item(i)
+                    if (attribute.namespaceURI == XMLConstants.XMLNS_ATTRIBUTE_NS_URI) {
+                        resources.setAttributeNS(attribute.namespaceURI, attribute.nodeName, attribute.nodeValue)
+                    }
+                }
+                for (i in 0 until source.childNodes.length) {
+                    val element = source.childNodes.item(i) as? Element ?: continue
+                    val type = if (element.tagName == "item") element.getAttribute("type") else element.tagName
+                    if (type !in setOf("string", "plurals", "string-array")) continue
+                    if (element.getAttribute("translatable") == "false") continue
+                    resources.appendChild(document.importNode(element, true))
+                    entries++
+                }
+            }
+        check(entries > 0) { "No Chinese text resources found" }
+        val transformer = TransformerFactory.newInstance().newTransformer().apply {
+            setOutputProperty(OutputKeys.ENCODING, "utf-8")
+        }
+        // Hant users also fall back to the existing Chinese copy, rather than a secondary English locale.
+        // This is a Chinese fallback, not a new Traditional Chinese translation.
+        listOf("values-zh", "values-b+zh+Hant").forEach { qualifier ->
+            val file = File(outputDirectory.get().asFile, "$qualifier/strings.xml")
+            file.parentFile.mkdirs()
+            transformer.transform(DOMSource(document), StreamResult(file))
+        }
+        logger.lifecycle("Generated {} Chinese text resources for Hans and Hant fallback", entries)
+    }
+}
+
+val chineseResources = tasks.register<GenerateChineseLocaleResources>("generateChineseLocaleResources") {
+    sourceDirectory.set(layout.projectDirectory.dir("src/main/res/values"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/res/chinese"))
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.res?.addGeneratedSourceDirectory(
+        chineseResources, GenerateChineseLocaleResources::outputDirectory
+    )
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
