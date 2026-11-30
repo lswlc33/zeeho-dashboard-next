@@ -46,10 +46,11 @@ public final class MeterPackVerify {
         }
     }
 
+    static final long AE5I_PACK_SIZE = 128094208L;
     static final long AE7_10061_SIZE = 126369792L;
 
     private static final PackProfile[] KNOWN_PACK_PROFILES = {
-            new PackProfile(128094208L, 19, 74, "AE5i 整车包（SW.1.00.56 / 1.01.15 档）"),
+            new PackProfile(AE5I_PACK_SIZE, 19, 74, "AE5i 整车包（SW.1.00.56 / 1.01.15 档）"),
             new PackProfile(132042752L, 19, 75, "AE7 整车包（SW.1.00.48 原厂实测档）"),
             new PackProfile(AE7_10061_SIZE, 19, 73, "AE7 FB70 整车包（SW.1.00.61 档）"),
     };

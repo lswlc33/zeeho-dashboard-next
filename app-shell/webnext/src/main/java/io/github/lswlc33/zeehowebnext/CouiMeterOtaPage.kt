@@ -54,8 +54,10 @@ import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -81,7 +83,7 @@ private data class MeterWarnPalette(val container: Color, val stroke: Color, val
 private val METER_WARN_LIGHT = MeterWarnPalette(Color(0xFFFFF6E5), Color(0xFFF0B429), Color(0xFFB7791F), Color(0xFF8A5A00), Color(0xFF7A5B00))
 private val METER_WARN_DARK = MeterWarnPalette(Color(0xFF3F300E), Color(0xFF9E8433), Color(0xFFFFC94D), Color(0xFFFFD149), Color(0xFFE9CD7E))
 
-/** OTA推送：本地包推送（10086 引擎）；连接走 Wi-Fi Direct（组主地址）或仪表热点。 */
+/** 仪表升级通过 Wi-Fi Direct 或仪表热点连接。 */
 @Composable
 internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier,
                               onOpen: (String) -> Unit = {}) {
@@ -92,6 +94,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
     var packSize by remember { mutableStateOf(0L) }
     var verdict by remember { mutableStateOf<Int?>(null) }
     var packReady by remember { mutableStateOf(false) }
+    var ae5iPack by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var meterBusy by remember { mutableStateOf(false) }
     var percent by remember { mutableStateOf(0) }
@@ -101,6 +104,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
     val logScroll = rememberScrollState()
     var leaveAsk by remember { mutableStateOf(false) }
     var flashAsk by remember { mutableStateOf(false) }
+    var phoneAsk by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
 
     var p2p by remember { mutableStateOf<MeterCarP2p?>(null) }
@@ -110,6 +114,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
     var groupOwner by remember { mutableStateOf("") }
     var groupInterface by remember { mutableStateOf("") }
     val state by repository.state.collectAsState()
+    val phoneOtaAvailable = ae5iMeterVehicle(state)
     var peerName by remember { mutableStateOf("") }
     var peers by remember { mutableStateOf<List<WifiP2pDevice>>(emptyList()) }
     var targetMac by remember { mutableStateOf("") }
@@ -178,6 +183,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                 val result = withContext(Dispatchers.IO) { MeterPackVerify.verifyAny(checked.second) { } }
                 zip = checked.second
                 packReady = result.allOk()
+                ae5iPack = packReady && result.packSize == MeterPackVerify.AE5I_PACK_SIZE
                 verdict = if (packReady) R.string.cmota_ok else R.string.cmota_bad
                 if (!packReady) append("✖ " + result.failedCount())
             } catch (t: Throwable) {
@@ -221,10 +227,70 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                 }
                 resultKey = if (ok && flash) R.string.cmota_done_flash
                 else if (ok) R.string.cmota_done_push else R.string.cmota_done_fail
-                append(if (ok && flash) "✓ flash triggered" else if (ok) "✓ pushed" else "✖ failed")
+                append(if (ok && flash) "✓ flash command sent" else if (ok) "✓ pushed" else "✖ failed")
             } catch (t: Throwable) {
                 append("✖ " + t.message.orEmpty())
                 resultKey = R.string.cmota_done_fail
+            } finally {
+                busy = false; phase = ""
+            }
+        }
+    }
+
+    fun pushPhoneOta() {
+        val source = zip ?: return
+        if (!ae5iPack || !packReady || busy || meterBusy || !phoneOtaAvailable) return
+        val identity = state
+        val owner = groupOwner
+        val networkInterface = groupInterface
+        busy = true; percent = 0; phase = "connect"; resultKey = null
+        scope.launch {
+            var started = false
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    val pack = MeterPackVerify.extractInnerPack(source)
+                    try {
+                        val version = MeterOtaWire.packageVersion(pack)
+                        val md5 = MeterOtaWire.md5(pack)
+                        fun checkVehicle() {
+                            val current = repository.state.value
+                            check(ae5iMeterVehicle(current) && current.accountEpoch == identity.accountEpoch &&
+                                current.vehicleEpoch == identity.vehicleEpoch) {
+                                context.getString(R.string.cmota_phone_vehicle_changed)
+                            }
+                        }
+                        checkVehicle()
+                        openMeterSocket(context, owner, networkInterface, MeterOtaWire.PORT).use { socket ->
+                            MeterOtaWire(socket).use { client ->
+                                val installed = client.version()
+                                checkVehicle()
+                                scope.launch {
+                                    append(context.getString(R.string.cmota_phone_versions, installed, version))
+                                    phase = "data"
+                                }
+                                var lastPercent = -1
+                                try {
+                                    client.push(pack, MeterPackPusher.REMOTE_NAME, version, md5) { sent, total ->
+                                        val pct = (sent * 100 / total).toInt()
+                                        if (pct != lastPercent) {
+                                            lastPercent = pct
+                                            scope.launch {
+                                                percent = pct
+                                                if (pct == 100) phase = "wait"
+                                            }
+                                        }
+                                    }
+                                } finally { started = client.started }
+                            }
+                        }
+                    } finally { if (pack != source) pack.delete() }
+                }
+                resultKey = R.string.cmota_phone_confirmed
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                append("✖ " + e.message.orEmpty())
+                resultKey = if (started) R.string.cmota_phone_pending else R.string.cmota_done_fail
             } finally {
                 busy = false; phase = ""
             }
@@ -456,6 +522,15 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                                 materialBackdrop = false,
                             ) { Text(stringResource(if (MeterPushSettings.pushOnly(context)) R.string.cmota_push
                             else R.string.cmota_flash)) }
+                            if (phoneOtaAvailable) {
+                                Spacer(Modifier.height(8.dp))
+                                Button(
+                                    onClick = { phoneAsk = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = ae5iPack && packReady && !busy && !meterBusy,
+                                    materialBackdrop = false,
+                                ) { Text(stringResource(R.string.cmota_phone_ota)) }
+                            }
                         }
                     }
                 }
@@ -511,6 +586,20 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
             DialogButtonBar(
                 negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { flashAsk = false }),
                 positive = DialogButtonBarAction(stringResource(R.string.cmota_start), recommended = true, onClick = { flashAsk = false; push() }),
+            )
+        }
+    }
+    if (phoneAsk) {
+        CouiOverlayDialog(
+            show = true,
+            title = stringResource(R.string.cmota_phone_ota),
+            summary = stringResource(R.string.cmota_phone_confirm),
+            onDismissRequest = { phoneAsk = false },
+        ) {
+            DialogButtonBar(
+                negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = { phoneAsk = false }),
+                positive = DialogButtonBarAction(stringResource(R.string.cmota_start), recommended = true,
+                    onClick = { phoneAsk = false; pushPhoneOta() }),
             )
         }
     }

@@ -29,15 +29,15 @@
     <string name="cmota_role_client">客户端（仪表是组主）</string>
     <string name="cmota_link_none">尚未连接</string>
     <string name="cmota_link_ok">已连接</string>
-    <string name="cmota_flash">推送与刷写</string>
-    <string name="cmota_push">推送</string>
+    <string name="cmota_flash">离线整包刷写（10086）</string>
+    <string name="cmota_push">仅推送整包（10086）</string>
     <string name="cmota_ready">就绪</string>
     <string name="cmota_phase_verify">自检中…</string>
     <string name="cmota_phase_connect">连接仪表…</string>
     <string name="cmota_phase_data">推送中 %1$d%%</string>
     <string name="cmota_phase_wait">等待车机响应…</string>
     <string name="cmota_done_push">✔ 已推送（未触发刷写）</string>
-    <string name="cmota_done_flash">✔ 已触发刷写</string>
+    <string name="cmota_done_flash">已发送安装命令，请在仪表重启后核对版本</string>
     <string name="cmota_done_fail">✖ 失败（详见日志）</string>
     <string name="cmota_confirm_flash">确认推送与刷写？传输完成将自动触发刷写，不可逆。</string>
     <string name="cmota_start">开始</string>
@@ -50,4 +50,10 @@
     <string name="cmota_leave_ok">离开</string>
     <string name="cmota_push_only">仅推包</string>
     <string name="cmota_push_only_hint">开=只送包不刷写；关=传完触发刷写（不可逆）</string>
+    <string name="cmota_phone_ota">手机 OTA（10950）</string>
+    <string name="cmota_phone_confirm">确认已连接自己的 AE5i 仪表并使用匹配的固件包。仪表校验通过后将发出安装确认。</string>
+    <string name="cmota_phone_versions">读到仪表版本 %1$s，目标版本 %2$s</string>
+    <string name="cmota_phone_vehicle_changed">仪表归属或车型已变化，请重新确认</string>
+    <string name="cmota_phone_confirmed">仪表已通过校验，已发送安装确认。请保持供电，并在重启后核对版本。</string>
+    <string name="cmota_phone_pending">升级请求已发出，结果未知。请保持供电并检查仪表状态。</string>
 </resources>

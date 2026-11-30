@@ -51,7 +51,7 @@ internal fun ae5iMeterVehicle(state: CouiState): Boolean {
     return !state.demo && !vehicle.isSharedVehicle() && model.trim().equals("AE5I", ignoreCase = true)
 }
 
-private fun openMeterSocket(context: Context, owner: String, groupInterface: String): Socket {
+internal fun openMeterSocket(context: Context, owner: String, groupInterface: String, port: Int = 10086): Socket {
     val address = InetAddress.getByName(METER_HOST)
     val socket = if (owner.isNotEmpty()) {
         if (owner != METER_HOST || groupInterface.isEmpty()) throw IOException("Unexpected group")
@@ -71,7 +71,7 @@ private fun openMeterSocket(context: Context, owner: String, groupInterface: Str
         } ?: throw IOException("No matching instrument hotspot")
         network.socketFactory.createSocket()
     }
-    try { socket.connect(InetSocketAddress(address, 10086), 3000) }
+    try { socket.connect(InetSocketAddress(address, port), 3000) }
     catch (e: Exception) { socket.close(); throw e }
     return socket
 }
