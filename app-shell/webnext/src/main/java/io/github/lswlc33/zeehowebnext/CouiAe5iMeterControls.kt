@@ -60,7 +60,7 @@ internal fun ae5iMeterVehicle(state: CouiState): Boolean {
     return !state.demo && !vehicle.isSharedVehicle() && model.trim().equals("AE5I", ignoreCase = true)
 }
 
-private fun meterHotspot(context: Context): Network? {
+internal fun meterHotspot(context: Context): Network? {
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
     val address = InetAddress.getByName(METER_HOST)
     return manager.allNetworks.singleOrNull { network ->
@@ -263,7 +263,9 @@ internal fun CouiAe5iMeterControls(
         }
         val actions = buildList {
             addAll(listOf(R.string.meter_key_none, R.string.meter_key_group, R.string.meter_key_mute, R.string.meter_key_quieter))
-            if (MeterDisplayWire.supportsSpeedGesture(speed?.version())) add(R.string.meter_key_speed)
+            if (MeterDisplayWire.supportsSpeedGesture(speed?.version())) {
+                addAll(listOf(R.string.meter_key_speed, R.string.meter_key_hello, R.string.meter_key_unlock_seat))
+            }
         }.map { stringResource(it) }
         PreferenceCategory(title = stringResource(R.string.meter_key_title))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {

@@ -37,7 +37,7 @@ final class MeterDisplayWire {
 
     record KeySettings(boolean enabled, int single, int twice, int hold, int gapMs, int holdMs) {
         KeySettings {
-            if (single < 0 || single > 4 || twice < 0 || twice > 4 || hold < 0 || hold > 4
+            if (single < 0 || single > 6 || twice < 0 || twice > 6 || hold < 0 || hold > 6
                 || gapMs < 150 || gapMs > 700 || holdMs < 400 || holdMs > 4000)
                 throw new IllegalArgumentException("无效的自定义键设置");
         }
@@ -50,7 +50,7 @@ final class MeterDisplayWire {
 
     static KeySettings exchangeKey(Socket socket, String version, KeySettings requested) throws IOException {
         if (!supportsKey(version)) throw new IOException("仪表版本不支持自定义键");
-        String pattern = supportsSpeedGesture(version) ? "[01][0-4]{3}[0-9]{8}" : "[01][0-3]{3}[0-9]{8}";
+        String pattern = supportsSpeedGesture(version) ? "[01][0-6]{3}[0-9]{8}" : "[01][0-3]{3}[0-9]{8}";
         if (requested != null && !requested.command().matches(pattern))
             throw new IOException("仪表版本不支持所选动作");
         String prefix = "AE5I " + version + " KEY ";
@@ -67,6 +67,11 @@ final class MeterDisplayWire {
         } catch (IllegalArgumentException e) {
             throw new IOException("仪表自定义键回执无效", e);
         }
+    }
+
+    static void exchangeOemKey(Socket socket) throws IOException {
+        String reply = exchange(socket, "ZHKEY1O", 21);
+        if (!reply.matches("AE5I WS\\.2\\.04 KEY OEM\\n")) throw new IOException("仪表未确认切回原车按键");
     }
 
     private static String exchange(Socket socket, String command, int responseLength) throws IOException {

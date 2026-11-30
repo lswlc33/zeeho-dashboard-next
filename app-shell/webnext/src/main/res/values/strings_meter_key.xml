@@ -1,12 +1,14 @@
 <resources>
     <string name="meter_key_title">★ 自定义键手势</string>
     <string name="meter_key_enable">启用仪表手势</string>
-    <string name="meter_key_hint">单击在双击窗口结束后触发。请先将原车自定义键设为「切换信息组」或「媒体静音」。</string>
+    <string name="meter_key_hint">单击在双击窗口结束后触发；手势保存后由仪表接管按键。</string>
     <string name="meter_key_none">无操作</string>
     <string name="meter_key_group">切换信息组</string>
     <string name="meter_key_mute">切换媒体静音</string>
     <string name="meter_key_quieter">降低媒体音量</string>
     <string name="meter_key_speed">解速／限速表显切换</string>
+    <string name="meter_key_hello">Hello 音效</string>
+    <string name="meter_key_unlock_seat">解锁坐垫</string>
     <string name="meter_key_single">单击动作</string>
     <string name="meter_key_double">双击动作</string>
     <string name="meter_key_long">长按动作</string>
@@ -15,4 +17,5 @@
     <string name="meter_key_save">保存自定义键</string>
     <string name="meter_key_saved">仪表已保存自定义键设置。</string>
     <string name="meter_key_confirm">将自定义键设置写入当前仪表？</string>
+    <string name="meter_key_oem_failed">仪表未确认切回原车按键，车辆设置未发送。</string>
 </resources>
