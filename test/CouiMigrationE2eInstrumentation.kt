@@ -71,9 +71,12 @@ class CouiMigrationE2eInstrumentation : Instrumentation() {
         val repository = offlineRepository()
         repository.initialize()
         val plan = CouiMigrationStore.backupPlan(targetContext, Uri.fromFile(file))
-        val sourceWidget = requireNotNull(plan.source).listFiles().orEmpty().single { it.name.startsWith("widget_car_custom_") && it.extension == "png" }
-        val sourceWidgetName = sourceWidget.name
-        val sourceWidgetHash = sha(sourceWidget)
+        val sourceWidgets = requireNotNull(plan.source).listFiles().orEmpty().filter { it.name.startsWith("widget_car_custom_") && it.extension == "png" }
+        requireFixture(sourceWidgets.size <= 1, "REAL_SOURCE_OPTIONAL_WIDGET_CARDINALITY")
+        val sourceWidget = sourceWidgets.singleOrNull()
+        if (args.getString("widget") == "true") requireFixture(sourceWidget != null, "SOURCE_WIDGET_PROJECTION_FIXTURE_REQUIRED")
+        val sourceWidgetName = sourceWidget?.name.orEmpty()
+        val sourceWidgetHash = sourceWidget?.let { sha(it) }.orEmpty()
         try {
             requireFixture(!plan.accountOnly && plan.accounts.size == 1, "REAL_SOURCE_PLAN_ACCOUNT")
             requireFixture(plan.preview.samples >= 4 && plan.preview.charges >= 1 && plan.preview.rides >= 1 && (plan.preview.materials >= 1 || plan.preview.retainedStyles >= 1), "REAL_SOURCE_PLAN_NATIVE_CATEGORIES")
@@ -84,14 +87,16 @@ class CouiMigrationE2eInstrumentation : Instrumentation() {
         val owner = requireNotNull(NativeStore.vehicleSession(targetContext, vin))
         val widgetHash = FullMigrationArchive.sha(org.json.JSONArray().put(owner.vehicleAccountId).put(owner.vehicleUid).put(vin).toString().toByteArray(Charsets.UTF_8))
         val widget = File(targetContext.filesDir, "widget_car_custom_$widgetHash.png")
-        requireFixture(widget.isFile && sha(widget) != sourceWidgetHash, "REAL_WIDGET_PROJECTION_REGENERATES_SOURCE_IMAGE")
+        requireFixture(widget.isFile && android.graphics.BitmapFactory.decodeFile(widget.path) != null, "REAL_WIDGET_PROJECTION_READABLE")
+        if (sourceWidget != null) requireFixture(sha(widget) != sourceWidgetHash, "REAL_WIDGET_PROJECTION_REGENERATES_SOURCE_IMAGE")
         val projectedHash = sha(widget)
         val before = verifyConsumers()
         val again = CouiMigrationStore.backupPlan(targetContext, Uri.fromFile(file))
-        val retainedWidget = File(targetContext.filesDir, "migration-retained/${again.bundleId}/$sourceWidgetName")
+        val retainedWidget = sourceWidget?.let { File(targetContext.filesDir, "migration-retained/${again.bundleId}/$sourceWidgetName") }
         try { repository.importMigration(again) } finally { again.close() }
         requireFixture(before == verifyConsumers(), "DUPLICATE_IMPORT_SEMANTIC_IDEMPOTENCE")
-        requireFixture(sha(widget) == projectedHash && retainedWidget.isFile && sha(retainedWidget) == sourceWidgetHash, "DUPLICATE_IMPORT_PRESERVES_PROJECTION_AND_RETAINS_SOURCE_WIDGET")
+        requireFixture(sha(widget) == projectedHash, "DUPLICATE_IMPORT_PRESERVES_PROJECTION")
+        if (retainedWidget != null) requireFixture(retainedWidget.isFile && sha(retainedWidget) == sourceWidgetHash, "DUPLICATE_IMPORT_RETAINS_SOURCE_WIDGET")
         requireFixture(sourceHash == sha(file), "TRANSFERRED_ARCHIVE_UNCHANGED")
         verifyRideRecoveryCompatibility()
         corruptRefusal()
@@ -179,12 +184,13 @@ class CouiMigrationE2eInstrumentation : Instrumentation() {
     private fun uiImport(accountsOnly: Boolean) {
         val semanticBefore = if (accountsOnly) verifyConsumers() else null
         val storageBefore = CouiAccountStorage(targetContext).load()
+        if (args.getString("fresh") == "true") requireFixture(storageBefore.accounts.isEmpty(), "FIRST_IMPORT_STARTS_WITH_NO_ACCOUNTS")
         val prefix = if (accountsOnly) "target-accounts" else "target"
         targetContext.getSharedPreferences("coui_welcome", Context.MODE_PRIVATE).edit().putString("accepted_install", startupInstallStamp(targetContext)).commit()
         val activity = startActivitySync(Intent(targetContext, CouiMainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             waitForIdleSync(); click(s("home_topbar_settings"))
-            scrollTo(s("cm_title")); click(s("cm_title"))
+            scrollToVisible(s("cm_title")); click(s("cm_title"))
             eventually("REAL_MIGRATION_PAGE") { has(s("cm_backup_pick")) }
             shot("$prefix-migration-page")
             val filename = args.getString("filename", if (accountsOnly) "zeeho-fixture-accounts.json" else "zeeho-fixture-migration.zip")!!

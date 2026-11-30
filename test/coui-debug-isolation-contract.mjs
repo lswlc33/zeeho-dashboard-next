@@ -36,7 +36,9 @@ function checkSources() {
   assert.match(text(`${main}/AndroidManifest.xml`), /android:usesCleartextTraffic="false"/);
   const appBuild = text('app-shell/webnext/build.gradle.kts');
   assert.match(appBuild, /\bdebug\s*\{\s*\}/, 'Standard Debug must keep its default debuggability');
-  assert.doesNotMatch(appBuild, /applicationIdSuffix|coui-ui-polish|coui-legacy-probe/);
+  const ordinaryDebugGuard = /androidComponents\.finalizeDsl\s*\{\s*dsl\s*->\s*if\s*\(dsl\.buildTypes\.getByName\("debug"\)\.applicationIdSuffix\.isNullOrBlank\(\)\)\s*\{\s*dsl\.sourceSets\.getByName\("debug"\)\.setRoot\("src\/isolated-debug-disabled"\)\s*\}\s*\}/;
+  assert.match(appBuild, ordinaryDebugGuard, 'Ordinary Debug must disable unrequested probe sources');
+  assert.doesNotMatch(appBuild.replace(ordinaryDebugGuard, ''), /applicationIdSuffix|coui-ui-polish|coui-legacy-probe/);
   const source = `${main}/java/${impl.replaceAll('.', '/')}`;
   for (const file of ['CouiRepository.kt', 'CouiDashboard.kt', 'CouiHomePage.kt']) {
     assert.doesNotMatch(text(`${source}/${file}`), /CouiDemo\b|\bdemoMode\b|onDemoChange/);

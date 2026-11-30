@@ -475,7 +475,7 @@ fun CouiHomePage(
         onRefresh = onPullRefresh.takeUnless { preview != null },
         actions = {
             if (preview != null) {
-                CouiPreviewAccountAction { onOpen("accounts") }
+                CouiPreviewAccountAction { appSettingsSheet = true }
             } else {
             // 消息入口常驻；未读数只控制角标。异常入口仍按实际车况显示。
             if (anomalyCount > 0) {
