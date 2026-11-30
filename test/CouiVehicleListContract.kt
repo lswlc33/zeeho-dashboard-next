@@ -20,7 +20,7 @@ private fun vehicles(vararg cars: CouiVehicle) = CouiReply(ok = true, data = JSO
     cars.forEach { rows.put(JSONObject(it.raw.toString()).put("vinNo", it.vin).put("vehicleName", it.name)) }
 })
 private class Fixture(root: File, name: String, accounts: List<CouiAccount> = listOf(alpha, beta),
-    cars: List<CouiVehicle> = listOf(carA, carB), deadline: Long = 2_000,
+    cars: List<CouiVehicle> = listOf(carA, carB), deadline: Long = 2_000, accountsLoaded: Boolean = true,
     reply: suspend (CouiApi.Request) -> CouiReply = { request ->
         if (request.endpoint.id == "vehicle_list") vehicles(*cars.filter { car ->
             accounts.first { it.id == car.ownerAccountId }.token == request.token
@@ -30,13 +30,23 @@ private class Fixture(root: File, name: String, accounts: List<CouiAccount> = li
     val context = Context(File(root, name))
     val repo = CouiRepository(context, CouiTransport { request -> calls += request; reply(request) }, deadline)
     init {
+        // 此替身从已验证账号池起步；生产恢复/未验证迁移另用真实 initialize 路径测试。
+        CouiAccountStorage(context).save(CouiAccountStorage.Snapshot(accounts, accounts.firstOrNull()?.id.orEmpty(),
+            cars.firstOrNull()?.vin.orEmpty(), vehicles = cars, proofs = accounts.map { account ->
+                CouiAccountRetention.verified(account, cars.filter { it.ownerAccountId == account.id }.map { it.vin })
+            }))
         CouiRepository::class.java.getDeclaredField("initialized").apply { isAccessible = true }.setBoolean(repo, true)
         @Suppress("UNCHECKED_CAST")
         val flow = CouiRepository::class.java.getDeclaredField("mutableState").apply { isAccessible = true }
             .get(repo) as MutableStateFlow<CouiState>
-        flow.value = CouiState(accounts = accounts, currentAccountId = accounts.first().id,
-            vehicles = cars, selectedVin = cars.firstOrNull()?.vin.orEmpty())
+        flow.value = CouiState(accounts = accounts, currentAccountId = accounts.firstOrNull()?.id.orEmpty(),
+            vehicles = cars, selectedVin = cars.firstOrNull()?.vin.orEmpty(), accountsLoaded = accountsLoaded)
     }
+}
+private fun identity(account: CouiAccount) = CouiReply(ok = true,
+    data = JSONObject().put("ps0004_01_004_VO", JSONObject().put("id", account.userid)))
+private suspend fun CouiRepository.awaitAuthHydration() {
+    (CouiRepository::class.java.getDeclaredField("authHydration").apply { isAccessible = true }.get(this) as? Job)?.join()
 }
 private var passed = 0
 private suspend fun scenario(name: String, test: suspend CoroutineScope.() -> Unit) {
@@ -342,6 +352,264 @@ fun main(args: Array<String>) = runBlocking {
         f.repo.importAccounts(JSONArray().put(JSONObject().put("token", beta.token).put("userid", beta.userid)).toString())
         check(f.repo.state.value.vehicles.size == 3)
         check(f.repo.state.value.vehicles.count { it.ownerAccountId == restoredId } == 2)
+    }
+    scenario("初始、无账号与未加载状态均没有空车辆证明") {
+        check(!CouiState().noVehicleConfirmed)
+        val context = Context(File(root, "fresh-no-account"))
+        val calls = AtomicInteger()
+        val repo = CouiRepository(context, CouiTransport { calls.incrementAndGet(); vehicles() })
+        check(!repo.state.value.accountsLoaded && !repo.state.value.noVehicleConfirmed)
+        repo.initialize()
+        check(repo.state.value.accountsLoaded && repo.state.value.accounts.isEmpty())
+        check(!repo.state.value.noVehicleConfirmed && calls.get() == 0)
+        repo.refreshVehicleLists()
+        check(!repo.state.value.noVehicleConfirmed && calls.get() == 0)
+        val unknown = Fixture(root, "not-loaded", listOf(alpha), emptyList(), accountsLoaded = false) { vehicles() }
+        unknown.repo.refreshVehicleLists()
+        check(!unknown.repo.state.value.noVehicleConfirmed)
+    }
+    scenario("普通账号完整池原始空数组才发布无车，成功非空立即撤销") {
+        var carPresent = false
+        val f = Fixture(root, "confirmed-pool", cars = emptyList()) { request ->
+            if (request.endpoint.id != "vehicle_list") ok
+            else if (carPresent && request.token == beta.token) vehicles(carB) else vehicles()
+        }
+        check(!f.repo.state.value.noVehicleConfirmed)
+        f.repo.refreshVehicleLists()
+        check(f.repo.state.value.accountsLoaded && f.repo.state.value.noVehicleConfirmed)
+        check(f.repo.state.value.vehicle == null && f.repo.state.value.vehicles.isEmpty())
+        check(f.repo.state.value.responses.isEmpty() && f.repo.state.value.accounts.size == 2)
+        carPresent = true
+        f.repo.refreshVehicleLists()
+        check(!f.repo.state.value.noVehicleConfirmed && f.repo.state.value.vehicle?.vin == carB.vin)
+        check(f.repo.control("horn").ok)
+    }
+    scenario("多账号任一失败、失效或非数组回执都不能以其余空数组确认无车") {
+        for ((index, failure) in listOf(CouiReply(code = "NETWORK"), expired,
+            CouiReply(ok = true, data = JSONObject()), CouiReply(ok = true),
+            CouiReply(ok = true, auth = true, data = JSONArray())).withIndex()) {
+            val f = Fixture(root, "partial-empty-$index", cars = emptyList()) { request ->
+                if (request.token == alpha.token) vehicles() else failure
+            }
+            f.repo.refreshVehicleLists()
+            check(f.repo.state.value.vehicles.isEmpty() && !f.repo.state.value.noVehicleConfirmed)
+            check(f.calls.count { it.endpoint.id == "vehicle_list" } == 2)
+        }
+    }
+    scenario("原始非空坏行解析后为空仍是未知，不能冒充明确空数组") {
+        val malformed = listOf<Any>("invalid-row", JSONObject(), JSONObject().put("vinNo", "bad vin"), JSONObject.NULL)
+        for ((index, row) in malformed.withIndex()) {
+            var raw = JSONArray().put(row)
+            val f = Fixture(root, "invalid-empty-$index", listOf(alpha), emptyList()) {
+                CouiReply(ok = true, data = raw)
+            }
+            f.repo.refreshVehicleLists()
+            check(f.repo.state.value.vehicles.isEmpty() && !f.repo.state.value.noVehicleConfirmed)
+            raw = JSONArray()
+            f.repo.refreshVehicleLists()
+            check(f.repo.state.value.noVehicleConfirmed)
+        }
+    }
+    scenario("车辆列表开始即撤销已有空证明，网络失败与异常后仍为未知") {
+        var read: suspend () -> CouiReply = { vehicles() }
+        val f = Fixture(root, "empty-load-failure", listOf(alpha), emptyList()) { read() }
+        for (throws in listOf(false, true)) {
+            read = { vehicles() }; f.repo.refreshVehicleLists()
+            check(f.repo.state.value.noVehicleConfirmed)
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            read = { entered.complete(Unit); release.await(); if (throws) error("synthetic failure") else CouiReply(code = "NETWORK") }
+            val loading = async { f.repo.refreshVehicleLists() }
+            entered.await()
+            check(f.repo.state.value.vehicleListRefreshing && !f.repo.state.value.noVehicleConfirmed)
+            release.complete(Unit); loading.await()
+            check(!f.repo.state.value.vehicleListRefreshing && !f.repo.state.value.noVehicleConfirmed)
+        }
+    }
+    scenario("空证明在列表超时及用户取消后撤销，下一次真实成功才能恢复") {
+        var hang = false
+        var entered = CompletableDeferred<Unit>()
+        val f = Fixture(root, "empty-timeout", listOf(alpha), emptyList(), deadline = 80) {
+            if (hang) { entered.complete(Unit); awaitCancellation() } else vehicles()
+        }
+        f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        hang = true
+        val timeout = async { f.repo.refreshVehicleLists() }; entered.await()
+        check(!f.repo.state.value.noVehicleConfirmed)
+        timeout.await()
+        check(!f.repo.state.value.noVehicleConfirmed && f.repo.state.value.error.contains("超时"))
+        hang = false; f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        hang = true; entered = CompletableDeferred()
+        val cancelled = launch { f.repo.refreshVehicleLists() }; entered.await(); cancelled.cancelAndJoin()
+        check(!f.repo.state.value.noVehicleConfirmed && !f.repo.state.value.vehicleListRefreshing)
+        hang = false; f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+    }
+    scenario("已确认空列表不落盘，重启加载与离线失败不能恢复旧证明") {
+        val f = Fixture(root, "empty-restart", listOf(alpha), emptyList()) { vehicles() }
+        f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        val document = JSONObject(File(f.context.filesDir, "coui_accounts_v1.json").readText())
+        check(!document.has("noVehicleConfirmed"))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val restored = CouiRepository(f.context, CouiTransport {
+            entered.complete(Unit); release.await(); CouiReply(code = "NETWORK")
+        })
+        check(!restored.state.value.noVehicleConfirmed && !restored.state.value.accountsLoaded)
+        val starting = async { restored.initialize() }; entered.await()
+        check(restored.state.value.accountsLoaded && restored.state.value.accounts.single().id == alpha.id)
+        check(!restored.state.value.noVehicleConfirmed && restored.state.value.vehicleListRefreshing)
+        release.complete(Unit); starting.await()
+        check(!restored.state.value.noVehicleConfirmed && restored.state.value.vehicles.isEmpty())
+    }
+    scenario("切号及A到B再到A均撤销旧空证明，迟到空列表不能给未知新代次作证") {
+        var phase = 0
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val f = Fixture(root, "empty-switch", cars = emptyList()) { request ->
+            if (request.endpoint.id != "vehicle_list") ok else when (phase) {
+                0 -> vehicles()
+                1 -> withContext(NonCancellable) { entered.complete(Unit); release.await(); vehicles() }
+                else -> CouiReply(code = "NETWORK")
+            }
+        }
+        f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        phase = 1
+        val stale = async { f.repo.refreshVehicleLists() }; entered.await()
+        phase = 2
+        val toBeta = async { f.repo.selectAccount(beta.id) }
+        while (f.repo.state.value.currentAccountId != beta.id) yield()
+        check(!f.repo.state.value.noVehicleConfirmed)
+        val toAlpha = async { f.repo.selectAccount(alpha.id) }
+        while (f.repo.state.value.currentAccountId != alpha.id) yield()
+        check(!f.repo.state.value.noVehicleConfirmed)
+        release.complete(Unit); awaitAll(stale, toBeta, toAlpha)
+        check(!f.repo.state.value.noVehicleConfirmed && !f.repo.state.value.vehicleListRefreshing)
+        phase = 0; f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+    }
+    scenario("删除账号不继承旧整池证明，删到零账号也不把空池当车辆回执") {
+        var online = true
+        val f = Fixture(root, "empty-remove", cars = emptyList()) { if (online) vehicles() else CouiReply(code = "NETWORK") }
+        f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        online = false; f.repo.removeAccount(alpha.id)
+        check(f.repo.state.value.accounts.single().id == beta.id && !f.repo.state.value.noVehicleConfirmed)
+        online = true; f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        f.repo.removeAccount(beta.id)
+        check(f.repo.state.value.accounts.isEmpty() && !f.repo.state.value.noVehicleConfirmed)
+    }
+    scenario("首个已验空账号及完整已知空池添加账号立即发布且资料补全不重复列表") {
+        val f = Fixture(root, "empty-add", emptyList(), emptyList()) { request ->
+            when (request.endpoint.id) {
+                "vehicle_list" -> vehicles()
+                "account_uid_like" -> identity(if (request.token == alpha.token) alpha else beta)
+                else -> ok
+            }
+        }
+        for (account in listOf(alpha, beta)) {
+            var confirmedAtSave = false
+            f.repo.addToken(account.token, onProgress = { progress ->
+                if (progress == CouiAuthProgress.SAVED) confirmedAtSave = f.repo.state.value.noVehicleConfirmed
+            })
+            check(confirmedAtSave && f.repo.state.value.noVehicleConfirmed)
+            f.repo.awaitAuthHydration()
+            check(f.repo.state.value.noVehicleConfirmed && f.repo.state.value.vehicle == null)
+        }
+        check(f.repo.state.value.accounts.size == 2 && f.repo.state.value.vehicles.isEmpty())
+        check(f.calls.count { it.endpoint.id == "vehicle_list" } == 2)
+        f.calls.clear()
+        check(f.repo.control("horn").code == "NO_VEHICLE" && f.calls.isEmpty())
+        check(f.repo.call("set_property", body = JSONObject()).code == "NO_ACCOUNT" && f.calls.isEmpty())
+    }
+    scenario("添加已验空账号不能替未知旧账号作证，坏行非空和真实车均不确认无车") {
+        val unknown = Fixture(root, "empty-add-unknown", listOf(alpha), emptyList()) { request ->
+            if (request.endpoint.id == "account_uid_like") identity(beta)
+            else if (request.endpoint.id == "vehicle_list") vehicles() else ok
+        }
+        unknown.repo.addToken(beta.token); unknown.repo.awaitAuthHydration()
+        check(!unknown.repo.state.value.noVehicleConfirmed)
+        check(unknown.calls.count { it.endpoint.id == "vehicle_list" } == 1)
+        for ((index, rows) in listOf(JSONArray().put(JSONObject()), vehicles(carB).data as JSONArray).withIndex()) {
+            var adding = false
+            val f = Fixture(root, "empty-add-nonempty-$index", listOf(alpha), emptyList()) { request ->
+                when (request.endpoint.id) {
+                    "account_uid_like" -> identity(beta)
+                    "vehicle_list" -> if (adding) CouiReply(ok = true, data = rows) else vehicles()
+                    else -> ok
+                }
+            }
+            f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+            adding = true; f.repo.addToken(beta.token); f.repo.awaitAuthHydration()
+            check(!f.repo.state.value.noVehicleConfirmed)
+            check(f.repo.state.value.vehicles.isEmpty() == (index == 0))
+        }
+    }
+    scenario("同一账号更换凭据必须使用新token的原始列表，唯一空账号可重新证实") {
+        val replacement = alpha.copy(token = "synthetic_list_alpha_replacement")
+        var nonempty = false
+        val f = Fixture(root, "empty-replace", listOf(alpha), emptyList()) { request ->
+            when (request.endpoint.id) {
+                "account_uid_like" -> identity(alpha)
+                "vehicle_list" -> if (nonempty) CouiReply(ok = true, data = JSONArray().put("bad-row")) else vehicles()
+                else -> ok
+            }
+        }
+        check(!f.repo.state.value.noVehicleConfirmed)
+        f.repo.addToken(replacement.token); f.repo.awaitAuthHydration()
+        check(f.repo.state.value.noVehicleConfirmed && f.repo.state.value.accounts.single().id == alpha.id)
+        check(f.repo.state.value.accounts.single().token == replacement.token)
+        nonempty = true; f.repo.addToken(alpha.token); f.repo.awaitAuthHydration()
+        check(!f.repo.state.value.noVehicleConfirmed && f.repo.state.value.vehicles.isEmpty())
+    }
+    scenario("认证导入清除旧证明，后续全池列表才能重新确认") {
+        var importing = false
+        var online = false
+        val betaLists = AtomicInteger()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val f = Fixture(root, "empty-import", listOf(alpha), emptyList()) { request ->
+            when (request.endpoint.id) {
+                "account_uid_like" -> identity(if (request.token == alpha.token) alpha else beta)
+                "vehicle_list" -> when {
+                    !importing || online -> vehicles()
+                    request.token == beta.token && betaLists.incrementAndGet() == 1 -> vehicles()
+                    else -> { entered.complete(Unit); release.await(); CouiReply(code = "NETWORK") }
+                }
+                else -> ok
+            }
+        }
+        f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        importing = true
+        val importingJob = async { f.repo.importAccounts(JSONArray().put(JSONObject().put("token", beta.token).put("userid", beta.userid)).toString()) }
+        entered.await()
+        check(f.repo.state.value.accounts.size == 2 && !f.repo.state.value.noVehicleConfirmed)
+        release.complete(Unit); importingJob.await()
+        check(!f.repo.state.value.noVehicleConfirmed)
+        online = true; f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+    }
+    scenario("本地迁移恢复不能复制既有空证明，离线刷新继续保持未知") {
+        var online = true
+        val f = Fixture(root, "empty-migration", listOf(alpha), emptyList()) { if (online) vehicles() else CouiReply(code = "NETWORK") }
+        f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        online = false
+        f.repo.importMigration(CouiMigrationPlan(listOf(alpha), alpha.id, ""))
+        check(f.repo.state.value.accounts.single().id == alpha.id && !f.repo.state.value.noVehicleConfirmed)
+    }
+    scenario("较新的账号失效回执优先于在途空列表，不能重新发布无车证明") {
+        var waiting = false
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val f = Fixture(root, "empty-newer-expired", listOf(alpha), emptyList()) { request ->
+            if (request.endpoint.id == "vehicle_list") {
+                if (waiting) { entered.complete(Unit); release.await() }
+                vehicles()
+            } else expired
+        }
+        f.repo.refreshVehicleLists(); check(f.repo.state.value.noVehicleConfirmed)
+        waiting = true
+        val lists = async { f.repo.refreshVehicleLists() }; entered.await()
+        check(f.repo.call("msg_unread").auth)
+        release.complete(Unit); lists.await()
+        check(f.repo.state.value.failedAccountIds == setOf(alpha.id))
+        check(!f.repo.state.value.noVehicleConfirmed && f.repo.state.value.vehicles.isEmpty())
     }
     println("Vehicle list production contract: $passed scenarios passed (synthetic offline fixtures only)")
 }

@@ -5,4 +5,5 @@
     <string name="coui_preview_user">示例骑友</string>
     <string name="coui_preview_signature">周末骑行，沿途慢慢看</string>
     <string name="coui_preview_location">示例充电站</string>
+    <string name="coui_preview_setting_channel">通道 %1$s</string>
 </resources>

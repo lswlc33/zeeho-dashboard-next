@@ -5,4 +5,5 @@
     <string name="coui_preview_user">Sample rider</string>
     <string name="coui_preview_signature">Weekend rides and scenic routes</string>
     <string name="coui_preview_location">Sample charging station</string>
+    <string name="coui_preview_setting_channel">Channel %1$s</string>
 </resources>

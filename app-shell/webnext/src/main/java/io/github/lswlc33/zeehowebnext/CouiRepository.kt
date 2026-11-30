@@ -143,9 +143,13 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                         else old.accounts + account
                     if (accounts.size > CouiAccountStorage.MAX_ACCOUNTS) throw Rejected("最多保存 20 个账号")
                     val vehicles = mergeVehicles(old.vehicles.filterNot { it.ownerAccountId == account.id } + parseVehicles(verified.vehicles, account.id), accounts)
+                    // 其余账号必须已有完整池空列表证明；首个/唯一账号由本次验证独立证明。
+                    val noVehicleConfirmed = old.accountsLoaded && verified.vehicles.length() == 0 && vehicles.isEmpty() &&
+                        (accounts.size == 1 || old.noVehicleConfirmed)
                     val next = old.copy(accounts = accounts, currentAccountId = old.currentAccountId.ifEmpty { account.id },
                         vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } }
-                            ?: vehicles.firstOrNull()?.vin.orEmpty(), error = "", responses = emptyMap(), batteryAlerts = emptyMap()).let {
+                            ?: vehicles.firstOrNull()?.vin.orEmpty(), error = "", responses = emptyMap(), batteryAlerts = emptyMap(),
+                        noVehicleConfirmed = noVehicleConfirmed).let {
                         it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
                     }
                     commitCouiState {
@@ -194,7 +198,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 vehicles = mergeVehicles(vehicles, accounts)
                 val next = old.copy(accounts = accounts.toList(), currentAccountId = old.currentAccountId.ifEmpty { accounts.first().id },
                     vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } }
-                        ?: vehicles.firstOrNull()?.vin.orEmpty(), responses = emptyMap(), batteryAlerts = emptyMap(), error = "").let {
+                        ?: vehicles.firstOrNull()?.vin.orEmpty(), responses = emptyMap(), batteryAlerts = emptyMap(), error = "",
+                    noVehicleConfirmed = false).let {
                     it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
                 }
                 commitCouiState {
@@ -280,7 +285,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     selectedVin = target?.vin ?: old.selectedVin,
                     selectedVehicleAccountId = (target ?: old.vehicle)?.ownerAccountId.orEmpty(),
                     responses = emptyMap(), batteryAlerts = emptyMap(),
-                    error = "",
+                    error = "", noVehicleConfirmed = false,
                 )
                 commitCouiState {
                     persistLocked(next)
@@ -322,7 +327,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 val next = old.copy(accounts = accounts,
                     currentAccountId = old.currentAccountId.takeIf { current -> accounts.any { it.id == current } } ?: accounts.firstOrNull()?.id.orEmpty(),
                     vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } } ?: vehicles.firstOrNull()?.vin.orEmpty(),
-                    responses = emptyMap(), batteryAlerts = emptyMap(), error = "").let { it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty()) }
+                    responses = emptyMap(), batteryAlerts = emptyMap(), error = "", noVehicleConfirmed = false).let { it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty()) }
                 commitCouiState {
                     persistLocked(next, retirement = retirement)
                     failedCredentials.remove(id)
@@ -349,7 +354,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 if (target == null) throw Rejected("车辆不在已验证的账号列表中")
                 if (old.selectedVin == vin && old.vehicle?.ownerAccountId == target.ownerAccountId) return@withLock
                 val next = old.copy(selectedVin = vin, selectedVehicleAccountId = target.ownerAccountId,
-                    responses = old.responses.filterKeys { !isVehicle(it) }, error = "")
+                    responses = old.responses.filterKeys { !isVehicle(it) }, error = "", noVehicleConfirmed = false)
                 commitCouiState {
                     persistLocked(next)
                     advanceVehicleLocked()
@@ -729,13 +734,14 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private suspend fun refreshVehicleLists(run: Long?) = vehicleListRefresh.withLock listRefresh@ {
         val frame = mutex.withLock {
             if (storageBroken || state.value.demo || run != null && run != refreshEpoch) return@withLock null
-            mutableState.value = mutableState.value.copy(vehicleListRefreshing = true)
+            mutableState.value = mutableState.value.copy(vehicleListRefreshing = true, noVehicleConfirmed = false)
             captureLocked()
         } ?: return@listRefresh
+        var completed = false
         try {
             // 等待旧查询不占本次期限，重开时不能因旧请求正在进行而跳过更新。
-            val completed = withTimeoutOrNull(refreshDeadlineMs) { refreshVehicleListsRound(run); true }
-            if (completed == null) mutex.withLock {
+            completed = withTimeoutOrNull(refreshDeadlineMs) { refreshVehicleListsRound(run); true } == true
+            if (!completed) mutex.withLock {
                 if (currentLocked(frame, false) && (run == null || run == refreshEpoch)) {
                     mutableState.value = mutableState.value.copy(error = "车辆列表刷新超时，请稍后重试")
                 }
@@ -750,7 +756,12 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             }
         } finally {
             withContext(NonCancellable) {
-                mutex.withLock { mutableState.value = mutableState.value.copy(vehicleListRefreshing = false) }
+                mutex.withLock {
+                    if (!completed && currentLocked(frame, false) && (run == null || run == refreshEpoch)) {
+                        mutableState.value = mutableState.value.copy(noVehicleConfirmed = false)
+                    }
+                    mutableState.value = mutableState.value.copy(vehicleListRefreshing = false)
+                }
             }
         }
     }
@@ -825,7 +836,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                         ?: merged.firstOrNull()?.vin.orEmpty()
                     val oldRoutes = old.vehicles.map { it.vin to it.ownerAccountId }
                     val newRoutes = merged.map { it.vin to it.ownerAccountId }
-                    val next = old.copy(vehicles = merged, selectedVin = selected, error = error,
+                    val next = old.copy(vehicles = merged, selectedVin = selected, error = error, noVehicleConfirmed = false,
                         responses = if (oldRoutes == newRoutes && old.selectedVin == selected) old.responses else old.responses.filterKeys { !isVehicle(it) }).let {
                         it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
                     }
@@ -835,7 +846,10 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     }
                     persistLocked(next, proofs)
                     if (oldRoutes != newRoutes || old.selectedVin != selected) advanceVehicleLocked()
-                    mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch)
+                    mutableState.value = next.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch,
+                        noVehicleConfirmed = old.accountsLoaded && old.accounts.isNotEmpty() && merged.isEmpty() &&
+                            old.accounts.none { it.id in failedCredentials } &&
+                            results.all { (_, _, reply) -> reply.ok && !reply.auth && reply.data is JSONArray && reply.data.length() == 0 })
                     // Removal is part of the non-cancellable commit, after durable save and publication.
                     results.forEach { (_, _, reply) -> reply.observation?.let { observation ->
                         if (pending.remove(observation)) observation.adopted()
@@ -940,6 +954,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 if ((reply.ok || reply.auth) && stamp >= newest) authEvidence[credentialId] = stamp
                 if (reply.auth && credentialId !in failedCredentials) commitCouiState {
                     failedCredentials += credentialId
+                    mutableState.value = mutableState.value.copy(noVehicleConfirmed = false)
                     // 新的失效回执仍须立刻撤销原生路由。
                     syncNativeLocked()
                 }
@@ -1067,7 +1082,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         activeRefreshDone?.complete(Unit)
         activeRefreshDone = null
         vehicleListsReadAt = 0L
-        mutableState.value = mutableState.value.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch, busy = false)
+        mutableState.value = mutableState.value.copy(accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch, busy = false,
+            noVehicleConfirmed = false)
         requests.keys.toList().forEach(Job::cancel)
         requests.clear()
         tickets.clear()

@@ -170,6 +170,128 @@ private fun catalogContract() {
     }
 }
 
+private fun previewContract() {
+    // A missing vehicle is unknown; the two-argument API defaults to no confirmed empty-list proof.
+    for ((preview, accountsLoaded, expected) in listOf(
+        Triple(false, false, false), Triple(false, true, false),
+        Triple(true, false, false), Triple(true, true, true),
+    )) eq(CouiVehicleSettingPreview.required(preview = preview, accountsLoaded = accountsLoaded), expected,
+        "default proof route preview=" + preview + " accountsLoaded=" + accountsLoaded)
+
+    data class GateCase(val preview: Boolean, val accountsLoaded: Boolean,
+        val noVehicleConfirmed: Boolean, val expected: Boolean)
+    val gateCases = listOf(
+        GateCase(false, false, false, false),
+        GateCase(false, false, true, false),
+        GateCase(false, true, false, false),
+        GateCase(false, true, true, true),
+        GateCase(true, false, false, false),
+        GateCase(true, false, true, false),
+        GateCase(true, true, false, true),
+        GateCase(true, true, true, true),
+    )
+    for (case in gateCases) {
+        eq(CouiVehicleSettingPreview.required(preview = case.preview, accountsLoaded = case.accountsLoaded,
+            noVehicleConfirmed = case.noVehicleConfirmed), case.expected,
+            "proof gate preview=" + case.preview + " accountsLoaded=" + case.accountsLoaded +
+                " noVehicleConfirmed=" + case.noVehicleConfirmed)
+    }
+
+    data class RouteCase(val label: String, val accountsLoaded: Boolean, val accountCount: Int,
+        val selectedVin: String, val noVehicleConfirmed: Boolean,
+        val expectedMode: CouiPreviewMode, val expectedPreview: Boolean)
+    val routeCases = listOf(
+        RouteCase("startup with null vehicle", false, 0, "", false, CouiPreviewMode.None, false),
+        RouteCase("storage load failed with null vehicle", false, 1, "", false, CouiPreviewMode.None, false),
+        RouteCase("real vehicle list pending with null vehicle", true, 1, "SYNTHETIC-CAR", false, CouiPreviewMode.None, false),
+        RouteCase("loaded None with null vehicle", true, 1, "", false, CouiPreviewMode.None, false),
+        RouteCase("ordinary account confirmed raw empty list", true, 1, "", true, CouiPreviewMode.None, true),
+        RouteCase("confirmed empty list with stale selected VIN", true, 1, "SYNTHETIC-CAR", true, CouiPreviewMode.None, true),
+        RouteCase("confirmed FirstRun", true, 0, "", false, CouiPreviewMode.FirstRun, true),
+        RouteCase("confirmed OfficialVehicle", true, 1, "MNC00000", false, CouiPreviewMode.OfficialVehicle, true),
+        RouteCase("real vehicle state", true, 1, "SYNTHETIC-CAR", false, CouiPreviewMode.None, false),
+    )
+    for (case in routeCases) {
+        val mode = couiPreviewMode(case.accountsLoaded, case.accountCount, case.selectedVin)
+        eq(mode, case.expectedMode, "production preview classification: " + case.label)
+        eq(CouiVehicleSettingPreview.required(preview = mode != CouiPreviewMode.None,
+            accountsLoaded = case.accountsLoaded, noVehicleConfirmed = case.noVehicleConfirmed),
+            case.expectedPreview, "settings route: " + case.label)
+    }
+
+    val page = CouiVehicleSettingPreview.resolve()
+    val groupCounts = linkedMapOf(VehicleGroup.Key to 10, VehicleGroup.Ride to 10, VehicleGroup.Assist to 7,
+        VehicleGroup.Meter to 6, VehicleGroup.Battery to 7, VehicleGroup.Shortcut to 5, VehicleGroup.Sound to 4,
+        VehicleGroup.Light to 10, VehicleGroup.Safety to 5, VehicleGroup.Smart to 2)
+    eq(page.groups.keys.toList(), groupCounts.keys.toList(), "preview independently retains ten active groups in order")
+    for ((group, count) in groupCounts) {
+        eq(page.groups[group]!!.size, count, "preview independent visible group count " + group)
+        expect(page.groups[group]!!.all { it.definition.group == group }, "preview keeps rows in display group " + group)
+    }
+    val rows = page.groups.values.flatten() + page.independent
+    eq(page.visibleCount, 67, "preview includes all 67 visible rows")
+    eq(page.openableCount, 0, "preview has no openable rows")
+    eq(page.editableCount, 0, "preview has no editable rows")
+    eq(rows.map { it.definition }, CouiVehicleSettingCatalog.visibleEntries, "preview projects complete catalog sequence and metadata")
+    eq(rows.map { it.definition.id }.toSet().size, 67, "preview has no duplicate row identities")
+    eq(page.independent.map { it.definition.id }, listOf("widget_entry"), "preview retains standalone widget")
+    expect(rows.none { it.definition.id in setOf("buttonTest", "drivingRecorderSetting.privacyMode") },
+        "preview never restores the two hidden retained definitions")
+    eq(rows.filter { it.setting == null }.map { it.definition.id }.toSet(), setOf("inductive-unlock",
+        "local-seat-visibility", "local-controller", "action-cast", "action-wallpaper", "action-firmware",
+        "action-audio", "local-external-device", "widget_entry"), "preview retains every local and navigation row")
+
+    val stableSamples = mapOf("ecoMaxSpeed" to "42", "streetMaxSpeed" to "58", "sportMaxSpeed" to "78",
+        "chargePower" to "350", "current" to "9.8", "batteryInfo" to "702", "lowPower" to "40",
+        "soundEffectSetting.soundSize" to "70", "ckMode" to "independent", "tireBand" to "1.9–2.8",
+        "originNfc" to "", "vehicleShare" to "")
+    for ((id, expected) in stableSamples) {
+        eq(CouiVehicleSettingPreview.rawValue(spec(id)), expected, "independent stable synthetic sample " + id)
+        eq(rows.single { it.definition.id == id }.setting!!.raw, expected, "resolved synthetic sample " + id)
+    }
+    for (row in rows) {
+        val id = row.definition.id
+        expect(!row.enabled && !row.canOpen && !row.canEdit, "preview row is fully disabled " + id)
+        val setting = row.setting ?: continue
+        val sample = setting.spec
+        val raw = setting.raw
+        expect(setting.visible && !setting.supported && !setting.canOpen && !setting.canEdit,
+            "preview setting never claims real support or grants access " + id)
+        eq(setting.issue, null, "preview does not invent a live-state issue " + id)
+        eq(setting.explanation, null, "preview does not invent live-state diagnostics " + id)
+        eq(raw, CouiVehicleSettingPreview.rawValue(sample), "resolved raw is produced by preview policy " + id)
+        repeat(3) { eq(CouiVehicleSettingPreview.rawValue(sample), raw, "preview raw is deterministic " + id) }
+        when {
+            sample.bodyKind in setOf("nfc", "share") -> eq(raw, "", "management navigation has no fabricated state " + id)
+            sample.bodyKind == "tire_band" -> eq(raw, "1.9–2.8", "synthetic tire interval is stable")
+            sample.bodyKind == "ck_mode" -> expect(raw in setOf("independent", "combo"), "preview shortcut mode is legal")
+            sample.control == VehicleControl.Switch -> expect(raw in setOf("0", "1"), "preview switch is legal " + id)
+            sample.control == VehicleControl.Palette -> expect(raw.toIntOrNull() in 1..24, "preview palette is legal " + id)
+            sample.control == VehicleControl.Slider -> {
+                val number = raw.toFloatOrNull()
+                expect(number != null && number.isFinite() && number in sample.range, "preview slider range is legal " + id)
+                if (number != null && sample.steps > 0) {
+                    val unit = (sample.range.endInclusive - sample.range.start) / (sample.steps + 1)
+                    val tick = (number - sample.range.start) / unit
+                    expect(kotlin.math.abs(tick - kotlin.math.round(tick)) < 0.0001f, "preview slider uses an actual tick " + id)
+                }
+            }
+            sample.control == VehicleControl.Value -> expect(raw.toDoubleOrNull()?.isFinite() == true, "preview numeric read-only value is finite " + id)
+            else -> expect(raw.isNotBlank(), "preview choice has a sample " + id)
+        }
+        if (sample.options.isNotEmpty()) expect(sample.options.any { it.first == raw }, "preview sample belongs to displayed options " + id)
+        if (sample.bodyKind.startsWith("speed:")) expect(raw.toIntOrNull() in 0..999, "preview speed is a legal integer " + id)
+        if (sample.bodyKind == "chargePower") expect(raw.toIntOrNull()?.let { it > 0 } == true, "preview charge power uses positive watts")
+    }
+    repeat(3) { eq(CouiVehicleSettingPreview.resolve(), page, "preview page is deterministic") }
+    val localized = CouiVehicleSettingPreview.resolve(text)
+    val localizedRows = localized.groups.values.flatten() + localized.independent
+    eq(localizedRows.map { it.definition.id to it.setting?.raw }, rows.map { it.definition.id to it.setting?.raw },
+        "localizing labels cannot change synthetic values or visible inventory")
+    expect(localizedRows.all { !it.enabled && !it.canOpen && !it.canEdit && it.setting?.canOpen != true && it.setting?.canEdit != true },
+        "localized preview remains fully disabled")
+}
+
 private fun resolverContract() {
     val ae7 = VehicleSettingsContext(model = "AE7")
     val values = json("mileageUnit" to 1, "powerMode" to 1, "ecoMaxSpeed" to 49, "streetMaxSpeed" to 49, "sportMaxSpeed" to 49, "customButtonLeft" to 5,
@@ -739,6 +861,6 @@ private fun exportCatalog() {
 }
 fun main(args: Array<String>) = runBlocking {
     if (args.toList() == listOf("--catalog-json")) { exportCatalog(); return@runBlocking }
-    catalogContract(); resolverContract(); actionContract(); guardContract(); serviceContract(); loaderContract()
+    catalogContract(); previewContract(); resolverContract(); actionContract(); guardContract(); serviceContract(); loaderContract()
     println("PASS vehicle settings architecture: " + checks + " assertions; 60 production settings / 69 retained entries / 67 visible / 10 active groups / 2 hidden; synthetic identities and offline boundary only")
 }
