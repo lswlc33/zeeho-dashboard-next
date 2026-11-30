@@ -851,15 +851,28 @@ fun CouiHomePage(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 val artStyle = styleChoice
-                                if (artStyle != null && artStyle.hasVisual) {
-                                    CouiVehicleArtStage(
+                                val artBitmap = image
+                                // 与几何主题同一套车图回退顺序：预览车图 → 3D/立绘 → 网络车图 → 暂无图片，
+                                // 避免韭号主题在没有 3D 素材时只剩一句「暂无车辆图片」。
+                                when {
+                                    preview != null -> androidx.compose.foundation.Image(
+                                        androidx.compose.ui.res.painterResource(R.drawable.widget_car_preview), vehicleName,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    artStyle != null && artStyle.hasVisual -> CouiVehicleArtStage(
                                         style = artStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
                                         contentDescription = vehicleName, showStatusOverlay = false, framing = VehicleArtFraming.Hero,
                                         doubleTapIdentity = identity, onDoubleTap = openGaugeFromArt,
                                         retainedSession = LocalHomeVehicleViewerSession.current, active = active,
                                     )
-                                } else {
-                                    Text(stringResource(R.string.home_vehicle_image_unavailable), style = COUITheme.textStyles.bodyS,
+                                    artBitmap != null -> Box(Modifier.fillMaxSize().then(rememberVehicleArtDoubleTapModifier(
+                                        listOf(identity, fallbackImageUrl, artBitmap), openGaugeFromArt,
+                                    ))) { VehicleArtBitmap(artBitmap, vehicleName, VehicleArtFraming.Hero) }
+                                    !styleResolved || imageLoading -> CompProgressIndicator(
+                                        type = CompProgressIndicatorType.LargeWithTextVertical,
+                                        text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f),
+                                    )
+                                    else -> Text(stringResource(R.string.home_vehicle_image_unavailable), style = COUITheme.textStyles.bodyS,
                                         color = colors.labelSecondary)
                                 }
                                 frontTire?.let { reading -> TireBubble(reading, Modifier.align(Alignment.CenterStart).padding(start = 4.dp), onClick = { onOpen("tire") }) }
