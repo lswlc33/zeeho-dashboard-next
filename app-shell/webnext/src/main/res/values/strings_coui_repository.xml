@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="coui_repository_vehicle_list_unavailable">车辆列表暂不可达，已保留上次列表</string>
+    <string name="coui_repository_vehicle_write_paused">车辆列表暂不可达，已保留上次列表，车辆写入暂停</string>
+</resources>

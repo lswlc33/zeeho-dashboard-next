@@ -261,7 +261,6 @@ private val vehicleSettings = listOf(
     VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_left, "customButtonLeft", setOf("CUSTOM_BUTTON_LEFT", "CUSTOM_BUTTON_HIGH"), "136", VehicleControl.Choice, modelJoystick = true),
     VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_right, "customButtonRight", setOf("CUSTOM_BUTTON_RIGHT", "CUSTOM_BUTTON_HIGH"), "137", VehicleControl.Choice, modelJoystick = true),
     VehicleSetting(VehicleGroup.Shortcut, R.string.cv_custom_combo, "customButtonCombination", setOf("CUSTOM_BUTTON_COMBINATION", "CUSTOM_BUTTON_HIGH"), "149", VehicleControl.Choice, modelJoystick = true),
-    VehicleSetting(VehicleGroup.Shortcut, R.string.cvp_button_test, "customButtonSingle", emptySet(), "142", VehicleControl.Choice, bodyKind = "button_test", dedupeKey = "buttonTest"),
 
     // ---- 电池与充电：读写行均保留，充电功率优先展示。----
     // 电池信息与设置：原版 noWrite —— 只展示充电功率读数（W），没有写通道。

@@ -27,4 +27,5 @@
     <string name="cm_recovery_required">Migration recovery is incomplete. A recovery copy was kept. Reopen the app to recover; do not clear data.</string>
     <string name="cm_identity_changed">The account or vehicle changed during the check. Import was cancelled. Choose the file again.</string>
     <string name="cm_migration_status">Import status</string>
+    <string name="cm_material_counts">%1$d usable vehicle images and models · %2$d retained-only styles · %3$d retained-only upload tasks. Compatible assets appear on the vehicle page. Current styles take priority. Legacy camera and unsupported settings are retained only; upload tasks do not run automatically.</string>
 </resources>

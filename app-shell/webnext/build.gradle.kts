@@ -70,6 +70,13 @@ android {
     packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
 }
 
+// 普通 debug 包与交付包一样保持空账号且不带探针；显式 init 脚本须先设置隔离包名后缀。
+androidComponents.finalizeDsl { dsl ->
+    if (dsl.buildTypes.getByName("debug").applicationIdSuffix.isNullOrBlank()) {
+        dsl.sourceSets.getByName("debug").setRoot("src/isolated-debug-disabled")
+    }
+}
+
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {

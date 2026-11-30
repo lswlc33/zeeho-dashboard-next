@@ -198,9 +198,7 @@ fun CouiDashboard(
                 id in setOf("background", "notifications", "widgets") -> CouiSystemPage(id, repository, { popRoute() }, modifier)
                 id == "vehicle_share" -> CouiVehicleSharePage(repository, { popRoute() }, modifier)
                 id == "vehicle_nfc" -> CouiNfcPage(repository, { popRoute() }, modifier)
-                id == "wallpapers" -> CouiWallpaperPage(repository, { popRoute() }, modifier,
-                    onOpenExperimental = { openRoute("wallpaper_experimental") })
-                id == "wallpaper_experimental" -> CouiWallpaperExperimentalPage(repository, { popRoute() }, modifier)
+                id == "wallpapers" -> CouiWallpaperPage(repository, { popRoute() }, modifier)
                 // 车辆立绘 / 3D 模型（原版 app/vehicle-style.js）：数据全来自 vehicle_home，
                 // 只读不写，所以直接把当前 state 传进去，不额外拉接口。
                 id == "vehicle_model" -> CouiVehicleModelPage(state, { popRoute() }, modifier,

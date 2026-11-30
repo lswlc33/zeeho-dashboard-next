@@ -110,7 +110,6 @@ fun CouiWallpaperPage(
     repository: CouiRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenExperimental: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
@@ -141,9 +140,6 @@ fun CouiWallpaperPage(
     var queuedTransfer by remember(frameKey) { mutableStateOf<WallRow?>(null) }
     // 0 = 我的壁纸，1 = 壁纸商城（原 marketOpen 布尔量换成页签索引，行为仍是整页切换）。
     var tab by rememberSaveable(frameKey) { mutableIntStateOf(0) }
-    // 顶栏实验性壁纸入口：独立页面，返回时仍停在当前页签。
-    var experimentalOpen by remember(frameKey) { mutableStateOf(false) }
-    val openExperimental = onOpenExperimental ?: { experimentalOpen = true }
     var pending by remember(frameKey) { mutableStateOf<WallAction?>(null) }
     var operationJob by remember { mutableStateOf<Job?>(null) }
     val listState = rememberLazyListState()
@@ -228,12 +224,7 @@ fun CouiWallpaperPage(
     val localWritable = frame != null && !state.demo && !busy && !loading
     val writable = localWritable && state.vehicle?.raw?.optString("sharedFlag") !in setOf("1", "true")
 
-    // 实验性壁纸是独立页（原版整屏 sheet），先于页签判断，返回时回到原页签。
     val activeTransfer = transferRow
-    if (experimentalOpen) {
-        CouiWallpaperExperimentalPage(repository, onBack = { experimentalOpen = false }, modifier = modifier)
-        return
-    }
     if (activeTransfer != null) {
         val captured = frame
         val transfer = rememberCouiWallpaperTransfer(repository, captured, local = false, wallpaperId = activeTransfer.id) {
@@ -287,7 +278,7 @@ fun CouiWallpaperPage(
         CouiWallpaperMarketTab(
             repository = repository,
             onSwitchTab = { tab = 0; rows = localRows(rows); refresh++ },
-            onOpenExperimental = openExperimental,
+            onOpenExperimental = null,
             onBack = onBack,
             modifier = modifier,
         )
@@ -302,9 +293,6 @@ fun CouiWallpaperPage(
             // 刷新统一放顶栏（用户要求取消按钮式刷新）；「我的壁纸」页同时支持下拉刷新。
             if (tab == 0) IconButton(onClick = { refresh++ }, enabled = !loading) {
                 Icon(COUIIcons.Refresh, stringResource(R.string.cw_refresh))
-            }
-            IconButton(onClick = openExperimental) {
-                Icon(COUIIcons.UploadCloud, stringResource(R.string.cw_exp_entry))
             }
         },
         topBarBottomContent = {

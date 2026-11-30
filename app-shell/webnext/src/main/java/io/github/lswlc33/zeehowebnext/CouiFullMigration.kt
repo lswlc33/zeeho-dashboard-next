@@ -28,7 +28,10 @@ internal object CouiFullMigration {
             File(stage, "panel_store.json").writeBytes(bundle.entries.getValue("panel.json").readBytes())
             val base = CouiMigrationStore.privatePlan(stage, native)
             val scopes = scopes(stage, base.accounts)
-            val materials = validateWeb(stage, bundle.entries, base.accounts)
+            validateWeb(stage, bundle.entries, base.accounts)
+            val materialState = vehicleMaterials(stage, base.panel)
+            val currentStyles = context.getSharedPreferences("coui_vehicle_style", 0)
+            val restoredMaterials = materialState.files.keys.count { !currentStyles.contains(it) }
             var samples = 0; var charges = 0; var rides = 0; var images = 0; var retained = 0
             val empty = File(stage, "absent-current")
             val prepared = File(stage, "preflight-prepared")
@@ -63,7 +66,10 @@ internal object CouiFullMigration {
             val digest = bundle.entries.entries.joinToString("\n") { it.key + ":" + FullMigrationArchive.sha(it.value) }
             val id = FullMigrationArchive.sha(digest.toByteArray(StandardCharsets.UTF_8))
             return CouiMigrationPlan(base.accounts, base.active, base.selectedVin, base.accountRows, base.panel, native, stage, false,
-                CouiMigrationPreview(samples, charges, rides, images, base.panel.length() + preferenceCount(sets), retained + materials, vaults.length(), bundle.manifest.getInt("rebindRequired")), id, sets)
+                CouiMigrationPreview(samples, charges, rides, images, base.panel.length() + preferenceCount(sets),
+                    bundle.entries.keys.count { it in setOf("panel.json", "preferences.json", "ride-scopes.json", "web-data.json", "charge_log.json") || it.startsWith("web-assets/") || FullMigrationArchive.category(it) == "diagnostics" },
+                    vaults.length(), bundle.manifest.getInt("rebindRequired"), restoredMaterials, materialState.retainedUploads,
+                    materialState.retainedStyles + materialState.files.keys.count { currentStyles.contains(it) }), id, sets, materialState)
         } catch (failure: Exception) { stage.deleteRecursively(); throw failure }
     }
     private fun validateWeb(stage: File, entries: Map<String, File>, accounts: List<CouiAccount>): Int {
@@ -187,7 +193,38 @@ internal object CouiFullMigration {
             }
         }
     }
-    fun destination(path: String): Boolean = path.matches(Regex("(?:rides-v1/[0-9a-f]{64}/[0-9a-f-]{36}[.]jsonl|widget_car_custom_[0-9a-f]{64}[.]png|charge_log[.]json|private-vault/(?:retained-[0-9a-f]{64}-)?inductive-[0-9a-f]{64}[.]vault|migration-retained/[0-9a-f]{64}/(?:panel[.]json|preferences[.]json|ride-scopes[.]json|web-data[.]json|charge_log[.]json|web-assets/blob-[0-9]{6}-part-[0-9]{6}[.]bin|(?:app-log|notify|diagnostics|bt-debug|inductive-key|inductive-diagnostics)/(?:[A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+|capture-diag[.]log))"))
+    private fun recoveredRide(current: File, source: File): Boolean = runCatching {
+        val extra = current.length() - source.length()
+        if (extra !in 3L..4098L || source.useLines { rows -> rows.any { JSONObject(it).optString("type") == "end" } }) return@runCatching false
+        val tail = current.inputStream().buffered().use { destination ->
+            source.inputStream().buffered().use { input ->
+                val expected = ByteArray(8192); val actual = ByteArray(8192)
+                while (true) {
+                    val count = input.read(expected)
+                    if (count < 0) break
+                    var offset = 0
+                    while (offset < count) {
+                        val read = destination.read(actual, offset, count - offset)
+                        if (read < 0) return@runCatching false
+                        offset += read
+                    }
+                    for (index in 0 until count) if (expected[index] != actual[index]) return@runCatching false
+                }
+            }
+            destination.readBytes()
+        }
+        if (tail.size.toLong() != extra || tail.first() != 10.toByte() || tail.last() != 10.toByte()) return@runCatching false
+        val marker = FullMigrationArchive.`object`(tail.copyOfRange(1, tail.size - 1), 4096)
+        fun integral(name: String, minimum: Long, maximum: Long): Boolean =
+            (marker.opt(name) as? Number)?.toString()?.toLongOrNull()?.let { it in minimum..maximum } == true
+        marker.keys().asSequence().toSet() == setOf("type", "recordingId", "state", "reason", "endedAt", "recordedSamples", "elapsedMs", "countIsPartial") &&
+            marker.optString("type") == "end" && marker.optString("recordingId") == source.name.removeSuffix(".jsonl") &&
+            marker.optString("state") == "interrupted" && marker.optString("reason") == "unfinished_record" &&
+            integral("endedAt", 1L, Long.MAX_VALUE) && integral("recordedSamples", 0L, 100_000L) &&
+            integral("elapsedMs", 0L, Long.MAX_VALUE) && marker.opt("countIsPartial") is Boolean
+    }.getOrDefault(false)
+
+    fun destination(path: String): Boolean = path.matches(Regex("(?:vehicle-art/(?:3d-|pic-)[A-Za-z0-9][A-Za-z0-9_-]{0,63}[.]bin(?:[.]name)?|rides-v1/[0-9a-f]{64}/[0-9a-f-]{36}[.]jsonl|widget_car_custom_[0-9a-f]{64}[.]png|charge_log[.]json|private-vault/(?:retained-[0-9a-f]{64}-)?inductive-[0-9a-f]{64}[.]vault|migration-retained/[0-9a-f]{64}/(?:panel[.]json|preferences[.]json|ride-scopes[.]json|web-data[.]json|charge_log[.]json|web-assets/blob-[0-9]{6}-part-[0-9]{6}[.]bin|(?:app-log|notify|diagnostics|bt-debug|inductive-key|inductive-diagnostics)/(?:[A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+|capture-diag[.]log|widget_car_custom_[0-9a-f]{64}[.]png|rides-v1/[0-9a-f]{64}/[0-9a-f-]{36}[.]jsonl))"))
 
     /** Existing values win; the complete non-executable source state remains in a private retained archive. */
     fun prepareExtras(context: Context, plan: CouiMigrationPlan, after: CouiAccountStorage.Snapshot, ids: Map<String, String>,
@@ -196,12 +233,13 @@ internal object CouiFullMigration {
         if (plan.bundleId.isEmpty()) return CouiMigrationPreview()
         val scopes = scopes(stage, plan.accounts)
         fun target(path: String): File = if (path.startsWith("private-vault/")) File(context.noBackupFilesDir, path.removePrefix("private-vault/")) else File(context.filesDir, path)
-        fun preserve(path: String, source: File) {
+        fun preserve(path: String, source: File, keepExisting: Boolean = false) {
             if (!destination(path)) fail()
             val current = target(path)
             if (current.exists()) {
                 if (Files.isSymbolicLink(current.toPath()) || !current.isFile) fail()
-                if (current.length() != source.length() || FullMigrationArchive.sha(current) != FullMigrationArchive.sha(source)) throw CouiMigrationFailure("ACCOUNT_CONFLICT")
+                if (!keepExisting && (current.length() != source.length() || FullMigrationArchive.sha(current) != FullMigrationArchive.sha(source)) &&
+                    !(path.startsWith("rides-v1/") && recoveredRide(current, source))) throw CouiMigrationFailure("ACCOUNT_CONFLICT")
                 return
             }
             writes[path] = source
@@ -213,12 +251,16 @@ internal object CouiFullMigration {
                 path.startsWith("rides-v1/") -> {
                     val row = scopes.firstOrNull { it.getString("hash") == path.split('/')[1] } ?: fail()
                     val hash = FullMigrationArchive.scopeHash(ids.getValue(row.getString("accountId")), row.getString("uid"), ids.getValue(row.getString("ownerId")), row.getString("ownerUid"), row.getString("vin"))
+                    // 原生列表只会给未结束记录追加恢复标记；原记录留档，其他字节冲突仍拒绝。
+                    preserve("migration-retained/" + plan.bundleId + "/" + path, file); retained++
                     preserve("rides-v1/$hash/" + file.name, file); rides++
                 }
                 path.startsWith("widget_car_custom_") -> {
                     val row = scopes.firstOrNull { "widget_car_custom_" + it.getString("widgetHash") + ".png" == path } ?: fail()
                     val hash = FullMigrationArchive.sha(JSONArray().put(ids.getValue(row.getString("ownerId"))).put(row.getString("ownerUid")).put(row.getString("vin")).toString().toByteArray(StandardCharsets.UTF_8))
-                    preserve("widget_car_custom_$hash.png", file); images++
+                    // 首页会按当前车图重新生成小组件投影；目标现值优先，源图单独留档供核对。
+                    preserve("migration-retained/" + plan.bundleId + "/" + path, file); retained++
+                    preserve("widget_car_custom_$hash.png", file, keepExisting = true); images++
                 }
                 path == "charge_log.json" -> {
                     preserve("migration-retained/" + plan.bundleId + "/" + path, file); retained++
@@ -239,20 +281,29 @@ internal object CouiFullMigration {
                 val output = File(transaction, "prepared-vault-$i")
                 val name = InductiveVault.prepareMigration(context, session, row, output)
                 val path = "private-vault/$name"
-                if (!target(path).exists()) preserve(path, output)
-                else {
-                    val retainedPath = "private-vault/retained-" + plan.bundleId + "-" + name
-                    if (!target(retainedPath).exists()) preserve(retainedPath, output)
-                    retained++
-                }
+                if (!target(path).exists()) preserve(path, output) else retained++
+                // 首次就留目的端密钥加密的同一份信封，重复导入不能再生成第二份随机密文副本。
+                val retainedPath = "private-vault/retained-" + plan.bundleId + "-" + name
+                if (!target(retainedPath).exists()) preserve(retainedPath, output)
                 inductive++
             }
         }
-        return CouiMigrationPreview(rides = rides, images = images, retained = retained, inductive = inductive)
+        val styles = context.getSharedPreferences("coui_vehicle_style", 0)
+        var materials = 0; var retainedStyles = plan.vehicleMaterials.retainedStyles
+        for ((vin, values) in plan.vehicleMaterials.files) {
+            if (styles.contains(vin)) { retainedStyles++; continue }
+            for ((path, file) in values) preserve(path, file)
+            materials++
+        }
+        return CouiMigrationPreview(rides = rides, images = images, retained = retained, inductive = inductive, materials = materials,
+            retainedUploads = plan.vehicleMaterials.retainedUploads, retainedStyles = retainedStyles)
     }
     fun preferenceChanges(context: Context, plan: CouiMigrationPlan, native: JSONObject): Map<String, JSONObject> {
         if (plan.bundleId.isEmpty()) return emptyMap()
         val result = linkedMapOf("webnext_native" to native)
+        val styles = context.getSharedPreferences("coui_vehicle_style", 0); val values = JSONObject()
+        for (vin in plan.vehicleMaterials.choices.keys()) if (!styles.contains(vin)) values.put(vin, JSONObject().put("type", "string").put("value", plan.vehicleMaterials.choices.getString(vin)))
+        result["coui_vehicle_style"] = values
         for (name in listOf("market_routes", "zeeho_cast", "zeeho_cast_learned")) {
             val rows = plan.preferenceSets.optJSONObject(name) ?: continue
             val current = context.getSharedPreferences(name, 0); val values = JSONObject()
@@ -264,5 +315,182 @@ internal object CouiFullMigration {
         val safe = Regex("widget_(?:dark|show_name|show_time|time_mode|tap)|seatHideModesVins|notify_[A-Za-z_]+")
         for (key in source.keys()) if (safe.matches(key) && !current.contains(key)) native.put(key, source.getJSONObject(key))
         return result
+    }
+
+    data class VehicleMaterials(val choices: JSONObject = JSONObject(), val files: Map<String, Map<String, File>> = emptyMap(),
+        val retainedStyles: Int = 0, val retainedUploads: Int = 0)
+
+    /** 只接到已知 VIN/baseId 的母本；旧上传任务仍完整留档，不执行任何远端动作。 */
+    private fun vehicleMaterials(stage: File, panel: JSONObject): VehicleMaterials {
+        val web = FullMigrationArchive.`object`(File(stage, "web-data.json").readBytes(), MAX)
+        val databases = web.getJSONObject("databases")
+        val rows = databases.getJSONArray("zeeho-vehicle-style")
+        val selection = panel.optString("zeeho.vehicle.style.v1").takeIf { it.isNotBlank() }
+            ?.let { FullMigrationArchive.`object`(it.toByteArray(StandardCharsets.UTF_8), 2 * 1024 * 1024) }?.optJSONObject("vins") ?: JSONObject()
+        val choices = JSONObject(); val files = linkedMapOf<String, Map<String, File>>(); var retained = 0
+        val directory = File(stage, "prepared-vehicle-art").apply { mkdirs() }
+        for (vin in selection.keys().asSequence().toList().sorted()) {
+            if (!vin.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,63}"))) fail()
+            val style = selection.optJSONObject(vin) ?: fail()
+            val channel = if (style.optString("channel") == "pic3d") "pic3d" else "pic"
+            val kind = style.optString("kind")
+            if (kind !in setOf("default", "preset", "custom")) fail()
+            if (kind == "default") {
+                choices.put(vin, JSONObject().put("channel", channel).put("kind", "default").toString()); continue
+            }
+            val baseId = if (kind == "custom") style.optString("customId") else channel + (if (channel == "pic3d") ":v2:" else ":") + style.optString("presetId")
+            if (baseId.isBlank() || baseId.length > 512) fail()
+            var record: JSONObject? = null
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                if (row.optString("id") == "current" && row.optString("baseId") == baseId && row.optJSONObject("baseBlob") != null) record = row
+            }
+            if (record == null) for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                if (row.optString("id") == baseId && row.optJSONObject("blob") != null) record = row
+            }
+            val found = record
+            if (found == null) { retained++; continue }
+            if (found.has("channel") && found.optString("channel") != channel) fail()
+            val blob = found.optJSONObject("baseBlob") ?: found.optJSONObject("blob") ?: fail()
+            val limit = if (channel == "pic3d") 60L * 1024 * 1024 else 8L * 1024 * 1024
+            if (blob.getLong("size") !in 1..limit) fail()
+            val stem = (if (channel == "pic3d") "3d-" else "pic-") + vin + ".bin"
+            val file = File(directory, stem)
+            file.outputStream().use { output ->
+                val parts = blob.getJSONArray("parts")
+                for (i in 0 until parts.length()) File(stage, parts.getString(i)).inputStream().use { it.copyTo(output) }
+            }
+            if (file.length() != blob.getLong("size")) fail()
+            if (channel == "pic3d") prepareVehicleGlb(file, style.optJSONObject("colors") ?: JSONObject())
+            else validateVehicleImage(file)
+            val name = style.optString("customName").ifBlank { found.optString("name") }.ifBlank { style.optString("presetId") }.ifBlank { "Migrated vehicle" }.take(120)
+            val nameFile = File(directory, stem + ".name").apply { writeText(name, StandardCharsets.UTF_8) }
+            choices.put(vin, JSONObject().put("channel", channel).put("kind", "custom").put("customName", name).toString())
+            files[vin] = linkedMapOf("vehicle-art/$stem" to file, "vehicle-art/$stem.name" to nameFile)
+        }
+        return VehicleMaterials(choices, files, retained, databases.getJSONArray("zeeho-wallmarket-uploads").length())
+    }
+
+    private fun validateVehicleImage(file: File) {
+        val bytes = file.readBytes()
+        if (bytes.size >= 8 && bytes[0] == (-119).toByte() && bytes[1] == 80.toByte()) { validatePng(bytes); return }
+        if (bytes.size >= 4 && bytes[0] == (-1).toByte() && bytes[1] == (-40).toByte() && bytes[2] == (-1).toByte() &&
+            bytes[bytes.size - 2] == (-1).toByte() && bytes.last() == (-39).toByte()) return
+        if (bytes.size >= 12 && String(bytes, 0, 4, StandardCharsets.US_ASCII) == "RIFF" && String(bytes, 8, 4, StandardCharsets.US_ASCII) == "WEBP" &&
+            java.nio.ByteBuffer.wrap(bytes, 4, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() + 8 == bytes.size.toLong()) return
+        fail()
+    }
+
+    /** 与旧版 derive 一样从母本制备；颜色写进 GLB，原生消费者无需依赖退役的 Web 存储。BIN 逐字保留。 */
+    private fun prepareVehicleGlb(file: File, colors: JSONObject) {
+        val bytes = file.readBytes(); val buffer = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        if (bytes.size < 20 || bytes.size % 4 != 0 || buffer.int != 0x46546c67 || buffer.int != 2 || buffer.int != bytes.size) fail()
+        val jsonLength = buffer.int
+        if (jsonLength !in 1..4 * 1024 * 1024 || jsonLength % 4 != 0 || jsonLength.toLong() + 20 > bytes.size || buffer.int != 0x4e4f534a) fail()
+        val json = FullMigrationArchive.`object`(bytes.copyOfRange(20, 20 + jsonLength), 4 * 1024 * 1024)
+        if (json.optJSONObject("asset")?.optString("version") != "2.0") fail()
+        val binOffset = 20 + jsonLength
+        if (binOffset < bytes.size) {
+            if (binOffset + 8 > bytes.size || buffer.getInt(binOffset) < 0 || buffer.getInt(binOffset) % 4 != 0 ||
+                buffer.getInt(binOffset).toLong() + binOffset + 8 != bytes.size.toLong() || buffer.getInt(binOffset + 4) != 0x004e4942) fail()
+        }
+        fun embedded(value: Any?, depth: Int) {
+            if (depth > 64) fail()
+            if (value is JSONObject) for (key in value.keys()) {
+                val child = value.opt(key)
+                if (key == "uri" && (child !is String || !child.matches(Regex("data:[A-Za-z0-9.+/-]+(?:;[A-Za-z0-9=.+-]+)*;base64,[A-Za-z0-9+/]*={0,2}")))) fail()
+                embedded(child, depth + 1)
+            } else if (value is JSONArray) for (i in 0 until value.length()) embedded(value.opt(i), depth + 1)
+        }
+        embedded(json, 0)
+        val nodes = json.optJSONArray("nodes") ?: JSONArray(); val meshes = json.optJSONArray("meshes") ?: JSONArray()
+        val materials = json.optJSONArray("materials") ?: JSONArray(); val scenes = json.optJSONArray("scenes") ?: JSONArray()
+        fun descendants(roots: JSONArray): Set<Int> {
+            val seen = linkedSetOf<Int>(); val todo = java.util.ArrayDeque<Int>()
+            for (i in 0 until roots.length()) todo.add((roots.opt(i) as? Number)?.toInt() ?: -1)
+            while (!todo.isEmpty()) {
+                val index = todo.removeLast(); val node = nodes.optJSONObject(index) ?: continue
+                if (!seen.add(index)) continue
+                val children = node.optJSONArray("children") ?: continue
+                for (i in 0 until children.length()) todo.add((children.opt(i) as? Number)?.toInt() ?: -1)
+            }
+            return seen
+        }
+        fun used(indices: Set<Int>): Set<Int> {
+            val result = linkedSetOf<Int>()
+            for (index in indices) {
+                val primitives = meshes.optJSONObject(nodes.getJSONObject(index).optInt("mesh", -1))?.optJSONArray("primitives") ?: continue
+                for (i in 0 until primitives.length()) primitives.optJSONObject(i)?.optInt("material", -1)?.takeIf { it >= 0 }?.let { result.add(it) }
+            }
+            return result
+        }
+        val roots = scenes.optJSONObject(json.optInt("scene", 0))?.optJSONArray("nodes") ?: JSONArray()
+        val body = descendants(roots).any { index ->
+            val node = nodes.getJSONObject(index); val children = node.optJSONArray("children") ?: JSONArray()
+            val members = descendants(children); val names = used(members).map { materials.optJSONObject(it)?.optString("name").orEmpty() }
+            node.optString("name").matches(Regex("ZEEHO(?:[_. -].*)?", RegexOption.IGNORE_CASE)) && children.length() >= 2 && members.size >= 3 &&
+                listOf("A-Paint", "A-Metal", "A-ABS").all { prefix -> names.any { it.startsWith(prefix) } }
+        }
+        if (!body) return
+        val drop = setOf("C-Plug", "C-Plug2", "C-LightPoint"); var changed = false
+        for (i in 0 until scenes.length()) {
+            val scene = scenes.getJSONObject(i); val old = scene.optJSONArray("nodes") ?: continue; val next = JSONArray()
+            for (j in 0 until old.length()) if (nodes.optJSONObject((old.opt(j) as? Number)?.toInt() ?: -1)?.optString("name") !in drop) next.put(old.opt(j))
+            if (next.length() != old.length()) { scene.put("nodes", next); changed = true }
+        }
+        val visible = scenes.optJSONObject(json.optInt("scene", 0))?.optJSONArray("nodes") ?: JSONArray()
+        for (index in used(descendants(visible))) {
+            val material = materials.optJSONObject(index) ?: continue; val name = material.optString("name")
+            if (name.startsWith("S-") || name == "T-Hole") continue
+            val legacy = when {
+                name == "A-Paint" || name.startsWith("A-Paint-") -> "paint"
+                name == "A-ABS" || name.startsWith("A-ABS-") -> "plastic"
+                name == "A-Metal-H-Black" -> "metal"
+                name == "A-Metal-L-Silver" || name == "A-Metal-H-Silver" -> "silver"
+                name == "A-MH" || name.startsWith("A-MH-") -> "trim"
+                name == "T-Wheel" -> "wheel"
+                name == "T-BrakeFlange" -> "brake"
+                else -> ""
+            }
+            val color = colors.optString("mat:$name").ifBlank { colors.optString(legacy) }
+            if (!color.matches(Regex("#[0-9a-fA-F]{6}"))) continue
+            val pbr = material.optJSONObject("pbrMetallicRoughness") ?: JSONObject().also { material.put("pbrMetallicRoughness", it) }
+            val factor = JSONArray()
+            for (at in listOf(1, 3, 5)) { val value = color.substring(at, at + 2).toInt(16) / 255.0; factor.put(if (value <= .04045) value / 12.92 else Math.pow((value + .055) / 1.055, 2.4)) }
+            factor.put((pbr.optJSONArray("baseColorFactor")?.opt(3) as? Number)?.toDouble() ?: 1.0); pbr.put("baseColorFactor", factor); changed = true
+        }
+        if (!changed) return
+        val encoded = json.toString().toByteArray(StandardCharsets.UTF_8); val padded = (encoded.size + 3) and -4
+        val output = java.nio.ByteBuffer.allocate(20 + padded + bytes.size - binOffset).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        output.putInt(0x46546c67).putInt(2).putInt(output.capacity()).putInt(padded).putInt(0x4e4f534a).put(encoded)
+        while (output.position() < 20 + padded) output.put(32.toByte())
+        output.put(bytes, binOffset, bytes.size - binOffset)
+        if (output.capacity() > 60 * 1024 * 1024) fail()
+        file.writeBytes(output.array())
+    }
+
+    /** 恢复每个账号的同 VIN 关联；聚合选择沿用旧版“非共享优先、池顺序其次”的属主规则。 */
+    fun mergeSelection(plan: CouiMigrationPlan, merged: CouiAccountStorage.MigrationMerge): CouiAccountStorage.MigrationMerge {
+        if (plan.bundleId.isEmpty()) return merged
+        val imported = ArrayList<CouiVehicle>()
+        for (row in plan.accountRows) {
+            val owner = merged.ids[row.getString("id")] ?: fail(); val vehicles = row.optJSONArray("vehicles") ?: JSONArray()
+            if (vehicles.length() > 200) fail()
+            for (i in 0 until vehicles.length()) {
+                val vehicle = vehicles.optJSONObject(i) ?: fail(); val vin = vehicle.optString("vin").ifBlank { vehicle.optString("vinNo") }
+                if (!vin.matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}"))) fail()
+                val name = vehicle.optString("name").ifBlank { vehicle.optString("vehicleName") }.take(120)
+                val raw = JSONObject(vehicle.toString()).put("vinNo", vin).put("vehicleName", name).put("sharedFlag", if (vehicle.optBoolean("shared")) 1 else vehicle.optInt("sharedFlag"))
+                imported += CouiVehicle(vin, name, owner, raw)
+            }
+        }
+        val before = merged.snapshot
+        val memberships = (before.vehicles.orEmpty() + imported).distinctBy { it.ownerAccountId to it.vin }
+        val pool = plan.panel.optString(AccountPool.KEY).takeIf { it.isNotBlank() }?.let { JSONObject(it) }
+        val candidates = imported.filter { it.vin == before.selectedVin }
+        val selectedOwner = if (pool?.optString("mode") == "aggregate") candidates.minByOrNull { it.raw.optInt("sharedFlag") }?.ownerAccountId.orEmpty()
+            else candidates.firstOrNull { it.ownerAccountId == before.activeId }?.ownerAccountId.orEmpty()
+        return merged.copy(snapshot = before.copy(selectedVehicleAccountId = selectedOwner, vehicles = memberships))
     }
 }
