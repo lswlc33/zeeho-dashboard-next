@@ -119,6 +119,13 @@ fun CouiCommonTopBarSheets(
     onOpen: (String) -> Unit,
 ) {
     var pendingThemeRoute by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
+    val uiRevision = rememberUiPrefsRevision()
+    val vehicleTheme = remember(preferences, uiRevision, state.selectedVin, state.currentAccountId) {
+        preferences.getString("vehicle_theme", VEHICLE_THEME_GEOMETRY).orEmpty()
+            .takeIf { it == VEHICLE_THEME_NINEBOT } ?: VEHICLE_THEME_GEOMETRY
+    }
     CouiTopBarMessageSheet(
         show = bar.messages,
         state = state,
@@ -159,20 +166,24 @@ fun CouiCommonTopBarSheets(
                 )
             } }
         }
-        PreferenceCategory(title = stringResource(R.string.home_theme_color))
-        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            CardListGroup {
-                item {
-                    CouiAccentDropdown(accentKey, onAccentChanged)
-                }
-            }
-        }
         PreferenceCategory(title = stringResource(R.string.home_theme_personal))
         ArrowPreferenceCompat(
             title = stringResource(R.string.home_theme_vehicle_art),
             summary = stringResource(R.string.home_theme_vehicle_art_hint),
             onClick = { pendingThemeRoute = "vehicle_model"; bar.theme = false },
         )
+        PreferenceCategory(title = stringResource(R.string.home_theme_vehicle))
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            CardListGroup { item {
+                CouiVehicleThemeDropdown(vehicleTheme) { picked ->
+                    saveCouiVehicleTheme(preferences, picked)
+                }
+            } }
+        }
+        PreferenceCategory(title = stringResource(R.string.home_theme_color))
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            CardListGroup { item { CouiAccentDropdown(accentKey, onAccentChanged) } }
+        }
     }
     // APP 设置：直接复用统一组件（与爱车页齿轮完全同一份）。
     CouiAppSettingsSheet(

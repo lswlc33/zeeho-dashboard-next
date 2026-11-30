@@ -167,6 +167,11 @@ fun CouiHomePage(
     val locationVisibility = if (readOnly) CouiMapVisibility(shown = false, ready = false, busy = false, toggle = {})
         else rememberCouiMapVisibility("home", listOf("home"))
     val uiRevision = rememberUiPrefsRevision()
+    val identity = homeIdentity(state)
+    val vehicleTheme = remember(preferences, uiRevision, identity) {
+        preferences.getString("vehicle_theme", VEHICLE_THEME_GEOMETRY).orEmpty()
+            .takeIf { it == VEHICLE_THEME_NINEBOT } ?: VEHICLE_THEME_GEOMETRY
+    }
     val displayMode = remember(preferences, uiRevision) {
         preferences.getString("acc_mode", "separate").orEmpty()
     }
@@ -179,7 +184,6 @@ fun CouiHomePage(
     val vehicle = preview?.vehicle ?: state.vehicle
     val account = state.account
     val owner = state.accounts.firstOrNull { it.id == vehicle?.ownerAccountId }
-    val identity = homeIdentity(state)
     val vehicleName = vehicle?.name?.ifBlank { homeText(home, "vehicleName") }?.ifBlank { vehicle.vin }
         ?: stringResource(R.string.home_vehicle)
     // 账号名统一走 homeAccountLabel：用户名优先，不显示账号 ID / 内部「测试账号」备注。
@@ -587,16 +591,6 @@ fun CouiHomePage(
                         )
                     } }
                 }
-                PreferenceCategory(title = stringResource(R.string.home_theme_color))
-                // 取色来源独立于莫奈开关，关闭时仍驱动全站强调色。
-                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    CardListGroup { item {
-                        CouiAccentDropdown(accentKey) { picked ->
-                            preferences.edit().putString("accent", picked).apply()
-                            onAccentChanged(picked)
-                        }
-                    } }
-                }
                 PreferenceCategory(title = stringResource(R.string.home_theme_personal))
                 // 用户要求：移除「自定义仪表盘」入口（表盘已不能替换，功能过时）。
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -609,6 +603,23 @@ fun CouiHomePage(
                         onClick = { pendingThemeRoute = "vehicle_model"; themeSheet = false },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
+                    } }
+                }
+                PreferenceCategory(title = stringResource(R.string.home_theme_vehicle))
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    CardListGroup { item {
+                        CouiVehicleThemeDropdown(vehicleTheme) { picked ->
+                            saveCouiVehicleTheme(preferences, picked)
+                        }
+                    } }
+                }
+                PreferenceCategory(title = stringResource(R.string.home_theme_color))
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    CardListGroup { item {
+                        CouiAccentDropdown(accentKey) { picked ->
+                            preferences.edit().putString("accent", picked).apply()
+                            onAccentChanged(picked)
+                        }
                     } }
                 }
             }
@@ -807,6 +818,90 @@ fun CouiHomePage(
                     actionText = stringResource(R.string.home_refresh), onActionClick = { refresh() },
                     modifier = Modifier.fillMaxWidth().height(270.dp).padding(horizontal = 16.dp).padding(bottom = 12.dp))
             }
+        } else if (vehicleTheme == VEHICLE_THEME_NINEBOT) {
+            item(key = "vehicle_ninebot") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(vehicleName, style = COUITheme.textStyles.headlineM, color = COUITheme.colorScheme.labelPrimary,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (charging) stringResource(R.string.home_charging) else stringResource(R.string.home_vehicle),
+                                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                                }
+                                HomeStatusTag(
+                                    text = if (locked) stringResource(R.string.home_lock) else stringResource(R.string.home_unlock),
+                                    tone = if (locked) HomeTagTone.Safe else HomeTagTone.Warn,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(18.dp))
+                                    .background(COUITheme.colorScheme.container8),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val ninebotStyle = styleChoice
+                                if (ninebotStyle != null && ninebotStyle.hasVisual) {
+                                    CouiVehicleArtStage(
+                                        style = ninebotStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
+                                        contentDescription = vehicleName, showStatusOverlay = false,
+                                        framing = VehicleArtFraming.Hero, doubleTapIdentity = identity,
+                                        onDoubleTap = openGaugeFromArt, retainedSession = LocalHomeVehicleViewerSession.current,
+                                        active = active,
+                                    )
+                                } else {
+                                    Text(stringResource(R.string.home_vehicle_image_unavailable),
+                                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                HomeTile(stringResource(R.string.home_battery_detail), soc?.let { "${it.toInt()}%" } ?: "—",
+                                    modifier = Modifier.weight(1f))
+                                HomeTile(stringResource(R.string.home_battery_ridable), rangeDisplay.value?.let { homeFormat(it) } ?: "—",
+                                    stringResource(R.string.home_total_mileage_unit), modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            HomeControlButton(
+                                title = stringResource(hornCommand.title), icon = hornCommand.icon,
+                                enabled = !readOnly && hornCommand.allowed, onClick = { confirm(hornCommand) },
+                                onLongClick = { confirm(loudCommand) }, modifier = Modifier.weight(1f),
+                            )
+                            HomeControlButton(
+                                title = stringResource(lockCommand.title), icon = lockCommand.icon,
+                                enabled = !readOnly && lockCommand.allowed, onClick = { confirm(lockCommand) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!seatVisibility.hidesOpenAction) HomeControlButton(
+                                title = stringResource(seatCommand.title), icon = seatCommand.icon,
+                                enabled = !readOnly && seatCommand.allowed, onClick = { confirm(seatCommand) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(COUIIcons.Location, null, Modifier.size(22.dp), tint = COUITheme.colorScheme.primary)
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.home_ninebot_inductive), style = COUITheme.textStyles.bodyM,
+                                    color = COUITheme.colorScheme.labelPrimary)
+                                Text(stringResource(R.string.home_ninebot_rider), style = COUITheme.textStyles.bodyS,
+                                    color = COUITheme.colorScheme.labelSecondary)
+                            }
+                            Text(ownerName.ifBlank { accountName }.ifBlank { "—" }, style = COUITheme.textStyles.bodyS,
+                                color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
         } else {
             item(key = "vehicle_hero") {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
@@ -997,7 +1092,7 @@ fun CouiHomePage(
             }
         }
         if (topTip != null) item(key = "app_update_tip") { topTip() }
-        if ((account != null || preview != null) && vehicle != null) {
+        if (vehicleTheme != VEHICLE_THEME_NINEBOT && (account != null || preview != null) && vehicle != null) {
             item(key = "vehicle_controls") {
                 // 三键车控：寻车（短按普通 / 长按高声）、开关锁（按当前状态二选一）、开坐垫。
                 // 不再显示「车辆控制」标题和「部分操作需…」说明（用户明确要求去掉）。
@@ -1650,12 +1745,25 @@ internal fun rememberVehicleStyleRevision(): Int {
 }
 
 
+/** Persist the vehicle-only theme and always publish a change for active Compose screens. */
+internal fun saveCouiVehicleTheme(
+    preferences: android.content.SharedPreferences,
+    picked: String,
+) {
+    if (preferences.getString("vehicle_theme", VEHICLE_THEME_GEOMETRY) == picked) return
+    val nextRevision = preferences.getInt("vehicle_theme_revision", 0) + 1
+    preferences.edit()
+        .putString("vehicle_theme", picked)
+        .putInt("vehicle_theme_revision", nextRevision)
+        .apply()
+}
+
 /**
  * `coui_ui` 偏好的变更计数：换车面板的过滤口径、主题色等都要在面板里改完就生效，
  * 不能等一次网络刷新。用 prefs 监听（回调即写盘后触发）。
  */
 @Composable
-private fun rememberUiPrefsRevision(): Int {
+internal fun rememberUiPrefsRevision(): Int {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("coui_ui", 0) }
     var revision by remember(prefs) { mutableIntStateOf(0) }
