@@ -10,6 +10,28 @@ beforeProject { p ->
                 dsl.sourceSets.debug.java.setSrcDirs([new File(probe, 'java')])
                 dsl.sourceSets.debug.assets.setSrcDirs([new File(p.rootDir, 'build/coui-legacy-probe-assets')])
                 dsl.sourceSets.debug.manifest.srcFile(new File(probe, 'AndroidManifest.xml'))
+                // Isolation-only regression fixture: a launcher can supply a tall TextView default.
+                def hostRes = new File(p.layout.buildDirectory.get().asFile, 'generated/widget-spacing-host')
+                def hostTask = p.tasks.register('generateWidgetSpacingHostResources') {
+                    outputs.dir(hostRes)
+                    doLast {
+                        def xml = new File(hostRes, 'values/widget_spacing_host.xml')
+                        xml.parentFile.mkdirs()
+                        xml.setText('''<resources>
+    <style name="WidgetSpacingHostTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:textViewStyle">@style/WidgetSpacingHostText</item>
+    </style>
+    <style name="WidgetSpacingHostText" parent="android:style/Widget.TextView">
+        <item name="android:minHeight">42dp</item>
+        <item name="android:paddingTop">0dp</item>
+        <item name="android:paddingBottom">0dp</item>
+    </style>
+</resources>
+''', 'UTF-8')
+                    }
+                }
+                dsl.sourceSets.debug.res.srcDir(hostRes)
+                p.tasks.matching { it.name == 'preDebugBuild' }.configureEach { dependsOn(hostTask) }
             }
             components.onVariants(components.selector().withBuildType('debug')) { variant ->
                 if (variant.applicationId.get() != 'io.github.lswlc33.zeehocoui.legacyprobe') {
