@@ -26,6 +26,9 @@ private fun resolve(id: String, context: VehicleSettingsContext = VehicleSetting
     snapshot: VehicleSettingsSnapshot = VehicleSettingsSnapshot()) = CouiVehicleSettingResolver.resolve(spec(id), context, snapshot, text)
 private fun capability(code: String, support: Any? = true, setting: Any? = true) =
     json("functionCode" to code, "isSupport" to support, "isSupportSetting" to setting)
+private fun electronicSeatValues(legacy: Int, electronic: Int? = null): JSONObject =
+    json("cushionSensor" to legacy, "ecushionSensor" to electronic, "rideFunctionVOList" to
+        JSONArray().put(json("parentCode" to "E_CUSHION_SENSOR", "functionCode" to "2.0")))
 
 private fun catalogContract() {
     val catalog = CouiVehicleSettingCatalog
@@ -215,11 +218,12 @@ private fun resolverContract() {
         val perMode = speedSnapshot.copy(values = json(id to 49))
         for (model in listOf("AE4", "AE4 SE+", "AE4 MY25", "AE5", "AE6 昔涟", " ae7 PRO ")) {
             val allowed = resolve(id, ae7.copy(model = model), perMode)
-            expect(allowed.supported && allowed.canOpen && allowed.canEdit, "non-i model enables its valid mode $model $mode")
+            expect(allowed.visible && allowed.supported && allowed.canOpen && allowed.canEdit, "non-i model shows and enables its valid mode $model $mode")
         }
         for (model in listOf("AE5i Pro", "AE5I Pro", "ae5i pro", "AE7i", "i-AE4", "", " ", "\t\n")) {
             val blocked = resolve(id, ae7.copy(model = model), perMode)
             expect(!blocked.supported && !blocked.canOpen && !blocked.canEdit, "i or blank model disables mode $model $mode")
+            if (CouiVehicleSettingPolicy.isAe5Family(model)) expect(!blocked.visible, "AE5i hides unsupported speed mode $mode")
         }
         val nonI = ae7.copy(model = "AE4 SE+")
         for (context in listOf(nonI.copy(shared = true), nonI.copy(demo = true), nonI.copy(loading = true), nonI.copy(writing = true))) {
@@ -271,7 +275,7 @@ private fun resolverContract() {
     val noVehicle = CouiVehicleSettingResolver.resolvePage(ae7.copy(hasVehicle = false), snapshot, text)
     expect(noVehicle.groups.isEmpty() && noVehicle.independent.isEmpty(), "no-vehicle page contains no vehicle rows")
     eq(noVehicle.visibleCount, 0, "no-vehicle count zero")
-    for (model in listOf("AE5i", "AE4 MY25", "AE7", "unknown")) for (combo in listOf(false, true)) for (demo in listOf(false, true)) {
+    for (model in listOf("AE4 MY25", "AE7", "unknown")) for (combo in listOf(false, true)) for (demo in listOf(false, true)) {
         val context = ae7.copy(model = model, combo = combo, demo = demo, seatLoaded = true, seatEditable = true, showUnavailable = true)
         val page = CouiVehicleSettingResolver.resolvePage(context, snapshot, text)
         val rows = page.groups.values.flatten() + page.independent
@@ -289,6 +293,64 @@ private fun resolverContract() {
     // 默认只过滤实际灰显行；开关只影响展示，不能改变权限或既有协议目录。
     fun pageRows(context: VehicleSettingsContext, evidence: VehicleSettingsSnapshot = snapshot) =
         CouiVehicleSettingResolver.resolvePage(context, evidence, text).let { it.groups.values.flatten() + it.independent }
+    val ae5 = VehicleSettingsContext(model = " ae5 ", showUnavailable = true)
+    val ae5i = ae5.copy(model = "AE5i Pro")
+    val assistValues = field(field(json("radarRcw" to 1, "radarBsd" to 0), "driverAssistSetting.laneAssist", 0),
+        "driverAssistSetting.reverseImage", 0)
+    val withoutHardware = snapshot.copy(values = assistValues, capabilities = emptyList())
+    val hardwareIds = setOf("radarBsd", "radarRcw", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage")
+    val unsupportedIds = hardwareIds + setOf("dualPower", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed",
+        "local-controller", "ckMode", "customButtonLeft", "customButtonRight", "customButtonCombination",
+        "lightEffectSetting.ecoColor")
+    for (context in listOf(ae5, ae5i)) {
+        expect(pageRows(context, withoutHardware).none { it.definition.id in unsupportedIds },
+            "unsupported AE5 hardware and other model rows are hidden even with eye enabled")
+        expect(pageRows(context, withoutHardware).any { it.definition.id == "mileageUnit" },
+            "applicable unavailable row can still be revealed")
+        expect(!resolve("radarBsd", context, withoutHardware).canEdit, "default radar value cannot grant write access")
+        expect(!resolve("driverAssistSetting.reverseImage", context, withoutHardware).canEdit, "default camera value cannot grant write access")
+    }
+    val radar = capability("RADAR_BLIND_MONITOR").put("blueToothServiceCodeList", JSONArray().put(json("functionName" to "RADAR_RCW")))
+    val withHardware = withoutHardware.copy(capabilities = listOf(radar, capability("VISUAL_ASSIST_DRIVING"), capability("REVERSE_IMAGING", setting = false)))
+    expect(pageRows(ae5, withHardware).none { it.definition.id == "radarRcw" }, "plain AE5 excludes RCW even with parent radar capability")
+    expect(!resolve("radarRcw", ae5, withHardware).canEdit, "plain AE5 cannot send RCW commands")
+    val equippedIds = pageRows(ae5i, withHardware).map { it.definition.id }
+    expect(equippedIds.containsAll(listOf("radarRcw", "radarBsd", "driverAssistSetting.laneAssist")), "AE5i variant retains explicitly supported hardware")
+    expect("driverAssistSetting.reverseImage" !in equippedIds, "explicit no-setting hardware remains hidden")
+    for (context in listOf(ae5, ae5i)) for (showUnavailable in listOf(false, true)) {
+        val filtered = CouiVehicleSettingResolver.resolvePage(context.copy(showUnavailable = showUnavailable), withHardware, text)
+        val catalog = CouiVehicleSettingCatalog
+        eq(filtered.groups.keys.toList(), catalog.orderedGroups.filter { it in filtered.groups }, "AE5 filtering preserves group order")
+        for ((group, rows) in filtered.groups) {
+            val ids = rows.map { it.definition.id }
+            val expected = catalog.visibleEntries.filter { it.group == group && it.id in ids }.map { it.id }
+            eq(ids, expected, "AE5 filtering preserves row order in " + group)
+        }
+    }
+    expect(pageRows(ae5i, withHardware.copy(capabilities = withHardware.capabilities + capability("RADAR_RCW", setting = false)))
+        .none { it.definition.id == "radarRcw" }, "direct RCW denial overrides parent")
+    expect(pageRows(ae7.copy(showUnavailable = true), withoutHardware).any { it.definition.id == "dualPower" }, "AE7 inventory remains available")
+
+    val cushionCap = listOf(capability("E_CUSHION_SENSOR"))
+    val legacySeat = snapshot.copy(capabilities = cushionCap, values = json("cushionSensor" to 1))
+    val electronicSeat = snapshot.copy(capabilities = cushionCap, values = electronicSeatValues(1, 0))
+    eq(resolve("cushionSensor", ae5i, legacySeat).raw, "1", "legacy seat uses mechanical readback")
+    val electronicRow = resolve("cushionSensor", ae5i, electronicSeat)
+    eq(electronicRow.spec.rowKey, "cushionSensor", "electronic seat preserves row ID")
+    eq(pageRows(ae5i, electronicSeat).map { it.definition.id }, pageRows(ae5i, legacySeat).map { it.definition.id },
+        "electronic seat preserves the visible row position")
+    eq(electronicRow.spec.key, "ecushionSensor", "electronic seat uses distinct property")
+    eq(electronicRow.raw, "0", "mechanical readback cannot override electronic seat")
+    expect(electronicRow.canEdit, "explicit electronic seat off enables edit")
+    expect(!resolve("cushionSensor", ae5i, electronicSeat.copy(values = electronicSeatValues(1))).canEdit,
+        "missing electronic value cannot borrow mechanical readback")
+    val notes = JSONArray().put(json("functionName" to "ecushionSensor_01", "content" to "车辆当前不可修改"))
+        .put(json("functionName" to "cushionSensor_01", "content" to "其他设置"))
+        .put(json("functionName" to "ecushionSensor_02", "content" to "车辆当前不可修改"))
+        .put(json("functionName" to "ecushionSensor_03", "content" to ""))
+    eq(CouiVehicleSettingResolver.vehicleNotes(electronicRow.spec, electronicSeatValues(1, 0).put("disabledContent", notes)),
+        listOf("车辆当前不可修改"), "setting notes are matched to the actual field and deduplicated")
+
     val availableRows = pageRows(ae7)
     val completeRows = pageRows(ae7.copy(showUnavailable = true))
     expect(availableRows.size < completeRows.size, "default hides unavailable rows")
@@ -501,6 +563,22 @@ private class SyntheticHost(var now: CouiState = syntheticState()) : CouiVehicle
 private suspend fun serviceContract() {
     val before = json("mileageUnit" to 1); val after = json("mileageUnit" to 2)
     val write = pending(before = before)
+    val seatBefore = electronicSeatValues(1, 0)
+    val electronicSeat = CouiVehicleSettingResolver.withReadbackField(spec("cushionSensor"), seatBefore)
+    val seatWrite = pending(electronicSeat, "1", seatBefore)
+    run {
+        val host = SyntheticHost(); host.read(seatBefore); host.write(); host.read(electronicSeatValues(0, 1)); host.execute(seatWrite)
+        eq(host.writes.single().optString("commond"), "66", "electronic seat uses the verified command")
+        eq(host.finalStatus(), "cv_verified", "electronic seat confirms from its own readback")
+    }
+    run {
+        val host = SyntheticHost(); host.read(json("cushionSensor" to 0, "ecushionSensor" to 0)); host.execute(seatWrite)
+        expect(host.writes.isEmpty(), "changed seat generation invalidates the pending action")
+    }
+    run {
+        val host = SyntheticHost(); host.read(seatBefore); host.write(); repeat(3) { host.read(electronicSeatValues(1, 0)) }; host.execute(seatWrite)
+        eq(host.finalStatus(), "cv_toast_not_applied", "mechanical seat value cannot verify electronic write")
+    }
     for ((reason, changed) in identityChanges(syntheticState())) {
         val host = SyntheticHost(changed); host.execute(write)
         expect(host.calls.isEmpty(), "stale before execute sends nothing " + reason)

@@ -128,7 +128,8 @@ internal class CouiVehicleSettingsService(
                 host.updateValues(before.obj()); host.status(host.text(R.string.cvs_speed_not_applicable)); return
             }
             val currentSpecValue = CouiVehicleSettingActions.comparisonValue(before.obj(), write.setting)
-            if (currentSpecValue != write.before) {
+            if (currentSpecValue != write.before ||
+                CouiVehicleSettingResolver.withReadbackField(write.setting, before.obj()).key != write.setting.key) {
                 host.updateValues(before.obj()); host.status(host.text(R.string.cv_current_changed)); return
             }
             if (!host.validIdentity(write) || !host.supported(write.setting)) {
@@ -174,11 +175,12 @@ internal class CouiVehicleSettingsService(
                 val snapshot = read.data
                 if (read.ok && snapshot is JSONObject) {
                     host.updateValues(snapshot)
-                    verified = targets.all { (key, want) ->
-                        val actual = if (write.setting.bodyKind.startsWith("speed:"))
-                            CouiTireSpeedPolicy.currentSpeed(snapshot.opt(key)) else snapshot.vehicleSettingValue(key)
-                        actual == want
-                    }
+                    verified = CouiVehicleSettingResolver.withReadbackField(write.setting, snapshot).key == write.setting.key &&
+                        targets.all { (key, want) ->
+                            val actual = if (write.setting.bodyKind.startsWith("speed:"))
+                                CouiTireSpeedPolicy.currentSpeed(snapshot.opt(key)) else snapshot.vehicleSettingValue(key)
+                            actual == want
+                        }
                     sideChanges = observed.filter { before.obj().vehicleSettingValue(it) != snapshot.vehicleSettingValue(it) }
                 }
                 if (verified) break

@@ -9,6 +9,8 @@
     <string name="chf_duration_hours">%1$d 小时</string>
     <string name="chf_duration_hours_minutes">%1$d 小时 %2$d 分</string>
     <string name="chf_anomaly_offline">车辆离线</string>
+    <string name="chf_anomaly_status">异常</string>
+    <string name="chf_anomaly_battery_removed">电池已拔出</string>
     <string name="chf_anomaly_low_battery">电量低于 20%</string>
     <string name="chf_anomaly_seat">坐垫未锁</string>
     <string name="chf_anomaly_tire">胎压过低</string>

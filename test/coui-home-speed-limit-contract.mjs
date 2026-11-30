@@ -11,8 +11,8 @@ import jsonStubs from './CouiMigrationJsonStubs.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 // 登录验证资源从实际 XML 生成；独立编译不依赖 Gradle 生成的 R，也不替换验证策略。
-const authResources = [...readFileSync(path.join(root,
- 'app-shell/webnext/src/main/res/values/strings_coui_auth_performance.xml'), 'utf8')
+const authResources = [...['strings_coui_auth_performance.xml', 'strings_coui_repository.xml'].map(name =>
+ readFileSync(path.join(root, 'app-shell/webnext/src/main/res/values', name), 'utf8')).join('\n')
  .matchAll(/<string\s+name="([^"]+)"/g)].map(([_, key], index) => `const val ${key}=${1000 + index}`).join(';');
 const pkg = 'io/github/lswlc33/zeehowebnext';
 // 确认调用来自生产弹层按钮；不执行 Compose，也不重复三击判定策略。
@@ -44,7 +44,8 @@ function jar(group, artifact, version) {
  throw Error('Missing local jar: '+artifact);
 }
 const javaHome = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const java = path.join(javaHome,'bin/java.exe'), javac = path.join(javaHome,'bin/javac.exe');
+const executable = name => path.join(javaHome, 'bin', name + (process.platform === 'win32' ? '.exe' : ''));
+const java = executable('java'), javac = executable('javac');
 const sdk = process.env.NATIVE_ANDROID_JAR || 'E:/Android/Sdk/platforms/android-37.0/android.jar';
 for (const file of [java,javac,sdk]) assert.ok(existsSync(file),'Missing local dependency: '+file);
 const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
@@ -92,7 +93,7 @@ const boundaries = put('HomeSpeedLimitBoundaries.kt',String.raw`package io.githu
 import android.content.Context
 import org.json.JSONObject
 internal class CouiApi : CouiTransport {
- data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false)
+ data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false,val observation:CouiRequestObservation?=null,val sideEffect:Boolean=false)
  override suspend fun execute(request:Request):CouiReply=error("真实网络被禁用：必须注入离线 CouiTransport")
 }
 internal object BuildConfig {const val DEBUG=true}
@@ -106,6 +107,9 @@ internal object ApiClient {
 internal class CouiMigrationFailure(val reason:String):Exception(reason)
 internal data class CouiMigrationPlan(val accounts:List<CouiAccount>,val active:String,val selectedVin:String)
 internal class CouiMigrationReport
+internal object CouiFullMigration {
+ fun mergeSelection(plan:CouiMigrationPlan,merged:CouiAccountStorage.MigrationMerge)=merged
+}
 internal object CouiMigrationStore {
  fun recover(c:Context){}
  fun apply(c:Context,p:CouiMigrationPlan,s:CouiAccountStorage.Snapshot,ids:Map<String,String>,storage:CouiAccountStorage)=CouiMigrationReport()
@@ -114,7 +118,14 @@ internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<C
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
 internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
-internal object NativeStore {class Session; fun snapshot(c:Context)=Session(); fun updateSessionV2(c:Context,doc:JSONObject){}}
+internal object NativeStore {
+ class Session(val accountId:String="",val token:String="",val uid:String="",val vehicleAccountId:String="",val vehicleToken:String="",val vehicleUid:String="")
+ fun snapshot(c:Context)=Session()
+ fun vehicleSession(c:Context,vin:String):Session?=null
+ fun updateSessionV2(c:Context,doc:JSONObject){}
+ fun <T> retentionLocked(c:Context,operation:java.util.concurrent.Callable<T>):T=operation.call()
+ fun revokeRemovedAccount(c:Context,id:String){}
+}
 internal object AccountPool {const val KEY="fixture_accounts"}
 internal object PanelStore {
  data class ReadState(val available:Boolean,val value:String?)
@@ -123,13 +134,14 @@ internal object PanelStore {
  fun get(c:Context,key:String):String?=docs[c]?.get(key)
  fun put(c:Context,key:String,value:String):Boolean {docs.getOrPut(c){mutableMapOf()}[key]=value;return true}
 }
-internal object AppLog {fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}}
+internal object AppLog {class Scope;fun account(c:Context,id:String,label:String,source:String)=Scope();fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}}
+internal object CouiNetworkLog {fun request(scope:AppLog.Scope,endpoint:CouiEndpoint)=object:CouiRequestObservation{}}
 internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:Int)=n in 0..255}
 `);
 const capturedIdentity = put('HomeSpeedLimitCapturedIdentity.kt', 'package io.github.lswlc33.zeehowebnext\n\n' + homeIdentity.replace('private fun homeIdentity', 'internal fun speedLimitCapturedIdentity'));
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
-const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
- 'CouiRepository.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiAccountNamePolicy.kt',
+ 'CouiRepository.kt','CouiVehicleAlerts.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,capturedIdentity,path.join(root,'test/CouiHomeSpeedLimitContract.kt')]},

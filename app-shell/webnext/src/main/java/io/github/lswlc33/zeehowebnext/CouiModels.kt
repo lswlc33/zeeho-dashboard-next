@@ -49,6 +49,10 @@ data class CouiReply(
     fun array(): JSONArray = data as? JSONArray ?: JSONArray()
 }
 
+data class CouiBatteryAlert(val removedAt: Long = 0L, val reportedAt: Long = 0L) {
+    val isRemoved: Boolean get() = removedAt > 0L && removedAt >= reportedAt
+}
+
 data class CouiState(
     val accounts: List<CouiAccount> = emptyList(),
     val currentAccountId: String = "",
@@ -65,6 +69,7 @@ data class CouiState(
     val vehicleListRefreshing: Boolean = false,
     val selectedVehicleAccountId: String = "",
     val accountsLoaded: Boolean = false,
+    val batteryAlerts: Map<String, CouiBatteryAlert> = emptyMap(),
 ) {
     val account: CouiAccount? get() = accounts.firstOrNull { it.id == currentAccountId }
     val vehicle: CouiVehicle? get() = vehicles.firstOrNull {

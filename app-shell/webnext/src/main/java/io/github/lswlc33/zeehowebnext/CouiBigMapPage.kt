@@ -17,6 +17,7 @@ import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -456,7 +458,11 @@ fun CouiBigMapPage(
                                 BasicComponent(
                                     title = stringResource(provider.titleRes),
                                     startAction = {
-                                        Icon(COUIIcons.Location, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
+                                        Image(
+                                            painter = painterResource(provider.iconRes),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(24.dp).clip(RoundedCornerShape(5.dp)),
+                                        )
                                     },
                                     onClick = {
                                         navigation = null
@@ -802,13 +808,13 @@ private fun MapSmallButton(text: String, onClick: () -> Unit) {
 // ---------------------------------------------------------------------------
 
 private data class MapNavigationTarget(val point: MapLatLng, val address: String, val identity: List<String>)
-private data class MapNavigationProvider(val key: String, val titleRes: Int)
+private data class MapNavigationProvider(val key: String, val titleRes: Int, val iconRes: Int)
 
 private val mapNavigationProviders = listOf(
-    MapNavigationProvider("amap", R.string.map_nav_amap),
-    MapNavigationProvider("baidu", R.string.map_nav_baidu),
-    MapNavigationProvider("tencent", R.string.map_nav_tencent),
-    MapNavigationProvider("google", R.string.map_nav_google),
+    MapNavigationProvider("amap", R.string.map_nav_amap, R.drawable.map_nav_amap),
+    MapNavigationProvider("baidu", R.string.map_nav_baidu, R.drawable.map_nav_baidu),
+    MapNavigationProvider("tencent", R.string.map_nav_tencent, R.drawable.map_nav_tencent),
+    MapNavigationProvider("google", R.string.map_nav_google, R.drawable.map_nav_google),
 )
 
 /**

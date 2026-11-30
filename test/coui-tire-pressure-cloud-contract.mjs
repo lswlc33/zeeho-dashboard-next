@@ -64,7 +64,7 @@ try {
   // Preserve complete actual validateBody and endpoint registries. Only unrelated command validation and Frame storage are boundaries.
   const boundary = path.join(temp, 'TireRepositoryBoundary.kt');
   writeFileSync(boundary, 'package io.github.lswlc33.zeehowebnext\nimport org.json.JSONObject\nimport org.json.JSONArray\n' +
-    between(models, 'data class CouiReply(', 'data class CouiState(') + '\n' +
+    between(models, 'interface CouiRequestObservation', 'data class CouiBatteryAlert(') + '\n' +
     'internal object TireRepositoryBoundary {\n' +
     ' private data class Vehicle(val vin: String)\n private data class Frame(val vehicle: Vehicle?)\n' +
     ' private fun validSetting(command: String, parameter: String) = false\n' +

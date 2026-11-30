@@ -121,6 +121,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Email
 import io.github.suqi8.coui.kmp.icon.extended.Theme
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.widthIn
@@ -424,7 +425,9 @@ fun CouiHomePage(
     }
     // 各页与消息面板共用车辆 + 壁纸未读总数；未核对完时保留消息入口，暂不显示数字。
     val unreadCount = couiVisibleMessageUnread(state)
-    val anomalyCount = homeAnomalies(home, state, seatVisibility.hidesStatus).size
+    val batteryRemoved = vehicle?.let { it.ownerAccountId == state.currentAccountId && state.batteryAlerts[it.vin]?.isRemoved == true } == true
+    val anomalyItems = homeAnomalies(home, state, seatVisibility.hidesStatus, batteryRemoved)
+    val anomalyCount = anomalyItems.size
     // 只为实际出现的动作预留空间，车名尽量展开，且不会覆盖通知按钮。
     // 尺寸跟随 COUI 组件常量，不能把 40dp 按钮误算成 48dp。
     val actionSlots = if (preview != null) 1 else 3 + (if (anomalyCount > 0) 1 else 0)
@@ -533,12 +536,12 @@ fun CouiHomePage(
             // 拖动条 + 可拖拽 + 嵌套滚动 + 材质描边，全部按 COUI 17 面板规格。
             CouiBottomSheet(
                 show = alertSheet,
-                // 这颗图标由「车辆异常」触发（离线/低电量/坐垫/胎压），标题不能写成「数据更新延迟」。
+                // 这颗图标由「车辆异常」触发（离线/拔电/低电量/坐垫/胎压），标题不能写成「数据更新延迟」。
                 title = stringResource(R.string.chf_vehicle_anomalies),
                 onDismiss = { alertSheet = false },
             ) {
                 // 原版「数据更新延迟 / 异常」面板：逐项列出当前异常与数据新鲜度。
-                val items = homeAnomalies(home, state, seatVisibility.hidesStatus)
+                val items = anomalyItems
                 if (items.isEmpty()) {
                     Text(stringResource(R.string.home_alert_none), style = COUITheme.textStyles.bodyM,
                         color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
@@ -834,15 +837,23 @@ fun CouiHomePage(
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HomeStatusTag(text = stringResource(when (onlineRaw) {
-                                "1", "true", "online" -> R.string.home_online
-                                "0", "false", "offline" -> R.string.home_offline
-                                else -> R.string.home_unknown
-                            }), tone = when (onlineRaw) {
-                                "1", "true", "online" -> HomeTagTone.Safe
-                                "0", "false", "offline" -> HomeTagTone.Warn
-                                else -> HomeTagTone.Neutral
-                            })
+                            if (anomalyItems.isNotEmpty() && preview == null) {
+                                HomeStatusTag(
+                                    text = stringResource(R.string.chf_anomaly_status),
+                                    tone = HomeTagTone.Warn,
+                                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { alertSheet = true },
+                                )
+                            } else {
+                                HomeStatusTag(text = stringResource(when (onlineRaw) {
+                                    "1", "true", "online" -> R.string.home_online
+                                    "0", "false", "offline" -> R.string.home_offline
+                                    else -> R.string.home_unknown
+                                }), tone = when (onlineRaw) {
+                                    "1", "true", "online" -> HomeTagTone.Safe
+                                    "0", "false", "offline" -> HomeTagTone.Warn
+                                    else -> HomeTagTone.Neutral
+                                })
+                            }
                             HomeStatusTag(text = stringResource(when (chargeState) {
                                 "1" -> R.string.home_charging
                                 "0", "2" -> R.string.home_not_charging
@@ -1137,7 +1148,7 @@ private fun HomeEntranceIcon(image: ImageVector) {
 private enum class HomeTagTone { Safe, Charging, Warn, Neutral }
 
 @Composable
-private fun HomeStatusTag(text: String, tone: HomeTagTone) {
+private fun HomeStatusTag(text: String, tone: HomeTagTone, modifier: Modifier = Modifier) {
     val colors = COUITheme.colorScheme
     val container = when (tone) {
         HomeTagTone.Safe, HomeTagTone.Charging -> colors.containerThemeHalftone
@@ -1148,7 +1159,7 @@ private fun HomeStatusTag(text: String, tone: HomeTagTone) {
         HomeTagTone.Neutral -> colors.labelSecondary
         else -> colors.labelPrimary
     }
-    TagView(text = text, shape = CircleShape,
+    TagView(text = text, modifier = modifier, shape = CircleShape,
         colors = TagViewDefaults.tagViewColors(containerColor = container, contentColor = content),
         insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
 }
@@ -1529,10 +1540,11 @@ internal fun homeDuration(minutes: Double): String {
  * 数据新鲜度单独一条，绝不把「时间不明」当成异常。
  */
 @Composable
-private fun homeAnomalies(home: org.json.JSONObject, state: CouiState, hideSeatStatus: Boolean): List<String> {
+private fun homeAnomalies(home: org.json.JSONObject, state: CouiState, hideSeatStatus: Boolean, batteryRemoved: Boolean): List<String> {
     val out = mutableListOf<String>()
     val online = homeText(home, "onlineStatus").lowercase(Locale.ROOT)
     if (online in setOf("0", "false", "offline")) out += stringResource(R.string.chf_anomaly_offline)
+    if (batteryRemoved) out += stringResource(R.string.chf_anomaly_battery_removed)
     // 电量口径跟首页胶囊一致：车况里真实字段是 bmssoc（soc 是早期猜测，实测为 null），
     // 之前只读 soc 所以「电量低于 20%」永远判不出来。
     val soc = homeNumber(home, "bmssoc", "soc")
