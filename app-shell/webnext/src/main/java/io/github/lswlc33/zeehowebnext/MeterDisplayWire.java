@@ -1,0 +1,117 @@
+package io.github.lswlc33.zeehowebnext;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+
+final class MeterDisplayWire {
+    static boolean supportsCards(String version) {
+        return "WS.2.00".equals(version) || "WS.2.01".equals(version) || "WS.2.02".equals(version);
+    }
+    private static final String LEGACY_VERSION = "WS.1.99";
+
+    record Speed(String version, boolean actual) { }
+    record Card(int opacity, int count) { }
+
+    record CardRequest(char action, int value) {
+        CardRequest {
+            if (!(action == '?' && value == 0 || action == 'O' && value >= 0 && value <= 100
+                || action == 'C' && (value == 1 || value == 2))) {
+                throw new IllegalArgumentException("无效的速度卡设置");
+            }
+        }
+
+        String command() {
+            return action == '?' ? "?---" : String.format(Locale.ROOT, "%c%03d", action, value);
+        }
+    }
+
+    private static String exchange(Socket socket, String command, int responseLength) throws IOException {
+        socket.setSoTimeout(2500);
+        byte[] ascii = (command + '\n').getBytes(StandardCharsets.US_ASCII);
+        byte[] request = new byte[ascii.length + 2];
+        request[0] = (byte) 0xac;
+        request[1] = (byte) 0xed;
+        System.arraycopy(ascii, 0, request, 2, ascii.length);
+        socket.getOutputStream().write(request);
+        InputStream input = socket.getInputStream();
+        byte[] reply = new byte[responseLength];
+        for (int index = 0; index < reply.length; index++) {
+            int value = input.read();
+            if (value < 0 || value > 127) throw new IOException("仪表回执不完整");
+            reply[index] = (byte) value;
+        }
+        if (input.read() != -1) throw new IOException("仪表回执长度无效");
+        return new String(reply, StandardCharsets.US_ASCII);
+    }
+
+    static Speed exchange(Socket socket, Boolean requested) throws IOException {
+        char action = requested == null ? '?' : requested ? '1' : '0';
+        String reply = exchange(socket, "ZHSPD1" + action, "AE5I WS.2.00 0\n".length());
+        String version = reply.substring(5, 12);
+        if (!supportsCards(version) && !LEGACY_VERSION.equals(version))
+            throw new IOException("仪表车型或装机版本不匹配");
+        boolean actual = reply.equals("AE5I " + version + " 1\n");
+        if (!actual && !reply.equals("AE5I " + version + " 0\n"))
+            throw new IOException("仪表表显状态响应无效");
+        if (requested != null && actual != requested) throw new IOException("仪表未确认新的表显状态");
+        return new Speed(version, actual);
+    }
+
+    static Card exchangeCard(Socket socket, String version, CardRequest requested) throws IOException {
+        if (!supportsCards(version)) throw new IOException("仪表版本不支持速度卡设置");
+        String prefix = "AE5I " + version + " CARD ";
+        String reply = exchange(socket, "ZHCAR1" + requested.command(), prefix.length() + 6);
+        if (!reply.startsWith(prefix) || !reply.substring(prefix.length()).matches("[0-9]{3} [12]\\n"))
+            throw new IOException("仪表速度卡回执无效");
+        int opacity = Integer.parseInt(reply.substring(prefix.length(), prefix.length() + 3));
+        int count = reply.charAt(prefix.length() + 4) - '0';
+        if (opacity > 100 || requested.action == 'O' && opacity != requested.value
+            || requested.action == 'C' && count != requested.value) {
+            throw new IOException("仪表未确认新的速度卡设置");
+        }
+        return new Card(opacity, count);
+    }
+
+    static final int AUDIO_LIMIT = 200_000;
+    static final String AUDIO_VERSION = "WS.2.02";
+
+    static boolean audioReady(Socket socket) throws IOException {
+        return audio(socket, "read", new byte[0]).equals("AE5I " + AUDIO_VERSION + " AUDIO READY\n");
+    }
+
+    static boolean sendAudio(Socket socket, int slot, byte[] body) throws IOException {
+        if (slot < 1 || slot > 5 || body.length < 4 || body.length > AUDIO_LIMIT)
+            throw new IllegalArgumentException("Invalid audio slot or size");
+        String prefix = "AE5I " + AUDIO_VERSION + " AUDIO ";
+        String response = audio(socket, Integer.toString(slot), body);
+        if (response.equals(prefix + "QUEUED " + slot + "\n")) return true;
+        if (response.equals(prefix + "REJECTED\n")) return false;
+        throw new IOException("Unrecognized audio reply");
+    }
+
+    private static String audio(Socket socket, String operation, byte[] body) throws IOException {
+        socket.setSoTimeout(12_000);
+        byte[] headers = ("POST /zeehomb-display/audio/" + operation + " HTTP/1.1\r\n"
+            + "Host: 192.168.0.1:10086\r\nOrigin: https://lswlc33.github.io\r\n"
+            + "X-Zeehomb-Meter: 1\r\nConnection: close\r\nContent-Length: " + body.length + "\r\n\r\n")
+            .getBytes(StandardCharsets.US_ASCII);
+        socket.getOutputStream().write(headers);
+        if (body.length > 0) socket.getOutputStream().write(body);
+        InputStream input = socket.getInputStream();
+        ByteArrayOutputStream reply = new ByteArrayOutputStream();
+        byte[] buffer = new byte[256];
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            if (reply.size() + read > 512) throw new IOException("Audio reply too large");
+            reply.write(buffer, 0, read);
+        }
+        String value = new String(reply.toByteArray(), StandardCharsets.US_ASCII);
+        int end = value.indexOf("\r\n\r\n");
+        if (end < 0 || !value.startsWith("HTTP/1.1 200 OK\r\n")) throw new IOException("Invalid audio reply");
+        return value.substring(end + 4);
+    }
+}

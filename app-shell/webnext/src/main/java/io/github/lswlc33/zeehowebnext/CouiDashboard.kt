@@ -191,11 +191,12 @@ fun CouiDashboard(
                 id == "big_map" -> CouiBigMapPage(state, repository, onBack = { popRoute() }, modifier = modifier)
                 id == "location" -> CouiLocationPage(state, onBack = { popRoute() }, modifier = modifier)
                 id == "audio_market" -> CouiAudioMarketPage(repository, { popRoute() }, modifier)
-                id == "audio" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier, onOpenMarket = { openRoute("audio_market") })
+                id == "audio" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier,
+                    onOpenMarket = { openRoute("audio_market") }, onOpenInstrument = { openRoute("ota_push") })
                 // 默认入口只检查固件更新；本地推包工具从右上角设置进入。
                 id == "ota" -> CouiFirmwareCheckPage(repository, onBack = { popRoute() }, modifier = modifier,
                     onOpen = { openRoute(it) })
-                id == "ota_push" -> CouiMeterOtaPage(onBack = { popRoute() }, modifier = modifier,
+                id == "ota_push" -> CouiMeterOtaPage(repository, onBack = { popRoute() }, modifier = modifier,
                     onOpen = { openRoute(it) })
                 id == "ota_settings" -> CouiMeterOtaSettingsPage(onBack = { popRoute() }, modifier = modifier)
                 id == "cast" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier)

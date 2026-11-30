@@ -1,0 +1,19 @@
+<resources>
+    <string name="ae5i_instrument">AE5i instrument settings</string>
+    <string name="ae5i_detect">Read firmware and settings</string>
+    <string name="ae5i_connect">Connect to your instrument hotspot or Wi-Fi Direct group</string>
+    <string name="ae5i_unconfirmed">No confirmation. Reconnect to the instrument Wi-Fi and read the settings again.</string>
+    <string name="ae5i_restore_speed">Restore factory speed display</string>
+    <string name="ae5i_actual_speed">Show actual wheel speed</string>
+    <string name="ae5i_two_cards">Show two speed cards</string>
+    <string name="ae5i_one_card">Show one speed card</string>
+    <string name="ae5i_opacity">Speed card opacity</string>
+    <string name="ae5i_apply_opacity">Apply opacity</string>
+    <string name="ae5i_slot">Offline sound slot</string>
+    <string name="ae5i_choose_audio">Choose an MP3 (up to 200 KB)</string>
+    <string name="ae5i_confirm_display">Write this display setting to the connected instrument?</string>
+    <string name="ae5i_audio_send">Send offline sound</string>
+    <string name="ae5i_audio_confirm">Write this sound to instrument slot 000%1$d?</string>
+    <string name="ae5i_audio_queued">The instrument received the file. Check playback on the vehicle.</string>
+    <string name="ae5i_audio_rejected">The instrument rejected the audio transfer.</string>
+</resources>
