@@ -37,7 +37,13 @@ for (const id of ['customButtonLeft', 'customButtonRight', 'customButtonCombinat
 }
 has('chargePower', 'csd_invalid_value'); has('chargePower', 'csd_unknown_option');
 no('chargePower', 'csd_missing_value');
-assert.deepEqual(keys('tireBand'), new Set(['csd_tire_band_summary', 'ctsp_tire_read_failed']));
+assert.deepEqual(keys('tireBand'), new Set(['cv_tire_band_front', 'cv_tire_band_rear', 'ctsp_tire_range_value', 'ctsp_tire_read_failed', 'csd_not_loaded', 'csd_unsupported', 'csd_read_only']));
+assert.ok(!data.resources.csd_tire_band_summary, 'Old local four-parameter tire summary is no longer a row description');
+assert.deepEqual(data.resources.ctsp_tire_range_value.placeholders.zh, ['%1$.1f', '%2$.1f']);
+assert.match(row('tireBand').notes.join(' '), /不读取或回退本地偏好/);
+assert.match(row('tireBand').variants.find(v => v.key === 'ctsp_tire_read_failed').condition, /不会回退旧本地区间/);
+assert.match(row('tireBand').variants.find(v => v.key === 'csd_read_only').condition, /共享车辆/);
+assert.match(row('tireBand').variants.find(v => v.key === 'csd_unsupported').condition, /防御性组合/);
 assert.deepEqual(keys('ckMode'), new Set(['cv_ck_mode_hint']));
 assert.equal(row('local-seat-visibility').variants.length, 4);
 assert.equal(row('local-controller').variants.length, 2);

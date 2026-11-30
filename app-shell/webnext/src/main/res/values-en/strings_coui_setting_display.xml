@@ -27,4 +27,6 @@
     <string name="csd_feature_settings">Adjust vehicle features and check setting results</string>
     <string name="csd_tire_band_summary">Front %1$.1f–%2$.1f · Rear %3$.1f–%4$.1f bar</string>
     <string name="csd_speed_outside">The current speed is outside the presets. Use Custom to set it again.</string>
+    <string name="csd_show_unavailable">Show unavailable settings</string>
+    <string name="csd_hide_unavailable">Hide unavailable settings</string>
 </resources>

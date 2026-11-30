@@ -106,8 +106,8 @@ internal object CouiVehicleSettingCatalog {
         // 只使用 battery_info 的真实充电读数，不发设置请求。
         VehicleSetting(VehicleGroup.Battery, R.string.cv_charge_info, "current", emptySet(), "", VehicleControl.Value, noWrite = true, unit = "A", fromBattery = true),
 
-        // ---- 智能外设（原版只剩本机胎压区间这一项；投屏 Motoplay 已在 REMOVED_CODES 里） ----
-        VehicleSetting(VehicleGroup.Smart, R.string.cv_tire_band, "tireBand", emptySet(), "", VehicleControl.Choice, bodyKind = "tire_band"),
+        // ---- 智能外设（胎压区间从云端逐轮读取/保存；投屏 Motoplay 已移除） ----
+        VehicleSetting(VehicleGroup.Smart, R.string.cv_tire_band, "tireBand", emptySet(), "", VehicleControl.Choice, bodyKind = "tire_band", endpoint = "set_tire_sensor_setting"),
 
         // ---- 记录仪设置（EXTRA_ROWS：drivingRecorderSetting.*，云端没有写通道） ----
         VehicleSetting(VehicleGroup.Recorder, R.string.cv_recorder, "drivingRecorderSetting.privacyMode", emptySet(), "", VehicleControl.Switch, noWrite = true),
@@ -240,7 +240,7 @@ internal object CouiVehicleSettingCatalog {
         setting = setting,
         kind = when {
             setting.bodyKind in setOf("nfc", "share") -> VehicleEntryKind.Navigation
-            setting.bodyKind in setOf("tire_band", "ck_mode") -> VehicleEntryKind.LocalSetting
+            setting.bodyKind == "ck_mode" -> VehicleEntryKind.LocalSetting
             setting.noWrite -> VehicleEntryKind.ReadOnly
             else -> VehicleEntryKind.CloudSetting
         },
@@ -257,7 +257,8 @@ internal object CouiVehicleSettingCatalog {
     private fun naming(setting: VehicleSetting): VehicleEntryNaming = VehicleEntryNaming(
         value = when {
             setting.bodyKind in setOf("nfc", "share") -> VehicleValueNaming.None
-            setting.bodyKind in setOf("tire_band", "ck_mode") -> VehicleValueNaming.LocalChoice
+            setting.bodyKind == "tire_band" -> VehicleValueNaming.CloudRange
+            setting.bodyKind == "ck_mode" -> VehicleValueNaming.LocalChoice
             setting.bodyKind == "button_test" -> VehicleValueNaming.RawTestValue
             setting.noState || setting.control == VehicleControl.Switch -> VehicleValueNaming.SwitchState
             setting.control == VehicleControl.Value -> VehicleValueNaming.ReadOnly

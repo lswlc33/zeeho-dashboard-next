@@ -47,23 +47,23 @@ visibleInLayout=false 只移除页面布局，不删除定义、协议业务组�
 
 ## 规则图例（说明，不是第二套权限实现）
 
-元数据枚举来自 [Models](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingModels.kt>)，执行判断以 [Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Guard/Service](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) 为准。先检查 visibleInLayout，再应用原 visibilityRule 与运行时显隐；保留项列出的原规则不会使其重新出现。表中 modelAe7/modelJoystick/noWrite/noState 等标志仅投影原 spec。大多数不支持项**置灰而非隐藏**；自定义按键显隐仍沿用既有规则。supported/控件可打开/可编辑/实际允许发送不是同一概念。
+元数据枚举来自 [Models](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingModels.kt>)，执行判断以 [Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Guard/Service](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) 为准。先检查 visibleInLayout，再应用原 visibilityRule 与运行时显隐；保留项列出的原规则不会使其重新出现。表中 modelAe7/modelJoystick/noWrite/noState 等标志仅投影原 spec。不可用灰显行默认隐藏，顶栏眼睛按钮可展示全部；临时 busy 不改变筛选结果，自定义按键显隐仍沿用既有规则。supported/控件可打开/可编辑/实际允许发送不是同一概念。
 
 ### control-rules
 
-通用 available 为 supported 且非 loading/非 writing。Switch 还要求回读为 0/1；Choice/Palette 沿用 canEditValue；Slider 要求当前值可解析且在 spec.range 内。noState、button_test、speed 走原专用可编辑判断；noWrite 始终不编辑；管理入口 canEdit=false、canOpen=available。tire_band 与 ck_mode 的例外见 Local 图例。未知值不会补成零或成功。具体分支及 issue/explanation 见 [Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)，真实控件消费与本机保存见 [Page](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt>)。
+通用 available 为 supported 且非 loading/非 writing。Switch 还要求回读为 0/1；Choice/Palette 沿用 canEditValue；Slider 要求当前值可解析且在 spec.range 内。noState、button_test、speed 走原专用可编辑判断；noWrite 始终不编辑；管理入口 canEdit=false、canOpen=available。tire_band 见 TirePressure 图例，ck_mode 见 Local 图例。未知值不会补成零或成功。具体分支及 issue/explanation 见 [Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)，真实控件消费与本机保存见 [Page](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt>)。
 
 ### additional-entry-rules
 
-附加入口在有车时保留，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving，并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 [Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>) 的 resolvePage 与 [Page](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt>) 的附加入口渲染；这些条件不授予目标页写入权限。
+附加入口先按眼睛按钮筛选，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving，并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 [Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>) 的 resolvePage 与 [Page](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt>) 的附加入口渲染；这些条件不授予目标页写入权限。
 
 ### action-rules
 
-actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>) 复用 [Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>) 逐步计划，再由 [Guard/Service](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) 确认、身份校验及回读；noWrite、本机项和管理导航不生成设置行云端请求。电话提醒使用执行前 withdrawalStartTime/withdrawalEndTime，且不能从时段推断开关状态；无可靠状态时不冒称已回读验证。观察副作用字段不替代必须命中的核对目标。表中的 endpoint/command/version 是生产元数据引用，具体请求字段、类型、顺序与 commond 拼写以 Actions/Policy 为准。
+actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingActions.kt>) 复用 [Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>) 逐步计划，再由 [Guard/Service](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingsService.kt>) 确认、身份校验及回读；胎压由独立 CouiTirePressureService 逐轮 GET/POST 并回读，noWrite、本机项和管理导航不生成设置行云端请求。电话提醒使用执行前 withdrawalStartTime/withdrawalEndTime，且不能从时段推断开关状态；无可靠状态时不冒称已回读验证。观察副作用字段不替代必须命中的核对目标。表中的 endpoint/command/version 是生产元数据引用，具体请求字段、类型、顺序与 commond 拼写以 Actions/Policy 为准。
 
 ### visibility-vehicleselected
 
-`VehicleSelected` — 选择车辆后保留此行。能力不支持、车型不符、加载中或值缺失通常只置灰，不据此隐藏。 来源：[Catalog](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
+`VehicleSelected` — 选择车辆后按眼睛按钮筛选：默认隐藏不可用的灰显行；展示全部时保留禁用原因。已有有效回读的只读信息保留，临时加载/保存不触发行消失。 来源：[Catalog](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingCatalog.kt>)、[Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)、[Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)。
 
 ### visibility-customkey
 
@@ -91,7 +91,7 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../app-
 
 ### eligibility-local
 
-`Local` — 本机设置不产生设置行云端请求。tire_band 的 canEdit 是 supported 且非 writing（不因 loading 禁用）；ck_mode 只检查非 loading/非 writing；座桶附加行见附加入口规则。保存阶段仍验证本机身份与回执。 来源：[Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
+`Local` — 本机设置不产生设置行云端请求。ck_mode 只检查非 loading/非 writing；座桶附加行见附加入口规则。保存阶段仍验证本机身份与回执。 来源：[Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
 
 ### eligibility-speed
 
@@ -112,6 +112,10 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../app-
 ### eligibility-chargepower
 
 `ChargePower` — supported 为当前功率值非空，或匹配能力中任一 isSupport == true；不额外因 isSupportSetting 或另一条拒绝能力收紧。canEditValue 允许从可信档位选择首个值，未知/加载中不会伪造当前值。 来源：[Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
+
+### eligibility-tirepressure
+
+`TirePressure` — 逐轮取得本车云端胎压配置才支持；demo 不借用默认值，shared 仅查看。canOpen 使用 available，canEdit 还拒绝 shared/demo；传感器身份、范围及保存回读由独立胎压 Policy/Service 核验。 来源：[Resolver](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingResolver.kt>)、[Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>)。
 
 ### options-declared
 
@@ -247,7 +251,7 @@ actionRef 仅引用操作，不执行网络。云端请求由 [Actions](<../app-
 
 | 稳定 ID | 中文 | English | 展示组 / 原业务组 / 类型 / 位置 | 原可见规则 | 可用 / 禁用条件 | 选项来源 / 命名 | action / 实现 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `tireBand` | [胎压警戒区间](<../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L40>) | [Tire pressure band](<../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L23>) | 展示组 `Smart`; `LocalSetting`; `Setting`; visibleInLayout=`true` | [`VehicleSelected`](#visibility-vehicleselected) | [`Local`](#eligibility-local); [控件门禁](#control-rules) `Choice` | [`Declared`](#options-declared); `LocalChoice/DeclaredResource` | `LocalSetting`; `tire_band`; [本机存储/编辑](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/ui/CouiVehicleSettingsPage.kt>); [Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt>) |
+| `tireBand` | [胎压警戒区间](<../app-shell/webnext/src/main/res/values/strings_coui_vehicle.xml#L40>) | [Tire pressure band](<../app-shell/webnext/src/main/res/values-en/strings_coui_vehicle.xml#L23>) | 展示组 `Smart`; `CloudSetting`; `Setting`; visibleInLayout=`true` | [`VehicleSelected`](#visibility-vehicleselected) | [`TirePressure`](#eligibility-tirepressure); [控件门禁](#control-rules) `Choice` | [`Declared`](#options-declared); `CloudRange/DeclaredResource` | `TirePressureWrite`; settingKey=`tireBand`; endpoint=`set_tire_sensor_setting`; [胎压 Policy](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiTirePressurePolicy.kt>); [逐轮读写/回读](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiTirePressureService.kt>) |
 | `local-external-device` | [连接外部设备](<../app-shell/webnext/src/main/res/values/strings_coui_external.xml#L3>) | [Connect external device](<../app-shell/webnext/src/main/res/values-en/strings_coui_external.xml#L3>) | 展示组 `Smart`; `Navigation`; `Append`; visibleInLayout=`true` | [`ExternalDeviceFallback`](#visibility-externaldevicefallback) | [`Navigation`](#eligibility-navigation); [附加入口门禁](#additional-entry-rules) | [`Declared`](#options-declared); `None/DeclaredResource` | `Navigation`; → `external_devices`; [CouiExternalDevicesPage.kt](<../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiExternalDevicesPage.kt>) |
 
 ### 独立入口

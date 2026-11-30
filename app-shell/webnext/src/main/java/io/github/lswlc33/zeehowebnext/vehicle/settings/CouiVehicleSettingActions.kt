@@ -13,7 +13,7 @@ internal object CouiVehicleSettingActions {
     fun requests(spec: VehicleSetting, value: String, vin: String, before: JSONObject): List<VehicleSettingRequest> {
         if (spec.noWrite) return emptyList()
         return when (spec.bodyKind) {
-            // 本机偏好与管理入口没有设置行的云端写入。
+            // 胎压由 CouiTirePressureService 逐轮读写；本机偏好和管理入口也不走通用指令。
             "tire_band", "ck_mode", "nfc", "share" -> emptyList()
             "volume" -> listOf(VehicleSettingRequest("set_sound_size",
                 JSONObject().put("size", value.toInt()).put("vcu", vin)))

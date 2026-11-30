@@ -29,7 +29,7 @@ const navigationFiles = {
 // Human-readable rule legend only. Permission decisions remain in the production Resolver/Guard.
 const legends = {
   visibility: {
-    VehicleSelected: '选择车辆后保留此行。能力不支持、车型不符、加载中或值缺失通常只置灰，不据此隐藏。',
+    VehicleSelected: '选择车辆后按眼睛按钮筛选：默认隐藏不可用的灰显行；展示全部时保留禁用原因。已有有效回读的只读信息保留，临时加载/保存不触发行消失。',
     CustomKey: '沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，buttonTest 始终保留，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。',
     Independent: '选择车辆后显示独立卡片，不属于分组行数；仍计入 PageModel.visibleCount。',
     ExternalDeviceFallback: '有车时在目录指定分组内；无车时 Page 的专用布局保留外设入口。无车专用布局不在 resolvePage 返回的计数中。',
@@ -38,7 +38,8 @@ const legends = {
     Speed: '速度分支先于 demo：拒绝 demo/shared；须通过现有 modeTopSpeedSupported（型号非空且不含 i/I、明确支持、每档有效回读），并有 speedReadValid 的成功读取证据。不能用其它档位成功放行本档。',
     Management: 'NFC/分享管理入口无可靠设置值：按 managementPanelSupported 检查 shared 与已报告 isSupport；能力缺项不等于拒绝，明确全部 false 禁用。demo 的 supported 早退仍保留，目标页继续执行自身门禁。',
     RearCollision: 'RCW 直报 RADAR_RCW 存在时只以其 isSupport == true 返回；不存在时才检查 RADAR_BLIND_MONITOR 及其名为 RADAR_RCW 的子项。未新增 supportParents 兜底或更严格的设置标志条件。',
-    Local: '本机设置不产生设置行云端请求。tire_band 的 canEdit 是 supported 且非 writing（不因 loading 禁用）；ck_mode 只检查非 loading/非 writing；座桶附加行见附加入口规则。保存阶段仍验证本机身份与回执。',
+    Local: '本机设置不产生设置行云端请求。ck_mode 只检查非 loading/非 writing；座桶附加行见附加入口规则。保存阶段仍验证本机身份与回执。',
+    TirePressure: '逐轮取得本车云端胎压配置才支持；demo 不借用默认值，shared 仅查看。canOpen 使用 available，canEdit 还拒绝 shared/demo；传感器身份、范围及保存回读由独立胎压 Policy/Service 核验。',
     ReadOnly: 'noWrite 永不编辑/发送设置请求。有能力码时按现有非明确拒绝能力判断；无能力码时须有非空回读。demo 与车型门禁保留原先的早退顺序；界面只读展示不等于可编辑。',
     ChargePower: 'supported 为当前功率值非空，或匹配能力中任一 isSupport == true；不额外因 isSupportSetting 或另一条拒绝能力收紧。canEditValue 允许从可信档位选择首个值，未知/加载中不会伪造当前值。',
     Nitro: '未报告 NITRO 能力时以当前值非空判断；已报告时沿用普通 Capability 分支。仍受原车型/控件与 busy 门禁约束。',
@@ -197,6 +198,9 @@ function actionDescription(entry, sourceDir) {
     parts.push(...navigationFiles[action.destination].map(file => sourceLink(path.join(packageDir, file))));
   } else if (action.kind === 'LocalSetting') {
     parts.push(inline(action.localKey), sourceLink(ui, '本机存储/编辑'), sourceLink(domain('CouiVehicleSettingPolicy.kt'), 'Policy'));
+  } else if (action.kind === 'TirePressureWrite') {
+    parts.push('settingKey=' + inline(action.settingKey), 'endpoint=' + inline(action.endpoint),
+      sourceLink(domain('CouiTirePressurePolicy.kt'), '胎压 Policy'), sourceLink(domain('CouiTirePressureService.kt'), '逐轮读写/回读'));
   } else if (action.kind === 'ReadOnly') {
     parts.push(inline(action.settingKey), sourceLink(domain('CouiVehicleSettingResolver.kt'), 'Resolver'), sourceLink(ui, '只读展示'));
   } else {
@@ -263,14 +267,14 @@ export function renderIndex(entries, { sourceDir = defaultSourceDir, resources =
     '旧页面 Key 的手写 extraEntries 仅补座桶行，漏算实际已渲染的感应解锁入口。现在从同一生产分组列表计数：Key 静态共 ' +
       visibleEntries.filter(entry => entry.group === 'Key').length + ' 个展示行，包含其附加入口；徽标与页面共用解析后的行列表，布局调整后的数量仍由目录计算，不修改可用性。',
     '## 规则图例（说明，不是第二套权限实现）',
-    '元数据枚举来自 ' + models + '，执行判断以 ' + resolver + '、' + policy + '、' + service + ' 为准。先检查 visibleInLayout，再应用原 visibilityRule 与运行时显隐；保留项列出的原规则不会使其重新出现。表中 modelAe7/modelJoystick/noWrite/noState 等标志仅投影原 spec。大多数不支持项**置灰而非隐藏**；自定义按键显隐仍沿用既有规则。supported/控件可打开/可编辑/实际允许发送不是同一概念。',
+    '元数据枚举来自 ' + models + '，执行判断以 ' + resolver + '、' + policy + '、' + service + ' 为准。先检查 visibleInLayout，再应用原 visibilityRule 与运行时显隐；保留项列出的原规则不会使其重新出现。表中 modelAe7/modelJoystick/noWrite/noState 等标志仅投影原 spec。不可用灰显行默认隐藏，顶栏眼睛按钮可展示全部；临时 busy 不改变筛选结果，自定义按键显隐仍沿用既有规则。supported/控件可打开/可编辑/实际允许发送不是同一概念。',
     '### control-rules',
-    '通用 available 为 supported 且非 loading/非 writing。Switch 还要求回读为 0/1；Choice/Palette 沿用 canEditValue；Slider 要求当前值可解析且在 spec.range 内。noState、button_test、speed 走原专用可编辑判断；noWrite 始终不编辑；管理入口 canEdit=false、canOpen=available。tire_band 与 ck_mode 的例外见 Local 图例。未知值不会补成零或成功。具体分支及 issue/explanation 见 ' + resolver + '，真实控件消费与本机保存见 ' + page + '。',
+    '通用 available 为 supported 且非 loading/非 writing。Switch 还要求回读为 0/1；Choice/Palette 沿用 canEditValue；Slider 要求当前值可解析且在 spec.range 内。noState、button_test、speed 走原专用可编辑判断；noWrite 始终不编辑；管理入口 canEdit=false、canOpen=available。tire_band 见 TirePressure 图例，ck_mode 见 Local 图例。未知值不会补成零或成功。具体分支及 issue/explanation 见 ' + resolver + '，真实控件消费与本机保存见 ' + page + '。',
     '### additional-entry-rules',
-    '附加入口在有车时保留，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving，并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 ' + resolver + ' 的 resolvePage 与 ' + page + ' 的附加入口渲染；这些条件不授予目标页写入权限。',
+    '附加入口先按眼睛按钮筛选，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving，并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 ' + resolver + ' 的 resolvePage 与 ' + page + ' 的附加入口渲染；这些条件不授予目标页写入权限。',
     '### action-rules',
     'actionRef 仅引用操作，不执行网络。云端请求由 ' + actions + ' 复用 ' + policy + ' 逐步计划，再由 ' + service +
-      ' 确认、身份校验及回读；noWrite、本机项和管理导航不生成设置行云端请求。电话提醒使用执行前 withdrawalStartTime/withdrawalEndTime，且不能从时段推断开关状态；无可靠状态时不冒称已回读验证。观察副作用字段不替代必须命中的核对目标。表中的 endpoint/command/version 是生产元数据引用，具体请求字段、类型、顺序与 commond 拼写以 Actions/Policy 为准。',
+      ' 确认、身份校验及回读；胎压由独立 CouiTirePressureService 逐轮 GET/POST 并回读，noWrite、本机项和管理导航不生成设置行云端请求。电话提醒使用执行前 withdrawalStartTime/withdrawalEndTime，且不能从时段推断开关状态；无可靠状态时不冒称已回读验证。观察副作用字段不替代必须命中的核对目标。表中的 endpoint/command/version 是生产元数据引用，具体请求字段、类型、顺序与 commond 拼写以 Actions/Policy 为准。',
   ];
   for (const [type, field] of [['visibility', 'visibilityRule'], ['eligibility', 'eligibilityRule'], ['options', 'optionsRule']]) {
     for (const rule of [...new Set(entries.map(entry => entry[field]))]) {

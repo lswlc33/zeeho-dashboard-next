@@ -137,9 +137,17 @@ const entries = catalog.map(definition => {
     return entry;
   }
   if (body === 'tire_band') {
-    add('csd_tire_band_summary', 'current', '本机胎压区间已读取；四个浮点参数依次是前轮下限/上限、后轮下限/上限（bar）。', '整段描述');
-    add('ctsp_tire_read_failed', 'fallback', '读取本机胎压存储时发生异常，未取得 TireBand；未配置或格式损坏会回退默认区间，仍显示区间摘要。', '整段描述');
-    entry.notes.push('本机区间的 loaded 与 supported 固定放行；不出现通用问题句。');
+    const loaded = '已取得身份匹配的完整云端前后轮配置';
+    const labels = 'context.getString(if (it.sensor.position == 1) R.string.cv_tire_band_front';
+    add('cv_tire_band_front', 'current-front', `${loaded}；前轮数值前的轮位名称。`, '当前值标签（前轮）', pagePath, labels);
+    add('cv_tire_band_rear', 'current-rear', `${loaded}；后轮数值前的轮位名称。`, '当前值标签（后轮）', pagePath, labels);
+    add('ctsp_tire_range_value', 'current-range', `${loaded}；每轮分别使用此双参数模板：%1$.1f 为下限、%2$.1f 为上限。`, '轮内数值模板（前后轮各一次）', pagePath, '" " + context.getString(R.string.ctsp_tire_range_value');
+    add('ctsp_tire_read_failed', 'fallback', '没有身份匹配的完整云端快照，包括未加载、读取失败、缺少轮位或身份已切换；不会回退旧本地区间。', '当前值回退片段');
+    add('csd_not_loaded', 'issue', 'tireSettingsLoaded 为假；与云端读取失败回退片段拼接，优先于不支持与只读。', '互斥状态片段');
+    add('csd_unsupported', 'issue', '防御性组合：tireSettingsLoaded 为真且 demo 为真；正常演示路径不主动加载云端配置。', '互斥状态片段（防御分支）');
+    add('csd_read_only', 'issue', '非 demo、完整云端快照已加载、共享车辆；显示真实区间后追加只读提示。', '互斥状态片段');
+    entry.notes.push('区间从云端逐轮获取，不读取或回退本地偏好；前轮与后轮按顺序分别拼接「轮位名称 + 空格 + 区间模板」，两轮间以「 · 」连接，然后追加一个互斥状态。');
+    entry.notes.push('胎压行以云端快照决定 loaded/supported；共享车允许查看但不保存。demo 不主动加载；不支持文案仅保留策略的防御性已加载 demo 组合。');
     return entry;
   }
   const lithium = entry.id === 'batteryInfo';
@@ -234,6 +242,7 @@ const data = { schemaVersion: 1, generatedFrom: '当前工作树生产 Catalog�
   scopeNotes: [
     '范围是车辆设置主列表每一行的描述（summary），含全部目录定义和当前隐藏项。二级页面、弹窗正文、控件候选列表、按钮与整页错误提示不属于这些行的描述。',
     '按真实分支整理可出现的片段和参数模板；动态数字与时段无限多，保留格式占位符而不伪造实车样本。',
+    '设置页默认隐藏灰显不可用行；打开显示不可用项后可查看对应描述。目录清单仍完整保留这些分支。',
     '通用描述按「当前值 → 一个问题状态 → 附加说明」拼接；每个片段 trim、去空、去重，以「 · 」连接，最终无文本则不显示。特殊整段覆盖见各条条件。',
     '同一个 key 在多个设置中引用的是共享资源；仅文字相同但 key 不同的条目独立维护。修改共享资源还可能影响页面以外的引用，需在回填代码时审查。',
     '所有修改和删除仅保存在本浏览器草稿；删除表示不显示此片段的编辑意图，不会删除 XML 节点，不会写入源码或发送车辆操作。导出 JSON 用于备份、导入和后续回填。',

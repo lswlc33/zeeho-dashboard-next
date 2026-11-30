@@ -27,4 +27,6 @@
     <string name="csd_feature_settings">调整车辆功能与查看设置结果</string>
     <string name="csd_tire_band_summary">前轮 %1$.1f–%2$.1f · 后轮 %3$.1f–%4$.1f bar</string>
     <string name="csd_speed_outside">当前车速不在预设范围内，可在“自定义”中重新设置</string>
+    <string name="csd_show_unavailable">显示灰显设置项</string>
+    <string name="csd_hide_unavailable">隐藏灰显设置项</string>
 </resources>

@@ -1,4 +1,4 @@
-"""独立执行极速/胎压生产策略、生产存储契约；--ui 用缓存依赖编译整个车辆设置文件。"""
+"""独立执行极速/设置身份策略与本地快捷键存储契约；--ui 用缓存依赖编译整个车辆设置文件。"""
 import os
 import re
 import subprocess
@@ -79,16 +79,20 @@ assert set(re.findall(r'R.string.(ctsp_\w+)', PAGE)) <= resources[0].keys()
 assert 'RangeSliderPreference(' in PAGE
 sheet = PAGE[PAGE.index('            val tireEdit = tireBandEdit'):PAGE.index('            CouiCommonTopBarSheets(')]
 assert not re.search(r'navigationBars|WindowInsets|36\.dp', sheet), 'Shared bottom padding must not be duplicated'
-assert 'TireBandStore.write(context, edit.identity.vin, f, r)' in sheet, 'Save must use captured VIN'
+assert 'tireService.save(edit, bands)' in sheet, 'Save must use captured cloud draft'
+assert 'TireBandStore' not in PAGE and 'CouiTireSpeedPolicy.saveBands' not in PAGE, 'Tire thresholds must never use local storage'
+assert 'allowedRange = setting.minimum.toFloat()..setting.maximum.toFloat()' in sheet, 'Slider bounds must come from cloud config'
+assert 'valueRange = allowedRange' in PAGE
+assert 'tireSettingsLoaded = tireSettings?.identity == localIdentity' in PAGE
 assert 'remember(tireEdit, tireBandSheet)' in sheet, 'Reopening must discard cancelled drafts'
 assert 'if (repository.state.value.tireBandIdentity() != edit.identity) return@launch' in sheet
 assert ('CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key))' in RESOLVER and
     'CouiVehicleSettingResolver.valueOf(spec, settingSnapshot())' in PAGE), 'Per-mode raw typed readback must gate rows'
 assert ('if (speedReadValid)' in RESOLVER and 'speedReadValid = false' in PAGE and
-    re.search(r'fun settingSnapshot\(\) = VehicleSettingsSnapshot\([\s\S]*?\bspeedReadValid\)', PAGE)), 'Read failures cannot reuse an old speed'
+    re.search(r'fun settingSnapshot\(\) = VehicleSettingsSnapshot\([\s\S]*?\bspeedReadValid[,)]', PAGE)), 'Read failures cannot reuse an old speed'
 controller = (SOURCE / 'CouiControllerPage.kt').read_text(encoding='utf-8')
 assert ('CouiControllerEntry(supported = row.enabled' in PAGE and
-    '"local-controller" -> CouiVehicleSettingPolicy.controllerSupported(context.model)' in RESOLVER)
+    '"local-controller" -> CouiVehicleSettingPolicy.controllerSupported(rowContext.model)' in RESOLVER)
 assert (re.search(r'VehicleEntryDefinition\("local-controller", VehicleGroup\.Ride, R\.string\.cc_title,\s*'
     r'kind = VehicleEntryKind\.Navigation, slot = VehicleEntrySlot\.Append, destination = "controller"\)', CATALOG) and
     CATALOG.count('VehicleEntryDefinition("local-controller",') == 1 and 'definition.destination?.let(onOpen)' in PAGE)
@@ -102,9 +106,15 @@ assert controller.count('SliderPreference(') == 2 and 'OverlayDropdownPreference
 assert 'onNitro = { offerSend(2, 7, nitro = true) }' in controller, 'Nitro opens the exact preset confirmation'
 assert 'it.connectAutomatically()' in controller and 'connectReview' not in controller
 assert 'InputPreference' not in controller and 'cc_characteristics' not in controller, 'Main UI must not expose BLE setup'
-controls = [ET.parse(RES / locale / 'strings_coui_vehicle_controls.xml').getroot()
-    for locale in ('values', 'values-en')]
-control_strings = [{item.attrib['name']: item.text for item in doc.findall('string')} for doc in controls]
+control_strings = []
+for locale in ('values', 'values-en'):
+    # Row-scoped copy lives in its own resource file; Android merges the whole locale.
+    items = [item for file in sorted((RES / locale).glob('strings*.xml'))
+        for item in ET.parse(file).getroot().findall('string')
+        if item.attrib['name'].startswith('cvs_')]
+    keys = [item.attrib['name'] for item in items]
+    assert len(keys) == len(set(keys)), 'Duplicate vehicle control resource key'
+    control_strings.append({item.attrib['name']: item.text or '' for item in items})
 assert control_strings[0].keys() == control_strings[1].keys()
 assert set(re.findall(r'R[.]string[.](cvs_[a-z0-9_]+)', PAGE + RESOLVER + controller)) <= control_strings[0].keys()
 assert control_strings[0]['cvs_speed_not_applicable'] == '不适用于该车型'
@@ -142,13 +152,11 @@ interface SharedPreferences {
     interface Editor { fun putString(key: String, value: String): Editor; fun commit(): Boolean }
 }
 """, encoding='utf-8')
-    store = temp / 'ProductionTireBandStore.kt'
-    start = PAGE.index('internal object TireBandStore {')
-    end = PAGE.index('/** 官方分类标题', start)
+    store = temp / 'ProductionCkModeStore.kt'
     ck_start = PAGE.index('internal object CkModeStore {')
     ck_end = PAGE.index('/** Capability-gated COUI settings', ck_start)
     store.write_text('package io.github.lswlc33.zeehowebnext\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext\n'
-        + PAGE[start:end] + PAGE[ck_start:ck_end], encoding='utf-8')
+        + PAGE[ck_start:ck_end], encoding='utf-8')
     compile_kotlin(temp, POLICIES + [context, store, ROOT / 'test/CouiTireSpeedPolishContract.kt'], [stdlib, annotations, coroutines])
     run([str(JAVA), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp',
         os.pathsep.join(map(str, [temp / 'classes', stdlib, coroutines])), 'io.github.lswlc33.zeehowebnext.CouiTireSpeedPolishContractKt'])
