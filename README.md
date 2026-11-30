@@ -60,7 +60,7 @@ Android 应用使用独立包名 `io.github.lswlc33.zeehocoui`，可与旧版面
 
 `native-shared` 是本项目维护的共享业务模块，不是第三方库。发布安装包时还应检查最终 APK 的完整依赖及许可证声明；上表不是传递依赖的完整 SBOM。
 
-APK 的 `assets/third-party-notices/` 附带按实际 `releaseRuntimeClasspath` 核对的运行时依赖清单、许可证、NOTICE 和版权材料；独立的 [浏览器资源清单](app-shell/webnext/src/main/assets/third-party-notices/vehicle-viewer-assets.json) 记录本地 3D 运行时、内嵌依赖、原文来源和 SHA-256，不计入 Maven 组件数量。宿主静态属性、固定资源路径和版本取证见 [3D 运行时维护说明](docs/vehicle-viewer-runtime.md)。维护者可用 [Gradle 导出脚本](tools/coui-third-party-notices.init.gradle) 导出当前依赖，再执行 `node tools/coui-third-party-notices.mjs check --runtime <导出文件> --apk <安装包>` 核对清单与实际包内容；`node tools/vehicle-viewer-assets.mjs` 可离线检查浏览器资源哈希、格式及解码器初始化。变更依赖后需重新取证和复核，不能沿用旧清单。
+APK 的 `assets/third-party-notices/` 附带按实际 `releaseRuntimeClasspath` 核对的运行时依赖清单、许可证、NOTICE 和版权材料；独立的 [浏览器资源清单](app-shell/webnext/src/main/assets/third-party-notices/vehicle-viewer-assets.json) 记录本地 3D 运行时、内嵌依赖、原文来源和 SHA-256，不计入 Maven 组件数量。宿主静态属性、固定资源路径和版本取证见 [3D 运行时维护说明](docs/架构与维护/首页3D运行时.md)。维护者可用 [Gradle 导出脚本](tools/coui-third-party-notices.init.gradle) 导出当前依赖，再执行 `node tools/coui-third-party-notices.mjs check --runtime <导出文件> --apk <安装包>` 核对清单与实际包内容；`node tools/vehicle-viewer-assets.mjs` 可离线检查浏览器资源哈希、格式及解码器初始化。变更依赖后需重新取证和复核，不能沿用旧清单。
 
 ## 项目与许可
 
