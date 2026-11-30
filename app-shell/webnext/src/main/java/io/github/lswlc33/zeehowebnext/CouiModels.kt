@@ -20,6 +20,20 @@ data class CouiVehicle(
     val raw: JSONObject = JSONObject(),
 )
 
+/** Optional transport observation; no Android or logger dependency in model/fake fixtures. */
+interface CouiRequestObservation {
+    fun executing() {}
+    fun sent() {}
+    fun headers(status: Int) {}
+    fun complete(code: String, ok: Boolean, unknown: Boolean) {}
+    fun failed(reason: String) {}
+    fun cancelled() {}
+    fun timeout() {}
+    fun rejected() {}
+    fun adopted() {}
+    fun discarded() {}
+}
+
 data class CouiReply(
     val ok: Boolean = false,
     val code: String = "",
@@ -29,6 +43,7 @@ data class CouiReply(
     val auth: Boolean = false,
     val requestAt: Long = 0,
     val receivedAt: Long = 0,
+    val observation: CouiRequestObservation? = null,
 ) {
     fun obj(): JSONObject = data as? JSONObject ?: JSONObject()
     fun array(): JSONArray = data as? JSONArray ?: JSONArray()

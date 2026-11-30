@@ -112,6 +112,8 @@ public class PanelStore {
  public static int commits; public static boolean failNext;
  private static final Map<Context,Map<String,String>> values=new IdentityHashMap<>();
  public static String get(Context c,String key){return values.computeIfAbsent(c,k->new LinkedHashMap<>()).get(key);}
+ public static class ReadState { public final boolean available=true; public final String value; ReadState(String v){value=v;} }
+ public static ReadState readState(Context c,String key){return new ReadState(get(c,key));}
  public static boolean commit(Context c,String text){commits++;if(failNext){failNext=false;return false;}
   Map<String,String> data=values.computeIfAbsent(c,k->new LinkedHashMap<>());JSONObject t=new JSONObject(text);JSONObject p=t.getJSONObject("puts");
   for(Iterator<String> i=p.keys();i.hasNext();){String k=i.next();data.put(k,p.getString(k));}
@@ -131,7 +133,7 @@ public class BatteryHistory {
  put(pkg+'/ApiClient.java', 'package io.github.lswlc33.zeehowebnext; public class ApiClient { public static final String APP_ID="fixture-app",APP_SECRET="fixture-app-secret",H5_APP_ID="fixture-h5",H5_SECRET="fixture-h5-secret"; public static String unlockSecret(String vin,int flag){return "fixture";} }');
  put(pkg+'/AccountBackupCodec.java',readFileSync(path.join(source,'AccountBackupCodec.java'),'utf8'));
   put(pkg+'/FullMigrationArchive.java',readFileSync(path.join(source,'FullMigrationArchive.java'),'utf8'));
-  put(pkg+'/NativeStore.java','package io.github.lswlc33.zeehowebnext; public class NativeStore { static class Session { Session(String a,String b,String c,String d,String e,String f,String g,String h,long i,long j){} } }');
+  put(pkg+'/NativeStore.java','package io.github.lswlc33.zeehowebnext; public class NativeStore { static class Session { public String accountId="",token="",uid="",vehicleAccountId="",vehicleToken="",vehicleUid=""; Session(String a,String b,String c,String d,String e,String f,String g,String h,long i,long j){} } public static Session vehicleSession(android.content.Context c,String vin){return null;} }');
   put(pkg+'/InductiveVehicle.java','package io.github.lswlc33.zeehowebnext; public class InductiveVehicle { static void restore(org.json.JSONObject r,String a,String b,String c){} }');
   put(pkg+'/InductiveVault.java','package io.github.lswlc33.zeehowebnext; public class InductiveVault { static String prepareMigration(android.content.Context c,NativeStore.Session s,org.json.JSONObject r,java.io.File f) throws Exception { java.nio.file.Files.writeString(f.toPath(),"synthetic-resealed-vault");return "inductive-"+"b".repeat(64)+".vault"; } }');
  const charge=readFileSync(path.join(source,'ChargeLog.java'),'utf8');
@@ -143,7 +145,7 @@ public class BatteryHistory {
 }
 `);
  run(javac,['-encoding','UTF-8','-cp',[gson,sdk].join(separator),'-d',classes,...sources]);
- const kotlin=['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiMigrationStore.kt','CouiFullMigration.kt'].map(name=>path.join(source,name));
+ const kotlin=['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiMigrationStore.kt','CouiFullMigration.kt'].map(name=>path.join(source,name));
  run(java,['-cp',compiler.join(separator),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',[classes,gson,sdk,std].join(separator),'-d',classes,...kotlin,path.join(root,'test/CouiMigrationContract.kt')]);
  run(java,['-cp',[classes,gson,std].join(separator),'io.github.lswlc33.zeehowebnext.CouiMigrationContractKt',path.join(temp,'fixtures')]);
 } finally {

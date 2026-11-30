@@ -1,10 +1,11 @@
 package io.github.lswlc33.zeehowebnext
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -15,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -166,6 +168,13 @@ fun CouiVehicleSettingsPage(
     // 展开状态仍能恢复，不再「一返回就全收起重来一遍」（用户反馈的返回体验差）。
     var expandedCsv by rememberSaveable(vehicleIdentity) { mutableStateOf("") }
     var showUnavailable by rememberSaveable(vehicleIdentity) { mutableStateOf(false) }
+    var unavailableToast by remember(vehicleIdentity) { mutableStateOf<Toast?>(null) }
+    DisposableEffect(vehicleIdentity) {
+        onDispose {
+            unavailableToast?.cancel()
+            unavailableToast = null
+        }
+    }
     fun isGroupExpanded(name: String): Boolean = expandedCsv.split(',').any { it == name }
 
     val localIdentity = state.tireBandIdentity()
@@ -311,11 +320,16 @@ fun CouiVehicleSettingsPage(
     CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier,
         snackbarHostState = snackbar.takeIf { appFeedback == null },
         actions = {
-            IconButton(onClick = { showUnavailable = !showUnavailable }, enabled = state.vehicle != null,
-                material = false, backgroundColor = Color.Transparent, minWidth = 40.dp, minHeight = 40.dp) {
+            IconButton(onClick = {
+                val next = !showUnavailable
+                showUnavailable = next
+                unavailableToast?.cancel()
+                unavailableToast = Toast.makeText(context,
+                    if (next) R.string.csd_unavailable_shown else R.string.csd_unavailable_hidden,
+                    Toast.LENGTH_SHORT).also { it.show() }
+            }, enabled = state.vehicle != null) {
                 Icon(if (showUnavailable) COUIIcons.Hide else COUIIcons.Show,
-                    stringResource(if (showUnavailable) R.string.csd_hide_unavailable else R.string.csd_show_unavailable),
-                    Modifier.size(20.dp))
+                    stringResource(if (showUnavailable) R.string.csd_hide_unavailable else R.string.csd_show_unavailable))
             }
             CouiCommonTopBarActions(state = state, bar = topBar)
         },

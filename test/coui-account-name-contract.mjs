@@ -72,7 +72,7 @@ const boundaries = put('AccountNameBoundaries.kt',String.raw`package io.github.l
 import android.content.Context
 import org.json.JSONObject
 internal class CouiApi : CouiTransport {
- data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false)
+ data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false,val observation:CouiRequestObservation?=null,val sideEffect:Boolean=false)
  override suspend fun execute(request:Request)=CouiReply(code="OFFLINE")
 }
 internal object BuildConfig {const val DEBUG=true}
@@ -95,13 +95,16 @@ internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
 internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
 internal object NativeStore {
- class Session
+ class Session(val accountId:String="",val token:String="",val uid:String="",val vin:String="",val vehicleAccountId:String="",val vehicleToken:String="",val vehicleUid:String="")
  fun snapshot(c:Context)=Session()
  private val sessions=java.util.IdentityHashMap<Context,JSONObject>()
  private val updateCounts=java.util.IdentityHashMap<Context,Int>()
  fun updateCount(c:Context):Int=updateCounts[c]?:0
  fun updateSessionV2(c:Context,doc:JSONObject){updateCounts[c]=updateCount(c)+1;sessions[c]=JSONObject(doc.toString())}
  fun session(c:Context):JSONObject=sessions[c]?:JSONObject()
+ fun vehicleSession(c:Context,vin:String):Session? {val d=session(c);val rows=d.optJSONArray("vehicles")?:return null;for(i in 0 until rows.length()){val r=rows.getJSONObject(i);if(r.optString("vin")==vin)return Session(d.optString("accountId"),d.optString("token"),d.optString("uid"),vin,r.optString("accountId"),r.optString("token"),r.optString("uid"))};return null}
+ fun <T> retentionLocked(c:Context,operation:java.util.concurrent.Callable<T>):T=operation.call()
+ fun revokeRemovedAccount(c:Context,id:String){val d=JSONObject(session(c).toString());if(d.optString("accountId")==id)d.put("token","").put("uid","");val rows=d.optJSONArray("vehicles")?:org.json.JSONArray();val kept=org.json.JSONArray();for(i in 0 until rows.length()){val r=rows.getJSONObject(i);if(r.optString("accountId")!=id)kept.put(r)};d.put("vehicles",kept);if(d.optString("vehicleAccountId")==id)d.put("vehicleToken","").put("vehicleUid","");sessions[c]=d}
 }
 internal object AccountPool {const val KEY="fixture_accounts"}
 internal object PanelStore {
@@ -115,11 +118,12 @@ internal object PanelStore {
  fun readState(c:Context,key:String)=ReadState(unavailable[c]!=true,get(c,key))
  fun put(c:Context,key:String,value:String):Boolean {puts[c]=putCount(c)+1;if(unavailable[c]==true)return false;docs.getOrPut(c){mutableMapOf()}[key]=value;return true}
 }
-internal object AppLog {fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}}
+internal object AppLog {class Scope;fun account(c:Context,id:String,label:String,source:String)=Scope();fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}}
+internal object CouiNetworkLog {fun request(scope:AppLog.Scope,endpoint:CouiEndpoint)=object:CouiRequestObservation{}}
 internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:Int)=n in 0..255}
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
-const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
+const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiAccountNamePolicy.kt',
  'CouiRepository.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},

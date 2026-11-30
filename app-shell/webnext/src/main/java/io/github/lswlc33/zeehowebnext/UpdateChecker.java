@@ -281,7 +281,7 @@ public final class UpdateChecker {
             } catch (Exception failure) {
                 outcome = "failed";
                 synchronized (STATE_LOCK) {
-                    if (automatic == token && token.current()) { lastState = "idle"; Log.w(TAG, "update check failed", failure); }
+                    if (automatic == token && token.current()) { lastState = "idle"; Log.w(TAG, "update check failed"); }
                 }
             } finally {
                 RemoteSources.event(scope, "background", "app update check", "end", "failed".equals(outcome) ? "err" : "info", "outcome=" + outcome);
@@ -741,7 +741,7 @@ public final class UpdateChecker {
                 token.installUri = UpdateProvider.pin(activity, token.apk, metadata); token.check();
             } catch (Exception failure) {
                 part.delete(); if (!token.handedOff) token.apk.delete();
-                if (!token.cancelled()) { Log.w(TAG, "selected update source failed", failure); error = activity.getString(R.string.update_source_failed); }
+                if (!token.cancelled()) { Log.w(TAG, "selected update source failed"); error = activity.getString(R.string.update_source_failed); }
             }
             final String result = error;
             UI.post(() -> {
@@ -771,12 +771,15 @@ public final class UpdateChecker {
         try {
             String target = url;
             for (int redirects = 0; ; redirects++) {
-                connection = (HttpURLConnection) new URL(target).openConnection();
+                connection = observation == null
+                    ? NetworkHttp.open(new URL(target), "app_update")
+                    : (HttpURLConnection) new URL(target).openConnection();
                 // 六参旧日志夹具在收到响应头后才观察预取消；真实票据必须在发请求前拦住。
                 if (token instanceof DownloadToken || token.current()) token.bind(connection);
                 connection.setConnectTimeout(15000); connection.setReadTimeout(30000); connection.setInstanceFollowRedirects(false);
                 connection.setRequestProperty("User-Agent", "ZeehoWebNext/" + versionName(activity));
                 connection.setRequestProperty("Cache-Control", "no-cache"); connection.setRequestProperty("Accept-Encoding", "identity");
+                if (observation != null) observation.sent();
                 status = connection.getResponseCode(); RemoteSources.logHeaders(observation, status);
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     if (redirects >= 5) throw new IOException("too many redirects");

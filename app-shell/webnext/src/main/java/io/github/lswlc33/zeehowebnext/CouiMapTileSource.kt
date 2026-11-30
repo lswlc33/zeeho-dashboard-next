@@ -25,8 +25,10 @@ internal suspend fun couiMapSourceTile(request: CouiMapTileRequest): Bitmap? {
                     continuation.invokeOnCancellation { connection?.disconnect() }
                     try {
                         val sub = (request.x + request.y) % 4 + 1
-                        connection = URL("https://webrd0$sub.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=${request.x}&y=${request.y}&z=${request.z}")
-                            .openConnection() as HttpURLConnection
+                        connection = NetworkHttp.open(
+                            URL("https://webrd0$sub.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=${request.x}&y=${request.y}&z=${request.z}"),
+                            "map_tiles",
+                        )
                         connection.instanceFollowRedirects = false
                         connection.connectTimeout = 8_000
                         connection.readTimeout = 8_000

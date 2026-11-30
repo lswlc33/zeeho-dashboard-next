@@ -661,7 +661,10 @@ private class MediaPreviewPlayer {
         val previous = player
         player = null
         playingId = ""
-        if (previous != null) { runCatching { previous.stop() }; runCatching { previous.release() } }
+        if (previous != null) {
+            runCatching { previous.stop() }; runCatching { previous.release() }
+            AppLog.networkPlatform(null, "audio_preview", "stop")
+        }
     }
     fun play(audio: MediaAudio, onError: () -> Unit) {
         stop()
@@ -670,10 +673,31 @@ private class MediaPreviewPlayer {
         val next = MediaPlayer()
         player = next
         playingId = audio.id
-        next.setOnPreparedListener { if (player === next) runCatching { next.start() }.onFailure { stop(); onError() } }
+        AppLog.networkPlatform(null, "audio_preview", "start")
+        next.setOnPreparedListener {
+            if (player === next) runCatching {
+                next.start()
+                AppLog.networkPlatform(null, "audio_preview", "ready")
+            }.onFailure {
+                AppLog.networkPlatform(null, "audio_preview", "error")
+                stop(); onError()
+            }
+        }
         next.setOnCompletionListener { if (player === next) stop() }
-        next.setOnErrorListener { _, _, _ -> if (player === next) { stop(); onError() }; true }
+        next.setOnErrorListener { _, _, _ ->
+            if (player === next) {
+                AppLog.networkPlatform(null, "audio_preview", "error")
+                stop(); onError()
+            }
+            true
+        }
         try { next.setDataSource(audio.url); next.prepareAsync() }
-        catch (_: Exception) { if (player === next) stop(); onError() }
+        catch (_: Exception) {
+            if (player === next) {
+                AppLog.networkPlatform(null, "audio_preview", "error")
+                stop()
+            }
+            onError()
+        }
     }
 }

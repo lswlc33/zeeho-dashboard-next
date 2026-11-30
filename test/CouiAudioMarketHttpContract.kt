@@ -20,15 +20,26 @@ private fun audioHttpCheck(value: Boolean, label: String) {
     audioHttpChecks++
     if (!value) audioHttpFailures += label
 }
+private fun audioHttpLifecycle(before: Int, alias: String, readFailed: Boolean) {
+    audioHttpCheck(AppLog.networkRequests.size == before + 1, "one fixed-alias request is created")
+    val log = AppLog.networkRequests.last()
+    audioHttpCheck(log.alias == alias && log.method == "GET", "only the fixed endpoint alias and method reach the journal")
+    audioHttpCheck(log.terminalCount == 1 && log.phase == if (readFailed) "failed" else "complete", "one lifecycle terminal survives close and disconnect")
+    audioHttpCheck(!log.adopted && (readFailed || log.businessUnknown), "transport completion does not claim business adoption")
+}
 private fun audioHttpHidden(fixture: AudioHttpFixture): Set<String>? {
     audioHttpFixture = fixture
+    val before = AppLog.networkRequests.size
     val result = fetchAudioHidden()
+    audioHttpLifecycle(before, "audio_market_hidden", fixture.failOnRead)
     audioHttpCheck(fixture.disconnected == 1, "hidden connection closes exactly once")
     return result
 }
 private fun audioHttpDownload(fixture: AudioHttpFixture, url: String = "https://synthetic.invalid/tone.mp3"): MarketAudioDownloader.Download {
     audioHttpFixture = fixture
+    val before = AppLog.networkRequests.size
     val result = MarketAudioDownloader.download(Context(), JSONObject().put("url", url))
+    audioHttpLifecycle(before, "audio_market", fixture.failOnRead)
     audioHttpCheck(fixture.disconnected == 1, "download connection closes exactly once")
     return result
 }
@@ -113,6 +124,33 @@ fun main() {
     audioHttpCheck(audioHttpDownload(unreadable) == MarketAudioDownloader.Download.Failed && unreadable.closed == 1, "audio read failure closes its stream")
     val transcode = AudioHttpFixture(ByteArray(CouiAudioUpload.MAX_BYTES + 1))
     audioHttpCheck(audioHttpDownload(transcode) is MarketAudioDownloader.Download.Ok && transcode.closed == 1, "transcoding path still closes the source")
+    val beforePreview = AppLog.networkRequests.size
+    AppLog.platformEvents.clear()
+    val previewScope = AppLog.application(null, "synthetic-preview")
+    val preview = MarketAudioPreviewLog(previewScope)
+    preview.ready(); preview.ready(); preview.stop(); preview.stop(); preview.error(); preview.ready()
+    audioHttpCheck(AppLog.platformEvents.map { it.stage } == listOf("start", "ready", "stop"),
+        "prepared playback emits one ready and terminal platform stop")
+    AppLog.platformEvents.clear()
+    val failedPreview = MarketAudioPreviewLog(previewScope)
+    failedPreview.error(); failedPreview.error(); failedPreview.stop(); failedPreview.ready()
+    audioHttpCheck(AppLog.platformEvents.map { it.stage } == listOf("start", "error"),
+        "setup or player error ends platform session once without later ready or stop")
+    AppLog.platformEvents.clear()
+    val stoppedPreview = MarketAudioPreviewLog(previewScope)
+    stoppedPreview.stop(); stoppedPreview.ready(); stoppedPreview.error()
+    audioHttpCheck(AppLog.platformEvents.map { it.stage } == listOf("start", "stop"),
+        "leaving or replacing a preparing player records stop without claiming readiness")
+    AppLog.platformEvents.clear()
+    val previousPreview = MarketAudioPreviewLog(previewScope)
+    val currentPreview = MarketAudioPreviewLog(previewScope)
+    previousPreview.stop(); previousPreview.ready(); currentPreview.ready(); currentPreview.stop()
+    audioHttpCheck(AppLog.platformEvents.map { it.stage } == listOf("start", "start", "stop", "ready", "stop"),
+        "independent preview sessions retain their own terminal state")
+    audioHttpCheck(AppLog.platformEvents.all { it.alias == "audio_market_preview" },
+        "preview metadata uses only its fixed platform alias")
+    audioHttpCheck(AppLog.networkRequests.size == beforePreview,
+        "platform playback does not synthesize HTTP lifecycle requests")
     check(audioHttpFailures.isEmpty()) { audioHttpFailures.joinToString("\n") }
-    println("PASS audio market HTTP: $audioHttpChecks checks; synthetic HTTPS and codec boundaries only")
+    println("PASS audio market HTTP/platform: $audioHttpChecks checks; synthetic HTTPS, journal and codec boundaries only")
 }

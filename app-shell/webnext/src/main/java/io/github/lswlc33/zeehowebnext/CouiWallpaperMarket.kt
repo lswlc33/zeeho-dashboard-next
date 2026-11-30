@@ -449,7 +449,7 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
             throw MarketConfigError()
         var connection: HttpURLConnection? = null
         try {
-            connection = (url.openConnection() as HttpURLConnection).apply {
+            connection = NetworkHttp.open(url, "wallpaper_market").apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
                 readTimeout = 60000
@@ -506,7 +506,7 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
             throw MarketConfigError()
         var connection: HttpURLConnection? = null
         try {
-            connection = (url.openConnection() as HttpURLConnection).apply {
+            connection = NetworkHttp.open(url, "wallpaper_market").apply {
                 requestMethod = method
                 connectTimeout = 8000
                 readTimeout = 16000

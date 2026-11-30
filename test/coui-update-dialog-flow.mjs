@@ -37,7 +37,7 @@ assert.match(card,/UpdateChecker\.setPreferredApkSource\(context, selected\)/);
 assert.match(card,/updateDialogs\?\.startFromSelectedSource\(candidate\)/,'My and home use the same captured metadata and saved route');
 assert.match(card,/CouiUpdateDownloadActions\(cardProgress, onCancel = \{ updateDialogs\?\.cancel\(\) \}\)/);
 assert.match(card,/onClick = \{ action\(\) \}, modifier = Modifier\.fillMaxWidth\(\)/);
-assert.match(card,/text = stringResource\(if \(available\) R\.string\.cuu_download else R\.string\.cuu_check\)/);
+assert.match(card,/text = stringResource\(if \(available && !checkOnly\) R\.string\.cuu_download else R\.string\.cuu_check\)/);
 const actions=source('CouiUpdateDownloadActions.kt');
 assert.match(actions,/InstallLoadProgress\(/);
 assert.match(actions,/state = InstallLoadState\.Loading, progress = fraction/);

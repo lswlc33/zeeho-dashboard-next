@@ -1354,8 +1354,8 @@ public final class MainActivity extends Activity {
                     startActivityForResult(prep, REQ_VPN);
                     return;
                 } catch (Exception e) {
-                    Log.w(TAG, "vpn permission intent failed", e);
-                    CaptureLog.add(this, "ui", "vpn permission intent failed: " + e.getMessage());
+                    Log.w(TAG, "vpn permission intent failed: " + e.getClass().getSimpleName());
+                    CaptureLog.add(this, "ui", "vpn permission intent failed: " + e.getClass().getSimpleName());
                     NativeStore.setCaptureState(this, "error", "无法打开 VPN 授权界面");
                     Notify.captureFailed(this, "无法打开 VPN 授权界面");
                     return;
@@ -1420,8 +1420,8 @@ public final class MainActivity extends Activity {
             startActivity(i);
             CaptureLog.add(this, "ui", "official app launched");
         } catch (Exception e) {
-            Log.w(TAG, "launch cfmoto failed", e);
-            CaptureLog.add(this, "ui", "launch official failed: " + e.getMessage());
+            Log.w(TAG, "launch cfmoto failed: " + e.getClass().getSimpleName());
+            CaptureLog.add(this, "ui", "launch official failed: " + e.getClass().getSimpleName());
             NativeStore.setCaptureState(this, "error", "无法启动极核 App");
         }
     }
@@ -2730,7 +2730,7 @@ public final class MainActivity extends Activity {
                 : serviceRunning ? "background_service"
                 : MonitorScheduler.isScheduled(this) ? "scheduled" : "stopped");
         } catch (Exception e) {
-            Log.w(TAG, "backgroundStatus failed", e);
+            Log.w(TAG, "backgroundStatus failed: " + e.getClass().getSimpleName());
         }
         return j.toString();
     }
@@ -2807,7 +2807,7 @@ public final class MainActivity extends Activity {
                 MonitorService.start(this);
                 Toast.makeText(this, R.string.bg_restarted, Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
-                Log.w(TAG, "restart background failed", e);
+                Log.w(TAG, "restart background failed: " + e.getClass().getSimpleName());
             }
         });
     }
@@ -3265,7 +3265,7 @@ public final class MainActivity extends Activity {
             boolean ok = false;
             if (!destroyed && webView != null && SystemClock.elapsedRealtime() <= deadline) {
                 try { webView.clearCache(true); ok = true; }
-                catch (RuntimeException failure) { Log.w(TAG, "WebView cache clear failed", failure); }
+                catch (RuntimeException failure) { Log.w(TAG, "WebView cache clear failed: " + failure.getClass().getSimpleName()); }
             }
             callback.accept(ok);
         });
@@ -3289,7 +3289,7 @@ public final class MainActivity extends Activity {
             Log.i(TAG, "webview ready: trimWait=" + (t1 - t0) + "ms create="
                 + (SystemClock.elapsedRealtime() - t1) + "ms total=" + (SystemClock.elapsedRealtime() - startAt) + "ms");
         } catch (RuntimeException | LinkageError t) {
-            Log.e(TAG, "webview unavailable", t);
+            Log.e(TAG, "webview unavailable: " + t.getClass().getSimpleName());
             showFatal(getString(R.string.webview_unavailable), false);
             return false;
         }
@@ -3329,7 +3329,7 @@ public final class MainActivity extends Activity {
         webView.addJavascriptInterface(cameraScanBridge, "ZeehoCamera");
         webView.addJavascriptInterface(audioRecordingBridge, "ZeehoAudio");
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) ->
-            Log.i(TAG, "download ignored in shell: " + url));
+            Log.i(TAG, "download ignored in shell"));
         root.addView(webView);
         return true;
     }
@@ -3485,7 +3485,7 @@ public final class MainActivity extends Activity {
                 public void onError(String message) {
                     main.post(() -> {
                         updateRunning = false;
-                        if (!destroyed) Log.w(TAG, "update check failed: " + message);
+                        if (!destroyed) Log.w(TAG, "update check failed");
                     });
                 }
             });
@@ -3868,7 +3868,7 @@ public final class MainActivity extends Activity {
         if (!extra.startsWith("http://") && !extra.startsWith("https://")) return;
         if (!extra.endsWith("/")) extra += "/";
         baseUrl = extra;
-        Log.i(TAG, "debug base url: " + baseUrl);
+        Log.i(TAG, "debug base url configured");
     }
 
     // ---------------- WebView 回调 ----------------
@@ -4003,7 +4003,7 @@ public final class MainActivity extends Activity {
                 marketRoute.webFailure(request.getUrl().toString(), "transport", error.getErrorCode());
             if (request != null && request.isForMainFrame()
                 && error != null && error.getErrorCode() != ERROR_UNKNOWN) {
-                Log.w(TAG, "main frame error: " + error.getDescription());
+                Log.w(TAG, "main frame error code=" + error.getErrorCode());
                 AppLog.event(MainActivity.this, "lifecycle", "面板页面加载失败", "failed", "err", "errorCode=" + error.getErrorCode());
                 showDocumentError(request.getUrl().toString(), getString(R.string.load_failed));
             }
@@ -4087,7 +4087,7 @@ public final class MainActivity extends Activity {
                 startActivityForResult(chooser, REQ_FILE_CHOOSER);
                 return true;
             } catch (Exception e) {
-                Log.w(TAG, "file chooser failed", e);
+                Log.w(TAG, "file chooser failed: " + e.getClass().getSimpleName());
                 pendingFileUpload = null;
                 callback.onReceiveValue(null);
                 Toast.makeText(MainActivity.this, R.string.file_chooser_failed, Toast.LENGTH_LONG).show();
@@ -4154,8 +4154,7 @@ public final class MainActivity extends Activity {
                     m.messageLevel() == ConsoleMessage.MessageLevel.ERROR ? "err" : "warn", "line=" + m.lineNumber());
             }
             if (debugBuild && m != null) {
-                Log.d(TAG, "console: " + AppLog.sanitize(m.message()) + " @"
-                    + AppLog.sanitize(m.sourceId()) + ":" + m.lineNumber());
+                Log.d(TAG, "console level=" + m.messageLevel() + " line=" + m.lineNumber());
             }
             return true;
         }

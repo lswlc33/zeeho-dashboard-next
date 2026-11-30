@@ -173,6 +173,109 @@ public final class AppLog {
         }
     }
 
+    /** Metadata-only network API. Raw URLs, payloads, headers and exception/server text never enter this boundary. */
+    private static final Set<String> NETWORK_ALIASES = Set.of("vehicle_list", "integral_total", "user_info", "signin_info", "account_uid_like", "account_uid_favorite", "account_uid_activity", "auth_captcha", "auth_sms", "auth_login", "integral_tasks", "signin_count", "adjust_by_share", "post_mine", "post_square", "post_publish", "post_like", "post_share", "post_delete", "integral_detail", "mine_like", "mine_article", "mine_article_more", "post_detail", "mine_fans", "mine_follows", "msg_list", "msg_unread", "msg_read_all", "msg_del_all", "vehicle_home", "battery_info", "tire_monitor", "tire_sensor_setting", "set_tire_sensor_setting", "tire_stats_24h", "tire_stats_7d", "vehicle_set_items", "vehicle_set_info", "ride_home", "ride_month", "ride_track", "analyse", "service_recharge", "ota_records", "nav_addresses", "wallpaper_page", "wallpaper_count", "wallpaper_detail", "wallpaper_vehicle", "wallpaper_use", "wallpaper_progress", "wallpaper_delete", "wallpaper_save", "theme_list", "ota_check_version", "ota_info", "ota_content", "ota_status", "ota_list", "ota_redpoint", "ota_upstatus", "car_share_list", "car_share_save", "car_share_cancel", "nfc_list", "nfc_rename", "nfc_write_status", "wallpaper_bt_report", "set_motoPlay", "set_property", "set_property2", "set_sound_size", "custom_audio_list", "custom_audio_add", "custom_audio_delete", "set_lowpower", "set_low_power_phone_remind", "charge_power_options", "set_charge_power", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock", "vcu_lock_status", "unknown", "api_legacy", "map_regeo", "map_regeo_httpdns", "map_tiles", "audio_market", "audio_market_hidden", "audio_upload", "vehicle_art", "vehicle_art_probe", "vehicle_catalog", "captcha_image", "wallpaper_market", "wallpaper_image", "wallpaper_upload", "wallpaper_original", "inductive_capabilities", "web_bridge", "remote_source", "market_doh", "market_route", "app_update", "web_cache", "notices", "widget_image", "wallpaper_publish", "firmware_check");
+    private static String networkAlias(String value) { return value != null && NETWORK_ALIASES.contains(value) ? value : "unknown"; }
+    public static String networkAccountAlias(String session, String id) {
+        if (id == null || id.isEmpty()) return "";
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(((session == null ? "" : session) + ":" + id).getBytes(StandardCharsets.UTF_8));
+            StringBuilder encoded = new StringBuilder("account-");
+            for (int i = 0; i < 8; i++) encoded.append(String.format(Locale.ROOT, "%02x", digest[i] & 255));
+            return encoded.toString();
+        } catch (Exception ignored) { return "account-private"; }
+    }
+    private static Scope networkScope(Scope source) {
+        if (source == null) source = application(null, "network");
+        String account = networkAccountAlias(source.sessionId, source.accountId);
+        return new Scope(source.owner, account, account, "network", "", source.sessionId, source.generation);
+    }
+
+    public static NetworkRequest startNetwork(Scope scope, String endpointAlias, String method) {
+        return new NetworkRequest(networkScope(scope), networkAlias(endpointAlias), method);
+    }
+    /** Explicit actions are events, never synthetic HTTP requests or successful responses. */
+    public static void networkAction(Scope scope, String action, String stage) {
+        if (!"firmware_check".equals(action)) return;
+        if (stage == null || !Set.of("clicked", "started", "skipped", "cancelled", "discarded", "unknown", "failed", "available", "current").contains(stage)) return;
+        event(networkScope(scope), "network", "固件检查 firmware_check", stage,
+            Set.of("failed", "unknown").contains(stage) ? "warn" : "info", "action=" + action + ";stage=" + stage);
+    }
+    /** Platform-owned networking exposes session state, never individual HTTP delivery or status. */
+    public static void networkPlatform(Scope scope, String alias, String stage) {
+        if (alias == null || !Set.of("audio_market_preview", "audio_preview", "market_challenge", "model_webview").contains(alias)) return;
+        if (stage == null || !Set.of("start", "ready", "error", "stop").contains(stage)) return;
+        event(networkScope(scope), "network", "平台网络会话 " + alias, stage,
+            "error".equals(stage) ? "warn" : "info", "platform_session=" + alias + ";stage=" + stage);
+    }
+    public static final class NetworkRequest {
+        private final Scope scope;
+        private final String id = "n-" + UUID.randomUUID(), api;
+        private String method;
+        private final long at = System.currentTimeMillis(), elapsed = System.nanoTime();
+        private long responseAt, durMs;
+        private int http;
+        private boolean finished, ioStarted;
+        private String phase = "queued", business = "pending", disposition = "pending", code = "", reason = "";
+        private NetworkRequest(Scope scope, String api, String method) {
+            this.scope = scope; this.api = api;
+            this.method = method != null && Set.of("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS").contains(method) ? method : "GET";
+            publish();
+        }
+        public String id() { return id; }
+        public synchronized void method(String value) {
+            if (!finished && !ioStarted && value != null && Set.of("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS").contains(value)) { method = value; publish(); }
+        }
+        public synchronized void executing() { if (!finished) { phase = "executing"; publish(); } }
+        /** The first blocking I/O was attempted; this does not claim delivery to the server. */
+        public synchronized void sent() { if (!finished && !ioStarted) { ioStarted = true; phase = "io_started"; publish(); } }
+        public synchronized void headers(int status) {
+            if (!finished) { http = validHttp(status); ioStarted |= http != 0; phase = "headers"; publish(); }
+        }
+        public synchronized void complete(String businessCode, boolean ok, boolean unknown) {
+            if (finished) return;
+            code = businessCode != null && businessCode.matches("[0-9]{1,8}") ? businessCode : "";
+            business = unknown ? "unknown" : ok ? "ok" : "failed";
+            finish("complete", "");
+        }
+        public synchronized void failed(String fixedReason) {
+            if (finished) return;
+            String safe = fixedReason != null && Set.of("transport_error", "connect_timeout", "read_timeout", "dns_failure", "invalid_request").contains(fixedReason) ? fixedReason : "transport_error";
+            business = "unknown"; finish("failed", safe);
+        }
+        public synchronized void cancelled() { if (!finished) { business = "unknown"; finish("cancelled", "cancelled"); } }
+        public synchronized void timeout() { if (!finished) { business = "unknown"; finish("timeout", "timeout"); } }
+        public synchronized void rejected() { if (!finished) { business = "unknown"; finish("rejected", "queue_full"); } }
+        public synchronized void adopted() { if ("pending".equals(disposition)) { disposition = "adopted"; publish(); } }
+        public synchronized void discarded() { if (!"discarded".equals(disposition)) { disposition = "discarded"; publish(); } }
+        private void finish(String terminal, String fixedReason) {
+            finished = true; phase = terminal; reason = fixedReason; responseAt = System.currentTimeMillis();
+            durMs = Math.max(0, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - elapsed)); publish();
+        }
+        private void publish() {
+            try {
+                if (scope.owner == null) return;
+                String level = "failed".equals(phase) || "failed".equals(business) ? "err" : Set.of("cancelled", "timeout", "rejected").contains(phase) || "discarded".equals(disposition) || "unknown".equals(business) ? "warn" : "ok".equals(business) ? "ok" : "info";
+                String title = "ota_check_version".equals(api) ? "检查固件更新" : requestTitle(api, "");
+                JSONObject meta = new JSONObject().put("metadataOnly", true).put("ioStarted", ioStarted)
+                    .put("terminal", finished).put("reason", reason);
+                JSONObject row = common(scope, id, at, responseAt, "request", "network", title, phase, level)
+                    .put("api", api).put("method", method).put("url", "").put("reqBody", "").put("reqHeaders", "")
+                    .put("respBody", meta.toString()).put("status", http == 0 ? JSONObject.NULL : http)
+                    .put("httpOk", http >= 200 && http < 300).put("code", code).put("message", reason)
+                    .put("ok", "ok".equals(business)).put("already", false)
+                    .put("transport", http != 0 ? "http" : !ioStarted ? "not_sent" : finished ? "failed" : "pending")
+                    .put("business", business).put("disposition", disposition).put("durMs", durMs);
+                scope.owner.offerNative(normalize(row, "native", scope.sessionId, scope.generation, false));
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    public static Request startMetadataRequest(Scope scope, String alias, String method) {
+        return new Request(scope, alias, method, "", null, true);
+    }
+
     public static Request startRequest(Scope scope, String api, String method, String url, Object body) {
         return new Request(scope, api, method, url, body);
     }
@@ -183,6 +286,7 @@ public final class AppLog {
         private final String id = "n-" + UUID.randomUUID();
         private final long at = System.currentTimeMillis(), elapsed = System.nanoTime();
         private final String api, method, url, reqBody;
+        private final NetworkRequest metadata;
         private int http;
         private long responseAt, durMs;
         private String reqHeaders = "", code = "", message = "", respBody = "", transport = "pending", business = "pending";
@@ -190,16 +294,24 @@ public final class AppLog {
         private boolean ok, already, finished;
 
         private Request(Scope s, String api, String method, String url, Object body) {
+            this(s, api, method, url, body, false);
+        }
+        private Request(Scope s, String api, String method, String url, Object body, boolean metadataOnly) {
             scope = s; this.api = clean(api, 256);
             this.method = clean(method == null || method.isEmpty() ? "GET" : method.toUpperCase(Locale.ROOT), 24);
-            this.url = safeUrl(url); reqBody = bodyText(body, NATIVE_BODY_BYTES);
+            metadata = metadataOnly ? startNetwork(s, api, this.method) : null;
+            this.url = metadataOnly ? "" : safeUrl(url); reqBody = metadataOnly ? "" : bodyText(body, NATIVE_BODY_BYTES);
             publish();
         }
+
+        public void executing() { if (metadata != null) metadata.executing(); }
+        public void sent() { if (metadata != null) metadata.sent(); }
 
         /** getResponseCode 后立刻记头；随后读流失败仍保留真实 status/httpOk。 */
         public synchronized void headers(int status) {
             try {
                 if (finished) return;
+                if (metadata != null) { metadata.headers(status); return; }
                 http = validHttp(status); transport = http == 0 ? "pending" : "http";
                 phase = "headers"; publish();
             } catch (Throwable ignored) { }
@@ -212,13 +324,14 @@ public final class AppLog {
          */
         public synchronized void requestHeaders(java.util.Map<String, String> headers) {
             try {
-                if (finished || headers == null || headers.isEmpty()) return;
+                if (metadata != null || finished || headers == null || headers.isEmpty()) return;
                 reqHeaders = headerLines(headers.entrySet().iterator(), 40);
                 publish();
             } catch (Throwable ignored) { }
         }
 
         public synchronized void finish(int status, String code, String message, boolean ok, boolean already, Object response) {
+            if (metadata != null) { metadata.headers(status); metadata.complete(code, ok || already, true); return; }
             finishResult(status, code, message, ok, already, () -> bodyText(response, NATIVE_BODY_BYTES));
         }
 
@@ -226,6 +339,7 @@ public final class AppLog {
                                             Object response, long bytes, boolean truncated, String credential) {
             try {
                 if (finished) return;
+                if (metadata != null) { metadata.headers(status); metadata.complete(code, ok || already, truncated || response == null); return; }
                 finishResult(status, maskCredential(code, credential), maskCredential(message, credential), ok, already,
                     () -> nativeResponseText(response, bytes, truncated, credential));
             } catch (Throwable ignored) { }
@@ -251,6 +365,12 @@ public final class AppLog {
         public synchronized void failed(Throwable failure) {
             try {
                 if (finished) return;
+                if (metadata != null) {
+                    if (Thread.currentThread().isInterrupted()) metadata.cancelled();
+                    else if (failure instanceof java.net.SocketTimeoutException) metadata.timeout();
+                    else metadata.failed("transport_error");
+                    return;
+                }
                 finished = true; ok = false; already = false; transport = "failed"; business = "unknown";
                 message = clean(failure == null ? "request_failed" : failure.getClass().getSimpleName() + ": " + failure.getMessage(), 1024);
                 if (!"discarded".equals(disposition)) disposition = "adopted";
@@ -261,6 +381,7 @@ public final class AppLog {
 
         public synchronized void discard(String reason) {
             try {
+                if (metadata != null) { metadata.discarded(); return; }
                 disposition = "discarded"; discardReason = clean(reason, 512); phase = "discarded"; level = "warn";
                 publish();
             } catch (Throwable ignored) { }
@@ -272,7 +393,7 @@ public final class AppLog {
 
         private void publish() {
             try {
-                if (scope == null || scope.owner == null) return;
+                if (metadata != null || scope == null || scope.owner == null) return;
                 JSONObject row = common(scope, id, at, responseAt, "request", "network", requestTitle(api, url), phase, level)
                     .put("api", api).put("method", method).put("url", url).put("reqBody", reqBody).put("respBody", respBody)
                     .put("reqHeaders", reqHeaders)

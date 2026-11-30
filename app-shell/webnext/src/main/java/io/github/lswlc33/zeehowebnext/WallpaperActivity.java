@@ -440,19 +440,25 @@ public final class WallpaperActivity extends Activity {
         for (int redirects = 0; redirects <= 4; redirects++) {
             check(job);
             if (!allowedUrl(url)) throw new IOException("url");
-            HttpsURLConnection connection = (HttpsURLConnection) new java.net.URL(url).openConnection(java.net.Proxy.NO_PROXY);
-            synchronized (resources) {
-                if (destroyed || job != generation) { connection.disconnect(); throw new IOException("cancelled"); }
-                download = connection;
-            }
-            connection.setInstanceFollowRedirects(false);
-            connection.setConnectTimeout(10000); connection.setReadTimeout(15000);
-            connection.setUseCaches(false); connection.setRequestMethod("GET");
-            connection.setRequestProperty("Accept-Encoding", "identity");
-            // 不附带面板 token、Authorization、Cookie 或自造签名；私有/过期 URL 明确失败。
-            connection.setRequestProperty("Cookie", ""); connection.setRequestProperty("Authorization", "");
+            AppLog.NetworkRequest observation = NetworkHttp.start("wallpaper_original", "GET");
+            observation.executing();
+            HttpsURLConnection connection = null;
             try {
+                // 保留 NO_PROXY 和原始 HTTPS 连接，日志只观察固定别名与阶段。
+                connection = (HttpsURLConnection) new java.net.URL(url).openConnection(java.net.Proxy.NO_PROXY);
+                synchronized (resources) {
+                    if (destroyed || job != generation) throw new IOException("cancelled");
+                    download = connection;
+                }
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(10000); connection.setReadTimeout(15000);
+                connection.setUseCaches(false); connection.setRequestMethod("GET");
+                connection.setRequestProperty("Accept-Encoding", "identity");
+                // 不附带面板 token、Authorization、Cookie 或自造签名；私有/过期 URL 明确失败。
+                connection.setRequestProperty("Cookie", ""); connection.setRequestProperty("Authorization", "");
+                observation.sent();
                 int code = connection.getResponseCode();
+                observation.headers(code);
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String location = connection.getHeaderField("Location");
                     if (location == null) throw new IOException("redirect");
@@ -470,7 +476,17 @@ public final class WallpaperActivity extends Activity {
                 try (InputStream in = input) { copy(in, target, job); }
                 finally { activeInput = null; }
                 return;
-            } finally { connection.disconnect(); download = null; }
+            } catch (java.net.SocketTimeoutException timeout) {
+                observation.timeout(); throw timeout;
+            } catch (Exception failure) {
+                if (destroyed || job != generation || Thread.currentThread().isInterrupted()) observation.cancelled();
+                else observation.failed("transport_error");
+                throw failure;
+            } finally {
+                observation.complete("", false, true);
+                if (connection != null) connection.disconnect();
+                download = null;
+            }
         }
         throw new IOException("redirects");
     }

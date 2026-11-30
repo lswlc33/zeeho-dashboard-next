@@ -357,7 +357,7 @@ final class WebCache {
         }
         if (prepareBundle) DISK_WORKER.execute(() -> {
             if (!stopped) try { prepareInternalBundle(); }
-            catch (Exception failure) { Log.w(TAG, "cache hydration failed; startup will retry", failure); }
+            catch (Exception failure) { Log.w(TAG, "cache hydration failed; startup will retry"); }
         });
     }
 
@@ -566,7 +566,7 @@ final class WebCache {
                 cleanupOld();
                 Log.i(TAG, "network-ready snapshot repaired: " + build);
             } catch (Exception e) {
-                Log.w(TAG, "network-ready snapshot repair failed: " + build, e);
+                Log.w(TAG, "network-ready snapshot repair failed");
             } finally {
                 requestScope.remove();
                 repairRunning.set(false);
@@ -968,7 +968,7 @@ final class WebCache {
                 Log.i(TAG, "optional assets ready: " + build);
             } catch (Exception e) {
                 outcome = "failed";
-                Log.w(TAG, "initialize failed", e);
+                Log.w(TAG, "initialize failed");
                 cb.onError(readable(e));
             } finally {
                 log("end", "failed".equals(outcome) ? "err" : "info", "outcome=" + outcome);
@@ -1049,7 +1049,7 @@ final class WebCache {
                 else deleteManagedTree(dir, 0);
             } catch (IOException failure) {
                 // 删除失败只是残留，不能拿它抹掉唯一回退副本或否定已下载的新快照。
-                Log.w(TAG, "retired cache cleanup deferred: " + dir.getName(), failure);
+                Log.w(TAG, "retired cache cleanup deferred");
             }
         }
     }
@@ -1167,7 +1167,7 @@ final class WebCache {
                 StaticReset reset = nativeReset.get();
                 if (!success && reset != null && !reset.completed) {
                     try { finishStaticReset(reset, false); }
-                    catch (Exception failure) { Log.w(TAG, "cache reset rollback failed", failure); }
+                    catch (Exception failure) { Log.w(TAG, "cache reset rollback failed"); }
                 }
                 nativeReset.remove(); nativeCurrent.remove(); nativeComplete.remove(); nativeProgress.remove(); requestScope.remove();
             }
@@ -1250,7 +1250,7 @@ final class WebCache {
                 cb.onUpdateReady(build);
             } catch (Exception e) {
                 outcome = "failed";
-                Log.w(TAG, "update check failed", e);
+                Log.w(TAG, "update check failed");
                 cb.onError(readable(e));
             } finally {
                 if ("failed".equals(outcome)) log("end", "err", "update_check_failed");
@@ -1284,7 +1284,7 @@ final class WebCache {
             }
             @Override public void onNoUpdate() { /* 已是最新：静默 */ }
             @Override public void onError(String message) {
-                Log.w(TAG, "background panel check failed: " + message);
+                Log.w(TAG, "background panel check failed");
             }
         });
     }
@@ -1756,7 +1756,9 @@ final class WebCache {
         String current = url;
         for (int hop = 0; hop <= 5; hop++) {
             checkTransfer();
-            HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
+            HttpURLConnection c = observation == null
+                    ? NetworkHttp.open(new URL(current), "web_cache")
+                    : (HttpURLConnection) new URL(current).openConnection();
             connection = c;
             try {
                 checkTransfer();
@@ -1764,13 +1766,14 @@ final class WebCache {
                 c.setInstanceFollowRedirects(false);
                 c.setRequestProperty("Accept-Encoding", encoding);
                 c.setRequestProperty("Cache-Control", "no-cache"); c.setRequestProperty("User-Agent", "ZeehoWebNext");
+                if (observation != null) observation.sent();
                 int code = c.getResponseCode();
+                RemoteSources.logHeaders(observation, code);
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     if (hop == 5) throw new IOException("redirect limit");
                     current = RemoteSources.redirectTarget(current, c.getHeaderField("Location"), "cf".equals(currentLine()));
                     c.disconnect(); continue;
                 }
-                RemoteSources.logHeaders(observation, code);
                 if (code != 200) throw new IOException("HTTP " + code);
                 checkTransfer(); return c;
             } catch (IOException | RuntimeException failure) { c.disconnect(); throw failure; }
@@ -2113,7 +2116,7 @@ final class WebCache {
             prefs.edit().remove(K_PENDING).apply();
         }
         try { deleteSnapshotDirectory(p.dir); }
-        catch (IOException failure) { Log.w(TAG, "pending cache cleanup deferred", failure); }
+        catch (IOException failure) { Log.w(TAG, "pending cache cleanup deferred"); }
     }
 
     private void cleanupTmp() {
@@ -2133,7 +2136,7 @@ final class WebCache {
         for (File file : files) {
             if (!file.isDirectory() || file.getName().startsWith(".bak-") || !new File(file, INDEX).isFile()) continue;
             try { deleteSnapshotDirectory(file); }
-            catch (IOException failure) { Log.w(TAG, "retired snapshot cleanup deferred: " + file.getName(), failure); }
+            catch (IOException failure) { Log.w(TAG, "retired snapshot cleanup deferred"); }
         }
     }
 

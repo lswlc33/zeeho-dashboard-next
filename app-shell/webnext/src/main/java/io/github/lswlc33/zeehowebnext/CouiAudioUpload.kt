@@ -87,7 +87,7 @@ internal object CouiAudioUpload {
         val signed = CouiCredentials.signApp(query, "")
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL("https://tapi.zeehoev.com$UPLOAD_PATH?$encodedQuery").openConnection() as HttpURLConnection).apply {
+            connection = NetworkHttp.open(URL("https://tapi.zeehoev.com$UPLOAD_PATH?$encodedQuery"), "audio_upload").apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
                 readTimeout = 30_000

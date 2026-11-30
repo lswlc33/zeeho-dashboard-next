@@ -178,7 +178,7 @@ final class CaptureProxy {
                 Socket s = server.accept();
                 pool.execute(() -> handle(s));
             } catch (Exception e) {
-                if (!stopped) Log.w(TAG, "capture accept failed", e);
+                if (!stopped) Log.w(TAG, "capture accept failed: " + e.getClass().getSimpleName());
                 return;
             }
         }
@@ -196,7 +196,7 @@ final class CaptureProxy {
             }
             String first = head.split("\r\n", 2)[0];
             long n = connCount.incrementAndGet();
-            CaptureLog.add(app, "conn", "#" + n + " " + maskFirstLine(first));
+            CaptureLog.add(app, "conn", "connection=" + n);
             String[] parts = first.split(" ");
             if (parts.length < 2) {
                 close(client);
@@ -217,7 +217,8 @@ final class CaptureProxy {
                 try { port = Integer.parseInt(hostPort.substring(colon + 1)); } catch (Exception ignored) { }
             }
             connectCount.incrementAndGet();
-            CaptureLog.add(app, "connect", "#" + n + " " + host + ":" + port);
+            CaptureLog.add(app, "connect", "connection=" + n + " port=" + port
+                + " target=" + TARGET_HOST.equalsIgnoreCase(host));
             out.write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes("ISO-8859-1"));
             out.flush();
             if (TARGET_HOST.equalsIgnoreCase(host)) {
@@ -233,10 +234,9 @@ final class CaptureProxy {
                 } catch (javax.net.ssl.SSLException e) {
                     // 官方 App 校验证书时先别把整轮判死：标记后后续连接盲转发，
                     // 至少 H5 页面能打开；能不能抓到就看明文那次有没有带 token/userId。
-                    Log.w(TAG, "capture TLS handshake failed; fallback to blind tunnel", e);
+                    Log.w(TAG, "capture TLS handshake failed; fallback to blind tunnel: " + e.getClass().getSimpleName());
                     mitmFailCount.incrementAndGet();
-                    CaptureLog.add(app, "mitm", "fail host=" + host + " "
-                        + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    CaptureLog.add(app, "mitm", "handshake_failed: " + e.getClass().getSimpleName());
                     mitmFailed = true;
                     close(client);
                 }
@@ -245,8 +245,8 @@ final class CaptureProxy {
             }
         } catch (Exception e) {
             if (!stopped) {
-                Log.w(TAG, "capture connection failed: " + e.getMessage());
-                CaptureLog.add(app, "conn-fail", e.getClass().getSimpleName() + ": " + e.getMessage());
+                Log.w(TAG, "capture connection failed: " + e.getClass().getSimpleName());
+                CaptureLog.add(app, "conn-fail", e.getClass().getSimpleName());
             }
             close(client);
         }
@@ -262,10 +262,10 @@ final class CaptureProxy {
         try {
             Req req = Req.parse(head);
             long p = plainCount.incrementAndGet();
-            CaptureLog.add(app, "plain", "#" + p + " " + req.method + " " + maskUrl(req.path));
+            CaptureLog.add(app, "plain", "request=" + p);
             URL u = new URL(req.path);
             if (!"http".equalsIgnoreCase(u.getProtocol())) {
-                CaptureLog.add(app, "plain-reject", "#" + p + " non-http scheme=" + u.getProtocol());
+                CaptureLog.add(app, "plain-reject", "request=" + p + " non_http_scheme");
                 close(client);
                 return;
             }
@@ -295,9 +295,7 @@ final class CaptureProxy {
             }
             Resp resp = Resp.parse(respHead);
             byte[] respBody = readBody(uin, resp.headers);
-            CaptureLog.add(app, "plain-resp", "#" + p + " " + resp.code
-                + " ct=" + safe(resp.header("content-type"))
-                + " enc=" + safe(resp.header("content-encoding"))
+            CaptureLog.add(app, "plain-resp", "request=" + p + " code=" + resp.code
                 + " len=" + (respBody == null ? 0 : respBody.length));
             // 先把 301/页面回给 WebView，再报抓取成功：服务端还有 10 秒才拆代理，
             // WebView 有时间跟着 Location 走完 HTTPS。
@@ -306,22 +304,18 @@ final class CaptureProxy {
 
             boolean target = TARGET_HOST.equalsIgnoreCase(host) && isBaseInfo(path);
             if (TARGET_HOST.equalsIgnoreCase(host)) {
-                CaptureLog.add(app, "h5-plain", "#" + p + " " + req.method + " " + maskUrl(path)
-                    + " " + headerDigest(req)
-                    + " loc=" + maskUrl(resp.header("location"))
-                    + " body=" + bodyDigest(respBody, resp.header("content-encoding")));
+                CaptureLog.add(app, "h5-plain", "request=" + p + " baseInfo=" + target);
             }
             if (target) {
                 String token = extractToken(req, resp, respBody);
                 String uid = extractUid(req, resp, respBody);
-                CaptureLog.add(app, "extract", "plain " + maskUrl(path)
-                    + " token=" + describe(token) + " uid=" + describe(uid));
+                CaptureLog.add(app, "extract", "plain token=" + describe(token) + " uid=" + describe(uid));
                 accept(token, uid, "plain");
             }
         } catch (Exception e) {
             if (!stopped) {
-                Log.w(TAG, "capture plain http failed: " + e.getMessage());
-                CaptureLog.add(app, "plain-fail", e.getClass().getSimpleName() + ": " + e.getMessage());
+                Log.w(TAG, "capture plain http failed: " + e.getClass().getSimpleName());
+                CaptureLog.add(app, "plain-fail", e.getClass().getSimpleName());
             }
         } finally {
             close(up);
@@ -342,15 +336,14 @@ final class CaptureProxy {
         tls.setSoTimeout(20_000);
         tls.startHandshake();
         mitmOkCount.incrementAndGet();
-        CaptureLog.add(app, "mitm", "ok host=" + host);
+        CaptureLog.add(app, "mitm", "handshake_ok");
 
         BufferedInputStream cin = new BufferedInputStream(tls.getInputStream());
         OutputStream cout = tls.getOutputStream();
         String reqHead = readHead(cin);
         if (reqHead.isEmpty()) { close(tls); return; }
         Req req = Req.parse(reqHead);
-        CaptureLog.add(app, "https-req", req.method + " " + maskUrl(req.path)
-            + " " + headerDigest(req));
+        CaptureLog.add(app, "https-req", "headerCount=" + req.headers.size());
         byte[] reqBody = readRequestBody(cin, req.headers);
 
         SSLSocket upstream = connectUpstream(host, port);
@@ -362,22 +355,15 @@ final class CaptureProxy {
         if (respHead.isEmpty()) { close(upstream); close(tls); return; }
         Resp resp = Resp.parse(respHead);
         byte[] respBody = readBody(uin, resp.headers);
-        CaptureLog.add(app, "https-resp", resp.code
-            + " ct=" + safe(resp.header("content-type"))
-            + " enc=" + safe(resp.header("content-encoding"))
-            + " len=" + (respBody == null ? 0 : respBody.length)
-            + " path=" + maskUrl(req.path));
+        CaptureLog.add(app, "https-resp", "code=" + resp.code
+            + " len=" + (respBody == null ? 0 : respBody.length));
 
         if (isBaseInfo(req.path)) {
-            CaptureLog.add(app, "h5-https", req.method + " " + maskUrl(req.path)
-                + " " + headerDigest(req)
-                + " loc=" + maskUrl(resp.header("location"))
-                + " body=" + bodyDigest(respBody, resp.header("content-encoding")));
+            CaptureLog.add(app, "h5-https", "base_info_response code=" + resp.code);
             if (resp.code >= 200 && resp.code < 300) {
                 String token = extractToken(req, resp, respBody);
                 String uid = extractUid(req, resp, respBody);
-                CaptureLog.add(app, "extract", "https " + maskUrl(req.path)
-                    + " token=" + describe(token) + " uid=" + describe(uid));
+                CaptureLog.add(app, "extract", "https token=" + describe(token) + " uid=" + describe(uid));
                 accept(token, uid, "https");
             }
         }
@@ -460,124 +446,6 @@ final class CaptureProxy {
         return v == null || v.isEmpty() ? "no" : "yes(len=" + v.length() + ")";
     }
 
-    private static String maskFirstLine(String first) {
-        if (first == null) return "";
-        String[] p = first.split(" ");
-        if (p.length >= 2) return p[0] + " " + maskUrl(p[1]);
-        return first;
-    }
-
-    /** URL 只保留路径和 query 的键名，值一律打码；日志会发给开发者，不能带凭据。 */
-    private static String maskUrl(String url) {
-        if (url == null || url.isEmpty()) return "";
-        String s = url.replaceAll("([?&][^=&#\\s]+)=([^&#\\s]*)", "$1=***");
-        if (s.length() > 360) s = s.substring(0, 360) + "...";
-        return s;
-    }
-
-    /** 请求头只记名字和关键存在性；Authorization/Cookie 的值不落盘。 */
-    private static String headerDigest(Req req) {
-        List<String> names = new ArrayList<>(req.headers.keySet());
-        java.util.Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
-        StringBuilder tok = new StringBuilder();
-        for (String k : new String[]{"token", "access_token", "accessToken", "satoken", "x-token", "authorization"}) {
-            if (!req.header(k).isEmpty()) {
-                if (tok.length() > 0) tok.append(',');
-                tok.append(k);
-            }
-        }
-        return "headers=[" + String.join(",", names) + "]"
-            + " auth=" + (req.header("authorization").isEmpty() ? "n" : "y")
-            + " tokenHdr=[" + tok + "]"
-            + " cookieKeys=[" + cookieKeys(req.header("cookie")) + "]"
-            + " referer=" + maskUrl(req.header("referer"));
-    }
-
-    private static String cookieKeys(String cookie) {
-        if (cookie == null || cookie.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        for (String part : cookie.split(";")) {
-            String p = part.trim();
-            int eq = p.indexOf('=');
-            String k = eq > 0 ? p.substring(0, eq).trim() : p;
-            if (k.isEmpty()) continue;
-            if (sb.length() > 0) sb.append(',');
-            sb.append(k);
-        }
-        return sb.toString();
-    }
-
-    /** 响应体结构摘要：JSON 只列键名，HTML/JS 只给打码后的短预览。 */
-    private static String bodyDigest(byte[] body, String encoding) {
-        if (body == null || body.length == 0) return "empty";
-        byte[] data = decodeBody(body, encoding);
-        if (data == null) return "undecodable encoding=" + safe(encoding) + " len=" + body.length;
-        String text;
-        try { text = new String(data, "UTF-8"); } catch (Exception e) { return "non-utf8"; }
-        String trimmed = text.trim();
-        String keys = "";
-        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-            try {
-                Object root = trimmed.startsWith("{")
-                    ? new JSONObject(trimmed) : new JSONArray(trimmed);
-                List<String> out = new ArrayList<>();
-                collectKeys(root, "", 3, out);
-                keys = String.join(",", out);
-            } catch (Exception ignored) {
-            }
-        }
-        boolean tokenKey = hasKeyName(text, new String[]{
-            "token", "access_token", "accessToken", "h5Token", "h5_token", "satoken"});
-        boolean uidKey = hasKeyName(text, new String[]{
-            "userId", "user_id", "uid", "userNo", "memberId", "accountId", "bindingUserId"});
-        String preview;
-        try { preview = maskLiterals(trimmed, 280); } catch (Exception e) { preview = ""; }
-        return "json=" + (keys.isEmpty() ? "n" : "y")
-            + " keys=[" + (keys.length() > 360 ? keys.substring(0, 360) + "..." : keys) + "]"
-            + " tokenKey=" + (tokenKey ? "y" : "n")
-            + " uidKey=" + (uidKey ? "y" : "n")
-            + " preview=" + preview;
-    }
-
-    private static void collectKeys(Object o, String prefix, int depth, List<String> out) {
-        if (depth <= 0 || out.size() > 60) return;
-        if (o instanceof JSONObject) {
-            JSONObject j = (JSONObject) o;
-            java.util.Iterator<String> it = j.keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                String full = prefix.isEmpty() ? k : prefix + "." + k;
-                out.add(full);
-                collectKeys(j.opt(k), full, depth - 1, out);
-            }
-        } else if (o instanceof JSONArray) {
-            JSONArray a = (JSONArray) o;
-            if (a.length() > 0) collectKeys(a.opt(0), prefix + "[]", depth - 1, out);
-        }
-    }
-
-    private static boolean hasKeyName(String text, String[] keys) {
-        for (String key : keys) {
-            if (Pattern.compile("(?i)[\"']?" + Pattern.quote(key)
-                + "[\"']?\\s*[:=]").matcher(text).find()) return true;
-        }
-        return false;
-    }
-
-    /** 预览里把长串（token、UUID、手机号）替换掉，只留页面结构。 */
-    private static String maskLiterals(String s, int max) {
-        String out = s.replaceAll("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]+", "$1***");
-        out = out.replaceAll("[A-Za-z0-9._~+/=-]{16,}", "***");
-        out = out.replaceAll("\\b1[3-9]\\d{9}\\b", "***");
-        out = out.replaceAll("\\b\\d{9,}\\b", "***");
-        out = out.replaceAll("\\s+", " ").trim();
-        return out.length() > max ? out.substring(0, max) + "..." : out;
-    }
-
-    private static String safe(String s) {
-        return s == null ? "" : s;
-    }
-
     private void writeRequest(OutputStream out, String host, Req req, byte[] body) throws Exception {
         StringBuilder sb = new StringBuilder();
         sb.append(req.method).append(' ').append(req.path).append(" HTTP/1.1\r\n");
@@ -638,7 +506,7 @@ final class CaptureProxy {
             t.start();
             copy(up, cl);
         } catch (Exception e) {
-            Log.w(TAG, "capture tunnel failed: " + e.getMessage());
+            Log.w(TAG, "capture tunnel failed: " + e.getClass().getSimpleName());
         } finally {
             close(upstream);
             close(client);

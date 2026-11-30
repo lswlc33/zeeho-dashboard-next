@@ -115,6 +115,7 @@ object R { object string {
     files = ['CouiModels.kt', 'CouiVehicleModelPage.kt', 'CouiVehicleModelPageStyle.kt', 'CouiVehicleRepo.kt',
              'CouiVehicleArtStore.kt', *pure]
     run(compiler_args + ['-Xplugin=' + str(plugin), '-classpath', os.pathsep.join(map(str, classpath)),
-                        '-d', str(temp / 'ui'), str(stubs)] + [str(SOURCE / name) for name in files])
+                        '-d', str(temp / 'ui'), str(stubs)] + [str(SOURCE / name) for name in files] +
+        [str(ROOT / 'test/CouiKotlinHttpLogStub.java'), str(SOURCE / 'NetworkHttp.java')])
     print('Model page/style/cache/policy compiled against Android 37 and COUI 2.1.0 with the Compose compiler.')
     print('Only scaffold/refresh helper/widget projection/stage status boundaries stubbed; no APK, device or network test.')

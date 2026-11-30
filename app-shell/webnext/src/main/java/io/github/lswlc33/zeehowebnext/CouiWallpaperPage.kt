@@ -873,7 +873,7 @@ private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, c
         return runCatching {
             val target = java.net.URI(url)
             if (target.scheme != "https" || target.host.isNullOrBlank() || target.userInfo != null) return null
-            val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            val connection = NetworkHttp.open(java.net.URL(url), "wallpaper_original")
             val bytes = try {
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 20_000

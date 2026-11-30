@@ -174,7 +174,7 @@ internal object CouiWallpaperUpload {
         require(body.size <= 2 * MAX_OUTPUT_BYTES + 64 * 1024)
         if (!isCurrent()) throw CancellationException("STALE_WALLPAPER")
         val signed = CouiCredentials.signApp(query, "")
-        val connection = (URL("$UPLOAD_URL?$encodedQuery").openConnection() as HttpURLConnection).apply {
+        val connection = NetworkHttp.open(URL("$UPLOAD_URL?$encodedQuery"), "wallpaper_upload").apply {
             requestMethod = "POST"; connectTimeout = 10_000; readTimeout = 30_000
             instanceFollowRedirects = false; doInput = true; doOutput = true; useCaches = false
         }

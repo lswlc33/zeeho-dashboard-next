@@ -28,6 +28,7 @@ internal object CouiBatteryTelemetryStore {
     /** 在 dashboard 根部调用：每次 battery_info 换一包才可能落一条，重复重组不会重复记。 */
     fun record(context: Context, state: CouiState, current: () -> CouiState) {
         val key = scopeKey(state) ?: return
+        if (CouiAccountRetention.vehicleKey(context, state.selectedVin) == null) return
         val reply = state.responses["battery_info"]?.takeIf { it.ok } ?: return
         val t = reply.receivedAt.takeIf { it > 0 } ?: return
         val now = System.currentTimeMillis()
@@ -81,13 +82,21 @@ internal object CouiBatteryTelemetryStore {
 
     fun samples(context: Context, key: String?): List<CouiBatteryTelemetrySample> {
         if (key == null) return emptyList()
+        val scope = runCatching { JSONArray(key) }.getOrNull() ?: return emptyList()
+        if (scope.length() != 3) return emptyList()
+        val captured = NativeStore.vehicleSession(context, scope.getString(2)) ?: return emptyList()
+        if (captured.accountId != scope.opt(0) || captured.vehicleAccountId != scope.opt(1) ||
+            CouiAccountRetention.vehicleKey(context, scope.getString(2)) == null) return emptyList()
         val root = JSONObject(PanelStore.get(context, KEY) ?: "{}")
-        val rows = root.optJSONArray(key) ?: return emptyList()
+        val rows = JSONArray()
+        val frozen = CouiAccountRetention.frozenTelemetry(context, key)
+        val live = root.optJSONArray(key) ?: JSONArray()
+        for (array in listOf(frozen, live)) for (index in 0 until array.length()) rows.put(array.opt(index))
         return (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val t = row.optLong("t", -1).takeIf { it > 0 } ?: return@mapNotNull null
             CouiBatteryTelemetrySample(t, valueOrNull(row.opt("v")), valueOrNull(row.opt("c")))
-        }.filter { it.voltage != null || it.tempC != null }.sortedBy { it.timeMs }
+        }.filter { it.voltage != null || it.tempC != null }.associateBy { it.timeMs }.values.sortedBy { it.timeMs }
     }
 
     private fun indexOfTime(rows: JSONArray, timeMs: Long): Int {

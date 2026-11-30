@@ -259,10 +259,13 @@ class NativeStore {
 }
 class AppLog {
     static class Scope { Scope withRun(String id) { return this; } }
-    static class Request { void discard(String reason) {} }
+    static class Request { void discard(String reason) {} void sent() {} }
     static Scope application(Context context,String source) { return new Scope(); }
     static Scope account(Context context,String id,String name,String source) { return new Scope(); }
     static void event(Scope scope,String a,String b,String c,String d,String e) {}
+}
+class NetworkHttp {
+    static java.net.HttpURLConnection open(java.net.URL url,String alias) { throw new AssertionError("offline regression forbids HTTP"); }
 }
 class Notify {
     static final int ID_SERVICE=1;

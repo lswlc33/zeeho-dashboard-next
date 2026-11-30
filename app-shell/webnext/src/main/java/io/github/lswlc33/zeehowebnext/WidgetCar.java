@@ -158,7 +158,7 @@ final class WidgetCar {
             }
             return b;
         } catch (Exception e) {
-            Log.w(TAG, "widget car decode failed", e);
+            Log.w(TAG, "widget car decode failed");
             return null;
         }
     }
@@ -179,7 +179,7 @@ final class WidgetCar {
         final AppLog.Scope scope = ApiClient.accountScope(c, session, "widget-image",
             java.util.UUID.randomUUID().toString(), true);
         AppLog.Request observation = null;
-        try { observation = AppLog.startRequest(scope, "widget image", "GET", u, null); }
+        try { if (scope != null) { observation = AppLog.startMetadataRequest(scope, "vehicle_art", "GET"); observation.executing(); } }
         catch (RuntimeException ignored) { }
         ensureObserved(c, session, vin, u, guard, f, uf, scope, observation);
     }
@@ -242,19 +242,22 @@ final class WidgetCar {
             Log.i(TAG, "widget car ready: " + f.length() + " bytes");
         } catch (Exception e) {
             imageEvent(scope, "failed", e.getClass().getSimpleName());
-            Log.w(TAG, "widget car download failed", e);
+            Log.w(TAG, "widget car download failed");
         }
     }
 
     private static byte[] download(String spec, AppLog.Request observation) throws Exception {
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(spec).openConnection();
+            conn = observation == null
+                ? NetworkHttp.open(new URL(spec), "vehicle_art")
+                : (HttpURLConnection) new URL(spec).openConnection();
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(8000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", "ZeehoWebNext/1.3");
             conn.setRequestProperty("Accept", "image/*");
+            if (observation != null) observation.sent();
             int code = conn.getResponseCode();
             if (observation != null) try { observation.headers(code); } catch (RuntimeException ignored) { }
             if (code < 200 || code >= 300) {

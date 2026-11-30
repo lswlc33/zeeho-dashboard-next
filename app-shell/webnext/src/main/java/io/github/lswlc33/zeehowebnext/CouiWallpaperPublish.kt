@@ -322,7 +322,7 @@ internal object CouiWallpaperPublish {
         emit("start")
         return try {
             control.check()
-            connection = target.openConnection() as HttpURLConnection
+            connection = NetworkHttp.open(target, "wallpaper_publish")
             // 先登记再做任何可能连接服务器的操作；登记时发现取消也由 finally 回收。
             control.attach(connection)
             connection.requestMethod = method

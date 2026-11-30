@@ -13,12 +13,14 @@ import java.util.UUID
 /** Private-file account persistence with bounded strict decoding and AtomicFile rollback. */
 internal class CouiAccountStorage(context: Context) {
     private val app = context.applicationContext
-    private val lock = Any()
     private val file = File(app.filesDir, "coui_accounts_v1.json")
+    private val lock = locks.computeIfAbsent(file.absolutePath) { Any() }
     private val atomic = AtomicFile(file)
 
     data class Snapshot(val accounts: List<CouiAccount>, val activeId: String, val selectedVin: String,
-        val selectedVehicleAccountId: String = "", val vehicles: List<CouiVehicle>? = null) {
+        val selectedVehicleAccountId: String = "", val vehicles: List<CouiVehicle>? = null,
+        val retired: List<CouiAccountRetention.Retired> = emptyList(),
+        val proofs: List<CouiAccountRetention.Proof> = emptyList()) {
         fun hasSameContentAs(other: Snapshot): Boolean {
             // JSONObject 按引用比较；迁移读回须比较实际持久化的 JSON 内容。
             fun content(rows: List<CouiVehicle>?) = rows?.map { vehicle ->
@@ -30,7 +32,7 @@ internal class CouiAccountStorage(context: Context) {
     }
 
     fun load(): Snapshot = synchronized(lock) {
-        if (!file.exists() && !File(file.path + ".bak").exists()) return@synchronized Snapshot(emptyList(), "", "")
+        if (!file.exists() && !File(file.path + ".bak").exists()) return@synchronized Snapshot(emptyList(), "", "").also { CouiAccountRetention.publish(app, it) }
         val bytes = atomic.openRead().use { input ->
             val output = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(8192)
@@ -79,7 +81,16 @@ internal class CouiAccountStorage(context: Context) {
                 CouiVehicle(vin, rawVehicle.optString("vehicleName", "未命名车辆"), ownerId, rawVehicle)
             }
         }?.distinctBy { it.ownerAccountId to it.vin }
-        Snapshot(accounts, active, root.optString("selectedVin", ""), selectedOwner, vehicles)
+        val retiredRows = root.optJSONArray("retired") ?: JSONArray()
+        val proofRows = root.optJSONArray("proofs") ?: JSONArray()
+        require(!root.has("retired") || root.opt("retired") is JSONArray) { "RETENTION_FIELDS" }
+        require(!root.has("proofs") || root.opt("proofs") is JSONArray) { "RETENTION_FIELDS" }
+        val retired = (0 until retiredRows.length()).map { CouiAccountRetention.decodeRetired(retiredRows.getJSONObject(it)) }
+        val proofs = (0 until proofRows.length()).map { CouiAccountRetention.decodeProof(proofRows.getJSONObject(it)) }
+        require(proofs.map { it.id }.distinct().size == proofs.size && proofs.all { proof -> accounts.any { CouiAccountRetention.matches(proof, it) } }) { "RETENTION_PROOF" }
+        require(retired.map { it.archiveId }.distinct().size == retired.size && retired.all { row -> accounts.none { it.id == row.id && CouiAccountRetention.uidDigest(it.userid) != row.uidDigest } }) { "RETENTION_RECORD" }
+        Snapshot(accounts, active, root.optString("selectedVin", ""), selectedOwner, vehicles, retired, proofs)
+            .also { CouiAccountRetention.publish(app, it) }
     }
 
     fun save(snapshot: Snapshot) = synchronized(lock) {
@@ -110,6 +121,11 @@ internal class CouiAccountStorage(context: Context) {
             }
             document.put("vehicleMemberships", memberships)
         }
+        require(snapshot.retired.map { it.archiveId }.distinct().size == snapshot.retired.size) { "RETENTION_RECORD" }
+        require(snapshot.retired.all { row -> CouiAccountRetention.decodeRetired(CouiAccountRetention.retiredJson(row)) == row && snapshot.accounts.none { it.id == row.id && CouiAccountRetention.uidDigest(it.userid) != row.uidDigest } }) { "RETENTION_RECORD" }
+        require(snapshot.proofs.map { it.id }.distinct().size == snapshot.proofs.size && snapshot.proofs.all { proof -> CouiAccountRetention.decodeProof(CouiAccountRetention.proofJson(proof)) == proof && snapshot.accounts.any { CouiAccountRetention.matches(proof, it) } }) { "RETENTION_PROOF" }
+        document.put("retired", JSONArray(snapshot.retired.map(CouiAccountRetention::retiredJson)))
+            .put("proofs", JSONArray(snapshot.proofs.map(CouiAccountRetention::proofJson)))
         val data = document.toString().toByteArray(StandardCharsets.UTF_8)
         require(data.size <= MAX_BYTES) { "ACCOUNT_STORAGE_SIZE" }
         var stream: java.io.FileOutputStream? = null
@@ -120,9 +136,12 @@ internal class CouiAccountStorage(context: Context) {
             stream.fd.sync()
             atomic.finishWrite(stream)
             stream = null
+            check(file.length() == data.size.toLong() && atomic.openRead().use { it.readBytes() }.contentEquals(data)) { "ACCOUNT_STORAGE_COMMIT" }
+            CouiAccountRetention.publish(app, snapshot)
             runCatching { Os.chmod(file.absolutePath, 0x180) } // 0600: app-private token storage
         } catch (failure: Exception) {
             if (stream != null) atomic.failWrite(stream)
+            runCatching { load() }.onFailure { CouiAccountRetention.invalidate(app) }
             throw failure
         }
     }
@@ -137,11 +156,15 @@ internal class CouiAccountStorage(context: Context) {
     data class MigrationMerge(val snapshot: Snapshot, val ids: Map<String, String>)
 
     companion object {
+        private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
         /** 只计算合并结果。重复 UID 保留新版凭据，token 跨 UID 冲突整批拒绝。 */
         fun mergeMigration(current: Snapshot, incoming: List<CouiAccount>, active: String, vin: String): MigrationMerge {
             val accounts = current.accounts.toMutableList()
             val ids = LinkedHashMap<String, String>()
             for (item in incoming) {
+                // Local claims cannot unlock a retained principal or its reserved namespace.
+                if (current.retired.any { it.id == item.id || it.uidDigest == CouiAccountRetention.uidDigest(item.userid) })
+                    throw CouiMigrationFailure("RETAINED_ACCOUNT_REQUIRES_VERIFICATION")
                 if (accounts.any { it.token == item.token && it.userid != item.userid })
                     throw CouiMigrationFailure("ACCOUNT_CONFLICT")
                 val existing = accounts.firstOrNull { it.userid == item.userid }
@@ -154,7 +177,8 @@ internal class CouiAccountStorage(context: Context) {
             val target = if (incoming.isEmpty() && active.isEmpty()) current.activeId else ids[active]
                 ?: throw CouiMigrationFailure("SOURCE_INVALID")
             return MigrationMerge(Snapshot(accounts, target, vin.ifBlank { current.selectedVin },
-                if (vin.isBlank()) current.selectedVehicleAccountId else "", current.vehicles), ids)
+                if (vin.isBlank()) current.selectedVehicleAccountId else "", current.vehicles, current.retired,
+                current.proofs.filter { proof -> accounts.any { CouiAccountRetention.matches(proof, it) } }), ids)
         }
 
         const val MAX_ACCOUNTS = 20

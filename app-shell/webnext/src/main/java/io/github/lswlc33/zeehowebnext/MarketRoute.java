@@ -241,12 +241,12 @@ final class MarketRoute implements AutoCloseable {
                 selected = null;
             }
             if (best == null) {
-                event(scope, "测速结束", "end", "warn", "candidates=" + scores.size() + " selected=" + (selected == null ? "system" : selected.ip));
+                event(scope, "测速结束", "end", "warn", "candidates=" + scores.size() + " route=" + (selected == null ? "system" : "selected"));
                 return;
             }
             selected = new Selection(network, version, best.ip, SystemClock.elapsedRealtime() + TTL_MS);
             prefs.edit().putString("last_ip", best.ip).apply();
-            event(scope, "测速结束", "end", "ok", "selected=" + best.ip + " TCP=" + best.nanos / 1_000_000 + "ms preference=" + preference);
+            event(scope, "测速结束", "end", "ok", "latencyMs=" + best.nanos / 1_000_000 + " mode=" + ("auto".equals(preference) ? "auto" : "manual"));
         }
     }
 
@@ -254,10 +254,10 @@ final class MarketRoute implements AutoCloseable {
         long start = SystemClock.elapsedRealtime();
         try {
             List<String> result = query.call();
-            event(scope, "DNS 解析", "end", "info", source + " durationMs=" + (SystemClock.elapsedRealtime() - start) + " answers=" + result);
+            event(scope, "DNS 解析", "end", "info", "resolver=" + ("system".equals(source) ? "system" : "doh") + " durationMs=" + (SystemClock.elapsedRealtime() - start) + " answerCount=" + result.size());
             return result;
         } catch (Exception failure) {
-            event(scope, "DNS 解析失败", "failed", "warn", source + " " + failure.getClass().getSimpleName());
+            event(scope, "DNS 解析失败", "failed", "warn", "resolver=" + ("system".equals(source) ? "system" : "doh") + " error=dns_failure");
             throw failure;
         }
     }
@@ -265,20 +265,26 @@ final class MarketRoute implements AutoCloseable {
     private Score measuredProbe(AppLog.Scope scope, Network network, String ip) {
         try {
             Score score = probe(network, ip);
-            event(scope, "TCP 测速", "end", "info", "ip=" + ip + " latencyMs=" + score.nanos / 1_000_000);
+            event(scope, "TCP 测速", "end", "info", "latencyMs=" + score.nanos / 1_000_000);
             return score;
         } catch (Exception failure) {
-            event(scope, "TCP 测速失败", "failed", "warn", "ip=" + ip + " " + failure.getClass().getSimpleName());
+            event(scope, "TCP 测速失败", "failed", "warn", "error=tcp_failure");
             return new Score(ip, -1);
         }
     }
 
     private List<String> resolve(Network network, String resolver) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) network.openConnection(new URL(resolver), Proxy.NO_PROXY);
+        AppLog.NetworkRequest observation = NetworkHttp.start("market_doh", "GET");
+        observation.executing();
+        HttpsURLConnection connection = null;
         try {
+            connection = (HttpsURLConnection) network.openConnection(new URL(resolver), Proxy.NO_PROXY);
             configure(connection, TIMEOUT_MS);
             connection.setRequestProperty("Accept", "application/dns-json");
-            if (connection.getResponseCode() != 200) throw new IOException("resolver status");
+            observation.sent();
+            int status = connection.getResponseCode();
+            observation.headers(status);
+            if (status != 200) throw new IOException("resolver status");
             JSONObject response = new JSONObject(read(connection.getInputStream(), 16384));
             if (response.optInt("Status", -1) != 0) throw new IOException("resolver answer");
             JSONArray answers = response.optJSONArray("Answer"); List<String> ips = new ArrayList<>();
@@ -287,7 +293,12 @@ final class MarketRoute implements AutoCloseable {
                 if (answer != null && answer.optInt("type") == (resolver.endsWith("type=AAAA") ? 28 : 1)) ips.add(answer.optString("data"));
             }
             return ips;
-        } finally { connection.disconnect(); }
+        } catch (Exception failure) {
+            networkFailure(observation, failure); throw failure;
+        } finally {
+            observation.complete("", false, true);
+            if (connection != null) connection.disconnect();
+        }
     }
 
     private Score probe(Network network, String ip) throws Exception {
@@ -324,18 +335,16 @@ final class MarketRoute implements AutoCloseable {
         if (request == null || request.isForMainFrame()) return null;
         HttpsURLConnection connection = null;
         Selection route = selected;
-        long start = SystemClock.elapsedRealtime();
-        String path = "";
-        AppLog.Scope logScope = null;
+        AppLog.NetworkRequest observation = null;
         try {
             URL url = new URL(request.getUrl().toString());
             if (!allowed(request.getMethod(), url)) return null;
-            path = request.getMethod() + " " + url.getPath();
             synchronized (this) { if ("system".equals(preference)) return null; }
             if (route == null) { queueRefresh(); return null; }
             if (route.expires <= SystemClock.elapsedRealtime()) queueRefresh();
             if (route.ip.isEmpty() || !current(route.version)) return null;
-            logScope = AppLog.application(context, "wallpaper-market");
+            observation = NetworkHttp.start("market_route", request.getMethod());
+            observation.executing();
             connection = open(route.network, url, route.ip, TIMEOUT_MS);
             connection.setReadTimeout(15000);
             connection.setRequestMethod(request.getMethod());
@@ -348,33 +357,40 @@ final class MarketRoute implements AutoCloseable {
                             || preflight && ("access-control-request-method".equals(name) || "access-control-request-headers".equals(name))))
                     connection.setRequestProperty(name, value);
             }
+            observation.sent();
             int status = connection.getResponseCode();
-            event(logScope, "线路请求", "headers", status >= 400 ? "warn" : "info", path + " ip=" + route.ip
-                + " status=" + status + " headersMs=" + (SystemClock.elapsedRealtime() - start));
+            observation.headers(status);
             if (status >= 300 && status < 400) return null;
             if (status >= 500) failed(route);
-            if (!current(route.version)) return null;
+            if (!current(route.version)) { observation.cancelled(); return null; }
             Map<String, String> headers = new LinkedHashMap<>();
             for (Map.Entry<String, List<String>> header : connection.getHeaderFields().entrySet())
                 if (header.getKey() != null && header.getValue() != null) headers.put(header.getKey(), String.join(", ", header.getValue()));
             InputStream body = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             if (body == null) body = new java.io.ByteArrayInputStream(new byte[0]);
             final HttpsURLConnection owner = connection;
-            final String requestPath = path;
-            final AppLog.Scope requestScope = logScope;
+            final AppLog.NetworkRequest requestLog = observation;
             InputStream stream = new FilterInputStream(body) {
+                private boolean closed;
                 @Override public int read() throws IOException {
-                    try { return in.read(); } catch (IOException error) { streamFailed(error); throw error; }
+                    try { int n = in.read(); if (n < 0) requestLog.complete("", false, true); return n; }
+                    catch (IOException error) { streamFailed(error); throw error; }
                 }
                 @Override public int read(byte[] b, int off, int len) throws IOException {
-                    try { return in.read(b, off, len); } catch (IOException error) { streamFailed(error); throw error; }
+                    try { int n = in.read(b, off, len); if (n < 0) requestLog.complete("", false, true); return n; }
+                    catch (IOException error) { streamFailed(error); throw error; }
                 }
-                private boolean logged;
                 private void streamFailed(IOException error) {
-                    if (!logged) { logged = true; event(requestScope, "响应读取失败", "failed", "warn", requestPath + " ip=" + route.ip + " " + error.getClass().getSimpleName()); }
+                    networkFailure(requestLog, error);
                     failed(route);
                 }
-                @Override public void close() throws IOException { try { super.close(); } finally { owner.disconnect(); } }
+                @Override public void close() throws IOException {
+                    if (closed) return;
+                    closed = true;
+                    try { super.close(); requestLog.complete("", false, true); }
+                    catch (IOException error) { streamFailed(error); throw error; }
+                    finally { owner.disconnect(); }
+                }
             };
             String type = connection.getContentType();
             String mime = type == null ? "application/octet-stream" : type.split(";", 2)[0].trim();
@@ -384,11 +400,21 @@ final class MarketRoute implements AutoCloseable {
             connection = null;
             return response;
         } catch (Exception unavailable) {
-            event(logScope, "线路请求失败", "failed", "warn", path + " ip=" + (route == null ? "system" : route.ip)
-                + " durationMs=" + (SystemClock.elapsedRealtime() - start) + " " + unavailable.getClass().getSimpleName());
+            if (observation != null) networkFailure(observation, unavailable);
             if (route != null) failed(route); return null;
+        } finally {
+            // 流交给 WebView 后由 close/EOF 结束；提前回退的路径在此收口。
+            if (connection != null) {
+                if (observation != null) observation.complete("", false, true);
+                connection.disconnect();
+            }
         }
-        finally { if (connection != null) connection.disconnect(); }
+    }
+
+    private static void networkFailure(AppLog.NetworkRequest observation, Exception failure) {
+        if (Thread.currentThread().isInterrupted()) observation.cancelled();
+        else if (failure instanceof java.net.SocketTimeoutException) observation.timeout();
+        else observation.failed("transport_error");
     }
 
     private synchronized void failed(Selection route) {

@@ -50,14 +50,15 @@ internal object CouiVehicleArtStore {
     private fun dir(context: Context): File = File(context.filesDir, DIR)
 
     private fun file(context: Context, vin: String, channel3d: Boolean): File =
-        File(dir(context), (if (channel3d) "3d-" else "pic-") + safeVin(vin) + ".bin")
+        File(dir(context), (if (channel3d) "3d-" else "pic-") + safeVin(vin.removePrefix("scope:")) + ".bin")
 
     /** VIN 只允许字母数字与下划线/短横，避免拼出越界路径。 */
     private fun safeVin(vin: String): String = vin.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(64)
 
     fun read(context: Context, vin: String, channel3d: Boolean): Saved? {
+        val key = CouiAccountRetention.vehicleKey(context, vin) ?: return null
         if (safeVin(vin).isEmpty()) return null
-        val target = file(context, vin, channel3d)
+        val target = file(context, key, channel3d)
         if (!target.isFile || target.length() <= 0L) return null
         val name = File(dir(context), target.name + ".name")
         val shown = runCatching { name.readText().trim() }.getOrNull().orEmpty()
@@ -66,6 +67,7 @@ internal object CouiVehicleArtStore {
 
     /** 把用户选的文件复制进私有目录；失败返回 null，并在失败时保持原有文件不动。 */
     fun save(context: Context, vin: String, channel3d: Boolean, uri: Uri, displayName: String): Saved? {
+        val key = CouiAccountRetention.vehicleKey(context, vin) ?: return null
         if (safeVin(vin).isEmpty()) return null
         val limit = if (channel3d) LIMIT_3D else LIMIT_PIC
         val folder = dir(context)
@@ -100,7 +102,8 @@ internal object CouiVehicleArtStore {
             runCatching { copied.delete() }
             return null
         }
-        val target = file(context, vin, channel3d)
+        if (CouiAccountRetention.vehicleKey(context, vin) != key) { copied.delete(); return null }
+        val target = file(context, key, channel3d)
         // 先删旧文件再改名：renameTo 覆盖行为在不同文件系统上不一致，不能赌。
         runCatching { if (target.exists()) target.delete() }
         if (!copied.renameTo(target)) {
@@ -112,7 +115,8 @@ internal object CouiVehicleArtStore {
     }
 
     fun clear(context: Context, vin: String, channel3d: Boolean): Boolean {
-        val target = file(context, vin, channel3d)
+        val key = CouiAccountRetention.vehicleKey(context, vin) ?: return false
+        val target = file(context, key, channel3d)
         val name = File(dir(context), target.name + ".name")
         val removed = runCatching { target.delete() }.getOrDefault(false)
         runCatching { name.delete() }
@@ -142,7 +146,8 @@ internal object CouiVehicleArtStore {
 
     /** 取本地文件给 WebView 拦截器用；找不到返回 null。 */
     fun stream(context: Context, vin: String, channel3d: Boolean): File? {
-        val target = file(context, vin, channel3d)
+        val key = CouiAccountRetention.vehicleKey(context, vin) ?: return null
+        val target = file(context, key, channel3d)
         return target.takeIf { it.isFile && it.length() > 0L }
     }
 }

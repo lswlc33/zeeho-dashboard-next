@@ -32,8 +32,10 @@ const apiSource = readFileSync(path.join(source, 'ApiClient.java'), 'utf8');
 assert.ok(/if \("1026"\.equals\(code\)\) return "like";/.test(apiSource), 'Production synthetic-task action mapping changed');
 assert.ok(/Result like\(String postId\)[\s\S]*?return call\("POST", "\/v1\.0\/social\/cfmotoserversocial\/socialCommu\/likeFavoriteInfo", null, body\.toString\(\)\);/.test(apiSource), 'Production like endpoint source contract changed');
 const storeSource = readFileSync(path.join(source, 'NativeStore.java'), 'utf8');
-assert.ok(/List<AccountPool\.Entry> autoTaskPool\(Context c\)\s*\{\s*return AccountPool\.participants\(c\);/.test(storeSource), 'Production participants adapter changed');
-assert.ok(/AccountPool\.Entry autoTaskPoolEntry\(Context c, String accountId\)\s*\{\s*return AccountPool\.find\(c, accountId\);/.test(storeSource), 'Production pool-entry adapter changed');
+const poolAdapter=storeSource.match(/List<AccountPool\.Entry> autoTaskPool\(Context c\)[\s\S]*?\n    \}/)?.[0]||'';
+assert.ok(poolAdapter.includes('AccountPool.participants(c)')&&poolAdapter.includes('!CouiAccountRetention.accountAllowed(c, entry.id, entry.token, entry.uid)'), 'Production participants adapter must reject removed canonical credentials');
+const entryAdapter=storeSource.match(/AccountPool\.Entry autoTaskPoolEntry\(Context c, String accountId\)[\s\S]*?\n    \}/)?.[0]||'';
+assert.ok(entryAdapter.includes('AccountPool.find(c, accountId)')&&entryAdapter.includes('CouiAccountRetention.accountAllowed(c, entry.id, entry.token, entry.uid) ? entry : null'), 'Production pool-entry adapter must reject removed canonical credentials');
 // Fixture sameAccount deliberately ignores vehicleEpoch, matching this actual production predicate.
 const sameAccount = storeSource.match(/static boolean sameAccount\(Context c, Session s\) \{[\s\S]*?\n    \}/)?.[0] || '';
 for (const identity of ['s.epoch == now.epoch', 's.accountId.equals(now.accountId)', 's.token.equals(now.token)', 's.uid.equals(now.uid)'])

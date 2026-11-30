@@ -31,7 +31,10 @@ const source = readFileSync(sourcePath,'utf8');
 const start = source.indexOf('private object MarketAudioDownloader {');
 const end = source.indexOf('/** 时长格式化',start);
 assert.ok(start >= 0 && end > start,'Production audio network helper boundaries changed; inspect and update this harness.');
-const production = source.slice(start,end);
+const previewStart = source.indexOf('private class MarketAudioPreviewLog(');
+const previewEnd = source.indexOf('/** 只接受安全的 HTTPS', previewStart);
+assert.ok(previewStart >= 0 && previewEnd > previewStart, 'Production preview log helper boundary changed.');
+const production = source.slice(previewStart, previewEnd) + '\n' + source.slice(start,end);
 assert.equal((production.match(/private fun fetchAudioHidden\(/g)||[]).length,1);
 const temp = mkdtempSync(path.join(tmpdir(),'coui-audio-market-http-'));
 const classes = path.join(temp,'classes'); mkdirSync(classes);
@@ -47,6 +50,8 @@ try {
     name.endsWith('/JSONArray.java') ? text.replace('public String getString(int index)',
       'public String optString(int index) { Object v=opt(index);return v==null?"":String.valueOf(v); } public String getString(int index)') : text));
   javaFiles.push(put('android/content/Context.java','package android.content; public class Context {}'));
+  javaFiles.push(path.join(root,'test/CouiKotlinHttpLogStub.java'),
+    path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/NetworkHttp.java'));
   run(executable('javac'),['-encoding','UTF-8','-cp',gson,'-d',classes,...javaFiles]);
   const boundary = [
     'package io.github.lswlc33.zeehowebnext',

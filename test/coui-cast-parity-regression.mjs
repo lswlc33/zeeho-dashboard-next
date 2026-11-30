@@ -171,6 +171,9 @@ public final class AppLog {
         event(application(context, "application"), category, title, phase, level, detail);
     }
 
+    public static Request startMetadataRequest(Scope scope, String api, String method) {
+        return startRequest(scope, api, method, "", null);
+    }
     public static Request startRequest(Scope scope, String api, String method, String url, Object body) {
         Request request = new Request(scope, api, method, url, body);
         requests.add(request);
@@ -198,6 +201,8 @@ public final class AppLog {
         private Request(Scope scope, String api, String method, String url, Object body) {
             this.scope = scope; this.api = api; this.method = method; this.url = url; this.body = body;
         }
+        public void executing() {}
+        public void sent() {}
         public synchronized void headers(int status) {
             http = status;
             requestCalls.add(new RequestCall(this, "headers", status, ""));
@@ -205,6 +210,9 @@ public final class AppLog {
         /** 请求头快照只做记录，不参与任何业务判定；名字与值原样留给断言。 */
         public synchronized void requestHeaders(java.util.Map<String, String> headers) {
             this.headerSnapshot = headers == null ? "" : new java.util.LinkedHashMap<>(headers).toString();
+        }
+        public void finishApiResponse(int status, String code, String message, boolean ok, boolean already, Object response, long bytes, boolean truncated, String credential) {
+            finish(status, code, message, ok, already, response);
         }
         public synchronized void finish(int status, String code, String message, boolean ok, boolean already, Object response) {
             http = status; this.code = code; this.message = message; this.ok = ok; this.already = already;

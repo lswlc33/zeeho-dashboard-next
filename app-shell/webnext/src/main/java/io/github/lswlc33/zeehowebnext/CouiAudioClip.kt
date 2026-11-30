@@ -63,7 +63,7 @@ internal object CouiAudioClip {
             source.writeBytes(picked.bytes)
             decodeFile(source)
         } catch (failure: Exception) {
-            Log.w(TAG, "decode failed: " + failure.message)
+            Log.w(TAG, "decode failed: " + failure.javaClass.simpleName)
             null
         } finally {
             runCatching { source.delete() }
@@ -140,7 +140,7 @@ internal object CouiAudioClip {
             if (pcm.isEmpty()) return null
             return Pcm(pcm.toShortArray(), channels, outRate)
         } catch (failure: Exception) {
-            Log.w(TAG, "decodeFile failed: " + failure.message)
+            Log.w(TAG, "decodeFile failed: " + failure.javaClass.simpleName)
             return null
         } finally {
             runCatching { decoder?.stop() }
@@ -201,7 +201,7 @@ internal object CouiAudioClip {
             }
             CouiAudioUpload.Picked(bytes, "audio.m4a", "audio/mp4", bytes.sha256Hex())
         } catch (failure: Exception) {
-            Log.w(TAG, "clip failed: " + failure.message)
+            Log.w(TAG, "clip failed: " + failure.javaClass.simpleName)
             null
         } finally {
             runCatching { source.delete() }
@@ -347,7 +347,7 @@ internal object CouiAudioClip {
             // 只要 muxer 起来了且写出了数据，就算成功：部分编码器不发 EOS 标记但 moov 仍完整。
             return muxerStarted && target.length() > 0
         } catch (failure: Exception) {
-            Log.w(TAG, "encode failed: " + failure.message)
+            Log.w(TAG, "encode failed: " + failure.javaClass.simpleName)
             return false
         } finally {
             runCatching { decoder?.stop() }
@@ -379,7 +379,7 @@ internal object CouiAudioClip {
             recorder = r
             true
         } catch (failure: Exception) {
-            Log.w(TAG, "recorder start failed: " + failure.message)
+            Log.w(TAG, "recorder start failed: " + failure.javaClass.simpleName)
             runCatching { recorder?.release() }
             recorder = null
             false
@@ -392,7 +392,7 @@ internal object CouiAudioClip {
                 r.stop()
                 file.length()
             } catch (failure: Exception) {
-                Log.w(TAG, "recorder stop failed: " + failure.message)
+                Log.w(TAG, "recorder stop failed: " + failure.javaClass.simpleName)
                 0L
             } finally {
                 runCatching { r.release() }

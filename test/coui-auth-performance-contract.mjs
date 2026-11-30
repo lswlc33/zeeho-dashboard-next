@@ -90,7 +90,15 @@ internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<C
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
 internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
-internal object NativeStore {class Session; fun snapshot(c:Context)=Session(); fun updateSessionV2(c:Context,doc:JSONObject){}}
+internal object NativeStore {
+ class Session(val accountId:String="",val token:String="",val uid:String="",val vin:String="",val vehicleAccountId:String="",val vehicleToken:String="",val vehicleUid:String="")
+ private val docs=java.util.IdentityHashMap<Context,JSONObject>()
+ fun snapshot(c:Context)=Session()
+ fun updateSessionV2(c:Context,doc:JSONObject){docs[c]=JSONObject(doc.toString())}
+ fun vehicleSession(c:Context,vin:String):Session? {val d=docs[c]?:return null;val rows=d.optJSONArray("vehicles")?:return null;for(i in 0 until rows.length()){val r=rows.getJSONObject(i);if(r.optString("vin")==vin)return Session(d.optString("accountId"),d.optString("token"),d.optString("uid"),vin,r.optString("accountId"),r.optString("token"),r.optString("uid"))};return null}
+ fun <T> retentionLocked(c:Context,operation:java.util.concurrent.Callable<T>):T=operation.call()
+ fun revokeRemovedAccount(c:Context,id:String){docs.remove(c)}
+}
 internal object AccountPool {const val KEY="fixture_accounts"}
 internal object PanelStore {
  data class ReadState(val available:Boolean,val value:String?)
@@ -99,11 +107,28 @@ internal object PanelStore {
  fun get(c:Context,key:String):String?=docs[c]?.get(key)
  fun put(c:Context,key:String,value:String):Boolean {docs.getOrPut(c){mutableMapOf()}[key]=value;return true}
 }
-internal object AppLog {fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}}
+// Recording boundary only: actual CouiNetworkLog adapter and Repository run below.
+// Production journal lifecycle/redaction is tested separately with real AppLog.java.
+internal object AppLog {
+ data class Scope(val accountId:String,val source:String)
+ class NetworkRequest(val scope:Scope,val api:String,val method:String) {
+  val events=java.util.concurrent.CopyOnWriteArrayList<String>()
+  @Volatile var disposition="pending"
+  fun executing(){events+="executing"};fun sent(){events+="io_started"};fun headers(status:Int){events+="http:"+status}
+  fun complete(code:String,ok:Boolean,unknown:Boolean){events+="complete:"+code+":"+ok+":"+unknown}
+  fun failed(reason:String){events+="failed:"+reason};fun cancelled(){events+="cancelled"};fun timeout(){events+="timeout"};fun rejected(){events+="rejected"}
+  fun adopted(){disposition="adopted";events+="adopted"};fun discarded(){disposition="discarded";events+="discarded"}
+ }
+ val network=java.util.concurrent.CopyOnWriteArrayList<NetworkRequest>()
+ fun account(c:Context,id:String,label:String,source:String)=Scope(id,source)
+ fun application(c:Context?,source:String)=Scope("",source)
+ fun startNetwork(scope:Scope,api:String,method:String)=NetworkRequest(scope,api,method).also{network+=it}
+ fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}
+}
 internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:Int)=n in 0..255}
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
-const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
+const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiAccountNamePolicy.kt','CouiNetworkLog.kt','vehicle/settings/CouiTirePressurePolicy.kt',
  'CouiRepository.kt','CouiApi.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt',
  'CouiRemoteControlPolicy.kt'].map(file=>path.join(source,file));
 const commands = [

@@ -1,4 +1,4 @@
-// Offline display regression compiles complete production settings sources; only UI formatters are extracted.
+// Offline display regression compiles complete production settings sources; UI formatters and eye feedback callbacks are extracted.
 // No Gradle, downloads, real accounts, vehicles or network. --prepare emits a command using the same runner.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -42,7 +42,18 @@ assert.equal((page.match(/CouiVehicleSettingResolver\.resolvePage\(/g) || []).le
 assert.match(page, /val allByGroup = pageModel\.groups/);
 assert.match(page, /var showUnavailable by rememberSaveable\(vehicleIdentity\) \{ mutableStateOf\(false\) \}/, 'Grey rows hidden by default');
 assert.match(page, /showUnavailable = showUnavailable\)/, 'Toggle feeds the shared resolver context');
-assert.match(page, /IconButton\(onClick = \{ showUnavailable = !showUnavailable \}/);
+const eyeButton = between('            IconButton(onClick = {', '            CouiCommonTopBarActions');
+const eyeClick = eyeButton.match(/IconButton\(onClick = \{([\s\S]*?)\n\s*\}, enabled = state\.vehicle != null\)/)?.[1];
+assert.ok(eyeClick, 'Eye click stays disabled without a selected vehicle');
+const toastLifetime = between('    var unavailableToast by remember(', '    fun isGroupExpanded(');
+assert.match(toastLifetime, /remember\(vehicleIdentity\)/, 'Toast belongs to the current account and vehicle');
+assert.match(toastLifetime, /DisposableEffect\(vehicleIdentity\)/, 'Identity change or page disposal cancels feedback');
+const eyeCleanup = toastLifetime.match(/onDispose \{([\s\S]*?)\n        \}/)?.[1];
+assert.ok(eyeCleanup, 'Toast has disposal cleanup');
+assert.doesNotMatch(eyeButton, /material\s*=|backgroundColor\s*=|minWidth\s*=|minHeight\s*=|Modifier\.size/, 'Eye uses the same COUI IconButton/Icon defaults as common top-bar actions');
+assert.doesNotMatch(eyeClick, /status\s*=|reload\+\+|snackbar|repository\.|scope\.launch/, 'Visibility feedback does not change business status or send vehicle requests');
+assert.doesNotMatch(eyeCleanup, /makeText|\.show\(/, 'Page disposal never replays feedback');
+assert.equal((page.match(/Toast\.makeText\(/g) || []).length, 1, 'Only an explicit eye click creates native feedback');
 assert.match(page, /if \(showUnavailable\) COUIIcons\.Hide else COUIIcons\.Show/);
 assert.match(page, /R\.string\.csd_hide_unavailable else R\.string\.csd_show_unavailable/, 'Eye has localized accessible action labels');
 assert.match(page, /val orderedGroups = allByGroup\.keys\.toList\(\)/);
@@ -85,9 +96,67 @@ for (const [key, value] of localized[0]) {
   assert.deepEqual(placeholders(value), placeholders(localized[1].get(key)), 'Localized formats: ' + key);
   for (const language of localized) assert.doesNotMatch(language.get(key), /\bcommond\b|\bset_property\b|\bv2\b/, 'No implementation copy: ' + key);
 }
+// Execute the production callback and disposal body. Android Toast is a recording boundary only.
+const eyeFeedbackContract = `package io.github.lswlc33.zeehowebnext.feedback
+import android.widget.Toast
+import io.github.lswlc33.zeehowebnext.*
+fun main(args: Array<String>) {
+    DisplayResources.language = args.singleOrNull() ?: "values"
+    val context = android.content.Context()
+    var showUnavailable = false
+    var unavailableToast: Toast? = null
+    val click: () -> Unit = {
+${eyeClick}
+    }
+    val dispose: () -> Unit = {
+${eyeCleanup}
+    }
+    check(Toast.created.isEmpty()) { "Entering the page must not show a Toast" }
+    click()
+    val first = Toast.created.single()
+    check(showUnavailable && first.text == context.getString(R.string.csd_unavailable_shown))
+    check(first.duration == Toast.LENGTH_SHORT && first.shown && first.cancels == 0)
+    click()
+    val second = Toast.created.last()
+    check(!showUnavailable && second.text == context.getString(R.string.csd_unavailable_hidden))
+    check(second.duration == Toast.LENGTH_SHORT && second.shown && first.cancels == 1)
+    check(Toast.events == listOf("show", "cancel", "show")) { "Cancel stale feedback before showing the new state" }
+    repeat(8) {
+        val previous = Toast.created.last()
+        click()
+        check(previous.cancels == 1)
+        val expected = if (showUnavailable) R.string.csd_unavailable_shown else R.string.csd_unavailable_hidden
+        check(Toast.created.last().text == context.getString(expected))
+    }
+    val latest = Toast.created.last()
+    val count = Toast.created.size
+    dispose()
+    check(latest.cancels == 1 && unavailableToast == null)
+    showUnavailable = true // Restoring display state alone must remain silent.
+    dispose()
+    check(showUnavailable && latest.cancels == 1 && Toast.created.size == count)
+    println("PASS native eye feedback: rapid clicks, latest state, short duration, disposal and silent restore")
+    io.github.lswlc33.zeehowebnext.main(args)
+}
+`;
+const toastBoundary = `package android.widget
+class Toast private constructor(val text: String, val duration: Int) {
+    var shown = false
+    var cancels = 0
+    fun show() { shown = true; events += "show" }
+    fun cancel() { cancels++; events += "cancel" }
+    companion object {
+        const val LENGTH_SHORT = 0
+        val created = mutableListOf<Toast>()
+        val events = mutableListOf<String>()
+        fun makeText(context: android.content.Context, id: Int, duration: Int): Toast =
+            Toast(context.getString(id), duration).also { created += it }
+    }
+}
+`;
 const contractPath = path.join(root, 'test/CouiSettingDisplayPolicyContract.kt');
-const production = vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts: [helper, read(contractPath)] });
-const resourceIds = [...new Set([...production.sources.map(read), helper, read(contractPath)]
+const production = vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts: [helper, read(contractPath), eyeFeedbackContract] });
+const resourceIds = [...new Set([...production.sources.map(read), helper, read(contractPath), eyeFeedbackContract]
   .flatMap(text => [...text.matchAll(/R\.string\.(\w+)/g)].map(match => match[1])))].sort();
 for (const key of resourceIds) assert.ok(resources.has(key), 'Missing resource: ' + key);
 const kotlinString = value => JSON.stringify(value).replace(/\$/g, '\\$');
@@ -118,6 +187,7 @@ if (commandManifest) {
   const compiled = compileKotlinOffline({ ...production,
     sources: [...production.sources, contractPath],
     generated: { ...production.generated,
+      'EyeToggleFeedbackContract.kt': eyeFeedbackContract, 'Toast.kt': toastBoundary,
       'ProductionDisplayHelpers.kt': 'package io.github.lswlc33.zeehowebnext\n\n' + helper,
       'Context.kt': 'package android.content\nclass Context {\n' +
         '  fun getString(id: Int, vararg args: Any): String = java.lang.String.format(java.util.Locale.ROOT, io.github.lswlc33.zeehowebnext.DisplayResources.strings.getValue(id), *args)\n}\n',
@@ -126,7 +196,7 @@ if (commandManifest) {
         'private val english = mapOf(\n' + stringMap(english) + '\n)\n' +
         'val strings: Map<Int, String> get() = when (language) { "values" -> defaults; "values-en" -> english; else -> error("Unknown display locale: " + language) }\n}\n',
     },
-    mainClass: 'io.github.lswlc33.zeehowebnext.CouiSettingDisplayPolicyContractKt', prefix: 'coui-setting-display-',
+    mainClass: 'io.github.lswlc33.zeehowebnext.feedback.EyeToggleFeedbackContractKt', prefix: 'coui-setting-display-',
   });
   try {
     for (const language of ['values', 'values-en']) {

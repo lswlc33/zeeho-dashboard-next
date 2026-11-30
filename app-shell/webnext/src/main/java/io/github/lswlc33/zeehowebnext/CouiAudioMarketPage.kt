@@ -93,6 +93,7 @@ fun CouiAudioMarketPage(
     // 市场不可用时的重试令牌（空态点一下重新拉目录与下架名单）。
     var retryToken by remember { mutableIntStateOf(0) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var previewLog by remember { mutableStateOf<MarketAudioPreviewLog?>(null) }
 
     // 重试同时重读目录与下架名单；名单未确认前仍不展示条目。
     LaunchedEffect(retryToken) {
@@ -119,7 +120,11 @@ fun CouiAudioMarketPage(
             loadBusy = false
         }
     }
-    DisposableEffect(Unit) { onDispose { player?.release(); player = null } }
+    DisposableEffect(Unit) { onDispose {
+        previewLog?.stop()
+        previewLog = null
+        player?.release(); player = null
+    } }
 
     val visible = remember(catalog, hidden, category, query) {
         val blocked = hidden
@@ -246,18 +251,26 @@ fun CouiAudioMarketPage(
                     onPreview = {
                         val id = item.optString("id")
                         val url = item.optString("url")
+                        previewLog?.stop()
+                        previewLog = null
                         player?.let { runCatching { it.stop() }; it.release(); player = null }
                         if (playing == id) {
                             playing = ""
                         } else if (safeAudioUrl(url) != null) {
                             val created = MediaPlayer()
+                            val sessionLog = MarketAudioPreviewLog(
+                                AppLog.application(context.applicationContext, "audio-market-preview")
+                                    .withRun(java.util.UUID.randomUUID().toString()),
+                            )
+                            previewLog = sessionLog
                             runCatching {
                                 created.setDataSource(url)
-                                created.setOnPreparedListener { it.start(); playing = id }
-                                created.setOnCompletionListener { playing = ""; it.release() }
-                                created.setOnErrorListener { mp, _, _ -> playing = ""; mp.release(); true }
+                                created.setOnPreparedListener { sessionLog.ready(); it.start(); playing = id }
+                                created.setOnCompletionListener { sessionLog.stop(); playing = ""; it.release() }
+                                created.setOnErrorListener { mp, _, _ -> sessionLog.error(); playing = ""; mp.release(); true }
                                 created.prepareAsync()
                             }.onFailure {
+                                sessionLog.error()
                                 runCatching { created.release() }
                                 scope.launch { snackbar.showSnackbar(context.getString(R.string.am_play_failed)) }
                             }
@@ -418,6 +431,32 @@ private fun AudioMarketRow(
     }
 }
 
+/** MediaPlayer 只提供平台会话事件；不推断其内部 HTTP 请求或业务成功。 */
+private class MarketAudioPreviewLog(private val logScope: AppLog.Scope) {
+    private var finished = false
+    private var prepared = false
+
+    init { AppLog.networkPlatform(logScope, "audio_market_preview", "start") }
+
+    fun ready() {
+        if (finished || prepared) return
+        prepared = true
+        AppLog.networkPlatform(logScope, "audio_market_preview", "ready")
+    }
+
+    fun error() {
+        if (finished) return
+        finished = true
+        AppLog.networkPlatform(logScope, "audio_market_preview", "error")
+    }
+
+    fun stop() {
+        if (finished) return
+        finished = true
+        AppLog.networkPlatform(logScope, "audio_market_preview", "stop")
+    }
+}
+
 /** 只接受安全的 HTTPS 直链（与原版 safeURL 同口径：禁 userInfo、必须 https）。 */
 /** 「使用」待确认项：条目 + 已下载好的音频字节。 */
 private data class MarketUse(val item: JSONObject, val picked: CouiAudioUpload.Picked) {
@@ -447,7 +486,7 @@ private object MarketAudioDownloader {
         val url = safeAudioUrl(item.optString("url")) ?: return Download.Failed
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connection = NetworkHttp.open(URL(url), "audio_market").apply {
                 connectTimeout = 8000
                 readTimeout = 15000
                 instanceFollowRedirects = false
@@ -509,7 +548,7 @@ private const val AUDIO_HIDDEN_MAX_BYTES = 512 * 1024
 
 private fun fetchAudioHidden(): Set<String>? = runCatching {
     val base = "https://zeeho.wintsa123.top"
-    val connection = (URL("$base/audio/hidden").openConnection() as HttpURLConnection).apply {
+    val connection = NetworkHttp.open(URL("$base/audio/hidden"), "audio_market_hidden").apply {
         connectTimeout = 8000
         readTimeout = 8000
         instanceFollowRedirects = false

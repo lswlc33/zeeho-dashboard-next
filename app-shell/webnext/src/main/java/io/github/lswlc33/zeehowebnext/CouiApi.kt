@@ -29,10 +29,29 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
         val token: String,
         val body: JSONObject? = null,
         val basicAuth: Boolean = false,
+        val observation: CouiRequestObservation? = null,
+        val sideEffect: Boolean = false,
     )
 
-    override suspend fun execute(request: Request): CouiReply =
-        withTimeoutOrNull(deadlineMs) { executeOnce(request) } ?: transportFailure(java.net.SocketTimeoutException())
+    override suspend fun execute(request: Request): CouiReply {
+        val terminal = java.util.concurrent.atomic.AtomicBoolean()
+        val original = request.observation
+        // Exactly once at the transport boundary, even for fake observers and timeout/worker races.
+        val observation = original?.let { delegate -> object : CouiRequestObservation {
+            override fun executing() { if (!terminal.get()) runCatching { delegate.executing() } }
+            override fun sent() { if (!terminal.get()) runCatching { delegate.sent() } }
+            override fun headers(status: Int) { if (!terminal.get()) runCatching { delegate.headers(status) } }
+            override fun complete(code: String, ok: Boolean, unknown: Boolean) { if (terminal.compareAndSet(false,true)) runCatching { delegate.complete(code,ok,unknown) } }
+            override fun failed(reason: String) { if (terminal.compareAndSet(false,true)) runCatching { delegate.failed(reason) } }
+            override fun cancelled() { if (terminal.compareAndSet(false,true)) runCatching { delegate.cancelled() } }
+            override fun timeout() { if (terminal.compareAndSet(false,true)) runCatching { delegate.timeout() } }
+            override fun rejected() { if (terminal.compareAndSet(false,true)) runCatching { delegate.rejected() } }
+        } }
+        val captured = request.copy(observation = observation)
+        val reply = withTimeoutOrNull(deadlineMs) { executeOnce(captured) }
+            ?: transportFailure(java.net.SocketTimeoutException()).also { observation?.timeout() }
+        return reply.copy(observation = original)
+    }
 
     private suspend fun executeOnce(request: Request): CouiReply = suspendCancellableCoroutine { continuation ->
         val active = AtomicReference<HttpURLConnection?>(null)
@@ -43,7 +62,8 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
                 (task as? Runnable)?.let(executor::remove)
             }
         }
-        continuation.invokeOnCancellation {
+        continuation.invokeOnCancellation { cause ->
+            if (cause is kotlinx.coroutines.TimeoutCancellationException) request.observation?.timeout() else request.observation?.cancelled()
             cancelWorker()
             // disconnect 也可能阻塞；绝不能占住取消者（主线程或 repository mutex）。
             if (active.get() != null) try {
@@ -54,16 +74,25 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
         }
         try { future.set(executor.submit {
             try {
+                request.observation?.executing()
                 val reply = perform(request, active) { !continuation.isActive }
                 if (continuation.isActive) continuation.resume(reply)
             } catch (cancelled: CancellationException) {
                 if (continuation.isActive) continuation.resumeWithException(cancelled)
             } catch (failure: Exception) {
-                if (continuation.isActive) continuation.resume(transportFailure(failure))
+                if (continuation.isActive) {
+                    request.observation?.failed(when (failure) {
+                        is java.net.SocketTimeoutException -> "read_timeout"
+                        is java.net.UnknownHostException -> "dns_failure"
+                        else -> "transport_error"
+                    })
+                    continuation.resume(transportFailure(failure))
+                }
             } finally {
                 active.getAndSet(null)?.disconnectQuietly()
             }
         }) } catch (_: RejectedExecutionException) {
+            request.observation?.rejected()
             if (continuation.isActive) continuation.resume(CouiReply(code = "NETWORK_BUSY", message = "请求较多，请稍后重试"))
         }
         if (!continuation.isActive) cancelWorker()
@@ -133,10 +162,13 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
         if (bodyText != null) {
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(bodyText.toByteArray(StandardCharsets.UTF_8).size)
+            request.observation?.sent()
             connection.outputStream.use { it.write(bodyText.toByteArray(StandardCharsets.UTF_8)) }
         }
         checkActive()
+        request.observation?.sent()
         val http = connection.responseCode
+        request.observation?.headers(http)
         val stream = if (http >= 400) connection.errorStream else connection.inputStream
         val (text, truncated) = if (stream == null) "" to false else stream.use { input ->
             val output = ByteArrayOutputStream()
@@ -167,6 +199,7 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
         }
         val ok = !truncated && http in 200..299 && code == "10000"
         val auth = http == 401 || (!ok && isAuthFailure(code, message))
+        request.observation?.complete(code, ok && !(request.sideEffect && data == false), truncated || json == null)
         return CouiReply(ok = ok, code = code, message = message, data = data, http = http, auth = auth,
             requestAt = requestedAt, receivedAt = System.currentTimeMillis())
     }

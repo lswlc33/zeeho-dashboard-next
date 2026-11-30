@@ -38,7 +38,7 @@ const verify = kotlin('MeterPackVerify.java');
 const pusher = kotlin('MeterPackPusher.java');
 const carP2p = kotlin('MeterCarP2p.java');
 assert.match(dashboard, /id == "ota" -> CouiFirmwareCheckPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
-assert.match(dashboard, /id == "ota_push" -> CouiMeterOtaPage\(onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
+assert.match(dashboard, /id == "ota_push" -> CouiMeterOtaPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
 const firmwareCheck = kotlin('CouiFirmwareCheckPage.kt');
 assert.match(firmwareCheck, /onOpen\("ota_push"\)/);
 assert.match(firmwareCheck, /repository\.call\("ota_check_version", isCurrent/);
@@ -76,7 +76,7 @@ for (const source of [details, catalog, kotlin('CouiSettings.kt'), kotlin('CouiE
 }
 assert.deepEqual([...propertyCard.matchAll(/icon = COUIIcons\.(\w+)/g)].map(match => match[1]),
   ['GridView', 'Scan', 'CloudFill', 'Months']);
-assert.match(propertyCard, /title = stringResource\(R\.string\.coui_vin\),\s*value = vehicle\.vin,/);
+assert.match(propertyCard, /title = stringResource\(R\.string\.coui_vin\),\s*value = vehicle\.vin\.ifBlank \{ "—" \},/);
 assert.match(propertyCard, /endActions = \{ CouiTrailingValue\(text\) \}/);
 assert.doesNotMatch(propertyCard, /onClick|summary =|showBelow/);
 assert.match(trailingValue, /textAlign = TextAlign\.End/);

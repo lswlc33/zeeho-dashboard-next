@@ -86,9 +86,14 @@ final class NativeStore {
             SharedPreferences p = sp(c);
             String a = p.getString(K_ACCOUNT_ID, "single");
             String t = p.getString(K_TOKEN, ""), u = p.getString(K_UID, "");
-            Session current = new Session(a, t, u, p.getString(K_VIN, ""), p.getString(K_NAME, ""),
-                p.getString(K_VEHICLE_ACCOUNT_ID, a), p.getString(K_VEHICLE_TOKEN, t),
-                p.getString(K_VEHICLE_UID, u), p.getLong(K_EPOCH, 1L), p.getLong(K_VEHICLE_EPOCH, 1L));
+            if (!CouiAccountRetention.accountAllowed(c, a, t, u)) { t = ""; u = ""; }
+            String owner = p.getString(K_VEHICLE_ACCOUNT_ID, a), ownerToken = p.getString(K_VEHICLE_TOKEN, t), ownerUid = p.getString(K_VEHICLE_UID, u);
+            String v = p.getString(K_VIN, ""), n = p.getString(K_NAME, "");
+            if (!CouiAccountRetention.vehicleAllowed(c, owner, ownerToken, ownerUid, v)) {
+                ownerToken = ""; ownerUid = ""; v = ""; n = "";
+            }
+            Session current = new Session(a, t, u, v, n,
+                owner, ownerToken, ownerUid, p.getLong(K_EPOCH, 1L), p.getLong(K_VEHICLE_EPOCH, 1L));
             // 普通强快照可发布；apply 的回调可能重入 snapshot，但不能提前解除身份切换的回执闸门。
             if (!receiptChanging) receiptSession = current;
             return current;
@@ -134,7 +139,7 @@ final class NativeStore {
                 return target.equals(current.vin) && current.vehicleReady() ? current : null;
             }
             VehicleRoute route = routes(p).get(target);
-            if (route == null) return null;
+            if (route == null || !CouiAccountRetention.vehicleAllowed(c, route.accountId, route.token, route.uid, route.vin)) return null;
             return new Session(current.accountId, current.token, current.uid, route.vin,
                 target.equals(current.vin) && !current.name.isEmpty() ? current.name : route.name,
                 route.accountId, route.token, route.uid, current.epoch, current.vehicleEpoch);
@@ -737,19 +742,19 @@ final class NativeStore {
     }
 
     static String token(Context c) {
-        return sp(c).getString(K_TOKEN, "");
+        return snapshot(c).token;
     }
 
     static String uid(Context c) {
-        return sp(c).getString(K_UID, "");
+        return snapshot(c).uid;
     }
 
     static String vin(Context c) {
-        return sp(c).getString(K_VIN, "");
+        return snapshot(c).vin;
     }
 
     static String name(Context c) {
-        return sp(c).getString(K_NAME, "");
+        return snapshot(c).name;
     }
 
     static boolean isConfigured(Context c) {
@@ -959,6 +964,9 @@ final class NativeStore {
                                                Map<String, VehicleRoute> listed, JSONObject task, boolean v2) {
         SharedPreferences p = sp(c);
         Session old = snapshot(c);
+        // Canonical current membership is authoritative even when the bridge/prefs projection is stale.
+        listed.values().removeIf(route -> !CouiAccountRetention.vehicleAllowed(c, route.accountId, route.token, route.uid, route.vin));
+        if (!v.isEmpty() && !listed.containsKey(v)) { v = ""; n = ""; }
         AutoTaskSettings oldTask = autoTaskSettings(c, a);
         AppLog.Scope oldAccountScope = journalScope(c, old, "native-store");
         AppLog.Scope oldOwnerScope = ownerScope(c, old, "native-store");
@@ -1045,6 +1053,48 @@ final class NativeStore {
         if (accountChanged) Notify.cancelAll(c);
         else if (vehicleChanged) Notify.cancelVehicle(c);
         return accepted;
+    }
+
+    /** Drain both history queues before freezing; never wait while holding NativeStore.LOCK. */
+    static <T> T retentionLocked(Context c, java.util.concurrent.Callable<T> operation) throws Exception {
+        // beginRemoval has closed admissions. Wait for a previously admitted native sample, then release identity lock.
+        synchronized (LOCK) { /* admission barrier only: no waiting or file I/O in this monitor */ }
+        ChargeLog.retentionDrain(c);
+        return BatteryHistory.retentionLocked(c, () -> ChargeLog.migrationLocked(() -> {
+            BatteryHistory.retentionAssertIdle();
+            return operation.call();
+        }));
+    }
+
+    /** Synchronous credential erasure. The canonical snapshot already prevents every stale route from running. */
+    static void revokeRemovedAccount(Context c, String id) {
+        synchronized (LOCK) {
+            SharedPreferences p = sp(c);
+            SharedPreferences.Editor e = p.edit();
+            boolean selected = id.equals(p.getString(K_ACCOUNT_ID, "single"));
+            if (selected) {
+                saveAccountState(p, e, id);
+                e.putString(K_ACCOUNT_ID, "coui_empty").putString(K_TOKEN, "").putString(K_UID, "");
+                clearAccountStatus(e);
+            }
+            Map<String, VehicleRoute> kept = routes(p);
+            kept.values().removeIf(route -> id.equals(route.accountId));
+            e.putString(K_VEHICLES, routesJson(kept).toString());
+            if (selected || id.equals(p.getString(K_VEHICLE_ACCOUNT_ID, ""))) {
+                e.putString(K_VIN, "").putString(K_NAME, "").putString(K_VEHICLE_ACCOUNT_ID, "")
+                    .putString(K_VEHICLE_TOKEN, "").putString(K_VEHICLE_UID, "");
+                clearVehicleStatus(e);
+            }
+            e.putLong(K_EPOCH, p.getLong(K_EPOCH, 1) + 1).putLong(K_VEHICLE_EPOCH, p.getLong(K_VEHICLE_EPOCH, 1) + 1);
+            receiptSession = null;
+            if (selected || id.equals(p.getString(K_STATUS_ACCOUNT_ID, "")) || id.equals(p.getString(K_STATUS_OWNER_ID, ""))) {
+                clearVehicleStatus(e);
+                e.remove(K_STATUS_OWNER_TOKEN).remove(K_STATUS_OWNER_UID).remove(K_STATUS_OWNER_ID).remove(K_STATUS_ACCOUNT_ID);
+            }
+            if (!e.commit()) throw new IllegalStateException("ACCOUNT_CREDENTIAL_REVOCATION_FAILED");
+            AutoTaskScheduler.cancel(c);
+            Notify.cancelAll(c);
+        }
     }
 
     private static String accountKey(String accountId, String key) {
@@ -2009,12 +2059,15 @@ final class NativeStore {
 
     /** 参与后台每日任务的账号（页面账号池里有效、未被排除的），读不到就是空列表。 */
     static List<AccountPool.Entry> autoTaskPool(Context c) {
-        return AccountPool.participants(c);
+        List<AccountPool.Entry> entries = new ArrayList<>(AccountPool.participants(c));
+        entries.removeIf(entry -> !CouiAccountRetention.accountAllowed(c, entry.id, entry.token, entry.uid));
+        return entries;
     }
 
     /** 跑批期间核对某账号仍在池里、凭据没变；返回 null = 账号被删/换 token/退出参与。 */
     static AccountPool.Entry autoTaskPoolEntry(Context c, String accountId) {
-        return AccountPool.find(c, accountId);
+        AccountPool.Entry entry = AccountPool.find(c, accountId);
+        return entry != null && CouiAccountRetention.accountAllowed(c, entry.id, entry.token, entry.uid) ? entry : null;
     }
 
     /**

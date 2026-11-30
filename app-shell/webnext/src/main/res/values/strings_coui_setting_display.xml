@@ -29,4 +29,6 @@
     <string name="csd_speed_outside">当前车速不在预设范围内，可在“自定义”中重新设置</string>
     <string name="csd_show_unavailable">显示灰显设置项</string>
     <string name="csd_hide_unavailable">隐藏灰显设置项</string>
+    <string name="csd_unavailable_shown">已显示灰显设置项</string>
+    <string name="csd_unavailable_hidden">已隐藏灰显设置项</string>
 </resources>

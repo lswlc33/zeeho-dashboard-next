@@ -55,7 +55,7 @@ internal object CouiAudioTranscode {
             }
             CouiAudioUpload.Picked(bytes, "audio.m4a", "audio/mp4", bytes.sha256Hex())
         } catch (failure: Exception) {
-            Log.w(TAG, "transcode failed: " + failure.message)
+            Log.w(TAG, "transcode failed: " + failure.javaClass.simpleName)
             null
         } finally {
             source.delete()
@@ -200,7 +200,7 @@ internal object CouiAudioTranscode {
             Log.i(TAG, "loop done outputDone=" + outputDone + " muxer=" + muxerStarted + " size=" + target.length())
             return muxerStarted && target.length() > 0
         } catch (failure: Exception) {
-            Log.w(TAG, "encode failed: " + failure.message)
+            Log.w(TAG, "encode failed: " + failure.javaClass.simpleName)
             return false
         } finally {
             runCatching { muxer?.stop() }

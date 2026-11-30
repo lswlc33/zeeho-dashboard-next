@@ -512,8 +512,9 @@ private fun ModelViewerHost(
     // 不留僵尸渲染进程（否则重试几次就是几个 WebView 在后台吃内存）。
     key(url, attempt) {
         val holder = remember { arrayOfNulls<WebView>(1) }
+        val platformLog = remember { CouiPlatformWebViewLog("model_webview") }
         DisposableEffect(Unit) {
-            onDispose { latestGesture.reset(); destroySafely(holder[0]); holder[0] = null }
+            onDispose { platformLog.stop(); latestGesture.reset(); destroySafely(holder[0]); holder[0] = null }
         }
         AndroidView(
             modifier = modifier,
@@ -525,8 +526,15 @@ private fun ModelViewerHost(
                     @JavascriptInterface
                     fun state(value: String?) {
                         // 桥可能在任何线程被调用；任何异常都在这里吞掉，不穿回 WebView。
-                        // 同时打进 logcat：渲染失败时只有这里能看到真实阶段（webgl/script/notupgraded…）。
-                        runCatching { android.util.Log.i("CouiVehicleModel", "event=" + value) }
+                        // 诊断只记解析后的固定状态；第三方事件 detail 可能含素材 URL 或其它原文。
+                        runCatching { android.util.Log.i("CouiVehicleModel", "event=" + modelEventDiagnostic(value)) }
+                        runCatching {
+                            when (parseModelEvent(value.orEmpty())) {
+                                ModelStatus.Ready -> platformLog.ready()
+                                is ModelStatus.Failed -> platformLog.error()
+                                else -> Unit
+                            }
+                        }
                         runCatching { handler.post { latest(parseModelEvent(value.orEmpty())) } }
                     }
                 }
@@ -578,15 +586,15 @@ private fun ModelViewerHost(
                             error: WebResourceError,
                         ) {
                             if (request.isForMainFrame) {
+                                platformLog.error()
                                 latest(ModelStatus.Failed(ModelFailure.Page, error.description?.toString().orEmpty()))
                             }
                         }
                     }
-                    // 控制台日志只在挂了 WebChromeClient 时才会进 logcat；模型加载失败的真实原因
-                    // （CORS、脚本解析、glb 解析）只有这里能看到，所以这一页必须挂一个转发器。
+                    // 只保留控制台等级和行号；正文和脚本来源可能含账号、素材 URL 或本机路径。
                     webChromeClient = object : android.webkit.WebChromeClient() {
                         override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
-                            android.util.Log.i("CouiVehicleModel", message.message() + " @" + message.lineNumber())
+                            android.util.Log.i("CouiVehicleModel", "console level=" + message.messageLevel() + " line=" + message.lineNumber())
                             return true
                         }
                     }
@@ -605,6 +613,7 @@ private fun ModelViewerHost(
                         false
                     }
                     holder[0] = this
+                    platformLog.start()
                     loadDataWithBaseURL(BASE_URL, modelViewerHtml(url), "text/html", "utf-8", null)
                 }
             },
@@ -739,6 +748,13 @@ internal fun parseModelEvent(value: String): ModelStatus = when {
         ModelFailure.Model, value.removePrefix("error:").ifBlank { "unknown" },
     )
     else -> ModelStatus.Loading
+}
+
+/** Logcat 只使用固定枚举；真实 detail 仍由原有状态回调交给界面。 */
+internal fun modelEventDiagnostic(value: String?): String = when (val event = parseModelEvent(value.orEmpty())) {
+    ModelStatus.Loading -> "loading"
+    ModelStatus.Ready -> "ready"
+    is ModelStatus.Failed -> "failed:" + event.failure.name
 }
 
 /** 拼进 JS 字符串字面量的转义：引号/反斜杠/尖括号都不能原样进去。 */

@@ -117,11 +117,12 @@ final class PanelStore {
         return vin != null && vin.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,127}");
     }
 
-    /** 只读未分账号的 canonical 表；不 trim VIN，不借当前车、全局开关或字符串 true。 */
+    /** 只读已验证属主命名空间；不接纳歧义的旧 VIN-only 偏好。 */
     static int batteryDisplayScale(Context c, String statusVin) {
         BatteryDisplay current = batteryDisplay;
-        return c != null && batteryVin(statusVin) && current.context == c.getApplicationContext()
-            && current.dualVins.contains(statusVin) ? 2 : 1;
+        String key = c == null || !batteryVin(statusVin) ? null : CouiAccountRetention.vehicleKey(c, statusVin);
+        return key != null && current.context == c.getApplicationContext()
+            && current.dualVins.contains(key) ? 2 : 1;
     }
 
     private static void publishBatteryDisplay(Context c, JSONObject current) {
@@ -137,7 +138,7 @@ final class PanelStore {
             JSONObject map = new JSONObject(raw == null ? "{}" : raw);
             for (Iterator<String> keys = map.keys(); keys.hasNext();) {
                 String vin = keys.next();
-                if (batteryVin(vin) && Boolean.TRUE.equals(map.opt(vin))) vins.add(vin);
+                if (vin.matches("scope:[a-f0-9]{64}") && Boolean.TRUE.equals(map.opt(vin))) vins.add(vin);
             }
         } catch (Exception malformed) { vins.clear(); }
         batteryDisplay = new BatteryDisplay(c.getApplicationContext(), raw, Collections.unmodifiableSet(vins));
@@ -235,7 +236,7 @@ final class PanelStore {
             unavailable = true;
             if (failure instanceof RecoveryLimitException) {
                 // 固定容量原因与可恢复说明，不输出账号、文件正文或具体路径；本进程只记录一次。
-                Log.w("PanelStore", failure.getMessage());
+                Log.w("PanelStore", "Panel store recovery paused; originals retained: " + failure.getClass().getSimpleName());
             }
             throw failure;
         }

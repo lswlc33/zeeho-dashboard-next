@@ -48,6 +48,13 @@ try {
   'org/json/JSONObject.java':jsonStubs['org/json/JSONObject.java'].replace('public Object opt(String key)', 'public Object get(String key) { if(!has(key)) throw new JSONException("missing "+key); return opt(key); } public Object opt(String key)'),
  };
  for(const [name,text] of Object.entries({...jsonBoundary,...javaFixtures})) nativeSources.push(put(name,text));
+ nativeSources.push(put('io/github/lswlc33/zeehowebnext/AppLog.java',`package io.github.lswlc33.zeehowebnext;
+ final class AppLog { static final class NetworkRequest {
+ public void executing(){} public void sent(){} public void headers(int code){}
+ public void complete(String code,boolean ok,boolean unknown){} public void failed(String reason){}
+ public void cancelled(){} public void timeout(){} } }`));
+ nativeSources.push(put('io/github/lswlc33/zeehowebnext/NetworkHttp.java',`package io.github.lswlc33.zeehowebnext;
+ final class NetworkHttp { static AppLog.NetworkRequest start(String alias,String method){return new AppLog.NetworkRequest();} }`));
  const activity=readFileSync(path.join(src,'WallpaperActivity.java'),'utf8');
  const ids=[...new Set([...activity.matchAll(/R\.string\.(\w+)/g)].map(m=>m[1]))];
  nativeSources.push(put('io/github/lswlc33/zeehowebnext/R.java','package io.github.lswlc33.zeehowebnext; final class R {static final class string {'+ids.map((id,i)=>'static final int '+id+'='+(i+1)+';').join('')+'}}'));

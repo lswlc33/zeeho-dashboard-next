@@ -55,7 +55,7 @@ public final class AutoCaptureService extends VpnService {
             else c.startService(i);
         } catch (Exception e) {
             CaptureLog.add(c, sink, "service", "start failed: " + e.getClass().getSimpleName());
-            Log.w(TAG, "start capture service failed", e);
+            Log.w(TAG, "start capture service failed: " + e.getClass().getSimpleName());
             NativeStore.setCaptureState(c, "error", "无法启动抓取服务：" + e.getMessage());
         }
     }
@@ -106,8 +106,8 @@ public final class AutoCaptureService extends VpnService {
             CaptureLog.add(this, "service", "foreground waiting notification submitted to system");
         } catch (Exception e) {
             notificationResult(false, e.getClass().getSimpleName());
-            Log.w(TAG, "capture foreground failed", e);
-            CaptureLog.add(this, "service", "foreground failed: " + e.getMessage());
+            Log.w(TAG, "capture foreground failed: " + e.getClass().getSimpleName());
+            CaptureLog.add(this, "service", "foreground failed: " + e.getClass().getSimpleName());
             fail("无法显示抓取通知：" + e.getMessage());
             return START_NOT_STICKY;
         }
@@ -149,9 +149,8 @@ public final class AutoCaptureService extends VpnService {
                     CaptureLog.add(this, "vpn", "established; waiting up to "
                         + (TIMEOUT_MS / 1000) + "s " + captureStats());
                 } catch (Exception e) {
-                    Log.w(TAG, "capture tun setup failed", e);
-                    CaptureLog.add(this, "vpn", "setup failed: "
-                        + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    Log.w(TAG, "capture tun setup failed: " + e.getClass().getSimpleName());
+                    CaptureLog.add(this, "vpn", "setup failed: " + e.getClass().getSimpleName());
                     String msg = e.getMessage() == null
                         ? e.getClass().getSimpleName() : e.getMessage();
                     if (msg.contains("NameNotFoundException") || msg.contains("com.cfmoto")) {
@@ -162,9 +161,8 @@ public final class AutoCaptureService extends VpnService {
                 }
             }), "capture-start").start();
         } catch (Exception e) {
-            Log.w(TAG, "capture tun setup failed", e);
-            CaptureLog.add(this, "vpn", "setup failed: " + e.getClass().getSimpleName()
-                + ": " + e.getMessage());
+            Log.w(TAG, "capture tun setup failed: " + e.getClass().getSimpleName());
+            CaptureLog.add(this, "vpn", "setup failed: " + e.getClass().getSimpleName());
             String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             if (msg.contains("NameNotFoundException") || msg.contains("com.cfmoto")) {
                 msg = "未安装极核 App（com.cfmoto）";
@@ -212,10 +210,10 @@ public final class AutoCaptureService extends VpnService {
     private void fail(String message) {
         if (!done.compareAndSet(false, true)) return;
         main.removeCallbacks(timeout);
-        CaptureLog.add(this, "service", "fail: " + message + " " + captureStats());
+        CaptureLog.add(this, "service", "capture failed " + captureStats());
         NativeStore.setCaptureState(this, "error", message);
         Notify.withScope(captureSink == null ? null : captureSink.scope, () -> Notify.captureFailed(this, message));
-        Log.w(TAG, "capture failed: " + message);
+        Log.w(TAG, "capture failed " + captureStats());
         shutdown();
         stopSelf();
     }

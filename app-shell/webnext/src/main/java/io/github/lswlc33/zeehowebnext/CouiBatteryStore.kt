@@ -48,9 +48,10 @@ internal object CouiBatteryStore {
         runCatching { JSONObject(PanelStore.get(context, key) ?: "{}") }.getOrDefault(JSONObject())
 
     fun nominal(context: Context, vin: String): JSONObject {
-        val saved = objectValue(context, "zeeho.cap.v1.nominal").optJSONObject(vin)
+        val key = CouiAccountRetention.vehicleKey(context, vin) ?: return JSONObject()
+        val saved = objectValue(context, "zeeho.cap.v1.nominal").optJSONObject(key)
         val result = saved?.let { JSONObject(it.toString()).put("src", "manual") } ?: JSONObject()
-        historyNumber(objectValue(context, "zeeho.cap.v1.series").opt(vin))
+        historyNumber(objectValue(context, "zeeho.cap.v1.series").opt(key))
             ?.takeIf { it in 1.0..40.0 && it % 1.0 == 0.0 }?.let { result.put("series", it.toInt()) }
         return result
     }
@@ -62,16 +63,17 @@ internal object CouiBatteryStore {
         return runCatching {
             val captured = NativeStore.snapshot(context)
             if (!captured.vehicleReady() || captured.vin != vin) return false
+            val scope = CouiAccountRetention.vehicleKey(context, vin) ?: return false
             val revision = PanelStore.revision()
             val keys = listOf("zeeho.cap.v1.nominal", "zeeho.cap.v1.series", "zeeho.cap.v1.dual")
             val before = keys.associateWith { PanelStore.get(context, it) }
             // 读取失败不可退化成空库；三键共用 CAS，防止并行保存/清理后旧规格复活。
             val specs = JSONObject(before[keys[0]] ?: "{}")
-            if (voltage != null && ah != null) specs.put(vin, JSONObject().put("v", voltage).put("ah", ah)
-                .put("kwh", voltage * ah / 1000.0).put("at", System.currentTimeMillis())) else specs.remove(vin)
+            if (voltage != null && ah != null) specs.put(scope, JSONObject().put("v", voltage).put("ah", ah)
+                .put("kwh", voltage * ah / 1000.0).put("at", System.currentTimeMillis())) else specs.remove(scope)
             val strings = JSONObject(before[keys[1]] ?: "{}")
-            if (series != null) strings.put(vin, series) else strings.remove(vin)
-            val doubles = JSONObject(before[keys[2]] ?: "{}").put(vin, dual)
+            if (series != null) strings.put(scope, series) else strings.remove(scope)
+            val doubles = JSONObject(before[keys[2]] ?: "{}").put(scope, dual)
             val expected = JSONObject()
             before.forEach { (key, value) -> expected.put(key, value ?: JSONObject.NULL) }
             var saved = false

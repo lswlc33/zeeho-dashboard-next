@@ -29,4 +29,6 @@
     <string name="csd_speed_outside">The current speed is outside the presets. Use Custom to set it again.</string>
     <string name="csd_show_unavailable">Show unavailable settings</string>
     <string name="csd_hide_unavailable">Hide unavailable settings</string>
+    <string name="csd_unavailable_shown">Unavailable settings are now shown</string>
+    <string name="csd_unavailable_hidden">Unavailable settings are now hidden</string>
 </resources>

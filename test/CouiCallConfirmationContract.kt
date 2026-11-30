@@ -31,7 +31,11 @@ private data class Fixture(
 private fun fixture(root: File, name: String,
     response: suspend (CouiApi.Request) -> CouiReply = { accepted }): Fixture {
     val calls = mutableListOf<CouiApi.Request>()
-    val repository = CouiRepository(Context(File(root, name)), CouiTransport { request ->
+    val context = Context(File(root, name))
+    val accounts = listOf(accountA, accountB)
+    CouiAccountStorage(context).save(CouiAccountStorage.Snapshot(accounts, accountA.id, "",
+        proofs = accounts.map { CouiAccountRetention.verified(it, emptyList()) }))
+    val repository = CouiRepository(context, CouiTransport { request ->
         calls += request
         response(request)
     })

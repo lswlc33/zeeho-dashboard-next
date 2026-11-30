@@ -471,7 +471,7 @@ private fun decodePhoneImage(raw: String): Bitmap {
     val bytes = if (raw.startsWith("https://")) {
         val url = URL(raw)
         require(url.host.endsWith(".zeehoev.com") || url.host == "zeehoev.com" || url.host.endsWith(".aliyuncs.com"))
-        val connection = url.openConnection() as HttpURLConnection
+        val connection = NetworkHttp.open(url, "captcha_image")
         try {
             connection.connectTimeout = 10_000; connection.readTimeout = 15_000; connection.instanceFollowRedirects = false
             require(connection.responseCode in 200..299)

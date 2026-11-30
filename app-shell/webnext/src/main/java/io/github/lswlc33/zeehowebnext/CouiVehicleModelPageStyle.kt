@@ -123,7 +123,8 @@ internal object CouiVehicleStyle {
     /** 读一台车的选择；没存过或存档损坏都退回「跟随官方」，不抛异常。 */
     fun read(context: Context, vin: String): Choice {
         if (vin.isBlank()) return Choice()
-        val raw = runCatching { prefs(context).getString(vin, "") }.getOrNull().orEmpty()
+        val key = CouiAccountRetention.vehicleKey(context, vin) ?: return Choice()
+        val raw = runCatching { prefs(context).getString(key, "") }.getOrNull().orEmpty()
         if (raw.isBlank()) return Choice()
         val row = runCatching { JSONObject(raw) }.getOrNull() ?: return Choice()
         return Choice(
@@ -143,6 +144,7 @@ internal object CouiVehicleStyle {
      */
     fun write(context: Context, vin: String, choice: Choice): Boolean {
         if (vin.isBlank()) return false
+        val key = CouiAccountRetention.vehicleKey(context, vin) ?: return false
         val row = JSONObject().apply {
             put("channel", choice.channel.wire)
             put("kind", choice.kind.wire)
@@ -152,7 +154,7 @@ internal object CouiVehicleStyle {
             put("presetUrl", choice.presetUrl)
             put("customName", choice.customName)
         }
-        return runCatching { prefs(context).edit().putString(vin, row.toString()).commit() }
+        return runCatching { prefs(context).edit().putString(key, row.toString()).commit() }
             .getOrDefault(false)
     }
 
@@ -161,7 +163,8 @@ internal object CouiVehicleStyle {
         if (vin.isBlank()) return false
         // 与 write 一致用 commit 拿同步回执：清空后如果立刻被杀进程，
         // apply 可能还没落盘 → 选择还在、素材已删，主页只能显示「素材已缺失」。
-        return runCatching { prefs(context).edit().remove(vin).commit() }.getOrDefault(false)
+        val key = CouiAccountRetention.vehicleKey(context, vin) ?: return false
+        return runCatching { prefs(context).edit().remove(key).commit() }.getOrDefault(false)
     }
 
     private fun channelOf(wire: String): Channel =

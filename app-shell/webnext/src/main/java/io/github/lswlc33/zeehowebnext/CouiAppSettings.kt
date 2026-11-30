@@ -267,7 +267,7 @@ internal fun CouiAppSettingsSheet(
     CouiOverlayDialog(
         show = pendingDelete.isNotBlank(),
         title = stringResource(R.string.coui_remove_account),
-        summary = stringResource(R.string.coui_remove_hint),
+        summary = stringResource(R.string.coui_account_retention_remove_hint),
         onDismissRequest = { pendingDelete = "" },
     ) {
         DialogButtonBar(

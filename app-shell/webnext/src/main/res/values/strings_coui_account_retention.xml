@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="coui_account_retention_remove_hint">移除后立即退出此账号并删除登录凭据。本机资料从移除时起至少保留 30 天；重新验证同一账号及车辆归属后恢复。旧资料缺少属主证据时继续封存。手动清除对应历史会一并清除保留副本，不能恢复。</string>
+</resources>

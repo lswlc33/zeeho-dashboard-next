@@ -1208,7 +1208,7 @@ internal object HomeVehicleImageCache {
                 require(target.host.contains('.') && target.host != "localhost")
                 val addresses = InetAddress.getAllByName(target.host)
                 require(addresses.isNotEmpty() && addresses.none { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress })
-                connection = (target.openConnection() as HttpURLConnection).apply {
+                connection = NetworkHttp.open(target, "vehicle_art").apply {
                     connectTimeout = 7000; readTimeout = 7000; instanceFollowRedirects = false; useCaches = true
                     setRequestProperty("Accept", "image/*")
                 }

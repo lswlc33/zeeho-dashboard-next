@@ -119,6 +119,7 @@ final class ChargeLog {
 
     /** 旧估算文件清理入口：新写入已不在这个文件里，这里只负责把历史残留删掉。 */
     static void clearStored(Context c) throws java.io.IOException {
+        CouiAccountRetention.clearCategory(c, "chargeEstimate");
         synchronized (HISTORY_IO) {
             File dir = c.getApplicationContext().getFilesDir();
             for (String name : new String[]{LEGACY_FILE, LEGACY_FILE + ".tmp"}) {
@@ -155,6 +156,8 @@ final class ChargeLog {
      */
     static String historySnapshot(Context c, NativeStore.Session captured) {
         if (!selected(c, captured)) return failure("stale_session");
+        final String retainedKey = CouiAccountRetention.vehicleKey(c, captured.vin);
+        if (retainedKey == null) return failure("account_verification_required");
         final long generation;
         final long batteryGeneration = BatteryHistory.generation();
         synchronized (ChargeLog.class) { generation = historyGeneration; scheduleHistoryLocked(c); }
@@ -169,6 +172,11 @@ final class ChargeLog {
                 if (ledger.length() == 0) ledger = emptyHistory(c, captured);
                 applyFloor(c, ledger);
                 if (!sameOwner(ledger, captured)) return failure("owner_mismatch");
+                for (File frozenFile : CouiAccountRetention.frozenFiles(c, retainedKey, "chargeHistory")) {
+                    JSONObject frozen = readLedger(frozenFile, false, true);
+                    if (frozen == null || !sameOwner(frozen, captured)) return failure("retained_history_unreadable");
+                    ledger = mergeFrozenHistory(ledger, frozen);
+                }
             }
             JSONObject result = hydrate(c, captured, ledger);
             if (!selected(c, captured)) return failure("stale_session");
@@ -209,6 +217,9 @@ final class ChargeLog {
                 if (ledger == null) return failure("history_unreadable");
                 if (ledger.length() == 0) ledger = emptyHistory(c, captured);
                 if (!sameOwner(ledger, captured)) return failure("owner_mismatch");
+                String key = CouiAccountRetention.vehicleKey(c, captured.vin);
+                if (key == null) return failure("account_verification_required");
+                CouiAccountRetention.clearScope(c, key, "chargeHistory");
                 tombstone(ledger);
                 if (!writeLedger(file, ledger)) return failure("history_write_failed");
                 backup.committed = true;
@@ -221,6 +232,7 @@ final class ChargeLog {
 
     /** 缓存管理的全部 scope 清理：只处理合法本类文件，墓碑不能当缓存删掉。 */
     static void clearHistoryStored(Context c) throws java.io.IOException {
+        CouiAccountRetention.clearCategory(c, "chargeHistory");
         HistoryClearBackup backup = isolateClear(c, null);
         try { synchronized (HISTORY_IO) { clearHistoryStoredIo(c, backup); } }
         finally { settleClear(c, backup); }
@@ -273,7 +285,7 @@ final class ChargeLog {
                                  int state, long stateAt, AppLog.Scope scope) {
         // admission 强验与入队必须同一个身份临界区，切换发生在二者之间不能白收旧状态。
         synchronized (NativeStore.LOCK) {
-            if (!selected(c, session) || stateAt <= 0 || stateAt > System.currentTimeMillis() || state < 0 || state > 2) return false;
+            if (CouiAccountRetention.vehicleKey(c, session.vin) == null || !selected(c, session) || stateAt <= 0 || stateAt > System.currentTimeMillis() || state < 0 || state > 2) return false;
             synchronized (ChargeLog.class) {
                 String key = identity(c, session) + "|" + stateAt;
                 int queued = pendingHistory.size() + (activeHistoryClear == null ? 0 : activeHistoryClear.items.size());
@@ -487,6 +499,30 @@ final class ChargeLog {
         retainNewest(ledger);
     }
 
+        private static JSONObject mergeFrozenHistory(JSONObject live, JSONObject frozen) throws Exception {
+        JSONObject merged = new JSONObject(live.toString());
+        for (String category : new String[]{"segments", "legacy"}) {
+            java.util.LinkedHashMap<String, JSONObject> unique = new java.util.LinkedHashMap<>();
+            JSONArray old = frozen.optJSONArray(category), current = live.optJSONArray(category);
+            for (JSONArray array : new JSONArray[]{old, current}) for (int i = 0; array != null && i < array.length(); i++) {
+                JSONObject row = array.optJSONObject(i);
+                if (row != null) unique.put(row.optString("id", ""), row);
+            }
+            if ("segments".equals(category)) {
+                JSONObject open = frozen.optJSONObject("current");
+                if (open != null && frozen.optLong("at", 0) > open.optLong("from", 0)) unique.putIfAbsent(open.optString("id", ""),
+                    new JSONObject(open.toString()).put("to", frozen.optLong("at", 0)));
+            }
+            JSONArray rows = new JSONArray(); for (JSONObject row : unique.values()) rows.put(row);
+            merged.put(category, rows);
+        }
+        // Eviction floors are not user deletion. Explicit clear has its own archive tombstones.
+        merged.put("clearAt", Math.min(live.optLong("clearAt", 0), frozen.optLong("clearAt", 0)))
+            .put("revision", Math.max(live.optLong("revision", 0), frozen.optLong("revision", 0)))
+            .put("retained", true);
+        return merged;
+    }
+
     private static long sessionTime(JSONObject s) {
         JSONArray pts = s.optJSONArray("pts");
         return pts != null && pts.length() > 0 ? pts.optJSONObject(pts.length() - 1).optLong("t", 0)
@@ -582,7 +618,7 @@ final class ChargeLog {
                 JSONObject s = segments.optJSONObject(i);
                 if (s == null) continue;
                 long from = Math.max(clearAt, s.optLong("from", 0)), to = s.optLong("to", 0);
-                if (to <= from || to < now - HISTORY_MS) continue;
+                if (to <= from || (!ledger.optBoolean("retained", false) && to < now - HISTORY_MS)) continue;
                 JSONObject curve = slice(pool, Math.max(clearAt + 1, from), to);
                 sessions.put(curve.put("id", s.optString("id", ""))
                     .put("ended", true).put("at", to));
@@ -594,7 +630,7 @@ final class ChargeLog {
                     JSONArray pts = new JSONArray(), source = s.optJSONArray("pts");
                     for (int n = 0; source != null && n < source.length(); n++) {
                         JSONObject p = source.optJSONObject(n);
-                        if (p != null && p.optLong("t", 0) > clearAt && p.optLong("t", 0) <= now && p.optLong("t", 0) >= now - HISTORY_MS) pts.put(p);
+                        if (p != null && p.optLong("t", 0) > clearAt && p.optLong("t", 0) <= now && (ledger.optBoolean("retained", false) || p.optLong("t", 0) >= now - HISTORY_MS)) pts.put(p);
                     }
                     if (pts.length() > 0) sessions.put(new JSONObject(s.toString()).put("pts", pts)
                         .put("at", pts.optJSONObject(pts.length() - 1).optLong("t", 0)));
@@ -651,6 +687,14 @@ final class ChargeLog {
     }
 
     /** 与充电账本的串行落盘共用锁；迁移不改变旧应用文件。 */
+    static void retentionDrain(Context c) {
+        synchronized (ChargeLog.class) { scheduleHistoryLocked(c); }
+        if (!awaitHistory()) throw new IllegalStateException("history_busy");
+        synchronized (ChargeLog.class) {
+            if (activeHistoryClear != null || !pendingHistory.isEmpty()) throw new IllegalStateException("history_busy");
+        }
+    }
+
     static <T> T migrationLocked(java.util.concurrent.Callable<T> operation) throws Exception {
         synchronized (HISTORY_IO) { return operation.call(); }
     }
@@ -779,7 +823,9 @@ final class ChargeLog {
      *                false 时不写（容量整理路径：这些文件马上就要被删，写回去纯属浪费，
      *                而且 writeLedger → trimHistory → readLedger 会形成重入）。
      */
-    private static JSONObject readLedger(File file, boolean persist) {
+    private static JSONObject readLedger(File file, boolean persist) { return readLedger(file, persist, false); }
+
+    private static JSONObject readLedger(File file, boolean persist, boolean preserve) {
         if (Files.isSymbolicLink(file.toPath()) || (file.exists() && !file.isFile())) return null;
         if (!file.exists()) return new JSONObject();
         if (file.length() > MAX_HISTORY_BYTES) return null;
@@ -793,11 +839,11 @@ final class ChargeLog {
             JSONObject raw = new JSONObject(out.toString(StandardCharsets.UTF_8.name()));
             if (raw.optInt("version", -1) == VERSION) {
                 if (!validLedger(raw)) return null;
-                retainNewest(raw);
+                if (!preserve) retainNewest(raw);
                 return raw;
             }
             if (raw.optInt("version", -1) != V2_VERSION) return null;
-            JSONObject migrated = migrateV2(raw);
+            JSONObject migrated = migrateV2(raw, preserve);
             if (migrated == null) return null;
             // 迁移结果写回：失败也不影响本次返回（调用方拿到的是可用的 v3 结构）。
             if (persist) writeLedger(file, migrated);
@@ -806,7 +852,9 @@ final class ChargeLog {
     }
 
     /** v2 → v3：只保留「段」与可读的旧曲线，不再持有逐点增量副本。 */
-    private static JSONObject migrateV2(JSONObject raw) {
+    private static JSONObject migrateV2(JSONObject raw) { return migrateV2(raw, false); }
+
+    private static JSONObject migrateV2(JSONObject raw, boolean preserve) {
         try {
             String vin = raw.optString("vin", ""), ownerId = raw.optString("ownerId", ""), ownerUid = raw.optString("ownerUid", "");
             if (vin.isEmpty() || ownerId.isEmpty()) return null;
@@ -836,7 +884,7 @@ final class ChargeLog {
                 // 留着 1 会让升级后的第一次充电被当成"已在充电中"，白白丢掉一整段。
                 .put("state", -1)
                 .put("current", JSONObject.NULL).put("segments", segments).put("legacy", legacy);
-            retainNewest(migrated);
+            if (!preserve) retainNewest(migrated);
             return migrated;
         } catch (Exception e) { return null; }
     }
@@ -986,7 +1034,7 @@ final class ChargeLog {
         if (c == null || vin == null || vin.isEmpty() || soc < 0 || soc >= 100) return -1;
         // warmRecent 只往写线程排一次任务（不解密、不等待），所以持锁调用也是安全的。
         BatteryHistory.warmRecent(c.getApplicationContext(), vin);
-        return estimateFrom(BatteryHistory.recentLocked(vin), soc, System.currentTimeMillis());
+        return estimateFrom(BatteryHistory.recentLocked(CouiAccountRetention.recentKey(c, vin)), soc, System.currentTimeMillis());
     }
 
     /** 拟合本身是纯计算；抽出来便于回归直接喂合成采样。 */

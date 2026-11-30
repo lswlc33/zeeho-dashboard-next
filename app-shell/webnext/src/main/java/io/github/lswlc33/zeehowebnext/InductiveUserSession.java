@@ -13,7 +13,7 @@ import org.json.JSONObject;
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.UUID;
-import javax.net.ssl.HttpsURLConnection;
+import java.net.HttpURLConnection;
 
 /** 正式HTML页的单一前台actor。桥只读不可变投影，身份/Keystore/GATT都不在桥或主线程运行。 */
 final class InductiveUserSession implements AutoCloseable {
@@ -42,7 +42,7 @@ final class InductiveUserSession implements AutoCloseable {
      * 记下意图，等 initialize() 建好 manager 后补开，避免把首次点击吞掉。
      */
     private boolean pendingDebugOpen;
-    private volatile HttpsURLConnection capabilityConnection;
+    private volatile HttpURLConnection capabilityConnection;
     private volatile JSONObject latest = new JSONObject();
     private String chain = "initial", stage = "initializing";
     private volatile long authorizedUntil;
@@ -433,7 +433,7 @@ final class InductiveUserSession implements AutoCloseable {
 
     /** 唯一额外只读端点。只取能力表，不把网页参数用作路径、物料或身份来源。 */
     private JSONArray capabilities(NativeStore.Session captured) {
-        HttpsURLConnection connection = null;
+        HttpURLConnection connection = null;
         try {
             if (!current() || !NativeStore.sameVehicle(app, captured)) return null;
             long now = System.currentTimeMillis();
@@ -441,8 +441,8 @@ final class InductiveUserSession implements AutoCloseable {
             String param = "appId=" + ApiClient.APP_ID + "&nonce=" + nonce + "&timestamp=" + now;
             String query = "homepageInvoke=1&vinNo=" + captured.vin;
             String sign = ApiClient.md5Hex(ApiClient.sha1Hex(query + param + ApiClient.APP_SECRET));
-            connection = (HttpsURLConnection) new java.net.URL(ApiClient.BASE
-                + "/v1.0/app/cfmotoserverapp/vehicleSet/items?" + query).openConnection();
+            connection = NetworkHttp.open(new java.net.URL(ApiClient.BASE
+                + "/v1.0/app/cfmotoserverapp/vehicleSet/items?" + query), "inductive_capabilities");
             connection.setConnectTimeout(8000); connection.setReadTimeout(8000);
             connection.setInstanceFollowRedirects(false); connection.setUseCaches(false);
             connection.setRequestProperty("Authorization", "Bearer " + captured.vehicleToken);
@@ -492,7 +492,7 @@ final class InductiveUserSession implements AutoCloseable {
             released = true;
         }
         try {
-            HttpsURLConnection connection = capabilityConnection;
+            HttpURLConnection connection = capabilityConnection;
             if (connection != null) connection.disconnect();
             // 白名单必须先关：它只允许在调试会话存活期间打开，任何退出路径都不能漏。
             if (debugOpened) { debugOpened = false; InductiveKeyBleClient.setDebugAllowAll(false); }

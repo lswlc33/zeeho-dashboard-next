@@ -235,7 +235,7 @@ fun CouiUtilityPage(
             val coroutine = currentCoroutineContext()
             source.filterIndexed { index, row ->
                 if (index % 64 == 0) coroutine.ensureActive()
-                (logAccount == "*" || row.accountId == logAccount) &&
+                (logAccount == "*" || row.accountId == logAccount || row.accountId == AppLog.networkAccountAlias(row.json.optString("sessionId"), logAccount)) &&
                     (logKind == 0 || logKind == 1 && row.kind == "request" || logKind == 2 && row.kind == "event" || logKind == 3 && row.level in listOf("err", "error", "warn")) &&
                     utilityLogCategoryMatches(logCategory, row.category, row.kind) &&
                     (!logCurrentSession || logSession.isNotEmpty() && row.json.optString("sessionId") == logSession)

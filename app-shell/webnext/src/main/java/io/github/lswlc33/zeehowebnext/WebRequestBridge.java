@@ -369,7 +369,7 @@ final class WebRequestBridge {
                     if (remaining <= 0) throw new java.net.SocketTimeoutException("redirect timeout");
                     hopTimeout = (int) Math.max(1L, remaining / 1_000_000L);
                 }
-                c = (HttpURLConnection) url.openConnection();
+                c = NetworkHttp.open(url, "web_bridge");
                 c.setConnectTimeout(Math.min(hopTimeout, 15_000));
                 c.setReadTimeout(hopTimeout);
                 c.setRequestMethod(method);
@@ -430,20 +430,12 @@ final class WebRequestBridge {
         }
     }
 
-    /**
-     * 错误 message 不回显完整异常文本（可能带内部 URL/路径），只保留安全字符子集；
-     * 超长截 200，够 JS 弹提示用。
-     */
+    /** 固定错误分类；桥返回值也不复制可能包含 URL、凭据或路径的异常原文。 */
     private static String safeMessage(Exception e) {
-        String message = e.getMessage();
-        if (message == null) return "";
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < message.length() && sb.length() < 200; i++) {
-            char ch = message.charAt(i);
-            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-                || ch == ' ' || ch == '_' || ch == '.' || ch == '-') sb.append(ch);
-        }
-        return sb.toString().trim();
+        if (e instanceof java.net.SocketTimeoutException) return "timeout";
+        if (e instanceof java.net.UnknownHostException) return "dns_failure";
+        if (e instanceof javax.net.ssl.SSLException) return "tls_failure";
+        return "transport_error";
     }
 
     /** 结果落定（成功或传输失败都走这里）：err 非空时 http 必为 0、bodyB64 必为 null（契约 1.2）。 */

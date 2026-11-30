@@ -150,11 +150,10 @@ public final class AutoTaskJobService extends JobService {
                     Notify.autoTask(this, control.logScope, result.ok, result.message,
                         control.accountId(), control.account == null ? "" : control.account.label);
                     accountLog(control, "result", result.ok ? "ok" : "err", "batch_result");
-                    Log.i(TAG, "auto task: ok=" + result.ok + " " + (control.account == null
-                        ? "current" : control.account.id) + " " + result.message);
+                    Log.i(TAG, "auto task: ok=" + result.ok);
                 }
             } catch (Exception e) {
-                Log.w(TAG, "auto task result notification failed", e);
+                Log.w(TAG, "auto task result notification failed: " + e.getClass().getSimpleName());
             } finally {
                 endLog(run, !anyValid ? "interrupted" : allOk ? "end" : "failed",
                     !anyValid ? "no_valid_results" : allOk ? "all_accounts_ok" : "account_failures");

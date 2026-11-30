@@ -45,23 +45,43 @@ internal fun CouiFirmwareCheckPage(
     onOpen: (String) -> Unit = {},
 ) {
     val state by repository.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val identity = firmwareCheckIdentity(state)
+    val logScope = remember(identity) {
+        AppLog.account(context, state.vehicle?.ownerAccountId.orEmpty(), "", "firmware-check")
+    }
     val hasVehicle = state.account != null && state.vehicle != null
     var request by remember(identity) { mutableIntStateOf(0) }
     var status by remember(identity) { mutableStateOf(FirmwareCheckStatus.Idle) }
 
     // No automatic request on entry. Leaving the page or changing identity cancels the read.
     LaunchedEffect(identity, request) {
-        if (request == 0 || !hasVehicle) return@LaunchedEffect
+        if (request == 0) return@LaunchedEffect
+        if (!hasVehicle) {
+            AppLog.networkAction(logScope, "firmware_check", "skipped")
+            return@LaunchedEffect
+        }
+        AppLog.networkAction(logScope, "firmware_check", "started")
         try {
             val reply = repository.call("ota_check_version", isCurrent = {
                 firmwareCheckIdentity(repository.state.value) == identity
             })
-            if (firmwareCheckIdentity(repository.state.value) != identity) return@LaunchedEffect
+            if (firmwareCheckIdentity(repository.state.value) != identity) {
+                AppLog.networkAction(logScope, "firmware_check", "discarded")
+                return@LaunchedEffect
+            }
             status = if (reply.ok) firmwareCheckStatus(reply.data) else FirmwareCheckStatus.Failed
+            AppLog.networkAction(logScope, "firmware_check", when (status) {
+                FirmwareCheckStatus.Available -> "available"
+                FirmwareCheckStatus.Current -> "current"
+                FirmwareCheckStatus.Unknown -> "unknown"
+                else -> "failed"
+            })
         } catch (cancelled: CancellationException) {
+            AppLog.networkAction(logScope, "firmware_check", "cancelled")
             throw cancelled
         } catch (_: Exception) {
+            AppLog.networkAction(logScope, "firmware_check", "failed")
             if (firmwareCheckIdentity(repository.state.value) == identity) status = FirmwareCheckStatus.Failed
         }
     }
@@ -69,9 +89,12 @@ internal fun CouiFirmwareCheckPage(
     CouiFirmwareCheckScreen(
         hasVehicle = hasVehicle, status = status,
         onCheck = {
+            AppLog.networkAction(logScope, "firmware_check", "clicked")
             if (hasVehicle && status != FirmwareCheckStatus.Checking) {
                 status = FirmwareCheckStatus.Checking
                 request++
+            } else {
+                AppLog.networkAction(logScope, "firmware_check", "skipped")
             }
         },
         onBack = onBack, modifier = modifier, onOpen = onOpen,

@@ -81,7 +81,7 @@ internal object CouiVehicleRepo {
         val limit = if (channel3d) LIMIT_3D else LIMIT_PIC
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connection = NetworkHttp.open(URL(url), "vehicle_art_probe").apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 15000
@@ -92,7 +92,6 @@ internal object CouiVehicleRepo {
             // 206 也要接受：部分镜像对首字节范围请求只回 Partial Content。
             val code = connection.responseCode
             if (code != 200 && code != 206) {
-                android.util.Log.i("CouiVehicleRepo", "probe $code $url")
                 return false
             }
             val length = connection.contentLengthLong
@@ -122,8 +121,7 @@ internal object CouiVehicleRepo {
                         matches(head, 8, 0x57, 0x45, 0x42, 0x50)
                 }
             }
-        } catch (failure: Exception) {
-            android.util.Log.i("CouiVehicleRepo", "probe fail " + failure.javaClass.simpleName + " $url")
+        } catch (_: Exception) {
             false
         } finally {
             connection?.disconnect()
@@ -137,7 +135,7 @@ internal object CouiVehicleRepo {
     private fun fetchText(address: String, limit: Int): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(address).openConnection() as HttpURLConnection).apply {
+            connection = NetworkHttp.open(URL(address), "vehicle_catalog").apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 15000

@@ -56,7 +56,8 @@ private class Fixture(root: File, id: String, accounts: List<CouiAccount> = empt
     val api = Transport()
     val repo = CouiRepository(context, api)
     init {
-        storage.save(CouiAccountStorage.Snapshot(accounts, accounts.firstOrNull()?.id.orEmpty(), ""))
+        storage.save(CouiAccountStorage.Snapshot(accounts, accounts.firstOrNull()?.id.orEmpty(), "",
+            proofs = accounts.map { CouiAccountRetention.verified(it, emptyList()) }))
         CouiRepository::class.java.getDeclaredField("initialized").apply { isAccessible = true }.setBoolean(repo, true)
         flow(repo).value = CouiState(accounts = accounts, currentAccountId = accounts.firstOrNull()?.id.orEmpty())
     }

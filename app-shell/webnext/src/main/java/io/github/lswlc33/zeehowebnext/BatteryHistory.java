@@ -215,6 +215,8 @@ final class BatteryHistory {
 
     static void record(Context context, String vin, NativeStore.Status s, JSONObject j, AppLog.Scope scope) {
         if (context == null || j == null || vin == null || vin.isEmpty()) return;
+        vin = CouiAccountRetention.vehicleKey(context, vin);
+        if (vin == null) return;
         JSONObject sample = j.optJSONObject("sample");
         long t = j.optLong("batteryAt", 0);
         if (sample == null || t <= 0 || t > System.currentTimeMillis()
@@ -381,7 +383,8 @@ final class BatteryHistory {
      * 这里在**后台线程**把最近 65 分钟的真实采样解密出来塞进环（有闸门，只跑一次）。
      * 绝不能在持有身份锁的线程调用——那是这次 ANR 的同一条路。
      */
-    static void warmRecent(Context c, String vin) {
+    static void warmRecent(Context c, String requestedVin) {
+        final String vin = c == null ? null : CouiAccountRetention.vehicleKey(c, requestedVin);
         if (c == null || vin == null || vin.isEmpty()) return;
         synchronized (LOCK) {
             if (recentWarmRequested || (vin.equals(recentVin) && !RECENT.isEmpty())) return;
@@ -453,6 +456,7 @@ final class BatteryHistory {
 
     /** 清除推进世代；删除排在同一写队列，超时返回 busy 而不是假成功。归档另行显式清理。 */
     static void clearStored(Context c) throws IOException {
+        CouiAccountRetention.clearCategory(c, "batteryHistory");
         final java.util.concurrent.Future<?> clear;
         AppLog.Scope scope = NativeStore.journalScope(c, NativeStore.snapshot(c), "battery-history");
         synchronized (LOCK) {
@@ -585,6 +589,11 @@ final class BatteryHistory {
      */
     private static final Map<String, String> READ_STATUS = new LinkedHashMap<>();
     static JSONObject storageStatus(Context c, String vin) {
+        String key = CouiAccountRetention.vehicleKey(c, vin);
+        return key == null ? new JSONObject() : storageStatusScoped(c, key);
+    }
+
+    private static JSONObject storageStatusScoped(Context c, String vin) {
         JSONObject out = new JSONObject();
         try {
             synchronized (LOCK) {
@@ -616,6 +625,11 @@ final class BatteryHistory {
             }
             ReadResult result = readAllStatus(fileFor(c, vin));
             all = result.records;
+            for (File frozen : CouiAccountRetention.frozenFiles(c, vin, "batteryHistory")) {
+                ReadResult retained = readAllStatus(frozen);
+                all.addAll(retained.records);
+                if (result.degraded == null && retained.degraded != null) result = new ReadResult(all, retained.degraded);
+            }
             synchronized (LOCK) {
                 if (readGeneration != generation) throw new IllegalStateException("history_cleared");
                 if (result.degraded == null) READ_STATUS.remove(vin); else READ_STATUS.put(vin, result.degraded);
@@ -633,6 +647,8 @@ final class BatteryHistory {
     static JSONArray chargeSamples(Context c, String vin, long from, long to) {
         JSONArray out = new JSONArray();
         if (c == null || vin == null || vin.isEmpty() || to <= from) return out;
+        vin = CouiAccountRetention.vehicleKey(c, vin);
+        if (vin == null) return out;
         for (Rec r : samplesFor(c.getApplicationContext(), vin)) {
             if (r.t < from || r.t > to) continue;
             try {
@@ -643,6 +659,7 @@ final class BatteryHistory {
     }
 
     static String report(Context context, String vin, String range) {
+        vin = context == null ? null : CouiAccountRetention.vehicleKey(context, vin);
         if (context == null || vin == null || vin.isEmpty()) {
             return emptyReport(range);
         }
@@ -656,9 +673,9 @@ final class BatteryHistory {
         String json;
         try {
             List<Rec> all = samplesFor(c, vin);
-            JSONObject status = storageStatus(c, vin);
+            JSONObject status = storageStatusScoped(c, vin);
             json = buildReport(all, r, System.currentTimeMillis(), status.optString("degraded", null),
-                status.optInt("archived", 0));
+                status.optInt("archived", 0), CouiAccountRetention.frozenFiles(c, vin, "batteryHistory").length > 0);
         } catch (IllegalStateException busy) { return "{\"ok\":false,\"error\":\"history_busy\"}"; }
         synchronized (LOCK) {
             if (readGeneration != generation) return "{\"ok\":false,\"error\":\"history_cleared\"}";
@@ -675,14 +692,17 @@ final class BatteryHistory {
      */
     static String ocvReport(Context context, String vin) {
         if (context == null || vin == null || vin.isEmpty()) return ocvFailure("history_unavailable");
+        vin = CouiAccountRetention.vehicleKey(context, vin);
+        if (vin == null) return ocvFailure("account_verification_required");
         final long readGeneration = generation();
         try {
             Context c = context.getApplicationContext();
             List<Rec> all = samplesFor(c, vin);
-            JSONObject status = storageStatus(c, vin);
+            JSONObject status = storageStatusScoped(c, vin);
+            boolean hasRetained = CouiAccountRetention.frozenFiles(c, vin, "batteryHistory").length > 0;
             long now = System.currentTimeMillis();
             List<Rec> retained = new ArrayList<>();
-            for (Rec r : all) if (r.t >= now - RETENTION_MS && r.t <= now) retained.add(r);
+            for (Rec r : all) if ((hasRetained || r.t >= now - RETENTION_MS) && r.t <= now) retained.add(r);
             final int limit = 6000;
             List<Rec> selected = retained;
             if (retained.size() > limit) {
@@ -740,9 +760,12 @@ final class BatteryHistory {
         if (context == null || vin == null || vin.isEmpty() || to <= from) {
             return emptySpan(from, to);
         }
+        vin = CouiAccountRetention.vehicleKey(context, vin);
+        if (vin == null) return emptySpan(from, to);
+        boolean hasRetained = CouiAccountRetention.frozenFiles(context, vin, "batteryHistory").length > 0;
         // 上限 31 天：调用方传错一个秒/毫秒混用的值就会问出一整年的窗口，
         // 那样解密+序列化都在主线程上白跑一趟（JS 桥是同步的）。
-        if (to > RETENTION_MS && from < to - RETENTION_MS) from = to - RETENTION_MS;
+        if (!hasRetained && to > RETENTION_MS && from < to - RETENTION_MS) from = to - RETENTION_MS;
         Context c = context.getApplicationContext();
         final long readGeneration = generation();
         List<Rec> all;
@@ -752,7 +775,7 @@ final class BatteryHistory {
         List<Rec> hit = new ArrayList<>();
         for (Rec r : all) {
             // 桥调用方已决定时间窗；这里再放宽会串入相邻行程/充电记录。
-            if (r.t >= from && r.t <= to && r.t >= now - RETENTION_MS && r.t <= now) hit.add(r);
+            if (r.t >= from && r.t <= to && (hasRetained || r.t >= now - RETENTION_MS) && r.t <= now) hit.add(r);
         }
         String json = spanJson(hit, from, to);
         synchronized (LOCK) {
@@ -1592,6 +1615,18 @@ final class BatteryHistory {
     }
 
     /** 迁移与日常写盘共用 IO 锁，读取和替换之间不能插入新的历史写入。 */
+    static <T> T retentionLocked(Context c, java.util.concurrent.Callable<T> operation) throws Exception {
+        flush(c);
+        if (!awaitWrites(5000)) throw new IllegalStateException("history_busy");
+        synchronized (IO_LOCK) { return operation.call(); }
+    }
+
+    static void retentionAssertIdle() {
+        synchronized (LOCK) {
+            if (activeClear != null || pendingCount > 0 || !stalledBlocks.isEmpty()) throw new IllegalStateException("history_busy");
+        }
+    }
+
     static <T> T migrationLocked(java.util.concurrent.Callable<T> operation) throws Exception {
         synchronized (IO_LOCK) {
             try { return operation.call(); }
@@ -1637,13 +1672,15 @@ final class BatteryHistory {
      * @param archived 已归档的旧文件数量（>0 表示曾经被迫放弃过一批历史）。
      */
     private static String buildReport(List<Rec> all, String range, long now,
-                                      String degraded, int archived) {
+                                      String degraded, int archived) { return buildReport(all, range, now, degraded, archived, false); }
+
+    private static String buildReport(List<Rec> all, String range, long now, String degraded, int archived, boolean hasRetained) {
         long span = rangeMs(range);
         long from = Math.max(now - span, now - RETENTION_MS);
         List<Rec> inRange = new ArrayList<>();
         List<Rec> retained = new ArrayList<>();
         for (Rec r : all) {
-            if (r.t >= now - RETENTION_MS && r.t <= now) retained.add(r);
+            if ((hasRetained || r.t >= now - RETENTION_MS) && r.t <= now) retained.add(r);
             if (r.t >= from && r.t <= now) inRange.add(r);
         }
         Collections.sort(inRange, Comparator.comparingLong(x -> x.t));
@@ -1710,7 +1747,7 @@ final class BatteryHistory {
             root.put("summary", summary);
 
             // 只给「上一次充电」。放电那段不再发（前端也不再渲染）。
-            root.put("lastCharge", nullable(sessionJson(lastSession(retained, true, now), now, true)));
+            root.put("lastCharge", nullable(sessionJson(lastSession(retained, true, now, hasRetained), now, true)));
         } catch (Exception e) {
             Log.w(TAG, "battery history report failed", e);
             return emptyReport(range);
@@ -1772,12 +1809,14 @@ final class BatteryHistory {
         return round2(value);
     }
 
-    private static Session lastSession(List<Rec> all, boolean charging, long now) {
+    private static Session lastSession(List<Rec> all, boolean charging, long now) { return lastSession(all, charging, now, false); }
+
+    private static Session lastSession(List<Rec> all, boolean charging, long now, boolean hasRetained) {
         Session last = null;
         Session cur = null;
         Rec tail = null;
         for (Rec r : all) {
-            if (r.t < now - RETENTION_MS || r.t > now) continue;
+            if ((!hasRetained && r.t < now - RETENTION_MS) || r.t > now) continue;
             tail = r;
             boolean match = charging ? r.state == 1 : isDischarge(r);
             if (!match) {

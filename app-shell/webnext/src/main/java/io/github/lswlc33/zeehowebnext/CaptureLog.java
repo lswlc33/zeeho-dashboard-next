@@ -2,7 +2,6 @@ package io.github.lswlc33.zeehowebnext;
 
 import android.content.Context;
 import android.os.Build;
-import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -25,7 +24,6 @@ import java.util.Locale;
  */
 final class CaptureLog {
 
-    private static final String TAG = "ZeehoWebNext";
     private static final String FILE = "capture-diag.log";
     /** 环形上限：一次抓取 2 分钟，连接可能上百条，192KB 足够且不会无限长。 */
     private static final long MAX_BYTES = 192 * 1024L;
@@ -116,7 +114,7 @@ final class CaptureLog {
             if (captured == null || captured.epoch != sinkEpoch) return;
             String line = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date())
                 + " [" + cleanTag + "] " + cleanMessage;
-            Log.i(TAG, "CAP " + line);
+            // 抓取诊断留在应用私有文件；不向 Logcat 逐条复制其它 App 的流量。
             try {
                 File f = new File(app.getFilesDir(), FILE);
                 if (f.exists() && f.length() > MAX_BYTES) trim(f);
@@ -163,7 +161,7 @@ final class CaptureLog {
                 }
                 return text;
             } catch (Exception e) {
-                return "读取日志失败：" + e.getMessage();
+                return "读取日志失败：" + e.getClass().getSimpleName();
             }
         }
     }

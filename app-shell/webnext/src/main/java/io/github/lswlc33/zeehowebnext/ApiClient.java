@@ -130,7 +130,11 @@ final class ApiClient {
 
     private AppLog.Request startObservation(String api, String method, String url, Object body) {
         AppLog.Request request = null;
-        try { request = AppLog.startRequest(logScope, api, method, url, body); }
+        try {
+            String alias = "H5 signin info".equals(api) ? "signin_info" : "H5 signin".equals(api) ? "signin_count" : "api_legacy";
+            request = AppLog.startMetadataRequest(logScope, alias, method);
+            request.executing();
+        }
         catch (RuntimeException ignored) { }
         lastObservation = request;
         return request;
@@ -501,6 +505,7 @@ final class ApiClient {
             headers(c, token, param, sign, observation);
             c.setRequestProperty("Content-Type", "application/json;charset=UTF-8");
             byte[] out = body.getBytes(StandardCharsets.UTF_8);
+            if (observation != null) observation.sent();
             try (OutputStream os = c.getOutputStream()) {
                 os.write(out);
             }
@@ -658,6 +663,7 @@ final class ApiClient {
             if (body != null) {
                 c.setDoOutput(true);
                 byte[] out = body.getBytes(StandardCharsets.UTF_8);
+                if (observation != null) observation.sent();
                 try (OutputStream os = c.getOutputStream()) {
                     os.write(out);
                 }
@@ -699,6 +705,7 @@ final class ApiClient {
     }
 
     private static Result read(HttpURLConnection c, AppLog.Request observation) throws Exception {
+        if (observation != null) observation.sent();
         int http = c.getResponseCode();
         if (observation != null) try { observation.headers(http); } catch (RuntimeException ignored) { }
         InputStream in = http >= 400 ? c.getErrorStream() : c.getInputStream();

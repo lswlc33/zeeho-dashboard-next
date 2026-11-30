@@ -21,7 +21,10 @@ private val unauthorized = CouiReply(code = "401", http = 401, auth = true)
 
 private fun fixture(root: File, name: String, deadline: Long = 2_000,
     call: suspend (CouiApi.Request) -> CouiReply?): CouiRepository {
-    val repo = CouiRepository(Context(File(root, name)), CouiTransport { request ->
+    val context = Context(File(root, name))
+    CouiAccountStorage(context).save(CouiAccountStorage.Snapshot(listOf(account), account.id, "",
+        proofs = listOf(CouiAccountRetention.verified(account, emptyList()))))
+    val repo = CouiRepository(context, CouiTransport { request ->
         call(request) ?: if (request.endpoint.id == "vehicle_list") CouiReply(ok = true, data = JSONArray()) else ok
     }, deadline)
     CouiRepository::class.java.getDeclaredField("initialized").apply { isAccessible = true }.setBoolean(repo, true)

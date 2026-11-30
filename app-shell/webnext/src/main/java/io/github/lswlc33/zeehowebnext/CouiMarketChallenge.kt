@@ -103,6 +103,42 @@ internal object MarketChallenge {
     """.trimIndent()
 }
 
+/** 平台 WebView 仅登记确定的实例阶段；不把资源请求当作本应用 HTTP 请求。 */
+internal class CouiPlatformWebViewLog(private val alias: String) {
+    private var started = false
+    private var stopped = false
+    private var readyReported = false
+    private var errorReported = false
+
+    @Synchronized fun start() {
+        if (started || stopped) return
+        started = true
+        emit("start")
+    }
+
+    @Synchronized fun ready() {
+        if (!started || stopped || readyReported) return
+        readyReported = true
+        emit("ready")
+    }
+
+    @Synchronized fun error() {
+        if (!started || stopped || errorReported) return
+        errorReported = true
+        emit("error")
+    }
+
+    @Synchronized fun stop() {
+        if (stopped) return
+        stopped = true
+        if (started) emit("stop")
+    }
+
+    private fun emit(stage: String) {
+        runCatching { AppLog.networkPlatform(null, alias, stage) }
+    }
+}
+
 /**
  * 渲染人机验证 WebView，验证通过后回调 token。
  *
@@ -122,10 +158,13 @@ internal fun MarketChallengeView(
     // 每打开一次发布面板就残留一个，属于确定性的泄漏。
     // 用 remember 持引用，onDispose 时统一停载/清桥/销毁。
     val webViewRef = remember { arrayOfNulls<WebView>(1) }
+    val platformLogRef = remember { arrayOfNulls<CouiPlatformWebViewLog>(1) }
     DisposableEffect(siteKey) {
         // 本地测试不需要控件，立刻回调空 token。
         if (siteKey.isEmpty()) onToken("", "local")
         onDispose {
+            platformLogRef[0]?.stop()
+            platformLogRef[0] = null
             webViewRef[0]?.let { view ->
                 runCatching { view.stopLoading() }
                 runCatching { view.loadUrl("about:blank") }
@@ -146,7 +185,9 @@ internal fun MarketChallengeView(
         AndroidView(
             modifier = Modifier.fillMaxWidth().height(92.dp),
             factory = { ctx ->
-                challengeWebView(ctx, siteKey) { token, reason -> handler.post { onToken(token, reason) } }
+                val platformLog = CouiPlatformWebViewLog("market_challenge")
+                platformLogRef[0] = platformLog
+                challengeWebView(ctx, siteKey, platformLog) { token, reason -> handler.post { onToken(token, reason) } }
                     .also { webViewRef[0] = it }
             },
             update = { view ->
@@ -160,12 +201,18 @@ internal fun MarketChallengeView(
     }
 }
 
-private fun challengeWebView(context: Context, siteKey: String, done: (String?, String) -> Unit): WebView {
+private fun challengeWebView(
+    context: Context,
+    siteKey: String,
+    platformLog: CouiPlatformWebViewLog,
+    done: (String?, String) -> Unit,
+): WebView {
     val bridge = object {
         // 桥可能被任意线程调用，参数必须可空；任何异常都在这里吞掉，不穿回 WebView。
         @JavascriptInterface
         fun challenge(value: String?, reason: String?) {
             val token = MarketChallenge.validToken(value)
+            if (token != null) platformLog.ready() else platformLog.error()
             runCatching { done(token, reason.orEmpty().take(32)) }
         }
     }
@@ -193,11 +240,13 @@ private fun challengeWebView(context: Context, siteKey: String, done: (String?, 
             // 加载失败时把原因打到日志：Turnstile 依赖外部脚本，失败原因（DNS/证书/混合内容）
             // 只有 WebView 自己知道，界面只能显示「验证未完成」。
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                android.util.Log.w("CouiMarketChallenge", "load error " + error.errorCode + " " + request.url + " " + error.description)
+                android.util.Log.w("CouiMarketChallenge", "load error code=" + error.errorCode + " mainFrame=" + request.isForMainFrame)
+                if (request.isForMainFrame) platformLog.error()
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-                android.util.Log.w("CouiMarketChallenge", "ssl error " + error.url)
+                android.util.Log.w("CouiMarketChallenge", "ssl error primary=" + error.primaryError)
+                platformLog.error()
                 handler.cancel()
             }
         }
@@ -206,6 +255,7 @@ private fun challengeWebView(context: Context, siteKey: String, done: (String?, 
         // origin 是 "null"，Cloudflare 直接回 110200（domain not allowed）。所以把市场站点
         // 作为 base URL，让页面 origin 是真实域名。
         if (siteKey.isNotEmpty()) {
+            platformLog.start()
             loadDataWithBaseURL(MarketChallenge.origin, MarketChallenge.html(siteKey, MarketChallenge.origin), "text/html", "utf-8", null)
         }
     }

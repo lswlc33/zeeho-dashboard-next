@@ -304,16 +304,16 @@ fun main(args: Array<String>) = runBlocking {
         }
     }
     scenario("切换账号后的迟到响应不会写入任何账号") {
-        val f = Fixture(root, "late-account")
+        val f = Fixture(root, "late-account"); var first = true
         coroutineScope {
             val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
-            f.api.intercept = { request -> if (request.endpoint.id == "user_info" && request.token == viewer.token) {
-                entered.complete(Unit); withContext(NonCancellable) { release.await() }; profile(viewer.userid, "迟到的观察者")
+            f.api.intercept = { request -> if (request.endpoint.id == "user_info" && request.token == viewer.token && first) {
+                first = false; entered.complete(Unit); withContext(NonCancellable) { release.await() }; profile(viewer.userid, "迟到的观察者")
             } else null }
             val pending = async { f.repo.call("user_info") }; entered.await()
-            f.repo.selectAccount(owner.id); release.complete(Unit)
+            val verifiedViewerName = try { f.repo.selectAccount(owner.id); f.saved(viewer.id).name } finally { release.complete(Unit) }
             eq(pending.await().code, "STALE", "切号回执丢弃")
-            eq(f.saved(viewer.id).name, "", "未回写旧账号")
+            eq(f.saved(viewer.id).name, verifiedViewerName, "只保留新代次验证结果，迟到档案不得覆盖")
             eq(f.saved(owner.id).name, "属主真名", "当前账号仍是自己的名字")
         }
     }
@@ -325,7 +325,7 @@ fun main(args: Array<String>) = runBlocking {
                 first = false; entered.complete(Unit); withContext(NonCancellable) { release.await() }; profile(viewer.userid, "旧车辆代次")
             } else null }
             val pending = async { f.repo.call("user_info") }; entered.await()
-            f.repo.selectVehicle(carB.vin); release.complete(Unit)
+            try { f.repo.selectVehicle(carB.vin) } finally { release.complete(Unit) }
             eq(pending.await().code, "STALE", "切车后账号档案丢弃")
             eq(f.saved(viewer.id).name, "观察者真名", "只保留新代次读取结果")
         }

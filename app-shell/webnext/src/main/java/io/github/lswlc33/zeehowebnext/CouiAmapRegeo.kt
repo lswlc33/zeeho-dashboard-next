@@ -308,7 +308,7 @@ object CouiAmapRegeo {
     private fun request(address: String?): JSONObject? {
         if (address == null) return null
         return try {
-            val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+            val connection = NetworkHttp.open(URL(address), "map_regeo").apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -347,7 +347,7 @@ object CouiAmapRegeo {
      * 失败只返回 null——上层看到 null 就回退瓦片。
      */
     private fun requestImage(address: String, expectedWidth: Int, expectedHeight: Int): Bitmap? = try {
-        val connection = URL(address).openConnection() as HttpURLConnection
+        val connection = NetworkHttp.open(URL(address), "map_tiles")
         try {
             connection.requestMethod = "GET"
             connection.instanceFollowRedirects = false

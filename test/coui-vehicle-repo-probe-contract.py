@@ -63,7 +63,12 @@ class JSONArray {
 }
 ''', encoding='utf-8')
     classes = temp / 'classes'
-    run(compiler_args + ['-classpath', os.pathsep.join(map(str, [stdlib, annotations])), '-d', classes,
+    classes.mkdir()
+    javac = JAVA.with_name('javac.exe' if os.name == 'nt' else 'javac')
+    subprocess.run([str(javac), '-encoding', 'UTF-8', '-d', str(classes),
+                    str(ROOT / 'test/CouiKotlinHttpLogStub.java'), str(SOURCE / 'NetworkHttp.java')],
+                   check=True, timeout=60)
+    run(compiler_args + ['-classpath', os.pathsep.join(map(str, [classes, stdlib, annotations])), '-d', classes,
                          log, json, SOURCE / 'CouiVehicleRepo.kt', ROOT / 'test/CouiVehicleRepoProbeContract.kt'])
     run(['-cp', os.pathsep.join(map(str, [classes, stdlib])),
          'io.github.lswlc33.zeehowebnext.CouiVehicleRepoProbeContractKt'])

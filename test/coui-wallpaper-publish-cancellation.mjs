@@ -44,7 +44,8 @@ function run(executable,args) {
   assert.equal(result.status,0,result.stderr||'Publish regression failed');
 }
 try {
-  run(javac,['-J-Duser.language=en','-J-Duser.country=US','-encoding','UTF-8','-cp',gson,'-d',classes,...javaFiles]);
+  run(javac,['-J-Duser.language=en','-J-Duser.country=US','-encoding','UTF-8','-cp',gson,'-d',classes,...javaFiles,
+    path.join(root,'test/CouiKotlinHttpLogStub.java'),path.join(sourceDir,'NetworkHttp.java')]);
   const runtime=[classes,std,annotations,coroutines,gson].join(path.delimiter);
   run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',runtime,'-d',classes,
     source,path.join(sourceDir,'CouiWallpaperCanvasPolicy.kt'),images,path.join(root,'test/CouiWallpaperPublishCancellationContract.kt')]);

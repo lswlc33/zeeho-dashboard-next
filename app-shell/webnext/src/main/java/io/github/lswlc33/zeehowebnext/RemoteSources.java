@@ -115,14 +115,23 @@ final class RemoteSources {
     private RemoteSources() {
     }
 
-    // 静态下载助手不借当前账号；调用方显式传应用级范围，旧调用仍可无日志运行。
+    // 静态下载助手不借当前账号；无显式范围时由连接层补固定别名的应用级元数据。
     static AppLog.Scope logScope(Context c, String source) {
         try { return AppLog.application(c, source).withRun(java.util.UUID.randomUUID().toString()); }
         catch (RuntimeException ignored) { return null; }
     }
 
     static AppLog.Request startLog(AppLog.Scope scope, String api, String method, String url, Object body) {
-        try { return AppLog.startRequest(scope, api, method, url, body); }
+        // null 范围不能创建一个发布沉默的 Request，否则 openFollowing 会漏掉元数据兜底。
+        if (scope == null) return null;
+        String alias = "APK download".equals(api) ? "app_update"
+            : "panel artifact".equals(api) || "panel manifest".equals(api) ? "web_cache"
+            : "notices manifest".equals(api) ? "notices" : "remote_source";
+        try {
+            AppLog.Request request = AppLog.startMetadataRequest(scope, alias, method);
+            request.executing();
+            return request;
+        }
         catch (RuntimeException ignored) { return null; }
     }
 
@@ -150,10 +159,10 @@ final class RemoteSources {
     /**
      * 内部调试通道：镜像站名/评分/切源过程属于实现细节，**不能进普通应用日志**——
      * 用户在「应用日志」里能直接看到 event 详情，那就等于把调度过程摆到用户眼前（要求"全无感"）。
-     * 这里只写 logcat（受系统日志权限限制，用户在界面上看不到），普通日志只留通用的成功/失败结论。
+     * logcat 同样只保留固定分类，不复制调用方的标题、站点地址、路径或异常原文。
      */
     static void debug(AppLog.Scope scope, String title, String detail) {
-        try { Log.d(TAG, title + ": " + detail); } catch (RuntimeException ignored) { }
+        try { Log.d(TAG, "remote source diagnostic"); } catch (RuntimeException ignored) { }
     }
 
     static int count() {
@@ -310,8 +319,7 @@ final class RemoteSources {
      * 为什么必须带校验：竞速以"拿到字符串"为成功时，一个 200 的错误页会先到并顶掉健康源，
      * 校验发生在竞速之后就再也等不到正确的那个了。
      * 输家的连接会被尽力断开；中断等待线程时同样断开所有在飞连接并立刻抛出，不再继续兜底。
-     * ⚠️ 这里**不传 AppLog.Scope**：清单请求写在用户可见的「应用日志」里会把镜像真实 URL
-     * 暴露给用户（要求"镜像调度全无感"）。调用方只记一条通用结论。
+     * 这里不绑定账号范围；每条连接只记固定别名与生命周期，不暴露镜像地址或正文。
      */
     static String fetchTextRace(String primary, String relPath, int maxBytes, Verifier verifier) throws IOException {
         return fetchTextRaceInternal(null, primary, relPath, maxBytes, verifier, true);
@@ -378,7 +386,7 @@ final class RemoteSources {
                     }
                 } catch (IOException e) {
                     failures[idx] = e;
-                    Log.w(TAG, "race fetch failed (" + (legacy ? name(idx) : sourceId(line, idx)) + "): " + relPath + " -> " + e.getMessage());
+                    Log.w(TAG, "remote source race failed");
                 } finally {
                     ended.countDown();
                 }
@@ -427,7 +435,7 @@ final class RemoteSources {
                 return candidate;
             } catch (IOException e) {
                 last = e;
-                Log.w(TAG, "text failed (" + (legacy ? name(i) : sourceId(line, i)) + "): " + relPath + " -> " + e.getMessage());
+                Log.w(TAG, "remote source text failed");
             }
         }
         // 竞速阶段失败时把在飞连接收干净，别让它们陪着兜底一起占用网络
@@ -554,7 +562,9 @@ final class RemoteSources {
         for (int hops = 0; ; hops++) {
             if (Thread.currentThread().isInterrupted()) throw new IOException("已取消");
             if (!visited.add(redirectKey(current))) throw new IOException("Redirect loop");
-            HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
+            HttpURLConnection c = observation == null
+                    ? NetworkHttp.open(new URL(current), "remote_source")
+                    : (HttpURLConnection) new URL(current).openConnection();
             boolean keep = false;
             try {
                 if (out != null) synchronized (out) { out[slot] = c; }
@@ -566,6 +576,7 @@ final class RemoteSources {
                 c.setRequestProperty("Cache-Control", "no-cache");
                 c.setRequestProperty("User-Agent", "ZeehoWebNext");
                 if (range != null) c.setRequestProperty("Range", range);
+                if (observation != null) observation.sent();
                 int code = c.getResponseCode();
                 // 收到响应头即记真实状态；之后取消/读正文失败也不能把已知 HTTP 状态丢掉。
                 logHeaders(observation, code);
@@ -588,8 +599,7 @@ final class RemoteSources {
     }
 
     /**
-     * 取清单用：**不写请求日志**。镜像真实 URL 属于实现细节，写进用户可见的「应用日志」
-     * 就等于把测速/切源过程摆到用户眼前（要求全无感）；普通日志只由调用方记一条通用结论。
+     * 取清单用：连接层只记固定别名与生命周期，不复制清单内容或镜像地址。
      */
     static String fetchTextQuiet(String url, int maxBytes, int connectMs) throws IOException {
         return fetchTextOnce(url, maxBytes, connectMs, null, null, -1);
@@ -645,7 +655,7 @@ final class RemoteSources {
      * ⚠️ **不能因为"太快"判失败**：完整 256KB 在 50ms 内下完（>5MB/s）恰恰是最好成绩，
      * 早期写成 `ms < 50 就 -1` 会把最快的站剔掉、让较慢的站当冠军（与"按吞吐选最佳"相反）。
      * 时间太短只说明分母要兜底，不说明失败：分母取 max(实测, 1ms)。
-     * 只返回数值不写请求日志：测速必须对用户无感，汇总 event 由调用方负责（且不暴露站名）。
+     * 评分仍只返回数值；连接层只记固定别名和生命周期，不记录采样内容或站点地址。
      */
     static double probeOnce(String url) {
         return probeOnce(url, false);
@@ -695,8 +705,8 @@ final class RemoteSources {
      * 正是用户在意的端到端等待。已经建立好的系统级 HTTP 连接复用不了 `HttpURLConnection`，
      * 所以这里不额外做 warmup：多一次预热反而让数字失真（真实点击也是单次）。
      *
-     * <p>与 {@code probeOnce} 一样只返回数值、**不写请求日志**：测速必须对用户无感，
-     * 站点地址本身属于实现细节，不能出现在用户可见的「应用日志」里。
+     * <p>与 {@code probeOnce} 一样只返回数值；连接层记录固定别名和生命周期，
+     * 站点地址与 Range 内容不会进入应用日志。
      */
     static long latencyOnce(String url, boolean cfOnly) {
         HttpURLConnection c = null;
@@ -732,11 +742,11 @@ final class RemoteSources {
         for (int i = 0; i < count(); i++) {
             try {
                 String body = fetchTextOnce(base(i, primary) + relPath, maxBytes, connectTimeout(i), scope);
-                if (i > 0) Log.i(TAG, "text via mirror " + name(i) + ": " + relPath);
+                if (i > 0) Log.i(TAG, "remote source fallback completed");
                 return body;
             } catch (IOException e) {
                 last = e;
-                Log.w(TAG, "text failed (" + name(i) + "): " + relPath + " -> " + e.getMessage());
+                Log.w(TAG, "remote source text failed");
             }
         }
         throw last != null ? last : new IOException("取不到 " + relPath);

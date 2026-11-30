@@ -162,7 +162,7 @@ final class Notices {
             } catch (Exception e) {
                 failFetched(request);
                 outcome = "failed";
-                Log.w(TAG, "notices fetch failed", e);
+                Log.w(TAG, "notices fetch failed");
             } finally {
                 RemoteSources.event(scope, "background", "notices", "end", "failed".equals(outcome) ? "err" : "info", "outcome=" + outcome);
             }
@@ -270,7 +270,7 @@ final class Notices {
         } catch (RuntimeException unavailable) {
             if (dialogTicket == ticket) dialogTicket = null;
             DialogCoordinator.failed(ticket);
-            Log.w(TAG, "notice dialog unavailable", unavailable);
+            Log.w(TAG, "notice dialog unavailable");
             return false;
         }
     }
@@ -325,13 +325,16 @@ final class Notices {
         for (int hops = 0; ; hops++) {
             if (request != null && !current(request)) throw new IllegalStateException("stale notices request");
             if (!visited.add(target)) throw new IllegalStateException("notice redirect loop");
-            HttpURLConnection connection = (HttpURLConnection) new URL(target).openConnection();
+            HttpURLConnection connection = observation == null
+                    ? NetworkHttp.open(new URL(target), "notices")
+                    : (HttpURLConnection) new URL(target).openConnection();
             boolean keep = false;
             try {
                 connection.setConnectTimeout(CONNECT_TIMEOUT);
                 connection.setReadTimeout(READ_TIMEOUT);
                 connection.setRequestProperty("Accept", "application/json");
                 connection.setInstanceFollowRedirects(false);
+                if (observation != null) observation.sent();
                 int code = connection.getResponseCode();
                 // 公告沿用同一个响应观测，正文失败仍保留这一跳的真实 HTTP 状态。
                 RemoteSources.logHeaders(observation, code);

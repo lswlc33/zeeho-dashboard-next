@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="coui_account_retention_remove_hint">Removing this account signs it out and deletes its login credentials. Local data is kept for at least 30 days from removal and restored only after the same account and vehicle ownership are verified. Legacy data without ownership evidence stays sealed. Manually clearing a history category also permanently clears its retained copies.</string>
+</resources>

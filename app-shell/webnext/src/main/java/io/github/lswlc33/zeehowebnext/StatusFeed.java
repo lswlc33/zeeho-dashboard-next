@@ -58,7 +58,7 @@ final class StatusFeed {
                 NativeStore.saveStatusFor(c, session, vin, s);
                 WidgetProviders.updateAll(c);
             } catch (Exception e) {
-                Log.w(TAG, "applyFor failed vin=" + vin, e);
+                Log.w(TAG, "applyFor failed: " + e.getClass().getSimpleName());
             }
         });
     }
@@ -85,7 +85,7 @@ final class StatusFeed {
                 }
             });
         } catch (Exception e) {
-            Log.w(TAG, "syncStatus parse failed", e);
+            Log.w(TAG, "syncStatus parse failed: " + e.getClass().getSimpleName());
         }
     }
 
@@ -278,7 +278,7 @@ final class StatusFeed {
             }
             MonitorService.refreshServiceReadingNow();
         } catch (Exception e) {
-            Log.w(TAG, "apply status failed", e);
+            Log.w(TAG, "apply status failed: " + e.getClass().getSimpleName());
         }
     }
 
@@ -313,7 +313,7 @@ final class StatusFeed {
                     try {
                         ok = MessageNotifier.notifyUnread(app, session);
                     } catch (Exception e) {
-                        Log.w(TAG, "per-message notify failed", e);
+                        Log.w(TAG, "per-message notify failed: " + e.getClass().getSimpleName());
                     }
                     if (!ok) return;   // 有失败：不推进水位，下一轮重试（已发的靠 tombstone 去重）
                     // 消息只归账号；代次/凭据校验与水位提交必须和切号共用同一把锁。
