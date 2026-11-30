@@ -260,6 +260,8 @@
                 android:orientation="vertical">
                 <TextView
                     android:id="@+id/w_stat0_label"
+                    android:minHeight="14dp"
+                    android:padding="0dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:includeFontPadding="false"
@@ -272,11 +274,14 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:baselineAligned="false"
                     android:gravity="bottom"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/w_stat0"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
@@ -289,6 +294,8 @@
 
                     <TextView
                         android:id="@+id/w_stat0_unit"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="2dp"
@@ -302,6 +309,8 @@
 
                 <TextView
                     android:id="@+id/w_stat3_label"
+                    android:minHeight="14dp"
+                    android:padding="0dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
@@ -315,11 +324,14 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:baselineAligned="false"
                     android:gravity="bottom"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/w_stat3"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
@@ -332,6 +344,8 @@
 
                     <TextView
                         android:id="@+id/w_stat3_unit"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="2dp"
@@ -352,6 +366,8 @@
                 android:orientation="vertical">
                 <TextView
                     android:id="@+id/w_stat1_label"
+                    android:minHeight="14dp"
+                    android:padding="0dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:includeFontPadding="false"
@@ -364,11 +380,14 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:baselineAligned="false"
                     android:gravity="bottom"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/w_stat1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
@@ -381,6 +400,8 @@
 
                     <TextView
                         android:id="@+id/w_stat1_unit"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="2dp"
@@ -394,6 +415,8 @@
 
                 <TextView
                     android:id="@+id/w_stat4_label"
+                    android:minHeight="14dp"
+                    android:padding="0dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
@@ -407,11 +430,14 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:baselineAligned="false"
                     android:gravity="bottom"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/w_stat4"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
@@ -424,6 +450,8 @@
 
                     <TextView
                         android:id="@+id/w_stat4_unit"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="2dp"
@@ -444,6 +472,8 @@
                 android:orientation="vertical">
                 <TextView
                     android:id="@+id/w_stat2_label"
+                    android:minHeight="14dp"
+                    android:padding="0dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:includeFontPadding="false"
@@ -456,11 +486,14 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:baselineAligned="false"
                     android:gravity="bottom"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/w_stat2"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
@@ -473,6 +506,8 @@
 
                     <TextView
                         android:id="@+id/w_stat2_unit"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="2dp"
@@ -486,6 +521,8 @@
 
                 <TextView
                     android:id="@+id/w_stat5_label"
+                    android:minHeight="14dp"
+                    android:padding="0dp"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
@@ -499,11 +536,14 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:baselineAligned="false"
                     android:gravity="bottom"
                     android:orientation="horizontal">
 
                     <TextView
                         android:id="@+id/w_stat5"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
@@ -516,6 +556,8 @@
 
                     <TextView
                         android:id="@+id/w_stat5_unit"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="2dp"

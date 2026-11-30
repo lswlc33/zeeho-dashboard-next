@@ -22,6 +22,7 @@ public final class WidgetLayoutCheckActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        spacingLine("RUN id=" + getIntent().getStringExtra("runId"));
         boolean dark = getIntent().getBooleanExtra("dark", true);
         boolean hideName = getIntent().getBooleanExtra("hideName", false);
         boolean hideTime = getIntent().getBooleanExtra("hideTime", false);
@@ -35,6 +36,10 @@ public final class WidgetLayoutCheckActivity extends Activity {
         page.setPadding(dp(12), dp(20), dp(12), dp(20));
         scroll.addView(page);
         setContentView(scroll);
+        if (getIntent().getBooleanExtra("spacing", false)) {
+            run4x4Spacing(page);
+            return;
+        }
         if (getIntent().getBooleanExtra("matrix", false)) runMatrix();
         if (getIntent().getBooleanExtra("hostMatrix", false)) runHostMatrix();
         if (getIntent().getBooleanExtra("publishSamples", false)) publishSamples();
@@ -74,13 +79,194 @@ public final class WidgetLayoutCheckActivity extends Activity {
             page.addView(image, params);
         }
         if (car != null) car.recycle();
-        Log.i("WidgetLayoutCheck", "SUMMARY checks=" + checks + " failures=" + failures);
-        report.append("SUMMARY checks=").append(checks).append(" failures=").append(failures).append('\n');
-        try (java.io.Writer writer = new java.io.OutputStreamWriter(
-                openFileOutput("widget-layout-report.txt", MODE_PRIVATE), java.nio.charset.StandardCharsets.UTF_8)) {
-            writer.write(report.toString());
-        } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        finishReport(false);
         if (getIntent().getBooleanExtra("dumpText", false)) dumpTexts();
+    }
+
+    /** spacing=true 是独立离线入口；widthDp/heightDp 为宿主外框，hostView=false 对照 Activity.apply。 */
+    private void run4x4Spacing(LinearLayout page) {
+        int width = getIntent().getIntExtra("widthDp", WidgetTheme.widthDp(WidgetTheme.Size.W4x4));
+        int height = getIntent().getIntExtra("heightDp", WidgetTheme.heightDp(WidgetTheme.Size.W4x4));
+        boolean dark = getIntent().getBooleanExtra("dark", true), tight = getIntent().getBooleanExtra("tight", false);
+        boolean hostView = getIntent().getBooleanExtra("hostView", true);
+        boolean hostMinHeight = getIntent().getBooleanExtra("hostMinHeight", false);
+        boolean reapply = getIntent().getBooleanExtra("reapply", false);
+        String tag = "spacing/" + width + "x" + height + "/dark=" + dark + "/tight=" + tight
+            + "/hostView=" + hostView + "/hostMinHeight=" + hostMinHeight + "/reapply=" + reapply;
+        Bitmap car = null;
+        try {
+            if (width <= 0 || height <= 0) throw new IllegalArgumentException("widthDp/heightDp must be positive");
+            car = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.widget_car_preview);
+            NativeStore.Status s = status(getIntent().getStringExtra("scenario"));
+            BaseWidget.Config config = config(s, dark, !getIntent().getBooleanExtra("hideName", false),
+                !getIntent().getBooleanExtra("hideTime", false), false);
+            android.widget.RemoteViews rv = BaseWidget.draw(this, config, dark, 0, "OFFLINE", s,
+                WidgetTheme.Size.W4x4, car, tight);
+            WidgetTheme.fitCard(rv, WidgetTheme.Size.W4x4, width, height,
+                getResources().getDisplayMetrics().density, getIntent().getBooleanExtra("fillHost", false));
+            int hostTheme = hostMinHeight
+                ? getResources().getIdentifier("WidgetSpacingHostTheme", "style", getPackageName()) : 0;
+            if (hostMinHeight && hostTheme == 0) throw new IllegalStateException("WidgetSpacingHostTheme unavailable");
+            android.content.Context context = hostMinHeight
+                ? new android.view.ContextThemeWrapper(this, hostTheme) : this;
+            View view;
+            if (hostView) {
+                android.content.ComponentName provider = new android.content.ComponentName(this, Widget4x4.class);
+                android.appwidget.AppWidgetProviderInfo info = null;
+                for (android.appwidget.AppWidgetProviderInfo candidate :
+                        android.appwidget.AppWidgetManager.getInstance(this).getInstalledProviders()) {
+                    if (provider.equals(candidate.provider)) { info = candidate; break; }
+                }
+                if (info == null) throw new IllegalStateException("Installed 4x4 provider unavailable: " + provider);
+                android.appwidget.AppWidgetHostView host = new android.appwidget.AppWidgetHostView(context);
+                host.setAppWidget(android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID, info);
+                // 新 Host 未设置 executor；主线程同步 apply，不注册/绑定实例、不发送 provider 广播。
+                host.updateAppWidget(rv);
+                spacingLine("HOST provider=" + info.provider + " context=" + context.getClass().getName());
+                view = host;
+            } else {
+                view = rv.apply(context, null);
+            }
+            layoutSpacing(view, width, height);
+            if (reapply) {
+                if (view instanceof android.appwidget.AppWidgetHostView) {
+                    ((android.appwidget.AppWidgetHostView) view).updateAppWidget(rv);
+                } else rv.reapply(context, view);
+                layoutSpacing(view, width, height);
+            }
+            View card = view.findViewById(R.id.w_root);
+            if (card == null) throw new IllegalStateException("RemoteViews failed to inflate w_root");
+            android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+            spacingLine("SPACING " + tag + " density=" + metrics.density + " densityDpi=" + metrics.densityDpi
+                + " fontScale=" + getResources().getConfiguration().fontScale
+                + " locale=" + getResources().getConfiguration().getLocales().toLanguageTags()
+                + " hostBounds=" + java.util.Arrays.toString(rawBounds(view, view))
+                + " hostPadding=" + view.getPaddingLeft() + "," + view.getPaddingTop() + ","
+                + view.getPaddingRight() + "," + view.getPaddingBottom()
+                + " cardBounds=" + java.util.Arrays.toString(rawBounds(card, view)));
+            // 在会暂时清空 TextView 的像素检查之前保存原始渲染。
+            Bitmap bitmap = snapshot(view);
+            writePng(bitmap, "widget-spacing.png");
+            inspect4x4Spacing(view, tag);
+            TextView caption = new TextView(this);
+            caption.setText(tag); caption.setTextColor(Color.WHITE); page.addView(caption);
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(bitmap); image.setAdjustViewBounds(true);
+            int shownWidth = Math.min(view.getWidth(), getResources().getDisplayMetrics().widthPixels - dp(24));
+            page.addView(image, new LinearLayout.LayoutParams(shownWidth,
+                Math.round(shownWidth * view.getHeight() / (float) view.getWidth())));
+        } catch (RuntimeException e) {
+            fail(tag, e.toString());
+            Log.e("WidgetLayoutCheck", "Spacing render failed", e);
+        } finally {
+            if (car != null) car.recycle();
+            finishReport(true);
+        }
+    }
+
+    private void layoutSpacing(View view, int width, int height) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            throw new IllegalStateException("Spacing render must run on the main thread");
+        }
+        // 同步 update/apply 返回后再 measure/layout；不依赖窗口 traversal 或延时猜测。
+        view.measure(View.MeasureSpec.makeMeasureSpec(dp(width), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(dp(height), View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, dp(width), dp(height));
+        view.getViewTreeObserver().dispatchOnPreDraw();
+    }
+
+    private void inspect4x4Spacing(View view, String tag) {
+        int[] labels = {R.id.w_stat0_label, R.id.w_stat1_label, R.id.w_stat2_label,
+            R.id.w_stat3_label, R.id.w_stat4_label, R.id.w_stat5_label};
+        int[] values = {R.id.w_stat0, R.id.w_stat1, R.id.w_stat2, R.id.w_stat3, R.id.w_stat4, R.id.w_stat5};
+        int[] units = {R.id.w_stat0_unit, R.id.w_stat1_unit, R.id.w_stat2_unit,
+            R.id.w_stat3_unit, R.id.w_stat4_unit, R.id.w_stat5_unit};
+        for (int slot = 0; slot < labels.length; slot++) {
+            TextView label = view.findViewById(labels[slot]), value = view.findViewById(values[slot]);
+            TextView unit = view.findViewById(units[slot]);
+            checks++;
+            if (label == null || value == null || unit == null || !(value.getParent() instanceof ViewGroup)) {
+                fail(tag, "slot=" + slot + " missing label/value/unit/row"); continue;
+            }
+            ViewGroup row = (ViewGroup) value.getParent();
+            // inkBounds 会短暂重排文字；所有计算均使用测量前保存的原始坐标。
+            int[] lb = rawBounds(label, view), rb = rawBounds(row, view), vb = rawBounds(value, view);
+            String geometry = "SLOT " + tag + " slot=" + slot
+                + " labelBounds=" + java.util.Arrays.toString(lb) + " rowBounds=" + java.util.Arrays.toString(rb)
+                + " valueBounds=" + java.util.Arrays.toString(vb)
+                + " unitBounds=" + java.util.Arrays.toString(rawBounds(unit, view))
+                + " rowHeight=" + row.getHeight() + " valueTop=" + value.getTop()
+                + " rowMinimumHeight=" + row.getMinimumHeight()
+                + " rowPadding=" + row.getPaddingTop() + "," + row.getPaddingBottom()
+                + " baselineAligned=" + (row instanceof LinearLayout && ((LinearLayout) row).isBaselineAligned())
+                + textGeometry("label", label) + textGeometry("value", value) + textGeometry("unit", unit);
+            if (label.getVisibility() != View.VISIBLE || value.getVisibility() != View.VISIBLE
+                    || row.getVisibility() != View.VISIBLE) {
+                spacingLine(geometry + " skipped=hidden inkGapPx=NA"); continue;
+            }
+            int gap = rb[1] - lb[3], tallest = 0;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                View child = row.getChildAt(i);
+                if (child.getVisibility() == View.GONE) continue;
+                int outerHeight = child.getHeight();
+                if (child.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) child.getLayoutParams();
+                    outerHeight += lp.topMargin + lp.bottomMargin;
+                }
+                tallest = Math.max(tallest, outerHeight);
+            }
+            int slack = row.getHeight() - row.getPaddingTop() - row.getPaddingBottom() - tallest;
+            int[] li = inkBounds(label), vi = inkBounds(value);
+            Integer inkGap = li == null || vi == null ? null : vb[1] + vi[1] - (lb[1] + li[3] + 1);
+            spacingLine(geometry + " labelRowGapPx=" + gap + " rowSlackPx=" + slack
+                + " rowValueSlackPx=" + (row.getHeight() - value.getHeight())
+                + " labelInk=" + java.util.Arrays.toString(li) + " valueInk=" + java.util.Arrays.toString(vi)
+                + " inkGapPx=" + inkGap + " inkGapDp="
+                + (inkGap == null ? "NA" : inkGap / getResources().getDisplayMetrics().density));
+            if (!java.util.Arrays.equals(lb, rawBounds(label, view))
+                    || !java.util.Arrays.equals(vb, rawBounds(value, view))) {
+                fail(tag, "slot=" + slot + " inkBounds changed raw bounds");
+            }
+            if (Math.abs(gap) > 1) fail(tag, "slot=" + slot + " labelRowGapPx=" + gap);
+            if (slack > dp(2)) fail(tag, "slot=" + slot + " rowSlackPx=" + slack);
+            if (label.length() > 0 && li == null) fail(tag, "slot=" + slot + " missing label ink");
+            if (value.length() > 0 && vi == null) fail(tag, "slot=" + slot + " missing value ink");
+            if (inkGap != null && inkGap > dp(8)) fail(tag, "slot=" + slot + " inkGapPx=" + inkGap);
+        }
+    }
+
+    private String textGeometry(String prefix, TextView text) {
+        android.text.Layout layout = text.getLayout();
+        return " " + prefix + "Height=" + text.getHeight() + " " + prefix + "LayoutHeight="
+            + (layout == null ? -1 : layout.getHeight()) + " " + prefix + "MinHeight=" + text.getMinHeight()
+            + " " + prefix + "MinimumHeight=" + text.getMinimumHeight()
+            + " " + prefix + "Padding=" + text.getPaddingTop() + "," + text.getPaddingBottom()
+            + " " + prefix + "CompoundPadding=" + text.getCompoundPaddingTop() + "," + text.getCompoundPaddingBottom()
+            + " " + prefix + "LineHeight=" + text.getLineHeight() + " " + prefix + "TextSizePx=" + text.getTextSize()
+            + " " + prefix + "Visibility=" + text.getVisibility();
+    }
+
+    private int[] rawBounds(View child, View root) {
+        android.graphics.Rect bounds = new android.graphics.Rect(0, 0, child.getWidth(), child.getHeight());
+        if (child != root) ((ViewGroup) root).offsetDescendantRectToMyCoords(child, bounds);
+        return new int[]{bounds.left, bounds.top, bounds.right, bounds.bottom};
+    }
+
+    private void spacingLine(String line) {
+        Log.i("WidgetLayoutCheck", line);
+        report.append(line).append('\n');
+    }
+
+    private void finishReport(boolean spacing) {
+        spacingLine("SUMMARY checks=" + checks + " failures=" + failures);
+        String[] names = spacing ? new String[]{"widget-layout-report.txt", "widget-spacing-report.txt"}
+            : new String[]{"widget-layout-report.txt"};
+        for (String name : names) {
+            try (java.io.Writer writer = new java.io.OutputStreamWriter(
+                    openFileOutput(name, MODE_PRIVATE), java.nio.charset.StandardCharsets.UTF_8)) {
+                writer.write(report.toString());
+            } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        }
     }
 
     private NativeStore.Status status(String scenario) {
@@ -374,6 +560,10 @@ public final class WidgetLayoutCheckActivity extends Activity {
         if (!(view instanceof TextView)) return null;
         TextView text = (TextView) view;
         CharSequence original = text.getText();
+        int originalLeft = text.getLeft(), originalTop = text.getTop();
+        int originalRight = text.getRight(), originalBottom = text.getBottom();
+        int originalMeasuredWidth = text.getMeasuredWidth(), originalMeasuredHeight = text.getMeasuredHeight();
+        int originalScrollX = text.getScrollX(), originalScrollY = text.getScrollY();
         Bitmap withText = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Bitmap withoutText = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         try {
@@ -395,9 +585,10 @@ public final class WidgetLayoutCheckActivity extends Activity {
             return right < 0 ? null : new int[]{left, top, right, bottom};
         } finally {
             text.setText(original);
-            text.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
-            text.layout(0, 0, w, h);
+            text.measure(View.MeasureSpec.makeMeasureSpec(originalMeasuredWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(originalMeasuredHeight, View.MeasureSpec.EXACTLY));
+            text.layout(originalLeft, originalTop, originalRight, originalBottom);
+            text.scrollTo(originalScrollX, originalScrollY);
             withText.recycle();
             withoutText.recycle();
         }
