@@ -67,7 +67,7 @@ private fun catalogContract() {
         "steepSlopeDescent" to (VehicleGroup.Ride to VehicleGroup.Assist),
         "extendedRange" to (VehicleGroup.Ride to VehicleGroup.Battery),
     )
-    val fullPage = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true), VehicleSettingsSnapshot(), text)
+    val fullPage = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true, showUnavailable = true), VehicleSettingsSnapshot(), text)
     eq(catalog.orderedGroups, expectedOrder.keys.toList(), "independent complete group sequence")
     eq(catalog.visibleEntries.map { it.id }, visibleIds, "independent visible 67-entry sequence")
     eq(catalog.entries.map { it.id }, retainedIds, "independent full 69-entry sequence")
@@ -118,6 +118,11 @@ private fun catalogContract() {
     eq(entry("customButtonSingle").optionsRule, VehicleOptionsRule.CustomButtons, "real custom button options metadata")
     eq(entry("ecoMaxSpeed").optionsRule, VehicleOptionsRule.SpeedPresets, "real speed presets metadata")
     eq(entry("local-seat-visibility").naming.value, VehicleValueNaming.LocalChoice, "local row naming metadata")
+    eq(entry("tireBand").kind, VehicleEntryKind.CloudSetting, "tire thresholds are cloud settings")
+    eq(entry("tireBand").naming.value, VehicleValueNaming.CloudRange, "cloud range naming metadata")
+    eq(entry("tireBand").eligibilityRule, VehicleEligibilityRule.TirePressure, "tire cloud evidence gate")
+    eq(entry("tireBand").actionRef.kind, VehicleActionKind.TirePressureWrite, "dedicated tire action")
+    eq(entry("tireBand").actionRef.endpoint, "set_tire_sensor_setting", "dedicated tire cloud endpoint")
     eq(entry("lightEffectSetting.ecoColor").naming.options, VehicleOptionNaming.PaletteNumber, "palette naming metadata")
     for (definition in catalog.entries) {
         val action = definition.actionRef
@@ -167,7 +172,12 @@ private fun resolverContract() {
     for (shared in listOf(false, true)) {
         val context = ae7.copy(shared = shared)
         expect(resolve("mileageUnit", context, snapshot).canEdit, "ordinary setting open to both roles with readback")
-        expect(resolve("tireBand", context, snapshot).canEdit, "local tire band retained for both roles")
+        expect(!resolve("tireBand", context, snapshot).canOpen, "missing cloud tire config is unavailable")
+        val tire = snapshot.copy(tireSettingsLoaded = true)
+        expect(resolve("tireBand", context, tire).canOpen, "valid cloud config can be inspected by both roles")
+        eq(resolve("tireBand", context, tire).canEdit, !shared, "shared tire thresholds remain read only")
+        expect(!resolve("tireBand", context.copy(loading = true), tire).canEdit, "cloud tire read blocks editing")
+        expect(!resolve("tireBand", context.copy(demo = true), tire).supported, "demo never invents cloud tire config")
         for (flag in listOf("isSupport", "isSupportSetting")) {
             val cap = json("functionCode" to "MILEAGE_UNIT").put(flag, false)
             expect(!resolve("mileageUnit", context, snapshot.copy(capabilities = listOf(cap))).supported, "explicit capability false disables " + flag)
@@ -242,7 +252,7 @@ private fun resolverContract() {
     expect(noVehicle.groups.isEmpty() && noVehicle.independent.isEmpty(), "no-vehicle page contains no vehicle rows")
     eq(noVehicle.visibleCount, 0, "no-vehicle count zero")
     for (model in listOf("AE5i", "AE4 MY25", "AE7", "unknown")) for (combo in listOf(false, true)) for (demo in listOf(false, true)) {
-        val context = ae7.copy(model = model, combo = combo, demo = demo, seatLoaded = true, seatEditable = true)
+        val context = ae7.copy(model = model, combo = combo, demo = demo, seatLoaded = true, seatEditable = true, showUnavailable = true)
         val page = CouiVehicleSettingResolver.resolvePage(context, snapshot, text)
         val rows = page.groups.values.flatten() + page.independent
         eq(page.groups.keys.toList(), CouiVehicleSettingCatalog.orderedGroups, "page group order " + model)
@@ -256,6 +266,26 @@ private fun resolverContract() {
         else eq(page.visibleCount, if (!CouiVehicleSettingPolicy.isJoystick(model)) 63 else if (combo) 64 else 65, "independent/combo actual page count")
         expect(rows.filter { it.setting != null }.all { it.setting!!.visible }, "catalog and resolver visibility agree")
     }
+    // 默认只过滤实际灰显行；开关只影响展示，不能改变权限或既有协议目录。
+    fun pageRows(context: VehicleSettingsContext, evidence: VehicleSettingsSnapshot = snapshot) =
+        CouiVehicleSettingResolver.resolvePage(context, evidence, text).let { it.groups.values.flatten() + it.independent }
+    val availableRows = pageRows(ae7)
+    val completeRows = pageRows(ae7.copy(showUnavailable = true))
+    expect(availableRows.size < completeRows.size, "default hides unavailable rows")
+    expect(availableRows.any { it.definition.id == "mileageUnit" }, "valid cloud choice remains visible")
+    expect(availableRows.none { it.definition.id in setOf("cruiseControlHold", "local-controller", "local-seat-visibility") }, "missing state and grey clickable entries hidden")
+    expect(completeRows.any { it.definition.id == "cruiseControlHold" }, "eye restores unavailable row")
+    for (row in availableRows) eq(row, completeRows.single { it.definition.id == row.definition.id }, "eye never grants permission " + row.definition.id)
+    val readOnlyRows = pageRows(ae7, snapshot.copy(values = json("easterEggSwitch" to 1)))
+    expect(readOnlyRows.any { it.definition.id == "easterEggSwitch" && !it.canEdit }, "valid read-only information is not grey")
+    for (busy in listOf(ae7.copy(loading = true), ae7.copy(writing = true), ae7.copy(seatSaving = true)))
+        eq(pageRows(busy).map { it.definition.id }, availableRows.map { it.definition.id }, "temporary busy state does not hide rows")
+    val filteredPage = CouiVehicleSettingResolver.resolvePage(ae7, snapshot, text)
+    expect(filteredPage.groups.values.all { it.isNotEmpty() }, "no empty group after filtering")
+    eq(filteredPage.groups.keys.toList(), CouiVehicleSettingCatalog.orderedGroups.filter { it in filteredPage.groups }, "filter preserves catalog order")
+    eq(filteredPage.visibleCount, availableRows.size, "counts match filtered rows")
+    val allLayoutIds = CouiVehicleSettingCatalog.visibleEntries.map { it.id }
+    expect(completeRows.all { it.definition.id in allLayoutIds }, "eye cannot restore layout-removed entries")
     val single = spec("customButtonSingle")
     val oldOptions = CouiVehicleSettingResolver.options(single, snapshot.copy(inductiveGeneration = 2), text)
     val newOptions = CouiVehicleSettingResolver.options(single, snapshot.copy(inductiveGeneration = 3), text)
@@ -347,7 +377,7 @@ private fun actionContract() {
     expect(phone.body.opt("lowPowerPhoneReminder") is Number, "phone wire switch numeric")
     eq(phone.body.optString("lowPowerPhoneReminderStartTime"), "08:12:00", "phone preserves start")
     eq(phone.body.optString("lowPowerPhoneReminderEndTime"), "20:45:00", "phone preserves end")
-    for (id in listOf("tireBand", "ckMode", "originNfc", "vehicleShare", "easterEggSwitch", "batteryInfo", "current", "drivingRecorderSetting.privacyMode")) expect(requests(id, "1").isEmpty(), "local/navigation/read-only no cloud plan " + id)
+    for (id in listOf("tireBand", "ckMode", "originNfc", "vehicleShare", "easterEggSwitch", "batteryInfo", "current", "drivingRecorderSetting.privacyMode")) expect(requests(id, "1").isEmpty(), "dedicated/local/navigation/read-only avoids generic property plan " + id)
     eq(CouiVehicleSettingActions.verifyTargets(spec("customButtonLeft"), "5"), listOf("customButtonLeft" to "5", "customButtonSingle" to "5", "customButtonLongPress" to "5"), "136 verifies all three affected keys")
     eq(CouiVehicleSettingActions.observedFields(spec("customButtonCombination")), listOf("passwordUnlockSwitch", "lightEffectSetting.pixelLight"), "149 observes side effects")
     eq(CouiVehicleSettingActions.verifyTargets(spec("customButtonCombination"), "5"), listOf("customButtonCombination" to "5"), "observed fields do not become required targets")

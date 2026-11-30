@@ -14,8 +14,8 @@ internal object CouiMonitorNotification {
         val unknown = context.getString(R.string.monitor_status_unknown)
         val name = session.name.trim().takeUnless { it.isEmpty() || it == session.vin }
             ?: context.getString(R.string.home_vehicle)
-        val title = if (session.vehicleReady()) context.getString(R.string.monitor_status_title, name)
-            else context.getString(R.string.monitor_running)
+        val title = if (session.vehicleReady()) name
+            else context.getString(R.string.monitor_status_no_vehicle)
         if (!session.vehicleReady() || status.vin != session.vin) {
             return Content(title, context.getString(R.string.monitor_status_values, unknown, unknown, unknown, unknown))
         }

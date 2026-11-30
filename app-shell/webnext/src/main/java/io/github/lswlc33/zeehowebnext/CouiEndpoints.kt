@@ -47,6 +47,8 @@ internal object CouiEndpoints {
         e("vehicle_home", "/v1.0/app/cfmotoserverapp/vehicleHomePageV2/{vin}"),
         e("battery_info", "/v1.0/app/cfmotoserverapp/batteryInfo/{vin}"),
         e("tire_monitor", "/v1.0/app/cfmotoserverapp/app/vehicle/tire/monitoring", query = mapOf("sensorType" to "EXTERNAL", "vinNo" to "{vin}")),
+        e("tire_sensor_setting", "/v1.0/app/cfmotoserverapp/app/vehicle/tire/sensor/setting", query = mapOf("id" to "{sensorId}")),
+        e("set_tire_sensor_setting", "/v1.0/app/cfmotoserverapp/app/vehicle/tire/sensor/setting", "POST"),
         e("tire_stats_24h", "/cfmotoserverapp/H5/vehicle/tire/statistics", h5 = true, query = mapOf("sensorType" to "EXTERNAL", "timePeriodType" to "1", "vinNo" to "{vin}")),
         e("tire_stats_7d", "/cfmotoserverapp/H5/vehicle/tire/statistics", h5 = true, query = mapOf("sensorType" to "EXTERNAL", "timePeriodType" to "2", "vinNo" to "{vin}")),
         e("vehicle_set_items", "/v1.0/app/cfmotoserverapp/vehicleSet/items", query = mapOf("homepageInvoke" to "1", "vinNo" to "{vin}")),

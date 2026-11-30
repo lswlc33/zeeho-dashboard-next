@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="monitor_status_title">我的小车「%1$s」</string>
-    <string name="monitor_status_values">%1$s %2$s %3$s %4$s</string>
+    <string name="monitor_status_no_vehicle">几何面板正在后台同步</string>
+    <string name="monitor_status_values">%1$s · %2$s · %3$s · %4$s</string>
     <string name="monitor_status_unknown">—</string>
     <string name="monitor_status_soc">%1$d%%</string>
     <string name="monitor_status_voltage">%1$sV</string>

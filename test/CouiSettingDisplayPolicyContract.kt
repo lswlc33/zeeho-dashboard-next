@@ -25,7 +25,7 @@ fun main(args: Array<String>) {
     equal(allOrderedGroups.toSet(), VehicleGroup.entries.toSet(), "兼容排序保留业务枚举和未知展示组")
     equal(allOrderedGroups.size, VehicleGroup.entries.size, "兼容排序不删除业务组")
     equal(catalog.orderedGroups.map { it.name }, groupOrder, "生产目录与兼容显示策略使用相同分组顺序")
-    val pageModel = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true), VehicleSettingsSnapshot(), text)
+    val pageModel = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true, showUnavailable = true), VehicleSettingsSnapshot(), text)
     equal(pageModel.groups.keys.map { it.name }, groupOrder, "页面解析器保留生产目录分组顺序")
     equal(pageModel.groups.values.flatten().map { it.definition.id }, catalog.visibleEntries.filter { it.group != null }.map { it.id }, "页面渲染包含可见生产目录条目与附加入口")
     equal(pageModel.independent.map { it.definition.id }, listOf("widget_entry"), "小组件独立入口保留在分组之后")

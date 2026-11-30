@@ -798,6 +798,27 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         if (canonical == "set_charge_power") return failure("UNVERIFIED_WRITE", "充电功率写入路径尚未抓包确认，未发送")
         if (body != null && endpoint.method == "GET") return failure("UNEXPECTED_BODY", "只读 GET 接口不接受请求体")
         if (endpoint.method in setOf("POST", "PUT") && canonical !in setOf("car_horn", "post_share") && body == null) return failure("BODY_REQUIRED", "该操作需要明确请求体")
+        var tireSetting: CouiTirePressurePolicy.Setting? = null
+        if (canonical in setOf("tire_sensor_setting", "set_tire_sensor_setting")) {
+            val writing = canonical == "set_tire_sensor_setting"
+            if (writing && frame.vehicle?.isSharedVehicle() == true) return failure("SHARED_READONLY", "共享车辆不允许修改胎压预警范围")
+            val sensorId = CouiTirePressurePolicy.sensorId(if (writing) body?.opt("sensorId") else values["sensorId"])
+                ?: return failure("TIRE_SENSOR_IDENTITY", "缺少有效的胎压传感器标识")
+            val vin = frame.vehicle?.vin.orEmpty()
+            // POST 重新核对本车监测，不能靠调用者提供的任意 sensorId 绕过车辆属主路由。
+            val monitoring = if (writing) callCaptured("tire_monitor", emptyMap(), null, frame, run, isMessageCurrent)
+                else mutex.withLock { mutableState.value.responses["tire_monitor"] }
+                    ?: callCaptured("tire_monitor", emptyMap(), null, frame, run, isMessageCurrent)
+            if (!monitoring.ok || monitoring.auth) return failure("TIRE_SENSOR_UNKNOWN", "无法核验本车胎压传感器，请刷新后重试")
+            val sensor = CouiTirePressurePolicy.sensors(monitoring.data, vin).singleOrNull { it.id == sensorId }
+                ?: return failure("TIRE_SENSOR_IDENTITY", "传感器与本车监测记录不符，未发送")
+            if (writing) {
+                val read = callCaptured("tire_sensor_setting", mapOf("sensorId" to sensor.id), null, frame, run, isMessageCurrent)
+                if (!read.ok || read.auth) return failure("TIRE_SETTING_UNKNOWN", "无法核验当前胎压配置，未发送")
+                tireSetting = CouiTirePressurePolicy.setting(read.data, sensor, vin)
+                    ?: return failure("TIRE_SETTING_UNKNOWN", "胎压配置缺失或归属不符，未发送")
+            }
+        }
         val isTire = canonical in setOf("tire_monitor", "tire_stats_24h", "tire_stats_7d")
         val requestValues = if (isTire) {
             fun native(reply: CouiReply?, vin: String): ApiClient.Result = ApiClient.Result().apply {
@@ -815,11 +836,11 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             (values["sharePhone"]?.matches(Regex("[0-9]{11}")) != true || values["sharedUserId"].isNullOrBlank() || values["sharedUserId"]!!.length > 128))
             return failure("SHARE_IDENTITY", "取消分享需要原记录的手机号与用户标识")
         val params = try { resolve(endpoint, requestValues, frame) } catch (_: Exception) { return failure("MISSING_PARAMETER", "接口参数缺失或与当前身份不符") }
-        val safeBody = try { validateBody(canonical, body, frame) } catch (_: Exception) { return failure("BODY_IDENTITY", "请求体车辆／账号身份与捕获身份不符") }
+        val safeBody = try { validateBody(canonical, body, frame, tireSetting) } catch (_: Exception) { return failure("BODY_IDENTITY", "请求体车辆／账号身份与捕获身份不符") }
         val stamp = mutex.withLock {
             if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch || isMessageCurrent?.invoke() == false) return stale()
             val shared = mutableState.value.vehicle?.raw?.optString("sharedFlag") in setOf("1", "true")
-            val managementWrite = canonical in setOf("car_share_save", "car_share_cancel", "nfc_rename") ||
+            val managementWrite = canonical in setOf("car_share_save", "car_share_cancel", "nfc_rename", "set_tire_sensor_setting") ||
                 canonical == "set_property" && safeBody?.optString("commond") in setOf("91", "92")
             val nfcCleanup = canonical == "set_property" && safeBody?.optString("commond") == "91" &&
                 safeBody.optString("commondParam") == "1"
@@ -1045,7 +1066,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         return path to query
     }
 
-    private fun validateBody(id: String, input: JSONObject?, frame: Frame): JSONObject? {
+    private fun validateBody(id: String, input: JSONObject?, frame: Frame, tireSetting: CouiTirePressurePolicy.Setting? = null): JSONObject? {
         val body = input?.let { JSONObject(it.toString()) } ?: return null
         val vin = frame.vehicle?.vin.orEmpty()
         if (isVehicle(id)) {
@@ -1059,6 +1080,9 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     require(command in SETTING_COMMANDS && parameter.length <= 1024 && parameter.none { it.code < 32 } && validSetting(command, parameter))
                     require(body.opt("version") is String && body.getString("version") in setOf("", "v2"))
                     if (command == "45") require(body.getString("version").isEmpty())
+                }
+                "set_tire_sensor_setting" -> {
+                    require(tireSetting != null && CouiTirePressurePolicy.writeBody(tireSetting, body) != null)
                 }
                 "set_property2", "set_sound_size", "set_lowpower", "set_charge_power" -> require(body.optString("vcu") == vin)
                 "set_low_power_phone_remind" -> {
@@ -1150,8 +1174,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         // GET mutations are explicitly classified too; no background refresh invokes these endpoints.
         internal val SIDE_EFFECT_ENDPOINTS = setOf("auth_captcha", "auth_sms", "auth_login", "adjust_by_share", "post_publish", "post_like", "post_share", "post_delete",
             "msg_read_all", "msg_del_all", "car_share_save", "car_share_cancel", "nfc_rename", "wallpaper_bt_report", "wallpaper_use", "wallpaper_delete", "wallpaper_save", "custom_audio_add", "custom_audio_delete",
-            "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_low_power_phone_remind", "set_charge_power", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock")
-        private val VEHICLE_ENDPOINTS = setOf("car_share_list", "car_share_save", "car_share_cancel", "nfc_list", "nfc_rename", "nfc_write_status", "wallpaper_bt_report", "vehicle_home", "battery_info", "tire_monitor", "tire_stats_24h", "tire_stats_7d",
+            "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_low_power_phone_remind", "set_charge_power", "set_tire_sensor_setting", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock")
+        private val VEHICLE_ENDPOINTS = setOf("car_share_list", "car_share_save", "car_share_cancel", "nfc_list", "nfc_rename", "nfc_write_status", "wallpaper_bt_report", "vehicle_home", "battery_info", "tire_monitor", "tire_stats_24h", "tire_stats_7d", "tire_sensor_setting", "set_tire_sensor_setting",
             "vehicle_set_items", "vehicle_set_info", "vcu_lock_status", "ride_home", "ride_month", "ride_track", "analyse", "service_recharge", "ota_records",
             "wallpaper_page", "wallpaper_count", "wallpaper_detail", "wallpaper_vehicle", "wallpaper_use", "wallpaper_progress", "wallpaper_delete", "wallpaper_save",
             "theme_list", "ota_info", "ota_content", "ota_check_version", "ota_status", "ota_list", "ota_redpoint", "ota_upstatus", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock",
