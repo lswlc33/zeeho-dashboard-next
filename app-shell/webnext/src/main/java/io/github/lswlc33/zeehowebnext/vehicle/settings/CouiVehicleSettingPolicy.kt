@@ -15,6 +15,10 @@ internal object CouiVehicleSettingPolicy {
 
     private fun normalizedModel(model: String): String = model.filterNot(Char::isWhitespace).uppercase(Locale.ROOT)
 
+    fun isAe5(model: String): Boolean = normalizedModel(model) == "AE5"
+
+    fun isAe5Family(model: String): Boolean = normalizedModel(model).startsWith("AE5")
+
     fun isAe7(model: String): Boolean = normalizedModel(model).startsWith("AE7")
 
     /** Joystick 车型（AE7 / AE4 MY25）：自定义按键走「独立/组合」模式行，不是 AE5i 的单键入口。 */

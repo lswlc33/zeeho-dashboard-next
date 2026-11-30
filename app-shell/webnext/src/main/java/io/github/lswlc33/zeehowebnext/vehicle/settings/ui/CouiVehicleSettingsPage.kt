@@ -264,7 +264,10 @@ fun CouiVehicleSettingsPage(
         applyRead(items, info, vehicleHome, powers)
     }
 
-    val confirmedModel = home?.optString("vehicleType").orEmpty()
+    val confirmedModel = home?.optString("vehicleType")?.takeIf(String::isNotBlank)
+        ?: state.obj("vehicle_home").takeIf { it.optString("vinNo") == vin }
+            ?.optString("vehicleType")?.takeIf(String::isNotBlank)
+        ?: state.vehicle?.raw?.optString("vehicleType").orEmpty()
     var ckModeCombo by remember(context, localIdentity) { mutableStateOf(CkModeStore.isCombo(context, vin)) }
     var ckModeSaving by remember(localIdentity) { mutableStateOf(false) }
     fun settingSnapshot() = VehicleSettingsSnapshot(values, battery, capabilities, chargeOptions,
@@ -504,12 +507,14 @@ fun CouiVehicleSettingsPage(
             CouiOverlayDialog(show = change != null, title = stringResource(R.string.cv_confirm_title),
                 summary = change?.let {
                     val linked = CouiVehicleSettingActions.confirmationFields(it.setting)
+                    val notes = CouiVehicleSettingResolver.vehicleNotes(it.setting, values)
                     context.getString(if (it.setting.noState) R.string.cvp_phone_confirm else R.string.cv_confirm_body,
                         it.vin, context.getString(it.setting.title),
                         if (it.setting.noState || it.before.isBlank()) context.getString(R.string.cv_not_available) else settingValueLabel(it.setting, it.before, context),
                         settingValueLabel(it.setting, it.value, context)) +
                         (if (it.setting.bodyKind == "button_test") "\n\n" + context.getString(R.string.cvp_button_test_warning) else "") +
-                        if (linked.isEmpty()) "" else "\n\n" + context.getString(R.string.cv_side_effects, linked.joinToString("、") { key -> context.getString(key) })
+                        (if (linked.isEmpty()) "" else "\n\n" + context.getString(R.string.cv_side_effects, linked.joinToString("、") { key -> context.getString(key) })) +
+                        (if (notes.isEmpty()) "" else "\n\n" + notes.joinToString("\n"))
                 },
                 onDismissRequest = { if (!writing) pending = null }) {
                 DialogButtonBar(

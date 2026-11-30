@@ -59,6 +59,52 @@ internal data class VehicleSettingsPageModel(
 
 /** 目录 → 一次解析 → 页面与计数共用结果。无 Compose、存储或网络调用。 */
 internal object CouiVehicleSettingResolver {
+    private fun modelAllowed(spec: VehicleSetting, model: String): Boolean =
+        (!spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(model)) &&
+            (!spec.modelJoystick || CouiVehicleSettingPolicy.isJoystick(model)) &&
+            (spec.key != "radarRcw" || !CouiVehicleSettingPolicy.isAe5(model))
+
+    private fun radarRcwSupported(capabilities: List<JSONObject>): Boolean {
+        val direct = capabilities.firstOrNull { it.optString("functionCode") == "RADAR_RCW" }
+        if (direct != null) return direct.opt("isSupport") == true && direct.opt("isSupportSetting") != false
+        return capabilities.any { cap ->
+            cap.optString("functionCode") == "RADAR_BLIND_MONITOR" && cap.opt("isSupport") == true &&
+                cap.opt("isSupportSetting") != false &&
+                cap.optJSONArray("blueToothServiceCodeList")?.couiObjects()?.any {
+                    it.optString("functionName") == "RADAR_RCW" && it.opt("isSupport") != false &&
+                        it.opt("isSupportSetting") != false
+                } == true
+        }
+    }
+
+    private fun visibleForAe5(spec: VehicleSetting, model: String, capabilities: List<JSONObject>): Boolean {
+        if (!modelAllowed(spec, model)) return false
+        // 共用设置回执可能包含 0 等默认值；选装雷达和摄像头必须由这辆车的能力表确认。
+        return when (spec.key) {
+            "radarRcw" -> radarRcwSupported(capabilities)
+            "radarBsd", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage" ->
+                capabilities.any { it.optString("functionCode") in spec.capabilities &&
+                    it.opt("isSupport") == true && it.opt("isSupportSetting") != false }
+            else -> true
+        }
+    }
+
+    fun withReadbackField(spec: VehicleSetting, values: JSONObject?): VehicleSetting {
+        if (spec.rowKey != "cushionSensor") return spec
+        val electronic = values?.optJSONArray("rideFunctionVOList")?.couiObjects()?.any {
+            it.optString("parentCode") == "E_CUSHION_SENSOR" && it.optString("functionCode") == "2.0"
+        } == true
+        val key = if (electronic) "ecushionSensor" else "cushionSensor"
+        return if (spec.key == key) spec else spec.copy(key = key, dedupeKey = "cushionSensor")
+    }
+
+    fun vehicleNotes(spec: VehicleSetting, values: JSONObject?): List<String> =
+        values?.optJSONArray("disabledContent")?.couiObjects().orEmpty().mapNotNull { item ->
+            item.optString("content").trim().takeIf {
+                item.optString("functionName").substringBefore('_') == spec.key.substringBefore('.') && it.isNotBlank()
+            }
+        }.distinct()
+
     fun valueOf(spec: VehicleSetting, snapshot: VehicleSettingsSnapshot): String {
         val values = snapshot.values
         val speedReadValid = snapshot.speedReadValid
@@ -79,12 +125,9 @@ internal object CouiVehicleSettingResolver {
             }, valueOf(spec, snapshot))
         // 演示模式保留全部行供查看，实际写入仍由确认与仓库门禁拒绝。
         if (context.demo) return true
-        // 共享车辆的普通设置同样按本车能力与回读开放；请求仍由捕获身份和服务端鉴权。
-        // 仍属 AE7 专属的双电动力、灯效等行保留车型门禁，充电不限车型。
-        // 保留不支持的原因；页面是否展示灰显行由 showUnavailable 统一决定。
-        if (spec.modelAe7 && !CouiVehicleSettingPolicy.isAe7(context.model)) return false
-        // Joystick 车型的独立/组合按键行同口径置灰；模式行的可见性由 customKeyRowVisible 统一过滤。
-        if (spec.modelJoystick && !CouiVehicleSettingPolicy.isJoystick(context.model)) return false
+        if (!modelAllowed(spec, context.model)) return false
+        if (CouiVehicleSettingPolicy.isAe5Family(context.model) && !visibleForAe5(spec, context.model, capabilities)) return false
+        if (withReadbackField(spec, snapshot.values).key != spec.key) return false
         // 管理面板没有单独的开关回读；由导航目标负责自己的接口和二次确认。
         if (spec.bodyKind in setOf("share", "nfc")) {
             val reportedSupport = capabilities.filter { it.optString("functionCode") in spec.capabilities }
@@ -92,14 +135,7 @@ internal object CouiVehicleSettingResolver {
             return CouiVehicleSettingPolicy.managementPanelSupported(context.shared, reportedSupport)
         }
         // Shared rows are never granted write access merely because another row was supported.
-        if (spec.key == "radarRcw") {
-            val direct = capabilities.firstOrNull { it.optString("functionCode") == "RADAR_RCW" }
-            if (direct != null) return direct.opt("isSupport") == true
-            return capabilities.any { cap -> cap.optString("functionCode") == "RADAR_BLIND_MONITOR" && cap.opt("isSupport") == true &&
-                cap.optJSONArray("blueToothServiceCodeList")?.let { rows ->
-                    (0 until rows.length()).mapNotNull(rows::optJSONObject).any { it.optString("functionName") == "RADAR_RCW" && it.opt("isSupportSetting") != false }
-                } == true }
-        }
+        if (spec.key == "radarRcw") return radarRcwSupported(capabilities)
         // 只读行只看「这辆车的能力表/回读里有没有这个值」：
         // 没有值就不算支持（否则列表里会有一堆恒为「—」的空开关）。
         if (spec.rowKey == "batteryInfo" && hasLithiumReadings(snapshot)) return true
@@ -130,16 +166,14 @@ internal object CouiVehicleSettingResolver {
         snapshot: VehicleSettingsSnapshot,
         text: (Int, List<Any>) -> String,
     ): ResolvedVehicleSetting {
-        val spec = options(original, snapshot, text)
+        val spec = options(withReadbackField(original, snapshot.values), snapshot, text)
         val raw = valueOf(spec, snapshot)
         val usable = supported(spec, context, snapshot)
         val actionOnly = spec.noState || spec.bodyKind in setOf("nfc", "share", "tire_band", "button_test", "ck_mode")
         val missing = !actionOnly && !CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind)
         val reported = snapshot.capabilities.filter { it.optString("functionCode") in spec.capabilities }
         val denied = reported.isNotEmpty() && reported.all { it.opt("isSupport") == false || it.opt("isSupportSetting") == false }
-        val modelAllowed = context.demo ||
-            (!spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(context.model)) &&
-            (!spec.modelJoystick || CouiVehicleSettingPolicy.isJoystick(context.model))
+        val modelAllowed = context.demo || modelAllowed(spec, context.model)
         val issue = CouiSettingDisplayPolicy.issue(
             shared = !context.demo && context.shared && spec.bodyKind in setOf("share", "nfc"),
             loaded = if (spec.bodyKind == "tire_band") snapshot.tireSettingsLoaded else snapshot.values != null,
@@ -171,7 +205,7 @@ internal object CouiVehicleSettingResolver {
             spec.bodyKind == "easy" -> string(R.string.cvs_list_easy_hint)
             spec.rowKey == "easyReadyGoV2" -> string(R.string.cvs_list_easy_two_hint)
             spec.bodyKind == "chargePower" -> string(R.string.csd_charge_power_hint)
-            else -> null
+            else -> if (!usable) vehicleNotes(spec, snapshot.values).firstOrNull() else null
         }?.takeIf(String::isNotBlank)
         val available = usable && !context.writing && !context.loading
         val canEdit = when {
@@ -194,7 +228,10 @@ internal object CouiVehicleSettingResolver {
             spec.bodyKind in setOf("share", "nfc") -> available
             else -> canEdit
         }
-        val visible = context.hasVehicle && CouiVehicleSettingPolicy.customKeyRowVisible(spec.rowKey,
+        val visible = context.hasVehicle &&
+            (context.demo || !CouiVehicleSettingPolicy.isAe5Family(context.model) ||
+                (if (spec.bodyKind.startsWith("speed:")) usable else visibleForAe5(spec, context.model, snapshot.capabilities))) &&
+            CouiVehicleSettingPolicy.customKeyRowVisible(spec.rowKey,
             CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo)
         return ResolvedVehicleSetting(spec, raw, usable, visible, modelAllowed, issue, explanation, canOpen, canEdit)
     }
@@ -222,6 +259,8 @@ internal object CouiVehicleSettingResolver {
         val availabilityContext = context.copy(loading = false, writing = false, seatSaving = false)
         fun visibleEntry(definition: VehicleEntryDefinition): ResolvedVehicleEntry? {
             val row = entry(definition)
+            if (row.setting?.visible == false ||
+                (!context.demo && CouiVehicleSettingPolicy.isAe5Family(context.model) && definition.id == "local-controller")) return null
             if (context.showUnavailable) return row
             val available = if (availabilityContext == context) row else entry(definition, availabilityContext)
             // 有有效读数的只读信息并未灰显；控制器等灰显但可点击的入口仍受此开关控制。

@@ -202,12 +202,14 @@ public final class AppLog {
         event(networkScope(scope), "network", "固件检查 firmware_check", stage,
             Set.of("failed", "unknown").contains(stage) ? "warn" : "info", "action=" + action + ";stage=" + stage);
     }
-    /** Platform-owned networking exposes session state, never individual HTTP delivery or status. */
+    /** Platform and local-protocol sessions never claim HTTP delivery or upgrade success. */
     public static void networkPlatform(Scope scope, String alias, String stage) {
-        if (alias == null || !Set.of("audio_market_preview", "audio_preview", "market_challenge", "model_webview").contains(alias)) return;
-        if (stage == null || !Set.of("start", "ready", "error", "stop").contains(stage)) return;
-        event(networkScope(scope), "network", "平台网络会话 " + alias, stage,
-            "error".equals(stage) ? "warn" : "info", "platform_session=" + alias + ";stage=" + stage);
+        boolean meterPhoneOta = "meter_phone_ota".equals(alias);
+        if (!meterPhoneOta && (alias == null || !Set.of("audio_market_preview", "audio_preview", "market_challenge", "model_webview").contains(alias))) return;
+        if (stage == null || (!Set.of("start", "ready", "error", "stop").contains(stage)
+                && !(meterPhoneOta && Set.of("install_requested", "cancelled", "outcome_unknown").contains(stage)))) return;
+        event(networkScope(scope), "network", meterPhoneOta ? "本地 TCP 会话 meter_phone_ota" : "平台网络会话 " + alias, stage,
+            Set.of("error", "outcome_unknown").contains(stage) ? "warn" : "info", "platform_session=" + alias + ";stage=" + stage);
     }
     public static final class NetworkRequest {
         private final Scope scope;

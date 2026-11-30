@@ -102,7 +102,7 @@ const entries = catalog.map(definition => {
     entry.notes.push('以 @ 开头的条目来自代码拼接而非 strings 资源；%1$s 表示实际回读值，草稿不会更改车辆数值。');
   };
   if (!entry.visibleInLayout) entry.notes.push('目录保留但当前布局隐藏；以下是现有描述逻辑在渲染该项时的分支，当前页面不会实际显示。');
-  if (definition.visibilityRule === 'CustomKey') entry.notes.push('快捷键按车型和模式筛选：非 Joystick 显示单键；Joystick 独立模式显示左右键，组合模式显示组合键；试验按钮始终保留。demo 保留所有定义。');
+  if (definition.visibilityRule === 'CustomKey') entry.notes.push('先应用布局资格：buttonTest 仅保留定义，在全部车型、模式及 demo 中均不显示。其余快捷键按车型和模式筛选：非 Joystick 显示单键；Joystick 独立模式显示左右键，组合模式显示组合键；demo 保留全部布局可见定义。');
   if (definition.visibilityRule === 'ExternalDeviceFallback') entry.notes.push('无车布局仍保留此外设入口。');
   if (!spec) {
     if (entry.id === 'local-seat-visibility') {

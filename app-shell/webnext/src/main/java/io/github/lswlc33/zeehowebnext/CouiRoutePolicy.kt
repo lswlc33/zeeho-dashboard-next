@@ -15,12 +15,15 @@ internal object CouiRoutePolicy {
     }
 
     fun open(history: List<String>, route: String): List<String> {
-        val stack = history.takeIf { it.firstOrNull() == "" } ?: listOf("")
+        val stack = history.filterNot { it == "wallpaper_experimental" }.takeIf { it.firstOrNull() == "" } ?: listOf("")
+        if (route == "wallpaper_experimental") return stack
         if (route.isEmpty()) return listOf("")
         if (stack.last() == route) return stack
         val index = stack.indexOf(route)
         return if (index >= 0) stack.take(index + 1) else stack + route
     }
     fun back(history: List<String>): List<String> =
-        if (history.size > 1 && history.first() == "") history.dropLast(1) else listOf("")
+        history.filterNot { it == "wallpaper_experimental" }.let { stack ->
+            if (stack.size > 1 && stack.first() == "") stack.dropLast(1) else listOf("")
+        }
 }

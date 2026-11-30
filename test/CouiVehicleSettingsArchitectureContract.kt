@@ -26,6 +26,9 @@ private fun resolve(id: String, context: VehicleSettingsContext = VehicleSetting
     snapshot: VehicleSettingsSnapshot = VehicleSettingsSnapshot()) = CouiVehicleSettingResolver.resolve(spec(id), context, snapshot, text)
 private fun capability(code: String, support: Any? = true, setting: Any? = true) =
     json("functionCode" to code, "isSupport" to support, "isSupportSetting" to setting)
+private fun electronicSeatValues(legacy: Int, electronic: Int? = null): JSONObject =
+    json("cushionSensor" to legacy, "ecushionSensor" to electronic, "rideFunctionVOList" to
+        JSONArray().put(json("parentCode" to "E_CUSHION_SENSOR", "functionCode" to "2.0")))
 
 private fun catalogContract() {
     val catalog = CouiVehicleSettingCatalog
@@ -33,11 +36,11 @@ private fun catalogContract() {
     eq(catalog.entries.size, 69, "exact full entry count")
     eq(catalog.entries.map { it.id }.toSet().size, 69, "unique static entry IDs")
     eq(catalog.settings.map { it.rowKey }.toSet().size, 60, "unique protocol row IDs")
-    eq(catalog.visibleEntries.size, 68, "exact visible layout count")
+    eq(catalog.visibleEntries.size, 67, "exact visible layout count")
     eq(catalog.visibleEntries, catalog.entries.filter { it.visibleInLayout }, "visible inventory projects layout flag")
     eq(catalog.orderedGroups.map { it.name }, listOf("Key", "Ride", "Assist", "Meter", "Battery", "Shortcut", "Sound", "Light", "Safety", "Smart"), "stable ten-group order")
     val groupCounts = linkedMapOf(VehicleGroup.Key to 10, VehicleGroup.Ride to 10, VehicleGroup.Assist to 7,
-        VehicleGroup.Meter to 6, VehicleGroup.Battery to 7, VehicleGroup.Shortcut to 6, VehicleGroup.Sound to 4,
+        VehicleGroup.Meter to 6, VehicleGroup.Battery to 7, VehicleGroup.Shortcut to 5, VehicleGroup.Sound to 4,
         VehicleGroup.Light to 10, VehicleGroup.Safety to 5, VehicleGroup.Smart to 2)
     for ((group, count) in groupCounts) eq(catalog.visibleEntries.count { it.group == group }, count, "visible entry count " + group)
     eq(catalog.entries.count { it.slot == VehicleEntrySlot.Independent }, 1, "one retained independent widget entry")
@@ -50,14 +53,14 @@ private fun catalogContract() {
         VehicleGroup.Assist to listOf("radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage"),
         VehicleGroup.Meter to listOf("action-cast", "action-wallpaper", "mileageUnit", "temperatureUnit", "timeFormat", "action-firmware"),
         VehicleGroup.Battery to listOf("precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder"),
-        VehicleGroup.Shortcut to listOf("ckMode", "customButtonSingle", "buttonTest", "customButtonLeft", "customButtonRight", "customButtonCombination"),
+        VehicleGroup.Shortcut to listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination"),
         VehicleGroup.Sound to listOf("soundEffectSetting.soundSize", "action-audio", "mediaBluetoothMusicChannel", "easterEggSwitch"),
         VehicleGroup.Light to listOf("lightEffectSetting.lowBeamLight", "emergencyBrakeFlash", "comeHomeWithYou", "comeHomeWithYouTime", "lightEffectSetting.parkingDynamicEffect", "lightEffectSetting.cyclingDynamicEffect", "lightEffectSetting.chargingDynamicEffect", "lightEffectSetting.ecoColor", "lightEffectSetting.streetColor", "lightEffectSetting.sportColor"),
         VehicleGroup.Safety to listOf("inducedVibration", "automaticShutdown", "leaveOffTime", "automaticShutdownSwitch", "automaticShutdownTimeout"),
         VehicleGroup.Smart to listOf("tireBand", "local-external-device"),
     )
     val visibleIds = expectedOrder.values.flatten() + "widget_entry"
-    val retainedIds = visibleIds + "drivingRecorderSetting.privacyMode"
+    val retainedIds = visibleIds + listOf("buttonTest", "drivingRecorderSetting.privacyMode")
     val movedGroups = mapOf(
         "easyReadyGo" to (VehicleGroup.Sensor to VehicleGroup.Key),
         "easyReadyGoV2" to (VehicleGroup.Sensor to VehicleGroup.Key),
@@ -70,10 +73,10 @@ private fun catalogContract() {
     )
     val fullPage = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true, showUnavailable = true), VehicleSettingsSnapshot(), text)
     eq(catalog.orderedGroups, expectedOrder.keys.toList(), "independent complete group sequence")
-    eq(catalog.visibleEntries.map { it.id }, visibleIds, "independent visible 68-entry sequence")
+    eq(catalog.visibleEntries.map { it.id }, visibleIds, "independent visible 67-entry sequence")
     eq(catalog.entries.map { it.id }, retainedIds, "independent full 69-entry sequence")
     eq(catalog.entries.map { it.id }.toSet(), retainedIds.toSet(), "independent full 69-entry set")
-    eq(fullPage.visibleCount, 68, "demo renders visible layout only")
+    eq(fullPage.visibleCount, 67, "demo renders visible layout only")
     eq(fullPage.groups.keys.toList(), expectedOrder.keys.toList(), "resolved active groups match independent baseline")
     for (group in listOf(VehicleGroup.Sensor, VehicleGroup.Recorder)) {
         expect(catalog.rows(group, true, false, true).isEmpty(), "retained business group is absent from display layout " + group)
@@ -87,7 +90,15 @@ private fun catalogContract() {
     eq(fullPage.groups[VehicleGroup.Battery]!!.first().definition.id, "precisionEndurance", "precision endurance is first resolved battery row")
     eq(fullPage.independent.map { it.definition.id }, listOf("widget_entry"), "independent standalone order")
     fun entry(id: String) = catalog.entries.single { it.id == id }
-    eq(catalog.entries.filterNot { it.visibleInLayout }.map { it.id }, listOf("drivingRecorderSetting.privacyMode"), "one explicitly hidden retained definition")
+    eq(catalog.entries.filterNot { it.visibleInLayout }.map { it.id }, listOf("buttonTest", "drivingRecorderSetting.privacyMode"), "two explicitly hidden retained definitions")
+    val buttonTest = entry("buttonTest")
+    eq(buttonTest.group, VehicleGroup.Shortcut, "hidden button test retains display group metadata")
+    eq(buttonTest.setting, spec("buttonTest"), "hidden button test remains in setting API inventory")
+    eq(buttonTest.setting!!.group, VehicleGroup.Shortcut, "hidden button test retains business group")
+    eq(buttonTest.setting.command, "142", "hidden button test retains original protocol command")
+    eq(buttonTest.setting.bodyKind, "button_test", "hidden button test retains original body kind")
+    eq(buttonTest.naming.value, VehicleValueNaming.RawTestValue, "hidden button test retains raw-value naming")
+    eq(buttonTest.actionRef.kind, VehicleActionKind.PropertyWrite, "hidden button test retains original action")
     val recorder = entry("drivingRecorderSetting.privacyMode")
     eq(recorder.group, VehicleGroup.Recorder, "hidden recorder retains display group metadata")
     eq(recorder.setting, spec("drivingRecorderSetting.privacyMode"), "hidden recorder remains in setting API inventory")
@@ -142,10 +153,10 @@ private fun catalogContract() {
     eq(catalog.entries.filter { it.setting == null }.map { it.id }.toSet(), setOf("inductive-unlock", "local-seat-visibility", "local-controller", "action-cast", "action-wallpaper", "action-firmware", "action-audio", "local-external-device", "widget_entry"), "all extra rows retained")
     for (joystick in listOf(false, true)) for (combo in listOf(false, true)) for (demo in listOf(false, true)) {
         val rows = catalog.rows(VehicleGroup.Shortcut, joystick, combo, demo).map { it.id }.toSet()
-        val expected = if (demo) setOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination", "buttonTest")
-            else if (!joystick) setOf("customButtonSingle", "buttonTest")
-            else if (combo) setOf("ckMode", "customButtonCombination", "buttonTest")
-            else setOf("ckMode", "customButtonLeft", "customButtonRight", "buttonTest")
+        val expected = if (demo) setOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight", "customButtonCombination")
+            else if (!joystick) setOf("customButtonSingle")
+            else if (combo) setOf("ckMode", "customButtonCombination")
+            else setOf("ckMode", "customButtonLeft", "customButtonRight")
         eq(rows, expected, "shortcut visibility joystick=" + joystick + " combo=" + combo + " demo=" + demo)
     }
     for (entry in catalog.entries) {
@@ -154,7 +165,7 @@ private fun catalogContract() {
             eq(entry.id, entry.setting.rowKey, "row identity projects setting")
             eq(entry.setting.group, movedGroups[entry.id]?.first ?: entry.group, "business group unchanged " + entry.id)
         }
-        eq(entry.visibleInLayout, entry.id != "drivingRecorderSetting.privacyMode", "every layout flag explicitly checked " + entry.id)
+        eq(entry.visibleInLayout, entry.id !in setOf("buttonTest", "drivingRecorderSetting.privacyMode"), "every layout flag explicitly checked " + entry.id)
         if (entry.kind == VehicleEntryKind.Navigation) expect(!entry.destination.isNullOrBlank(), "navigation destination " + entry.id)
     }
 }
@@ -207,11 +218,12 @@ private fun resolverContract() {
         val perMode = speedSnapshot.copy(values = json(id to 49))
         for (model in listOf("AE4", "AE4 SE+", "AE4 MY25", "AE5", "AE6 昔涟", " ae7 PRO ")) {
             val allowed = resolve(id, ae7.copy(model = model), perMode)
-            expect(allowed.supported && allowed.canOpen && allowed.canEdit, "non-i model enables its valid mode $model $mode")
+            expect(allowed.visible && allowed.supported && allowed.canOpen && allowed.canEdit, "non-i model shows and enables its valid mode $model $mode")
         }
         for (model in listOf("AE5i Pro", "AE5I Pro", "ae5i pro", "AE7i", "i-AE4", "", " ", "\t\n")) {
             val blocked = resolve(id, ae7.copy(model = model), perMode)
             expect(!blocked.supported && !blocked.canOpen && !blocked.canEdit, "i or blank model disables mode $model $mode")
+            if (CouiVehicleSettingPolicy.isAe5Family(model)) expect(!blocked.visible, "AE5i hides unsupported speed mode $mode")
         }
         val nonI = ae7.copy(model = "AE4 SE+")
         for (context in listOf(nonI.copy(shared = true), nonI.copy(demo = true), nonI.copy(loading = true), nonI.copy(writing = true))) {
@@ -263,7 +275,7 @@ private fun resolverContract() {
     val noVehicle = CouiVehicleSettingResolver.resolvePage(ae7.copy(hasVehicle = false), snapshot, text)
     expect(noVehicle.groups.isEmpty() && noVehicle.independent.isEmpty(), "no-vehicle page contains no vehicle rows")
     eq(noVehicle.visibleCount, 0, "no-vehicle count zero")
-    for (model in listOf("AE5i", "AE4 MY25", "AE7", "unknown")) for (combo in listOf(false, true)) for (demo in listOf(false, true)) {
+    for (model in listOf("AE4 MY25", "AE7", "unknown")) for (combo in listOf(false, true)) for (demo in listOf(false, true)) {
         val context = ae7.copy(model = model, combo = combo, demo = demo, seatLoaded = true, seatEditable = true, showUnavailable = true)
         val page = CouiVehicleSettingResolver.resolvePage(context, snapshot, text)
         val rows = page.groups.values.flatten() + page.independent
@@ -273,14 +285,72 @@ private fun resolverContract() {
         eq(page.editableCount, rows.count { it.canEdit }, "editable count derives from actual rows")
         eq(rows.map { it.definition.id }.toSet().size, rows.size, "resolved rows remain unique")
         expect(rows.all { it.definition.visibleInLayout }, "page only renders layout-visible definitions")
-        expect(rows.none { it.definition.id == "drivingRecorderSetting.privacyMode" }, "hidden recorder absent for every model/mode/demo")
-        if (demo) eq(page.visibleCount, 68, "demo shows complete visible layout")
-        else eq(page.visibleCount, if (!CouiVehicleSettingPolicy.isJoystick(model)) 64 else if (combo) 65 else 66, "independent/combo actual page count")
+        expect(rows.none { it.definition.id in setOf("buttonTest", "drivingRecorderSetting.privacyMode") }, "hidden button test and recorder absent for every model/mode/demo")
+        if (demo) eq(page.visibleCount, 67, "demo shows complete visible layout")
+        else eq(page.visibleCount, if (!CouiVehicleSettingPolicy.isJoystick(model)) 63 else if (combo) 64 else 65, "independent/combo actual page count")
         expect(rows.filter { it.setting != null }.all { it.setting!!.visible }, "catalog and resolver visibility agree")
     }
     // 默认只过滤实际灰显行；开关只影响展示，不能改变权限或既有协议目录。
     fun pageRows(context: VehicleSettingsContext, evidence: VehicleSettingsSnapshot = snapshot) =
         CouiVehicleSettingResolver.resolvePage(context, evidence, text).let { it.groups.values.flatten() + it.independent }
+    val ae5 = VehicleSettingsContext(model = " ae5 ", showUnavailable = true)
+    val ae5i = ae5.copy(model = "AE5i Pro")
+    val assistValues = field(field(json("radarRcw" to 1, "radarBsd" to 0), "driverAssistSetting.laneAssist", 0),
+        "driverAssistSetting.reverseImage", 0)
+    val withoutHardware = snapshot.copy(values = assistValues, capabilities = emptyList())
+    val hardwareIds = setOf("radarBsd", "radarRcw", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage")
+    val unsupportedIds = hardwareIds + setOf("dualPower", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed",
+        "local-controller", "ckMode", "customButtonLeft", "customButtonRight", "customButtonCombination",
+        "lightEffectSetting.ecoColor")
+    for (context in listOf(ae5, ae5i)) {
+        expect(pageRows(context, withoutHardware).none { it.definition.id in unsupportedIds },
+            "unsupported AE5 hardware and other model rows are hidden even with eye enabled")
+        expect(pageRows(context, withoutHardware).any { it.definition.id == "mileageUnit" },
+            "applicable unavailable row can still be revealed")
+        expect(!resolve("radarBsd", context, withoutHardware).canEdit, "default radar value cannot grant write access")
+        expect(!resolve("driverAssistSetting.reverseImage", context, withoutHardware).canEdit, "default camera value cannot grant write access")
+    }
+    val radar = capability("RADAR_BLIND_MONITOR").put("blueToothServiceCodeList", JSONArray().put(json("functionName" to "RADAR_RCW")))
+    val withHardware = withoutHardware.copy(capabilities = listOf(radar, capability("VISUAL_ASSIST_DRIVING"), capability("REVERSE_IMAGING", setting = false)))
+    expect(pageRows(ae5, withHardware).none { it.definition.id == "radarRcw" }, "plain AE5 excludes RCW even with parent radar capability")
+    expect(!resolve("radarRcw", ae5, withHardware).canEdit, "plain AE5 cannot send RCW commands")
+    val equippedIds = pageRows(ae5i, withHardware).map { it.definition.id }
+    expect(equippedIds.containsAll(listOf("radarRcw", "radarBsd", "driverAssistSetting.laneAssist")), "AE5i variant retains explicitly supported hardware")
+    expect("driverAssistSetting.reverseImage" !in equippedIds, "explicit no-setting hardware remains hidden")
+    for (context in listOf(ae5, ae5i)) for (showUnavailable in listOf(false, true)) {
+        val filtered = CouiVehicleSettingResolver.resolvePage(context.copy(showUnavailable = showUnavailable), withHardware, text)
+        val catalog = CouiVehicleSettingCatalog
+        eq(filtered.groups.keys.toList(), catalog.orderedGroups.filter { it in filtered.groups }, "AE5 filtering preserves group order")
+        for ((group, rows) in filtered.groups) {
+            val ids = rows.map { it.definition.id }
+            val expected = catalog.visibleEntries.filter { it.group == group && it.id in ids }.map { it.id }
+            eq(ids, expected, "AE5 filtering preserves row order in " + group)
+        }
+    }
+    expect(pageRows(ae5i, withHardware.copy(capabilities = withHardware.capabilities + capability("RADAR_RCW", setting = false)))
+        .none { it.definition.id == "radarRcw" }, "direct RCW denial overrides parent")
+    expect(pageRows(ae7.copy(showUnavailable = true), withoutHardware).any { it.definition.id == "dualPower" }, "AE7 inventory remains available")
+
+    val cushionCap = listOf(capability("E_CUSHION_SENSOR"))
+    val legacySeat = snapshot.copy(capabilities = cushionCap, values = json("cushionSensor" to 1))
+    val electronicSeat = snapshot.copy(capabilities = cushionCap, values = electronicSeatValues(1, 0))
+    eq(resolve("cushionSensor", ae5i, legacySeat).raw, "1", "legacy seat uses mechanical readback")
+    val electronicRow = resolve("cushionSensor", ae5i, electronicSeat)
+    eq(electronicRow.spec.rowKey, "cushionSensor", "electronic seat preserves row ID")
+    eq(pageRows(ae5i, electronicSeat).map { it.definition.id }, pageRows(ae5i, legacySeat).map { it.definition.id },
+        "electronic seat preserves the visible row position")
+    eq(electronicRow.spec.key, "ecushionSensor", "electronic seat uses distinct property")
+    eq(electronicRow.raw, "0", "mechanical readback cannot override electronic seat")
+    expect(electronicRow.canEdit, "explicit electronic seat off enables edit")
+    expect(!resolve("cushionSensor", ae5i, electronicSeat.copy(values = electronicSeatValues(1))).canEdit,
+        "missing electronic value cannot borrow mechanical readback")
+    val notes = JSONArray().put(json("functionName" to "ecushionSensor_01", "content" to "车辆当前不可修改"))
+        .put(json("functionName" to "cushionSensor_01", "content" to "其他设置"))
+        .put(json("functionName" to "ecushionSensor_02", "content" to "车辆当前不可修改"))
+        .put(json("functionName" to "ecushionSensor_03", "content" to ""))
+    eq(CouiVehicleSettingResolver.vehicleNotes(electronicRow.spec, electronicSeatValues(1, 0).put("disabledContent", notes)),
+        listOf("车辆当前不可修改"), "setting notes are matched to the actual field and deduplicated")
+
     val availableRows = pageRows(ae7)
     val completeRows = pageRows(ae7.copy(showUnavailable = true))
     expect(availableRows.size < completeRows.size, "default hides unavailable rows")
@@ -493,6 +563,22 @@ private class SyntheticHost(var now: CouiState = syntheticState()) : CouiVehicle
 private suspend fun serviceContract() {
     val before = json("mileageUnit" to 1); val after = json("mileageUnit" to 2)
     val write = pending(before = before)
+    val seatBefore = electronicSeatValues(1, 0)
+    val electronicSeat = CouiVehicleSettingResolver.withReadbackField(spec("cushionSensor"), seatBefore)
+    val seatWrite = pending(electronicSeat, "1", seatBefore)
+    run {
+        val host = SyntheticHost(); host.read(seatBefore); host.write(); host.read(electronicSeatValues(0, 1)); host.execute(seatWrite)
+        eq(host.writes.single().optString("commond"), "66", "electronic seat uses the verified command")
+        eq(host.finalStatus(), "cv_verified", "electronic seat confirms from its own readback")
+    }
+    run {
+        val host = SyntheticHost(); host.read(json("cushionSensor" to 0, "ecushionSensor" to 0)); host.execute(seatWrite)
+        expect(host.writes.isEmpty(), "changed seat generation invalidates the pending action")
+    }
+    run {
+        val host = SyntheticHost(); host.read(seatBefore); host.write(); repeat(3) { host.read(electronicSeatValues(1, 0)) }; host.execute(seatWrite)
+        eq(host.finalStatus(), "cv_toast_not_applied", "mechanical seat value cannot verify electronic write")
+    }
     for ((reason, changed) in identityChanges(syntheticState())) {
         val host = SyntheticHost(changed); host.execute(write)
         expect(host.calls.isEmpty(), "stale before execute sends nothing " + reason)
@@ -654,5 +740,5 @@ private fun exportCatalog() {
 fun main(args: Array<String>) = runBlocking {
     if (args.toList() == listOf("--catalog-json")) { exportCatalog(); return@runBlocking }
     catalogContract(); resolverContract(); actionContract(); guardContract(); serviceContract(); loaderContract()
-    println("PASS vehicle settings architecture: " + checks + " assertions; 60 production settings / 69 retained entries / 68 visible / 10 active groups / 1 hidden; synthetic identities and offline boundary only")
+    println("PASS vehicle settings architecture: " + checks + " assertions; 60 production settings / 69 retained entries / 67 visible / 10 active groups / 2 hidden; synthetic identities and offline boundary only")
 }

@@ -20,7 +20,8 @@ function jar(group, artifact, version) {
  throw Error('Missing local jar: '+artifact);
 }
 const javaHome = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const java = path.join(javaHome,'bin/java.exe'), javac = path.join(javaHome,'bin/javac.exe');
+const executable = name => path.join(javaHome, 'bin', name + (process.platform === 'win32' ? '.exe' : ''));
+const java = executable('java'), javac = executable('javac');
 const sdk = process.env.NATIVE_ANDROID_JAR || 'E:/Android/Sdk/platforms/android-37.0/android.jar';
 for (const file of [java,javac,sdk]) assert.ok(existsSync(file),'Missing local dependency: '+file);
 const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
@@ -68,7 +69,7 @@ const boundaries = put('AccountNameBoundaries.kt',String.raw`package io.github.l
 import android.content.Context
 import org.json.JSONObject
 internal object BuildConfig {const val DEBUG=true}
-internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;
+internal object R {object string {const val coui_repository_vehicle_list_unavailable=9001;const val coui_repository_vehicle_write_paused=9002;const val coui_demo_readonly=1;const val coui_no_data=2;
  const val cauth_cancelled=3;const val cauth_already_running=4;const val cauth_timeout=5
  const val cauth_expired=6;const val cauth_vehicle_failed=7;const val cauth_identity_failed=8;const val cauth_identity_mismatch=9
  const val coui_control_pending=10;const val coui_control_timeout=11
@@ -82,6 +83,9 @@ internal object ApiClient {
 internal class CouiMigrationFailure(val reason:String):Exception(reason)
 internal data class CouiMigrationPlan(val accounts:List<CouiAccount>,val active:String,val selectedVin:String)
 internal class CouiMigrationReport
+internal object CouiFullMigration {
+ fun mergeSelection(plan:CouiMigrationPlan,merged:CouiAccountStorage.MigrationMerge)=merged
+}
 internal object CouiMigrationStore {
  fun recover(c:Context){}
  fun apply(c:Context,p:CouiMigrationPlan,s:CouiAccountStorage.Snapshot,ids:Map<String,String>,storage:CouiAccountStorage)=CouiMigrationReport()
@@ -129,7 +133,7 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiAccountNamePolicy.kt','CouiNetworkLog.kt','vehicle/settings/CouiTirePressurePolicy.kt',
- 'CouiRepository.kt','CouiApi.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt',
+ 'CouiRepository.kt','CouiVehicleAlerts.kt','CouiApi.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt',
  'CouiRemoteControlPolicy.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},

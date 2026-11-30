@@ -20,7 +20,54 @@ private fun count(value: Int?) = CouiReply(ok = true, data = JSONObject().apply 
 private fun parsed(reply: CouiReply, page: Int = 1, size: Int = 20) = checkNotNull(parseCouiMessagePage(reply, page, size))
 private suspend fun settle() { repeat(40) { yield() } }
 
+private fun checkBatteryAlerts() {
+    val vin = "synthetic-vin"
+    val removedAt = 1_790_000_000_000L
+    val now = removedAt + 60_000L
+    val message = JSONObject().put("content", "电池已断开")
+        .put("extra", JSONObject().put("carInfo", JSONObject().put("vinNo", vin).toString())
+            .put("eventTime", removedAt / 1000).toString())
+    val oldMessage = JSONObject().put("vinNo", vin).put("content", "电池已拔出").put("messageTime", removedAt - 1000)
+    val futureMessage = JSONObject().put("vinNo", vin).put("content", "电池已取出").put("messageTime", now + 1000)
+    val otherMessage = JSONObject().put("vinNo", "other-vin").put("content", "电池已移除").put("messageTime", removedAt)
+    val invalidMessage = JSONObject().put("vinNo", vin).put("content", "电池已拔出").put("messageTime", "2026-02-30 08:00:00+08:00")
+    val data = JSONObject().put("messageVOList", JSONArray().put(message).put(oldMessage)
+        .put(futureMessage).put(otherMessage).put(invalidMessage))
+    val reply = CouiReply(ok = true, data = data)
+    val removals = CouiVehicleAlerts.fromMessages(reply, setOf(vin), now)
+    expect(removals == mapOf(vin to removedAt), "use latest valid removal from the matched VIN")
+    expect(CouiVehicleAlerts.fromMessages(reply.copy(ok = false), setOf(vin), now).isEmpty(), "ignore failed polls")
+    val home = JSONObject().put("vinNo", vin)
+    var alert = CouiBatteryAlert(removedAt = checkNotNull(removals[vin]))
+    fun active(): Boolean {
+        val at = CouiVehicleAlerts.latestBatteryReport(home, vin, now)
+        if (at != null) alert = alert.copy(reportedAt = maxOf(alert.reportedAt, at))
+        return alert.isRemoved
+    }
+    fun report(time: Any, soc: Any = 42, id: String = "BMSSOC") {
+        home.put("iotProperties", JSONArray().put(JSONObject().put("identify", id).put("value", soc).put("time", time)))
+    }
+    expect(active(), "a removal persists without newer evidence")
+    report(removedAt)
+    expect(active(), "a simultaneous SOC cannot clear a removal")
+    report(now + 1000)
+    expect(active(), "a future SOC cannot clear a removal")
+    report(now, "—")
+    expect(active(), "an invalid SOC cannot clear a removal")
+    report(now, id = "SPEED")
+    expect(active(), "unrelated telemetry cannot clear a removal")
+    report(java.time.Instant.ofEpochMilli(now).toString(), 0)
+    expect(!active(), "a newer valid SOC clears the removal, including zero percent")
+    home.remove("iotProperties")
+    expect(!active(), "a partial home refresh must not revive an already cleared removal")
+    home.put("vinNo", "other-vin")
+    report(now)
+    expect(CouiVehicleAlerts.latestBatteryReport(home, vin, now) == null, "ignore SOC from another VIN")
+    expect(alert.copy(removedAt = now + 1000).isRemoved, "a subsequent removal can be reported again")
+}
+
 fun main() = runBlocking {
+    checkBatteryAlerts()
     val raw = rawPage(0, 20)
     raw.obj().put("totalPages", 3).put("opaqueEvidence", "synthetic")
     val normalized = normalizeCouiMessageReply(raw)

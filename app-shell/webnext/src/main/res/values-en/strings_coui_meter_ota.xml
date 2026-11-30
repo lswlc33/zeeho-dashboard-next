@@ -29,15 +29,15 @@
     <string name="cmota_role_client">Client (meter is group owner)</string>
     <string name="cmota_link_none">Not connected</string>
     <string name="cmota_link_ok">Connected</string>
-    <string name="cmota_flash">Push &amp; flash</string>
-    <string name="cmota_push">Push</string>
+    <string name="cmota_flash">Flash offline package (10086)</string>
+    <string name="cmota_push">Send package only (10086)</string>
     <string name="cmota_ready">Ready</string>
     <string name="cmota_phase_verify">Checking…</string>
     <string name="cmota_phase_connect">Connecting…</string>
     <string name="cmota_phase_data">Pushing %1$d%%</string>
     <string name="cmota_phase_wait">Waiting for the meter…</string>
     <string name="cmota_done_push">✔ Pushed (no flash)</string>
-    <string name="cmota_done_flash">✔ Flash triggered</string>
+    <string name="cmota_done_flash">Installation requested. Check the version after the instrument restarts.</string>
     <string name="cmota_done_fail">✖ Failed (see log)</string>
     <string name="cmota_confirm_flash">Confirm push &amp; flash? Flashing starts automatically when the transfer completes — irreversible.</string>
     <string name="cmota_start">Start</string>
@@ -50,4 +50,10 @@
     <string name="cmota_leave_ok">Leave</string>
     <string name="cmota_push_only">Push only</string>
     <string name="cmota_push_only_hint">On: pack only; off: flashing starts after transfer (irreversible)</string>
+    <string name="cmota_phone_ota">Phone OTA (10950)</string>
+    <string name="cmota_phone_confirm">Confirm that you are connected to your own AE5i instrument and have selected compatible firmware. The app will confirm installation after the instrument verifies the package.</string>
+    <string name="cmota_phone_versions">Instrument version %1$s, target version %2$s</string>
+    <string name="cmota_phone_vehicle_changed">Vehicle or model changed. Confirm the connection again.</string>
+    <string name="cmota_phone_confirmed">Instrument verification passed and installation was requested. Keep power on and check the version after restart.</string>
+    <string name="cmota_phone_pending">Update requested, outcome unknown. Keep power on and check the instrument.</string>
 </resources>

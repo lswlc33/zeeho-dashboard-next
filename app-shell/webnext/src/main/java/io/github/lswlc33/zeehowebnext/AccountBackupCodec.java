@@ -26,6 +26,31 @@ public final class AccountBackupCodec {
         Invalid(String code) { super(code); this.code = code; }
     }
 
+    /** 单账号回退按凭据对选择来源；只在 token 相同时补 UID，防止跨缓存拼出别人的身份。 */
+    static Entry legacySession(String raw, String nativeToken, String nativeUid) {
+        Map<?, ?> session = Collections.emptyMap();
+        if (raw != null && !raw.trim().isEmpty()) {
+            Object parsed = parseStrict(raw, MAX_BACKUP_BYTES);
+            if (!(parsed instanceof Map)) throw invalid("FIELDS");
+            session = (Map<?, ?>) parsed;
+        }
+        Object tokenValue = session.get("token"), uidValue = session.get("profileUid");
+        if (tokenValue != null && !(tokenValue instanceof String)) throw invalid("TOKEN");
+        if (uidValue == null || "".equals(uidValue)) uidValue = session.get("uid");
+        if (uidValue != null && !(uidValue instanceof String) && !(uidValue instanceof Number)) throw invalid("USERID");
+        String token = tokenValue == null ? "" : (String) tokenValue;
+        String uid = uidValue == null ? "" : checkedUserid(String.valueOf(uidValue), true);
+        String localToken = nativeToken == null ? "" : nativeToken, localUid = nativeUid == null ? "" : nativeUid;
+        if (token.trim().isEmpty()) return localToken.trim().isEmpty() ? null : new Entry(localToken, localUid);
+        token = checkedToken(token);
+        if (!localToken.trim().isEmpty() && token.equals(checkedToken(localToken))) {
+            localUid = checkedUserid(localUid, true);
+            if (!uid.isEmpty() && !localUid.isEmpty() && !uid.equals(localUid)) throw invalid("TOKEN_OWNER_CONFLICT");
+            if (uid.isEmpty()) uid = localUid;
+        }
+        return new Entry(token, uid);
+    }
+
     private AccountBackupCodec() { }
 
     public static List<Entry> decode(String text) {

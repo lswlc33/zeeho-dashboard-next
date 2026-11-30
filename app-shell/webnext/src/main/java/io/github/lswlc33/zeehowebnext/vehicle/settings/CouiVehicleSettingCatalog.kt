@@ -138,7 +138,7 @@ internal object CouiVehicleSettingCatalog {
             "precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder",
         )),
         "Shortcut" to Order(listOf(
-            "ckMode", "customButtonSingle", "buttonTest", "customButtonLeft", "customButtonRight",
+            "ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight",
             "customButtonCombination",
         )),
         "Sound" to Order(listOf(
@@ -160,7 +160,7 @@ internal object CouiVehicleSettingCatalog {
     )
 
     /** 仅从设置页面移除；原协议定义与现有实现仍保留在完整目录中。 */
-    private val hiddenEntryIds = setOf("drivingRecorderSetting.privacyMode")
+    private val hiddenEntryIds = setOf("buttonTest", "drivingRecorderSetting.privacyMode")
 
     val orderedGroups: List<VehicleGroup> = groups.primary.map(VehicleGroup::valueOf)
 

@@ -36,6 +36,7 @@ assert.doesNotMatch(widgetPage, /(?:animate)?[sS]crollToItem\(/, 'Loading must n
 const meterOta = kotlin('CouiMeterOtaPage.kt');
 const verify = kotlin('MeterPackVerify.java');
 const pusher = kotlin('MeterPackPusher.java');
+const phoneOtaWire = kotlin('MeterOtaWire.java');
 const carP2p = kotlin('MeterCarP2p.java');
 assert.match(dashboard, /id == "ota" -> CouiFirmwareCheckPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
 assert.match(dashboard, /id == "ota_push" -> CouiMeterOtaPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
@@ -60,11 +61,13 @@ assert.doesNotMatch(meterOta, /OpenDocument/);
 assert.match(meterOta, /cmota_warn_title/);
 assert.match(meterOta, /cmota_carinfo/);
 assert.match(meterOta, /cmota_link_ok/);
-// 摒弃项不得回流：免按键 / 10950 扫描 / 手动 IP / 自检详细展示
-assert.doesNotMatch(meterOta, /10950|免按键|manualIp|192\.168\.49|MeterOtaActivity|MeterOtaWire/);
+assert.doesNotMatch(meterOta, /免按键|manualIp|192\.168\.49|MeterOtaActivity/);
+assert.match(meterOta, /openMeterSocket\(context, owner, networkInterface, MeterOtaWire\.PORT\)/);
+assert.match(meterOta, /enabled = ae5iPack && packReady && !busy && !meterBusy/);
 assert.match(verify, /verifyAny\(File f, Progress progress\)/);
-// 引擎 = 10086 四步协议；10950 协议完全摒弃（车主 2026-11-28 定案）
+// 离线整包和 AE5I 手机 OTA 使用各自的连接与协议。
 assert.match(pusher, /PORT = 10086/);
+assert.match(phoneOtaWire, /PORT = 10950/);
 assert.match(pusher, /public static boolean push\(String host, File pack, boolean triggerFlash, Callback cb\)/);
 assert.doesNotMatch(pusher, /10950|recvVerifyAckFlag|0x10000011|0x100000FF/);
 assert.match(carP2p, /groupOwnerIntent = 0/);

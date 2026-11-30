@@ -17,6 +17,7 @@ internal object CouiAccountRetention {
     private const val DIR = "coui-account-retention-v1"
     private val snapshots = ConcurrentHashMap<String, CouiAccountStorage.Snapshot>()
     private val removing = ConcurrentHashMap.newKeySet<String>()
+    private val recovering = ConcurrentHashMap.newKeySet<String>()
     fun beginRemoval(context: Context, id: String) { removing.add(cacheKey(context) + "|" + id) }
     fun endRemoval(context: Context, id: String) { removing.remove(cacheKey(context) + "|" + id) }
     data class Proof(val id: String, val uidDigest: String, val credentialDigest: String, val vins: List<String>,
@@ -32,8 +33,19 @@ internal object CouiAccountRetention {
     private fun cacheKey(context: Context) = context.filesDir.absolutePath
     fun publish(context: Context, snapshot: CouiAccountStorage.Snapshot) { snapshots[cacheKey(context)] = snapshot }
     fun invalidate(context: Context) { snapshots.remove(cacheKey(context)) }
-    private fun snapshot(context: Context): CouiAccountStorage.Snapshot? = snapshots[cacheKey(context)]
-        ?: runCatching { CouiAccountStorage(context).load() }.getOrNull()
+    fun beginRecovery(context: Context) { recovering.add(cacheKey(context)); invalidate(context) }
+    fun completeRecovery(context: Context) {
+        val key = cacheKey(context)
+        if (!recovering.contains(key)) return
+        CouiAccountStorage(context).load() // 验证并重新发布真正恢复的 canonical；失败则保持关闭。
+        recovering.remove(key)
+    }
+    private fun snapshot(context: Context): CouiAccountStorage.Snapshot? {
+        val key = cacheKey(context)
+        if (recovering.contains(key)) return null
+        val saved = snapshots[key] ?: runCatching { CouiAccountStorage(context).load() }.getOrNull()
+        return saved.takeUnless { recovering.contains(key) }
+    }
     fun verified(account: CouiAccount, vins: List<String>) = Proof(account.id, uidDigest(account.userid),
         credentialDigest(account.token), vins.distinct().sorted())
     /** Historical ownership is retention evidence only; current vins always come from the latest verified list. */

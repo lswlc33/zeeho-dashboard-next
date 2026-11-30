@@ -85,6 +85,33 @@ private class Fixture(root: File, id: String, accounts: List<CouiAccount> = list
 
 fun main(args: Array<String>) = runBlocking {
     val root = File(args.single()).apply { mkdirs() }
+    scenario("首页轮询按车辆归属识别拔电，重新上报后保留解除结果") {
+        val f = Fixture(root, "battery_removed", cars = listOf(carB, carA))
+        val now = System.currentTimeMillis()
+        var report = CouiReply(ok = true, data = JSONObject().put("vinNo", carB.vin))
+        val alerts = listOf(carB, carA).fold(JSONArray().put(JSONObject().put("content", "另一条最新通知"))) { rows, car ->
+            rows.put(JSONObject().put("vinNo", car.vin).put("content", "动力电池已拔出").put("messageTime", now - 60_000))
+        }
+        f.api.intercept = { request -> when (request.endpoint.id) {
+            "msg_unread", "msg_list" -> CouiReply(ok = true, data = JSONObject().put("noRead", 3).put("messageVOList", alerts))
+            "vehicle_home" -> report
+            else -> null
+        } }
+        f.repo.refresh()
+        eq(f.api.calls.single { it.endpoint.id == "msg_unread" }.query["pageSize"], "20", "首页轮询能读取次新通知")
+        eq(f.repo.state.value.batteryAlerts[carB.vin]?.isRemoved, true, "识别本账号当前车辆拔电")
+        eq(f.repo.state.value.batteryAlerts[carA.vin], null, "不纳入另一账号车辆的消息")
+        report = CouiReply(ok = true, data = JSONObject().put("vinNo", carB.vin).put("iotProperties", JSONArray().put(
+            JSONObject().put("identify", "BMSSOC").put("value", 50).put("time", now - 10_000))))
+        f.repo.call("vehicle_home")
+        eq(f.repo.state.value.batteryAlerts[carB.vin]?.isRemoved, false, "新鲜电量解除拔电异常")
+        report = CouiReply(code = "OFFLINE")
+        f.repo.call("vehicle_home")
+        f.repo.call("msg_list")
+        eq(f.repo.state.value.batteryAlerts[carB.vin]?.isRemoved, false, "断网或旧消息不会重新点亮")
+        f.repo.selectAccount(owner.id)
+        eq(f.repo.state.value.batteryAlerts[carB.vin], null, "切换账号清理原账号的拔电状态")
+    }
     scenario("损坏私有账号存储保留既有账号池与原生会话") {
         // 全部为临时目录内的合成账号；实际执行 Storage.load 与 Repository.initialize。
         for ((name, raw) in listOf("json" to "{", "version" to """{"v":2,"accounts":[]}""")) {

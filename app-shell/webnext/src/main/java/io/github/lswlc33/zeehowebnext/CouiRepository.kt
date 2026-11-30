@@ -145,7 +145,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     val vehicles = mergeVehicles(old.vehicles.filterNot { it.ownerAccountId == account.id } + parseVehicles(verified.vehicles, account.id), accounts)
                     val next = old.copy(accounts = accounts, currentAccountId = old.currentAccountId.ifEmpty { account.id },
                         vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } }
-                            ?: vehicles.firstOrNull()?.vin.orEmpty(), error = "", responses = emptyMap()).let {
+                            ?: vehicles.firstOrNull()?.vin.orEmpty(), error = "", responses = emptyMap(), batteryAlerts = emptyMap()).let {
                         it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
                     }
                     commitCouiState {
@@ -194,7 +194,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 vehicles = mergeVehicles(vehicles, accounts)
                 val next = old.copy(accounts = accounts.toList(), currentAccountId = old.currentAccountId.ifEmpty { accounts.first().id },
                     vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } }
-                        ?: vehicles.firstOrNull()?.vin.orEmpty(), responses = emptyMap(), error = "").let {
+                        ?: vehicles.firstOrNull()?.vin.orEmpty(), responses = emptyMap(), batteryAlerts = emptyMap(), error = "").let {
                     it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty())
                 }
                 commitCouiState {
@@ -218,7 +218,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 if (expectedAccountEpoch != null && (accountEpoch != expectedAccountEpoch || vehicleEpoch != expectedVehicleEpoch))
                     throw CouiMigrationFailure("MIGRATION_IDENTITY_CHANGED")
                 val before = withContext(Dispatchers.IO) { storage.load() }
-                val merged = CouiAccountStorage.mergeMigration(before, plan.accounts, plan.active, plan.selectedVin)
+                val merged = CouiFullMigration.mergeSelection(plan, CouiAccountStorage.mergeMigration(before, plan.accounts, plan.active, plan.selectedVin))
                 commitCouiState {
                     // 在任何落盘之前取消旧身份请求，禁止迟到的车况再写回当前会话。
                     advanceAccountLocked()
@@ -279,7 +279,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     currentAccountId = id,
                     selectedVin = target?.vin ?: old.selectedVin,
                     selectedVehicleAccountId = (target ?: old.vehicle)?.ownerAccountId.orEmpty(),
-                    responses = emptyMap(),
+                    responses = emptyMap(), batteryAlerts = emptyMap(),
                     error = "",
                 )
                 commitCouiState {
@@ -322,7 +322,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 val next = old.copy(accounts = accounts,
                     currentAccountId = old.currentAccountId.takeIf { current -> accounts.any { it.id == current } } ?: accounts.firstOrNull()?.id.orEmpty(),
                     vehicles = vehicles, selectedVin = old.selectedVin.takeIf { vin -> vehicles.any { it.vin == vin } } ?: vehicles.firstOrNull()?.vin.orEmpty(),
-                    responses = emptyMap(), error = "").let { it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty()) }
+                    responses = emptyMap(), batteryAlerts = emptyMap(), error = "").let { it.copy(selectedVehicleAccountId = it.vehicle?.ownerAccountId.orEmpty()) }
                 commitCouiState {
                     persistLocked(next, retirement = retirement)
                     failedCredentials.remove(id)
@@ -482,7 +482,11 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         }
         coroutineScope { ids.filterNot { id -> id == "user_info" && auth != null &&
             CouiAccountNamePolicy.sameIdentity(frame.account, auth.account)
-        }.map { id -> async { callCaptured(id, emptyMap(), null, frame, run) } }.awaitAll() }
+        }.map { id -> async {
+            // 首页同批读取最近车辆通知，避免拔电消息被下一条通知盖过去。
+            val args = if (id == "msg_unread" && frame.vehicle != null) mapOf("pageSize" to "20") else emptyMap()
+            callCaptured(id, args, null, frame, run)
+        } }.awaitAll() }
         val nativeProjection = mutex.withLock {
             if (run == refreshEpoch && currentLocked(frame, true)) {
                 // Bind response data to its session before IO dispatch; never rebind after an A-B-A switch.
@@ -741,7 +745,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         } catch (_: Exception) {
             mutex.withLock {
                 if (currentLocked(frame, false) && (run == null || run == refreshEpoch)) {
-                    mutableState.value = mutableState.value.copy(error = "车辆列表暂不可达，已保留上次列表")
+                    mutableState.value = mutableState.value.copy(error = app.getString(R.string.coui_repository_vehicle_list_unavailable))
                 }
             }
         } finally {
@@ -808,7 +812,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                             unavailableRoutes += account.id
                             // 暂时断网不能删除用户选车；保留已验证列表，但车辆写入口保持关闭。
                             vehicles += old.vehicles.filter { it.ownerAccountId == account.id }
-                            error = if (currentAuthFailure) "部分账号登录态失效，请重新粘贴 token" else "车辆列表暂不可达，已保留上次列表，车辆写入暂停"
+                            error = if (currentAuthFailure) "部分账号登录态失效，请重新粘贴 token" else app.getString(R.string.coui_repository_vehicle_write_paused)
                         }
                     }
                     val merged = mergeVehicles(vehicles, old.accounts)
@@ -961,7 +965,27 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 val accounts = if (username.isEmpty()) old.accounts else old.accounts.map { saved ->
                     if (CouiAccountNamePolicy.sameIdentity(saved, account)) CouiAccountNamePolicy.confirm(saved, username) else saved
                 }
-                val next = old.copy(accounts = accounts, responses = responses,
+                val batteryAlerts = when (canonical) {
+                    "msg_unread", "msg_list" -> {
+                        val vins = old.vehicles.filter { it.ownerAccountId == account?.id }.mapTo(mutableSetOf()) { it.vin }
+                        val observed = CouiVehicleAlerts.fromMessages(reply, vins, System.currentTimeMillis())
+                        old.batteryAlerts.filterKeys { it in vins } + observed.mapValues { (vin, at) ->
+                            val prior = old.batteryAlerts[vin] ?: CouiBatteryAlert()
+                            prior.copy(removedAt = maxOf(prior.removedAt, at))
+                        }
+                    }
+                    "vehicle_home" -> {
+                        val vin = frame.vehicle?.vin.orEmpty()
+                        val at = if (reply.ok && frame.owner?.id == account?.id)
+                            CouiVehicleAlerts.latestBatteryReport(reply.obj(), vin, System.currentTimeMillis()) else null
+                        if (at == null) old.batteryAlerts else {
+                            val prior = old.batteryAlerts[vin] ?: CouiBatteryAlert()
+                            old.batteryAlerts + (vin to prior.copy(reportedAt = maxOf(prior.reportedAt, at)))
+                        }
+                    }
+                    else -> old.batteryAlerts
+                }
+                val next = old.copy(accounts = accounts, responses = responses, batteryAlerts = batteryAlerts,
                     error = if (reply.auth) REQUEST_AUTH_FAILED else old.error)
                 if (accounts != old.accounts) commitCouiState {
                     // 先落盘再发布快照；档案名变化不推进身份代次，也不让同批车辆响应失效。

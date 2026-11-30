@@ -11,8 +11,8 @@ import jsonStubs from './CouiMigrationJsonStubs.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 // 登录验证资源从实际 XML 生成；独立编译不依赖 Gradle 生成的 R，也不替换验证策略。
-const authResources = [...readFileSync(path.join(root,
- 'app-shell/webnext/src/main/res/values/strings_coui_auth_performance.xml'), 'utf8')
+const authResources = [...['strings_coui_auth_performance.xml', 'strings_coui_repository.xml'].map(name =>
+ readFileSync(path.join(root, 'app-shell/webnext/src/main/res/values', name), 'utf8')).join('\n')
  .matchAll(/<string\s+name="([^"]+)"/g)].map(([_, key], index) => `const val ${key}=${1000 + index}`).join(';');
 const pkg = 'io/github/lswlc33/zeehowebnext';
 // 确认调用来自生产弹层按钮；不执行 Compose，也不重复三击判定策略。
@@ -44,7 +44,8 @@ function jar(group, artifact, version) {
  throw Error('Missing local jar: '+artifact);
 }
 const javaHome = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const java = path.join(javaHome,'bin/java.exe'), javac = path.join(javaHome,'bin/javac.exe');
+const executable = name => path.join(javaHome, 'bin', name + (process.platform === 'win32' ? '.exe' : ''));
+const java = executable('java'), javac = executable('javac');
 const sdk = process.env.NATIVE_ANDROID_JAR || 'E:/Android/Sdk/platforms/android-37.0/android.jar';
 for (const file of [java,javac,sdk]) assert.ok(existsSync(file),'Missing local dependency: '+file);
 const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
@@ -106,6 +107,9 @@ internal object ApiClient {
 internal class CouiMigrationFailure(val reason:String):Exception(reason)
 internal data class CouiMigrationPlan(val accounts:List<CouiAccount>,val active:String,val selectedVin:String)
 internal class CouiMigrationReport
+internal object CouiFullMigration {
+ fun mergeSelection(plan:CouiMigrationPlan,merged:CouiAccountStorage.MigrationMerge)=merged
+}
 internal object CouiMigrationStore {
  fun recover(c:Context){}
  fun apply(c:Context,p:CouiMigrationPlan,s:CouiAccountStorage.Snapshot,ids:Map<String,String>,storage:CouiAccountStorage)=CouiMigrationReport()
@@ -153,8 +157,8 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 `);
 const capturedIdentity = put('HomeSpeedLimitCapturedIdentity.kt', 'package io.github.lswlc33.zeehowebnext\n\n' + homeIdentity.replace('private fun homeIdentity', 'internal fun speedLimitCapturedIdentity'));
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
-const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiAccountNamePolicy.kt',
- 'CouiRepository.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiAccountNamePolicy.kt',
+ 'CouiRepository.kt','CouiVehicleAlerts.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,capturedIdentity,path.join(root,'test/CouiHomeSpeedLimitContract.kt')]},

@@ -22,7 +22,7 @@
 
 `VehicleEntryDefinition.group` 是实际展示组，决定分组位置与布局顺序；`definition.setting?.group` 是原协议业务组，继续用于既有业务判断。JSON 导出的 `group` 与 `businessGroup` 分别对应这两者，无协议设置的附加入口 `businessGroup=null`。重排展示组时只调整定义的展示元数据，不改写原 `VehicleSetting.group`。例如原 Sensor 业务组的条目可分散到其它展示组，Sensor 并非活动展示组；Recorder 原业务组及其实现保留，也不列入活动展示组。
 
-`visibleInLayout` 是独立的布局资格布尔值，默认 true；false 不删除定义，也不授予或撤销业务权限。`drivingRecorderSetting.privacyMode` 保留在完整库存末尾，原业务组仍为 Recorder，`visibleInLayout=false`；其能力、控件、选项、操作引用和协议请求保持原定义。生产目录先排列展示项（含独立小组件），再保留该项。完整导出与索引不能只遍历 `visibleEntries`，必须从 `entries` 取得全部定义并单列保留项。
+`visibleInLayout` 是独立的布局资格布尔值，默认 true；false 不删除定义，也不授予或撤销业务权限。`buttonTest` 与 `drivingRecorderSetting.privacyMode` 登记在既有 `hiddenEntryIds`，保留在完整库存末尾，原业务组分别仍为 Shortcut 与 Recorder，`visibleInLayout=false`；其能力、控件、选项、操作引用和协议请求保持原定义。生产目录先排列展示项（含独立小组件），再按原协议定义顺序保留这两项；所有车型、按键模式和 demo 都不显示它们。完整导出与索引不能只遍历 `visibleEntries`，必须从 `entries` 取得全部定义并单列保留项。
 
 页面先应用布局资格与原有车型/自定义按键独立/组合等显隐规则，再按顶栏眼睛按钮控制不可用行的展示，默认隐藏。`visibleCount` 包含当前实际渲染的行及独立入口，不计移出展示项；`openableCount` 与 `editableCount` 分别按同一次解析结果计算。每组徽标取其实际列表大小，仍在加载完成且存在设置快照后显示；钥匙组的感应解锁等附加入口与其它行共用该列表，空分组不展示。
 
@@ -47,7 +47,7 @@
 5. 运行索引生成器并检查无漂移：
 
 ```bash
-node tools/vehicle-settings-index.mjs --write
+node tools/vehicle-settings-index.mjs
 node tools/vehicle-settings-index.mjs --check
 node test/coui-vehicle-settings-contract.mjs
 node test/coui-vehicle-settings-access.mjs
@@ -56,6 +56,8 @@ node test/coui-accent-order-contract.mjs
 node test/coui-detail-presentation-contract.mjs
 python test/coui-tire-speed-polish-contract.py --ui
 ```
+
+默认 stdout 输出完整 Markdown；文件 IO 受 OPS 约束的代理先取得该输出，再以 OPS CAS 写回索引后执行 `--check`；本机手动维护仍可使用 `--write`。
 
 [索引生成器](<../tools/vehicle-settings-index.mjs>)通过离线契约 fixture 编译完整生产目录，再读取 JSONL；只解析 XML 资源标签，不解析 Compose 源码构造索引。`--json` 保持完整 `entries` 与生产顺序，附带布尔 `visibleInLayout` 和原业务组 `businessGroup`；`summary.entries/settings` 统计完整库存，`visibleEntries/visibleSettings/groupedEntries/hiddenEntries` 区分布局资格与保留项，`groups/activeGroups/byGroup` 只统计活动展示组。兼容字段仍保留，schemaVersion=1，以新增字段补足口径。它需要已有本机 JDK 与 Gradle 缓存，不下载依赖。离线资源整数只是符号，不能当作 APK 的 R 值。
 

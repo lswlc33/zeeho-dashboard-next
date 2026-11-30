@@ -99,9 +99,13 @@ public class Context {
  put('android/util/AtomicFile.java',String.raw`package android.util;
 import java.io.*;import java.nio.file.*;
 public class AtomicFile {
+ public static String failStartName="",failStartAfterName=""; public static int failedStarts; public static Runnable failureObserver;
  private final File file;public AtomicFile(File file){this.file=file;}
  public FileInputStream openRead()throws IOException{return new FileInputStream(file);}
- public FileOutputStream startWrite()throws IOException{file.getParentFile().mkdirs();return new FileOutputStream(file+".new");}
+ public FileOutputStream startWrite()throws IOException{
+  if(file.getName().equals(failStartName)){failStartName=failStartAfterName;failStartAfterName="";failedStarts++;if(failureObserver!=null)failureObserver.run();throw new IOException("SYNTHETIC_ATOMIC_START_FAILURE");}
+  file.getParentFile().mkdirs();return new FileOutputStream(file+".new");
+ }
  public void finishWrite(FileOutputStream out){try{out.close();Files.move(new File(file+".new").toPath(),file.toPath(),StandardCopyOption.REPLACE_EXISTING);}catch(IOException e){throw new RuntimeException(e);}}
  public void failWrite(FileOutputStream out){try{out.close();Files.deleteIfExists(new File(file+".new").toPath());}catch(IOException e){throw new RuntimeException(e);}}
 }
@@ -133,7 +137,7 @@ public class BatteryHistory {
  put(pkg+'/ApiClient.java', 'package io.github.lswlc33.zeehowebnext; public class ApiClient { public static final String APP_ID="fixture-app",APP_SECRET="fixture-app-secret",H5_APP_ID="fixture-h5",H5_SECRET="fixture-h5-secret"; public static String unlockSecret(String vin,int flag){return "fixture";} }');
  put(pkg+'/AccountBackupCodec.java',readFileSync(path.join(source,'AccountBackupCodec.java'),'utf8'));
   put(pkg+'/FullMigrationArchive.java',readFileSync(path.join(source,'FullMigrationArchive.java'),'utf8'));
-  put(pkg+'/NativeStore.java','package io.github.lswlc33.zeehowebnext; public class NativeStore { static class Session { public String accountId="",token="",uid="",vehicleAccountId="",vehicleToken="",vehicleUid=""; Session(String a,String b,String c,String d,String e,String f,String g,String h,long i,long j){} } public static Session vehicleSession(android.content.Context c,String vin){return null;} }');
+  put(pkg+'/NativeStore.java','package io.github.lswlc33.zeehowebnext; public class NativeStore { static class Session { public String accountId="",token="",uid="",vehicleAccountId="",vehicleToken="",vehicleUid=""; Session(String a,String b,String c,String d,String e,String f,String g,String h,long i,long j){} } private static final java.util.Map<android.content.Context,Session> sessions=new java.util.IdentityHashMap<>(); public static void setVehicleSession(android.content.Context c,Session s){sessions.put(c,s);} public static Session vehicleSession(android.content.Context c,String vin){return sessions.get(c);} }');
   put(pkg+'/InductiveVehicle.java','package io.github.lswlc33.zeehowebnext; public class InductiveVehicle { static void restore(org.json.JSONObject r,String a,String b,String c){} }');
   put(pkg+'/InductiveVault.java','package io.github.lswlc33.zeehowebnext; public class InductiveVault { static String prepareMigration(android.content.Context c,NativeStore.Session s,org.json.JSONObject r,java.io.File f) throws Exception { java.nio.file.Files.writeString(f.toPath(),"synthetic-resealed-vault");return "inductive-"+"b".repeat(64)+".vault"; } }');
  const charge=readFileSync(path.join(source,'ChargeLog.java'),'utf8');

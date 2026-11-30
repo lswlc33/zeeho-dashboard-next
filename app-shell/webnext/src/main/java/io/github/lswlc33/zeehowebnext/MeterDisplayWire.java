@@ -9,7 +9,7 @@ import java.util.Locale;
 
 final class MeterDisplayWire {
     static boolean supportsCards(String version) {
-        return "WS.2.00".equals(version) || "WS.2.01".equals(version) || "WS.2.02".equals(version);
+        return "WS.2.00".equals(version) || "WS.2.01".equals(version) || "WS.2.02".equals(version) || "WS.2.03".equals(version);
     }
     private static final String LEGACY_VERSION = "WS.1.99";
 
@@ -26,6 +26,37 @@ final class MeterDisplayWire {
 
         String command() {
             return action == '?' ? "?---" : String.format(Locale.ROOT, "%c%03d", action, value);
+        }
+    }
+
+    record KeySettings(boolean enabled, int single, int twice, int hold, int gapMs, int holdMs) {
+        KeySettings {
+            if (single < 0 || single > 3 || twice < 0 || twice > 3 || hold < 0 || hold > 3
+                || gapMs < 150 || gapMs > 700 || holdMs < 400 || holdMs > 4000)
+                throw new IllegalArgumentException("无效的自定义键设置");
+        }
+
+        String command() {
+            return String.format(Locale.ROOT, "%d%d%d%d%04d%04d", enabled ? 1 : 0,
+                single, twice, hold, gapMs, holdMs);
+        }
+    }
+
+    static KeySettings exchangeKey(Socket socket, String version, KeySettings requested) throws IOException {
+        if (!"WS.2.03".equals(version)) throw new IOException("仪表版本不支持自定义键");
+        String prefix = "AE5I " + version + " KEY ";
+        String reply = exchange(socket, "ZHKEY1" + (requested == null ? "?" : requested.command()), prefix.length() + 13);
+        String value = reply.substring(prefix.length(), reply.length() - 1);
+        if (!reply.startsWith(prefix) || !reply.endsWith("\n") || !value.matches("[01][0-3]{3}[0-9]{8}"))
+            throw new IOException("仪表自定义键回执无效");
+        try {
+            KeySettings stored = new KeySettings(value.charAt(0) == '1', value.charAt(1) - '0',
+                value.charAt(2) - '0', value.charAt(3) - '0',
+                Integer.parseInt(value.substring(4, 8)), Integer.parseInt(value.substring(8)));
+            if (requested != null && !requested.equals(stored)) throw new IOException("仪表未确认自定义键设置");
+            return stored;
+        } catch (IllegalArgumentException e) {
+            throw new IOException("仪表自定义键回执无效", e);
         }
     }
 
@@ -79,14 +110,14 @@ final class MeterDisplayWire {
     static final int AUDIO_LIMIT = 200_000;
     static final String AUDIO_VERSION = "WS.2.02";
 
-    static boolean audioReady(Socket socket) throws IOException {
-        return audio(socket, "read", new byte[0]).equals("AE5I " + AUDIO_VERSION + " AUDIO READY\n");
+    static boolean audioReady(Socket socket, String version) throws IOException {
+        return audio(socket, "read", new byte[0]).equals("AE5I " + version + " AUDIO READY\n");
     }
 
-    static boolean sendAudio(Socket socket, int slot, byte[] body) throws IOException {
+    static boolean sendAudio(Socket socket, String version, int slot, byte[] body) throws IOException {
         if (slot < 1 || slot > 5 || body.length < 4 || body.length > AUDIO_LIMIT)
             throw new IllegalArgumentException("Invalid audio slot or size");
-        String prefix = "AE5I " + AUDIO_VERSION + " AUDIO ";
+        String prefix = "AE5I " + version + " AUDIO ";
         String response = audio(socket, Integer.toString(slot), body);
         if (response.equals(prefix + "QUEUED " + slot + "\n")) return true;
         if (response.equals(prefix + "REJECTED\n")) return false;

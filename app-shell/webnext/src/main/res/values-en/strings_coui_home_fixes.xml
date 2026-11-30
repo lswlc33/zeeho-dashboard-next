@@ -9,6 +9,8 @@
     <string name="chf_duration_hours">%1$d h</string>
     <string name="chf_duration_hours_minutes">%1$d h %2$d min</string>
     <string name="chf_anomaly_offline">Vehicle offline</string>
+    <string name="chf_anomaly_status">Alert</string>
+    <string name="chf_anomaly_battery_removed">Battery removed</string>
     <string name="chf_anomaly_low_battery">Battery below 20%</string>
     <string name="chf_anomaly_seat">Seat unlocked</string>
     <string name="chf_anomaly_tire">Low tire pressure</string>

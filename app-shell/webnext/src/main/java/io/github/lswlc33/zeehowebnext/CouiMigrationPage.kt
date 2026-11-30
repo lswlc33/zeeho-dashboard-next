@@ -85,6 +85,8 @@ fun CouiMigrationPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                     item { BasicComponent(title = stringResource(R.string.cm_preview_title), summary = if (plan.accountOnly)
                         context.getString(R.string.cm_accounts_only, plan.accounts.size) else plan.preview.let { p ->
                         context.getString(R.string.cm_preview_counts, plan.accounts.size, p.samples, p.charges, p.rides, p.images, p.settings, p.retained, p.inductive) }) }
+                    if (!plan.accountOnly) item { BasicComponent(summary = plan.preview.let { p ->
+                        context.getString(R.string.cm_material_counts, p.materials, p.retainedStyles, p.retainedUploads) }) }
                     item { BasicComponent(title = stringResource(R.string.cm_rebind_title), summary = stringResource(R.string.cm_rebind_scope)) }
                     item { BasicComponent(summary = stringResource(R.string.cm_merge_policy)) }
                     item {
@@ -98,7 +100,8 @@ fun CouiMigrationPage(repository: CouiRepository, onBack: () -> Unit, modifier: 
                                     if (!busy) { busy = true; status = context.getString(R.string.cm_working)
                                         scope.launch { withContext(NonCancellable) {
                                             try { val report = repository.importMigration(plan, accountEpoch, vehicleEpoch)
-                                                status = context.getString(R.string.cm_success, report.accounts, report.samples, report.charges, report.settings, report.rides, report.images)
+                                                status = context.getString(R.string.cm_success, report.accounts, report.samples, report.charges, report.settings, report.rides, report.images) +
+                                                    if (plan.accountOnly) "" else "\n" + context.getString(R.string.cm_material_counts, report.materials, report.retainedStyles, report.retainedUploads)
                                             } catch (error: Exception) { failure(error) }
                                             finally { plan.close(); pending = null; busy = false }
                                         } }
