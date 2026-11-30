@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Main-list-only review. Blank Chinese descriptions are intentional; other usages and English copy are preserved. -->
+    <string name="cvs_list_inductive_hint"></string>
+    <string name="cvs_list_share_hint"></string>
+    <string name="cvs_list_nfc_hint"></string>
+    <string name="cvs_list_easy_hint"></string>
+    <string name="cvs_list_easy_two_hint"></string>
+    <string name="cvs_list_cast_hint"></string>
+    <string name="cvs_list_wallpaper_hint"></string>
+    <string name="cvs_list_firmware_hint"></string>
+    <string name="cvs_list_external_hint">连接电池外设蓝牙，展示在首页</string>
+</resources>

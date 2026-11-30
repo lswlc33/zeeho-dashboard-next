@@ -15,7 +15,13 @@ fun main() {
     equal(CouiVehicleSettingPolicy.SeatVisibility.fromKey("unknown"), seatModes.first(), "未知值不隐藏")
 
     expect(policy.modeTopSpeedSupported(" AE7 pro ", true, "49"), "AE7 有能力和当前值时允许")
-    expect(!policy.modeTopSpeedSupported("AE4 SE+", true, "49"), "其他车型即使有读数也禁用")
+    for (model in listOf("AE4 SE+", "AE4 MY25", "AE5", "AE6 昔涟", " ae7 PRO ")) {
+        expect(policy.modeTopSpeedSupported(model, true, "49"), "不含 i 的车型有能力和本档读数时允许：$model")
+        expect(policy.modeTopSpeedSupported(model, true, "999"), "非 i 车型保留无限制档：$model")
+    }
+    for (model in listOf("AE5i Pro", "AE5I Pro", "ae5i pro", "AE7i", "i-AE4", " ", "\t\n")) {
+        expect(!policy.modeTopSpeedSupported(model, true, "49"), "含 i 或空白车型不能放行：$model")
+    }
     expect(!policy.modeTopSpeedSupported("", true, "49"), "缺车型证据时禁用")
     expect(!policy.modeTopSpeedSupported("AE7 Pro", false, "49"), "缺能力或明确不支持时禁用")
     for (value in listOf("", "NaN", "12.5", "1000")) {
@@ -34,7 +40,7 @@ fun main() {
     }
     equal(policy.ae4VoltageOptions, listOf(48, 60, 72), "旧版电压平台")
     equal(policy.ae4CurrentOptions, listOf(50, 60, 70, 80, 90, 100, 110, 120, null), "旧版电流档位和单独的原厂档")
-    println("PASS 四种坐垫显示档位、AE7 极速门禁及 AE4/AE6 控制器目标选项")
+    println("PASS 四种坐垫显示档位、非 i 车型三档极速门禁及 AE4/AE6 控制器目标选项")
 
     // 2026-11-25 本车 7=TCS、13=动能回收，与本地 7=信息组、13=FCW 不同。
     val actions = policy.buttonActions(listOf(

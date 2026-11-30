@@ -36,8 +36,8 @@ private fun catalogContract() {
     eq(catalog.visibleEntries.size, 68, "exact visible layout count")
     eq(catalog.visibleEntries, catalog.entries.filter { it.visibleInLayout }, "visible inventory projects layout flag")
     eq(catalog.orderedGroups.map { it.name }, listOf("Key", "Ride", "Assist", "Meter", "Battery", "Shortcut", "Sound", "Light", "Safety", "Smart"), "stable ten-group order")
-    val groupCounts = linkedMapOf(VehicleGroup.Key to 10, VehicleGroup.Ride to 11, VehicleGroup.Assist to 7,
-        VehicleGroup.Meter to 6, VehicleGroup.Battery to 6, VehicleGroup.Shortcut to 6, VehicleGroup.Sound to 4,
+    val groupCounts = linkedMapOf(VehicleGroup.Key to 10, VehicleGroup.Ride to 10, VehicleGroup.Assist to 7,
+        VehicleGroup.Meter to 6, VehicleGroup.Battery to 7, VehicleGroup.Shortcut to 6, VehicleGroup.Sound to 4,
         VehicleGroup.Light to 10, VehicleGroup.Safety to 5, VehicleGroup.Smart to 2)
     for ((group, count) in groupCounts) eq(catalog.visibleEntries.count { it.group == group }, count, "visible entry count " + group)
     eq(catalog.entries.count { it.slot == VehicleEntrySlot.Independent }, 1, "one retained independent widget entry")
@@ -46,10 +46,10 @@ private fun catalogContract() {
     // Freeze the user-reviewed display sequence independently of Catalog/DisplayPolicy.
     val expectedOrder = linkedMapOf(
         VehicleGroup.Key to listOf("inductive-unlock", "inductiveDistance", "passwordUnlocking", "originNfc", "vehicleShare", "easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing", "local-seat-visibility"),
-        VehicleGroup.Ride to listOf("etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "nitro", "local-controller", "precisionEndurance"),
+        VehicleGroup.Ride to listOf("etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "nitro", "local-controller"),
         VehicleGroup.Assist to listOf("radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage"),
         VehicleGroup.Meter to listOf("action-cast", "action-wallpaper", "mileageUnit", "temperatureUnit", "timeFormat", "action-firmware"),
-        VehicleGroup.Battery to listOf("batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder"),
+        VehicleGroup.Battery to listOf("precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder"),
         VehicleGroup.Shortcut to listOf("ckMode", "customButtonSingle", "buttonTest", "customButtonLeft", "customButtonRight", "customButtonCombination"),
         VehicleGroup.Sound to listOf("soundEffectSetting.soundSize", "action-audio", "mediaBluetoothMusicChannel", "easterEggSwitch"),
         VehicleGroup.Light to listOf("lightEffectSetting.lowBeamLight", "emergencyBrakeFlash", "comeHomeWithYou", "comeHomeWithYouTime", "lightEffectSetting.parkingDynamicEffect", "lightEffectSetting.cyclingDynamicEffect", "lightEffectSetting.chargingDynamicEffect", "lightEffectSetting.ecoColor", "lightEffectSetting.streetColor", "lightEffectSetting.sportColor"),
@@ -66,6 +66,7 @@ private fun catalogContract() {
         "cruiseControlHold" to (VehicleGroup.Ride to VehicleGroup.Assist),
         "steepSlopeDescent" to (VehicleGroup.Ride to VehicleGroup.Assist),
         "extendedRange" to (VehicleGroup.Ride to VehicleGroup.Battery),
+        "precisionEndurance" to (VehicleGroup.Ride to VehicleGroup.Battery),
     )
     val fullPage = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true), VehicleSettingsSnapshot(), text)
     eq(catalog.orderedGroups, expectedOrder.keys.toList(), "independent complete group sequence")
@@ -82,6 +83,8 @@ private fun catalogContract() {
         eq(catalog.rows(group, joystick = true, combo = false, demo = true).map { it.id }, ids, "independent catalog order " + group)
         eq(fullPage.groups[group]!!.map { it.definition.id }, ids, "independent resolved order " + group)
     }
+    eq(catalog.rows(VehicleGroup.Battery, joystick = true, combo = false, demo = true).first().id, "precisionEndurance", "precision endurance is first battery catalog row")
+    eq(fullPage.groups[VehicleGroup.Battery]!!.first().definition.id, "precisionEndurance", "precision endurance is first resolved battery row")
     eq(fullPage.independent.map { it.definition.id }, listOf("widget_entry"), "independent standalone order")
     fun entry(id: String) = catalog.entries.single { it.id == id }
     eq(catalog.entries.filterNot { it.visibleInLayout }.map { it.id }, listOf("drivingRecorderSetting.privacyMode"), "one explicitly hidden retained definition")
@@ -191,7 +194,24 @@ private fun resolverContract() {
         expect(resolve(id, ae7, speedSnapshot.copy(values = json(id to 49))).canEdit, "own valid speed enables only its row " + mode)
         expect(!resolve(id, ae7, speedSnapshot.copy(speedReadValid = false)).canEdit, "speed requires current read evidence " + mode)
         expect(!resolve(id, ae7, speedSnapshot.copy(values = json(id to true))).canEdit, "Boolean speed is not a valid speed " + mode)
-        expect(!resolve(id, ae7.copy(model = "AE4"), speedSnapshot).canEdit, "speed requires AE7 " + mode)
+        val perMode = speedSnapshot.copy(values = json(id to 49))
+        for (model in listOf("AE4", "AE4 SE+", "AE4 MY25", "AE5", "AE6 昔涟", " ae7 PRO ")) {
+            val allowed = resolve(id, ae7.copy(model = model), perMode)
+            expect(allowed.supported && allowed.canOpen && allowed.canEdit, "non-i model enables its valid mode $model $mode")
+        }
+        for (model in listOf("AE5i Pro", "AE5I Pro", "ae5i pro", "AE7i", "i-AE4", "", " ", "\t\n")) {
+            val blocked = resolve(id, ae7.copy(model = model), perMode)
+            expect(!blocked.supported && !blocked.canOpen && !blocked.canEdit, "i or blank model disables mode $model $mode")
+        }
+        val nonI = ae7.copy(model = "AE4 SE+")
+        for (context in listOf(nonI.copy(shared = true), nonI.copy(demo = true), nonI.copy(loading = true), nonI.copy(writing = true))) {
+            expect(!resolve(id, context, perMode).canEdit, "newly allowed model retains session/role guards $mode $context")
+        }
+        for (caps in listOf(emptyList(), listOf(capability("CUSTOMIZE_MAX_SPEED", false)), listOf(capability("CUSTOMIZE_MAX_SPEED").put("isSupportSetting", false)))) {
+            expect(!resolve(id, nonI, perMode.copy(capabilities = caps)).canEdit, "non-i model still requires explicit capability $mode")
+        }
+        expect(!resolve(id, nonI, perMode.copy(speedReadValid = false)).canEdit, "non-i model still needs a successful current read $mode")
+        expect(!resolve(id, nonI, perMode.copy(values = json(id to true))).canEdit, "non-i model still needs its own valid speed $mode")
         expect(!resolve(id, ae7.copy(demo = true), speedSnapshot).canEdit, "demo does not enable speed write " + mode)
         val adjacent = JSONObject().apply { speedModes.filter { it.first != id }.forEach { put(it.first, 49) } }
         val missing = resolve(id, ae7, speedSnapshot.copy(values = adjacent))

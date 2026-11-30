@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Main-list-only review. Blank Chinese descriptions are intentional; other usages and English copy are preserved. -->
+    <string name="cvs_list_inductive_hint">View the version and pair a new device</string>
+    <string name="cvs_list_share_hint">Lend the vehicle to someone temporarily or permanently</string>
+    <string name="cvs_list_nfc_hint">Manage vehicle NFC cards and learning mode</string>
+    <string name="cvs_list_easy_hint">May also change energy recovery, electronic braking, cruise control and hill descent. Review these when confirming.</string>
+    <string name="cvs_list_easy_two_hint">Separate easy ride switch. Check the actual vehicle behavior.</string>
+    <string name="cvs_list_cast_hint">Cast the phone screen to the dash over Wi-Fi</string>
+    <string name="cvs_list_wallpaper_hint">Custom dash wallpaper, stored per vehicle</string>
+    <string name="cvs_list_firmware_hint">Check for dash firmware updates for this vehicle</string>
+    <string name="cvs_list_external_hint">Connect a Bluetooth battery device to view six live readings</string>
+</resources>

@@ -158,8 +158,8 @@ internal object CouiVehicleSettingResolver {
         )
         fun string(id: Int, vararg args: Any) = text(id, args.toList())
         val explanation = when {
-            spec.bodyKind == "nfc" -> string(R.string.cvp_nfc_hint)
-            spec.bodyKind == "share" -> string(R.string.cv_share_hint)
+            spec.bodyKind == "nfc" -> string(R.string.cvs_list_nfc_hint)
+            spec.bodyKind == "share" -> string(R.string.cvs_list_share_hint)
             spec.noState -> {
                 val start = snapshot.values.vehicleSettingValue("withdrawalStartTime")
                 val end = snapshot.values.vehicleSettingValue("withdrawalEndTime")
@@ -167,11 +167,11 @@ internal object CouiVehicleSettingResolver {
                 else string(R.string.cvp_phone_state, start, end)
             }
             spec.bodyKind == "button_test" -> string(R.string.cvp_button_test_hint)
-            spec.bodyKind == "easy" -> string(R.string.csd_easy_hint)
-            spec.rowKey == "easyReadyGoV2" -> string(R.string.csd_easy_two_hint)
+            spec.bodyKind == "easy" -> string(R.string.cvs_list_easy_hint)
+            spec.rowKey == "easyReadyGoV2" -> string(R.string.cvs_list_easy_two_hint)
             spec.bodyKind == "chargePower" -> string(R.string.csd_charge_power_hint)
             else -> null
-        }
+        }?.takeIf(String::isNotBlank)
         val available = usable && !context.writing && !context.loading
         val canEdit = when {
             spec.bodyKind == "tire_band" -> usable && !context.writing

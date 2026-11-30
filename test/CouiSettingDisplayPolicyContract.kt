@@ -51,14 +51,14 @@ fun main(args: Array<String>) {
     equal(ids("Key"), listOf("inductive-unlock", "inductiveDistance", "passwordUnlocking", "originNfc", "vehicleShare", "easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing", "local-seat-visibility"), "钥匙展示组包含原便捷骑行和本机座椅入口")
     equal(ids("Sensor"), emptyList(), "原便捷骑行业务组不再单独显示")
     for (id in listOf("easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing")) equal(row(id).group, VehicleGroup.Sensor, "便捷骑行保留原业务组 " + id)
-    for (id in listOf("cruiseControlHold", "steepSlopeDescent", "extendedRange")) equal(row(id).group, VehicleGroup.Ride, "移动展示位置不改骑行业务组 " + id)
+    for (id in listOf("cruiseControlHold", "steepSlopeDescent", "extendedRange", "precisionEndurance")) equal(row(id).group, VehicleGroup.Ride, "移动展示位置不改骑行业务组 " + id)
     equal(ids("Sound").first(), "soundEffectSetting.soundSize", "音量在只读音效前")
     equal(ids("Light").first(), "lightEffectSetting.lowBeamLight", "常用灯光开关优先")
-    equal(ids("Battery"), listOf("batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder"), "电池组先显示读数并保留两条充电功率入口")
+    equal(ids("Battery"), listOf("precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder"), "精准续航在电池与充电首项，保留两条充电功率入口")
     equal(ids("Meter"), listOf("action-cast", "action-wallpaper", "mileageUnit", "temperatureUnit", "timeFormat", "action-firmware"), "仪表组先显示投屏和壁纸入口")
     equal(ids("Shortcut").first(), "ckMode", "独立/组合模式行在自定义按键组首行")
     equal(ids("Shortcut"), listOf("ckMode", "customButtonSingle", "buttonTest", "customButtonLeft", "customButtonRight", "customButtonCombination"), "测试入口紧随单键设置")
-    equal(ids("Ride"), listOf("etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "nitro", "local-controller", "precisionEndurance"), "骑行组采用用户确认的完整顺序")
+    equal(ids("Ride"), listOf("etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "nitro", "local-controller"), "骑行组采用用户确认的完整顺序")
     equal(ids("Assist"), listOf("radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage"), "辅助组保留移动后的完整顺序")
     equal(row("automaticParking").group.name, "Assist", "自动驻车与辅助驾驶同组")
     adjacent("Safety", "automaticShutdown", "leaveOffTime")
@@ -82,6 +82,50 @@ fun main(args: Array<String>) {
     equal(listOf(context.getString(VehicleGroup.Sound.title), context.getString(VehicleGroup.Shortcut.title),
         context.getString(catalog.entries.single { it.id == "action-firmware" }.title), context.getString(row("buttonTest").title)), renamed, "用户确认的双语展示名称")
     println("PASS 生产注册表稳定排序、父子邻接与功能完整性")
+    // The review exported Chinese usage-only edits. Do not erase shared text or untouched English.
+    val chinese = DisplayResources.language == "values"
+    val reviewedHints = listOf(
+        R.string.cvs_list_inductive_hint to R.string.cf_inductive_hint,
+        R.string.cvs_list_share_hint to R.string.cv_share_hint,
+        R.string.cvs_list_nfc_hint to R.string.cvp_nfc_hint,
+        R.string.cvs_list_easy_hint to R.string.csd_easy_hint,
+        R.string.cvs_list_easy_two_hint to R.string.csd_easy_two_hint,
+        R.string.cvs_list_cast_hint to R.string.cv_tool_cast_hint,
+        R.string.cvs_list_wallpaper_hint to R.string.cv_tool_wallpaper_hint,
+        R.string.cvs_list_firmware_hint to R.string.cv_tool_firmware_hint,
+    )
+    for ((scoped, shared) in reviewedHints) {
+        equal(context.getString(scoped), if (chinese) "" else context.getString(shared), "Only reviewed Chinese usage is removed: $scoped")
+        expect(context.getString(shared).isNotBlank(), "Original shared resource remains available: $shared")
+    }
+    val navigationHints = mapOf(
+        "inductive-unlock" to R.string.cvs_list_inductive_hint,
+        "action-cast" to R.string.cvs_list_cast_hint,
+        "action-wallpaper" to R.string.cvs_list_wallpaper_hint,
+        "action-firmware" to R.string.cvs_list_firmware_hint,
+        "local-external-device" to R.string.cvs_list_external_hint,
+    )
+    for ((id, resource) in navigationHints) equal(vehicleEntryHint(id), resource, "Reviewed navigation usage resource: $id")
+    equal(context.getString(vehicleEntryHint("local-external-device")),
+        if (chinese) "连接电池外设蓝牙，展示在首页" else context.getString(R.string.cext_entry_hint), "External device reviewed copy")
+    equal(vehicleEntryHint("action-audio"), R.string.cv_tool_audio_hint, "Untouched audio hint is unchanged")
+    equal(vehicleEntryHint("widget_entry"), R.string.cf_widgets_hint, "Untouched widget hint is unchanged")
+    val explanationHints = mapOf(
+        "originNfc" to R.string.cvp_nfc_hint,
+        "vehicleShare" to R.string.cv_share_hint,
+        "easyReadyGo" to R.string.csd_easy_hint,
+        "easyReadyGoV2" to R.string.csd_easy_two_hint,
+    )
+    for ((id, original) in explanationHints) {
+        val resolved = CouiVehicleSettingResolver.resolve(row(id), VehicleSettingsContext(model = "AE7", shared = true), VehicleSettingsSnapshot(), text)
+        equal(resolved.explanation, if (chinese) null else context.getString(original), "Reviewed explanation locale: $id")
+        val expectedIssue = if (id in listOf("originNfc", "vehicleShare")) CouiSettingDisplayPolicy.Issue.SharedVehicle else CouiSettingDisplayPolicy.Issue.NotLoaded
+        equal(resolved.issue, expectedIssue, "Removing fixed explanation retains status: $id")
+        val summary = settingDescriptor(resolved.spec, resolved.raw, resolved.issue, resolved.explanation, context)
+        expect(!summary.isNullOrBlank(), "Unloaded or shared status is still visible: $id")
+    }
+    println("PASS approved Chinese usage edits, preserved English/shared references, and retained status messages")
+
 
     equal(policy.summary("开启", null, null, true), null, "开关不重复状态")
     equal(policy.summary("1200 W", null, "可选档位随车辆配置", true), "可选档位随车辆配置", "下拉不重复当前选项")

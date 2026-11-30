@@ -35,7 +35,7 @@ const legends = {
     ExternalDeviceFallback: '有车时在目录指定分组内；无车时 Page 的专用布局保留外设入口。无车专用布局不在 resolvePage 返回的计数中。',
   },
   eligibility: {
-    Speed: '速度分支先于 demo：拒绝 demo/shared；须通过现有 modeTopSpeedSupported（车型、明确支持、每档有效回读），并有 speedReadValid 的成功读取证据。不能用其它档位成功放行本档。',
+    Speed: '速度分支先于 demo：拒绝 demo/shared；须通过现有 modeTopSpeedSupported（型号非空且不含 i/I、明确支持、每档有效回读），并有 speedReadValid 的成功读取证据。不能用其它档位成功放行本档。',
     Management: 'NFC/分享管理入口无可靠设置值：按 managementPanelSupported 检查 shared 与已报告 isSupport；能力缺项不等于拒绝，明确全部 false 禁用。demo 的 supported 早退仍保留，目标页继续执行自身门禁。',
     RearCollision: 'RCW 直报 RADAR_RCW 存在时只以其 isSupport == true 返回；不存在时才检查 RADAR_BLIND_MONITOR 及其名为 RADAR_RCW 的子项。未新增 supportParents 兜底或更严格的设置标志条件。',
     Local: '本机设置不产生设置行云端请求。tire_band 的 canEdit 是 supported 且非 writing（不因 loading 禁用）；ck_mode 只检查非 loading/非 writing；座桶附加行见附加入口规则。保存阶段仍验证本机身份与回执。',

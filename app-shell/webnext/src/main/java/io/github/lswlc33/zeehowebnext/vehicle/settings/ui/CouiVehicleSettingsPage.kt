@@ -454,7 +454,7 @@ fun CouiVehicleSettingsPage(
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
                     item { ArrowPreference(title = stringResource(R.string.cext_title),
-                        summary = stringResource(R.string.cext_entry_hint), onClick = { onOpen("external_devices") }) }
+                        summary = stringResource(R.string.cvs_list_external_hint), onClick = { onOpen("external_devices") }) }
                 }
             }
         }
@@ -516,7 +516,7 @@ fun CouiVehicleSettingsPage(
                                             "local-controller" -> CouiControllerEntry(supported = row.enabled,
                                                 onOpen = { definition.destination?.let(onOpen) })
                                             else -> ArrowPreference(title = stringResource(definition.title),
-                                                summary = stringResource(vehicleEntryHint(definition.id)),
+                                                summary = stringResource(vehicleEntryHint(definition.id)).takeIf(String::isNotBlank),
                                                 enabled = row.canOpen,
                                                 onClick = { definition.destination?.let(onOpen) })
                                         }
@@ -707,12 +707,12 @@ fun CouiVehicleSettingsPage(
 
 /** 附加入口只在这里选展示摘要；目的地与排序来自 Catalog。 */
 private fun vehicleEntryHint(id: String): Int = when (id) {
-    "inductive-unlock" -> R.string.cf_inductive_hint
-    "action-cast" -> R.string.cv_tool_cast_hint
-    "action-wallpaper" -> R.string.cv_tool_wallpaper_hint
-    "action-firmware" -> R.string.cv_tool_firmware_hint
+    "inductive-unlock" -> R.string.cvs_list_inductive_hint
+    "action-cast" -> R.string.cvs_list_cast_hint
+    "action-wallpaper" -> R.string.cvs_list_wallpaper_hint
+    "action-firmware" -> R.string.cvs_list_firmware_hint
     "action-audio" -> R.string.cv_tool_audio_hint
-    "local-external-device" -> R.string.cext_entry_hint
+    "local-external-device" -> R.string.cvs_list_external_hint
     else -> R.string.cf_widgets_hint
 }
 

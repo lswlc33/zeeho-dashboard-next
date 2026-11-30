@@ -35,7 +35,8 @@ function between(start, end) {
   return page.slice(from, to);
 }
 const formatting = between('private fun optionLabel(', '/** 胎压警戒区间');
-const helper = formatting.replace(/^private /gm, 'internal ');
+const navigationFormatting = between('private fun vehicleEntryHint(', '/** 每个分组对应的图标');
+const helper = (formatting + '\n' + navigationFormatting).replace(/^private /gm, 'internal ');
 assert.match(page, /val pageModel = CouiVehicleSettingResolver\.resolvePage\(settingsContext, settingSnapshot\(\), settingText\)/);
 assert.equal((page.match(/CouiVehicleSettingResolver\.resolvePage\(/g) || []).length, 1, 'Resolve one page model for counts and rendering');
 assert.match(page, /val allByGroup = pageModel\.groups/);
@@ -70,6 +71,9 @@ for (const file of readdirSync(path.join(sourceRoot, 'res/values')).filter(it =>
   }
 }
 const localized = ['values', 'values-en'].map(folder => stringsIn(path.join(sourceRoot, 'res', folder, 'strings_coui_setting_display.xml')));
+const reviewedCopy = ['values', 'values-en'].map(folder => stringsIn(path.join(sourceRoot, 'res', folder, 'strings_coui_vehicle_settings_copy.xml')));
+assert.deepEqual([...reviewedCopy[0].keys()].sort(), [...reviewedCopy[1].keys()].sort(), 'Scoped summary bilingual key sets match');
+assert.match(page, /summary = stringResource\(vehicleEntryHint\(definition\.id\)\)\.takeIf\(String::isNotBlank\)/, 'Removed navigation summaries must not leave empty text slots');
 assert.deepEqual([...localized[0].keys()].sort(), [...localized[1].keys()].sort(), 'Chinese and English keys must match');
 for (const [key, value] of localized[0]) {
   const placeholders = text => (text.match(/%\d+\$[.\d]*[sdf]/g) || []).sort();

@@ -125,7 +125,6 @@ internal object CouiVehicleSettingCatalog {
         "Ride" to Order(listOf(
             "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed",
             "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "nitro", "local-controller",
-            "precisionEndurance",
         )),
         "Assist" to Order(listOf(
             "radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent",
@@ -136,7 +135,7 @@ internal object CouiVehicleSettingCatalog {
             "action-firmware",
         )),
         "Battery" to Order(listOf(
-            "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder",
+            "precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder",
         )),
         "Shortcut" to Order(listOf(
             "ckMode", "customButtonSingle", "buttonTest", "customButtonLeft", "customButtonRight",

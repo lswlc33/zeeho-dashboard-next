@@ -51,9 +51,10 @@ internal object CouiVehicleSettingPolicy {
         }
     }
 
-    /** 三档分别要求车型、明确支持及本档成功回读；一个有效档位不能放行其它档。 */
+    /** 三档仅允许非空且不含 i（忽略大小写）的车型；仍要求明确支持及本档成功回读，不能借用其它档。 */
     fun modeTopSpeedSupported(model: String, capabilitySupported: Boolean, current: String): Boolean =
-        isAe7(model) && capabilitySupported && canEditValue(current, "speed:")
+        model.isNotBlank() && !model.contains('i', ignoreCase = true) &&
+            capabilitySupported && canEditValue(current, "speed:")
 
     fun ae4ControllerSupported(model: String): Boolean = when (normalizedModel(model)) {
         "AE4MAX2+", "AE4SE+" -> true
