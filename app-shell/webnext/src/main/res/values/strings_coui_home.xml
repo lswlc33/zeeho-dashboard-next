@@ -154,4 +154,6 @@
     <string name="home_msg_read_failed">一键已读失败，请重试</string>
     <string name="home_msg_read_row">已读</string>
     <string name="home_msg_unread_row">未读</string>
+    <string name="home_ninebot_power">滑动开机</string>
+    <string name="home_ninebot_more">更多功能</string>
 </resources>
