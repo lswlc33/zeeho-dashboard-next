@@ -16,7 +16,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable
 internal fun CouiAccentDropdown(accentKey: String, onSelect: (String) -> Unit) {
     // Display order is independent of the default selection.
-    val selectedKey = accentPresets.firstOrNull { it.first == accentKey }?.first ?: "blue"
+    val selectedKey = accentPresets.firstOrNull { it.first == accentKey }?.first ?: DEFAULT_COUI_ACCENT
     WindowDropdownPreference(
         title = stringResource(R.string.home_theme_color),
         startAction = { AccentSwatch(selectedKey) },

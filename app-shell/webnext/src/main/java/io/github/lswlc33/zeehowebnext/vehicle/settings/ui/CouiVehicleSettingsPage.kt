@@ -110,7 +110,7 @@ fun CouiVehicleSettingsPage(
     onOpen: (String) -> Unit = {},
     // 顶栏三颗按钮（消息/主题/APP 设置）由调用方注入主题状态；二级页只显示返回箭头时可不传。
     themeMode: String = "system",
-    accentKey: String = "blue",
+    accentKey: String = DEFAULT_COUI_ACCENT,
     monetEnabled: Boolean = false,
     onThemeModeChanged: (String) -> Unit = {},
     onAccentChanged: (String) -> Unit = {},

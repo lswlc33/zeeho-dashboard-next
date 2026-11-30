@@ -1,8 +1,5 @@
 package io.github.lswlc33.zeehowebnext
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -87,18 +84,10 @@ import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.URL
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
@@ -115,6 +104,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.DisposableEffect
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.text.style.TextAlign
 import io.github.suqi8.coui.kmp.icon.extended.Report
 import io.github.suqi8.coui.kmp.icon.extended.Email
@@ -155,7 +146,7 @@ fun CouiHomePage(
     modifier: Modifier = Modifier,
     onDarkChanged: (Boolean) -> Unit = {},
     themeMode: String = "system",
-    accentKey: String = "blue",
+    accentKey: String = DEFAULT_COUI_ACCENT,
     monetEnabled: Boolean = false,
     onThemeModeChanged: (String) -> Unit = {},
     onAccentChanged: (String) -> Unit = {},
@@ -163,6 +154,7 @@ fun CouiHomePage(
     active: Boolean = true,
     topTip: (@Composable () -> Unit)? = null,
     externalDevices: ExternalDevicesState = ExternalDevicesState(),
+    onHeroPagerTouchLockChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val preview = rememberCouiFirstRunPreview(state)
@@ -328,7 +320,7 @@ fun CouiHomePage(
     LaunchedEffect(identity) { confirmation = null; localIdentityEpoch++ }
     LaunchedEffect(identity, fallbackImageUrl) {
         if (fallbackImageUrl.isNotBlank() && image == null) {
-            try { image = HomeVehicleImageCache.load(fallbackImageUrl) }
+            try { image = HomeVehicleImageCache.load(context, fallbackImageUrl) }
             finally { imageLoading = false }
         }
     }
@@ -814,7 +806,8 @@ fun CouiHomePage(
             }
         } else {
             item(key = "vehicle_hero") {
-                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
+                    .lockHorizontalPagerWhileTouched(onHeroPagerTouchLockChanged)) {
                     // hero 卡内边距按原版 .hero-card（padding: 12px 16px 14px）来：
                     // 外层页面左右留白是 16dp（原版 --gutter: 16px），卡内再收 16dp，
                     // 两者加起来 32dp 才是原版的文字起点。之前卡外 20 + 卡内 20 = 40dp，
@@ -897,6 +890,7 @@ fun CouiHomePage(
                                         contentDescription = vehicleName, showStatusOverlay = false,
                                         framing = VehicleArtFraming.Hero,
                                         doubleTapIdentity = identity, onDoubleTap = openGaugeFromArt,
+                                        retainedSession = LocalHomeVehicleViewerSession.current, active = active,
                                     )
                                     bitmap != null -> Box(Modifier.fillMaxSize().then(rememberVehicleArtDoubleTapModifier(
                                         listOf(identity, fallbackImageUrl, bitmap), openGaugeFromArt,
@@ -1186,84 +1180,6 @@ private fun homeNativeMatches(session: NativeStore.Session, state: CouiState): B
         session.vehicleToken == owner.token && session.vehicleUid == owner.userid
 }
 
-/** 内存图片缓存上限 12 MiB；HTTPS 公网、3 MiB 响应上限，无登录头/无自动重试。 */
-internal object HomeVehicleImageCache {
-    private const val MAX_BYTES = 3 * 1024 * 1024
-    private val mutex = Mutex()
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
-    }
-    private val failures = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 32
-    }
-    fun peek(url: String): Bitmap? = cache.get(url)
-    suspend fun load(raw: String): Bitmap? = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            cache.get(raw)?.let { return@withLock it }
-            if (System.currentTimeMillis() - (failures[raw] ?: 0L) < 60_000L) return@withLock null
-            var connection: HttpURLConnection? = null
-            try {
-                val target = URL(raw)
-                require(raw.length <= 8192 && target.protocol == "https" && target.userInfo == null && target.port in listOf(-1, 443))
-                require(target.host.contains('.') && target.host != "localhost")
-                val addresses = InetAddress.getAllByName(target.host)
-                require(addresses.isNotEmpty() && addresses.none { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress })
-                connection = NetworkHttp.open(target, "vehicle_art").apply {
-                    connectTimeout = 7000; readTimeout = 7000; instanceFollowRedirects = false; useCaches = true
-                    setRequestProperty("Accept", "image/*")
-                }
-                require(connection.responseCode == 200)
-                require(connection.contentLengthLong <= MAX_BYTES)
-                val type = connection.contentType.orEmpty().lowercase(Locale.ROOT)
-                require(type.startsWith("image/") && !type.contains("svg"))
-                val output = ByteArrayOutputStream()
-                connection.inputStream.use { input ->
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        require(output.size() + count <= MAX_BYTES)
-                        output.write(buffer, 0, count)
-                    }
-                }
-                val bytes = output.toByteArray()
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                require(options.outWidth in 1..8192 && options.outHeight in 1..8192 && options.outWidth.toLong() * options.outHeight <= 40_000_000)
-                var sample = 1
-                while (maxOf(options.outWidth, options.outHeight) / sample > 1280) sample *= 2
-                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                    BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 })
-                // WebP 兜底：壁纸市场缩略图是 image/webp，BitmapFactory 在 API 26/27 上解不出
-                // （部分设备即使更高版本也可能返回 null），这里用 ImageDecoder 再试一次。
-                val bitmap = decoded ?: decodeWebp(bytes)
-                if (bitmap != null) cache.put(raw, bitmap) else failures[raw] = System.currentTimeMillis()
-                bitmap
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { failures[raw] = System.currentTimeMillis(); null }
-            finally { connection?.disconnect() }
-        }
-    }
-}
-
-
-/** 用 ImageDecoder 解 WebP（BitmapFactory 在旧系统上不支持）；不可用时返回 null。 */
-private fun decodeWebp(bytes: ByteArray): Bitmap? {
-    if (android.os.Build.VERSION.SDK_INT < 28) return null
-    return runCatching {
-        android.graphics.ImageDecoder.decodeBitmap(
-            android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)),
-        ) { decoder, info, _ ->
-            val width = info.size.width
-            val height = info.size.height
-            var sample = 1
-            while (maxOf(width, height) / sample > 1280) sample *= 2
-            decoder.setTargetSampleSize(sample)
-            decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
-        }
-    }.getOrNull()
-}
 
 /** 首页车图轮位上的胎压气泡（原版 .tirebub）：毛玻璃小胶囊，压力+单位+温度。 */
 private data class TireReading(val pressure: Double, val temp: Double?, val level: String)
@@ -1709,7 +1625,7 @@ private fun rememberHomeSeatVisibility(vin: String, demo: Boolean): CouiVehicleS
 
 /** 设置页保存车辆样式后立即更新首页，不等待下一次网络刷新。 */
 @Composable
-private fun rememberVehicleStyleRevision(): Int {
+internal fun rememberVehicleStyleRevision(): Int {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences(CouiVehicleStyle.PREFS, 0) }
     var revision by remember(prefs) { mutableIntStateOf(0) }

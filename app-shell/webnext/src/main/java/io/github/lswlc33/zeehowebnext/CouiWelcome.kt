@@ -28,7 +28,7 @@ internal fun CouiWelcome(onContinue: () -> Unit, onExit: () -> Unit, onDarkChang
     val context = LocalContext.current
     val prefs = context.getSharedPreferences("coui_ui", Context.MODE_PRIVATE)
     val controller = rememberCouiThemeController(prefs.getString("theme_mode", "system").orEmpty(),
-        prefs.getString("accent", "blue").orEmpty(), prefs.getBoolean("monet_enabled", false))
+        prefs.getString("accent", DEFAULT_COUI_ACCENT).orEmpty(), prefs.getBoolean("monet_enabled", false))
     COUITheme(controller = controller, textStyles = CouiFonts.textStyles()) {
         val dark = COUITheme.colorScheme.isDark
         DisposableEffect(dark) { onDarkChanged(dark); onDispose {} }

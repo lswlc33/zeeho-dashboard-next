@@ -193,9 +193,10 @@ fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifie
 /** 分享对象头像来自该列表项，不借用当前登录账号的头像。 */
 @Composable
 private fun CouiShareAvatar(url: String) {
+    val context = LocalContext.current
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     LaunchedEffect(url) {
-        if (url.isNotBlank() && bitmap == null) bitmap = HomeVehicleImageCache.load(url)
+        if (url.isNotBlank() && bitmap == null) bitmap = HomeVehicleImageCache.load(context, url)
     }
     androidx.compose.foundation.layout.Box(
         Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape)

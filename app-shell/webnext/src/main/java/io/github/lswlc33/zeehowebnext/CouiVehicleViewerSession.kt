@@ -1,0 +1,239 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.content.Context
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Only Home receives the dashboard-owned slot; settings previews keep their own lifetime. */
+internal val LocalHomeVehicleViewerSession = staticCompositionLocalOf<CouiVehicleViewerSession?> { null }
+
+/** Remember above Pager/lazy content. Identity changes retire the old owner, including pending IO. */
+@Composable
+internal fun rememberCouiVehicleViewerSession(identity: Any?): CouiVehicleViewerSession {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val session = remember(context, lifecycle, identity) { CouiVehicleViewerSession(context.applicationContext) }
+    DisposableEffect(session, lifecycle) {
+        session.setForeground(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        val observer = LifecycleEventObserver { _, _ ->
+            if (lifecycle.currentState == Lifecycle.State.DESTROYED) session.close()
+            else session.setForeground(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); session.close() }
+    }
+    return session
+}
+
+/**
+ * One bounded slot, never a static Activity pool. All methods except the captured request guard
+ * run on Main. Lazy/Pager detachment clears callbacks and pauses this same WebView; only a new
+ * source, retry, account/vehicle owner or final owner disposal destroys it.
+ */
+internal class CouiVehicleViewerSession(private val context: Context) {
+    private data class Source(val url: String, val vin: String, val attempt: Int)
+    private val closed = AtomicBoolean(false)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var pending: Job? = null
+    private var source: Source? = null
+    private var generation = 0L
+    private var contentAlive = AtomicBoolean(false)
+    private var currentOwner: (() -> Boolean)? = null
+    private var requests: CouiVehicleViewerRequests? = null
+    private var view: WebView? = null
+    private var platformLog: CouiPlatformWebViewLog? = null
+    private var attachment: Any? = null
+    private var active = false
+    private var foreground = false
+    private var resumed: Boolean? = null
+
+    var renderEpoch by mutableIntStateOf(0)
+        private set
+    private var authorized by mutableStateOf(false)
+    private var status by mutableStateOf<ModelStatus>(ModelStatus.Loading)
+
+    fun statusFor(url: String, vin: String): ModelStatus =
+        if (matches(url, vin)) status else ModelStatus.Loading
+
+    fun canShow(url: String, vin: String): Boolean = matches(url, vin) && authorized && !closed.get()
+
+    fun select(url: String, vin: String) {
+        if (closed.get() || matches(url, vin)) return
+        select(Source(url, vin, 0))
+    }
+
+    fun retry() {
+        val previous = source ?: return
+        if (!closed.get()) select(previous.copy(attempt = previous.attempt + 1))
+    }
+
+    fun clearModel() {
+        if (source == null) return
+        releaseContent()
+        source = null
+        renderEpoch += 1
+        status = ModelStatus.Loading
+    }
+
+    private fun select(next: Source) {
+        releaseContent()
+        source = next
+        status = ModelStatus.Loading
+        renderEpoch += 1
+        val expectedGeneration = generation
+        val alive = AtomicBoolean(true)
+        contentAlive = alive
+        // Retention lookup can fall back to disk. Never read it from composition/Main or gestures.
+        pending = scope.launch {
+            val captured = withContext(Dispatchers.IO) {
+                if (next.vin.isBlank()) null else runCatching {
+                    CouiAccountRetention.vehicleKey(context, next.vin)
+                }.getOrNull()
+            }
+            if (closed.get() || generation != expectedGeneration || !alive.get()) return@launch
+            if (captured == null) {
+                status = ModelStatus.Failed(ModelFailure.Model)
+                return@launch
+            }
+            // Only immutable identity plus atomics are captured by WebView's background requests.
+            currentOwner = {
+                alive.get() && !closed.get() && runCatching {
+                    CouiAccountRetention.vehicleKey(context, next.vin) == captured
+                }.getOrDefault(false)
+            }
+            authorized = true
+        }
+    }
+
+    /** Called by AndroidView.factory only after authorization; unchanged selection never reloads HTML. */
+    fun obtainView(
+        url: String,
+        vin: String,
+        factory: (CouiVehicleViewerRequests, (ModelStatus) -> Unit) -> WebView,
+    ): WebView {
+        check(canShow(url, vin))
+        val existing = view
+        if (existing != null) {
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            return existing
+        }
+        val guard = checkNotNull(currentOwner)
+        val expectedGeneration = generation
+        val adapter = CouiVehicleViewerRequests(context, url, vin, guard)
+        requests = adapter
+        val log = CouiPlatformWebViewLog("model_webview")
+        platformLog = log
+        return try {
+            factory(adapter) { next ->
+                // JS bridges and WebView error callbacks have different calling threads.
+                // Validate on IO, then publish only into this still-current generation on Main.
+                scope.launch {
+                    val current = withContext(Dispatchers.IO) { guard() }
+                    if (current && !closed.get() && generation == expectedGeneration) {
+                        if (!(status is ModelStatus.Ready && next is ModelStatus.Loading)) status = next
+                        when (next) {
+                            ModelStatus.Ready -> log.ready()
+                            is ModelStatus.Failed -> log.error()
+                            else -> Unit
+                        }
+                    }
+                }
+            }.also { view = it; log.start(); applyRuntime() }
+        } catch (error: Throwable) {
+            adapter.close()
+            requests = null
+            log.stop()
+            platformLog = null
+            status = ModelStatus.Failed(ModelFailure.Page)
+            throw error
+        }
+    }
+
+    fun attach(token: Any, enabled: Boolean) {
+        if (closed.get()) return
+        if (attachment !== token) view?.setOnTouchListener(null)
+        attachment = token
+        active = enabled
+        applyRuntime()
+    }
+
+    fun detach(token: Any) {
+        if (attachment !== token) return
+        attachment = null
+        active = false
+        view?.setOnTouchListener(null)
+        applyRuntime()
+    }
+
+    fun canInteract(token: Any): Boolean = !closed.get() && attachment === token && active && foreground
+
+    fun setForeground(value: Boolean) {
+        foreground = value
+        applyRuntime()
+    }
+
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        releaseContent()
+        source = null
+        scope.cancel()
+    }
+
+    private fun matches(url: String, vin: String): Boolean = source?.let { it.url == url && it.vin == vin } == true
+
+    private fun applyRuntime() {
+        val target = view ?: return
+        val shouldResume = !closed.get() && foreground && active && attachment != null
+        if (resumed == shouldResume) return
+        resumed = shouldResume
+        runCatching { if (shouldResume) target.onResume() else target.onPause() }
+        // pauseTimers() is deliberately avoided: it affects every WebView in this process.
+    }
+
+    private fun releaseContent() {
+        generation += 1
+        contentAlive.set(false)
+        currentOwner = null
+        authorized = false
+        pending?.cancel()
+        pending = null
+        requests?.close()
+        requests = null
+        platformLog?.stop()
+        platformLog = null
+        attachment = null
+        active = false
+        resumed = null
+        val previous = view
+        view = null
+        if (previous != null) {
+            runCatching { previous.setOnTouchListener(null) }
+            runCatching { (previous.parent as? ViewGroup)?.removeView(previous) }
+            runCatching { previous.onPause() }
+            runCatching { previous.stopLoading() }
+            runCatching { previous.removeJavascriptInterface("ZeehoModel") }
+            runCatching { previous.loadUrl("about:blank") }
+            runCatching { previous.destroy() }
+        }
+    }
+}

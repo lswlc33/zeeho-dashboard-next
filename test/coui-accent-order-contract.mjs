@@ -16,10 +16,11 @@ test('theme menu shows system color first without changing the existing preset k
   assert.match(dropdown, /DropdownEntry\(accentPresets\.map/);
 });
 
-test('no saved value still uses blue, including an empty or unrecognized menu key', () => {
-  assert.match(dashboard, /var accentKey by remember \{ mutableStateOf\(preferences\.getString\("accent", "blue"\)/);
-  assert.match(dropdown, /val selectedKey = accentPresets\.firstOrNull \{ it\.first == accentKey \}\?\.first\s*\?: "blue"/);
-  assert.match(theme, /else -> Color\(0xFF3B82F6\)/);
+test('no saved value uses cyan, including an empty or unrecognized menu key', () => {
+  assert.match(theme, /internal const val DEFAULT_COUI_ACCENT = "cyan"/);
+  assert.match(dashboard, /var accentKey by remember \{ mutableStateOf\(preferences\.getString\("accent", DEFAULT_COUI_ACCENT\)/);
+  assert.match(dropdown, /val selectedKey = accentPresets\.firstOrNull \{ it\.first == accentKey \}\?\.first\s*\?: DEFAULT_COUI_ACCENT/);
+  assert.match(theme, /else -> accentColor\(DEFAULT_COUI_ACCENT\)/);
 });
 
 test('saved accents are selected and written by key, not by their new position', () => {

@@ -783,9 +783,10 @@ private fun WallCard(
 /** 缩略图：复用车辆图缓存（HTTPS-only、限 3MiB、禁跳转），失败留空不炸布局。 */
 @Composable
 private fun WallThumb(url: String, modifier: Modifier = Modifier.fillMaxSize(), description: String? = null) {
+    val context = LocalContext.current
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     LaunchedEffect(url) {
-        if (url.isNotBlank() && bitmap == null) bitmap = runCatching { HomeVehicleImageCache.load(url) }.getOrNull()
+        if (url.isNotBlank() && bitmap == null) bitmap = runCatching { HomeVehicleImageCache.load(context, url) }.getOrNull()
     }
     val image = bitmap?.asImageBitmap()
     if (image != null) {

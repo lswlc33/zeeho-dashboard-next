@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tool = path.join(root, 'tools/coui-third-party-notices.mjs');
 const assets = path.join(root, 'app-shell/webnext/src/main/assets/third-party-notices');
+const viewerAssets = path.join(root, 'app-shell/webnext/src/main/assets/vehicle-viewer');
+const browserManifest = JSON.parse(readFileSync(path.join(assets, 'vehicle-viewer-assets.json'), 'utf8'));
 const reviewPath = path.join(root, 'tools/coui-third-party-notices-review.json');
 const inventory = JSON.parse(readFileSync(path.join(assets, 'inventory.json'), 'utf8'));
 const review = JSON.parse(readFileSync(reviewPath, 'utf8'));
@@ -126,24 +128,49 @@ try {
     invoke(['check', '--runtime', runtime], { ok: false, contains: /第一方模块来源不在本项目/ });
   });
   const apk = path.join(temp, 'synthetic.apk');
-  const makeZip = 'import sys,pathlib,zipfile\np=pathlib.Path(sys.argv[1])\nwith zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED) as z:\n for f in p.rglob("*"):\n  if f.is_file():z.write(f,"assets/third-party-notices/"+f.relative_to(p).as_posix())';
+  const makeZip = 'import sys,pathlib,zipfile\nsources=[(pathlib.Path(sys.argv[1]),"assets/third-party-notices/"),(pathlib.Path(sys.argv[3]),"assets/vehicle-viewer/")]\nwith zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED) as z:\n for p,prefix in sources:\n  for f in p.rglob("*"):\n   if f.is_file():z.write(f,prefix+f.relative_to(p).as_posix())';
   check('APK 资产逐文件字节一致才通过（合成 ZIP，不是实包验收）', () => {
-    python(makeZip, [assets, apk]); invoke(['check', '--apk', apk]);
+    python(makeZip, [assets, apk, viewerAssets]); invoke(['check', '--apk', apk]);
   });
   check('APK 缺少任何一份证据则拒绝', () => {
     const out = isolated('apk-missing'); unlinkSync(path.join(out, inventory.documents['okhttp-PSL-SOURCE'].file));
-    python(makeZip, [out, apk]);
+    python(makeZip, [out, apk, viewerAssets]);
     invoke(['check', '--apk', apk], { ok: false, contains: /APK notices 资产集合不一致/ });
   });
   check('APK 混入陈旧许可文本则拒绝', () => {
     const out = isolated('apk-stale'); writeFileSync(path.join(out, 'old-notice.txt'), 'fixture');
-    python(makeZip, [out, apk]);
+    python(makeZip, [out, apk, viewerAssets]);
     invoke(['check', '--apk', apk], { ok: false, contains: /APK notices 资产集合不一致/ });
   });
   check('APK 同名文件字节不同则拒绝', () => {
     const out = isolated('apk-byte-mismatch'); writeFileSync(path.join(out, 'THIRD-PARTY-NOTICES.txt'), 'stale fixture');
-    python(makeZip, [out, apk]);
+    python(makeZip, [out, apk, viewerAssets]);
     invoke(['check', '--apk', apk], { ok: false, contains: /APK 中许可材料字节不同/ });
+  });
+  check('浏览器运行时与 Maven 计数分开且许可已进入报告', () => {
+    assert.equal(browserManifest.resources.length, 7); assert.equal(browserManifest.documents.length, 14);
+    assert.equal(browserManifest.components.length, 13);
+    for (const ref of browserManifest.resources) assert.ok(report.includes(ref.sha256));
+    for (const component of browserManifest.components) assert.ok(report.includes(component.id + '@' + component.version));
+  });
+  check('缺少浏览器原始许可即拒绝', () => {
+    const out = isolated('browser-license-missing');
+    unlinkSync(path.join(out, browserManifest.documents[0].path.replace('third-party-notices/', '')));
+    invoke(['check', '--out', out], { ok: false, contains: /浏览器许可材料集合不一致/ });
+  });
+  check('浏览器资源清单哈希改变即拒绝', () => {
+    const out = isolated('browser-hash'); const file = path.join(out, 'vehicle-viewer-assets.json');
+    const manifest = JSON.parse(readFileSync(file, 'utf8')); manifest.resources[0].sha256 = '0'.repeat(64);
+    writeFileSync(file, JSON.stringify(manifest));
+    invoke(['check', '--out', out], { ok: false, contains: /浏览器资源哈希或长度不匹配/ });
+  });
+  check('APK 缺少解码器或脚本字节错误即拒绝', () => {
+    const local = path.join(temp, 'browser-runtime'); cpSync(viewerAssets, local, { recursive: true });
+    const resource = path.join(local, 'meshopt/0.18.1/meshopt_decoder.js');
+    writeFileSync(resource, 'fixture'); python(makeZip, [assets, apk, local]);
+    invoke(['check', '--apk', apk], { ok: false, contains: /APK 浏览器资源哈希或长度不匹配/ });
+    unlinkSync(resource); python(makeZip, [assets, apk, local]);
+    invoke(['check', '--apk', apk], { ok: false, contains: /APK 浏览器运行时资产集合不一致/ });
   });
   console.log(`第三方许可证专项契约：${checks} 项通过；未运行 Gradle、设备测试或发布。`);
 } finally {

@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -368,6 +369,7 @@ internal fun CouiTopBarMessageSheet(
 
 @Composable
 private fun VehicleMessageDialog(row: JSONObject, show: Boolean, onClose: () -> Unit) {
+    val context = LocalContext.current
     val title = row.couiText("title", "msgTitle", fallback = stringResource(R.string.home_msg_untitled))
     val body = row.couiText("detail", "content", "msgContent", "body", fallback = "").takeUnless { it.isBlank() || it == title }
     val imageUrl = row.couiText("thumb", "imageUrl", "addressThumbnail").takeIf { it.startsWith("https://", ignoreCase = true) }
@@ -377,7 +379,7 @@ private fun VehicleMessageDialog(row: JSONObject, show: Boolean, onClose: () -> 
         }
     } else {
         val image by androidx.compose.runtime.produceState(HomeVehicleImageCache.peek(imageUrl), imageUrl, show) {
-            if (show) value = HomeVehicleImageCache.load(imageUrl)
+            if (show) value = HomeVehicleImageCache.load(context, imageUrl)
         }
         val blur = panelBlur(io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults::dialog)
         CouiOverlayLifetime {

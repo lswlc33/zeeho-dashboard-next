@@ -146,12 +146,12 @@ class CouiCastActivity : ComponentActivity() {
         val preferences = getSharedPreferences("coui_ui", MODE_PRIVATE)
         setContent {
             var mode by remember { mutableStateOf(preferences.getString("theme_mode", "system").orEmpty()) }
-            var accent by remember { mutableStateOf(preferences.getString("accent", "blue").orEmpty()) }
+            var accent by remember { mutableStateOf(preferences.getString("accent", DEFAULT_COUI_ACCENT).orEmpty()) }
             var monetEnabled by remember { mutableStateOf(preferences.getBoolean("monet_enabled", false)) }
             DisposableEffect(preferences) {
                 val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                     if (key == "theme_mode") mode = preferences.getString(key, "system").orEmpty()
-                    if (key == "accent") accent = preferences.getString(key, "blue").orEmpty()
+                    if (key == "accent") accent = preferences.getString(key, DEFAULT_COUI_ACCENT).orEmpty()
                     if (key == "monet_enabled") monetEnabled = preferences.getBoolean(key, false)
                 }
                 preferences.registerOnSharedPreferenceChangeListener(listener)

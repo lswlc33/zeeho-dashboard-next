@@ -966,11 +966,12 @@ private fun PostRow(
 /** 帖子缩略图：正方形圆角，点开看大图；加载失败就留一个空色块，不画破图标。 */
 @Composable
 private fun PostThumb(url: String, description: String, onPreview: (String) -> Unit) {
+    val context = LocalContext.current
     val shape = RoundedCornerShape(12.dp)
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     LaunchedEffect(url) {
         if (bitmap != null) return@LaunchedEffect
-        bitmap = HomeVehicleImageCache.load(url)
+        bitmap = HomeVehicleImageCache.load(context, url)
     }
     Box(Modifier.size(72.dp).clip(shape)
         .background(io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.container8)
@@ -990,11 +991,12 @@ private fun PostThumb(url: String, description: String, onPreview: (String) -> U
 /** 圆形头像：加载中/失败都回退 COUI 联系人图标（与「我的」页头像同一套缓存）。 */
 @Composable
 private fun SocialAvatar(url: String, size: Dp) {
+    val context = LocalContext.current
     val shape = CircleShape
     var bitmap by remember(url) { mutableStateOf(if (url.isBlank()) null else HomeVehicleImageCache.peek(url)) }
     LaunchedEffect(url) {
         if (url.isBlank() || bitmap != null) return@LaunchedEffect
-        bitmap = HomeVehicleImageCache.load(url)
+        bitmap = HomeVehicleImageCache.load(context, url)
     }
     Box(Modifier.size(size).clip(shape)
         .background(io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.container8),
@@ -1034,13 +1036,14 @@ private fun SocialAccountCard(state: CouiState) {
 /** 大图预览内容：按宽度铺满、高度封顶，避免竖图把对话框撑出屏幕。 */
 @Composable
 private fun SocialPreviewImage(url: String) {
+    val context = LocalContext.current
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     var failed by remember(url) { mutableStateOf(false) }
     LaunchedEffect(url) {
         if (bitmap != null) return@LaunchedEffect
         if (url.isBlank()) { failed = true; return@LaunchedEffect }
         try {
-            bitmap = HomeVehicleImageCache.load(url)
+            bitmap = HomeVehicleImageCache.load(context, url)
             failed = bitmap == null
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { failed = true }

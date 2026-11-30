@@ -92,7 +92,7 @@ const boundaries = put('HomeSpeedLimitBoundaries.kt',String.raw`package io.githu
 import android.content.Context
 import org.json.JSONObject
 internal class CouiApi : CouiTransport {
- data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false)
+ data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false,val observation:CouiRequestObservation?=null,val sideEffect:Boolean=false)
  override suspend fun execute(request:Request):CouiReply=error("真实网络被禁用：必须注入离线 CouiTransport")
 }
 internal object BuildConfig {const val DEBUG=true}
@@ -114,7 +114,31 @@ internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<C
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
 internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
-internal object NativeStore {class Session; fun snapshot(c:Context)=Session(); fun updateSessionV2(c:Context,doc:JSONObject){}}
+internal object NativeStore {
+ class Session(val accountId:String="",val token:String="",val uid:String="",val vin:String="",val vehicleAccountId:String="",val vehicleToken:String="",val vehicleUid:String="")
+ private val sessions=java.util.IdentityHashMap<Context,JSONObject>()
+ private fun document(c:Context)=sessions[c]?:JSONObject()
+ fun updateSessionV2(c:Context,doc:JSONObject){sessions[c]=JSONObject(doc.toString())}
+ fun snapshot(c:Context):Session {val d=document(c);return Session(d.optString("accountId"),d.optString("token"),d.optString("uid"),d.optString("vin"),d.optString("vehicleAccountId"),d.optString("vehicleToken"),d.optString("vehicleUid"))}
+ fun vehicleSession(c:Context,vin:String):Session? {
+  val d=document(c);val rows=d.optJSONArray("vehicles")?:return null
+  for(i in 0 until rows.length()){val r=rows.getJSONObject(i)
+   if(r.optString("vin")==vin && CouiAccountRetention.vehicleAllowed(c,r.optString("accountId"),r.optString("token"),r.optString("uid"),vin))
+    return Session(d.optString("accountId"),d.optString("token"),d.optString("uid"),vin,r.optString("accountId"),r.optString("token"),r.optString("uid"))
+  };return null
+ }
+ // No native history queues run in this fixture; execute the retention operation synchronously.
+ fun <T> retentionLocked(c:Context,operation:java.util.concurrent.Callable<T>):T=operation.call()
+ fun revokeRemovedAccount(c:Context,id:String){
+  val d=JSONObject(document(c).toString());val selected=d.optString("accountId")==id
+  if(selected)d.put("accountId","coui_empty").put("token","").put("uid","")
+  val rows=d.optJSONArray("vehicles")?:org.json.JSONArray();val kept=org.json.JSONArray()
+  for(i in 0 until rows.length()){val r=rows.getJSONObject(i);if(r.optString("accountId")!=id)kept.put(r)}
+  d.put("vehicles",kept)
+  if(selected || d.optString("vehicleAccountId")==id)d.put("vin","").put("vehicleAccountId","").put("vehicleToken","").put("vehicleUid","")
+  sessions[c]=d
+ }
+}
 internal object AccountPool {const val KEY="fixture_accounts"}
 internal object PanelStore {
  data class ReadState(val available:Boolean,val value:String?)
@@ -123,12 +147,13 @@ internal object PanelStore {
  fun get(c:Context,key:String):String?=docs[c]?.get(key)
  fun put(c:Context,key:String,value:String):Boolean {docs.getOrPut(c){mutableMapOf()}[key]=value;return true}
 }
-internal object AppLog {fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}}
+internal object AppLog {class Scope;fun account(c:Context,id:String,label:String,source:String)=Scope();fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}}
+internal object CouiNetworkLog {fun request(scope:AppLog.Scope,endpoint:CouiEndpoint)=object:CouiRequestObservation{}}
 internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:Int)=n in 0..255}
 `);
 const capturedIdentity = put('HomeSpeedLimitCapturedIdentity.kt', 'package io.github.lswlc33.zeehowebnext\n\n' + homeIdentity.replace('private fun homeIdentity', 'internal fun speedLimitCapturedIdentity'));
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
-const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountNamePolicy.kt',
+const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiAccountNamePolicy.kt',
  'CouiRepository.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},

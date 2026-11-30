@@ -11,6 +11,9 @@ import io.github.suqi8.coui.kmp.theme.lightColorScheme
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
 
+// 未保存主题色时复用青色预设；读取默认值不写回或替换用户已选颜色。
+internal const val DEFAULT_COUI_ACCENT = "cyan"
+
 /**
  * 取色来源与莫奈开关独立：关闭时只覆盖强调色，保留 COUI 普通明暗色板。
  * 开启时预设色使用官方 TonalSpot；系统色直接复用进程缓存，避免库在没有
@@ -71,6 +74,7 @@ private fun accentBaseColors(base: Colors, accent: Color): Colors {
 
 /** 主题色预设；根层由 COUI 生成对应的强调色槽位。 */
 internal fun accentColor(key: String): Color = when (key) {
+    "blue" -> Color(0xFF3B82F6)
     "cyan" -> Color(0xFF06B6D4)
     "teal" -> Color(0xFF14B8A6)
     "green" -> Color(0xFF22C55E)
@@ -80,5 +84,5 @@ internal fun accentColor(key: String): Color = when (key) {
     "red" -> Color(0xFFEF4444)
     "pink" -> Color(0xFFEC4899)
     "purple" -> Color(0xFF8B5CF6)
-    else -> Color(0xFF3B82F6)
+    else -> accentColor(DEFAULT_COUI_ACCENT)
 }

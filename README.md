@@ -38,7 +38,7 @@
 
 ## 开源依赖
 
-下表列出 Gradle 中直接声明的主要开源构建工具和应用/共享模块依赖。传递依赖、测试专用依赖和 Android SDK 未逐项展开。所列上游项目采用 Apache License 2.0；分发时仍须保留相应声明并遵守许可证条款。
+下表列出 Gradle 中直接声明的主要开源构建工具、应用/共享模块依赖，以及随 APK 内置的浏览器运行时。传递依赖、测试专用依赖和 Android SDK 未逐项展开。分发时须保留相应许可证、NOTICE 和版权声明；完整证据另随安装包提供。
 
 | 项目 | 用途 | 声明版本 | 范围 | 许可证 |
 |---|---|---:|---|---|
@@ -51,12 +51,16 @@
 | [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务与并发 | 1.11.0 | 运行时 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt) |
 | [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | 共享数据的 JSON 编解码 | 1.12.0 | 运行时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Ktor](https://github.com/ktorio/ktor) | 共享模块 HTTP 客户端及 JVM OkHttp 引擎 | 3.6.1 | 运行时 | [Apache-2.0](https://github.com/ktorio/ktor/blob/3.6.1/LICENSE) |
+| [model-viewer](https://github.com/google/model-viewer/tree/v4.0.0) | 首页车辆 3D 完整 UMD，含上游打包依赖 | 4.0.0 | 运行时（APK 浏览器资源） | Apache-2.0；内嵌依赖另含 MIT、BSD-3-Clause |
+| [Draco](https://github.com/google/draco/tree/1.5.6) | 几何解码器（JS fallback / WASM） | 1.5.6 | 运行时（按模型需要加载） | Apache-2.0（完整上游声明随包保留） |
+| [Basis Universal](https://github.com/BinomialLLC/basis_universal/tree/ba1c3e4) | KTX2 纹理转码器（JS / WASM） | 2021-04-15-ba1c3e4 | 运行时（按模型需要加载） | Apache-2.0 |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/v0.18) | 可选 Meshopt 几何解码器（classic script） | 0.18.1 | 运行时（宿主显式配置） | MIT |
 
 外设家族识别及部分只读协议移植自麻衣 BMS（maibms / ant_bms_open，Copyright © 2026 lswlc33），采用 MIT 许可证；属于适配源码，不是新增 Gradle 依赖。完整许可随 APK 的 `assets/third-party-notices/maibms-MIT.txt` 分发。
 
 `native-shared` 是本项目维护的共享业务模块，不是第三方库。发布安装包时还应检查最终 APK 的完整依赖及许可证声明；上表不是传递依赖的完整 SBOM。
 
-APK 的 `assets/third-party-notices/` 附带按实际 `releaseRuntimeClasspath` 核对的运行时依赖清单、许可证、NOTICE 和版权材料。维护者可用 `tools/coui-third-party-notices.init.gradle` 导出当前依赖，再用 `tools/coui-third-party-notices.mjs check --runtime <导出文件> --apk <安装包>` 核对清单与实际包内容；变更依赖后需重新取证和复核，不能沿用旧清单。
+APK 的 `assets/third-party-notices/` 附带按实际 `releaseRuntimeClasspath` 核对的运行时依赖清单、许可证、NOTICE 和版权材料；独立的 [浏览器资源清单](app-shell/webnext/src/main/assets/third-party-notices/vehicle-viewer-assets.json) 记录本地 3D 运行时、内嵌依赖、原文来源和 SHA-256，不计入 Maven 组件数量。宿主静态属性、固定资源路径和版本取证见 [3D 运行时维护说明](docs/vehicle-viewer-runtime.md)。维护者可用 [Gradle 导出脚本](tools/coui-third-party-notices.init.gradle) 导出当前依赖，再执行 `node tools/coui-third-party-notices.mjs check --runtime <导出文件> --apk <安装包>` 核对清单与实际包内容；`node tools/vehicle-viewer-assets.mjs` 可离线检查浏览器资源哈希、格式及解码器初始化。变更依赖后需重新取证和复核，不能沿用旧清单。
 
 ## 项目与许可
 

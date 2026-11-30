@@ -1,0 +1,208 @@
+package io.github.lswlc33.zeehowebnext
+
+import android.content.Context
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
+/**
+ * Public remote vehicle art only. Call on IO / WebView background threads.
+ * Every hit hashes and validates the complete file before returning it. Open/read the returned
+ * File promptly: this File-only API cannot express a lifetime lease. LRU protects each delivery
+ * for two minutes; an already-open Android file descriptor survives later unlinking. A consumer
+ * retaining a path longer than that must call cached/file again before opening it.
+ */
+internal object CouiVehicleAssetCache {
+    enum class Kind { Image, Model, Resource }
+
+    private val stores = ConcurrentHashMap<String, VehicleAssetDiskCache>()
+
+    fun file(context: Context, rawUrl: String, kind: Kind): File? = safely {
+        store(context).file(rawUrl, VehicleAssetKind.valueOf(kind.name))
+    }
+
+    /** Disk only; does not resolve DNS or download. Invalid entries are removed. */
+    fun cached(context: Context, rawUrl: String, kind: Kind): File? = safely {
+        store(context).cached(rawUrl, VehicleAssetKind.valueOf(kind.name))
+    }
+
+    /** Managed decoder rejection. Does not delete an in-flight generation. */
+    fun invalidate(context: Context, rawUrl: String, kind: Kind, expectedFile: File? = null): Boolean = try {
+        store(context).invalidate(rawUrl, VehicleAssetKind.valueOf(kind.name), expectedFile)
+    } catch (_: Exception) { false }
+
+    private fun store(context: Context): VehicleAssetDiskCache {
+        val directory = File(context.filesDir, "vehicle-art-cache").canonicalFile
+        return stores.getOrPut(directory.path) { VehicleAssetDiskCache(directory, VehicleAssetHttps::open) }
+    }
+
+    private inline fun safely(block: () -> File?): File? = try { block() } catch (_: Exception) { null }
+}
+
+/**
+ * A small, deliberately strict HTTP/1.1 reader. Direct sockets avoid process-wide CookieHandler,
+ * Authenticator and proxy credentials. DNS is resolved once; ALL answers must be public, and the
+ * actual TCP connection uses that checked InetAddress. Normal platform trust, hostname checking
+ * and SNI remain enabled. No redirects, cookies, authorization, URL logs or account headers.
+ */
+private object VehicleAssetHttps {
+    fun open(rawUrl: String): VehicleAssetResponse {
+        val target = VehicleAssetUrls.parse(rawUrl) ?: error("asset_url")
+        val hostname = target.host.removePrefix("[").removeSuffix("]")
+        val journal = NetworkHttp.start("vehicle_asset_cache", "GET")
+        var socket: Socket? = null
+        try {
+            journal.executing()
+            val addresses = InetAddress.getAllByName(hostname)
+            require(addresses.isNotEmpty() && addresses.all(VehicleAssetUrls::isPublic)) { "asset_dns" }
+            // Prefer the platform's first DNS answer; failures return null rather than widening policy.
+            val tcp = Socket()
+            socket = tcp
+            tcp.connect(InetSocketAddress(addresses.first(), 443), 7_000)
+            tcp.soTimeout = 7_000
+            val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                .createSocket(tcp, hostname, 443, true) as SSLSocket
+            socket = tls
+            tls.soTimeout = 7_000
+            val parameters = tls.sslParameters
+            parameters.endpointIdentificationAlgorithm = "HTTPS"
+            if (!hostname.contains(':') && !hostname.all { it.isDigit() || it == '.' }) {
+                parameters.serverNames = listOf(SNIHostName(hostname))
+            }
+            tls.sslParameters = parameters
+            tls.startHandshake()
+            val host = if (hostname.contains(':')) "[$hostname]" else hostname
+            val requestTarget = target.rawPath.ifEmpty { "/" } + (target.rawQuery?.let { "?$it" } ?: "")
+            journal.sent()
+            val request = "GET $requestTarget HTTP/1.1\r\nHost: $host\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+            tls.outputStream.write(request.toByteArray(Charsets.US_ASCII))
+            tls.outputStream.flush()
+            val input = BufferedInputStream(tls.inputStream, 32 * 1024)
+            val headers = VehicleAssetHttpHeaders.read(input)
+            journal.headers(headers.status)
+            require(headers.status == 200) { "asset_status" } // Includes every 3xx: never followed.
+            val body = VehicleAssetHttpBody(input, headers.length, headers.chunked)
+            val owned = tls
+            return VehicleAssetResponse(headers.mime, headers.length, body) {
+                try { owned.close() } finally {
+                    if (body.complete) journal.complete("", false, true) else journal.failed("asset_body")
+                }
+            }
+        } catch (failure: Exception) {
+            runCatching { socket?.close() }
+            if (Thread.currentThread().isInterrupted) journal.cancelled() else journal.failed("asset_transport")
+            throw failure
+        }
+    }
+}
+
+/** Internal framing seam is tested offline; it cannot replace the production URL/DNS/TLS checks. */
+internal data class VehicleAssetHttpHeaders(val status: Int, val mime: String, val length: Long?, val chunked: Boolean) {
+    companion object {
+        fun read(input: InputStream): VehicleAssetHttpHeaders {
+            val statusLine = line(input)
+            require(Regex("HTTP/1\\.[01] [0-9]{3}(?: .*|)").matches(statusLine)) { "asset_http" }
+            val status = statusLine.substring(9, 12).toInt()
+            val fields = mutableMapOf<String, String>()
+            var total = statusLine.length
+            while (true) {
+                val row = line(input)
+                total += row.length + 2
+                require(total <= 32 * 1024 && fields.size <= 100) { "asset_headers" }
+                if (row.isEmpty()) break
+                val colon = row.indexOf(':')
+                require(colon > 0) { "asset_header" }
+                val name = row.substring(0, colon).lowercase(Locale.ROOT)
+                require(name.isNotEmpty() && name.all { it.isLetterOrDigit() || it in "!#$%&'*+-.^_|~" }) { "asset_header" }
+                val value = row.substring(colon + 1).trim()
+                require(value.all { it == '\t' || it.code in 32..126 }) { "asset_header" }
+                // Reject ambiguous framing, MIME and encoding; irrelevant repeated headers are ignored.
+                if (name in setOf("content-length", "transfer-encoding", "content-type", "content-encoding")) {
+                    require(fields.put(name, value) == null) { "asset_duplicate_header" }
+                } else if (name !in fields) fields[name] = value
+            }
+            val lengthText = fields["content-length"]
+            val length = lengthText?.let {
+                require(it.isNotEmpty() && it.all(Char::isDigit)) { "asset_length" }
+                it.toLong().also { value -> require(value > 0 && value <= VehicleAssetKind.Model.limit) { "asset_length" } }
+            }
+            val transfer = fields["transfer-encoding"]?.lowercase(Locale.ROOT)
+            require(transfer == null || transfer == "chunked") { "asset_transfer" }
+            require(transfer == null || length == null) { "asset_framing" }
+            require(length != null || transfer == "chunked") { "asset_unframed" }
+            require(fields["content-encoding"]?.lowercase(Locale.ROOT).let { it == null || it == "identity" }) { "asset_encoding" }
+            val mime = fields["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            require(mime.isNotEmpty() && mime.length <= 128) { "asset_mime" }
+            return VehicleAssetHttpHeaders(status, mime, length, transfer == "chunked")
+        }
+
+        internal fun line(input: InputStream): String {
+            val result = StringBuilder()
+            while (result.length <= 8192) {
+                val next = input.read()
+                require(next >= 0) { "asset_truncated_header" }
+                if (next == 13) { require(input.read() == 10) { "asset_crlf" }; return result.toString() }
+                require(next == 9 || next in 32..126) { "asset_header_char" }
+                result.append(next.toChar())
+            }
+            error("asset_header_limit")
+        }
+    }
+}
+
+internal class VehicleAssetHttpBody(
+    private val input: InputStream,
+    length: Long?,
+    private val chunked: Boolean,
+) : InputStream() {
+    private var remaining = length ?: 0L
+    private var needChunk = chunked
+    private var needCrlf = false
+    var complete = false
+        private set
+
+    override fun read(): Int {
+        val byte = ByteArray(1)
+        return if (read(byte, 0, 1) < 0) -1 else byte[0].toInt() and 255
+    }
+
+    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+        require(offset >= 0 && length >= 0 && offset <= bytes.size - length)
+        if (length == 0) return 0
+        if (complete) return -1
+        if (chunked && remaining == 0L && needChunk) {
+            if (needCrlf) require(input.read() == 13 && input.read() == 10) { "asset_chunk_crlf" }
+            val line = VehicleAssetHttpHeaders.line(input)
+            val size = line.substringBefore(';')
+            require(size.length in 1..8 && size.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' }) { "asset_chunk" }
+            remaining = size.toLong(16)
+            require(remaining <= VehicleAssetKind.Model.limit) { "asset_chunk_limit" }
+            if (remaining == 0L) {
+                var trailerBytes = 0
+                while (true) {
+                    val trailer = VehicleAssetHttpHeaders.line(input)
+                    trailerBytes += trailer.length + 2
+                    require(trailerBytes <= 8192) { "asset_trailer" }
+                    if (trailer.isEmpty()) break
+                    require(trailer.indexOf(':') > 0 && !trailer.startsWith(' ') && !trailer.startsWith('\t')) { "asset_trailer" }
+                }
+                complete = true
+                return -1
+            }
+            needCrlf = true
+        }
+        if (!chunked && remaining == 0L) { complete = true; return -1 }
+        val read = input.read(bytes, offset, minOf(length.toLong(), remaining).toInt())
+        require(read > 0) { "asset_truncated_body" }
+        remaining -= read
+        return read
+    }
+}

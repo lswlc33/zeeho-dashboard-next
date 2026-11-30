@@ -1,0 +1,340 @@
+{
+  "schema": 1,
+  "runtimeVersion": "4.0.0",
+  "scope": "Vendored browser runtime assets, separate from Gradle releaseRuntimeClasspath. Does not claim to be a complete APK/build-tool/platform SBOM.",
+  "resources": [
+    {
+      "path": "vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.js",
+      "bytes": 62337,
+      "sha256": "48a0ef319a28bf0224ee88ded34f74eaf97c175bba9eb18b47fb9720510ad6c4",
+      "mimeType": "application/javascript",
+      "component": "basis-universal",
+      "version": "2021-04-15-ba1c3e4",
+      "sourceUrl": "https://www.gstatic.com/basis-universal/versioned/2021-04-15-ba1c3e4/basis_transcoder.js"
+    },
+    {
+      "path": "vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.wasm",
+      "bytes": 499935,
+      "sha256": "79ae97d781e10a566659c689b7bb1de91726453f55f9f5e3bcc07a4e3904070f",
+      "mimeType": "application/wasm",
+      "component": "basis-universal",
+      "version": "2021-04-15-ba1c3e4",
+      "sourceUrl": "https://www.gstatic.com/basis-universal/versioned/2021-04-15-ba1c3e4/basis_transcoder.wasm"
+    },
+    {
+      "path": "vehicle-viewer/draco/1.5.6/draco_decoder.js",
+      "bytes": 719410,
+      "sha256": "30e4d486fa020737af10e3c56197693e5b904bdc05b8bfa5d7b06751dec6da04",
+      "mimeType": "application/javascript",
+      "component": "draco",
+      "version": "1.5.6",
+      "sourceUrl": "https://www.gstatic.com/draco/versioned/decoders/1.5.6/draco_decoder.js"
+    },
+    {
+      "path": "vehicle-viewer/draco/1.5.6/draco_decoder.wasm",
+      "bytes": 285747,
+      "sha256": "c55a594e8ffd18426d36b27fea9618af3df5e173640a3e56d46f09d76f0574f2",
+      "mimeType": "application/wasm",
+      "component": "draco",
+      "version": "1.5.6",
+      "sourceUrl": "https://www.gstatic.com/draco/versioned/decoders/1.5.6/draco_decoder.wasm"
+    },
+    {
+      "path": "vehicle-viewer/draco/1.5.6/draco_wasm_wrapper.js",
+      "bytes": 58763,
+      "sha256": "e8049906ef3f8f75d3456c22a3f31bfdfe5b5b5bd09ccdec613b9e9a49d554d8",
+      "mimeType": "application/javascript",
+      "component": "draco",
+      "version": "1.5.6",
+      "sourceUrl": "https://www.gstatic.com/draco/versioned/decoders/1.5.6/draco_wasm_wrapper.js"
+    },
+    {
+      "path": "vehicle-viewer/meshopt/0.18.1/meshopt_decoder.js",
+      "bytes": 23379,
+      "sha256": "f7708c9ceac239221a0b356f5d6fc597ec004aca255b3f21d87b0ba87339f5f4",
+      "mimeType": "application/javascript",
+      "component": "meshoptimizer",
+      "version": "0.18.1",
+      "sourceUrl": "https://registry.npmjs.org/meshoptimizer/-/meshoptimizer-0.18.1.tgz",
+      "archiveEntry": "package/meshopt_decoder.js"
+    },
+    {
+      "path": "vehicle-viewer/model-viewer-umd.min.js",
+      "bytes": 956456,
+      "sha256": "b976392eabff7e3a3e57601cb5eefdfde9ba568ce480e485506d7aba84e93e2f",
+      "mimeType": "application/javascript",
+      "component": "model-viewer",
+      "version": "4.0.0",
+      "sourceUrl": "https://registry.npmjs.org/@google/model-viewer/-/model-viewer-4.0.0.tgz",
+      "archiveEntry": "package/dist/model-viewer-umd.min.js",
+      "equivalentUrl": "https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer-umd.min.js",
+      "cdnByteComparison": "equal"
+    }
+  ],
+  "documents": [
+    {
+      "path": "third-party-notices/vehicle-viewer/basis-ba1c3e4-LICENSE.txt",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "role": "license",
+      "sourceUrl": "https://cdn.jsdelivr.net/gh/BinomialLLC/basis_universal@ba1c3e4/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/draco-1.5.6-LICENSE.txt",
+      "bytes": 13898,
+      "sha256": "d3709b0fb4b8a94bbb1d02b8a2e484f258b0d9c5c5a01f940391f3fe662cd1a4",
+      "role": "license",
+      "sourceUrl": "https://cdn.jsdelivr.net/gh/google/draco@1.5.6/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/fflate-0.8.2-LICENSE.txt",
+      "bytes": 1069,
+      "sha256": "805f6cb28bb8b6d3a0badd83c93bccd9671fa01a3b4b92b7042b0743325ac243",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/fflate/-/fflate-0.8.2.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/gainmap-js-3.0.6-LICENSE.txt",
+      "bytes": 1065,
+      "sha256": "7fb8f722609c6669a9c9a4865e2a86205c7760e7dc7a039b0fb9913c3e62c6cc",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/@monogrid/gainmap-js/-/gainmap-js-3.0.6.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/ktx-parse-0.7.1-LICENSE.txt",
+      "bytes": 1078,
+      "sha256": "79847431f9ecef9cf399085cb863452e71a6dab99738f4f0c1ea06c6484b5692",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/ktx-parse/-/ktx-parse-0.7.1.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/lit-2.8.0-LICENSE.txt",
+      "bytes": 1517,
+      "sha256": "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/lit/-/lit-2.8.0.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/lit-element-3.3.3-LICENSE.txt",
+      "bytes": 1517,
+      "sha256": "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/lit-element/-/lit-element-3.3.3.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/lit-html-2.8.0-LICENSE.txt",
+      "bytes": 1518,
+      "sha256": "2b66f9390afde29edfe4314daff93f01fb182e1178053e228120178987e5db75",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/lit-html/-/lit-html-2.8.0.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/meshoptimizer-0.18.1-LICENSE.txt",
+      "bytes": 1079,
+      "sha256": "063805e3b8e24ceab4c5dea358b03245ee41c31be87cf65c61d836636cb494bb",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/meshoptimizer/-/meshoptimizer-0.18.1.tgz",
+      "archiveEntry": "package/LICENSE.md"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/model-viewer-4.0.0-bundle-NOTICE.txt",
+      "bytes": 29031,
+      "sha256": "adadd20859d2acea55b7a36d60285b963604e8f431053b90313354beb60900d9",
+      "role": "notice",
+      "sourceUrl": "https://registry.npmjs.org/@google/model-viewer/-/model-viewer-4.0.0.tgz",
+      "archiveEntry": "package/dist/model-viewer-umd.min.js",
+      "extraction": "54 original inline license/copyright blocks in original order; added separators only; runtime file unchanged"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/model-viewer-4.0.0-LICENSE.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/model-viewer/-/model-viewer-4.0.0.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/reactive-element-1.6.3-LICENSE.txt",
+      "bytes": 1517,
+      "sha256": "45d31799d0db956cc3eb5469346abbd9b7025babc5ff29fab10d7095da992ef1",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/@lit/reactive-element/-/reactive-element-1.6.3.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/three-0.169.0-LICENSE.txt",
+      "bytes": 1081,
+      "sha256": "4c40a1ef62450b857c3b2aaf294936304cd552d965fbcd9d32d4c5bcf4ba4454",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/three/-/three-0.169.0.tgz",
+      "archiveEntry": "package/LICENSE"
+    },
+    {
+      "path": "third-party-notices/vehicle-viewer/zstddec-0.1.0-LICENSE.txt",
+      "bytes": 2617,
+      "sha256": "8d078b49fc02bd63c1beaf4ddc629a8b48e4ba6a435415408c8209e2a5c3aacf",
+      "role": "license",
+      "sourceUrl": "https://registry.npmjs.org/zstddec/-/zstddec-0.1.0.tgz",
+      "archiveEntry": "package/LICENSE"
+    }
+  ],
+  "components": [
+    {
+      "id": "model-viewer",
+      "version": "4.0.0",
+      "licenseExpression": "Apache-2.0",
+      "upstream": "https://github.com/google/model-viewer",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/model-viewer-4.0.0-LICENSE.txt",
+        "third-party-notices/vehicle-viewer/model-viewer-4.0.0-bundle-NOTICE.txt"
+      ],
+      "scope": "Published full UMD, unchanged; includes the separately attributed embedded libraries below."
+    },
+    {
+      "id": "draco",
+      "version": "1.5.6",
+      "licenseExpression": "Apache-2.0",
+      "upstream": "https://github.com/google/draco/tree/1.5.6",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/draco-1.5.6-LICENSE.txt"
+      ],
+      "scope": "Decoder binaries only; full upstream LICENSE retained including unrelated documentation-license sections."
+    },
+    {
+      "id": "basis-universal",
+      "version": "2021-04-15-ba1c3e4",
+      "licenseExpression": "Apache-2.0",
+      "upstream": "https://github.com/BinomialLLC/basis_universal/tree/ba1c3e4",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/basis-ba1c3e4-LICENSE.txt"
+      ],
+      "scope": "Exact model-viewer 4.0.0 default KTX2 transcoder build; no Lottie decoder is bundled."
+    },
+    {
+      "id": "meshoptimizer",
+      "version": "0.18.1",
+      "licenseExpression": "MIT",
+      "upstream": "https://github.com/zeux/meshoptimizer/tree/v0.18",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/meshoptimizer-0.18.1-LICENSE.txt"
+      ],
+      "scope": "Optional decoder, newly pinned to official npm 0.18.1; model-viewer 4.0.0 has no default Meshopt URL. This is not byte-identical to the separate Three.js ESM copy and is not represented as such."
+    },
+    {
+      "id": "three",
+      "version": "0.169.0",
+      "licenseExpression": "MIT",
+      "upstream": "https://github.com/mrdoob/three",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/three-0.169.0-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    },
+    {
+      "id": "lit",
+      "version": "2.8.0",
+      "licenseExpression": "BSD-3-Clause",
+      "upstream": "https://github.com/lit/lit",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/lit-2.8.0-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    },
+    {
+      "id": "lit-element",
+      "version": "3.3.3",
+      "licenseExpression": "BSD-3-Clause",
+      "upstream": "https://github.com/lit/lit",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/lit-element-3.3.3-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    },
+    {
+      "id": "lit-html",
+      "version": "2.8.0",
+      "licenseExpression": "BSD-3-Clause",
+      "upstream": "https://github.com/lit/lit",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/lit-html-2.8.0-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    },
+    {
+      "id": "@lit/reactive-element",
+      "version": "1.6.3",
+      "licenseExpression": "BSD-3-Clause",
+      "upstream": "https://github.com/lit/lit",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/reactive-element-1.6.3-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    },
+    {
+      "id": "@monogrid/gainmap-js",
+      "version": "3.0.6",
+      "licenseExpression": "MIT",
+      "upstream": "https://github.com/MONOGRID/gainmap-js",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/gainmap-js-3.0.6-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    },
+    {
+      "id": "ktx-parse",
+      "version": "0.7.1",
+      "licenseExpression": "MIT",
+      "upstream": "https://github.com/donmccurdy/ktx-parse",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/ktx-parse-0.7.1-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    },
+    {
+      "id": "zstddec",
+      "version": "0.1.0",
+      "licenseExpression": "MIT AND BSD-3-Clause",
+      "upstream": "https://github.com/donmccurdy/zstddec",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/zstddec-0.1.0-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    },
+    {
+      "id": "fflate",
+      "version": "0.8.2",
+      "licenseExpression": "MIT",
+      "upstream": "https://github.com/101arrowz/fflate",
+      "documentPaths": [
+        "third-party-notices/vehicle-viewer/fflate-0.8.2-LICENSE.txt"
+      ],
+      "scope": "Embedded in the unchanged full UMD; no separate runtime script needed. Sources identified from official source map / fixed upstream dependency lock; helper versions from bundled source headers / embedded WASM."
+    }
+  ],
+  "provenance": {
+    "modelViewerNpmIntegrity": "sha512-hf4mixP178gGtvWQq97a0uULr7k98BwJGRU3lvt12XnurOdLmZA/RPdW4tPsINNNQxZvmvQsjud4lZWre6WGNw==",
+    "modelViewerTarballSha256": "f00f50081aaa5ea094c405f5ec29df38e175a4665e1b63242d174fb1e2358e13",
+    "modelViewerGitHead": "a54cc246f70bb9d47c94ddd544a743649793257f",
+    "sourceMapSha256": "43f86d0e39984945cb1e0ae137602e2e34cc7df98c206cfd34b409b3d9fbd206",
+    "upstreamLockUrl": "https://raw.githubusercontent.com/google/model-viewer/a54cc246f70bb9d47c94ddd544a743649793257f/package-lock.json",
+    "upstreamLockSha256": "b1051162d9cadbe4708dcdf2f59de097d1610ed6ea5668f288483c92939d2c6c",
+    "loadingSourceUrl": "https://raw.githubusercontent.com/google/model-viewer/a54cc246f70bb9d47c94ddd544a743649793257f/packages/model-viewer/src/features/loading.ts",
+    "meshoptExampleUrl": "https://raw.githubusercontent.com/google/model-viewer/a54cc246f70bb9d47c94ddd544a743649793257f/packages/modelviewer.dev/examples/loading/index.html",
+    "meshoptVersionNote": "Upstream example is unversioned; model-viewer has no default Meshopt version. Chose fixed official npm 0.18.1 classic-script decoder in the 0.18 generation used by Three r169, not latest or ESM.",
+    "meshoptNpmIntegrity": "sha512-ZhoIoL7TNV4s5B6+rx5mC//fw8/POGyNxS/DZyCJeiZ12ScLfVwRE/GfsxwiTkMYYD5DmK2/JXnEVXqL4rF+Sw==",
+    "embeddedNpmIntegrity": {
+      "node_modules/three": "sha512-Ed906MA3dR4TS5riErd4QBsRGPcx+HBDX2O5yYE5GqJeFQTPU+M56Va/f/Oph9X7uZo3W3o4l2ZhBZ6f6qUv0w==",
+      "node_modules/lit": "sha512-4Sc3OFX9QHOJaHbmTMk28SYgVxLN3ePDjg7hofEft2zWlehFL3LiAuapWc4U/kYwMYJSh2hTCPZ6/LIC7ii0MA==",
+      "node_modules/lit-element": "sha512-XbeRxmTHubXENkV4h8RIPyr8lXc+Ff28rkcQzw3G6up2xg5E8Zu1IgOWIwBLEQsu3cOVFqdYwiVi0hv0SlpqUA==",
+      "node_modules/lit-html": "sha512-o9t+MQM3P4y7M7yNzqAyjp7z+mQGa4NS4CxiyLqFPyFWyc4O+nodLrkrxSaCTrla6M5YOLaT3RpbbqjszB5g3Q==",
+      "node_modules/lit/node_modules/@lit/reactive-element": "sha512-QuTgnG52Poic7uM1AN5yJ09QMe0O28e10XzSvWDz02TJiiKee4stsiownEIadWm8nYzyDAyT+gKzUoZmiWQtsQ==",
+      "node_modules/@monogrid/gainmap-js": "sha512-ireqJg7cw0tUn/JePDG8rAL7RyXgUKSDbjYdiygkrnye1WuKGLAWDBwF/ICwCwJ9iZBAF5caU8gSu+c34HLGdQ=="
+    }
+  }
+}

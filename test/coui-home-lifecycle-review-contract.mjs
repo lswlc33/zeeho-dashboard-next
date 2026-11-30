@@ -152,10 +152,14 @@ ${scanner}
 ${declaration(projection, 'internal fun couiWidgetIdentityMatches(')}
 `));
   const boundaryPath = path.join(temp, 'AccountNameBoundaries.kt');
-  const native = declaration(base['WidgetNearbyBoundary.kt'], 'internal object NativeStore {')
-    .replace(/\}$/, ' fun updateSessionV2(c:Context,doc:JSONObject){}\n}');
   let boundary = readFileSync(boundaryPath, 'utf8');
   const originalNative = declaration(boundary, 'internal object NativeStore {');
+  // Keep account-fixture V2 documents, owner routes and retention APIs per Context.
+  // Widget active-session/receipt hooks remain available for Nearby assertions.
+  const accountNativeStart = originalNative.indexOf('private val sessions=');
+  assert.ok(accountNativeStart >= 0, 'Missing account-fixture NativeStore document boundary');
+  const native = declaration(base['WidgetNearbyBoundary.kt'], 'internal object NativeStore {')
+    .replace(/\}$/, originalNative.slice(accountNativeStart, -1) + '\n}');
   boundary = boundary.replace(originalNative, native);
   const resourceKeys = [...new Set([...adapters(home).matchAll(/R\.string\.(\w+)/g)].map(match => match[1]))];
   boundary = boundary.replace('const val coui_no_data=2', 'const val coui_no_data=2;' +

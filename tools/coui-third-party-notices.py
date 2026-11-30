@@ -228,6 +228,81 @@ def base_evidence(out, inventory):
                 read_blob(out, notice)
 
 
+def web_assets(out):
+    """Pinned browser assets are reviewed separately from resolved Maven artifacts."""
+    manifest = load(out / 'vehicle-viewer-assets.json')
+    expected = {
+        'vehicle-viewer/model-viewer-umd.min.js': '4.0.0',
+        'vehicle-viewer/draco/1.5.6/draco_decoder.js': '1.5.6',
+        'vehicle-viewer/draco/1.5.6/draco_wasm_wrapper.js': '1.5.6',
+        'vehicle-viewer/draco/1.5.6/draco_decoder.wasm': '1.5.6',
+        'vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.js': '2021-04-15-ba1c3e4',
+        'vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.wasm': '2021-04-15-ba1c3e4',
+        'vehicle-viewer/meshopt/0.18.1/meshopt_decoder.js': '0.18.1',
+    }
+    if manifest.get('schema') != 1 or manifest.get('runtimeVersion') != '4.0.0':
+        raise ValueError('浏览器资源清单 schema/version 无效')
+    resources = manifest.get('resources', [])
+    if len(resources) != len(expected) or {r['path'] for r in resources} != set(expected):
+        raise ValueError('浏览器运行时资产集合不一致')
+    documents = manifest.get('documents', [])
+    doc_paths = {d['path'] for d in documents}
+    actual_docs = {'third-party-notices/' + p.relative_to(out).as_posix()
+                   for p in (out / 'vehicle-viewer').rglob('*') if p.is_file()}
+    if len(documents) != 14 or len(doc_paths) != len(documents) or doc_paths != actual_docs:
+        raise ValueError('浏览器许可材料集合不一致')
+    for ref in resources + documents:
+        name = ref['path']
+        pattern = r'vehicle-viewer/[A-Za-z0-9_./-]+' if ref in resources else r'third-party-notices/vehicle-viewer/[A-Za-z0-9_.-]+\.txt'
+        if not re.fullmatch(pattern, name) or '..' in name.split('/') or not ref['sourceUrl'].startswith('https://'):
+            raise ValueError('浏览器资源证据路径/来源无效：' + name)
+        source = DEFAULT_OUT.parent / name if ref in resources else out / name.removeprefix('third-party-notices/')
+        body = source.read_bytes()
+        if len(body) != ref['bytes'] or sha(body) != ref['sha256']:
+            raise ValueError('浏览器资源哈希或长度不匹配：' + name)
+        if ref in resources:
+            mime = 'application/wasm' if name.endswith('.wasm') else 'application/javascript'
+            if ref['version'] != expected[name] or ref['mimeType'] != mime:
+                raise ValueError('浏览器资源版本/MIME 无效：' + name)
+        else:
+            body.decode('utf-8-sig')
+    components = manifest.get('components', [])
+    if len(components) != 13 or len({c['id'] for c in components}) != 13:
+        raise ValueError('浏览器组件清单不完整/重复')
+    referenced = set()
+    for component in components:
+        if not component.get('version') or not component.get('licenseExpression') or not component['upstream'].startswith('https://'):
+            raise ValueError('浏览器组件缺少版本/许可/上游证据')
+        refs = set(component.get('documentPaths', []))
+        if not refs or not refs <= doc_paths:
+            raise ValueError('浏览器组件缺少原始许可材料：' + component['id'])
+        referenced.update(refs)
+    if referenced != doc_paths:
+        raise ValueError('浏览器许可材料缺少组件归属')
+    return manifest
+
+
+def web_notices(out):
+    manifest = web_assets(out)
+    lines = ['=' * 78, '本地浏览器运行时 / Vendored browser runtime', '',
+             '此附录记录独立于 Maven 的固定资源；不计入上方 releaseRuntimeClasspath 数量。',
+             'vehicle-viewer-assets.json 保留资源及原始许可文本的版本、来源、长度与 SHA-256。', '']
+    for component in manifest['components']:
+        lines += [component['id'] + '@' + component['version'],
+                  '  许可表达式：' + component['licenseExpression'],
+                  '  上游：' + component['upstream'], '  范围说明：' + component['scope'],
+                  '  许可材料：' + ', '.join(component['documentPaths']), '']
+    for ref in manifest['resources']:
+        lines += ['资源：' + ref['path'], '  版本：' + ref['version'] + '；SHA-256 ' + ref['sha256'],
+                  '  来源：' + ref['sourceUrl'] + ('!/' + ref['archiveEntry'] if 'archiveEntry' in ref else ''), '']
+    for ref in manifest['documents']:
+        lines += ['=' * 78, '完整保留文本：' + ref['path'],
+                  '证据来源：' + ref['sourceUrl'] + ('!/' + ref['archiveEntry'] if 'archiveEntry' in ref else ''),
+                  'SHA-256：' + ref['sha256'], '-' * 78,
+                  (out / ref['path'].removeprefix('third-party-notices/')).read_text('utf-8-sig'), '']
+    return lines
+
+
 def render(inventory, out):
     lines = ['几何面板 / Third-party notices', '',
              '范围：:webnext:releaseRuntimeClasspath 的全部 resolved runtime artifacts（含传递依赖）。',
@@ -268,6 +343,7 @@ def render(inventory, out):
                   '适用组件：' + ', '.join(sorted(entry['users'])),
                   '证据来源：' + ', '.join(sorted(entry['sources'])), '-' * 78,
                   read_blob(out, entry['ref']).decode('utf-8-sig'), '']
+    lines += web_notices(out)
     if inventory['unresolved']:
         lines += ['尚未解析（阻断发布）：', *inventory['unresolved'], '']
     return ('\n'.join(lines) + '\n').encode('utf-8')
@@ -365,6 +441,7 @@ def verify_no_local_paths(out):
 def verify_apk(apk, out):
     prefix = 'assets/third-party-notices/'
     files = {p.relative_to(out).as_posix(): p for p in out.rglob('*') if p.is_file()}
+    browser = web_assets(out)
     with zipfile.ZipFile(apk) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)):
@@ -375,6 +452,15 @@ def verify_apk(apk, out):
         for name, file in files.items():
             if archive.read(prefix + name) != file.read_bytes():
                 raise ValueError('APK 中许可材料字节不同：' + name)
+        browser_prefix = 'assets/vehicle-viewer/'
+        packed_browser = {n for n in names if n.startswith(browser_prefix) and not n.endswith('/')}
+        expected_browser = {'assets/' + r['path'] for r in browser['resources']}
+        if packed_browser != expected_browser:
+            raise ValueError('APK 浏览器运行时资产集合不一致（缺失/陈旧）；需重新构建')
+        for ref in browser['resources']:
+            body = archive.read('assets/' + ref['path'])
+            if len(body) != ref['bytes'] or sha(body) != ref['sha256']:
+                raise ValueError('APK 浏览器资源哈希或长度不匹配：' + ref['path'])
 
 
 def main():
@@ -412,6 +498,7 @@ def main():
                       'thirdPartyComponents': sum(c['kind'] == 'third-party' for c in expected['components']),
                       'firstPartyComponents': sum(c['kind'] == 'first-party' for c in expected['components']),
                       'runtimeVerified': bool(args.runtime), 'apkVerified': bool(args.apk),
+                      'vendoredBrowserResources': 7,
                       'unresolved': expected['unresolved']}, ensure_ascii=False, indent=2))
     return 0 if expected['status'] == 'complete' else 1
 

@@ -1832,12 +1832,13 @@ private fun MarketThumb(
     modifier: Modifier = Modifier,
     description: String? = null,
 ) {
+    val context = LocalContext.current
     var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
     var failed by remember(url) { mutableStateOf(false) }
     LaunchedEffect(url) {
         if (url.isBlank()) { failed = true; return@LaunchedEffect }
         if (bitmap == null) {
-            val loaded = runCatching { HomeVehicleImageCache.load(url) }.getOrNull()
+            val loaded = runCatching { HomeVehicleImageCache.load(context, url) }.getOrNull()
             bitmap = loaded
             failed = loaded == null
         }

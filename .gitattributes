@@ -1,3 +1,4 @@
 # 上游许可和 POM 是按 SHA-256 复核的原始字节；跨平台检出不得转换换行。
 # 原文自带的空白保持不变，业务源码仍使用常规空白检查。
 app-shell/webnext/src/main/assets/third-party-notices/** -text -whitespace
+app-shell/webnext/src/main/assets/vehicle-viewer/** -text -whitespace

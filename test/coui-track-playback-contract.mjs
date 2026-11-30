@@ -29,9 +29,12 @@ const temp = mkdtempSync(path.join(tmpdir(),'coui-track-playback-contract-'));
 const classes = path.join(temp,'classes'); mkdirSync(classes);
 const source = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiRideTrackPolicy.kt');
 const contract = path.join(root,'test/CouiRideTrackContract.kt');
+const followSource = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiRideTrackFollowPolicy.kt');
+const followContract = path.join(root,'test/CouiRideTrackFollowContract.kt');
 const commands = [
-  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations,coroutines].join(path.delimiter),'-d',classes,source,contract] },
+  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations,coroutines].join(path.delimiter),'-d',classes,source,followSource,contract,followContract] },
   { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,std,coroutines].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiRideTrackContractKt'] },
+  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,std,coroutines].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiRideTrackFollowContractKt'] },
 ];
 if (process.argv[2] === '--prepare') {
   assert.ok(process.argv[3], 'Provide the command manifest path');
@@ -73,6 +76,10 @@ assert.match(player,/Lifecycle\.State\.RESUMED/);
 assert.match(player,/if \(!resumed\) playing = false/);
 assert.match(player,/RideTrackPolicy\.advance\(startMs, now - started, activeRate, track\.endMs\)/);
 assert.match(player,/playing = false\s*cursorMs = RideTrackPolicy\.seek/);
+const seekChange = player.slice(player.indexOf('SliderPreference(value = progress'),player.indexOf('valueRange = 0f..1f'));
+assert.match(seekChange,/onValueChange = \{\s*if \(track\.playable && resumed && current\.value\(\)\)/);
+assert.match(seekChange,/replayEpoch\+\+\s*playing = false\s*cursorMs = RideTrackPolicy\.seek[\s\S]*?viewport = RideTrackFollowPolicy\.onSeek\(view, RideTrackPolicy\.frame\(track, cursorMs\),\s*size\.width, size\.height\)/);
+assert.doesNotMatch(seekChange,/onValueChangeFinished|LaunchedEffect|mapGestureActive|followAfterMs|RideTrackPolicy\.(?:parse|fit|bounds)/);
 assert.match(map,/LaunchedEffect\(provider, dark, retry\) \{[\s\S]*?collectTileRequests\(snapshotFlow \{ requestedKeys\.value \}\)/);
 assert.doesNotMatch(map,/LaunchedEffect\(view|collectLatest/);
 assert.doesNotMatch(map,/cursorMs|withFrameNanos/);

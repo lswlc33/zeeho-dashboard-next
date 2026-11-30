@@ -270,9 +270,9 @@ internal object CouiVehicleStyle {
             if (file3d != null) {
                 return Style(
                     use3d = true,
-                    picUrl = "",
+                    picUrl = officialPic,
                     modelUrl = CouiVehicleArtStore.localUrlFor(vin, channel3d = true),
-                    localPicFile = null,
+                    localPicFile = CouiVehicleArtStore.stream(context, vin, channel3d = false),
                     source = Source.Custom,
                     channel = Channel.Model3d,
                     name = choice.customName.ifBlank { FALLBACK_CUSTOM_NAME },
@@ -305,7 +305,7 @@ internal object CouiVehicleStyle {
         if (want3d && usableModelAddress(url)) {
             return Style(
                 use3d = true,
-                picUrl = "",
+                picUrl = officialPic,
                 modelUrl = url,
                 localPicFile = null,
                 source = Source.Repo,
@@ -347,7 +347,7 @@ internal object CouiVehicleStyle {
         if (wants3d) {
             return Style(
                 use3d = true,
-                picUrl = "",
+                picUrl = officialPic,
                 modelUrl = official3d,
                 localPicFile = null,
                 source = Source.Official,

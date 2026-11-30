@@ -77,7 +77,7 @@ internal suspend fun syncCouiWidgetCar(
                     var sample = 1
                     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1280) sample *= 2
                     BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
-                } else HomeVehicleImageCache.load(style.picUrl)
+                } else HomeVehicleImageCache.load(app, style.picUrl)
                 if (image == null) "" else withContext(Dispatchers.IO) {
                     try {
                         val scale = minOf(1f, 420f / image.width, 280f / image.height)

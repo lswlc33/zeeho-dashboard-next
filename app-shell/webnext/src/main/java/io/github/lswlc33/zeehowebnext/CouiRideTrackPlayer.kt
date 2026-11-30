@@ -272,9 +272,16 @@ internal fun CouiRideTrackPlayer(
                         CardListGroup {
                             item {
                                 SliderPreference(value = progress, onValueChange = {
-                                    replayEpoch++
-                                    playing = false
-                                    cursorMs = RideTrackPolicy.seek(track, it)
+                                    if (track.playable && resumed && current.value()) {
+                                        replayEpoch++
+                                        playing = false
+                                        cursorMs = RideTrackPolicy.seek(track, it)
+                                        // Follow every drag update, even while paused or after a map gesture.
+                                        viewport?.let { view ->
+                                            viewport = RideTrackFollowPolicy.onSeek(view, RideTrackPolicy.frame(track, cursorMs),
+                                                size.width, size.height)
+                                        }
+                                    }
                                 }, title = stringResource(R.string.ctr_progress),
                                     valueText = stringResource(R.string.ctr_elapsed, rideTrackElapsed(cursorMs - track.startMs), rideTrackElapsed(track.durationMs)),
                                     valueRange = 0f..1f, enabled = track.playable && resumed)
