@@ -2,13 +2,20 @@ package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +60,40 @@ internal fun ae5iMeterVehicle(state: CouiState): Boolean {
     return !state.demo && !vehicle.isSharedVehicle() && model.trim().equals("AE5I", ignoreCase = true)
 }
 
+private fun meterHotspot(context: Context): Network? {
+    val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
+    val address = InetAddress.getByName(METER_HOST)
+    return manager.allNetworks.singleOrNull { network ->
+        val caps = manager.getNetworkCapabilities(network)
+        val link = manager.getLinkProperties(network)
+        caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) && link != null &&
+            link.linkAddresses.any { localAddress(it.address, it.prefixLength, address) } &&
+            link.routes.any { it.isDefaultRoute && it.gateway == address }
+    }
+}
+
+@Composable
+internal fun observeMeterHotspot(context: Context, enabled: Boolean): Network? {
+    var hotspot by remember(context, enabled) { mutableStateOf<Network?>(null) }
+    if (enabled) DisposableEffect(context) {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+                hotspot = meterHotspot(context)
+            }
+            override fun onLost(network: Network) {
+                hotspot = meterHotspot(context)?.takeUnless { it == network }
+            }
+        }
+        manager?.registerNetworkCallback(NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback, Handler(Looper.getMainLooper()))
+        hotspot = meterHotspot(context)
+        onDispose { manager?.unregisterNetworkCallback(callback) }
+    }
+    return hotspot
+}
+
 internal fun openMeterSocket(context: Context, owner: String, groupInterface: String, port: Int = 10086): Socket {
     val address = InetAddress.getByName(METER_HOST)
     val socket = if (owner.isNotEmpty()) {
@@ -62,15 +103,7 @@ internal fun openMeterSocket(context: Context, owner: String, groupInterface: St
         } ?: throw IOException("No instrument group address")
         Socket().apply { bind(InetSocketAddress(local.address, 0)) }
     } else {
-        val manager = context.getSystemService(ConnectivityManager::class.java) ?: throw IOException("No network manager")
-        val network = manager.allNetworks.singleOrNull { network ->
-            val caps = manager.getNetworkCapabilities(network)
-            val link = manager.getLinkProperties(network)
-            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) && link != null &&
-                link.linkAddresses.any { localAddress(it.address, it.prefixLength, address) } &&
-                link.routes.any { it.isDefaultRoute && it.gateway == address }
-        } ?: throw IOException("No matching instrument hotspot")
+        val network = meterHotspot(context) ?: throw IOException("No matching instrument hotspot")
         network.socketFactory.createSocket()
     }
     try { socket.connect(InetSocketAddress(address, port), 3000) }
@@ -96,7 +129,7 @@ private fun readMeterAudio(context: Context, uri: Uri): ByteArray {
 @Composable
 internal fun CouiAe5iMeterControls(
     repository: CouiRepository, identity: CouiState, owner: String, groupInterface: String,
-    enabled: Boolean, onBusy: (Boolean) -> Unit,
+    hotspot: Network?, enabled: Boolean, autoRead: Boolean, onBusy: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -121,6 +154,7 @@ internal fun CouiAe5iMeterControls(
     }
     fun <T> exchange(block: (Socket) -> T): T {
         requireCurrent()
+        if (owner.isEmpty() && meterHotspot(context) != hotspot) throw IOException("Instrument hotspot changed")
         return openMeterSocket(context, owner, groupInterface).use {
             requireCurrent()
             block(it)
@@ -153,6 +187,31 @@ internal fun CouiAe5iMeterControls(
         }
     }
 
+    suspend fun detect() {
+        val (detected, settings, available) = withContext(Dispatchers.IO) {
+            val detected = exchange { MeterDisplayWire.exchange(it, null) }
+            val settings = if (MeterDisplayWire.supportsCards(detected.version())) runCatching {
+                exchange { MeterDisplayWire.exchangeCard(it, detected.version(), MeterDisplayWire.CardRequest('?', 0)) }
+            }.getOrNull() else null
+            val audio = (detected.version() == MeterDisplayWire.AUDIO_VERSION || detected.version() == "WS.2.03") &&
+                runCatching { exchange { MeterDisplayWire.audioReady(it, detected.version()) } }.getOrDefault(false)
+            Triple(detected, settings, audio)
+        }
+        val key = if (detected.version() == "WS.2.03") withContext(Dispatchers.IO) {
+            runCatching { exchange { MeterDisplayWire.exchangeKey(it, detected.version(), null) } }.getOrNull()
+        } else null
+        requireCurrent()
+        storedKey = key; draftKey = key
+        speed = detected; card = settings; opacity = settings?.opacity() ?: 100; audioReady = available
+    }
+    var autoReadStarted by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled, autoRead) {
+        if (enabled && autoRead && !autoReadStarted) {
+            autoReadStarted = true
+            perform(::detect)
+        }
+    }
+
     PreferenceCategory(title = stringResource(R.string.ae5i_instrument))
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         CardListGroup {
@@ -160,22 +219,7 @@ internal fun CouiAe5iMeterControls(
                 BasicComponent(title = stringResource(R.string.ae5i_detect),
                     summary = if (feedback != 0) stringResource(feedback) else speed?.version() ?: stringResource(R.string.ae5i_connect),
                     enabled = enabled && !busy,
-                    onClick = { perform {
-                        val (detected, settings, available) = withContext(Dispatchers.IO) {
-                            val detected = exchange { MeterDisplayWire.exchange(it, null) }
-                            val settings = if (MeterDisplayWire.supportsCards(detected.version()))
-                                exchange { MeterDisplayWire.exchangeCard(it, detected.version(), MeterDisplayWire.CardRequest('?', 0)) } else null
-                            val audio = (detected.version() == MeterDisplayWire.AUDIO_VERSION || detected.version() == "WS.2.03") &&
-                                runCatching { exchange { MeterDisplayWire.audioReady(it, detected.version()) } }.getOrDefault(false)
-                            Triple(detected, settings, audio)
-                        }
-                        val key = if (detected.version() == "WS.2.03") withContext(Dispatchers.IO) {
-                            runCatching { exchange { MeterDisplayWire.exchangeKey(it, detected.version(), null) } }.getOrNull()
-                        } else null
-                        requireCurrent()
-                        storedKey = key; draftKey = key
-                        speed = detected; card = settings; opacity = settings?.opacity() ?: 100; audioReady = available
-                    } })
+                    onClick = { perform(::detect) })
             }
             speed?.let { detected -> item {
                 val title = if (detected.actual()) R.string.ae5i_restore_speed else R.string.ae5i_actual_speed

@@ -115,6 +115,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
     var groupInterface by remember { mutableStateOf("") }
     val state by repository.state.collectAsState()
     val phoneOtaAvailable = ae5iMeterVehicle(state)
+    val hotspot = observeMeterHotspot(context, phoneOtaAvailable && !groupFormed)
     var peerName by remember { mutableStateOf("") }
     var peers by remember { mutableStateOf<List<WifiP2pDevice>>(emptyList()) }
     var targetMac by remember { mutableStateOf("") }
@@ -144,6 +145,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
 
             override fun onGroup(info: WifiP2pInfo, group: WifiP2pGroup?) {
                 groupFormed = info.groupFormed
+                if (info.groupFormed) { connecting = false; scanning = false }
                 groupInterface = group?.`interface`.orEmpty()
                 groupOwner = if (info.groupFormed && info.groupOwnerAddress != null)
                     info.groupOwnerAddress.hostAddress.orEmpty() else ""
@@ -488,9 +490,11 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
             }
         }
         if (ae5iMeterVehicle(state)) item(key = "instrument_controls") {
-            key(state.accountEpoch, state.vehicleEpoch, groupOwner, groupInterface, targetMac) {
-                CouiAe5iMeterControls(repository, state, groupOwner, groupInterface,
-                    enabled = !busy && !connecting && !scanning, onBusy = { meterBusy = it })
+            key(state.accountEpoch, state.vehicleEpoch, groupOwner, groupInterface, targetMac, hotspot) {
+                CouiAe5iMeterControls(repository, state, groupOwner, groupInterface, hotspot,
+                    enabled = !busy && !connecting && !scanning,
+                    autoRead = !meterBusy && (hotspot != null || groupOwner == "192.168.0.1" && groupInterface.isNotEmpty()),
+                    onBusy = { meterBusy = it })
             }
         }
         item(key = "flash") {
