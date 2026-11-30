@@ -820,85 +820,81 @@ fun CouiHomePage(
             }
         } else if (vehicleTheme == VEHICLE_THEME_NINEBOT) {
             item(key = "vehicle_ninebot") {
+                val colors = COUITheme.colorScheme
+                val frontTire = tireRow("front")
+                val rearTire = tireRow("rear")
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(vehicleName, modifier = Modifier.weight(1f), style = COUITheme.textStyles.headlineM,
+                                    color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                IconButton(onClick = { }) { Icon(COUIIcons.Info, stringResource(R.string.home_vehicle)) }
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(vehicleName, style = COUITheme.textStyles.headlineM, color = COUITheme.colorScheme.labelPrimary,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(if (charging) stringResource(R.string.home_charging) else stringResource(R.string.home_vehicle),
-                                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                                    Text(soc?.toInt()?.toString()?.plus("%") ?: "—", style = COUITheme.textStyles.headlineM, color = colors.labelPrimary)
+                                    Text(stringResource(R.string.home_battery_ridable) + " " + (rangeDisplay.value?.let { homeFormat(it) } ?: "—") + " " + stringResource(R.string.home_total_mileage_unit),
+                                        style = COUITheme.textStyles.bodyM, color = colors.labelSecondary)
                                 }
-                                HomeStatusTag(
-                                    text = if (locked) stringResource(R.string.home_lock) else stringResource(R.string.home_unlock),
-                                    tone = if (locked) HomeTagTone.Safe else HomeTagTone.Warn,
-                                )
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(COUIIcons.Info, null, Modifier.size(22.dp), tint = colors.labelSecondary)
+                                    Text(if (charging) stringResource(R.string.home_charging) else stringResource(R.string.home_vehicle),
+                                        style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
+                                }
                             }
                             Box(
-                                modifier = Modifier.fillMaxWidth().height(178.dp).clip(RoundedCornerShape(18.dp))
-                                    .background(COUITheme.colorScheme.container8),
+                                modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(18.dp)).background(colors.container8),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                val ninebotStyle = styleChoice
-                                if (ninebotStyle != null && ninebotStyle.hasVisual) {
+                                val artStyle = styleChoice
+                                if (artStyle != null && artStyle.hasVisual) {
                                     CouiVehicleArtStage(
-                                        style = ninebotStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
-                                        contentDescription = vehicleName, showStatusOverlay = false,
-                                        framing = VehicleArtFraming.Hero, doubleTapIdentity = identity,
-                                        onDoubleTap = openGaugeFromArt, retainedSession = LocalHomeVehicleViewerSession.current,
-                                        active = active,
+                                        style = artStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
+                                        contentDescription = vehicleName, showStatusOverlay = false, framing = VehicleArtFraming.Hero,
+                                        doubleTapIdentity = identity, onDoubleTap = openGaugeFromArt,
+                                        retainedSession = LocalHomeVehicleViewerSession.current, active = active,
                                     )
                                 } else {
-                                    Text(stringResource(R.string.home_vehicle_image_unavailable),
-                                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                                    Text(stringResource(R.string.home_vehicle_image_unavailable), style = COUITheme.textStyles.bodyS,
+                                        color = colors.labelSecondary)
                                 }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                HomeTile(stringResource(R.string.home_battery_detail), soc?.let { "${it.toInt()}%" } ?: "—",
-                                    modifier = Modifier.weight(1f))
-                                HomeTile(stringResource(R.string.home_battery_ridable), rangeDisplay.value?.let { homeFormat(it) } ?: "—",
-                                    stringResource(R.string.home_total_mileage_unit), modifier = Modifier.weight(1f))
+                                frontTire?.let { reading -> TireBubble(reading, Modifier.align(Alignment.CenterStart).padding(start = 4.dp), onClick = { onOpen("tire") }) }
+                                rearTire?.let { reading -> TireBubble(reading, Modifier.align(Alignment.CenterEnd).padding(end = 4.dp), onClick = { onOpen("tire") }) }
                             }
                         }
                     }
                     Card(Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HomeControlButton(
-                                title = stringResource(hornCommand.title), icon = hornCommand.icon,
-                                enabled = !readOnly && hornCommand.allowed, onClick = { confirm(hornCommand) },
-                                onLongClick = { confirm(loudCommand) }, modifier = Modifier.weight(1f),
-                            )
-                            HomeControlButton(
-                                title = stringResource(lockCommand.title), icon = lockCommand.icon,
-                                enabled = !readOnly && lockCommand.allowed, onClick = { confirm(lockCommand) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (!seatVisibility.hidesOpenAction) HomeControlButton(
-                                title = stringResource(seatCommand.title), icon = seatCommand.icon,
-                                enabled = !readOnly && seatCommand.allowed, onClick = { confirm(seatCommand) },
-                                modifier = Modifier.weight(1f),
-                            )
+                        Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                HomeControlButton(stringResource(seatCommand.title), seatCommand.icon, !readOnly && seatCommand.allowed,
+                                    { confirm(seatCommand) }, modifier = Modifier.weight(1f))
+                                HomeControlButton(stringResource(R.string.home_ninebot_power), COUIIcons.Home, false, { }, modifier = Modifier.weight(1f))
+                                HomeControlButton(stringResource(R.string.home_ninebot_more), COUIIcons.Tune, false, { }, modifier = Modifier.weight(1f))
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                HomeControlButton(stringResource(R.string.home_ninebot_inductive), COUIIcons.SearchDevice, false, { }, modifier = Modifier.weight(1f))
+                                HomeControlButton(stringResource(R.string.home_ninebot_rider), COUIIcons.Info, false, { }, modifier = Modifier.weight(1f))
+                                HomeControlButton(stringResource(R.string.home_ninebot_flash), loudCommand.icon, !readOnly && loudCommand.allowed,
+                                    { confirm(loudCommand) }, modifier = Modifier.weight(1f))
+                            }
                         }
                     }
-                    Card(Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(COUIIcons.Location, null, Modifier.size(22.dp), tint = COUITheme.colorScheme.primary)
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(R.string.home_ninebot_inductive), style = COUITheme.textStyles.bodyM,
-                                    color = COUITheme.colorScheme.labelPrimary)
-                                Text(stringResource(R.string.home_ninebot_rider), style = COUITheme.textStyles.bodyS,
-                                    color = COUITheme.colorScheme.labelSecondary)
-                            }
-                            Text(ownerName.ifBlank { accountName }.ifBlank { "—" }, style = COUITheme.textStyles.bodyS,
-                                color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (locationVisibility.shown) {
+                            HomeLocationCard(
+                                title = stringResource(R.string.home_location), text = locationText,
+                                meta = null, latLng = homeLatLng(home), modifier = Modifier.weight(1f), visibility = locationVisibility,
+                                onClick = if (readOnly) null else ({ onOpen("big_map") }),
+                            )
                         }
+                        HomeRideCard(
+                            todayKm = todayKm, monthKm = totalKm, monthMinutes = lastMinutes, avgSpeed = null,
+                            days = emptyList(), modifier = Modifier.weight(1f), onClick = { onOpen("ride") },
+                        )
                     }
                 }
             }

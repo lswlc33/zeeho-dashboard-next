@@ -156,4 +156,6 @@
         <item quantity="one">%1$d day ago</item>
         <item quantity="other">%1$d days ago</item>
     </plurals>
+    <string name="home_ninebot_power">Slide to start</string>
+    <string name="home_ninebot_more">More</string>
 </resources>
