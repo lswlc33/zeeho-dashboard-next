@@ -17,8 +17,9 @@
 - `test/`：迁移事务、设置、壁纸、访问流程和运行时契约检查。
 - `tools/`：电池算法验证、版本管理、发布检查及发布工具。
 - `AUDIT-2026-11-25.md`：阶段性功能对照、验证证据和限制；它是历史记录，不保证覆盖最新源码。
+- `docs/`：文档索引见 [docs/README.md](docs/README.md)；`docs/架构与维护/` 放长期有效的维护指南，`docs/验证与审计/` 放一次性验证与审计记录，`docs/工作日志/` 放夜间改进和交接记录。
 - `docs/verification/`：历史 UI 取证，仅用于历史比对，不作为当前验收依据。
-- 车辆设置集中在 `app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/`；先查[维护指南](docs/vehicle-settings-architecture.md)与[生产目录生成的完整索引](docs/vehicle-settings-index.md)，新增条目从 Catalog 登记，不另写页面白名单或手工计数。
+- 车辆设置集中在 `app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/`；先查[维护指南](docs/架构与维护/车辆设置-维护指南.md)与[生产目录生成的完整索引](docs/架构与维护/车辆设置-完整条目索引.md)，新增条目从 Catalog 登记，不另写页面白名单或手工计数。
 
 应用显示名为“几何面板”，`applicationId=io.github.lswlc33.zeehocoui`，与旧面板并装。工程使用 Kotlin、Jetpack Compose、COUI 2.1.0；COUI skill 固定自 `suqi8/coui` 的 `coui17` commit `550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0`。Android `minSdk=26`、`targetSdk=35`、`compileSdk=37`，JVM target 17。
 

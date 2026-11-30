@@ -102,6 +102,7 @@ internal class CouiVehicleSettingsService(
     interface Host {
         fun validIdentity(write: PendingVehicleWrite): Boolean
         fun supported(spec: VehicleSetting): Boolean
+        suspend fun beforeWrite(write: PendingVehicleWrite): Boolean = true
         suspend fun call(id: String, body: JSONObject? = null, isCurrent: (() -> Boolean)? = null): CouiReply
         fun updateValues(values: JSONObject)
         fun speedReadValid(valid: Boolean)
@@ -137,6 +138,7 @@ internal class CouiVehicleSettingsService(
             }
             val plan = CouiVehicleSettingActions.requests(write.setting, write.value, write.vin, before.obj())
             if (plan.isEmpty()) { host.status(host.text(R.string.cv_unconfirmed)); return }
+            if (!host.beforeWrite(write)) return
             var result: CouiReply? = null
             for (step in plan) {
                 // 每一步都守住原捕获身份；首步等待期间同 VIN 换属主也必须取消第二步。

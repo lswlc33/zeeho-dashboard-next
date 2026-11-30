@@ -66,4 +66,4 @@ node test/external-device-ui/check-static.mjs
 
 静态检查覆盖源集隔离、双语 fixture 文案、禁止连接/权限自动化、主题/无 VIN 的真实 controller、六项 label、矩阵/路由记录，并确认正式页面的匹配码仅 remember、不含 rememberSaveable/SavedStateHandle，dismiss 时清空。匹配码不落 savedstate 仅作源码静态确认；未输入/保存真实凭据，未测试 Keystore 持久化，不把这一点描述为动态进程恢复验证。
 
-本探针不覆盖硬件 BLE、真实设备家族识别、GATT、通知订阅、协议读写、加密保存成功或真实账号。本轮编译、安装和运行结果见[验证记录](<../../docs/external-devices-verification.md>)；静态通过不等于 Android 验收通过。
+本探针不覆盖硬件 BLE、真实设备家族识别、GATT、通知订阅、协议读写、加密保存成功或真实账号。本轮编译、安装和运行结果见[验证记录](<../../docs/验证与审计/连接外部设备-验证记录.md>)；静态通过不等于 Android 验收通过。

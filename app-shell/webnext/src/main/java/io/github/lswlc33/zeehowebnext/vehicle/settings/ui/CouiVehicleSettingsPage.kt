@@ -296,6 +296,23 @@ fun CouiVehicleSettingsPage(
             override fun validIdentity(write: PendingVehicleWrite) = CouiVehicleWriteGuard.validIdentity(
                 write, repository.state.value, NativeStore.receiptState(write.native))
             override fun supported(spec: VehicleSetting) = supportNow(spec)
+            override suspend fun beforeWrite(write: PendingVehicleWrite): Boolean {
+                if (write.setting.command != "142" || meterHotspot(context) == null) return true
+                return try {
+                    withContext(Dispatchers.IO) {
+                        val version = openMeterSocket(context, "", "").use {
+                            MeterDisplayWire.exchange(it, null).version()
+                        }
+                        if (version == "WS.2.04") openMeterSocket(context, "", "").use {
+                            MeterDisplayWire.exchangeOemKey(it)
+                        }
+                    }
+                    validIdentity(write)
+                } catch (_: Exception) {
+                    status = context.getString(R.string.meter_key_oem_failed)
+                    false
+                }
+            }
             override suspend fun call(id: String, body: JSONObject?, isCurrent: (() -> Boolean)?): CouiReply =
                 repository.call(id, body = body, isCurrent = isCurrent)
             override fun updateValues(next: JSONObject) { values = next }
