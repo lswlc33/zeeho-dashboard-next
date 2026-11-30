@@ -97,7 +97,6 @@ internal class CouiApi : CouiTransport {
 }
 internal object BuildConfig {const val DEBUG=true}
 internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;const val coui_control_pending=3;const val coui_control_timeout=4;${authResources}}}
-internal object CouiDemo {fun read(c:Context)=CouiState(demo=true)}
 internal object ApiClient {
  const val APP_ID="fixture";const val APP_SECRET="fixture";const val H5_APP_ID="fixture";const val H5_SECRET="fixture"
  fun unlockSecret(vin:String,flag:Int)="fixture"

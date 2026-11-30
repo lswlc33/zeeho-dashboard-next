@@ -1,0 +1,8 @@
+<resources>
+    <string name="coui_preview_no_account">No account added. You’re viewing sample data. Add an account in Settings at the top right.</string>
+    <string name="coui_preview_no_vehicle">This account has no vehicle bound. You can only view the official demo vehicle. Please bind a vehicle to your account.</string>
+    <string name="coui_preview_vehicle">Sample vehicle</string>
+    <string name="coui_preview_user">Sample rider</string>
+    <string name="coui_preview_signature">Weekend rides and scenic routes</string>
+    <string name="coui_preview_location">Sample charging station</string>
+</resources>

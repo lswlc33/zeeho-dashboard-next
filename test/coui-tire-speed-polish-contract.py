@@ -35,8 +35,15 @@ annotations = jar('org.jetbrains', 'annotations')
 coroutines = jar('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm')
 compiler = [jar('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.4.20'), stdlib, annotations, coroutines,
     jar('org.jetbrains.kotlin', 'kotlin-script-runtime', '2.4.20'), jar('org.jetbrains.kotlin', 'kotlin-reflect')]
-PAGE = (SOURCE / 'CouiVehicleSettingsPage.kt').read_text(encoding='utf-8')
-POLICIES = [SOURCE / name for name in ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt']]
+SETTINGS = SOURCE / 'vehicle/settings'
+PAGE_SOURCE = SETTINGS / 'ui/CouiVehicleSettingsPage.kt'
+DOMAIN_SOURCES = [SETTINGS / name for name in [
+    'CouiVehicleSettingModels.kt', 'CouiVehicleSettingCatalog.kt', 'CouiVehicleSettingPolicy.kt',
+    'CouiVehicleSettingResolver.kt', 'CouiVehicleSettingActions.kt', 'CouiVehicleSettingsService.kt']]
+PAGE = PAGE_SOURCE.read_text(encoding='utf-8')
+CATALOG = (SETTINGS / 'CouiVehicleSettingCatalog.kt').read_text(encoding='utf-8')
+RESOLVER = (SETTINGS / 'CouiVehicleSettingResolver.kt').read_text(encoding='utf-8')
+POLICIES = [SETTINGS / 'CouiVehicleSettingPolicy.kt', SOURCE / 'CouiTireSpeedPolicy.kt']
 
 def compile_kotlin(temp, sources, classpath, compose=False, friends=None):
     args = ['-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', os.pathsep.join(map(str, classpath)),
@@ -75,11 +82,16 @@ assert not re.search(r'navigationBars|WindowInsets|36\.dp', sheet), 'Shared bott
 assert 'TireBandStore.write(context, edit.identity.vin, f, r)' in sheet, 'Save must use captured VIN'
 assert 'remember(tireEdit, tireBandSheet)' in sheet, 'Reopening must discard cancelled drafts'
 assert 'if (repository.state.value.tireBandIdentity() != edit.identity) return@launch' in sheet
-assert 'CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key))' in PAGE, 'Per-mode raw typed readback must gate rows'
-assert 'if (speedReadValid)' in PAGE and 'speedReadValid = false' in PAGE, 'Read failures cannot reuse an old speed'
+assert ('CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key))' in RESOLVER and
+    'CouiVehicleSettingResolver.valueOf(spec, settingSnapshot())' in PAGE), 'Per-mode raw typed readback must gate rows'
+assert ('if (speedReadValid)' in RESOLVER and 'speedReadValid = false' in PAGE and
+    re.search(r'fun settingSnapshot\(\) = VehicleSettingsSnapshot\([\s\S]*?\bspeedReadValid\)', PAGE)), 'Read failures cannot reuse an old speed'
 controller = (SOURCE / 'CouiControllerPage.kt').read_text(encoding='utf-8')
-assert 'CouiControllerEntry(supported = controllerSupported' in PAGE
-assert 'VehicleGroup.Ride -> 1' in PAGE and 'onOpen("controller")' in PAGE
+assert ('CouiControllerEntry(supported = row.enabled' in PAGE and
+    '"local-controller" -> CouiVehicleSettingPolicy.controllerSupported(context.model)' in RESOLVER)
+assert (re.search(r'VehicleEntryDefinition\("local-controller", VehicleGroup\.Ride, R\.string\.cc_title,\s*'
+    r'kind = VehicleEntryKind\.Navigation, slot = VehicleEntrySlot\.Append, destination = "controller"\)', CATALOG) and
+    CATALOG.count('VehicleEntryDefinition("local-controller",') == 1 and 'definition.destination?.let(onOpen)' in PAGE)
 assert 'confirmed.session.send(confirmed.voltage, confirmed.current)' in controller
 assert 'pending.target == controllerTarget(projection)' in controller
 assert 'modifier.alpha(if (supported) 1f else 0.45f)' in controller
@@ -94,7 +106,7 @@ controls = [ET.parse(RES / locale / 'strings_coui_vehicle_controls.xml').getroot
     for locale in ('values', 'values-en')]
 control_strings = [{item.attrib['name']: item.text for item in doc.findall('string')} for doc in controls]
 assert control_strings[0].keys() == control_strings[1].keys()
-assert set(re.findall(r'R[.]string[.](cvs_[a-z0-9_]+)', PAGE + controller)) <= control_strings[0].keys()
+assert set(re.findall(r'R[.]string[.](cvs_[a-z0-9_]+)', PAGE + RESOLVER + controller)) <= control_strings[0].keys()
 assert control_strings[0]['cvs_speed_not_applicable'] == '不适用于该车型'
 assert control_strings[0]['cvs_speed_ae7_only'] == '暂只支持AE7'
 assert [strings['cvs_save_local'] for strings in control_strings] == ['保存', 'Save']
@@ -108,7 +120,12 @@ assert 'rememberCouiPullRefresh(loading || writing)' in PAGE
 assert re.search(r'spec.bodyKind.startsWith\("speed:"\) -> if \(usable\) settingValueLabel\(spec, raw, context\)\s*'
     r'else context.getString\(R.string.cvs_speed_not_applicable\)', PAGE), 'Three speed rows must have a single fallback'
 assert PAGE.count('R.string.cvs_speed_ae7_only') == 1
-assert '!modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)' in PAGE
+assert '!resolved.modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)' in PAGE
+ck_mode = PAGE[PAGE.index('} else if (spec.bodyKind == "ck_mode")'):PAGE.index('} else if (spec.bodyKind in setOf("share", "nfc"))')]
+assert 'enabled = resolved.canEdit && !ckModeSaving' in ck_mode
+assert re.search(r'if \(!current\(\)\) return@launch\s+if \(saved\) ckModeCombo = combo', ck_mode)
+for locale in ('values', 'values-en'):
+    assert ET.parse(RES / locale / 'strings_coui_vehicle.xml').getroot().findtext('string[@name="cv_ck_mode_save_failed"]')
 print('PASS bilingual resources, production UI wiring and shared bottom spacing')
 
 with tempfile.TemporaryDirectory(prefix='coui-tire-speed-policy-') as folder:
@@ -128,24 +145,31 @@ interface SharedPreferences {
     store = temp / 'ProductionTireBandStore.kt'
     start = PAGE.index('internal object TireBandStore {')
     end = PAGE.index('/** 官方分类标题', start)
-    store.write_text('package io.github.lswlc33.zeehowebnext\n' + PAGE[start:end], encoding='utf-8')
-    compile_kotlin(temp, POLICIES + [context, store, ROOT / 'test/CouiTireSpeedPolishContract.kt'], [stdlib, annotations])
+    ck_start = PAGE.index('internal object CkModeStore {')
+    ck_end = PAGE.index('/** Capability-gated COUI settings', ck_start)
+    store.write_text('package io.github.lswlc33.zeehowebnext\nimport kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.withContext\n'
+        + PAGE[start:end] + PAGE[ck_start:ck_end], encoding='utf-8')
+    compile_kotlin(temp, POLICIES + [context, store, ROOT / 'test/CouiTireSpeedPolishContract.kt'], [stdlib, annotations, coroutines])
     run([str(JAVA), '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp',
-        os.pathsep.join(map(str, [temp / 'classes', stdlib])), 'io.github.lswlc33.zeehowebnext.CouiTireSpeedPolishContractKt'])
+        os.pathsep.join(map(str, [temp / 'classes', stdlib, coroutines])), 'io.github.lswlc33.zeehowebnext.CouiTireSpeedPolishContractKt'])
 
 if '--ui' in sys.argv:
-    sdk = Path(os.environ.get('ANDROID_HOME') or 'E:/Android/Sdk')
+    sdk = Path(os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or 'E:/Android/Sdk')
     platforms = [folder for folder in (sdk / 'platforms').iterdir() if re.fullmatch(r'android-[\d.-]+', folder.name) and (folder / 'android.jar').exists()]
     android = max(platforms, key=lambda folder: version_key(folder.name)) / 'android.jar'
-    project = ROOT / 'app-shell/webnext/build/intermediates/compile_app_classes_jar/debug/bundleDebugClassesToCompileJar/classes.jar'
-    assert android.exists() and project.exists(), 'UI compile needs a cached Android SDK and an existing debug classes.jar'
+    kotlin_classes = ROOT / 'app-shell/webnext/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes'
+    java_classes = ROOT / 'app-shell/webnext/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes'
+    legacy_jar = ROOT / 'app-shell/webnext/build/intermediates/compile_app_classes_jar/debug/bundleDebugClassesToCompileJar/classes.jar'
+    project_classes = [kotlin_classes, java_classes] if kotlin_classes.is_dir() else [legacy_jar]
+    assert android.exists() and all(path.exists() for path in project_classes), 'UI compile needs a cached Android SDK and existing debug class inputs'
+    project = project_classes[0]
     with tempfile.TemporaryDirectory(prefix='coui-tire-speed-ui-') as folder:
         temp = Path(folder)
         native = temp / 'native'
         run([str(JAVA.with_name('javac.exe')), '--release', '17', '-encoding', 'UTF-8',
-            '-classpath', os.pathsep.join(map(str, [android, stdlib, annotations, project])),
+            '-classpath', os.pathsep.join(map(str, [android, stdlib, annotations, *project_classes])),
             '-d', str(native), str(SOURCE / 'NativeStore.java')])
-        classpath = [android, stdlib, annotations, coroutines, native, project]
+        classpath = [android, stdlib, annotations, coroutines, native, *project_classes]
         for group in CACHE.iterdir():
             if not group.name.startswith(('androidx.', 'org.jetbrains.androidx.', 'io.github.suqi8.coui.kmp', 'org.jetbrains.compose.')):
                 continue
@@ -174,5 +198,5 @@ if '--ui' in sys.argv:
         r = temp / 'R.kt'
         r.write_text('package io.github.lswlc33.zeehowebnext\nobject R { object string {\n' +
             '\n'.join('const val ' + key + ' = ' + str(index + 1) for index, key in enumerate(sorted(keys))) + '\n} }', encoding='utf-8')
-        compile_kotlin(temp, POLICIES + [SOURCE / 'CouiVehicleSettingsPage.kt', r], classpath, compose=True, friends=project)
-        print('PASS entire CouiVehicleSettingsPage compiled with ' + android.parent.name + ', cached COUI 2.1.0 and Compose 2.4.20; app boundaries use existing debug classes; no Gradle')
+        compile_kotlin(temp, DOMAIN_SOURCES + [SOURCE / 'CouiTireSpeedPolicy.kt', SOURCE / 'CouiVehicleSettingsSync.kt', PAGE_SOURCE, r], classpath, compose=True, friends=project)
+        print('PASS entire CouiVehicleSettingsPage, production synchronization helper and six production domain files compiled with ' + android.parent.name + ', cached COUI 2.1.0 and Compose 2.4.20; app boundaries use existing debug classes; no Gradle')

@@ -1,39 +1,9 @@
 package io.github.lswlc33.zeehowebnext
 
-/** 只决定展示顺序与摘要；车型、权限、可选值及写入确认仍由车辆设置页控制。 */
+/** 只决定展示顺序与摘要；车辆条目顺序来自 Catalog，显隐与编辑门禁由 Resolver 判断。 */
 internal object CouiSettingDisplayPolicy {
     private data class Order(val primary: List<String>, val trailing: List<String> = emptyList())
 
-    // 参考旧面板精选页；试验按键与只读记录仪放在常用功能之后。
-    private val groups = Order(
-        listOf("Key", "Ride", "Assist", "Safety", "Sensor", "Meter", "Sound", "Light", "Battery", "Smart"),
-        listOf("Shortcut", "Recorder"),
-    )
-    private val rows = mapOf(
-        "Key" to Order(listOf("inductiveDistance", "passwordUnlocking", "originNfc", "vehicleShare")),
-        "Ride" to Order(
-            listOf("cruiseControlHold", "etcsTractionControl", "barkePower", "steepSlopeDescent",
-                "kineticEnergyRecovery", "precisionEndurance", "extendedRange", "dualPower",
-                "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed"),
-            listOf("maximumSpeed", "nitro"),
-        ),
-        "Assist" to Order(listOf("radarBsd", "radarRcw", "driverAssistSetting.laneAssist",
-            "driverAssistSetting.reverseImage", "automaticParking")),
-        "Safety" to Order(listOf("inducedVibration", "automaticShutdown", "leaveOffTime",
-            "automaticShutdownSwitch", "automaticShutdownTimeout")),
-        "Sensor" to Order(listOf("easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing")),
-        "Meter" to Order(listOf("mileageUnit", "temperatureUnit", "timeFormat")),
-        "Sound" to Order(listOf("soundEffectSetting.soundSize", "mediaBluetoothMusicChannel", "easterEggSwitch")),
-        "Light" to Order(listOf("lightEffectSetting.lowBeamLight", "emergencyBrakeFlash",
-            "comeHomeWithYou", "comeHomeWithYouTime", "lightEffectSetting.parkingDynamicEffect",
-            "lightEffectSetting.cyclingDynamicEffect", "lightEffectSetting.chargingDynamicEffect",
-            "lightEffectSetting.ecoColor", "lightEffectSetting.streetColor", "lightEffectSetting.sportColor")),
-        "Battery" to Order(listOf("chargePower", "batteryInfo", "current", "lowPower", "lowPowerPhoneReminder")),
-        "Smart" to Order(listOf("tireBand")),
-        "Shortcut" to Order(listOf("ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight",
-            "customButtonCombination"), listOf("buttonTest")),
-        "Recorder" to Order(listOf("drivingRecorderSetting.privacyMode")),
-    )
     private val features = Order(
         listOf("vehicle_share", "vehicle_nfc", "battery", "battery_history", "charge", "tire", "ride",
             "messages", "tasks", "inductive", "cast", "wallpapers", "audio", "services",
@@ -41,9 +11,10 @@ internal object CouiSettingDisplayPolicy {
         listOf("cache", "logs"),
     )
 
-    fun <T> vehicleGroups(entries: List<T>, id: (T) -> String): List<T> = ordered(entries, groups, id)
+    fun <T> vehicleGroups(entries: List<T>, id: (T) -> String): List<T> =
+        CouiVehicleSettingCatalog.orderGroups(entries, id)
     fun <T> vehicleRows(group: String, entries: List<T>, id: (T) -> String): List<T> =
-        ordered(entries, rows[group] ?: Order(emptyList()), id)
+        CouiVehicleSettingCatalog.orderRows(group, entries, id)
     fun <T> featureEntries(entries: List<T>, id: (T) -> String): List<T> = ordered(entries, features, id)
 
     /** 未登记项保留原相对顺序，不删除、不按状态/语言重排，也不挤到危险或试验项之后。 */

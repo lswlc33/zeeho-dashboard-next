@@ -31,10 +31,16 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
         targetContext.createConfigurationContext(configuration)
     }
     private var mockInstalled = false
-    private val output: File get() = File(targetContext.getExternalFilesDir(null), "ui-acceptance-20261128")
+    private var selectedScenes: Set<String>? = null
+    private val startedScenes = mutableSetOf<String>()
+    private val output: File get() = File(targetContext.filesDir, "ui-acceptance-20261128")
     private val location: LocationManager get() = targetContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        selectedScenes = arguments?.getString("scenes")?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.toSet()
+        start()
+    }
 
     override fun onStart() {
         var successful = false
@@ -44,6 +50,7 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
             check(Build.FINGERPRINT.contains("generic") || Build.FINGERPRINT.contains("emulator") ||
                 Build.MODEL.contains("sdk") || Build.PRODUCT.contains("sdk")) { "Use the dedicated zeeho_probe emulator only" }
             check(output.isDirectory || output.mkdirs())
+            check(selectedScenes?.isNotEmpty() != false) { "The scenes filter must not be empty" }
             val accessibility = uiAutomation.serviceInfo
             accessibility.flags = accessibility.flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             uiAutomation.serviceInfo = accessibility
@@ -52,12 +59,15 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
             check(firmwareCheckStatus(null) == FirmwareCheckStatus.Unknown)
             check(firmwareCheckStatus("false") == FirmwareCheckStatus.Unknown)
             report.append("PASS strict boolean firmware mapping\n")
-            installSyntheticLocation()
+            if (selectedScenes?.any { it == "map-light" || it == "map-dark" } != false) installSyntheticLocation()
             for (dark in listOf(false, true)) runTheme(dark)
             screen("firmware-current", false) { a -> checkFirmware(a, R.string.fwc_current, "firmware-current") }
             screen("firmware-unknown", false) { a -> checkFirmware(a, R.string.fwc_unknown, "firmware-unknown") }
             screen("wallpaper", false, landscape = true) { checkWallpaper("wallpaper-landscape") }
             screen("replay", true, landscape = true) { checkReplay("replay-dark-landscape") }
+            check(startedScenes.isNotEmpty() && selectedScenes?.let { it == startedScenes } != false) {
+                "Unknown or unstarted scenes: ${selectedScenes.orEmpty() - startedScenes}"
+            }
             successful = failures.isEmpty()
         } catch (error: Throwable) {
             failures += error.stackTraceToString()
@@ -285,6 +295,9 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
     private fun screen(page: String, dark: Boolean, landscape: Boolean = false, body: (CouiUiAcceptanceActivity) -> Unit) {
         var activity: CouiUiAcceptanceActivity? = null
         val name = page + (if (dark) "-dark" else "-light") + (if (landscape) "-landscape" else "")
+        if (selectedScenes?.contains(name) == false) return
+        check(startedScenes.add(name))
+        var bodyPassed = false
         try {
             activity = startActivitySync(Intent().setClassName(ACCEPTANCE_PACKAGE, CouiUiAcceptanceActivity::class.java.name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("page", page).putExtra("dark", dark).putExtra("landscape", landscape)) as CouiUiAcceptanceActivity
@@ -293,13 +306,23 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
             SystemClock.sleep(1400)
             body(opened)
             check(opened.unexpectedFixtureRequests.isEmpty()) { "Unexpected fixture requests: " + opened.unexpectedFixtureRequests }
-            report.append("PASS ").append(name).append(" requests=").append(opened.fixtureRequests.joinToString(",")).append('\n')
+            bodyPassed = true
         } catch (error: Throwable) {
-            runCatching { capture(name + "-failure") }
-            failures += name + ": " + error.stackTraceToString() + "\nVISIBLE " + allTexts().joinToString("; ")
+            failures += name + ": " + error.stackTraceToString()
+            runCatching {
+                if (uiAutomation.rootInActiveWindow?.packageName?.toString() == ACCEPTANCE_PACKAGE) {
+                    capture(name + "-failure")
+                }
+            }
         } finally {
-            activity?.let { opened -> runOnMainSync { opened.finish() }; eventually { opened.isDestroyed } }
-            waitForIdleSync()
+            val opened = activity
+            val cleanedUp = runCatching {
+                opened?.let { runOnMainSync { it.finish() }; eventually(150) { it.isDestroyed } }
+                waitForIdleSync()
+            }.onFailure { failures += "$name teardown: ${it.stackTraceToString()}" }.isSuccess
+            if (bodyPassed && cleanedUp && opened != null) {
+                report.append("PASS ").append(name).append(" requests=").append(opened.fixtureRequests.joinToString(",")).append('\n')
+            }
         }
     }
 

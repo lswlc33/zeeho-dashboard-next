@@ -262,7 +262,7 @@ const mocks = {
 'android/os/Parcelable.java': `package android.os; public interface Parcelable {}`,
 'android/content/ComponentName.java': `package android.content; public class ComponentName {}`,
 'android/webkit/ValueCallback.java': `package android.webkit; public interface ValueCallback<T> {void onReceiveValue(T value);}`,
-'android/net/NetworkInfo.java': `package android.net; public class NetworkInfo {public boolean isConnected(){return true;} }`,
+'android/net/NetworkInfo.java': `package android.net; public class NetworkInfo implements android.os.Parcelable {public boolean connected=true;public boolean isConnected(){return connected;} }`,
 'android/net/Network.java': `package android.net; public class Network {public NetworkCapabilities caps=new NetworkCapabilities();public LinkProperties properties=new LinkProperties();public javax.net.SocketFactory factory;public javax.net.SocketFactory getSocketFactory(){if(factory!=null)return factory;throw new AssertionError("No real network allowed");} }`,
 'android/net/NetworkCapabilities.java': `package android.net; public class NetworkCapabilities {public static final int TRANSPORT_WIFI=1,TRANSPORT_VPN=4;public boolean wifi=true,vpn;public Object info;public boolean hasTransport(int t){return t==TRANSPORT_WIFI?wifi:t==TRANSPORT_VPN&&vpn;}public Object getTransportInfo(){return info;} }`,
 'android/net/RouteInfo.java': `package android.net; public class RouteInfo {public java.net.InetAddress gateway;public boolean defaultRoute=true;public boolean isDefaultRoute(){return defaultRoute;}public java.net.InetAddress getGateway(){return gateway;} }`,
@@ -391,7 +391,7 @@ public class CastLifecycleCase {
    check(CastEncoder.hasSpsPps(converted)&&CastEncoder.containsNalType(converted,5),"AVCC SPS/PPS/IDR converted together");
    check(avcc[3]==2&&converted[3]==1,"AVCC source not modified");
    check(CastEncoder.toAnnexB(new byte[0]).length==0,"missing optional CSD accepted");
-   for(byte[] bad:new byte[][]{{0,0,0,3,0x65},{0,0,0,0},{-1,-1,-1,-1},{0,0,0,2,0x41,42,0}}){
+   for(byte[] bad:new byte[][]{{0,0,0,3,0x65},{0,0,0,0},{-1,-1,-1,-1},{0,0,0,2,0x41,42,0},{0,0,1},{0,0,0,1},{0,0,1,0,0,1,0x41},{0,0,0,1,0x41,42,0,0,1},{0,0,0,1,0x41,42,0,0,0,1}}){
      try{CastEncoder.toAnnexB(bad);throw new AssertionError("invalid AVC accepted");}catch(IllegalArgumentException expected){check(true,"malformed AVC rejected");}
    }
    AppLog.reset();CastService.clearAppLogDiagnostics();
@@ -465,7 +465,7 @@ public class CastLifecycleCase {
    CastProtocolRegression.run();
    int functionalChecks=checks;
    wifiPermissionCases();int permissionChecks=checks-functionalChecks;
-   wifiCases();stagedWifiCases();int wifiChecks=checks-functionalChecks-permissionChecks;
+   wifiCases();stagedWifiCases();verifiedP2pCases();confirmedP2pCases();initialP2pCallbackCases();int wifiChecks=checks-functionalChecks-permissionChecks;
    // 只补真实 cast epoch/聚合/调用观察，不冒充真实 AppLog 磁盘或文字脱敏验收。
    castObserverEvidence();
    check(functionalChecks>=54,"original cast cases and focused compatibility cases execute");
@@ -577,6 +577,119 @@ public class CastLifecycleCase {
      OfflineSocket.release.countDown();waitFor(()->accepted.ready==1);link.stop();
      check(accepted.errors==0,"valid vehicle response completes permission-granted saved-profile route");
    } finally {Build.VERSION.SDK_INT=originalSdk;android.content.pm.PackageManager.wifiDirect=originalWifiDirect;}
+ }
+ static void initialP2pCallbackCases()throws Exception {
+   // Topology updates and same-instance restarts must retire startup callbacks too.
+   for(int mode=0;mode<3;mode++) for(int topology=0;topology<3;topology++) for(int staleKind=0;staleKind<3;staleKind++) {
+     Context c=context();WifiP2pManager manager=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);manager.holdGroup=true;
+     Callback cb=new Callback();CastP2pLink link=new CastP2pLink(c,cb,new AtomicLong(1));
+     if(mode==0)link.start(profile(),1);else if(mode==1)link.connectWifi(profile(),1);else link.startOnConnectedWifi(profile(),1);
+     WifiP2pManager.GroupInfoListener initial=manager.groupCallback;
+     if(topology==2) {
+       link.stop();
+       if(mode==0)link.start(profile(),1);else if(mode==1)link.connectWifi(profile(),1);else link.startOnConnectedWifi(profile(),1);
+     } else {
+       manager.info=new WifiP2pInfo();manager.info.groupFormed=false;
+       android.net.NetworkInfo changed=new android.net.NetworkInfo();changed.connected=topology==1;
+       call(link,"handleBroadcast",new Class[]{Intent.class},new Intent().setAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION).putExtra(WifiP2pManager.EXTRA_NETWORK_INFO,changed));
+     }
+     int removes=manager.removes,discoveries=manager.discoveries,infos=manager.infos,connects=OfflineSocket.connects,binds=OfflineServerSocket.binds;
+     WifiP2pGroup stale=null;if(staleKind!=0){stale=new WifiP2pGroup();stale.owner.deviceAddress=staleKind==1?"02:00:00:00:00:02":profile().p2pMac;}
+     initial.onGroupInfoAvailable(stale);
+     check(link.isRunning()&&cb.errors==0&&cb.ready==0&&cb.wifiReady==0&&link.getGoAddress()==null&&Boolean.FALSE.equals(field(link,"targetGroupConfirmed"))
+         &&manager.removes==removes&&manager.discoveries==discoveries&&manager.infos==infos&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,
+         "stale initial group cannot alter the new topology/session: "+mode+"/"+topology+"/"+staleKind);
+     link.stop();
+   }
+   for(boolean failure:new boolean[]{false,true}) {
+     Context c=context();WifiP2pManager manager=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);manager.holdRemove=true;
+     Callback cb=new Callback();CastP2pLink link=new CastP2pLink(c,cb,new AtomicLong(1));link.start(profile(),1);
+     WifiP2pManager.ActionListener removal=manager.removeCallback;
+     manager.info=new WifiP2pInfo();manager.info.groupFormed=false;
+     android.net.NetworkInfo disconnected=new android.net.NetworkInfo();disconnected.connected=false;
+     call(link,"handleBroadcast",new Class[]{Intent.class},new Intent().setAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION).putExtra(WifiP2pManager.EXTRA_NETWORK_INFO,disconnected));
+     if(failure)removal.onFailure(0);else removal.onSuccess();
+     check(link.isRunning()&&cb.errors==0&&manager.discoveries==1,"normal initial removal completion still discovers after its own disconnect: "+failure);
+     link.stop();
+   }
+ }
+ static void verifiedP2pCases()throws Exception {
+   // All addresses and identities below are synthetic offline fixtures.
+   for(int mode=0;mode<3;mode++) {
+     Context c=context();WifiP2pManager manager=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);
+     manager.group=new WifiP2pGroup();manager.group.owner.deviceAddress=profile().p2pMac;
+     Callback cb=new Callback();CastP2pLink link=new CastP2pLink(c,cb,new AtomicLong(1));
+     if(mode==0)link.start(profile(),1);else if(mode==1)link.connectWifi(profile(),1);else link.startOnConnectedWifi(profile(),1);
+     int connects=OfflineSocket.connects,binds=OfflineServerSocket.binds;
+     manager.info=new WifiP2pInfo();manager.info.groupFormed=true;manager.info.groupOwnerAddress=InetAddress.getByName("192.0.2.1");
+     manager.group.owner.deviceAddress="02:00:00:00:00:02";
+     call(link,"requestConnectionInfo",new Class[]{});
+     check(link.getGoAddress()==null&&cb.ready==0&&cb.wifiReady==0&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,"every P2P mode rejects a foreign owner before sockets: "+mode);
+     manager.group.owner.deviceAddress=profile().p2pMac;
+     for(String address:new String[]{null,"::1","::","ff02::1","0.0.0.0","127.0.0.1","224.0.0.1","255.255.255.255"}) {
+       manager.info.groupOwnerAddress=address==null?null:InetAddress.getByName(address);
+       call(link,"requestConnectionInfo",new Class[]{});
+       check(link.getGoAddress()==null&&cb.ready==0&&cb.wifiReady==0&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,"unusable P2P address never becomes fallback/probe: "+mode+"/"+address);
+     }
+     manager.info.groupOwnerAddress=InetAddress.getByName("192.0.2.1");manager.holdGroup=true;
+     call(link,"requestConnectionInfo",new Class[]{});WifiP2pManager.GroupInfoListener staleGroup=manager.groupCallback;
+     manager.info.groupFormed=false;call(link,"requestConnectionInfo",new Class[]{});
+     staleGroup.onGroupInfoAvailable(manager.group);
+     check(link.getGoAddress()==null&&cb.ready==0&&cb.wifiReady==0&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,"a newer unformed connection invalidates pending group confirmation: "+mode);
+     manager.info.groupFormed=true;manager.holdInfo=true;
+     call(link,"requestConnectionInfo",new Class[]{});WifiP2pManager.ConnectionInfoListener staleInfo=manager.infoCallback;
+     manager.holdInfo=false;manager.info.groupFormed=false;call(link,"requestConnectionInfo",new Class[]{});
+     WifiP2pInfo oldInfo=new WifiP2pInfo();oldInfo.groupFormed=true;oldInfo.groupOwnerAddress=InetAddress.getByName("192.0.2.1");staleInfo.onConnectionInfoAvailable(oldInfo);
+     check(link.getGoAddress()==null&&manager.groupCallback==staleGroup&&OfflineSocket.connects==connects,"a newer connection request invalidates a delayed connection result: "+mode);
+     manager.info.groupFormed=true;manager.holdGroup=true;
+     call(link,"requestConnectionInfo",new Class[]{});WifiP2pManager.GroupInfoListener disconnectedGroup=manager.groupCallback;
+     android.net.NetworkInfo disconnected=new android.net.NetworkInfo();disconnected.connected=false;
+     call(link,"handleBroadcast",new Class[]{Intent.class},new Intent().setAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION).putExtra(WifiP2pManager.EXTRA_NETWORK_INFO,disconnected));
+     disconnectedGroup.onGroupInfoAvailable(manager.group);
+     check(link.getGoAddress()==null&&cb.ready==0&&cb.wifiReady==0&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,"disconnect broadcast invalidates pending group verification: "+mode);
+     link.stop();staleGroup.onGroupInfoAvailable(manager.group);
+     check(cb.ready==0&&cb.wifiReady==0&&OfflineSocket.connects==connects,"stopped P2P verification cannot start sockets: "+mode);
+   }
+ }
+ static void confirmedP2pCases()throws Exception {
+   for(boolean foreign:new boolean[]{true,false})
+   for(int mode=0;mode<3;mode++) {
+     Context c=context();WifiP2pManager manager=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);
+     manager.group=new WifiP2pGroup();manager.group.owner.deviceAddress=profile().p2pMac;
+     manager.info=new WifiP2pInfo();manager.info.groupFormed=true;manager.info.groupOwnerAddress=InetAddress.getByName("192.0.2.1");
+     Callback cb=new Callback();CastP2pLink link=new CastP2pLink(c,cb,new AtomicLong(1));
+     int connects=OfflineSocket.connects,binds=OfflineServerSocket.binds;
+     OfflineSocket.acceptStatus=true;OfflineSocket.readStarted=new CountDownLatch(1);OfflineSocket.release=new CountDownLatch(1);
+     if(mode==0)link.start(profile(),1);else if(mode==1)link.connectWifi(profile(),1);else link.startOnConnectedWifi(profile(),1);
+     if(mode==1) {
+       check(cb.wifiReady==1&&cb.ready==0&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,"verified preconnection emits only Wi-Fi readiness");
+     } else {
+       check(OfflineSocket.readStarted.await(2,TimeUnit.SECONDS)&&cb.ready==0&&OfflineServerSocket.binds==binds+3,"verified target opens all listeners before status confirmation: "+mode);
+       call(link,"requestConnectionInfo",new Class[]{});
+       check(OfflineSocket.connects==connects+1&&OfflineServerSocket.binds==binds+3,"duplicate target callbacks cannot duplicate sockets: "+mode);
+       OfflineSocket.release.countDown();waitFor(()->cb.ready==1);
+       check(cb.wifiReady==0&&cb.errors==0,"ordinary/existing P2P readiness still requires a valid status response: "+mode);
+     }
+     call(link,"requestConnectionInfo",new Class[]{});
+     check(link.isTargetP2pConnected()&&"192.0.2.1".equals(link.getGoAddress())&&cb.ready+cb.wifiReady==1,"valid target is ready exactly once: "+mode);
+     WifiP2pManager.GroupInfoListener previous=manager.groupCallback;int removes=manager.removes;
+     if(foreign) {manager.group.owner.deviceAddress="02:00:00:00:00:02";call(link,"requestConnectionInfo",new Class[]{});} else {
+       android.net.NetworkInfo disconnected=new android.net.NetworkInfo();disconnected.connected=false;
+       call(link,"handleBroadcast",new Class[]{Intent.class},new Intent().setAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION).putExtra(WifiP2pManager.EXTRA_NETWORK_INFO,disconnected));
+     }
+     check(!link.isRunning()&&CastErrors.VEHICLE_DISCONNECTED.equals(cb.error)&&manager.removes==removes,"losing a verified target never tears down the new foreign group: "+mode);
+     manager.group.owner.deviceAddress=profile().p2pMac;manager.info=null;
+     link.connectWifi(profile(),1);previous.onGroupInfoAvailable(manager.group);
+     check(link.isRunning()&&link.getGoAddress()==null&&cb.ready+cb.wifiReady==1,"prior-session group callbacks cannot confirm a restarted link: "+mode);link.stop();
+   }
+   for(int mode=0;mode<3;mode++) {
+     Context c=context();WifiP2pManager manager=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);
+     manager.group=new WifiP2pGroup();manager.group.owner.deviceAddress=profile().p2pMac;
+     manager.info=new WifiP2pInfo();manager.info.groupFormed=true;manager.info.isGroupOwner=true;manager.info.groupOwnerAddress=InetAddress.getByName("192.0.2.1");
+     Callback cb=new Callback();CastP2pLink link=new CastP2pLink(c,cb,new AtomicLong(1));int connects=OfflineSocket.connects,binds=OfflineServerSocket.binds;
+     if(mode==0)link.start(profile(),1);else if(mode==1)link.connectWifi(profile(),1);else link.startOnConnectedWifi(profile(),1);
+     check(!link.isRunning()&&CastErrors.P2P_CONNECT_FAILED.equals(cb.error)&&cb.ready==0&&cb.wifiReady==0&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,"phone-as-GO is rejected in every P2P entry: "+mode);
+   }
  }
  static void stagedWifiCases()throws Exception {
    AtomicLong serial=new AtomicLong(1);Context c=context();Callback cb=new Callback();
@@ -755,8 +868,9 @@ try {
   for (const [path, source] of Object.entries(nativeReviewJsonSources())) sources.push(put(path, source));
   for (const [path, source] of Object.entries(mocks)) {
     const extended = path.endsWith('/WifiP2pManager.java') ? source
-      .replace('public boolean holdGroup;', 'public boolean holdGroup;public WifiP2pInfo info;public void cancelConnect(Channel c,ActionListener l){if(l!=null)l.onSuccess();}')
-      .replace('infos++;}', 'infos++;if(info!=null)l.onConnectionInfoAvailable(info);}') : source;
+      .replace('public boolean holdGroup;', 'public boolean holdGroup;public boolean holdRemove;public ActionListener removeCallback;public boolean holdInfo;public ConnectionInfoListener infoCallback;public WifiP2pInfo info;public void cancelConnect(Channel c,ActionListener l){if(l!=null)l.onSuccess();}')
+      .replace('removes++;l.onSuccess();', 'removes++;removeCallback=l;if(!holdRemove)l.onSuccess();')
+      .replace('infos++;}', 'infos++;infoCallback=l;if(!holdInfo&&info!=null)l.onConnectionInfoAvailable(info);}') : source;
     sources.push(put(path, extended));
   }
   for (const file of production) {

@@ -1,10 +1,11 @@
 // 离线执行真实日志分页扫描器及协程取消；不运行 Gradle、不读取真实日志或账号。
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import jsonStubs from './CouiMigrationJsonStubs.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
 function jar(group, artifact, version) {
@@ -22,16 +23,53 @@ assert.ok(existsSync(java), 'Missing local JDK: ' + java);
 const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
 const annotations = jar('org.jetbrains','annotations');
 const coroutines = jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm');
+const coroutineTest = jar('org.jetbrains.kotlinx','kotlinx-coroutines-test-jvm', path.basename(coroutines).match(/^kotlinx-coroutines-core-jvm-(.+)\.jar$/)[1]);
+const gson = jar('com.google.code.gson','gson');
+const javac = path.join(path.dirname(java), process.platform === 'win32' ? 'javac.exe' : 'javac');
 const compiler = [jar('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.4.20'), std, annotations,
   jar('org.jetbrains.kotlin','kotlin-script-runtime','2.4.20'), jar('org.jetbrains.kotlin','kotlin-reflect'),
   jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm')].join(path.delimiter);
 const temp = mkdtempSync(path.join(tmpdir(),'coui-log-search-contract-'));
 const classes = path.join(temp,'classes'); mkdirSync(classes);
 const source = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiLogSearch.kt');
+const readerPath = path.join(path.dirname(source), 'CouiLogReader.kt');
+const readerSource = readFileSync(readerPath, 'utf8');
+// 仅隔离同文件中不相关的存储/自动化类型；日志读写及搜索逻辑来自生产源码。
+const rowStart = readerSource.indexOf('internal data class CouiJournalRow(');
+const rowEnd = readerSource.indexOf('internal data class CouiStorageSize(');
+const readerStart = readerSource.indexOf('internal object CouiLogReader {');
+const readerEnd = readerSource.indexOf('internal object CouiUtilityStorage {');
+assert.ok(0 < rowStart && rowStart < rowEnd && rowEnd < readerStart && readerStart < readerEnd);
+const reader = path.join(temp, 'CouiLogReader.kt');
+writeFileSync(reader, readerSource.slice(0, rowStart) + readerSource.slice(rowStart, rowEnd) + readerSource.slice(readerStart, readerEnd));
+const context = path.join(temp, 'Context.kt');
+writeFileSync(context, `package android.content
+class Context {
+    var stringReads = 0
+    fun getString(id: Int): String { check(id == 1); stringReads++; return "[hidden]" }
+}`);
+const bridge = path.join(temp, 'JournalBoundary.kt');
+writeFileSync(bridge, `package io.github.lswlc33.zeehowebnext
+object R { object string { const val cu_token_hidden = 1 } }
+object AppLog {
+    var fixture = "{}"
+    fun readJson(context: android.content.Context, after: String, limit: Int) = fixture
+    fun sanitize(text: String) = text
+    fun sanitizeJournalField(text: String) = text
+}`);
+const json = [];
+for (const [name, text] of Object.entries(jsonStubs)) {
+  const file = path.join(temp, name);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, name.endsWith('/JSONObject.java')
+    ? text.replace('public String toString() { return value.toString(); }', 'public String toString(int indent) { return value.toString(); } public String toString() { return value.toString(); }') : text);
+  json.push(file);
+}
 const contract = path.join(root,'test/CouiLogSearchContract.kt');
 const commands = [
-  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations,coroutines].join(path.delimiter),'-d',classes,source,contract] },
-  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,std,coroutines].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiLogSearchContractKt'] },
+  { command:javac, args:['-encoding','UTF-8','-cp',gson,'-d',classes,...json] },
+  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[classes,std,annotations,coroutines,coroutineTest,gson].join(path.delimiter),'-d',classes,source,reader,context,bridge,contract] },
+  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,std,coroutines,coroutineTest,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiLogSearchContractKt'] },
 ];
 if (process.argv[2] === '--prepare') {
   assert.ok(process.argv[3], 'Provide the command manifest path');

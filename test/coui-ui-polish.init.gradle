@@ -2,10 +2,24 @@
 // app-shell 内：gradlew.bat -I ../test/coui-ui-polish.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest
 beforeProject { p ->
     if (p.path == ':webnext') {
+        p.layout.buildDirectory.set(new File(p.rootDir, 'build/coui-ui-polish/webnext'))
         p.pluginManager.withPlugin('com.android.application') {
-            p.extensions.getByName('androidComponents').finalizeDsl { dsl ->
+            def components = p.extensions.getByName('androidComponents')
+            components.finalizeDsl { dsl ->
+                def probe = new File(p.rootDir.parentFile, 'test/coui-ui-polish')
                 dsl.buildTypes.debug.applicationIdSuffix = '.uiprobe'
+                dsl.defaultConfig.testApplicationId = 'io.github.lswlc33.zeehocoui.uiprobe.test'
                 dsl.defaultConfig.testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiUiPolishInstrumentation'
+                dsl.sourceSets.debug.kotlin.setSrcDirs([new File(probe, 'debug/java')])
+                dsl.sourceSets.debug.assets.setSrcDirs([new File(probe, 'debug/assets')])
+                dsl.sourceSets.debug.manifest.srcFile(new File(probe, 'debug/AndroidManifest.xml'))
+                dsl.sourceSets.androidTest.java.setSrcDirs([])
+                dsl.sourceSets.androidTest.kotlin.setSrcDirs([new File(probe, 'androidTest/java')])
+            }
+            components.onVariants(components.selector().withBuildType('debug')) { variant ->
+                if (variant.applicationId.get() != 'io.github.lswlc33.zeehocoui.uiprobe') {
+                    throw new GradleException('Use coui-ui-polish.init.gradle alone; expected .uiprobe')
+                }
             }
         }
     }

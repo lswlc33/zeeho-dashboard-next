@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,8 +25,9 @@ fun CouiSettingsContent(
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    scrollState: ScrollState = rememberScrollState(),
 ) {
-    Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(contentPadding)) {
+    Column(modifier = modifier.verticalScroll(scrollState).padding(contentPadding)) {
         PreferenceCategory(title = stringResource(R.string.cf_group_account))
         Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             CardListGroup {

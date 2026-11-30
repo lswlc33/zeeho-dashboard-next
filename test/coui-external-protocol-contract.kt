@@ -38,6 +38,139 @@ private fun one(protocol: ExternalDeviceProtocol, frame: ByteArray): ExternalRea
 private fun fragmented(protocol: ExternalDeviceProtocol, frame: ByteArray): List<ExternalReading> = frame.flatMap { protocol.onNotification(byteArrayOf(it)) }
 private fun corrupt(frame: ByteArray): ByteArray = frame.copyOf().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 0x40).toByte() }
 
+// All payloads below are synthetic protocol fixtures, never device captures.
+private fun antExtension(kind: Int, index: Int, payload: ByteArray = byteArrayOf()): ByteArray = ByteArray(payload.size + 6).also {
+    it[0] = kind.toByte(); it.put16(1, index); it[3] = payload.size.toByte(); payload.copyInto(it, 4)
+    it.put16(it.size - 2, checksum(it, 0, it.size - 2))
+}
+private fun antExtended(payload: ByteArray, vararg extensions: ByteArray): ByteArray =
+    extensions.fold(ant(payload).copyOf(payload.size + 8)) { frame, extension -> frame + extension } + byteArrayOf(0xAA.toByte(), 0x55)
+private fun antLegacy(payload: ByteArray = ByteArray(134)): ByteArray = ByteArray(140).also {
+    require(payload.size == 134)
+    byteArrayOf(0xAA.toByte(), 0x55, 0xAA.toByte(), 0xFF.toByte()).copyInto(it)
+    payload.copyInto(it, 4); it.put16(138, (4 until 138).sumOf { at -> it[at].toInt() and 255 } and 0xFFFF, true)
+}
+private fun antFramingContract(live: ByteArray) {
+    val base = ant(live)
+    fun hex(value: String) = value.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    // Independently calculated from the native CRC/checksum rules; no APK/native execution claimed.
+    val emptyGolden = hex("7EA1110000009CE5AA55")
+    val extensionGolden = hex("7EA1110000009CE5FEEFBE007199FF3412007D5EAA55")
+    ok(AntExternalFrameBuffer().feed(emptyGolden).single().bytes.contentEquals(emptyGolden), "ant fixed empty golden")
+    for (split in 0..extensionGolden.size) {
+        val raw = AntExternalFrameBuffer()
+        val before = raw.feed(extensionGolden.copyOf(split))
+        ok(before.size == if (split == extensionGolden.size) 1 else 0, "ant fixed extension golden waits $split")
+        val parsed = (before + raw.feed(extensionGolden.copyOfRange(split, extensionGolden.size))).single()
+        ok(parsed.bytes.contentEquals(extensionGolden) && parsed.index == 0x1234, "ant fixed extension golden index $split")
+    }
+    val legacyGolden = hex("AA55AAFF" + "FF".repeat(134) + "857A")
+    ok(AntExternalFrameBuffer().feed(legacyGolden).single().isLegacy, "ant fixed legacy unsigned BE checksum golden")
+    ok(AntExternalFrameBuffer().feed(legacyGolden.copyOf().also { it[it.lastIndex] = 0x7B }).isEmpty(), "ant fixed legacy bad checksum golden")
+    ok(protocol(ExternalFamily.ANT).onNotification(emptyGolden + extensionGolden + legacyGolden).isEmpty(), "ant framing goldens cannot fabricate readings")
+    val nestedExtension = antExtended(live, antExtension(0xFE, 0, base))
+    val nestedExtensionParser = AntExternalFrameBuffer()
+    ok(nestedExtensionParser.feed(nestedExtension.copyOf(nestedExtension.size - 1)).isEmpty(), "ant validated main frame owns incomplete extension payload")
+    ok(nestedExtensionParser.feed(nestedExtension.takeLast(1).toByteArray()).single().hasExtensions, "ant nested extension completes once at outer tail")
+    ok(protocol(ExternalFamily.ANT).onNotification(nestedExtension).isEmpty(), "ant extension payload cannot inject live samples")
+    val nestedMain = ant(ByteArray(255).also { base.copyInto(it, 12) }).also {
+        it[2] = 0x12; it.put16(3, 1); it.put16(it.size - 4, checksum(it, 1, it.size - 4))
+    }
+    val mainParser = AntExternalFrameBuffer()
+    val mainFrames = nestedMain.flatMap { mainParser.feed(byteArrayOf(it)) }
+    ok(mainFrames.size == 1 && mainFrames.single().bytes.contentEquals(nestedMain), "ant main payload owns embedded valid new frame")
+    ok(protocol(ExternalFamily.ANT).onNotification(nestedMain).isEmpty(), "ant embedded main bytes cannot bypass opcode/address gates")
+    val nestedBadMain = nestedMain.copyOf().also { it[it.size - 4] = (it[it.size - 4].toInt() xor 1).toByte() }
+    val nestedBadExtension = nestedExtension.copyOf().also { it[it.size - 4] = (it[it.size - 4].toInt() xor 1).toByte() }
+    val nestedBadLegacy = antLegacy(ByteArray(134).also { base.copyInto(it, 6) }).also { it[139] = (it[139].toInt() xor 1).toByte() }
+    for (invalid in listOf(nestedBadMain, nestedBadExtension, nestedBadLegacy)) {
+        val raw = AntExternalFrameBuffer()
+        ok(raw.feed(invalid).isEmpty(), "ant invalid outer frame cannot expose embedded raw frame")
+        ok(raw.feed(base).single().bytes.contentEquals(base), "ant recovers after discarding invalid outer frame")
+        val p = protocol(ExternalFamily.ANT)
+        ok(p.onNotification(invalid).isEmpty(), "ant invalid outer frame cannot inject telemetry")
+        ok(p.onNotification(base).size == 1, "ant independent live frame recovers after bad outer frame")
+    }
+    val fe = antExtension(0xFE, 0x5678, byteArrayOf(1, 2))
+    val ff = antExtension(0xFF, 0x1234, byteArrayOf(3))
+    val extended = antExtended(live, ff, fe)
+    val legacy = antLegacy(ByteArray(134) { (it * 7).toByte() })
+    for ((label, frame) in listOf("base" to base, "extended" to extended, "legacy" to legacy)) {
+        for (split in 0..frame.size) {
+            val raw = AntExternalFrameBuffer()
+            val before = raw.feed(frame.copyOfRange(0, split))
+            ok(before.size == if (split == frame.size) 1 else 0, "ant $label waits through split $split")
+            val frames = before + raw.feed(frame.copyOfRange(split, frame.size))
+            ok(frames.size == 1 && frames.single().bytes.contentEquals(frame), "ant $label exact split $split")
+        }
+        val raw = AntExternalFrameBuffer()
+        val frames = frame.flatMap { raw.feed(byteArrayOf(it)) }
+        ok(frames.size == 1 && frames.single().bytes.contentEquals(frame), "ant $label bytewise")
+        ok(raw.feed(byteArrayOf()).isEmpty(), "ant $label consumed exactly once")
+    }
+    for (split in 0..base.size) {
+        val p = protocol(ExternalFamily.ANT)
+        val first = p.onNotification(base.copyOfRange(0, split))
+        ok(first.size == if (split == base.size) 1 else 0, "ant telemetry waits for full tail split $split")
+        ok((first + p.onNotification(base.copyOfRange(split, base.size))).size == 1, "ant telemetry split $split")
+    }
+    val rawBase = AntExternalFrameBuffer().feed(base).single()
+    ok(!rawBase.isLegacy && !rawBase.hasExtensions && rawBase.index == null, "ant base metadata")
+    val rawExtended = AntExternalFrameBuffer().feed(extended).single()
+    ok(!rawExtended.isLegacy && rawExtended.hasExtensions && rawExtended.index == 0x1234, "ant FE preserves preceding FF index")
+    ok(AntExternalFrameBuffer().feed(antExtended(live, fe)).single().index == null, "ant FE does not create index")
+    ok(AntExternalFrameBuffer().feed(antExtended(live, ff, antExtension(0xFF, 0xABCD))).single().index == 0xABCD, "ant last FF index wins")
+    val rawLegacy = AntExternalFrameBuffer().feed(legacy).single()
+    ok(rawLegacy.isLegacy && !rawLegacy.hasExtensions && rawLegacy.index == null, "ant legacy separate format")
+    ok(protocol(ExternalFamily.ANT).onNotification(extended).isEmpty(), "ant extension semantics do not publish live values")
+    ok(protocol(ExternalFamily.ANT).onNotification(legacy).isEmpty(), "ant legacy units remain unknown")
+    val nested = antLegacy(ByteArray(134).also { base.copyInto(it, 6) })
+    val nestedParser = AntExternalFrameBuffer()
+    ok(nestedParser.feed(nested.copyOf(nested.size - 1)).isEmpty(), "ant legacy payload cannot emit nested new frame")
+    ok(nestedParser.feed(nested.takeLast(1).toByteArray()).single().isLegacy, "ant nested bytes stay inside legacy")
+    ok(protocol(ExternalFamily.ANT).onNotification(nested).isEmpty(), "ant embedded new frame cannot become telemetry")
+    val badTail = base.copyOf().also { it[it.lastIndex] = 0x54 }
+    val badMainCrc = base.copyOf().also { it[it.size - 4] = (it[it.size - 4].toInt() xor 1).toByte() }
+    val badExtensionCrc = extended.copyOf().also { it[base.size - 2 + ff.size - 1] = (it[base.size - 2 + ff.size - 1].toInt() xor 1).toByte() }
+    val badLegacySum = legacy.copyOf().also { it[138] = (it[138].toInt() xor 1).toByte() }
+    val wrongLegacyHeader = legacy.copyOf().also { it[3] = 0xFE.toByte() }
+    val invalidExtensionTag = extended.copyOf().also { it[base.size - 2] = 0xFD.toByte() }
+    val oversized = antExtended(ByteArray(255), antExtension(0xFE, 0, ByteArray(244)))
+    ok(oversized.size == 515, "ant synthetic frame exceeds native 512-byte bound")
+    for ((label, invalid) in listOf("tail" to badTail, "main CRC" to badMainCrc, "extension CRC" to badExtensionCrc,
+        "legacy sum" to badLegacySum, "legacy header" to wrongLegacyHeader, "extension tag" to invalidExtensionTag, "overflow" to oversized)) {
+        val raw = AntExternalFrameBuffer()
+        ok(raw.feed(invalid).isEmpty(), "ant rejects $label")
+        ok(raw.feed(base).single().bytes.contentEquals(base), "ant recovers after $label")
+        val p = protocol(ExternalFamily.ANT)
+        ok(p.onNotification(invalid).isEmpty(), "ant invalid $label has no telemetry")
+        near(p.onNotification(base).single().voltage, 66.0, "ant telemetry recovers after $label")
+    }
+    val maximum = antExtended(ByteArray(255), antExtension(0xFE, 0, ByteArray(241)))
+    ok(maximum.size == 512 && AntExternalFrameBuffer().feed(maximum).single().bytes.contentEquals(maximum), "ant accepts exact native 512-byte bound")
+    val noise = ByteArray(4096) { 0x13 }
+    val combined = AntExternalFrameBuffer().feed(noise + legacy + extended + base + base)
+    ok(combined.size == 4 && combined[0].isLegacy && combined[1].hasExtensions, "ant bounded noise and mixed merged frames")
+    ok(protocol(ExternalFamily.ANT).onNotification(noise + legacy + extended + base + base).size == 2, "ant mixed frames publish only two live samples")
+    for (frame in listOf(base, extended, legacy)) {
+        val raw = AntExternalFrameBuffer()
+        raw.feed(frame.copyOf(frame.size - 2)); raw.reset()
+        ok(raw.feed(frame.takeLast(2).toByteArray()).isEmpty(), "ant raw reset drops partial frame")
+        ok(raw.feed(base).size == 1, "ant raw reset recovers")
+        val p = protocol(ExternalFamily.ANT)
+        p.onNotification(frame.copyOf(frame.size - 2)); p.reset()
+        ok(p.onNotification(frame.takeLast(2).toByteArray()).isEmpty(), "ant telemetry reset drops partial frame")
+        ok(p.onNotification(base).size == 1, "ant telemetry reset recovers")
+    }
+    for (command in listOf(0x12, 0x01)) {
+        val other = base.copyOf().also { it[2] = command.toByte(); it.put16(it.size - 4, checksum(it, 1, it.size - 4)) }
+        ok(AntExternalFrameBuffer().feed(other).size == 1, "ant raw preserves non-realtime opcode")
+        ok(protocol(ExternalFamily.ANT).onNotification(other).isEmpty(), "ant non-realtime opcode not metrics")
+    }
+    val indexed = base.copyOf().also { it.put16(3, 1); it.put16(it.size - 4, checksum(it, 1, it.size - 4)) }
+    ok(protocol(ExternalFamily.ANT).onNotification(indexed).isEmpty(), "ant nonzero address not metrics")
+}
+
 fun main() {
     ok(ExternalDeviceIdentity.matchName("BlueBabe synthetic") == ExternalFamily.LANBAO, "blue meter")
     ok(ExternalDeviceIdentity.matchName("EM2APP synthetic") == ExternalFamily.LUXING, "luxing")
@@ -107,12 +240,20 @@ fun main() {
         it[1] = 2; it[2] = 1; it[3] = 2; it.put16(28, 3300); it.put16(30, 3301); it.put16(32, 28)
         it.put16(34, -40); it.put16(36, -40); it.put16(38, 6600); it.put16(40, -20); it.put32(62, -132); it.put16(82, 1)
     }
-    val ar = fragmented(a, ant(live)).single()
+    val completeAntFrame = ant(live)
+    val waitingAnt = protocol(ExternalFamily.ANT)
+    ok(waitingAnt.onNotification(completeAntFrame.copyOf(completeAntFrame.size - 2)).isEmpty(), "ant waits for AA55 after CRC")
+    ok(waitingAnt.onNotification(completeAntFrame.takeLast(2).toByteArray()).size == 1, "ant emits once after AA55")
+    antFramingContract(live)
+    val ar = fragmented(a, completeAntFrame).single()
     near(ar.voltage, 66.0, "ant voltage"); near(ar.current, -2.0, "ant signed current"); near(ar.power, -132.0, "ant signed power")
     near(ar.deltaVoltage, 0.001, "ant delta"); near(ar.temperature, 28.0, "ant sensor")
     ok(ar.chargeState == ExternalChargeState.CHARGING, "ant state code")
     ok(a.onNotification(corrupt(ant(live))).isEmpty(), "ant CRC reject")
-    ok(a.onNotification(byteArrayOf(0x7E, 0xA1.toByte(), 0x11, 0, 0, 245.toByte()) + ant(live) + ant(live)).size == 2, "ant fake long prefix and merged frames")
+    val falseLength = byteArrayOf(0x7E, 0xA1.toByte(), 0x11, 0, 0, 245.toByte()) + ant(live) + ant(live)
+    ok(a.onNotification(falseLength).isEmpty(), "ant false length cannot turn declared payload into live frames")
+    ok(a.onNotification(ByteArray(255 - falseLength.size)).isEmpty(), "ant false length is discarded at its bounded declaration")
+    ok(a.onNotification(ant(live) + ant(live)).size == 2, "ant valid merged frames recover after bounded false length")
     ok(a.onNotification(ant(live.copyOf(25))).isEmpty(), "ant truncation reject")
     ok(a.onNotification(ant(live.also { it[1] = 5 })).single().chargeState == null, "ant fault not idle")
     val j = protocol(ExternalFamily.JBD)

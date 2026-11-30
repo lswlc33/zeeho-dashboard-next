@@ -31,7 +31,7 @@ test('saved accents are selected and written by key, not by their new position',
 });
 
 const [common, cast, welcome, vehicle] = await Promise.all(
-  ['CouiCommonTopBar.kt', 'CouiCastActivity.kt', 'CouiWelcome.kt', 'CouiVehicleSettingsPage.kt'].map(
+  ['CouiCommonTopBar.kt', 'CouiCastActivity.kt', 'CouiWelcome.kt', 'vehicle/settings/ui/CouiVehicleSettingsPage.kt'].map(
     (file) => readFile(new URL(file, source), 'utf8'),
   ),
 );

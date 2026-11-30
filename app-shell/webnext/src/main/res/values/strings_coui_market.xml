@@ -81,6 +81,8 @@
     <string name="mk_stale">账号、属主或车辆已切换；已丢弃旧操作结果</string>
     <string name="mk_plan_invalid">方案文件缺失或格式无效，无法保存</string>
     <string name="mk_plan_mismatch">方案原图尺寸与清单不一致，无法合成</string>
+    <string name="mk_open_details">查看壁纸详情</string>
+    <string name="mk_open_menu">打开壁纸菜单</string>
     <string name="mk_menu_preview">预览</string>
     <string name="mk_menu_apply">应用</string>
     <string name="mk_image_failed">预览加载失败</string>

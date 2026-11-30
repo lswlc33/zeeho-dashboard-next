@@ -61,6 +61,7 @@ private class ReviewFixture(root: File, name: String) {
         CouiRepository::class.java.getDeclaredField("initialized").apply { isAccessible = true }.setBoolean(repository, true)
         stateFlow(repository).value = CouiState(accounts = listOf(viewer, owner), currentAccountId = viewer.id,
             vehicles = listOf(carA, carB), selectedVin = carA.vin,
+            accountsLoaded = true,
             responses = mapOf("vehicle_home" to CouiReply(ok = true,
                 data = JSONObject().put("bluetoothAddress", "AA:BB:CC:DD:EE:FF"))))
     }
@@ -103,7 +104,20 @@ private fun nearbyReview(root: File) {
         expectReview(PermissionProbe.requests.size <= 1 && NearbyVehicle.beginCount <= 1, "稳定重组不得重复申请或扫描")
     }
     ComposeProbe.reset()
-    println("PASS Home 隐私读取与 Nearby 门禁：5 个场景")
+    Context.preferences.clear(); Context.granted.clear(); PermissionProbe.requests.clear()
+    NearbyVehicle.beginCount = 0
+    val fixture = ReviewFixture(root, "nearby-first-run")
+    LocalContext.current = fixture.context
+    CouiLocationPrivacy.savedShown = false
+    repeat(3) {
+        ComposeProbe.begin()
+        val frame = reviewHomeFrame(CouiState(accountsLoaded = true), fixture.repository, active = true)
+        expectReview(!frame.visibility.ready && frame.nearby == null, "只读预览不建立位置或 Nearby 状态")
+        ComposeProbe.advance(1)
+    }
+    expectReview(PermissionProbe.requests.isEmpty() && NearbyVehicle.beginCount == 0, "首装只读预览不申请权限或扫描")
+    ComposeProbe.reset()
+    println("PASS Home 隐私读取与 Nearby 门禁：6 个场景")
 }
 
 private suspend fun speedReview(root: File, route: String) = coroutineScope {

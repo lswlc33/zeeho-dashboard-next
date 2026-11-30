@@ -34,4 +34,6 @@
     <string name="cp_legend_supplement">Make up</string>
     <string name="cp_legend_missed">Missed</string>
     <string name="cp_legend_unknown">Future/unknown</string>
+    <string name="cp_post_image_number">Post image %1$d of %2$d</string>
+    <string name="cp_post_image_preview">Enlarge image</string>
 </resources>

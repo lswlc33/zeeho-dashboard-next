@@ -89,6 +89,22 @@ fun main() {
     equal(p.saveBands(identity, identity, front, rear) { f, r -> TireBandStore.write(context, identity.vin, f, r) },
         CouiTireSpeedPolicy.SaveResult.Failed, "生产commit异常沿调用链传播失败")
     println("PASS 生产TireBandStore双轮提交和错误传播（Android存储边界为合成替身）")
+    kotlinx.coroutines.runBlocking {
+        val prefs = SyntheticContext()
+        val caller = Thread.currentThread()
+        expect(CkModeStore.write(prefs, identity.vin, true) { true }, "组合模式可保存")
+        expect(prefs.prefs.commitThread !== caller, "快捷键模式的磁盘提交不得阻塞调用线程")
+        expect(CkModeStore.isCombo(prefs, identity.vin), "成功后可回读组合模式")
+        expect(!CkModeStore.isCombo(prefs, "OTHER-VIN"), "车型模式仍只按原 VIN 保存")
+        expect(!CkModeStore.write(prefs, identity.vin, false) { false }, "失效会话不得开始写入")
+        var checks = 0
+        expect(!CkModeStore.write(prefs, identity.vin, false) { ++checks == 1 }, "准备写入期间失效不得提交")
+        equal(prefs.prefs.commits, 1, "两个失效会话无持久化副作用")
+        prefs.prefs.succeed = false
+        expect(!CkModeStore.write(prefs, identity.vin, false) { true }, "写盘失败不能视作已恢复独立模式")
+        expect(CkModeStore.isCombo(prefs, identity.vin), "合成失败保留原有效快照")
+    }
+    println("PASS 快捷键模式生产存储离开调用线程、拒绝失效与反馈保存失败")
     println("$assertions assertions passed; no Gradle, account, vehicle or network access")
 }
 
@@ -99,6 +115,7 @@ private class SyntheticContext : Context() {
 private class SyntheticPreferences : SharedPreferences {
     val values = linkedMapOf<String, String>()
     var commits = 0
+    var commitThread: Thread? = null
     var succeed = true
     var throwOnCommit = false
     override fun getString(key: String, fallback: String?): String? = values[key] ?: fallback
@@ -107,6 +124,7 @@ private class SyntheticPreferences : SharedPreferences {
         override fun putString(key: String, value: String): SharedPreferences.Editor { staged[key] = value; return this }
         override fun commit(): Boolean {
             commits++
+            commitThread = Thread.currentThread()
             if (throwOnCommit) error("synthetic commit failure")
             if (succeed) values.putAll(staged)
             return succeed

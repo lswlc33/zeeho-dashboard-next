@@ -676,8 +676,17 @@ public final class CastEncoder {
             return out;
         }
         // 先校验长度前缀，避免将 256..511 字节的 AVCC NAL 误认成三字节起始码。
-        if (data.length >= 4 && data[0] == 0 && data[1] == 0
-                && (data[2] == 1 || (data[2] == 0 && data[3] == 1))) return data;
+        List<int[]> starts = scanAnnexB(data);
+        if (!starts.isEmpty() && starts.get(0)[0] == 0) {
+            for (int i = 0; i < starts.size(); i++) {
+                int[] start = starts.get(i);
+                int end = i + 1 < starts.size() ? starts.get(i + 1)[0] : data.length;
+                if (start[0] + start[1] >= end) {
+                    throw new IllegalArgumentException("empty AVC NAL");
+                }
+            }
+            return data;
+        }
         throw new IllegalArgumentException("invalid AVC length");
     }
 
@@ -687,14 +696,14 @@ public final class CastEncoder {
         if (data == null) {
             return starts;
         }
-        for (int i = 0; i + 3 < data.length; i++) {
+        for (int i = 0; i + 2 < data.length; i++) {
             if (data[i] != 0 || data[i + 1] != 0) {
                 continue;
             }
             if (data[i + 2] == 1) {
                 starts.add(new int[]{i, 3});
                 i += 2;
-            } else if (i + 4 < data.length && data[i + 2] == 0 && data[i + 3] == 1) {
+            } else if (i + 3 < data.length && data[i + 2] == 0 && data[i + 3] == 1) {
                 starts.add(new int[]{i, 4});
                 i += 3;
             }

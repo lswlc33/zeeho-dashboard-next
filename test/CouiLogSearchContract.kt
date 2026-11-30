@@ -2,11 +2,18 @@ package io.github.lswlc33.zeehowebnext
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** 合成 journal 只替代磁盘边界，执行真实分页/取消/去重扫描器。 */
+@OptIn(ExperimentalCoroutinesApi::class)
 fun main() = runBlocking {
     data class Row(val id: String, val text: String)
     var assertions = 0
@@ -117,5 +124,32 @@ fun main() = runBlocking {
     equal(finished.matches.map { it.id }, listOf("a", "b"), "匹配按记录ID去重并保留初次顺序")
     equal(finished.scanned, 4, "跳过脏记录仍计入扫描预算")
     println("PASS 重复记录与扫描预算")
+    val context = android.content.Context()
+    val common = "fixture-credential"
+    val longer = "${common}-long"
+    val nested = "first line\n\"second line\""
+    val records = JSONArray().put(JSONObject().put("id", "synthetic-1").put("title", "$longer + $common")
+        .put("Authorization", "synthetic-unlisted-value").put("detail", JSONArray().put(JSONObject().put("nestedKey", nested))))
+    AppLog.fixture = JSONObject().put("entries", records).put("generation", 12L).toString()
+    val secrets = listOf(common, longer, common)
+    val parsed = CouiLogReader.read(context, "", secrets)
+    equal(context.stringReads, 1, "每页只初始化一次脱敏词表及本地化占位文案")
+    val row = parsed.rows.single()
+    equal(row.title, "[hidden] + [hidden]", "相互包含的脱敏词从最长开始替换")
+    equal(row.json.optString("Authorization"), "[hidden]", "敏感字段即使未列入已知值也遮蔽")
+    expect(!CouiLogReader.displayJson(row, false).contains(common), "浏览 JSON 不保留凭据原值")
+    Dispatchers.setMain(Dispatchers.Unconfined)
+    try {
+        suspend fun matches(query: String): List<String> {
+            var result = emptyList<String>()
+            CouiLogReader.search(context, query, secrets, { true }) { result = it.matches.map(CouiJournalRow::id) }
+            return result
+        }
+        equal(matches(nested), listOf(row.id), "可按实际引号和换行搜索嵌套正文")
+        equal(matches("nestedKey"), listOf(row.id), "仍支持按 JSON 字段名搜索")
+        equal(matches(common), emptyList(), "搜索不得命中已知凭据原值")
+        equal(matches("synthetic-unlisted-value"), emptyList(), "搜索不得命中已遮蔽字段的原值")
+    } finally { Dispatchers.resetMain() }
+    println("PASS 生产日志行的嵌套搜索与脱敏")
     println("$assertions assertions passed; production coroutine scanner executed offline")
 }

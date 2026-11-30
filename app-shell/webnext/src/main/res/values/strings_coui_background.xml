@@ -51,7 +51,7 @@
     <string name="cbg_recents">锁定最近任务</string>
     <string name="cbg_recents_hint">由系统最近任务界面设置，当前状态无法可靠检测。</string>
     <string name="cbg_recents_body">在最近任务中长按应用卡片或打开卡片菜单，选择“锁定”。没有此选项可跳过；锁定后系统仍可能关闭应用。</string>
-    <string name="cbg_widget_tradeoff">桌面小组件和常驻通知设置会影响后台保护。下方为当前状态。</string>
+    <string name="cbg_widget_tradeoff">常驻通知与桌面小组件可以同时使用。</string>
     <string name="cbg_check">重新检查</string>
     <string name="cbg_done">知道了</string>
     <string name="cbg_loading">正在检查…</string>

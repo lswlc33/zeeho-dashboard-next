@@ -13,34 +13,38 @@
 
 ## 构建、安装、运行（仅由 lead 串行执行）
 
-从仓库根使用 Bash/MSYS 和已配置 Android SDK/adb。序列号固定为专用 zeeho_probe 的 emulator-5580；不存在时先由 lead 确认，不能对其他设备试跑。
+从仓库根使用 Bash/MSYS 和已配置 Android SDK/adb。`SERIAL` 必须指向当前的专用 `zeeho_probe` 模拟器；设备重连后序列号可能变化，不要沿用上次的值。
 
 ~~~bash
 cd app-shell
 JAVA_HOME='E:/Java/jdk-21.0.12.1+1' ./gradlew.bat --no-daemon -I ../test/coui-ui-acceptance-20261128.init.gradle :webnext:assembleDebug :webnext:assembleDebugAndroidTest --console=plain
 cd ..
-adb -s emulator-5580 install -r app-shell/webnext/build/outputs/apk/debug/webnext-debug.apk
-adb -s emulator-5580 install -r app-shell/webnext/build/outputs/apk/androidTest/debug/webnext-debug-androidTest.apk
-adb -s emulator-5580 shell pm clear io.github.lswlc33.zeehocoui.uiaccept20261128
-adb -s emulator-5580 shell am instrument -w -r io.github.lswlc33.zeehocoui.uiaccept20261128.test/io.github.lswlc33.zeehowebnext.CouiUiAcceptanceInstrumentation
+test "$(adb -s "$SERIAL" emu avd name | head -n 1 | tr -d '\r')" = zeeho_probe || exit 1
+APK_ROOT=app-shell/build/coui-ui-acceptance-20261128/webnext/outputs/apk
+adb -s "$SERIAL" install -r "$APK_ROOT/debug/webnext-debug.apk"
+adb -s "$SERIAL" install -r "$APK_ROOT/androidTest/debug/webnext-debug-androidTest.apk"
+adb -s "$SERIAL" shell pm clear io.github.lswlc33.zeehocoui.uiaccept20261128
+adb -s "$SERIAL" shell am instrument -w -r io.github.lswlc33.zeehocoui.uiaccept20261128.test/io.github.lswlc33.zeehowebnext.CouiUiAcceptanceInstrumentation
 ~~~
 
-APK 名称以本次 output-metadata 核对，安装前确认 applicationId。不能清除正式 io.github.lswlc33.zeehocoui 或旧版数据。隔离构建使用常规 debug 输出路径；之后正式构建不带 -I 重新产出，不能发布本 APK。无版本或签名变更。
+APK 名称以本次 output-metadata 核对，安装前确认 applicationId。不能清除正式 io.github.lswlc33.zeehocoui 或旧版数据。该构建使用独立输出目录，不覆盖标准 Debug；不要叠加其他隔离 init 脚本，不发布本 APK。无版本或签名变更。
 
-每个单页失败都会记录 screenshot、树、栈并继续，最终统一返回失败；隔离/GPS初始化失败会终止。命令的 INSTRUMENTATION_CODE: 0 且报告 PASS ALL AUTOMATED CHECKS 才表示自动断言通过；仍须人工视觉验收。
+单页断言或清理失败单独记录并计入失败；仅当隔离 Activity 位于前台时才抓失败图和树。隔离/GPS 初始化失败会终止。命令的 INSTRUMENTATION_CODE: 0 且报告 PASS ALL AUTOMATED CHECKS 才表示自动断言通过；仍须人工视觉验收。可用 `-e scenes map-hidden-light,replay-dark-landscape` 指定逗号分隔的场景名跑最小复现；空选项或不存在的场景不通过，部分通过只覆盖所选场景。
 
 ## 拉取与证据命名
 
-设备输出目录：
+隔离 Debug 包私有输出目录：
 
 ~~~text
-/sdcard/Android/data/io.github.lswlc33.zeehocoui.uiaccept20261128/files/ui-acceptance-20261128/
+files/ui-acceptance-20261128/
 ~~~
 
 从仓库根拉取到本轮专属目录；人工修正横屏键盘布局后的复核轮使用 docs/verification/ui-acceptance-20261128-delivery/，先前轮次证据分别保留，不能混用旧 PNG：
 
 ~~~bash
-adb -s emulator-5580 pull /sdcard/Android/data/io.github.lswlc33.zeehocoui.uiaccept20261128/files/ui-acceptance-20261128 docs/verification/ui-acceptance-20261128-delivery
+mkdir -p docs/verification/ui-acceptance-20261128-delivery
+adb -s "$SERIAL" exec-out run-as io.github.lswlc33.zeehocoui.uiaccept20261128 tar -C files -cf - ui-acceptance-20261128 > ui-acceptance-20261128.tar
+tar -xf ui-acceptance-20261128.tar -C docs/verification/ui-acceptance-20261128-delivery
 ~~~
 
 每张 PNG 都有同名 .accessibility.json（text/description/visible/enabled/clickable/bounds）；report.txt 列出断言、fixture 请求与失败。运行前清隔离包避免旧证据误判。任何 *-failure.png 均需关联报告排查，不能当通过证据。

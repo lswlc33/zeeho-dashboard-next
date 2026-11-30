@@ -13,8 +13,8 @@
     <string name="cv_stale">账号或车辆已切换，已停止旧操作</string><string name="cv_setting">设置值</string><string name="cv_value_hint">输入已显示范围内的数值</string>
     <string name="cv_apply">应用所选值</string><string name="cv_not_available">—</string><string name="cv_read_only">只读</string><string name="cv_experimental">此设置暂不支持修改，未发送请求。</string>
     <string name="cv_ride">骑行偏好</string><string name="cv_key">解锁与钥匙</string><string name="cv_assist">辅助驾驶</string><string name="cv_safety">安防设置</string>
-    <string name="cv_sensor">便捷骑行</string><string name="cv_meter">仪表设置</string><string name="cv_sound">音效</string><string name="cv_light">灯效设置</string>
-    <string name="cv_shortcut">快捷方式设置</string><string name="cv_battery">电池与充电</string><string name="cv_smart">智能外设</string><string name="cv_customkey">自定义按键</string>
+    <string name="cv_sensor">便捷骑行</string><string name="cv_meter">仪表设置</string><string name="cv_sound">音效设置</string><string name="cv_light">灯效设置</string>
+    <string name="cv_shortcut">快捷按钮</string><string name="cv_battery">电池与充电</string><string name="cv_smart">智能外设</string><string name="cv_customkey">自定义按键</string>
     <string name="cv_kinetic">动能回收</string><string name="cv_cruise">动态定速巡航</string><string name="cv_etcs">eTCS 牵引力控制</string><string name="cv_precision">精准续航</string><string name="cv_extended">低电量长续航</string><string name="cv_brake">电子制动</string><string name="cv_easy">简易骑行</string>
     <!-- 2026-11-24 补齐：原版 SET_ROWS 里这些设置一直没在 COUI 页面出现（用户反馈「少项目」）。 -->
     <string name="cv_max_speed">最高车速限制</string><string name="cv_driving_mode">驾驶模式及骑行参数设置</string><string name="cv_steep_descent">陡坡缓降</string><string name="cv_assist_driving">辅助驾驶</string>
@@ -39,9 +39,10 @@
     <string name="cv_group_count">%1$d 项</string>
     <string name="cv_tire_band_low">下限（bar）</string><string name="cv_tire_band_high">上限（bar）</string><string name="cv_tire_band_save">保存胎压区间</string><string name="cv_tire_band_now">当前：%1$.1f – %2$.1f bar</string><string name="cv_tire_band_saved">已保存胎压警戒区间</string><string name="cv_tire_band_invalid">区间无效：上限需大于下限且不超过 5 bar</string><string name="cv_tire_band">胎压警戒区间</string>
     <string name="cv_tire_band_front">前轮</string><string name="cv_tire_band_rear">后轮</string><string name="cv_tire_band_sub">拖动两端手柄设定警戒区间（1.5–3.0 bar）</string>
-    <string name="cv_tools">车辆工具</string><string name="cv_tool_cast_hint">无线直连，将手机画面投到仪表</string><string name="cv_tool_wallpaper">车机壁纸</string><string name="cv_tool_wallpaper_hint">自定义仪表壁纸，按车保存</string><string name="cv_tool_firmware">检查固件更新</string><string name="cv_tool_firmware_hint">检查当前车辆的仪表固件更新</string><string name="cv_tool_audio">自定义音效</string><string name="cv_tool_audio_hint">管理音效与车辆动作声音</string>
+    <string name="cv_tools">车辆工具</string><string name="cv_tool_cast_hint">无线直连，将手机画面投到仪表</string><string name="cv_tool_wallpaper">车机壁纸</string><string name="cv_tool_wallpaper_hint">自定义仪表壁纸，按车保存</string><string name="cv_tool_firmware">固件更新</string><string name="cv_tool_firmware_hint">检查当前车辆的仪表固件更新</string><string name="cv_tool_audio">自定义音效</string><string name="cv_tool_audio_hint">管理音效与车辆动作声音</string>
     <string name="cp_signin">签到</string><string name="cp_signin_streak">连签天数</string><string name="cp_signin_score">本次得分</string><string name="cp_signin_empty">这个月还没有签到记录</string><string name="cp_signin_hint">签到入口在任务面板（用户属性卡右上角「任务」）。</string><string name="cp_unit_point">分</string><string name="cp_green_note">碳贡献由累计骑行里程换算。</string>
     <string name="cp_green">碳贡献</string>
     <string name="cp_row_count">共 %1$d 条</string>
     <string name="cp_level_value">等级 %1$s</string>
+    <string name="cv_ck_mode_save_failed">未能保存按键模式，请重试。</string>
 </resources>

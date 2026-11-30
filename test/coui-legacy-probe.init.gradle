@@ -1,0 +1,21 @@
+// In app-shell: gradlew.bat -I ../test/coui-legacy-probe.init.gradle :webnext:assembleDebug
+beforeProject { p ->
+    if (p.path == ':webnext') {
+        p.layout.buildDirectory.set(new File(p.rootDir, 'build/coui-legacy-probe/webnext'))
+        p.pluginManager.withPlugin('com.android.application') {
+            def components = p.extensions.getByName('androidComponents')
+            components.finalizeDsl { dsl ->
+                def probe = new File(p.rootDir.parentFile, 'test/coui-legacy-probe/debug')
+                dsl.buildTypes.debug.applicationIdSuffix = '.legacyprobe'
+                dsl.sourceSets.debug.java.setSrcDirs([new File(probe, 'java')])
+                dsl.sourceSets.debug.assets.setSrcDirs([new File(p.rootDir, 'build/coui-legacy-probe-assets')])
+                dsl.sourceSets.debug.manifest.srcFile(new File(probe, 'AndroidManifest.xml'))
+            }
+            components.onVariants(components.selector().withBuildType('debug')) { variant ->
+                if (variant.applicationId.get() != 'io.github.lswlc33.zeehocoui.legacyprobe') {
+                    throw new GradleException('Use coui-legacy-probe.init.gradle alone; expected .legacyprobe')
+                }
+            }
+        }
+    }
+}

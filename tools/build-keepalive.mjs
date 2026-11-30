@@ -1,10 +1,10 @@
 // 把 app-shell/keepalive-module/module/ 打成可安装 zip（store 无压缩，确定性输出），
-// 供壳内嵌。KernelSU / Magisk 通用 zip 格式（META-INF + module.prop + service.sh）。
+// 供 .legacyprobe 隔离验证包按需内嵌。KernelSU / Magisk 通用 zip 格式（META-INF + module.prop + service.sh）。
 //
 // 用法：node tools/build-keepalive.mjs [输出路径]
 //       node tools/build-keepalive.mjs --check [内嵌 zip 路径]
 //       node tools/build-keepalive.mjs --apk <APK 路径>
-// 默认输出：app-shell/webnext/src/debug/assets/zeeho_dashboard_alive.zip
+// 默认输出：app-shell/build/coui-legacy-probe-assets/zeeho_dashboard_alive.zip
 import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync } from 'node:fs';
 import { join, dirname, relative, sep, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,13 +20,14 @@ if (args.length > 1 || args.some(arg => arg.startsWith('--')) || (mode === '--ap
 }
 const outPath = args[0]
   ? (isAbsolute(args[0]) ? args[0] : resolve(process.cwd(), args[0]))
-  : join(repoRoot, 'app-shell', 'webnext', 'src', 'debug', 'assets', 'zeeho_dashboard_alive.zip');
+  : join(repoRoot, 'app-shell', 'build', 'coui-legacy-probe-assets', 'zeeho_dashboard_alive.zip');
 
 // 模块脚本与壳版本**无功能依赖**（通杀所有壳版本）；version 只是「这份 zip 从哪个壳导出」的展示口径
 // （看门狗写进心跳标记、面板 root 增强卡显示）。2026-11-13 起改为打包时从 gradle.properties
 // 现读壳版本注入 module.prop：壳升版 zip 自动带新号，源文件里不再有需要手动同步的版本行。
 // 逐字节校验（--check / --apk）照旧有效：版本变了 zip 字节就变，旧 APK 不可能通过校验。
-const propSource = readFileSync(join(srcDir, 'module.prop'), 'utf8');
+const readModuleText = file => readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+const propSource = readModuleText(join(srcDir, 'module.prop'));
 const gradle = readFileSync(join(repoRoot, 'app-shell', 'gradle.properties'), 'utf8');
 const version = gradle.match(/^webnext\.versionName=([^\r\n]+)$/m)?.[1];
 const versionCode = gradle.match(/^webnext\.versionCode=(\d+)\r?$/m)?.[1];
@@ -74,11 +75,13 @@ function walk(dir) {
   return out;
 }
 
-const files = walk(srcDir).map((abs) => ({
-  name: relative(srcDir, abs).split(sep).join('/'),
-  // module.prop 用注入壳版本后的内容，其余文件原样字节。
-  data: relative(srcDir, abs).split(sep).join('/') === 'module.prop' ? Buffer.from(prop, 'utf8') : readFileSync(abs),
-}));
+const files = walk(srcDir).map((abs) => {
+  const name = relative(srcDir, abs).split(sep).join('/');
+  // Windows 检出可能转为 CRLF；设备上的 shell 安装脚本需要 LF。
+  const data = name === 'module.prop' ? Buffer.from(prop, 'utf8')
+    : /(?:\.sh|\/update-binary|\/updater-script)$/.test(name) ? Buffer.from(readModuleText(abs), 'utf8') : readFileSync(abs);
+  return { name, data };
+});
 if (files.length === 0) throw new Error('keepalive module 源目录为空：' + srcDir);
 
 const chunks = [];

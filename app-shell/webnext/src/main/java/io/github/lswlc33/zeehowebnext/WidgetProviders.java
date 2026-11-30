@@ -49,10 +49,6 @@ final class WidgetProviders {
         // 判定与调度都收在 AlarmReceiver.widgetTick 里（只读一次 SharedPreferences，
         // 当天已完成就直接返回），小组件层不直接依赖调度器实现。
         AlarmReceiver.widgetTick(c);
-        // 有没有小组件决定「后台常驻通知」该不该在：挂件时这条通知按原版直接取消。
-        // 增删实例后没人通知 MonitorService，原来只能等下一轮 tick（静置最长 5 分钟）才切换，
-        // 用户就会看到「已经挂了小组件，常驻通知还赖着」。
-        MonitorService.refreshServiceNotificationNow(c);
     }
 
     /** 桌面上是否还挂着本应用的任意微件。挂件存在时不再推持续性的充电进度通知。 */

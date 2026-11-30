@@ -121,11 +121,69 @@ private fun externalLifetime() {
     expectPeriodic(next.closes == 1 && connected.closes == 1, "页面卸载各控制器只清理一次")
 }
 
+private fun foregroundRefresh() {
+    ComposeProbe.reset()
+    val held = owner()
+    LocalLifecycleOwner.current = held
+    val repository = CouiRepository(CouiState())
+    fun frame() {
+        ComposeProbe.begin()
+        CouiForegroundRefresh(repository, repository.state.value)
+    }
+    frame(); frame()
+    expectPeriodic(repository.initializes == 1 && repository.refreshes == 1, "前台初始化一次并立即同步")
+    frame()
+    expectPeriodic(repository.refreshes == 1, "普通重组不会重复刷新")
+    held.lifecycle.emit(Lifecycle.Event.ON_STOP)
+    ComposeProbe.advance(90_000)
+    expectPeriodic(repository.refreshes == 1, "后台期间不执行页面车况请求")
+    held.lifecycle.emit(Lifecycle.Event.ON_START)
+    expectPeriodic(repository.refreshes == 2, "通知、桌面或最近任务返回后立即同步")
+    ComposeProbe.advance(30_000)
+    expectPeriodic(repository.refreshes == 3, "可见期间维持三十秒刷新")
+    repository.state.value = repository.state.value.copy(vehicleEpoch = 2)
+    frame()
+    expectPeriodic(repository.refreshes == 4, "换车立即切换轮询身份")
+    held.lifecycle.emit(Lifecycle.Event.ON_PAUSE)
+    held.lifecycle.emit(Lifecycle.Event.ON_RESUME)
+    expectPeriodic(repository.refreshes == 4, "仍可见的短暂暂停不重复刷新")
+    ComposeProbe.reset()
+    val empty = CouiRepository(CouiState(account = null))
+    ComposeProbe.begin(); CouiForegroundRefresh(empty, empty.state.value)
+    ComposeProbe.begin(); CouiForegroundRefresh(empty, empty.state.value)
+    expectPeriodic(empty.initializes == 1 && empty.refreshes == 0, "首次空账号不请求车况")
+    ComposeProbe.reset()
+}
+
+private fun settingsSync() {
+    ComposeProbe.reset()
+    var state = CouiState(updatedAt = 1, responses = mapOf(
+        "vehicle_set_items" to CouiReply(value = 1), "vehicle_set_info" to CouiReply(value = 1)))
+    val applied = mutableListOf<Int>()
+    fun frame(blocked: Boolean = false) {
+        ComposeProbe.begin()
+        CouiVehicleSettingsSync(state, blocked) { _, info, _, _ -> applied += info.value }
+    }
+    frame()
+    expectPeriodic(applied == listOf(1), "车辆设置接收已经完成的全局快照")
+    state = state.copy(updatedAt = 2, responses = state.responses + ("vehicle_set_info" to CouiReply(value = 2)))
+    frame(true)
+    expectPeriodic(applied == listOf(1), "编辑、确认或写入期间不覆盖页面值")
+    frame()
+    expectPeriodic(applied == listOf(1, 2), "编辑结束后补用最新快照")
+    frame()
+    expectPeriodic(applied.size == 2, "普通重组不重复应用设置")
+    state = state.copy(updatedAt = 0, responses = emptyMap(), vehicleEpoch = 2)
+    frame()
+    expectPeriodic(applied.size == 2, "切车后的未完成快照不能借用旧设置")
+    ComposeProbe.reset()
+}
+
 fun main(args: Array<String>) {
     when (args.firstOrNull()) {
         "polling" -> { polling(); pendingRead() }
         "external" -> externalLifetime()
-        else -> { polling(); pendingRead(); externalLifetime() }
+        else -> { polling(); pendingRead(); externalLifetime(); foregroundRefresh(); settingsSync() }
     }
     println("COUI 周期观察/外设生命周期契约通过：$checks 项（合成调度；未验真实设备）")
 }

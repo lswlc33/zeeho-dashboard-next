@@ -16,11 +16,12 @@ import kotlinx.coroutines.isActive
 internal fun CouiPagePolling(
     intervalMs: Long,
     lifecycle: Lifecycle = LocalLifecycleOwner.current.lifecycle,
+    identity: Any? = Unit,
     poll: suspend (Int) -> Unit,
 ) {
     require(intervalMs > 0)
     val currentPoll by rememberUpdatedState(poll)
-    LaunchedEffect(lifecycle, intervalMs) {
+    LaunchedEffect(lifecycle, intervalMs, identity) {
         // 直接响应生命周期停止，不能依赖后台页面是否还有机会重组。
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var tick = 0

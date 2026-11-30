@@ -1,26 +1,24 @@
 // Explicit -I only. Never included by a normal Debug/Release build.
 // Lead runs Gradle serially; this script does not change version or release signing.
-allprojects { project ->
+beforeProject { project ->
     if (project.path == ':webnext') {
-        project.plugins.withId('com.android.application') {
+        project.layout.buildDirectory.set(new File(project.rootDir, 'build/coui-ui-acceptance-20261128/webnext'))
+        project.pluginManager.withPlugin('com.android.application') {
             def probe = new File(project.rootDir.parentFile, 'test/coui-ui-acceptance-20261128')
-            project.android {
-                defaultConfig {
-                    testApplicationId = 'io.github.lswlc33.zeehocoui.uiaccept20261128.test'
-                    testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiUiAcceptanceInstrumentation'
-                }
-                buildTypes.debug.applicationIdSuffix = '.uiaccept20261128'
-                sourceSets {
-                    debug {
-                        java.srcDir(new File(probe, 'debug'))
-                        kotlin.srcDir(new File(probe, 'debug'))
-                        manifest.srcFile(new File(probe, 'debug/AndroidManifest.xml'))
-                    }
-                    androidTest {
-                        java.setSrcDirs([new File(probe, 'androidTest')])
-                        kotlin.setSrcDirs([new File(probe, 'androidTest')])
-                        manifest.srcFile(new File(probe, 'androidTest/AndroidManifest.xml'))
-                    }
+            def components = project.extensions.getByName('androidComponents')
+            def target = 'io.github.lswlc33.zeehocoui.uiaccept20261128'
+            components.finalizeDsl { dsl ->
+                dsl.defaultConfig.testApplicationId = "${target}.test"
+                dsl.defaultConfig.testInstrumentationRunner = 'io.github.lswlc33.zeehowebnext.CouiUiAcceptanceInstrumentation'
+                dsl.buildTypes.debug.applicationIdSuffix = '.uiaccept20261128'
+                dsl.sourceSets.debug.kotlin.setSrcDirs([new File(probe, 'debug')])
+                dsl.sourceSets.debug.manifest.srcFile(new File(probe, 'debug/AndroidManifest.xml'))
+                dsl.sourceSets.androidTest.kotlin.setSrcDirs([new File(probe, 'androidTest')])
+                dsl.sourceSets.androidTest.manifest.srcFile(new File(probe, 'androidTest/AndroidManifest.xml'))
+            }
+            components.onVariants(components.selector().withBuildType('debug')) { variant ->
+                if (variant.applicationId.get() != target) {
+                    throw new GradleException('Use coui-ui-acceptance-20261128.init.gradle by itself')
                 }
             }
         }

@@ -10,6 +10,7 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -177,6 +178,187 @@ public final class CastProtocolRegression {
         } finally { encoder.stop(); }
     }
 
+    private static void checkBytes(byte[] actual, byte[] expected, String label) {
+        check(Arrays.equals(actual, expected), label + ": " + Arrays.toString(actual));
+    }
+
+    private static void malformedAnnexBRecovery(byte[] malformed, String label) throws Exception {
+        CastEncoder encoder = encoder();
+        try {
+            MediaCodec source = (MediaCodec) CastLifecycleCase.field(encoder, "codec");
+            source.outputFormat.setByteBuffer("csd-0", ByteBuffer.wrap(CSD));
+            CastLifecycleCase.call(encoder, "readOutputFormat", new Class[]{MediaCodec.class}, source);
+            output(encoder, IDR, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            CastEncoder.Frame first = encoder.pollFrame(0);
+            check(first != null && first.keyframe && CastEncoder.hasSpsPps(first.data), label + "：先建立完整参考链");
+            int syncBefore = source.syncRequests;
+            long droppedBefore = encoder.getFramesDropped();
+            output(encoder, malformed, 0);
+            check(encoder.pollFrame(0) == null, label + "：坏输出不能补 AUD 后作为视频发送");
+            check(encoder.getFramesDropped() > droppedBefore, label + "：记录坏输出丢帧");
+            check(source.syncRequests > syncBefore, label + "：丢失参考链立即请求新 IDR");
+            output(encoder, DELTA, 0);
+            check(encoder.pollFrame(0) == null, label + "：后续 P 帧等待新 IDR");
+            output(encoder, IDR, MediaCodec.BUFFER_FLAG_KEY_FRAME);
+            CastEncoder.Frame recovered = encoder.pollFrame(0);
+            check(recovered != null && recovered.keyframe && CastEncoder.hasSpsPps(recovered.data),
+                    label + "：新 IDR 带参数集恢复");
+            output(encoder, DELTA, 0);
+            CastEncoder.Frame delta = encoder.pollFrame(0);
+            check(delta != null && !delta.keyframe, label + "：恢复后重新允许连续 P 帧");
+        } finally { encoder.stop(); }
+    }
+
+    private static void avcc258Boundary() {
+        // 必须保留长度前缀优先校验，不能为修复 Annex-B 坏帧而回退成起始码优先。
+        byte[] avcc = new byte[262];
+        Arrays.fill(avcc, 4, avcc.length, (byte) 42);
+        avcc[2] = 1;
+        avcc[3] = 2;
+        avcc[4] = 0x65;
+        byte[] converted = CastEncoder.toAnnexB(avcc);
+        check(converted.length == 262, "258-byte AVCC NAL 转换不改变总长度");
+        checkBytes(Arrays.copyOf(converted, 5), new byte[]{0, 0, 0, 1, 0x65}, "258-byte AVCC 前缀转换 golden");
+        checkBytes(Arrays.copyOf(avcc, 5), new byte[]{0, 0, 1, 2, 0x65}, "AVCC 源数据保持不变");
+        check(Arrays.equals(Arrays.copyOfRange(converted, 4, converted.length),
+                Arrays.copyOfRange(avcc, 4, avcc.length)), "AVCC 转换保留完整 NAL payload");
+    }
+
+    private static final class StreamCountingSocket extends Socket {
+        int inputAccesses;
+        int outputAccesses;
+        int closes;
+        public InputStream getInputStream() {
+            inputAccesses++;
+            return new ByteArrayInputStream(new byte[0]);
+        }
+        public OutputStream getOutputStream() {
+            outputAccesses++;
+            return new ByteArrayOutputStream();
+        }
+        public void close() { closes++; }
+        public boolean isClosed() { return closes > 0; }
+    }
+
+    private static CastMediaChannel.Host inactiveMediaHost(List<String> reasons) {
+        return new CastMediaChannel.Host() {
+            public CastTiers.Plan onConfigure(CastWire.CaptureConfig config) { throw new AssertionError("inactive configure"); }
+            public boolean onStartCasting() { throw new AssertionError("inactive start"); }
+            public CastTiers.Plan currentPlan() { throw new AssertionError("inactive plan"); }
+            public boolean wantsExtendedFrames() { throw new AssertionError("inactive negotiation"); }
+            public void onFrame(String direction, int command, int bytes) { throw new AssertionError("inactive frame"); }
+            public void onMediaClosed(String reason) { reasons.add(reason); }
+        };
+    }
+
+    private static void closedMediaWorker() {
+        List<String> reasons = new ArrayList<>();
+        CastMediaChannel channel = new CastMediaChannel(inactiveMediaHost(reasons), new AtomicLong(1));
+        channel.closeQuietly("replaced");
+        StreamCountingSocket socket = new StreamCountingSocket();
+        channel.serve(socket, 1);
+        channel.closeQuietly("stopped");
+        check(socket.isClosed() && socket.closes == 1, "10921 已关闭 worker 仍须关闭迟到 socket 一次");
+        check(socket.inputAccesses == 0 && socket.outputAccesses == 0, "10921 已关闭 worker 不得获取 socket stream");
+        check(reasons.equals(List.of("replaced")), "10921 迟到 worker 保留首次关闭原因且只回调一次");
+    }
+
+    private static void staleMediaWorker() {
+        List<String> reasons = new ArrayList<>();
+        CastMediaChannel channel = new CastMediaChannel(inactiveMediaHost(reasons), new AtomicLong(2));
+        StreamCountingSocket socket = new StreamCountingSocket();
+        channel.serve(socket, 1);
+        channel.closeQuietly("stopped");
+        check(socket.isClosed() && socket.closes == 1, "10921 旧 session worker 关闭迟到 socket 一次");
+        check(socket.inputAccesses == 0 && socket.outputAccesses == 0, "10921 旧 session worker 不得获取 socket stream");
+        check(reasons.equals(List.of("session_replaced")), "10921 旧 session 仅回调一次替换原因");
+    }
+
+    private static void configureWireGolden() throws Exception {
+        // 全为合成字节；不使用 CaptureConfig.build 或 encoderReply 生成 oracle。
+        byte[] request = {
+                0x10, 0, 0x1e, 0, 0x21, 0x43, 0x65, (byte) 0x87,
+                0x20, 3, (byte) 0xe0, 1, 0x1e, 0, 0, 0, 2, 0, 0, 0,
+                0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+                0, 0, 0x20, 0, 0x21, 0x22, 0x23, 0x24, 0x25, 1
+        };
+        final CastTiers.Plan selected = new CastTiers.Plan(CastTiers.COMPATIBILITY,
+                800, 480, 30, 2097152, 2, 256, "3.0", true, true);
+        int[] configurations = {0};
+        CastMediaChannel channel = new CastMediaChannel(new CastMediaChannel.Host() {
+            public CastTiers.Plan onConfigure(CastWire.CaptureConfig config) {
+                configurations[0]++;
+                check(config.width == 800 && config.height == 480, "configure 字面字节宽高偏移");
+                check(config.fps == 30 && config.encoder == 2, "configure 字面字节 fps/codec 偏移");
+                check(config.bitrate == 2097152 && config.extended, "configure 字面字节 bitrate/extended 偏移");
+                return selected;
+            }
+            public boolean onStartCasting() { throw new AssertionError("configure cannot start encoder"); }
+            public CastTiers.Plan currentPlan() { return selected; }
+            public boolean wantsExtendedFrames() { return true; }
+            public void onFrame(String direction, int command, int bytes) { }
+            public void onMediaClosed(String reason) { throw new AssertionError("valid configure closed: " + reason); }
+        }, new AtomicLong(1));
+        CastWire.MediaFrame frame = CastWire.MediaFrame.read(new ByteArrayInputStream(request));
+        check(frame != null && frame.command == 16 && frame.serial == 0x87654321 && frame.body.length == 30,
+                "configure 固定 header 使用 LE16 command/length 与带高位 serial");
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        Object result = CastLifecycleCase.call(channel, "dispatch",
+                new Class[]{CastWire.MediaFrame.class, OutputStream.class}, frame, bytes);
+        check(Boolean.TRUE.equals(result) && configurations[0] == 1, "configure 只应用一次并成功应答");
+        checkBytes(bytes.toByteArray(), new byte[]{
+                0x11, 0, 9, 0, 0x21, 0x43, 0x65, (byte) 0x87,
+                2, 0, 0, 0, 0x20, 3, (byte) 0xe0, 1, 1
+        }, "configure ACK 完整固定字节：codec/尺寸/extended 与 serial 原样回填");
+    }
+
+    private static void videoWireGoldens() throws Exception {
+        // 直接验证生产 writeFrame 输出；expected 不调用 encode/decodeFramePacket。
+        for (boolean extended : new boolean[]{false, true}) {
+            CastEncoder.Frame[] frames = {
+                    new CastEncoder.Frame(new byte[]{0, 0, 0, 1, 0x65, 42}, true, 1),
+                    null,
+                    new CastEncoder.Frame(new byte[]{0, 0, 0, 1, 0x41, 42}, false, 2)
+            };
+            int[] polled = {0};
+            int[] sent = {0};
+            int[] empty = {0};
+            CastFramePuller puller = new CastFramePuller(new CastFramePuller.Host() {
+                public boolean isCasting() { return true; }
+                public CastEncoder.Frame pollFrame(long timeout) {
+                    check(timeout == 25, "10920 拉帧等待契约为 25ms");
+                    if (polled[0] >= frames.length) throw new AssertionError("unexpected extra poll");
+                    return frames[polled[0]++];
+                }
+                public void requestKeyFrame() { throw new AssertionError("single empty cannot request IDR"); }
+                public void onFrameSent(int count, boolean key) { sent[0]++; }
+                public void onEmptyPull() { empty[0]++; }
+                public void onDataClosed(String reason) { throw new AssertionError("valid pull closed: " + reason); }
+            }, new AtomicLong(1));
+            puller.setExtended(extended);
+            byte[][] expected = extended ? new byte[][]{
+                    {10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x65, 42},
+                    {0, 0, 0, 0},
+                    {10, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0x41, 42}
+            } : new byte[][]{
+                    {6, 0, 0, 0, 0, 0, 0, 1, 0x65, 42},
+                    {0, 0, 0, 0},
+                    {6, 0, 0, 0, 0, 0, 0, 1, 0x41, 42}
+            };
+            String mode = extended ? "extended" : "traditional";
+            for (int i = 0; i < expected.length; i++) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                Object result = CastLifecycleCase.call(puller, "writeFrame",
+                        new Class[]{OutputStream.class, long.class}, bytes, 1L);
+                check(Boolean.TRUE.equals(result), mode + " 第 " + i + " 次 pull 保持连接");
+                checkBytes(bytes.toByteArray(), expected[i], mode + " nonempty→empty→nonempty 独立字节 golden " + i);
+            }
+            check(polled[0] == 3 && sent[0] == 2 && empty[0] == 1, mode + " 空包与视频回调分别计数");
+            check(puller.getFramesSent() == 2 && puller.getEmptyPulls() == 1 && puller.getKeyFramesSent() == 1,
+                    mode + " 仅真实视频推进发送与关键帧统计");
+        }
+    }
+
     private static CastService service(String phase) throws Exception {
         CastService service = CastLifecycleCase.service(new MediaProjectionManager());
         CastLifecycleCase.set(service, "sessionActive", true);
@@ -309,7 +491,14 @@ public final class CastProtocolRegression {
         Case[] cases = {CastProtocolRegression::speedQuery, CastProtocolRegression::queueRecovery,
                 CastProtocolRegression::queueLimits, CastProtocolRegression::firstFrame, CastProtocolRegression::lateDataConnection,
                 CastProtocolRegression::lostMedia, CastProtocolRegression::stalePull,
-                CastProtocolRegression::idleAndReplacedData, CastProtocolRegression::unsupportedCodec};
+                CastProtocolRegression::idleAndReplacedData, CastProtocolRegression::unsupportedCodec,
+                CastProtocolRegression::closedMediaWorker, CastProtocolRegression::staleMediaWorker,
+                () -> malformedAnnexBRecovery(new byte[]{0, 0, 1}, "三字节空 startcode"),
+                () -> malformedAnnexBRecovery(new byte[]{0, 0, 0, 1}, "四字节空 startcode"),
+                () -> malformedAnnexBRecovery(new byte[]{0, 0, 0, 1, 0x41, 42, 0, 0, 1}, "尾部悬空三字节 startcode"),
+                () -> malformedAnnexBRecovery(new byte[]{0, 0, 0, 1, 0x41, 42, 0, 0, 0, 1}, "尾部悬空四字节 startcode"),
+                CastProtocolRegression::avcc258Boundary, CastProtocolRegression::configureWireGolden,
+                CastProtocolRegression::videoWireGoldens};
         for (Case test : cases) {
             try { test.run(); }
             catch (Exception | AssertionError error) { failures.add(error.toString()); }

@@ -102,7 +102,9 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
         val repository = fixtureRepository()
         val root = intent.getStringExtra("page") ?: "map"
         setContent {
-            val controller = rememberCouiThemeController(if (intent.getBooleanExtra("dark", false)) "dark" else "light", "green")
+            val controller = rememberCouiThemeController(
+                if (intent.getBooleanExtra("dark", false)) "dark" else "light", "green", monetEnabled = false,
+            )
             COUITheme(controller = controller, textStyles = CouiFonts.textStyles()) {
                 val dark = COUITheme.colorScheme.isDark
                 SideEffect { actualDark = dark }

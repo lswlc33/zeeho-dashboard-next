@@ -1,0 +1,299 @@
+package io.github.lswlc33.zeehowebnext
+
+import org.json.JSONObject
+
+/** 只含设置读取证据；失败不会被补成 false、0 或伪造选项。 */
+internal data class VehicleSettingsSnapshot(
+    val values: JSONObject? = null,
+    val battery: JSONObject? = null,
+    val capabilities: List<JSONObject> = emptyList(),
+    val powers: List<CouiVehicleSettingPolicy.ChargePowerOption> = emptyList(),
+    val inductiveGeneration: Int = 0,
+    val speedReadValid: Boolean = false,
+)
+
+/** 页面会话的展示上下文；凭据和写入授权仍由 Guard/Repository 校验。 */
+internal data class VehicleSettingsContext(
+    val model: String = "",
+    val demo: Boolean = false,
+    val shared: Boolean = false,
+    val loading: Boolean = false,
+    val writing: Boolean = false,
+    val hasVehicle: Boolean = true,
+    val combo: Boolean = false,
+    val seatLoaded: Boolean = false,
+    val seatEditable: Boolean = false,
+    val seatSaving: Boolean = false,
+)
+
+internal data class ResolvedVehicleSetting(
+    val spec: VehicleSetting,
+    val raw: String,
+    val supported: Boolean,
+    val visible: Boolean,
+    val modelAllowed: Boolean,
+    val issue: CouiSettingDisplayPolicy.Issue?,
+    val explanation: String?,
+    val canOpen: Boolean,
+    val canEdit: Boolean,
+)
+
+internal data class ResolvedVehicleEntry(
+    val definition: VehicleEntryDefinition,
+    val setting: ResolvedVehicleSetting? = null,
+    val enabled: Boolean,
+    val canOpen: Boolean,
+    val canEdit: Boolean,
+)
+
+internal data class VehicleSettingsPageModel(
+    val groups: Map<VehicleGroup, List<ResolvedVehicleEntry>>,
+    val independent: List<ResolvedVehicleEntry>,
+) {
+    val visibleCount: Int get() = groups.values.sumOf { it.size } + independent.size
+    val openableCount: Int get() = groups.values.flatten().count { it.canOpen } + independent.count { it.canOpen }
+    val editableCount: Int get() = groups.values.flatten().count { it.canEdit } + independent.count { it.canEdit }
+}
+
+/** 目录 → 一次解析 → 页面与计数共用结果。无 Compose、存储或网络调用。 */
+internal object CouiVehicleSettingResolver {
+    fun valueOf(spec: VehicleSetting, snapshot: VehicleSettingsSnapshot): String {
+        val values = snapshot.values
+        val speedReadValid = snapshot.speedReadValid
+        if (spec.bodyKind.startsWith("speed:")) return if (speedReadValid)
+            CouiTireSpeedPolicy.currentSpeed(values?.opt(spec.key)).orEmpty() else ""
+        if (spec.gateKey != null) return specValueOf(values, spec)
+        // AE7 的「充电信息」读 battery_info 实时字段（current / voltage），不是 vehicleSetInfo。
+        if (spec.fromBattery) return snapshot.battery.vehicleSettingValue(spec.key)
+        return values.vehicleSettingValue(spec.key)
+    }
+
+    fun supported(spec: VehicleSetting, context: VehicleSettingsContext, snapshot: VehicleSettingsSnapshot): Boolean {
+        val capabilities = snapshot.capabilities
+        if (spec.bodyKind.startsWith("speed:")) return !context.demo && !context.shared &&
+            CouiVehicleSettingPolicy.modeTopSpeedSupported(context.model, capabilities.any { cap ->
+                cap.optString("functionCode") in spec.capabilities && cap.opt("isSupport") == true &&
+                    cap.opt("isSupportSetting") != false
+            }, valueOf(spec, snapshot))
+        // 演示模式保留全部行供查看，实际写入仍由确认与仓库门禁拒绝。
+        if (context.demo) return true
+        // 共享车辆的普通设置同样按本车能力与回读开放；请求仍由捕获身份和服务端鉴权。
+        // 仍属 AE7 专属的双电动力、灯效等行保留车型门禁，充电不限车型。
+        // 注意不再据此「整行隐藏」——用户要求全显后置灰。
+        if (spec.modelAe7 && !CouiVehicleSettingPolicy.isAe7(context.model)) return false
+        // Joystick 车型的独立/组合按键行同口径置灰；模式行的可见性由 customKeyRowVisible 统一过滤。
+        if (spec.modelJoystick && !CouiVehicleSettingPolicy.isJoystick(context.model)) return false
+        // 管理面板没有单独的开关回读；由导航目标负责自己的接口和二次确认。
+        if (spec.bodyKind in setOf("share", "nfc")) {
+            val reportedSupport = capabilities.filter { it.optString("functionCode") in spec.capabilities }
+                .map { it.opt("isSupport") as? Boolean }
+            return CouiVehicleSettingPolicy.managementPanelSupported(context.shared, reportedSupport)
+        }
+        // Shared rows are never granted write access merely because another row was supported.
+        if (spec.key == "radarRcw") {
+            val direct = capabilities.firstOrNull { it.optString("functionCode") == "RADAR_RCW" }
+            if (direct != null) return direct.opt("isSupport") == true
+            return capabilities.any { cap -> cap.optString("functionCode") == "RADAR_BLIND_MONITOR" && cap.opt("isSupport") == true &&
+                cap.optJSONArray("blueToothServiceCodeList")?.let { rows ->
+                    (0 until rows.length()).mapNotNull(rows::optJSONObject).any { it.optString("functionName") == "RADAR_RCW" && it.opt("isSupportSetting") != false }
+                } == true }
+        }
+        // 纯本地项（胎压区间）没有能力字段，也不写车机：永远可用。
+        if (spec.bodyKind == "tire_band") return true
+        // 只读行只看「这辆车的能力表/回读里有没有这个值」：
+        // 没有值就不算支持（否则列表里会有一堆恒为「—」的空开关）。
+        if (spec.noWrite) {
+            if (spec.capabilities.isNotEmpty()) {
+                return capabilities.any { cap -> cap.optString("functionCode") in spec.capabilities &&
+                    cap.opt("isSupport") != false && cap.opt("isSupportSetting") != false }
+            }
+            // EXTRA_ROWS 那类没有能力码的行：看回读字段有没有值。
+            return valueOf(spec, snapshot).isNotBlank()
+        }
+        // 固定写法已知的行：能力缺项只代表未知，不据此误判不支持；明确拒绝的能力仍置灰。
+        if (spec.bodyKind == "chargePower") return valueOf(spec, snapshot).isNotBlank() || capabilities.any { cap ->
+            cap.optString("functionCode") in spec.capabilities && cap.opt("isSupport") == true
+        }
+        if (spec.key == "nitro" && capabilities.none { it.optString("functionCode") == "NITRO" }) return valueOf(spec, snapshot).isNotBlank()
+        if (spec.capabilities.isEmpty()) return true
+        val reported = capabilities.filter { it.optString("functionCode") in spec.capabilities }
+        val capable = reported.isEmpty() || reported.any { it.opt("isSupport") != false && it.opt("isSupportSetting") != false }
+        return capable && (spec.noState || valueOf(spec, snapshot).isNotBlank())
+    }
+
+    fun resolve(
+        original: VehicleSetting,
+        context: VehicleSettingsContext,
+        snapshot: VehicleSettingsSnapshot,
+        text: (Int, List<Any>) -> String,
+    ): ResolvedVehicleSetting {
+        val spec = options(original, snapshot, text)
+        val raw = valueOf(spec, snapshot)
+        val usable = supported(spec, context, snapshot)
+        val actionOnly = spec.noState || spec.bodyKind in setOf("nfc", "share", "tire_band", "button_test", "ck_mode")
+        val missing = !actionOnly && !CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind)
+        val reported = snapshot.capabilities.filter { it.optString("functionCode") in spec.capabilities }
+        val denied = reported.isNotEmpty() && reported.all { it.opt("isSupport") == false || it.opt("isSupportSetting") == false }
+        val modelAllowed = context.demo ||
+            (!spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(context.model)) &&
+            (!spec.modelJoystick || CouiVehicleSettingPolicy.isJoystick(context.model))
+        val issue = CouiSettingDisplayPolicy.issue(
+            shared = !context.demo && context.shared && spec.bodyKind in setOf("share", "nfc"),
+            loaded = snapshot.values != null || spec.bodyKind == "tire_band",
+            modelAllowed = modelAllowed,
+            supported = usable || (missing && !denied),
+            missingValue = missing,
+            invalidValue = !actionOnly && raw.isNotBlank() && when (spec.control) {
+                VehicleControl.Switch -> raw !in listOf("0", "1")
+                VehicleControl.Slider -> raw.toFloatOrNull()?.let { it.isFinite() && it in spec.range } != true
+                VehicleControl.Palette -> raw.toIntOrNull() !in 1..24
+                else -> spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(raw, speed = true) == null
+            },
+            unknownOption = !actionOnly && spec.control in setOf(VehicleControl.Choice, VehicleControl.Palette) &&
+                !spec.bodyKind.startsWith("speed:") && raw.isNotBlank() && spec.options.none { it.first == raw },
+            readOnly = spec.noWrite,
+        )
+        fun string(id: Int, vararg args: Any) = text(id, args.toList())
+        val explanation = when {
+            spec.bodyKind == "nfc" -> string(R.string.cvp_nfc_hint)
+            spec.bodyKind == "share" -> string(R.string.cv_share_hint)
+            spec.noState -> {
+                val start = snapshot.values.vehicleSettingValue("withdrawalStartTime")
+                val end = snapshot.values.vehicleSettingValue("withdrawalEndTime")
+                if (start.isBlank() || end.isBlank()) string(R.string.csd_phone_hours_missing)
+                else string(R.string.cvp_phone_state, start, end)
+            }
+            spec.bodyKind == "button_test" -> string(R.string.cvp_button_test_hint)
+            spec.bodyKind == "easy" -> string(R.string.csd_easy_hint)
+            spec.rowKey == "easyReadyGoV2" -> string(R.string.csd_easy_two_hint)
+            spec.bodyKind == "chargePower" -> string(R.string.csd_charge_power_hint)
+            else -> null
+        }
+        val available = usable && !context.writing && !context.loading
+        val canEdit = when {
+            spec.bodyKind == "tire_band" -> usable && !context.writing
+            spec.bodyKind == "ck_mode" -> !context.loading && !context.writing
+            spec.bodyKind in setOf("share", "nfc") -> false
+            spec.noState || spec.bodyKind == "button_test" || spec.bodyKind.startsWith("speed:") ->
+                available && CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState)
+            spec.noWrite -> false
+            spec.control == VehicleControl.Switch -> available && raw in listOf("0", "1")
+            spec.control in setOf(VehicleControl.Choice, VehicleControl.Palette) ->
+                available && CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState)
+            spec.control == VehicleControl.Slider -> available && raw.toFloatOrNull()?.let { it in spec.range } == true
+            else -> false
+        }
+        val canOpen = if (spec.bodyKind in setOf("share", "nfc")) available else canEdit
+        val visible = context.hasVehicle && CouiVehicleSettingPolicy.customKeyRowVisible(spec.rowKey,
+            CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo)
+        return ResolvedVehicleSetting(spec, raw, usable, visible, modelAllowed, issue, explanation, canOpen, canEdit)
+    }
+
+    fun resolvePage(context: VehicleSettingsContext, snapshot: VehicleSettingsSnapshot,
+        text: (Int, List<Any>) -> String): VehicleSettingsPageModel {
+        if (!context.hasVehicle) return VehicleSettingsPageModel(emptyMap(), emptyList())
+        fun entry(definition: VehicleEntryDefinition): ResolvedVehicleEntry {
+            val setting = definition.setting?.let { resolve(it, context, snapshot, text) }
+            val enabled = setting?.supported ?: when (definition.id) {
+                "inductive-unlock" -> !context.demo
+                "local-seat-visibility" -> context.seatLoaded && context.seatEditable && !context.seatSaving
+                "local-controller" -> CouiVehicleSettingPolicy.controllerSupported(context.model)
+                else -> true
+            }
+            val open = setting?.canOpen ?: when (definition.id) {
+                // 控制器入口可打开查看说明，目标页面仍执行自己的连接门禁。
+                "local-controller" -> true
+                else -> enabled
+            }
+            return ResolvedVehicleEntry(definition, setting, enabled, open,
+                setting?.canEdit ?: (definition.kind == VehicleEntryKind.LocalSetting && open))
+        }
+        val groups = CouiVehicleSettingCatalog.orderedGroups.associateWith { group ->
+            CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo).map(::entry)
+        }
+        val independent = CouiVehicleSettingCatalog.visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }.map(::entry)
+        return VehicleSettingsPageModel(groups, independent)
+    }
+
+    fun parseChargePowerOptions(data: Any?): List<CouiVehicleSettingPolicy.ChargePowerOption> {
+        val array = when (data) {
+            is org.json.JSONArray -> data
+            is JSONObject -> data.optJSONArray("data")
+            else -> null
+        }
+        val pairs = if (array == null) emptyList() else (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let { it.optString("key") to it.optString("value") }
+        }
+        return CouiVehicleSettingPolicy.chargePowerOptions(pairs)
+    }
+
+    fun options(spec: VehicleSetting, snapshot: VehicleSettingsSnapshot,
+        text: (Int, List<Any>) -> String): VehicleSetting {
+        val capabilities = snapshot.capabilities
+        val powers = snapshot.powers
+        val inductiveGeneration = snapshot.inductiveGeneration
+        fun string(id: Int, vararg args: Any) = text(id, args.toList())
+    if (spec.bodyKind.startsWith("speed:")) {
+        val mode = spec.bodyKind.substringAfter(':')
+        val config = capabilities.firstOrNull { it.optString("functionCode") == "CUSTOMIZE_MAX_SPEED" }?.optJSONArray("functionConfig")
+        val matching = config?.let { list -> (0 until list.length()).mapNotNull(list::optJSONObject)
+            .firstOrNull { it.optString("driveMode").equals(mode, ignoreCase = true) } }
+        return spec.copy(options = CouiVehicleSettingPolicy.speedPresets(mode, matching?.optString("minSpeed"), matching?.optString("maxSpeed"))
+            .map { it.toString() to 0 })
+    }
+    if (spec.bodyKind == "chargePower") {
+        val options = powers.ifEmpty { CouiVehicleSettingPolicy.chargePowerOptions(emptyList()) }
+        return spec.copy(options = options.map { it.watts.toString() to 0 }, optionLabels = options.associate {
+            it.watts.toString() to string(R.string.cvp_watts, it.watts)
+        })
+    }
+    if (spec.group == VehicleGroup.Shortcut && spec.bodyKind !in setOf("button_test", "ck_mode")) {
+        val combination = spec.command == "149"
+        val table = capabilities.firstOrNull { it.optString("functionCode") == "CUSTOM_BUTTON_LOW" }?.optJSONObject("customButtonCodeList")
+        // 组合键按原顺序合并云端三组，再用与单键相同的代际码表补全。
+        val groups = if (combination) listOf("buttonTypeCombination", "customButtonSingle", "buttonTypeLongPress")
+            else listOf("customButtonSingle", "buttonTypeLongPress")
+        val cloud = groups.flatMap { group ->
+            val items = table?.optJSONArray(group)
+            if (items == null) emptyList() else (0 until items.length()).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val raw = if (item.has("commandCode") && !item.isNull("commandCode")) item.optString("commandCode") else item.optString("value")
+                val number = raw.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 && it <= Int.MAX_VALUE && it % 1.0 == 0.0 }?.toInt()
+                    ?: return@mapNotNull null
+                val name = item.optString("functionName").ifBlank { item.optString("commandName").ifBlank { item.optString("label") } }
+                if (!CouiVehicleSettingPolicy.validButtonCode(spec.command, number)) return@mapNotNull null
+                CouiVehicleSettingPolicy.ButtonAction(number, name,
+                    functionCode = item.optString("functionCode", "").takeIf { it.isNotBlank() })
+            }
+        }
+        val actions = CouiVehicleSettingPolicy.buttonActions(cloud, inductiveGeneration)
+        return spec.copy(options = actions.map { it.value.toString() to 0 }, optionLabels = actions.mapIndexed { index, action ->
+            action.value.toString() to if (action.fromCloud) action.label.ifBlank {
+                string(R.string.csd_unnamed_action, index + 1)
+            } else string(buttonLabel(action))
+        }.toMap())
+    }
+    return spec
+}
+
+private fun buttonLabel(action: CouiVehicleSettingPolicy.ButtonAction): Int = when (action.functionCode) {
+    "NO_OPERATION" -> R.string.cv_button_31
+    "SAY_HELLO" -> R.string.cv_button_hello
+    "TCS_SWITCH" -> R.string.cv_button_5
+    "MEDIA_MUTE" -> R.string.cv_button_10
+    "VEHICLE_SOUND_EFFECT_MUTE" -> R.string.cv_button_9
+    "ENERGY_RECOVERY_ADJUST" -> R.string.cv_button_11
+    "CUSHION_UNLOCK" -> R.string.cv_button_cushion_unlock
+    "STEEP_SLOPE_DESCENT" -> R.string.cv_button_steep_slope_descent
+    else -> legacyButtonLabel(action.value)
+}
+
+private fun legacyButtonLabel(value: Int): Int = when (value) {
+    1 -> R.string.cv_button_1; 2 -> R.string.cv_button_2; 3 -> R.string.cv_button_3; 4 -> R.string.cv_button_4
+    5 -> R.string.cv_button_5; 6 -> R.string.cv_button_6; 7 -> R.string.cv_button_7; 8 -> R.string.cv_button_8
+    9 -> R.string.cv_button_9; 10 -> R.string.cv_button_10; 11 -> R.string.cv_button_11; 12 -> R.string.cv_button_12
+    13 -> R.string.cv_button_13; 14 -> R.string.cv_button_14; 15 -> R.string.cv_button_15; 16 -> R.string.cv_button_16
+    17 -> R.string.cv_button_17; 18 -> R.string.cv_button_18; 19 -> R.string.cv_button_19; 20 -> R.string.cv_button_20
+    21 -> R.string.cv_button_21; 28 -> R.string.cv_button_28; 31 -> R.string.cv_button_31; else -> R.string.cv_button_6
+}
+}

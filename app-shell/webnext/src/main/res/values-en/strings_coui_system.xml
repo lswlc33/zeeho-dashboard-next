@@ -42,7 +42,7 @@
     <string name="cs_notify_capture">Sign-in import</string>
     <string name="cs_notify_action">Vehicle control result</string>
     <!-- 通知分组说明：原版 NOTIFY_GROUPS 的 desc，写清"什么时候会提交通知"。 -->
-    <string name="cs_notify_service_desc">Without a home widget, this persistent notification helps keep sync running. Sync is still attempted if you turn it off, but Android may stop it sooner.</string>
+    <string name="cs_notify_service_desc">Show battery level, voltage, and remaining range during background sync, independently of home widgets.</string>
     <string name="cs_notify_message_desc">Notify when new messages arrive or the unread count increases.</string>
     <string name="cs_notify_charge_start_desc">One reminder when a charging session starts.</string>
     <string name="cs_notify_charge_progress_desc">Show battery level and time remaining while charging.</string>
@@ -55,7 +55,6 @@
     <string name="cs_notify_auth_desc">Remind you to sign in again when your session expires or is replaced.</string>
     <string name="cs_notify_capture_desc">Waiting, success, or failure notifications while capturing a token.</string>
     <string name="cs_notify_action_desc">Result of a vehicle control run from a home screen shortcut.</string>
-    <string name="cs_notify_service_blocked">A widget is present, so the persistent notification and foreground protection are paused. Sync may be delayed; the widget shows the last sample.</string>
     <string name="cs_notify_denied_hint">Allow notifications in Android settings first or these alerts will not be delivered.</string>
     <string name="cs_notify_allowed">Allowed</string>
     <string name="cs_notify_denied">Not allowed</string>
@@ -65,7 +64,7 @@
     <string name="cs_updated_at">Last data sync</string>
     <string name="cs_never">No record yet</string>
     <string name="cs_widget_bound">Home widget</string>
-    <string name="cs_widget_bound_yes">Placed, persistent notification suppressed</string>
+    <string name="cs_widget_bound_yes">Added</string>
     <string name="cs_widget_bound_no">Not placed</string>
     <string name="cs_system_permissions">System permissions</string>
     <string name="cs_battery_optimization">Battery optimization</string>

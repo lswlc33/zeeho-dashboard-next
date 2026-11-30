@@ -13,8 +13,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 前台常驻同步服务：60 秒一轮车况/消息，15 分钟周期 Job 负责系统回收后的兜底。
- * 有小组件或关闭常驻通知时退出前台态；普通服务仍可能存活，不能把它报成前台保障。
+ * 前台常驻同步服务：按车况调整采样频率，周期 Job 负责系统回收后的兜底。
+ * 关闭常驻通知时退出前台态；普通服务仍可能存活，不能把它报成前台保障。
  */
 public final class MonitorService extends Service {
 
@@ -84,6 +84,8 @@ public final class MonitorService extends Service {
     private volatile ExecutorService io;
     private volatile boolean cancelled = true;
     private volatile boolean foreground;
+    private final Object noticeLock = new Object();
+    private CouiMonitorNotification.Content lastNotice;
     private volatile NativeStore.Session pollingSession;
     private volatile long backgroundGeneration;
     private volatile long pollGeneration;
@@ -127,8 +129,11 @@ public final class MonitorService extends Service {
         if (foregroundCoolingDown()) return false;
         try {
             Notify.ensureChannels(this);
-            startForeground(Notify.ID_SERVICE, Notify.service(this));
-            foreground = true;
+            synchronized (noticeLock) {
+                startForeground(Notify.ID_SERVICE, Notify.service(this));
+                lastNotice = null;
+                foreground = true;
+            }
             // 仅履行系统时限、马上撤下的占位通知不算历史事件；失败仍须可诊断。
             if (!temporary) foregroundResult(true, "");
             event("promoted", "ok", "foreground_started");
@@ -146,8 +151,11 @@ public final class MonitorService extends Service {
 
     private void leaveForeground() {
         try {
-            stopForeground(true);
-            foreground = false;
+            synchronized (noticeLock) {
+                stopForeground(true);
+                foreground = false;
+                lastNotice = null;
+            }
             event("demoted", "info", "foreground_removed");
         } catch (Exception e) {
             event("failed", "err", "foreground_remove_failed");
@@ -161,7 +169,7 @@ public final class MonitorService extends Service {
     }
 
     /**
-     * 前台通知不能只 cancel：有小组件/关分组时必须连前台态一起撤掉。
+     * 前台通知不能只 cancel：关分组时必须连前台态一起撤掉。
      *
      * ⚠️ 2026-11-02 真机 ANR 实证：这里读的是 NativeStore.snapshot()，要拿 NativeStore.LOCK，
      * 而持锁的线程可能正在做 Keystore 加解密（keymint TEE 能占满一核）。以前它被
@@ -171,16 +179,13 @@ public final class MonitorService extends Service {
     private void refreshServiceNotification() {
         if (activeService != this || cancelled) return;
         final Context app = getApplicationContext();
-        // 不推进代际：连续刷新（启动后紧跟小组件变化）各自都要能生效，
-        // 用代际会把前一次判成过期，表现为「少刷一趟」。
         BACKGROUND.execute(() -> {
             if (activeService != this || cancelled) return;
             boolean ready;
             boolean wantForeground;
             try {
                 ready = NativeStore.backgroundEnabled(app) && NativeStore.monitorConfigured(app);
-                wantForeground = ready && !WidgetProviders.anyBound(app)
-                    && NativeStore.notifyOn(app, NativeStore.N_SERVICE);
+                wantForeground = ready && Notify.serviceOn(app);
             } catch (RuntimeException failure) {
                 Log.w(TAG, "refresh service notification failed", failure);
                 return;
@@ -188,13 +193,49 @@ public final class MonitorService extends Service {
             main.post(() -> {
                 if (activeService != this || cancelled) return;
                 if (!ready) { stopMonitoring(); return; }
-                if (wantForeground == foreground) return;
-                if (wantForeground) {
-                    if (!promoteForeground()) stopMonitoring();
-                } else {
-                    leaveForeground();
-                }
+                // 开关可能在后台判定与主线程提交之间再次变化。
+                if (wantForeground != Notify.serviceOn(app)) return;
+                if (wantForeground && !foreground && !promoteForeground()) { stopMonitoring(); return; }
+                if (!wantForeground && foreground) leaveForeground();
+                if (wantForeground) queueServiceReading();
             });
+        });
+    }
+
+    static void refreshServiceReadingNow() {
+        MonitorService service = activeService;
+        if (service != null) service.queueServiceReading();
+    }
+
+    private boolean canPublishReading() {
+        return activeService == this && !cancelled && foreground
+            && NativeStore.backgroundEnabled(this) && Notify.serviceOn(this);
+    }
+
+    private void queueServiceReading() {
+        if (!canPublishReading()) return;
+        BACKGROUND.execute(() -> {
+            try {
+                NativeStore.Session session;
+                NativeStore.Status status;
+                synchronized (NativeStore.LOCK) {
+                    if (!canPublishReading()) return;
+                    session = NativeStore.snapshot(this);
+                    status = NativeStore.status(this);
+                }
+                CouiMonitorNotification.Content reading = CouiMonitorNotification.content(this, session, status);
+                synchronized (NativeStore.LOCK) {
+                    if (!canPublishReading() || !NativeStore.sameVehicle(this, session)) return;
+                    NativeStore.Status current = NativeStore.status(this);
+                    if (current.updatedAt != status.updatedAt || current.batteryAt != status.batteryAt) return;
+                    synchronized (noticeLock) {
+                        if (canPublishReading() && !reading.equals(lastNotice)
+                            && Notify.updateServiceReading(this, reading)) lastNotice = reading;
+                    }
+                }
+            } catch (RuntimeException failure) {
+                Log.w(TAG, "refresh monitor reading failed", failure);
+            }
         });
     }
 
@@ -495,11 +536,8 @@ public final class MonitorService extends Service {
             stopMonitoring();
             return START_NOT_STICKY;
         }
-        // 先做一次「不碰身份锁」的快速判定：任何小组件在桌面、或用户关了服务通知时，
-        // 本来就不该提升前台。这两个判断只读 AppWidgetManager / prefs，不拿 NativeStore.LOCK，
-        // 放在主线程是安全的——而且能避免「先提升再降级」的闪一下。
-        final boolean wantsForeground = !WidgetProviders.anyBound(this)
-            && NativeStore.notifyOn(this, NativeStore.N_SERVICE);
+        // 只读通知偏好，不碰身份锁；小组件不参与前台通知策略。
+        final boolean wantsForeground = Notify.serviceOn(this);
         if (!wantsForeground) {
             // ⚠️ 这条分支也必须**立刻履行 startForegroundService 的义务**。
             // Android 规定 startForegroundService() 之后 5 秒内必须调用 startForeground()，

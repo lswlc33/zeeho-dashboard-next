@@ -87,4 +87,20 @@ const localeKeys = (dir) => [...readFileSync(new URL('res/' + dir + '/strings_co
 assert.deepEqual(localeKeys('values'), localeKeys('values-en'));
 assert.deepEqual([...new Set([...flow.matchAll(/R\.string\.(cwt_[a-z0-9_]+)/g)].map((m) => m[1]))].filter((key) => !localeKeys('values').includes(key)), []);
 checks += 2;
+// Grid cards must be reachable through semantics and stay lazy after pagination.
+const marketCard = market.slice(market.indexOf('private fun MarketCard('), market.indexOf('private fun MarketStat('));
+verify(marketCard, /\.combinedClickable\([\s\S]*role = Role.Button/, 'Wallpaper tiles expose a focusable button action');
+verify(marketCard, /onClickLabel = stringResource\(R.string.mk_open_details\)[\s\S]*onLongClickLabel = stringResource\(R.string.mk_open_menu\)/, 'Both accessibility actions use localized labels');
+verify(marketCard, /onClick = onClick,[\s\S]*onLongClick = onLongPress,/, 'Accessibility and touch invoke the same detail and menu callbacks');
+assert.doesNotMatch(marketCard, /pointerInput|detectTapGestures/, 'Raw pointer-only input must not replace the semantic actions'); checks++;
+verify(market, /items\(\s*count = \(visible.size \+ 2\) \/ 3,[\s\S]*key = \{ rowIndex -> "grid:\$\{visible\[rowIndex \* 3\].id\}" \}/, 'Each three-card row is its own stable-keyed lazy item');
+verify(market, /visible.subList\(rowIndex \* 3, minOf\(rowIndex \* 3 \+ 3, visible.size\)\)/, 'Each composed row reads only its bounded three-card slice');
+assert.doesNotMatch(market, /item\("grid"\)|visible.chunked\(3\).forEach/, 'Pagination must not keep all thumbnail rows in one eager item'); checks++;
+verify(market, /repeat\(3 - trio.size\) \{ Spacer\(Modifier.weight\(1f\)\) \}/, 'A partial final row retains three equal-width columns');
+for (const locale of ['values', 'values-en']) {
+  const labels = readFileSync(new URL('res/' + locale + '/strings_coui_market.xml', moduleRoot), 'utf8');
+  for (const key of ['mk_open_details', 'mk_open_menu']) {
+    verify(labels, new RegExp('<string name="' + key + '">[^<]+</string>'), 'Wallpaper tile action is localized in ' + locale);
+  }
+}
 console.log('Wallpaper flow static wiring: ' + checks + ' checks passed (no Gradle, device or network)');

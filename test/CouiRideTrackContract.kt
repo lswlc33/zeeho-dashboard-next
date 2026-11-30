@@ -81,5 +81,21 @@ fun main() {
     check(RideTrackPolicy.tiles(fit, 1080, 600).isNotEmpty())
     check(RideTrackPolicy.tiles(RideTrackViewport(1.1, 0.5, 1.0), 1080, 600).all { it.key.x in 0 until (1 shl it.key.z) })
     check(RideTrackPolicy.tiles(fit, 0, 0).isEmpty())
-    println("COUI track policy: PASS (real millisecond clock, seek/rates, missing/invalid/duplicate clocks, gaps, GPS outliers, unknown metrics, date line, 30k geometry-only sampling, 100k cap, cancellation, viewport/tiles)")
+    // Synthetic normalized coordinates: a 256 px viewport aligned to one z3 tile.
+    val aligned = RideTrackViewport(4.5 / 8, 4.5 / 8, 3.0)
+    val oneKey = setOf(RideTrackTileKey(3, 4, 4))
+    fun keys(view: RideTrackViewport) = RideTrackPolicy.tiles(view, 256, 256, maxZoom = 17, minZoom = 3)
+        .map { it.key }.toSet()
+    val alignedKeys = keys(aligned)
+    check(alignedKeys == oneKey) { "Aligned viewport: expected 1 visible tile key, got ${alignedKeys.size}: $alignedKeys" }
+    check(keys(aligned.copy(x = aligned.x + 0.25 / aligned.scale, y = aligned.y + 0.25 / aligned.scale)) == oneKey) {
+        "A sub-pixel intersection must not request a tile rounded outside the viewport"
+    }
+    val onePixel = aligned.copy(x = aligned.x + 1 / aligned.scale, y = aligned.y + 1 / aligned.scale)
+    check(keys(onePixel) == setOf(RideTrackTileKey(3, 4, 4), RideTrackTileKey(3, 5, 4),
+        RideTrackTileKey(3, 4, 5), RideTrackTileKey(3, 5, 5))) { "Keep tiles with even one visible pixel" }
+    check(keys(aligned.copy(x = 1.0)) == setOf(RideTrackTileKey(3, 7, 4), RideTrackTileKey(3, 0, 4))) {
+        "Visible east/west tiles still wrap at the antimeridian"
+    }
+    println("COUI track policy: PASS (real millisecond clock, seek/rates, missing/invalid/duplicate clocks, gaps, GPS outliers, unknown metrics, date line, 30k geometry-only sampling, 100k cap, cancellation, viewport/tiles, 4 visible-tile boundary cases)")
 }

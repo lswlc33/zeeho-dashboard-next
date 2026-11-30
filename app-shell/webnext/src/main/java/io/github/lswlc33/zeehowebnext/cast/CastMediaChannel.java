@@ -70,6 +70,12 @@ public final class CastMediaChannel {
     /** 阻塞服务一条 10921 连接。 */
     public void serve(Socket socket, long sessionId) {
         this.socket = socket;
+        if (!isActive(sessionId)) {
+            this.socket = null;
+            try { socket.close(); } catch (IOException ignored) { }
+            closeQuietly("session_replaced");
+            return;
+        }
         this.lastFrameAt = System.currentTimeMillis();
         String reason = "closed";
         try {

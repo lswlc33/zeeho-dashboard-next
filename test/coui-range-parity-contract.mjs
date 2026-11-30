@@ -90,13 +90,16 @@ internal object NativeStore {
  fun snapshot(c:Context)=checkNotNull(active)
  fun sameVehicle(c:Context,s:Session)=s==active
  fun withVehicle(c:Context,s:Session,write:Runnable):Boolean {if(!sameVehicle(c,s))return false;write.run();return true}
- data class Status(val vin:String="",val updatedAt:Long=0,val batteryAt:Long=0,var remaining:Double=Double.NaN) {fun apply(j:JSONObject){remaining=j.optDouble("remaining",Double.NaN)}}
+ data class Status(val vin:String="",val updatedAt:Long=0,val batteryAt:Long=0,var remaining:Double=Double.NaN,
+  val homeRangeInputs:String="",val batteryRangeInputs:String="") {fun apply(j:JSONObject){remaining=j.optDouble("remaining",Double.NaN)}}
  fun status(c:Context)=stored
  fun statusFor(c:Context,vin:String)=vehicleStored
  fun saveStatus(c:Context,s:Session,status:Status){stored=status}
  fun saveStatusFor(c:Context,s:Session,vin:String,status:Status){vehicleStored=status}
 }
 internal object WidgetProviders {fun updateAll(c:Context){}}
+// 原生显示通知为 Android 边界；此处仅补齐生产规格读写片段的依赖。
+internal object ShellBridge {fun refreshNativeBatteryDisplay(c:Context){}}
 internal data class ChargeSession(val id:String, val ended:Boolean,val rangeCycle:CouiRangeCycle?)
 internal data class ChargeLedger(val sessions:List<ChargeSession> = emptyList()) {val current get()=sessions.firstOrNull{!it.ended}}
 internal fun readChargeLedger(c:Context,s:NativeStore.Session)=ChargeLedger()

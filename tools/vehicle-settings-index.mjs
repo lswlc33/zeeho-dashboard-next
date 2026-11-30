@@ -1,0 +1,340 @@
+#!/usr/bin/env node
+// Generate documentation from compiled production catalog objects, never Compose/source-table extraction.
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileVehicleSettingsContract } from '../test/coui-vehicle-settings-access.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const packageDir = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
+const defaultSourceDir = path.join(packageDir, 'vehicle/settings');
+const documentPath = path.join(root, 'docs/vehicle-settings-index.md');
+const resourceDir = path.join(root, 'app-shell/webnext/src/main/res');
+
+// These are implementation destinations, not a parallel inventory of settings or commands.
+const navigationFiles = {
+  inductive: ['CouiInductiveUnlockPage.kt'],
+  controller: ['CouiControllerPage.kt'],
+  cast: ['CouiMediaPages.kt', 'CouiCastStartFlow.kt'],
+  wallpapers: ['CouiWallpaperPage.kt'],
+  ota: ['CouiFirmwareCheckPage.kt'],
+  audio: ['CouiMediaPages.kt'],
+  external_devices: ['CouiExternalDevicesPage.kt'],
+  widgets: ['CouiWidgetSettingsPage.kt'],
+  vehicle_nfc: ['CouiNfcPage.kt'],
+  vehicle_share: ['CouiVehicleSharePage.kt'],
+};
+
+// Human-readable rule legend only. Permission decisions remain in the production Resolver/Guard.
+const legends = {
+  visibility: {
+    VehicleSelected: '选择车辆后保留此行。能力不支持、车型不符、加载中或值缺失通常只置灰，不据此隐藏。',
+    CustomKey: '先应用 visibleInLayout；buttonTest 已移出布局，在所有车型和 demo 均不显示，原协议规则仍保留。其余布局可见条目沿用 customKeyRowVisible：demo 保留全部；非 demo 时 ckMode 仅 Joystick，customButtonSingle 仅非 Joystick，customButtonLeft/customButtonRight 仅 Joystick 独立模式，customButtonCombination 仅 Joystick 组合模式。Joystick 由现有 isJoystick 判断（AE7 / AE4 MY25）；不是新的车型授权。',
+    Independent: '选择车辆后显示独立卡片，不属于分组行数；仍计入 PageModel.visibleCount。',
+    ExternalDeviceFallback: '有车时在目录指定分组内；无车时 Page 的专用布局保留外设入口。无车专用布局不在 resolvePage 返回的计数中。',
+  },
+  eligibility: {
+    Speed: '速度分支先于 demo：拒绝 demo/shared；须通过现有 modeTopSpeedSupported（车型、明确支持、每档有效回读），并有 speedReadValid 的成功读取证据。不能用其它档位成功放行本档。',
+    Management: 'NFC/分享管理入口无可靠设置值：按 managementPanelSupported 检查 shared 与已报告 isSupport；能力缺项不等于拒绝，明确全部 false 禁用。demo 的 supported 早退仍保留，目标页继续执行自身门禁。',
+    RearCollision: 'RCW 直报 RADAR_RCW 存在时只以其 isSupport == true 返回；不存在时才检查 RADAR_BLIND_MONITOR 及其名为 RADAR_RCW 的子项。未新增 supportParents 兜底或更严格的设置标志条件。',
+    Local: '本机设置不产生设置行云端请求。tire_band 的 canEdit 是 supported 且非 writing（不因 loading 禁用）；ck_mode 只检查非 loading/非 writing；座桶附加行见附加入口规则。保存阶段仍验证本机身份与回执。',
+    ReadOnly: 'noWrite 永不编辑/发送设置请求。有能力码时按现有非明确拒绝能力判断；无能力码时须有非空回读。demo 与车型门禁保留原先的早退顺序；界面只读展示不等于可编辑。',
+    ChargePower: 'supported 为当前功率值非空，或匹配能力中任一 isSupport == true；不额外因 isSupportSetting 或另一条拒绝能力收紧。canEditValue 允许从可信档位选择首个值，未知/加载中不会伪造当前值。',
+    Nitro: '未报告 NITRO 能力时以当前值非空判断；已报告时沿用普通 Capability 分支。仍受原车型/控件与 busy 门禁约束。',
+    Capability: '保留 supported 原分支顺序：demo 早退、modelAe7/modelJoystick、能力与值。无能力码可支持；有能力码但完全未报告是未知而非直接拒绝；匹配能力允许非明确拒绝项，并要求 noState 或非空值。supportParents 仅保留原元数据，不引入新权限。',
+    Navigation: '附加导航的可打开性见附加入口规则；导航不代表写入权限，目标页负责自己的读取、连接和确认。',
+  },
+  options: {
+    Declared: '候选值直接来自生产 spec.options 及资源；Slider 使用 spec.range/steps，Switch 使用既有开关状态；无候选列表的本机/试验/只读项由原页面与策略处理，不在此猜测当前值。',
+    SpeedPresets: 'Resolver 从 CUSTOMIZE_MAX_SPEED.functionConfig 中按 driveMode 匹配 minSpeed/maxSpeed，交给 Policy.speedPresets；允许的自定义值仍由 Policy 校验。本索引不生成车型当前档位。',
+    ChargePowers: 'Resolver 使用本车已读取 powers，空时调用现有 Policy.chargePowerOptions(emptyList())；名称按 Watts 口径，不复制另一份固定瓦数表。',
+    CustomButtons: 'Resolver 读取 CUSTOM_BUTTON_LOW.customButtonCodeList：组合命令按 combination/single/longPress 原序合并，其它按 single/longPress；再由 validButtonCode 与 buttonActions 按代际过滤/补全。标签来源保留云端名称或原双语资源。',
+  },
+};
+
+function inline(value) { return '`' + String(value).replaceAll('`', '\`') + '`'; }
+function text(value) { return String(value).replaceAll('\\', '\\\\').replaceAll('[', '\\[').replaceAll(']', '\\]'); }
+function cell(value) { return String(value).replaceAll('|', '\\|').replace(/\r?\n/g, '<br>'); }
+function table(headers, rows) {
+  return ['| ' + headers.join(' | ') + ' |', '| ' + headers.map(() => '---').join(' | ') + ' |',
+    ...rows.map(row => '| ' + row.map(cell).join(' | ') + ' |')].join('\n');
+}
+function sourceLink(file, label = path.basename(file), line) {
+  assert.ok(existsSync(file), 'Missing implementation link target: ' + file);
+  const relative = path.relative(path.dirname(documentPath), file).split(path.sep).join('/');
+  return '[' + text(label) + '](<' + relative + (line ? '#L' + line : '') + '>)';
+}
+function ruleLink(type, rule) {
+  assert.ok(Object.hasOwn(legends[type], rule), 'Unknown production ' + type + ' rule: ' + rule);
+  return '[' + inline(rule) + '](#' + type + '-' + rule.toLowerCase() + ')';
+}
+
+function decodeXml(value) {
+  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (_, entity) => {
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+    if (Object.hasOwn(named, entity)) return named[entity];
+    const code = entity.startsWith('#x') ? Number.parseInt(entity.slice(2), 16) : Number.parseInt(entity.slice(1), 10);
+    assert.ok(code >= 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff), 'Invalid XML character entity: ' + entity);
+    return String.fromCodePoint(code);
+  });
+}
+function androidText(body) {
+  const parts = [...body.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>|([^<]+)|<[^>]*>/g)];
+  const decoded = parts.map(part => part[1] !== undefined ? part[1] : decodeXml(part[2] ?? '')).join('');
+  const unquoted = decoded.startsWith('"') && decoded.endsWith('"') ? decoded.slice(1, -1) : decoded;
+  return unquoted.replace(/\\u([0-9a-fA-F]{4})|\\([ntr"'@?\\])/g, (_, unicode, escape) => unicode
+    ? String.fromCharCode(Number.parseInt(unicode, 16)) : ({ n: '\n', t: '\t', r: '\r' }[escape] ?? escape)).trim();
+}
+function readResources() {
+  const qualifiers = new Map();
+  const directories = readdirSync(resourceDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('values')).map(entry => entry.name).sort();
+  for (const qualifier of directories) {
+    const strings = new Map();
+    const directory = path.join(resourceDir, qualifier);
+    for (const name of readdirSync(directory).filter(name => /^strings.*\.xml$/.test(name)).sort()) {
+      const file = path.join(directory, name);
+      const xml = readFileSync(file, 'utf8').replace(/<!--[\s\S]*?-->/g, comment => comment.replace(/[^\r\n]/g, ' '));
+      for (const match of xml.matchAll(/<string\b([^>]*)>([\s\S]*?)<\/string\s*>/g)) {
+        const attribute = /\bname\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(match[1]);
+        assert.ok(attribute, 'String without name in ' + file);
+        const key = decodeXml(attribute[1] ?? attribute[2]);
+        assert.ok(!strings.has(key), 'Duplicate string ' + key + ' in ' + qualifier);
+        strings.set(key, { value: androidText(match[2]), file, line: xml.slice(0, match.index).split('\n').length });
+      }
+    }
+    qualifiers.set(qualifier, strings);
+  }
+  assert.ok(qualifiers.has('values') && qualifiers.has('values-en'), 'Missing Chinese/default or English string resources');
+  return qualifiers;
+}
+function resource(resources, name, qualifier, seen = new Set()) {
+  assert.ok(name, 'Missing production resource symbol');
+  assert.ok(!seen.has(name), 'Cyclic string alias: ' + name);
+  const entry = resources.get(qualifier)?.get(name);
+  assert.ok(entry, 'Missing ' + qualifier + ' resource: ' + name);
+  if (/^@string\//.test(entry.value)) return resource(resources, entry.value.slice(8), qualifier, new Set([...seen, name]));
+  return entry;
+}
+function localized(resources, name, qualifier) {
+  const entry = resource(resources, name, qualifier);
+  return sourceLink(entry.file, entry.value, entry.line);
+}
+
+export function loadVehicleSettingCatalog(sourceDir = defaultSourceDir) {
+  const compiled = compileVehicleSettingsContract({ sourceDir }); // One complete-domain compilation per invocation.
+  try {
+    const output = compiled.run(['--catalog-json']);
+    const entries = output.trim().split(/\r?\n/).filter(Boolean).map((line, index) => {
+      try { return JSON.parse(line); } catch (error) { throw Error('Invalid production catalog JSONL line ' + (index + 1), { cause: error }); }
+    });
+    assert.ok(entries.length, 'Production catalog export is empty');
+    assert.equal(new Set(entries.map(entry => entry.id)).size, entries.length, 'Duplicate stable catalog IDs');
+    for (const entry of entries) {
+      assert.equal(entry.resourceIdScope, 'offline-symbols', 'Unexpected resource integer scope: ' + entry.id);
+      for (const field of ['titleResource', 'visibilityRule', 'eligibilityRule', 'optionsRule', 'naming', 'actionRef'])
+        assert.ok(entry[field], 'Missing production metadata ' + field + ': ' + entry.id);
+      for (const [type, field] of [['visibility', 'visibilityRule'], ['eligibility', 'eligibilityRule'], ['options', 'optionsRule']])
+        ruleLink(type, entry[field]);
+      assert.equal(typeof entry.visibleInLayout, 'boolean', 'Missing production layout visibility: ' + entry.id);
+      assert.ok(Object.hasOwn(entry, 'businessGroup'), 'Missing production business group: ' + entry.id);
+      assert.equal(entry.businessGroup, entry.setting?.group ?? null, 'Business group must retain original setting group: ' + entry.id);
+      if (entry.group) assert.ok(entry.groupTitleResource, 'Missing group title: ' + entry.id);
+      if (entry.setting) assert.equal(entry.setting.rowKey, entry.id, 'Setting identity mismatch');
+    }
+    return entries;
+  } finally { compiled.dispose(); }
+}
+export function summarizeCatalog(entries) {
+  const visibleEntries = entries.filter(entry => entry.visibleInLayout);
+  const groups = [...new Set(visibleEntries.map(entry => entry.group).filter(Boolean))];
+  return {
+    entries: entries.length,
+    settings: entries.filter(entry => entry.setting !== null).length,
+    visibleEntries: visibleEntries.length,
+    visibleSettings: visibleEntries.filter(entry => entry.setting !== null).length,
+    groupedEntries: visibleEntries.filter(entry => entry.group !== null).length,
+    hiddenEntries: entries.length - visibleEntries.length,
+    groups: groups.length,
+    activeGroups: groups.length,
+    additionalGrouped: visibleEntries.filter(entry => entry.setting === null && entry.group !== null).length,
+    independent: visibleEntries.filter(entry => entry.slot === 'Independent').length,
+    byGroup: groups.map(group => ({ group, entries: visibleEntries.filter(entry => entry.group === group).length,
+      settings: visibleEntries.filter(entry => entry.group === group && entry.setting !== null).length })),
+  };
+}
+
+function eligibility(entry) {
+  const spec = entry.setting;
+  const parts = [ruleLink('eligibility', entry.eligibilityRule)];
+  if (!spec) return parts.concat('[附加入口门禁](#additional-entry-rules)').join('; ');
+  parts.push('[控件门禁](#control-rules) ' + inline(spec.control));
+  for (const flag of ['modelAe7', 'modelJoystick', 'noWrite', 'noState', 'fromBattery']) if (spec[flag]) parts.push(inline(flag));
+  if (spec.capabilities.length) parts.push('能力 ' + spec.capabilities.map(inline).join(', '));
+  if (spec.supportParents.length) parts.push('原元数据 supportParents=' + spec.supportParents.map(inline).join(', '));
+  return parts.join('; ');
+}
+function optionDescription(entry, resources) {
+  const spec = entry.setting;
+  const parts = [ruleLink('options', entry.optionsRule), inline(entry.naming.value + '/' + entry.naming.options)];
+  if (!spec) return parts.join('; ');
+  if (entry.optionsRule === 'Declared' && spec.options.length) {
+    parts.push(spec.options.map(option => inline(option.value) + (option.titleResource
+      ? '=' + text(resource(resources, option.titleResource, 'values').value) + ' / ' + text(resource(resources, option.titleResource, 'values-en').value) : '')).join(', '));
+  }
+  if (spec.control === 'Slider') parts.push('range=' + inline(spec.range.start + '..' + spec.range.endInclusive) + '; steps=' + inline(spec.steps));
+  return parts.join('; ');
+}
+function actionDescription(entry, sourceDir) {
+  const action = entry.actionRef;
+  const domain = name => path.join(sourceDir, name);
+  const ui = path.join(sourceDir, 'ui/CouiVehicleSettingsPage.kt');
+  const parts = [inline(action.kind)];
+  if (action.kind === 'Navigation') {
+    assert.ok(Object.hasOwn(navigationFiles, action.destination), 'Unmapped production navigation implementation: ' + action.destination);
+    parts.push('→ ' + inline(action.destination));
+    parts.push(...navigationFiles[action.destination].map(file => sourceLink(path.join(packageDir, file))));
+  } else if (action.kind === 'LocalSetting') {
+    parts.push(inline(action.localKey), sourceLink(ui, '本机存储/编辑'), sourceLink(domain('CouiVehicleSettingPolicy.kt'), 'Policy'));
+  } else if (action.kind === 'ReadOnly') {
+    parts.push(inline(action.settingKey), sourceLink(domain('CouiVehicleSettingResolver.kt'), 'Resolver'), sourceLink(ui, '只读展示'));
+  } else {
+    assert.ok(['SpeedWrite', 'SoundSizeWrite', 'PhoneReminderWrite', 'ChargePowerWrite', 'PropertyWrite'].includes(action.kind), 'Unknown production action kind: ' + action.kind);
+    parts.push('settingKey=' + inline(action.settingKey), 'bodyKind=' + inline(action.bodyKind), 'endpoint=' + inline(action.endpoint));
+    if (action.command) parts.push('command=' + inline(action.command));
+    if (action.valueCommand) parts.push('valueCommand=' + inline(action.valueCommand));
+    if (action.version !== null) parts.push('version=' + inline(JSON.stringify(action.version)));
+    parts.push(sourceLink(domain('CouiVehicleSettingActions.kt'), 'Actions'), sourceLink(domain('CouiVehicleSettingPolicy.kt'), 'Policy'),
+      sourceLink(domain('CouiVehicleSettingsService.kt'), 'Guard/Service'));
+  }
+  return parts.join('; ');
+}
+
+function layoutDescription(entry) {
+  const parts = ['展示组 ' + inline(entry.group ?? 'Independent'), inline(entry.kind), inline(entry.slot) +
+    (entry.afterId ? ' after ' + inline(entry.afterId) : ''), 'visibleInLayout=' + inline(entry.visibleInLayout)];
+  if (entry.businessGroup !== null && (entry.businessGroup !== entry.group || !entry.visibleInLayout))
+    parts.push('原业务组 businessGroup=' + inline(entry.businessGroup));
+  return parts.join('; ');
+}
+
+export function renderIndex(entries, { sourceDir = defaultSourceDir, resources = readResources() } = {}) {
+  const summary = summarizeCatalog(entries);
+  const visibleEntries = entries.filter(entry => entry.visibleInLayout);
+  const hiddenEntries = entries.filter(entry => !entry.visibleInLayout);
+  const domain = name => path.join(sourceDir, name);
+  const catalog = sourceLink(domain('CouiVehicleSettingCatalog.kt'), 'Catalog');
+  const models = sourceLink(domain('CouiVehicleSettingModels.kt'), 'Models');
+  const resolver = sourceLink(domain('CouiVehicleSettingResolver.kt'), 'Resolver');
+  const policy = sourceLink(domain('CouiVehicleSettingPolicy.kt'), 'Policy');
+  const actions = sourceLink(domain('CouiVehicleSettingActions.kt'), 'Actions');
+  const service = sourceLink(domain('CouiVehicleSettingsService.kt'), 'Guard/Service');
+  const page = sourceLink(path.join(sourceDir, 'ui/CouiVehicleSettingsPage.kt'), 'Page');
+  const generator = sourceLink(path.join(root, 'tools/vehicle-settings-index.mjs'));
+  const fixture = sourceLink(path.join(root, 'test/coui-vehicle-settings-access.mjs'), '离线完整生产类 fixture');
+  const sections = [
+    '# 车辆设置可再生索引',
+    '> 此文件由 ' + generator + ' 生成，请勿手工维护逐项表。行目录来自离线编译后的生产 ' + catalog + '；名称来自真实中英资源。',
+    '维护入口：' + sourceLink(path.join(root, 'docs/vehicle-settings-architecture.md'), '架构与扩展指南') + '，说明各层职责、写入约定和新增条目的回归流程。',
+    '## 再生成与输出契约',
+    ['~~~bash', 'node tools/vehicle-settings-index.mjs', 'node tools/vehicle-settings-index.mjs --write',
+      'node tools/vehicle-settings-index.mjs --check', 'node tools/vehicle-settings-index.mjs --json', '~~~'].join('\n'),
+    '- 默认向 stdout 输出完整 Markdown；--write 更新本文件；--check 只读比较当前生成结果与本文件，缺失或不一致以非零状态退出。文件 IO 受 OPS 约束的代理应使用默认 stdout 取得内容，再通过 OPS CAS 写回本文件。\n' +
+      '- --json 输出一个 JSON 对象，含 schemaVersion、scope、summary、entries；entries 是生产 --catalog-json JSONL 逐行解析得到的完整对象，保持生产顺序和全部定义，包括 visibleInLayout=false 的保留项；不把离线资源数字当 APK ID。\n' +
+      '- group 是实际展示组，businessGroup 是原 setting.group（无 setting 时为 null），visibleInLayout 是布局资格布尔值。summary.entries/settings 为完整库存；visibleEntries/visibleSettings/groupedEntries/hiddenEntries 区分展示与保留项，groups/activeGroups/byGroup 只统计活动展示组。schemaVersion 保持 1，以新增字段扩展。\n' +
+      '- 可用 --source-dir <生产 domain 目录> 指定完整源目录。每次调用复用 ' + fixture + ' 的 compileVehicleSettingsContract({sourceDir})，仅编译一次，并 run([\'--catalog-json\']) 一次，finally 清理临时类。\n' +
+      '- 不通过正则抽取 Compose 目录、不维护另一份逐行指令表、不运行 Gradle、不访问账号/真实车辆/网络；依赖既有本机 JDK 与缓存 Kotlin 编译器。资源读取覆盖 res/values*/strings*.xml，当前中文使用 values、英文使用 values-en，缺少被引用资源立即失败。',
+    '## 静态全量与实际页面计数',
+    '完整静态目录保留 **' + summary.entries + ' 项定义 / ' + summary.settings + ' 个协议构造**；其中 **' + summary.visibleEntries + ' 个展示项（' +
+      summary.groupedEntries + ' 个分组行 + ' + summary.independent + ' 个独立入口）/ ' + summary.hiddenEntries + ' 个移出展示项 / ' + summary.activeGroups +
+      ' 个活动展示分组**。展示项中有 ' + summary.visibleSettings + ' 个协议构造和 ' + summary.additionalGrouped + ' 个附加分组行。上述数字及以下分组数全部从本次生产 JSON 导出计算，不是生成器常量。',
+    'visibleInLayout=false 只移除页面布局，不删除定义、协议业务组或既有实现；下方单列保留项，继续展示原 action/wire 元数据。展示组调整不改变车型、能力、权限、确认、身份校验、请求字段/类型/顺序或回读语义。businessGroup 不同于 group 时逐项标出；原业务组枚举不计作活动展示组。',
+    '这不是某辆车当前可用数量：' + resolver + ' 的 PageModel.visibleCount、openableCount、editableCount 基于同一次 context/snapshot 解析；无车时模型为空，外设 fallback 由 ' + page +
+      ' 单独渲染。分组徽标使用已解析分组列表大小，而不是可编辑数；loading 或 values 缺失时暂不显示计数。本索引不提供任何伪造车型、车辆读数或运行时计数。',
+    table(['活动展示组', '中文 / English', '展示行（静态）', '其中协议构造', '附加行'], summary.byGroup.map(group => {
+      const entry = visibleEntries.find(entry => entry.group === group.group);
+      return [inline(group.group), localized(resources, entry.groupTitleResource, 'values') + ' / ' + localized(resources, entry.groupTitleResource, 'values-en'),
+        group.entries, group.settings, group.entries - group.settings];
+    }).concat([[ '独立入口', '不计入活动分组数', summary.independent,
+      visibleEntries.filter(entry => entry.slot === 'Independent' && entry.setting !== null).length,
+      visibleEntries.filter(entry => entry.slot === 'Independent' && entry.setting === null).length ]])),
+    '### Key 徽标漏计修复',
+    '旧页面 Key 的手写 extraEntries 仅补座桶行，漏算实际已渲染的感应解锁入口。现在从同一生产分组列表计数：Key 静态共 ' +
+      visibleEntries.filter(entry => entry.group === 'Key').length + ' 个展示行，包含其附加入口；徽标与页面共用解析后的行列表，布局调整后的数量仍由目录计算，不修改可用性。',
+    '## 规则图例（说明，不是第二套权限实现）',
+    '元数据枚举来自 ' + models + '，执行判断以 ' + resolver + '、' + policy + '、' + service + ' 为准。先检查 visibleInLayout，再应用原 visibilityRule 与运行时显隐；保留项列出的原规则不会使其重新出现。表中 modelAe7/modelJoystick/noWrite/noState 等标志仅投影原 spec。大多数不支持项**置灰而非隐藏**；自定义按键显隐仍沿用既有规则。supported/控件可打开/可编辑/实际允许发送不是同一概念。',
+    '### control-rules',
+    '通用 available 为 supported 且非 loading/非 writing。Switch 还要求回读为 0/1；Choice/Palette 沿用 canEditValue；Slider 要求当前值可解析且在 spec.range 内。noState、button_test、speed 走原专用可编辑判断；noWrite 始终不编辑；管理入口 canEdit=false、canOpen=available。tire_band 与 ck_mode 的例外见 Local 图例。未知值不会补成零或成功。具体分支及 issue/explanation 见 ' + resolver + '，真实控件消费与本机保存见 ' + page + '。',
+    '### additional-entry-rules',
+    '附加入口在有车时保留，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving，并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 ' + resolver + ' 的 resolvePage 与 ' + page + ' 的附加入口渲染；这些条件不授予目标页写入权限。',
+    '### action-rules',
+    'actionRef 仅引用操作，不执行网络。云端请求由 ' + actions + ' 复用 ' + policy + ' 逐步计划，再由 ' + service +
+      ' 确认、身份校验及回读；noWrite、本机项和管理导航不生成设置行云端请求。电话提醒使用执行前 withdrawalStartTime/withdrawalEndTime，且不能从时段推断开关状态；无可靠状态时不冒称已回读验证。观察副作用字段不替代必须命中的核对目标。表中的 endpoint/command/version 是生产元数据引用，具体请求字段、类型、顺序与 commond 拼写以 Actions/Policy 为准。',
+  ];
+  for (const [type, field] of [['visibility', 'visibilityRule'], ['eligibility', 'eligibilityRule'], ['options', 'optionsRule']]) {
+    for (const rule of [...new Set(entries.map(entry => entry[field]))]) {
+      sections.push('### ' + type + '-' + rule.toLowerCase(), inline(rule) + ' — ' + legends[type][rule] + ' 来源：' +
+        (type === 'visibility' ? catalog + '、' + policy + '、' + resolver : resolver + '、' + policy) + '。');
+    }
+  }
+  sections.push('## 完整条目（生产顺序）', '完整库存共 ' + summary.entries + ' 行：先按活动展示组列出 ' + summary.groupedEntries +
+    ' 行，再列 ' + summary.independent + ' 个独立入口，最后单列 ' + summary.hiddenEntries + ' 个保留但移出展示的定义。每项稳定 ID、名称、展示组/原业务组、布局资格、规则、选项和 action 均由生产导出投影。规则链接指向上方图例；中文/英文链接定位真实资源；action 链接定位实际实现，不代表已经实车验证。');
+  const entryTable = rows => table(['稳定 ID', '中文', 'English', '展示组 / 原业务组 / 类型 / 位置', '原可见规则', '可用 / 禁用条件', '选项来源 / 命名', 'action / 实现'], rows.map(entry => [
+    inline(entry.id), localized(resources, entry.titleResource, 'values'), localized(resources, entry.titleResource, 'values-en'),
+    layoutDescription(entry), ruleLink('visibility', entry.visibilityRule), eligibility(entry), optionDescription(entry, resources), actionDescription(entry, sourceDir),
+  ]));
+  const groups = [...summary.byGroup.map(group => group.group), null];
+  for (const group of groups) {
+    const rows = visibleEntries.filter(entry => entry.group === group);
+    if (!rows.length) continue;
+    const title = group ? inline(group) + ' — ' + text(resource(resources, rows[0].groupTitleResource, 'values').value) + ' / ' +
+      text(resource(resources, rows[0].groupTitleResource, 'values-en').value) : '独立入口';
+    sections.push('### ' + title, entryTable(rows));
+  }
+  if (hiddenEntries.length) sections.push('### 保留但移出展示的定义',
+    '以下定义的 visibleInLayout=false，不计入活动展示组、页面分组徽标或 visibleCount。原业务组、能力、选项和 action/wire 元数据保留；移出展示不表示删除实现、调整权限或停用原协议。', entryTable(hiddenEntries));
+  return sections.join('\n\n') + '\n';
+}
+
+function coverageDescription(summary) {
+  return summary.entries + ' full entries / ' + summary.settings + ' settings / ' + summary.visibleEntries +
+    ' visible entries / ' + summary.groupedEntries + ' grouped rows / ' + summary.independent + ' independent / ' +
+    summary.hiddenEntries + ' hidden / ' + summary.activeGroups + ' active groups';
+}
+
+function parseArguments(args) {
+  let mode = 'markdown'; let sourceDir = defaultSourceDir; let help = false;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (['--write', '--check', '--json'].includes(arg)) {
+      assert.equal(mode, 'markdown', 'Choose only one output mode: --write, --check or --json'); mode = arg.slice(2);
+    } else if (arg === '--source-dir') {
+      assert.ok(args[index + 1] && !args[index + 1].startsWith('--'), 'Missing --source-dir value'); sourceDir = path.resolve(args[++index]);
+    } else if (arg === '--help' || arg === '-h') help = true;
+    else throw Error('Unknown argument: ' + arg);
+  }
+  return { mode, sourceDir, help };
+}
+function main(args) {
+  const { mode, sourceDir, help } = parseArguments(args);
+  if (help) { process.stdout.write('Usage: node tools/vehicle-settings-index.mjs [--write | --check | --json] [--source-dir DIRECTORY]\nDefault: Markdown on stdout. --json: JSON object with summary and complete production entries.\n'); return; }
+  const entries = loadVehicleSettingCatalog(sourceDir);
+  const summary = summarizeCatalog(entries);
+  if (mode === 'json') {
+    process.stdout.write(JSON.stringify({ schemaVersion: 1, scope: 'static-full-production-catalog', summary, entries }, null, 2) + '\n'); return;
+  }
+  const markdown = renderIndex(entries, { sourceDir });
+  if (mode === 'write') {
+    writeFileSync(documentPath, markdown, 'utf8');
+    process.stdout.write('WROTE docs/vehicle-settings-index.md: ' + coverageDescription(summary) + '\n');
+  } else if (mode === 'check') {
+    assert.ok(existsSync(documentPath), 'Missing generated index; run node tools/vehicle-settings-index.mjs --write');
+    assert.equal(readFileSync(documentPath, 'utf8').replace(/\r\n/g, '\n'), markdown,
+      'Generated index is stale; run node tools/vehicle-settings-index.mjs --write');
+    process.stdout.write('PASS vehicle settings index --check: ' + coverageDescription(summary) + '\n');
+  } else process.stdout.write(markdown);
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { main(process.argv.slice(2)); } catch (error) { process.stderr.write('vehicle-settings-index: ' + error.message + '\n'); process.exitCode = 1; }
+}

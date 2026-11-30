@@ -1,5 +1,5 @@
 // Offline production-helper execution with real MutableStateFlow; no Android/Compose/device claim.
-// --without-epochs removes only the two epoch expressions from extracted map/ride copies as a
+// --without-epochs removes only the two epoch expressions from extracted map/ride/history copies as a
 // sensitivity control. It never edits production sources; a successful regression must then fail.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -13,6 +13,7 @@ const source = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc3
 const read = file => readFileSync(path.join(source, file), 'utf8').replace(/\r\n/g, '\n');
 const map = read('CouiBigMapPage.kt');
 const ride = read('CouiRideDetailPage.kt');
+const history = read('CouiHistoryPage.kt');
 const home = read('CouiHomePage.kt');
 const player = read('CouiRideTrackPlayer.kt');
 assert.ok(process.argv.slice(2).every(arg => arg === '--without-epochs'), 'Unknown contract option');
@@ -29,6 +30,8 @@ wired(map, /LaunchedEffect\(identity, visibility\.shown, locateToken\)/);
 assert.ok((map.match(/remember\(identity, visibility\.shown\)/g) || []).length >= 8);
 wired(map, /latestShown && requestedIdentity == latestIdentity/);
 wired(map, /target\.identity != mapIdentity\(repository\.state\.value\)/);
+wired(history, /val identity = historyIdentity\(state\)/);
+wired(history, /historyIdentity\(repository\.state\.value\) != identity/);
 wired(ride, /val identity = rideDetailIdentity\(state\)/);
 assert.ok((ride.match(/remember\(date, tripKey, page, identity, state\.demo\)/g) || []).length >= 3);
 wired(ride, /LaunchedEffect\(date, tripKey, refresh, identity, page\)/);
@@ -59,12 +62,14 @@ function helper(text, name, stripEpochs = false) {
   }
   return extracted;
 }
-const extracted = [helper(map, 'mapIdentity', withoutEpochs), helper(ride, 'rideDetailIdentity', withoutEpochs), helper(home, 'homeIdentity')];
+const extracted = [helper(map, 'mapIdentity', withoutEpochs), helper(ride, 'rideDetailIdentity', withoutEpochs),
+  helper(history, 'historyIdentity', withoutEpochs), helper(home, 'homeIdentity')];
 const generated = 'package io.github.lswlc33.zeehowebnext\n\n' + extracted.join('\n\n') + '\n\n' +
   'internal fun mapSessionIdentity(state: CouiState) = mapIdentity(state)\n' +
   'internal fun rideSessionIdentity(state: CouiState) = rideDetailIdentity(state)\n' +
+  'internal fun historySessionIdentity(state: CouiState) = historyIdentity(state)\n' +
   'internal fun homeSessionIdentity(state: CouiState) = homeIdentity(state)\n';
-if (withoutEpochs) console.log('INFO sensitivity control: epoch expressions removed from extracted map/ride copies only');
+if (withoutEpochs) console.log('INFO sensitivity control: epoch expressions removed from extracted map/ride/history copies only');
 
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
 function jar(group, artifact, version) {
@@ -99,10 +104,16 @@ try {
     ' fun optString(key: String): String = ""\n fun optBoolean(key: String, fallback: Boolean): Boolean = fallback\n' +
     ' fun opt(key: String): Any? = null\n}\n' +
     'class JSONArray { fun length(): Int = 0; fun optJSONObject(index: Int): JSONObject? = null }\n');
+  // Register history in a temporary fixture copy; keep repository fixtures read-only.
+  const fixture = path.join(temp, 'CouiMapSessionIdentityContract.kt');
+  const fixtureText = readFileSync(path.join(root, 'test/CouiMapSessionIdentityContract.kt'), 'utf8').replace(/\r\n/g, '\n');
+  const fixtureAnchor = '        "rideDetailIdentity" to ::rideSessionIdentity,';
+  assert.equal(fixtureText.split(fixtureAnchor).length - 1, 1, 'Ambiguous fixture helper registration');
+  writeFileSync(fixture, fixtureText.replace(fixtureAnchor, fixtureAnchor + '\n        "historyIdentity" to ::historySessionIdentity,'));
   const runtime = [classes, std, coroutines, annotations].join(path.delimiter);
   const compile = spawnSync(java, ['-Dfile.encoding=UTF-8', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', runtime, '-d', classes,
-    path.join(source, 'CouiModels.kt'), helpers, json, path.join(root, 'test/CouiMapSessionIdentityContract.kt')],
+    path.join(source, 'CouiModels.kt'), helpers, json, fixture],
     { encoding: 'utf8', timeout: 120000, maxBuffer: 2 * 1024 * 1024 });
   if (compile.error || compile.status !== 0) throw Error(compile.error?.message || compile.stderr || 'Identity compilation failed: ' + compile.status);
   const run = spawnSync(java, ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',

@@ -1,143 +1,96 @@
-// Offline regression: compile the page's actual eligibility/identity predicates, with synthetic boundaries only.
-// No Gradle, network, credentials, device or vehicle. Full Compose/real-server acceptance remains separate.
+// Offline regression compiles complete production settings sources; no function extraction.
+// Synthetic identities and Android boundary stubs only. No real account, vehicle, network or Gradle.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const source = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
-const page = readFileSync(path.join(source, 'CouiVehicleSettingsPage.kt'), 'utf8');
-const dashboard = readFileSync(path.join(source, 'CouiDashboard.kt'), 'utf8');
-function between(start, end) {
-  const from = page.indexOf(start), to = page.indexOf(end, from + start.length);
-  assert.ok(from >= 0 && to > from, 'Production predicate anchors must remain present');
-  return page.slice(from, to).trim();
-}
-const supported = between('    fun supported(spec:', '    fun validIdentity(');
-const identity = between('    fun validIdentity(write:', '    fun offer(');
-assert.match(dashboard, /id == "settings" -> CouiVehicleSettingsPage\(/);
-assert.match(dashboard, /1 -> CouiVehicleSettingsPage\(/);
-assert.doesNotMatch(dashboard, /isOwner/);
-assert.match(dashboard, /id == "inductive" -> CouiInductiveUnlockPage\(/);
-assert.match(page, /VehicleSetting\(VehicleGroup\.Key, R\.string\.cv_inductive_distance/);
-assert.equal(page.match(/VehicleSetting\(VehicleGroup\.Key, R\.string\.(\w+)/)?.[1], 'cv_inductive_distance');
-assert.match(page, /if \(group == VehicleGroup\.Key\) item\(key = "inductive-unlock"\) \{[^}]*onClick = \{ onOpen\("inductive"\) \},\s*\)\s*\}\s*list\.forEach/);
-assert.doesNotMatch(readFileSync(path.join(root, 'app-shell/webnext/src/main/AndroidManifest.xml'), 'utf8'), /InductiveKeyActivity/);
-assert.match(page, /shared = !state.demo && sharedVehicle && spec.bodyKind in setOf\("share", "nfc"\)/);
-const execute = between('    suspend fun execute(write:', '    // 用户反馈（选项跳动');
-assert.equal((execute.match(/isCurrent = \{ validIdentity\(write\) \}/g) || []).length, 5,
-  'Every setting write variant must preserve the captured identity callback');
-assert.match(execute, /!CouiVehicleSettingPolicy.writeAccepted\(sent.ok, sent.data\)[\s\S]*cv_toast_failed/);
-assert.match(execute, /if \(verified\) R.string.cv_verified else R.string.cv_toast_not_applied/);
-const kotlin = `package io.github.lswlc33.zeehowebnext
-private data class Cap(val fields: Map<String, Any?>) {
-    fun optString(key: String) = fields[key]?.toString().orEmpty()
-    fun opt(key: String) = fields[key]
-    fun optJSONArray(key: String): Rows? = null
-}
-private class Rows {
-    fun length() = 0
-    fun optJSONObject(index: Int): Cap? = null
-}
-private data class VehicleSetting(val key: String = "unit", val bodyKind: String = "property",
-    val capabilities: List<String> = listOf("UNIT"), val modelAe7: Boolean = false,
-    val modelJoystick: Boolean = false, val noWrite: Boolean = false, val noState: Boolean = false)
-private data class Account(val id: String, val token: String = "synthetic-token")
-private data class Vehicle(val ownerAccountId: String = "owner")
-private data class State(val demo: Boolean = false, val accountEpoch: Long = 1, val vehicleEpoch: Long = 2,
-    val account: Account = Account("active"), val accounts: List<Account> = listOf(Account("owner")),
-    val vehicle: Vehicle? = Vehicle(), val selectedVin: String = "SYNTHETIC-VIN")
-private class Cell(var value: State = State())
-private object repository { val state = Cell() }
-private object NativeStore { var receipt = 1; fun receiptState(native: Int) = receipt }
-private data class PendingVehicleWrite(val accountEpoch: Long = 1, val vehicleEpoch: Long = 2,
-    val account: Account = Account("active"), val owner: Account = Account("owner"),
-    val vin: String = "SYNTHETIC-VIN", val native: Int = 1)
-private var state = State()
-private var sharedVehicle = false
-private var confirmedModel = "AE7"
-private var capabilities = listOf<Cap>()
-private var currentValue = "1"
-private fun valueOf(spec: VehicleSetting) = currentValue
-private ` + supported + "\nprivate " + identity + `
-fun main() {
-    var checks = 0
-    fun expect(value: Boolean, label: String) { checks++; check(value) { label } }
-    val regular = VehicleSetting()
-    for (shared in listOf(false, true)) {
-        sharedVehicle = shared
-        expect(supported(regular), "Ordinary setting available for both roles with readback")
-        expect(supported(VehicleSetting(bodyKind = "tire_band", capabilities = emptyList())), "Local tire bands available to both roles")
-        capabilities = listOf(Cap(mapOf("functionCode" to "UNIT", "isSupport" to false)))
-        expect(!supported(regular), "Explicit unsupported capability remains disabled")
-        capabilities = listOf(Cap(mapOf("functionCode" to "UNIT", "isSupportSetting" to false)))
-        expect(!supported(regular), "Explicit unsupported setting remains disabled")
-        capabilities = emptyList(); currentValue = ""
-        expect(!supported(regular), "Missing state never fabricated")
-        currentValue = "1"; confirmedModel = "AE4"
-        expect(!supported(regular.copy(modelAe7 = true)), "AE7 model restriction preserved")
-        confirmedModel = "AE7"
-        for (kind in listOf("nfc", "share"))
-            expect(supported(regular.copy(bodyKind = kind)) == !shared, "Management restriction preserved")
-        capabilities = listOf(Cap(mapOf("functionCode" to "UNIT", "isSupport" to true)))
-        expect(supported(regular.copy(bodyKind = "chargePower")), "Charge settings available to both roles")
-        currentValue = "49"
-        expect(supported(regular.copy(bodyKind = "speed:eco")) == !shared, "Speed special restriction preserved")
-        capabilities = emptyList(); currentValue = "1"
-        val write = PendingVehicleWrite()
-        repository.state.value = State()
-        expect(validIdentity(write), "Current account and vehicle identity accepted for both roles")
-        val staleStates = listOf(State(accountEpoch = 9), State(vehicleEpoch = 9),
-            State(account = Account("other")), State(account = Account("active", "rotated")),
-            State(accounts = listOf(Account("owner", "rotated"))), State(vehicle = Vehicle("other-owner")),
-            State(selectedVin = "SYNTHETIC-OTHER-VIN"), State(vehicle = null))
-        for (changed in staleStates) {
-            repository.state.value = changed
-            expect(!validIdentity(write), "Account/vehicle/credentials/owner changes reject old confirmation")
-        }
-        repository.state.value = State(); NativeStore.receipt = 0
-        expect(!validIdentity(write), "Native receipt revocation rejects old confirmation")
-        NativeStore.receipt = 1
-    }
-    expect(!CouiVehicleSettingPolicy.writeAccepted(true, false), "Server denial must not be accepted")
-    expect(!CouiVehicleSettingPolicy.writeAccepted(false, true), "Failed response must not become success")
-    println("PASS settings access/identity: " + checks + " assertions; synthetic boundaries, actual production predicates")
-}
-`;
+import jsonStubs from './CouiMigrationJsonStubs.mjs';
+import { compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
 
-const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
-function jar(group, artifact, version) {
-  const directory = path.join(cache, group, artifact);
-  for (const candidate of version ? [version] : readdirSync(directory).sort((a,b) => b.localeCompare(a,'en',{numeric:true}))) {
-    for (const hash of readdirSync(path.join(directory,candidate))) {
-      const file = path.join(directory,candidate,hash,artifact + '-' + candidate + '.jar');
-      if (existsSync(file)) return file;
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const packageDir = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
+const settingsFiles = ['CouiVehicleSettingModels.kt', 'CouiVehicleSettingCatalog.kt', 'CouiVehicleSettingActions.kt',
+  'CouiVehicleSettingsService.kt', 'CouiVehicleSettingResolver.kt'];
+const supportingFiles = ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt', 'CouiSettingDisplayPolicy.kt', 'CouiModels.kt'];
+
+// Shared complete-production fixture for related offline contracts and catalog tooling.
+export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts = [] } = {}) {
+  const directory = sourceDir ? path.resolve(sourceDir) : (existsSync(path.join(packageDir, 'vehicle/settings/CouiVehicleSettingCatalog.kt'))
+    ? path.join(packageDir, 'vehicle/settings') : packageDir);
+  const source = name => {
+    const candidates = (settingsFiles.includes(name) || name === 'CouiVehicleSettingPolicy.kt')
+      ? [path.join(directory, name)] : [path.join(packageDir, name)];
+    const file = candidates.find(existsSync);
+    assert.ok(file, 'Missing production source ' + name + ' under ' + directory);
+    return file;
+  };
+  // All five refactored units and their policy share one directory; other support stays package-wide.
+  const sources = [...settingsFiles, ...supportingFiles].map(source);
+  const resourceTexts = [...sources.map(file => readFileSync(file, 'utf8')), ...extraResourceTexts];
+  const names = [...new Set(resourceTexts.flatMap(text => [...text.matchAll(/R\.string\.(\w+)/g)].map(match => match[1])))].sort();
+  const quote = value => JSON.stringify(value);
+  const resources = 'package io.github.lswlc33.zeehowebnext\n' +
+    '// Resource integers below are stable offline symbols, never Android APK IDs.\n' +
+    'internal object R { object string {\n' + names.map((name, i) => 'const val ' + name + ' = ' + (i + 1)).join('\n') + '\n} }\n' +
+    'internal object OfflineResources { fun name(id: Int): String = when(id) {\n' + names.map((name, i) => (i + 1) + ' -> ' + quote(name)).join('\n') + '\nelse -> ""\n} }\n';
+  const nativeBoundary = 'package io.github.lswlc33.zeehowebnext\n' +
+    '// Only immutable NativeStore.Session shape is stubbed; guard and state logic are production.\n' +
+    'internal object NativeStore { data class Session(val accountId: String, val token: String, val uid: String, val vin: String, val name: String, ' +
+    'val vehicleAccountId: String, val vehicleToken: String, val vehicleUid: String, val epoch: Long, val vehicleEpoch: Long) }\n';
+  return { sources, generated: { 'OfflineResources.kt': resources, 'OfflineNativeBoundary.kt': nativeBoundary }, javaSources: jsonStubs };
+}
+
+export function compileVehicleSettingsContract({ sourceDir } = {}) {
+  const fixture = vehicleSettingsProductionFixture({ sourceDir });
+  return compileKotlinOffline({ ...fixture,
+    sources: [...fixture.sources, path.join(root, 'test/CouiVehicleSettingsArchitectureContract.kt')],
+    mainClass: 'io.github.lswlc33.zeehowebnext.CouiVehicleSettingsArchitectureContractKt', prefix: 'coui-settings-architecture-' });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2); let sourceDir; let catalog = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--source-dir' || args[i] === '--production-dir') { sourceDir = args[++i]; assert.ok(sourceDir, 'Missing source directory'); }
+    else if (args[i] === '--catalog-json') catalog = true;
+    else throw Error('Unknown argument: ' + args[i]);
+  }
+  const compiled = compileVehicleSettingsContract({ sourceDir });
+  try {
+    if (catalog) process.stdout.write(compiled.run(['--catalog-json']));
+    else {
+      const result = compiled.run();
+      const rows = compiled.run(['--catalog-json']).trim().split(/\r?\n/).map(line => JSON.parse(line));
+      assert.equal(rows.length, 69, 'catalog JSON row count');
+      assert.equal(new Set(rows.map(row => row.id)).size, 69, 'catalog JSON unique IDs');
+      assert.equal(rows.filter(row => row.setting !== null).length, 60, 'catalog JSON setting count');
+      const visible = rows.filter(row => row.visibleInLayout);
+      const hidden = rows.filter(row => !row.visibleInLayout);
+      assert.equal(visible.length, 67, 'catalog JSON visible row count');
+      assert.equal(visible.filter(row => row.setting !== null).length, 58, 'catalog JSON visible setting count');
+      assert.equal(visible.filter(row => row.group !== null).length, 66, 'catalog JSON visible grouped row count');
+      assert.equal(new Set(visible.map(row => row.group).filter(Boolean)).size, 10, 'catalog JSON active display group count');
+      assert.equal(hidden.length, 2, 'catalog JSON hidden retained row count');
+      assert.deepEqual(hidden.map(row => row.id), ['buttonTest', 'drivingRecorderSetting.privacyMode'], 'catalog JSON hidden definitions retained in protocol order');
+      for (const [id, group] of [['buttonTest', 'Shortcut'], ['drivingRecorderSetting.privacyMode', 'Recorder']]) {
+        const row = hidden.find(row => row.id === id);
+        assert.equal(row.group, group, 'hidden display metadata retained: ' + id);
+        assert.equal(row.businessGroup, group, 'hidden business metadata retained: ' + id);
+      }
+      assert.ok(visible.every(row => row.id !== 'buttonTest'), 'button test never enters visible catalog');
+      assert.equal(visible.at(-1).id, 'widget_entry', 'visible catalog ends with independent widget');
+      assert.deepEqual(rows.slice(visible.length).map(row => row.id), hidden.map(row => row.id), 'hidden definitions follow all visible entries');
+      for (const row of rows) {
+        assert.equal(row.resourceIdScope, 'offline-symbols');
+        assert.equal(typeof row.visibleInLayout, 'boolean', 'catalog JSON Boolean layout flag: ' + row.id);
+        assert.ok(Object.hasOwn(row, 'businessGroup'), 'catalog JSON explicit business group field: ' + row.id);
+        assert.equal(row.businessGroup, row.setting?.group ?? null, 'catalog JSON original business group: ' + row.id);
+        assert.ok(row.titleResource, 'catalog JSON title resource symbol: ' + row.id);
+        for (const key of ['naming', 'visibilityRule', 'eligibilityRule', 'optionsRule', 'actionRef'])
+          assert.ok(row[key], 'catalog JSON metadata ' + key + ': ' + row.id);
+      }
+      process.stdout.write(result);
+      process.stdout.write('PASS catalog JSON export: 69 unique rows / 60 settings / 67 visible / 10 active groups / 2 hidden; Boolean flags and original business groups; same compiled production classes; offline resource symbols\n');
     }
   }
-  throw Error('Missing cached jar: ' + artifact);
+  finally { compiled.dispose(); }
 }
-const java = path.join(process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1','bin',process.platform === 'win32' ? 'java.exe' : 'java');
-assert.ok(existsSync(java), 'Missing local JDK: ' + java);
-const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
-const annotations = jar('org.jetbrains','annotations');
-const compiler = [jar('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.4.20'), std, annotations,
-  jar('org.jetbrains.kotlin','kotlin-script-runtime','2.4.20'), jar('org.jetbrains.kotlin','kotlin-reflect'),
-  jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm')].join(path.delimiter);
-const temp = mkdtempSync(path.join(tmpdir(),'coui-settings-access-'));
-try {
-  const classes = path.join(temp,'classes'); mkdirSync(classes);
-  const fixture = path.join(temp,'AccessContract.kt'); writeFileSync(fixture,kotlin);
-  const commands = [
-    ['-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations].join(path.delimiter),'-d',classes,path.join(source,'CouiVehicleSettingPolicy.kt'),fixture],
-    ['-cp',[classes,std].join(path.delimiter),'io.github.lswlc33.zeehowebnext.AccessContractKt'],
-  ];
-  for (const args of commands) {
-    const result = spawnSync(java,['-Dfile.encoding=UTF-8',...args],{encoding:'utf8',timeout:60000,maxBuffer:2*1024*1024});
-    if (result.error) throw result.error;
-    if (result.stdout) process.stdout.write(result.stdout);
-    if (result.stderr) process.stderr.write(result.stderr);
-    assert.equal(result.status,0,'Kotlin access regression failed');
-  }
-} finally { rmSync(temp,{recursive:true,force:true}); }
