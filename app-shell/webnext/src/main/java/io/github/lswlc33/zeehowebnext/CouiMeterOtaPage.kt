@@ -23,6 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -81,7 +83,7 @@ private val METER_WARN_DARK = MeterWarnPalette(Color(0xFF3F300E), Color(0xFF9E84
 
 /** OTA推送：本地包推送（10086 引擎）；连接走 Wi-Fi Direct（组主地址）或仪表热点。 */
 @Composable
-internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
+internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier,
                               onOpen: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -91,6 +93,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
     var verdict by remember { mutableStateOf<Int?>(null) }
     var packReady by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var meterBusy by remember { mutableStateOf(false) }
     var percent by remember { mutableStateOf(0) }
     var phase by remember { mutableStateOf("") }
     var resultKey by remember { mutableStateOf<Int?>(null) }
@@ -105,6 +108,8 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
     var connecting by remember { mutableStateOf(false) }
     var groupFormed by remember { mutableStateOf(false) }
     var groupOwner by remember { mutableStateOf("") }
+    var groupInterface by remember { mutableStateOf("") }
+    val state by repository.state.collectAsState()
     var peerName by remember { mutableStateOf("") }
     var peers by remember { mutableStateOf<List<WifiP2pDevice>>(emptyList()) }
     var targetMac by remember { mutableStateOf("") }
@@ -134,6 +139,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
 
             override fun onGroup(info: WifiP2pInfo, group: WifiP2pGroup?) {
                 groupFormed = info.groupFormed
+                groupInterface = group?.`interface`.orEmpty()
                 groupOwner = if (info.groupFormed && info.groupOwnerAddress != null)
                     info.groupOwnerAddress.hostAddress.orEmpty() else ""
             }
@@ -150,7 +156,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
     // Android 9 设备的 DocumentsUI（ACTION_OPEN_DOCUMENT）经常无法拉起；
     // SpeedHunter 同款走 ACTION_GET_CONTENT（ActivityResultContracts.GetContent）。
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null || busy) return@rememberLauncherForActivityResult
+        if (uri == null || busy || meterBusy) return@rememberLauncherForActivityResult
         scope.launch {
             busy = true; verdict = null; packReady = false; percent = 0; phase = "verify"; resultKey = null
             var copiedFile: File? = null
@@ -187,7 +193,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
 
     fun push() {
         val source = zip ?: return
-        if (!packReady || busy) return
+        if (!packReady || busy || meterBusy) return
         val flash = !MeterPushSettings.pushOnly(context)
         busy = true; percent = 0; phase = "connect"; resultKey = null
         scope.launch {
@@ -232,7 +238,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
         onBack = { if (busy) leaveAsk = true else onBack() },
         modifier = modifier,
         actions = {
-            IconButton(onClick = { onOpen("ota_settings") }, enabled = !busy) {
+            IconButton(onClick = { onOpen("ota_settings") }, enabled = !busy && !meterBusy) {
                 Icon(CouiMaterialSymbols.Settings, stringResource(R.string.cmota_settings),
                     Modifier.width(20.dp).height(20.dp), tint = COUITheme.colorScheme.labelPrimary)
             }
@@ -283,7 +289,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
                             Button(
                                 onClick = { picker.launch("*/*") },
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = !busy,
+                                enabled = !busy && !meterBusy,
                                 colors = ButtonDefaults.buttonColorsPrimary(),
                                 materialBackdrop = false,
                             ) { Text(stringResource(R.string.cmota_pick)) }
@@ -305,7 +311,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
                                     else permissionLauncher.launch(arrayOf(VehicleP2pConnection.permission(context)))
                                 },
                                 modifier = Modifier.weight(1f),
-                                enabled = !busy && !connecting,
+                                enabled = !busy && !meterBusy && !connecting,
                                 colors = ButtonDefaults.buttonColorsPrimary(),
                                 materialBackdrop = false,
                             ) { Text(stringResource(if (scanning) R.string.cmota_stop_scan else R.string.cmota_scan)) }
@@ -314,7 +320,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
                             Button(
                                 onClick = { if (connecting) p2p?.stopConnect() else p2p?.disconnect() },
                                 modifier = Modifier.weight(1f),
-                                enabled = !busy && (connecting || groupFormed || scanning),
+                                enabled = !busy && !meterBusy && (connecting || groupFormed || scanning),
                                 colors = ButtonDefaults.buttonColors(),
                                 materialBackdrop = false,
                             ) { Text(stringResource(R.string.cmota_stop_connect)) }
@@ -356,7 +362,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
                                                 }
                                             }
                                         },
-                                        enabled = !busy,
+                                        enabled = !busy && !meterBusy,
                                         colors = if (connectedThis || connectingThis) ButtonDefaults.buttonColors()
                                         else ButtonDefaults.buttonColorsPrimary(),
                                         materialBackdrop = false,
@@ -407,6 +413,12 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
                 }
             }
         }
+        if (ae5iMeterVehicle(state)) item(key = "instrument_controls") {
+            key(state.accountEpoch, state.vehicleEpoch, groupOwner, groupInterface, targetMac) {
+                CouiAe5iMeterControls(repository, state, groupOwner, groupInterface,
+                    enabled = !busy && !connecting && !scanning, onBusy = { meterBusy = it })
+            }
+        }
         item(key = "flash") {
             PreferenceCategory(title = stringResource(R.string.cmota_flash))
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -439,7 +451,7 @@ internal fun CouiMeterOtaPage(onBack: () -> Unit, modifier: Modifier = Modifier,
                             Button(
                                 onClick = { if (!MeterPushSettings.pushOnly(context)) flashAsk = true else push() },
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = packReady && !busy,
+                                enabled = packReady && !busy && !meterBusy,
                                 colors = ButtonDefaults.buttonColorsPrimary(),
                                 materialBackdrop = false,
                             ) { Text(stringResource(if (MeterPushSettings.pushOnly(context)) R.string.cmota_push

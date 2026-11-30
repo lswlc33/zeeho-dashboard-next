@@ -130,7 +130,7 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
                                 "battery-ocv" -> CouiBatteryPage(repository, back)
                                 "firmware", "firmware-current", "firmware-unknown" -> CouiFirmwareCheckPage(repository, back, onOpen = ::open)
                                 "tire" -> CouiHistoryPage("tire", repository, back)
-                                "ota_push" -> CouiMeterOtaPage(back, onOpen = ::open)
+                                "ota_push" -> CouiMeterOtaPage(repository, back, onOpen = ::open)
                                 "ota_settings" -> CouiMeterOtaSettingsPage(back)
                                 "wallpaper" -> SyntheticWallpaper(back)
                                 "replay" -> {

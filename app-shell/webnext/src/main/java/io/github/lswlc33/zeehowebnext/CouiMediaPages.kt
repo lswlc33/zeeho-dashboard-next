@@ -72,6 +72,7 @@ fun CouiMediaFeaturePage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenMarket: () -> Unit = {},
+    onOpenInstrument: () -> Unit = {},
 ) {
     if (id == "cast") {
         val context = LocalContext.current
@@ -309,6 +310,13 @@ fun CouiMediaFeaturePage(
                             title = stringResource(R.string.am_title),
                             summary = stringResource(R.string.am_entry_hint),
                             onClick = onOpenMarket,
+                        )
+                    }
+                    if (ae5iMeterVehicle(state)) item {
+                        ArrowPreference(
+                            title = stringResource(R.string.ae5i_audio_send),
+                            summary = stringResource(R.string.ae5i_connect),
+                            onClick = onOpenInstrument,
                         )
                     }
                 }

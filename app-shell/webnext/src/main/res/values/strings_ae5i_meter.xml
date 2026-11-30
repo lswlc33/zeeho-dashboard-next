@@ -1,0 +1,19 @@
+<resources>
+    <string name="ae5i_instrument">AE5i 仪表设置</string>
+    <string name="ae5i_detect">读取仪表固件和设置</string>
+    <string name="ae5i_connect">连接自己的仪表热点或仪表直连 Wi‑Fi</string>
+    <string name="ae5i_unconfirmed">操作未收到确认。请连接仪表 Wi‑Fi 后重新读取。</string>
+    <string name="ae5i_restore_speed">恢复原厂表显</string>
+    <string name="ae5i_actual_speed">显示实际轮速</string>
+    <string name="ae5i_two_cards">切换为双速度卡</string>
+    <string name="ae5i_one_card">切换为单速度卡</string>
+    <string name="ae5i_opacity">速度卡不透明度</string>
+    <string name="ae5i_apply_opacity">应用透明度</string>
+    <string name="ae5i_slot">离线音效槽位</string>
+    <string name="ae5i_choose_audio">选择本机 MP3（最多 200KB）</string>
+    <string name="ae5i_confirm_display">将这项显示设置写入当前仪表？</string>
+    <string name="ae5i_audio_send">下发离线音效</string>
+    <string name="ae5i_audio_confirm">将音效写入当前仪表的槽位 000%1$d？</string>
+    <string name="ae5i_audio_queued">仪表已接收音效文件，请在车上确认播放结果。</string>
+    <string name="ae5i_audio_rejected">仪表未将音效加入处理队列。</string>
+</resources>
