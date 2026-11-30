@@ -519,6 +519,68 @@ fun main(args: Array<String>) = runBlocking {
         check(f.repo.control("horn").code == "NO_VEHICLE" && f.calls.isEmpty())
         check(f.repo.call("set_property", body = JSONObject()).code == "NO_ACCOUNT" && f.calls.isEmpty())
     }
+    scenario("添加账号提交保留同凭据较新401且旧凭据401不阻挡换token") {
+        var sameToken401Enabled = false
+        val sameCredential = Fixture(root, "empty-add-race-same", listOf(alpha), emptyList()) { request ->
+            when (request.endpoint.id) {
+                "account_uid_like" -> identity(alpha)
+                "vehicle_list" -> vehicles()
+                "msg_unread" -> if (sameToken401Enabled) expired else ok
+                else -> ok
+            }
+        }
+        sameCredential.repo.refreshVehicleLists()
+        check(sameCredential.repo.state.value.noVehicleConfirmed)
+        var injectedSameToken401 = false
+        var sameTokenSaved = false
+        val sameTokenResult = runCatching {
+            sameCredential.repo.addToken(alpha.token, onProgress = { progress ->
+                if (progress == CouiAuthProgress.SAVING && !injectedSameToken401) {
+                    injectedSameToken401 = true
+                    sameToken401Enabled = true
+                    val reply = try { runBlocking { sameCredential.repo.call("msg_unread") } }
+                        finally { sameToken401Enabled = false }
+                    check(reply.auth)
+                }
+                if (progress == CouiAuthProgress.SAVED) sameTokenSaved = true
+            })
+        }
+        check(injectedSameToken401 && sameTokenResult.isFailure && !sameTokenSaved)
+        check(!sameCredential.repo.state.value.noVehicleConfirmed)
+        check(sameCredential.repo.state.value.failedAccountIds == setOf(alpha.id))
+        check(sameCredential.repo.call("msg_unread").code == "AUTH_REQUIRED")
+        check(sameCredential.calls.count { it.endpoint.id == "msg_unread" } == 1)
+
+        val replacement = alpha.copy(token = "synthetic_list_alpha_race_replacement")
+        var oldToken401Enabled = false
+        val oldCredential = Fixture(root, "empty-add-race-replacement", listOf(alpha), emptyList()) { request ->
+            when (request.endpoint.id) {
+                "account_uid_like" -> identity(alpha)
+                "vehicle_list" -> vehicles()
+                "msg_unread" -> if (oldToken401Enabled) expired else ok
+                else -> ok
+            }
+        }
+        oldCredential.repo.refreshVehicleLists()
+        check(oldCredential.repo.state.value.noVehicleConfirmed)
+        var injectedOldToken401 = false
+        var replacementSaved = false
+        oldCredential.repo.addToken(replacement.token, onProgress = { progress ->
+            if (progress == CouiAuthProgress.SAVING && !injectedOldToken401) {
+                injectedOldToken401 = true
+                oldToken401Enabled = true
+                val reply = try { runBlocking { oldCredential.repo.call("msg_unread") } }
+                    finally { oldToken401Enabled = false }
+                check(reply.auth)
+            }
+            if (progress == CouiAuthProgress.SAVED) replacementSaved = true
+        })
+        oldCredential.repo.awaitAuthHydration()
+        check(injectedOldToken401 && replacementSaved)
+        check(oldCredential.repo.state.value.accounts.single().token == replacement.token)
+        check(oldCredential.repo.state.value.failedAccountIds.isEmpty())
+        check(oldCredential.repo.state.value.noVehicleConfirmed)
+    }
     scenario("添加已验空账号不能替未知旧账号作证，坏行非空和真实车均不确认无车") {
         val unknown = Fixture(root, "empty-add-unknown", listOf(alpha), emptyList()) { request ->
             if (request.endpoint.id == "account_uid_like") identity(beta)

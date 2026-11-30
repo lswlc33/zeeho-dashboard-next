@@ -61,7 +61,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private val requests = LinkedHashMap<Job, RequestScope>()
     private val messageWrites = HashMap<Long, CompletableDeferred<CouiReply>>()
     private val failedCredentials = HashSet<String>()
-    private val authEvidence = HashMap<String, Long>()
+    private val authEvidence = HashMap<String, AuthEvidence>()
     private val unavailableRoutes = HashSet<String>()
     private val tickets = HashMap<String, Long>()
     private var sequence = 0L
@@ -73,8 +73,10 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         val vehicle: CouiVehicle?,
         val owner: CouiAccount?,
     )
+    // Scope ordering to the exact credential: a late 401 for a replaced token must not reject its successor.
+    private data class AuthEvidence(val token: String, val stamp: Long)
     private data class Verified(val token: String, val uid: String, val vehicles: JSONArray,
-        val nickname: String = "", val profile: CouiReply? = null)
+        val nickname: String = "", val profile: CouiReply? = null, val evidenceStamp: Long = 0L)
     private data class AuthRefresh(val frame: Frame, val account: CouiAccount, val verified: Verified)
     private data class RequestScope(val vehicle: Boolean, val refresh: Long?)
     private class Rejected(val safeMessage: String) : Exception(safeMessage)
@@ -122,8 +124,10 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             ensureInitialized()
             val token = CouiCredentials.extractToken(text) ?: throw IllegalStateException("未找到明确的登录 token")
             val before = mutex.withLock { captureLocked() }
+            // 用验证开始序号与之后到达的认证回执比较，避免旧验证覆盖较新的同凭据 401。
+            val verificationStamp = mutex.withLock { sequence += 1; sequence }
             // 网络验证不持有 mutation；切号/删号可以立即推进代次，旧验证在提交前必然失效。
-            val verified = verify(token, null, before, onProgress)
+            val verified = verify(token, null, before, onProgress, verificationStamp)
             onProgress(CouiAuthProgress.SAVING)
             guardedMutation {
                 mutex.withLock {
@@ -134,6 +138,11 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     val sameToken = old.accounts.firstOrNull { it.token == token }
                     val sameUid = old.accounts.firstOrNull { it.userid == verified.uid }
                     if (sameToken != null && sameToken.userid != verified.uid) throw Rejected("凭据与账号归属冲突")
+                    val existingAccountId = (sameUid ?: sameToken)?.id
+                    if (existingAccountId != null && existingAccountId in failedCredentials &&
+                        authEvidence[existingAccountId]?.let { it.token == token && it.stamp > verified.evidenceStamp } == true) {
+                        throw Rejected("验证后该账号登录态已失效，未保存旧验证结果")
+                    }
                     if (vehicleEpoch != before.vehicleEpoch) throw Rejected("账号或车辆已切换，旧操作未保存")
                     val account = CouiAccountNamePolicy.confirm(
                         (sameUid ?: sameToken)?.copy(token = token) ?: verifiedAccount(token, verified.uid),
@@ -642,7 +651,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private fun authFailure(messageId: Int) = CouiAuthRequestException(messageId, app.getString(messageId))
 
     private suspend fun verify(token: String, expectedUid: String?, frame: Frame,
-        onProgress: (CouiAuthProgress) -> Unit = {}): Verified {
+        onProgress: (CouiAuthProgress) -> Unit = {}, evidenceStamp: Long = 0L): Verified {
         val observations = java.util.concurrent.ConcurrentLinkedQueue<CouiRequestObservation>()
         try {
         val result = try {
@@ -669,7 +678,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         // 车辆来源仍是同一 token 的服务端列表；绝不从粘贴内容或 token 载荷恢复属主。
         parseVehicles(result.vehicles, "verify")
         val nickname = result.profile?.let { CouiAccountNamePolicy.username(it, result.uid) }.orEmpty()
-        return Verified(token, result.uid, result.vehicles, nickname, result.profile).also {
+        return Verified(token, result.uid, result.vehicles, nickname, result.profile, evidenceStamp).also {
             val current = mutex.withLock { currentLocked(frame, false) }
             observations.forEach { observation -> if (current) observation.adopted() else observation.discarded() }
         }
@@ -799,7 +808,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     val vehicles = ArrayList<CouiVehicle>()
                     var error = ""
                     for ((account, stamp, reply) in results) {
-                        val newest = authEvidence[account.id] ?: 0L
+                        val newest = authEvidence[account.id]?.takeIf { it.token == account.token }?.stamp ?: 0L
                         if (reply.auth && stamp < newest) {
                             reply.observation?.let { observation ->
                                 if (pending.remove(observation)) observation.discarded()
@@ -810,14 +819,14 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                         if (reply.ok && reply.data is JSONArray) {
                             vehicles += parseVehicles(reply.data, account.id)
                             if (stamp >= newest) {
-                                authEvidence[account.id] = stamp
+                                authEvidence[account.id] = AuthEvidence(account.token, stamp)
                                 failedCredentials.remove(account.id)
                             }
                             unavailableRoutes.remove(account.id)
                         } else {
                             val currentAuthFailure = reply.auth && stamp >= newest
                             if (currentAuthFailure) {
-                                authEvidence[account.id] = stamp
+                                authEvidence[account.id] = AuthEvidence(account.token, stamp)
                                 failedCredentials += account.id
                             }
                             unavailableRoutes += account.id
@@ -946,12 +955,12 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             }
             val credentialId = if (publicRequest) null else if (vehicleRequest) frame.owner?.id else frame.account?.id
             if (credentialId != null) {
-                val newest = authEvidence[credentialId] ?: 0L
+                val newest = authEvidence[credentialId]?.takeIf { it.token == token }?.stamp ?: 0L
                 if (reply.auth && stamp < newest) {
                     reply.observation?.discarded()
                     return@withLock stale()
                 }
-                if ((reply.ok || reply.auth) && stamp >= newest) authEvidence[credentialId] = stamp
+                if ((reply.ok || reply.auth) && stamp >= newest) authEvidence[credentialId] = AuthEvidence(token, stamp)
                 if (reply.auth && credentialId !in failedCredentials) commitCouiState {
                     failedCredentials += credentialId
                     mutableState.value = mutableState.value.copy(noVehicleConfirmed = false)
