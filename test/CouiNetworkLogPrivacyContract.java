@@ -86,6 +86,33 @@ final class CouiNetworkLogPrivacyContract {
         AppLog.networkPlatform(scope, unsafe, "start"); AppLog.networkPlatform(scope, "audio_preview", unsafe);
         AppLog.networkPlatform(scope, null, null);
         check(new JSONObject(AppLog.readJson(context, "", 200)).getJSONArray("entries").length() == platformRows.length(), "unsafe platform metadata is rejected");
+        String[] meterStages = {"start", "ready", "install_requested", "error", "cancelled", "outcome_unknown", "stop"};
+        for (String stage : meterStages) AppLog.networkPlatform(scope, "meter_phone_ota", stage);
+        JSONArray meterRows = new JSONObject(AppLog.readJson(context, "", 200)).getJSONArray("entries");
+        int meterCount = 0;
+        java.util.Set<String> seenMeterStages = new java.util.HashSet<>();
+        for (int i = 0; i < meterRows.length(); i++) {
+            JSONObject next = meterRows.getJSONObject(i);
+            if (!next.optString("title").contains("meter_phone_ota")) continue;
+            meterCount++;
+            String stage = next.optString("phase");
+            seenMeterStages.add(stage);
+            check("event".equals(next.optString("kind")) && "network".equals(next.optString("category")), "TCP OTA stages are network events");
+            for (String httpField : new String[]{"status", "httpOk", "business", "method", "requestHeaders", "responseHeaders", "requestBody", "responseBody"}) {
+                check(!next.has(httpField), "TCP OTA never invents HTTP fields: " + httpField);
+            }
+            check(AppLog.networkAccountAlias(scope.sessionId, scope.accountId).equals(next.optString("accountId")), "TCP OTA retains a session-hashed frozen owner");
+            check(("platform_session=meter_phone_ota;stage=" + stage).equals(next.optString("detail")), "TCP OTA contains fixed safe metadata only");
+            if ("outcome_unknown".equals(stage)) check("warn".equals(next.optString("level")), "possible side effects remain an unknown outcome warning");
+        }
+        check(meterCount == meterStages.length && seenMeterStages.containsAll(java.util.Arrays.asList(meterStages)), "all fixed TCP OTA stages are visible once");
+        AppLog.networkPlatform(scope, "meter_phone_ota", unsafe);
+        AppLog.networkPlatform(scope, "meter_phone_ota", null);
+        for (String stage : new String[]{"success", "installed", "200", "HTTP_200"}) AppLog.networkPlatform(scope, "meter_phone_ota", stage);
+        for (String stage : new String[]{"install_requested", "cancelled", "outcome_unknown"}) AppLog.networkPlatform(scope, "audio_preview", stage);
+        check(new JSONObject(AppLog.readJson(context, "", 200)).getJSONArray("entries").length() == meterRows.length(), "unsafe or invented OTA stages are rejected and cannot broaden other platform aliases");
+        AppLog.networkPlatform(null, "meter_phone_ota", "start");
+        check(new JSONObject(AppLog.readJson(context, "", 200)).getJSONArray("entries").length() == meterRows.length() + 1, "TCP OTA can fall back to application metadata without a captured owner");
         String journal = AppLog.readJson(context, "", 200), exported = AppLog.exportText(context);
         for (String secret : new String[]{"synthetic-private-account-id", "synthetic-private-account-name", "synthetic-private-host", "synthetic-private-vin", "synthetic-private-token", "synthetic-private-cookie", "synthetic-private-key", "synthetic-private-wifi", "synthetic-private-server-message"}) {
             check(!journal.contains(secret), "private input absent from journal");

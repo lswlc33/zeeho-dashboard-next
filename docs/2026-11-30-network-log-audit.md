@@ -53,7 +53,9 @@ queued/executing 与 io_started 分开；io_started 仅表示开始阻塞 I/O，
 
 ## 平台组件与非 HTTP 边界
 
-MediaPlayer、Turnstile 和模型 WebView 的底层请求由 Android/WebView 管理，不能通过 HttpURLConnection 逐包审计。平台层使用 networkPlatform(scope,alias,stage) 记录会话状态，alias 仅 audio_market_preview、audio_preview、market_challenge、model_webview，stage 仅 start/ready/error/stop；类型为 network event，无 HTTP status、业务成功或 URL。音频市场、单曲预览、验证 WebView 及模型 WebView 已接入固定阶段事件；替换播放器和销毁后的迟到回调不写新阶段。
+MediaPlayer、Turnstile 和模型 WebView 的底层请求由 Android/WebView 管理，不能通过 HttpURLConnection 逐包审计。平台层使用 networkPlatform(scope,alias,stage) 记录会话状态；这些平台组件的 alias 仅 audio_market_preview、audio_preview、market_challenge、model_webview，stage 仅 start/ready/error/stop；类型为 network event，无 HTTP status、业务成功或 URL。音频市场、单曲预览、验证 WebView 及模型 WebView 已接入固定阶段事件；替换播放器和销毁后的迟到回调不写新阶段。
+
+合入 184d338 后，AE5I 手机 OTA 的 TCP 10950 通道另用固定别名 meter_phone_ota 记录 start/ready/install_requested/error/cancelled/outcome_unknown/stop 会话事件。install_requested/cancelled/outcome_unknown 仅对该别名开放，其他平台组件的白名单不变。页面在原 guard 通过后冻结属主日志范围；不记版本原文、包名/路径/MD5、IP/MAC/SSID、VIN、协议正文或异常消息，也不逐包/逐百分比记日志。started 在 START 发送前即置位，只能表示可能已有副作用；后续异常或取消记 outcome_unknown，正常返回的 install_requested 也不等于安装成功。未改变 Wire、身份检查、取消、协议或升级行为。
 
 投屏、仪表传输、车辆 P2P、VPN 抓包、root 监督等 Socket 通道维持各自协议/会话摘要；抓到的其他应用流量不应变成本应用网络请求日志。日志不能承诺还原服务端接收、真实车辆结果或系统组件内部每一请求。
 
@@ -68,6 +70,7 @@ MediaPlayer、Turnstile 和模型 WebView 的底层请求由 Android/WebView 管
 已实际执行：
 
 - node test/coui-network-log-contract.mjs：通过。真实生产 AppLog/NetworkHttp/CouiApi 配合离线假连接；58 条 Java 生命周期/隐私断言；Kotlin 覆盖成功、格式错误、HTTP 后流失败、截止超时、主动取消、执行队列拒绝、data=false、请求/响应隐私和无新增重试。源码护栏检查所有 direct open 均属于已审阅所有者，生产无 legacy AppLog.startRequest 调用。
+- node test/coui-network-log-contract.mjs --java-only：TCP OTA 日志增量通过 139 条 Java 生命周期/隐私断言；覆盖固定阶段、未知结果警告、属主哈希、应用范围回退、非法元数据拒绝及无伪造 HTTP 字段。本次 TCP 日志增量未另跑 Android 构建或真实 TCP/仪表升级。
 - node test/coui-notify-log-detail-contract.mjs：通过，25 条断言；兼容原有安全正文的读取/导出契约。
 - node test/coui-notification-identity-contract.mjs：19 个离线场景通过；仅补充测试 Log.w 双参数重载以适配生产安全日志，保留通知去重、身份切换、代次和提交锁断言。
 

@@ -6,7 +6,7 @@
 node tools/vehicle-copy-review/build.mjs
 ```
 
-生成的 [交互页面](../../artifacts/vehicle-copy-review/index.html) 是单文件离线页面，可直接用 Edge / Chrome 打开；无需启动服务。页面内附完整中英原文、出现条件、源码位置和共享引用。生成器只读生产源码，不会自动修改资源。
+生成的 [交互页面](../../artifacts/vehicle-copy-review/index.html) 是单文件离线页面，可直接用 Edge / Chrome 打开；无需启动服务。页面内附完整中英原文、出现条件、源码位置和共享引用。生成器只读生产源码，不会自动修改资源。可用 `--output <目录>` 指定其它输出位置；库存回归可设置 `COPY_REVIEW_OUTPUT=<同一目录>` 读取该目录。
 
 ## 使用
 
@@ -20,7 +20,7 @@ node tools/vehicle-copy-review/build.mjs
 
 ## 范围和生成依据
 
-条目清单由现有 [生产目录导出器](../vehicle-settings-index.mjs) 编译生产 Catalog 获取，包含 69 个定义（60 个协议设置、9 个附加入口），68 个布局可见定义、1 个隐藏定义；真实车型和快捷键模式会进一步筛选。10 个可见栏目外另有独立小组件入口。
+条目清单由现有 [生产目录导出器](../vehicle-settings-index.mjs) 编译生产 Catalog 获取，包含 69 个定义（60 个协议设置、9 个附加入口），67 个布局可见定义、2 个隐藏定义（`buttonTest` 与 `drivingRecorderSetting.privacyMode`）；真实车型和快捷键模式会进一步筛选。10 个可见栏目外另有独立小组件入口。
 
 描述范围为车辆设置**主列表行的 summary**，含车型/读取/共享车等条件、只读值、锂电摘要、云端逐轮胎压区间及其未加载/只读状态、座桶四模式、控制器双分支和附加导航说明。二级页面和确认弹窗、控件候选值、整页错误不计入列表描述。动态数字、时段等用源码格式模板保留，不导出云端数据。
 

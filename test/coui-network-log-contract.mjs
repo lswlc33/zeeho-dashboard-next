@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import jsonStubs from './CouiMigrationJsonStubs.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const javaOnly=process.argv.includes('--java-only');
 const pkg='io/github/lswlc33/zeehowebnext';
 const source=path.join(root,'app-shell/webnext/src/main/java',pkg);
 const directOwners=new Set(['ApiClient.java','CouiApi.kt','NetworkHttp.java','InductiveKeyCloud.java','MarketRoute.java','Notices.java','RemoteSources.java','UpdateChecker.java','WallpaperActivity.java','WallpaperTransferJobs.java','WebCache.java','WidgetCar.java']);
@@ -21,6 +22,24 @@ function sourceCoverage(directory) {
  }
 }
 sourceCoverage(source);
+// This local TCP page may emit fixed session metadata, never packet logs or synthetic HTTP.
+const meterPage=readFileSync(path.join(source,'CouiMeterOtaPage.kt'),'utf8');
+const otaStart=meterPage.indexOf('    fun pushPhoneOta() {');
+const otaEnd=meterPage.indexOf('\n    BackHandler(',otaStart);
+assert.ok(otaStart>=0&&otaEnd>otaStart,'Real phone OTA entry must be available for the logging boundary guard');
+const otaFlow=meterPage.slice(otaStart,otaEnd);
+const otaCalls=[...otaFlow.matchAll(/AppLog\.networkPlatform\(([^\n]+)\)/g)];
+assert.ok(otaCalls.length>0,'Local phone OTA lifecycle must reach the user journal');
+const otaStages=new Set(['start','ready','install_requested','error','cancelled','outcome_unknown','stop']);
+for(const [,args] of otaCalls) {
+ assert.match(args,/^logScope, "meter_phone_ota", (?:"[a-z_]+"|if \(started\) "[a-z_]+" else "[a-z_]+")$/,'Only frozen scope and fixed metadata may enter the TCP journal');
+ for(const [,stage]of [...args.matchAll(/"([a-z_]+)"/g)].slice(1))assert.ok(otaStages.has(stage),'Unknown local OTA phase: '+stage);
+}
+assert.doesNotMatch(otaFlow,/AppLog\.(?:startNetwork|startRequest|startMetadataRequest)\s*\(/,'Local TCP must not create HTTP request rows');
+const packetLoop=otaFlow.match(/client\.push\([\s\S]*?\}\s*finally\s*\{\s*started = client\.started/);
+assert.ok(packetLoop,'Existing protocol push callback must remain present');
+assert.doesNotMatch(packetLoop[0],/AppLog\./,'Protocol packets and progress updates must not flood the journal');
+console.log('PASS local TCP OTA journal source boundary: fixed metadata only; no fake HTTP or packet logs');
 console.log('PASS production HTTP source coverage: every direct open reviewed; no legacy raw request observer');
 const cache=path.join(process.env.GRADLE_USER_HOME||path.join(homedir(),'.gradle'),'caches/modules-2/files-2.1');
 function jar(group,artifact,version) {
@@ -78,8 +97,10 @@ function run(command,args){const result=spawnSync(command,args,{encoding:'utf8',
 try {
  run(javac,['-encoding','UTF-8','-cp',gson,'-d',classes,...javaSources,path.join(source,'AppLog.java'),path.join(source,'NetworkHttp.java'),path.join(root,'test/CouiNetworkLogPrivacyContract.java')]);
  run(java,['-Dfile.encoding=UTF-8','-cp',[classes,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiNetworkLogPrivacyContract',fixtures]);
+ if (!javaOnly) {
  const runtime=[classes,gson,std,coroutines,annotations].join(path.delimiter);
  run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,
   ...['CouiModels.kt','CouiEndpoints.kt','CouiTransport.kt','CouiApi.kt','CouiCredentials.kt','CouiNetworkLog.kt'].map(file=>path.join(source,file)),path.join(root,'test/CouiNetworkLogTransportContract.kt')]);
  run(java,['-Dfile.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiNetworkLogTransportContractKt']);
+ }
 } finally {assert.ok(path.resolve(temp).startsWith(path.resolve(tmpdir())+path.sep+'coui-network-log-'));rmSync(temp,{recursive:true,force:true});}
