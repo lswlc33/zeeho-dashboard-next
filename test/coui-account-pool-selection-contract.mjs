@@ -1,4 +1,4 @@
-// Fully offline: production AccountPool + JobService + full Runner; synthetic storage/API/Android boundaries.
+// Fully offline: production AccountPool, scheduler, JobService and full Runner; synthetic boundaries.
 // No Gradle, downloads, real credentials, URLs, device access, or production ApiClient are used.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -63,12 +63,46 @@ function run(name, args) {
 let exit = 1;
 try {
   for (const [name, text] of Object.entries(jsonStubs)) put(name, text);
-  put('android/content/Context.java', 'package android.content; public class Context { public Context getApplicationContext(){return this;} public String getString(int id,Object...args){return "synthetic-message-"+id;} }');
+  put('android/content/Context.java', `package android.content;
+    public class Context {
+      public static final String JOB_SCHEDULER_SERVICE = "jobscheduler";
+      private static final android.app.job.JobScheduler jobs = new android.app.job.JobScheduler();
+      public Context getApplicationContext() { return this; }
+      public Object getSystemService(String name) { return JOB_SCHEDULER_SERVICE.equals(name) ? jobs : null; }
+      public android.os.Looper getMainLooper() { return new android.os.Looper(); }
+      public String getString(int id, Object... args) { return "synthetic-message-" + id; }
+    }`);
+  put('android/content/ComponentName.java', 'package android.content; public class ComponentName { public ComponentName(Context context, Class<?> type) {} }');
+  put('android/app/job/JobInfo.java', `package android.app.job;
+    public class JobInfo {
+      public static final int NETWORK_TYPE_ANY = 1;
+      public final long delay;
+      private JobInfo(long delay) { this.delay = delay; }
+      public static class Builder {
+        private long delay;
+        public Builder(int id, android.content.ComponentName component) {}
+        public Builder setMinimumLatency(long value) { delay = value; return this; }
+        public Builder setRequiredNetworkType(int type) { return this; }
+        public Builder setPersisted(boolean persisted) { return this; }
+        public JobInfo build() { return new JobInfo(delay); }
+      }
+    }`);
+  put('android/app/job/JobScheduler.java', `package android.app.job;
+    public class JobScheduler {
+      public static final int RESULT_SUCCESS = 1;
+      private JobInfo pending;
+      public long enqueuedAt;
+      public JobInfo getPendingJob(int id) { return pending; }
+      public void cancel(int id) { pending = null; }
+      public int schedule(JobInfo job) { enqueuedAt = System.currentTimeMillis(); pending = job; return RESULT_SUCCESS; }
+    }`);
   put('android/app/job/JobParameters.java', 'package android.app.job; public class JobParameters { public int getJobId(){return 7;} public String getJobNamespace(){return "synthetic";} }');
   put('android/app/job/JobService.java', 'package android.app.job; public abstract class JobService extends android.content.Context { public abstract boolean onStartJob(JobParameters p); public abstract boolean onStopJob(JobParameters p); public void jobFinished(JobParameters p,boolean retry){throw new AssertionError("Unexpected worker launch");} public void onDestroy(){} }');
   put('android/os/Build.java', 'package android.os; public class Build { public static class VERSION {public static final int SDK_INT=35;} }');
+  put('android/os/Looper.java', 'package android.os; public class Looper {}');
+  put('android/os/Handler.java', 'package android.os; public class Handler { public static Runnable pending; public Handler(Looper looper) {} public boolean post(Runnable task) { pending = task; return true; } }');
   put('android/util/Log.java', 'package android.util; public class Log { public static int i(String tag,String text){return 0;} public static int w(String tag,String text){return 0;} public static int w(String tag,String text,Throwable t){return 0;} }');
-  const production = ['AccountPool.java', 'AutoTaskJobService.java', 'AutoTaskRunner.java', 'SocialPosts.java'];
+  const production = ['AccountPool.java', 'AutoTaskJobService.java', 'AutoTaskRunner.java', 'AutoTaskScheduler.java', 'SocialPosts.java'];
   const text = production.map(name => readFileSync(path.join(source, name), 'utf8'));
   production.forEach((name, index) => put(pkg + '/' + name, text[index]));
   const ids = [...new Set(text.join('\n').match(/R\.string\.([A-Za-z0-9_]+)/g))].map(value => value.slice('R.string.'.length));

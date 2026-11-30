@@ -50,9 +50,12 @@ public final class BootReceiver extends BroadcastReceiver {
             || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
         try {
             MonitorScheduler.ensure(app);
-            // ensure 内部会重排闹钟（见 AutoTaskScheduler.ensure）；时间类事件必须走这条，
-            // 否则旧闹钟还挂在按旧时区算出的时刻上。
-            AutoTaskScheduler.ensure(app);
+            // 手动改时间或时区后，闹钟和 Job 的延迟都需要重新计算。
+            if (Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
+                AutoTaskScheduler.schedule(app);
+            } else {
+                AutoTaskScheduler.ensure(app);
+            }
             // 只有 BOOT_COMPLETED / MY_PACKAGE_REPLACED 享有"后台启动前台服务"豁免；
             // 时间/时区/日期广播没有豁免，对它调 startForegroundService 只会被判后台启动拒绝。
             if (bootOrReplace) MonitorService.startFromBroadcast(app, Intent.ACTION_BOOT_COMPLETED.equals(action));

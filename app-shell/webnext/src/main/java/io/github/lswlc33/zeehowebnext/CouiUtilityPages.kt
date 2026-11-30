@@ -446,8 +446,14 @@ fun CouiUtilityPage(
                 )
             }
             val confirmText = when (confirmAction) {
-                "automation" -> draft?.let { if (it.enabled) context.getString(R.string.cu_auto_confirm_enabled, it.time, automationSummary)
-                    else context.getString(R.string.cu_auto_confirm_disabled, automationSummary) }.orEmpty()
+                "automation" -> draft?.let {
+                    if (it.enabled) {
+                        val time = if (it.randomEnabled) {
+                            stringResource(R.string.cu_auto_random_time, it.time, it.randomRangeMinutes)
+                        } else it.time
+                        stringResource(R.string.cu_auto_confirm_enabled, time, automationSummary)
+                    } else stringResource(R.string.cu_auto_confirm_disabled, automationSummary)
+                }.orEmpty()
                 "export" -> context.getString(R.string.cu_export_body)
                 "temporary" -> context.getString(R.string.cu_clear_temp_body)
                 "battery" -> context.getString(R.string.cu_clear_battery_body)
@@ -731,6 +737,26 @@ fun CouiUtilityPage(
                                 summary = stringResource(R.string.cu_auto_enabled_hint), enabled = !busy) }
                             item { BasicComponent(title = stringResource(R.string.cu_auto_time), summary = config.time + " · " + stringResource(R.string.cu_auto_time_hint),
                                 enabled = !busy, onClick = { val values = config.time.split(':'); timeDraft = TimeValue(values[0].toInt(), values[1].toInt()); timeDialog = true }) }
+                            item {
+                                SwitchPreference(
+                                    title = stringResource(R.string.cu_auto_random_enabled),
+                                    checked = config.randomEnabled,
+                                    enabled = !busy,
+                                    onCheckedChange = { on -> draft = draft?.copy(randomEnabled = on) },
+                                )
+                            }
+                            if (config.randomEnabled) item {
+                                val ranges = listOf(NativeStore.AUTO_RANDOM_RANGE_SHORT, NativeStore.AUTO_RANDOM_RANGE_LONG)
+                                CouiOverlayLifetime {
+                                    OverlayDropdownPreference(
+                                        title = stringResource(R.string.cu_auto_random_range),
+                                        items = ranges.map { stringResource(R.string.cu_auto_random_minutes, it) },
+                                        selectedIndex = ranges.indexOf(config.randomRangeMinutes),
+                                        enabled = !busy,
+                                        onSelectedIndexChange = { index -> draft = draft?.copy(randomRangeMinutes = ranges[index]) },
+                                    )
+                                }
+                            }
                         }
                     }
                     item(key = "auto_scope") {

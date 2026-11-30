@@ -91,6 +91,10 @@
     <string name="cu_auto_time">Daily run time</string>
     <string name="cu_auto_time_hint">Uses the device’s local time zone</string>
     <string name="cu_auto_choose_time">Choose daily time</string>
+    <string name="cu_auto_random_enabled">Allow random run time</string>
+    <string name="cu_auto_random_range">Random time range</string>
+    <string name="cu_auto_random_minutes">Within %1$d minutes before or after</string>
+    <string name="cu_auto_random_time">a random time within %2$d minutes of %1$s</string>
     <string name="cu_auto_sign">Automatic sign-in</string>
     <string name="cu_auto_tasks">Automatic points tasks</string>
     <string name="cu_auto_tasks_hint">Tasks may publicly post, like, and share, and may delete a post afterward according to the setting.</string>

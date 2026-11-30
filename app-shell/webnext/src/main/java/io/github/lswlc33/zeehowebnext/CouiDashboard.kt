@@ -923,6 +923,7 @@ private fun readProfileBackgroundSnapshot(context: android.content.Context, stat
             if (!enabled) CouiProfileSummary.tasks(false) else {
                 // 现有调度器只保存一份全局时间，两类范围各自展开；不读取虚构的多时间配置键。
                 val presets = listOf(NativeStore.autoTime(context))
+                val randomRangeMinutes = if (NativeStore.autoRandomEnabled(context)) NativeStore.autoRandomRangeMinutes(context) else null
                 val pool = NativeStore.autoTaskPool(context)
                 val scopes = pool.map { NativeStore.autoTaskSettings(context, it.id) }.toMutableList()
                 // 与 AutoTaskJobService.controls 一致：未被账号池覆盖的当前登录态仍参与。
@@ -932,7 +933,7 @@ private fun readProfileBackgroundSnapshot(context: android.content.Context, stat
                 CouiProfileSummary.tasks(enabled,
                     signTimes = if (scopes.any { it.sign }) presets else emptyList(),
                     taskTimes = if (scopes.any { it.tasks }) presets else emptyList(),
-                    presetTimes = presets)
+                    presetTimes = presets).copy(randomRangeMinutes = randomRangeMinutes)
             }
         }
     }.getOrElse { CouiProfileSummary.tasks(null) }

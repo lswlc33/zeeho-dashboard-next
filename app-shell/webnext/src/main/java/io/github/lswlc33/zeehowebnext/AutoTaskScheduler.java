@@ -6,9 +6,11 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.util.Log;
 
-import java.util.Calendar;
-import java.util.Date;
-import java.util.Locale;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.SplittableRandom;
 
 /**
  * 每天指定时间跑一次自动任务。
@@ -23,7 +25,9 @@ import java.util.Locale;
  * 夜间休眠——那恰好是最容易漏的时刻。`setAlarmClock` 是唯一官方承诺"Doze 内照常
  * 触发、且不会被推迟"的调度（见 {@link AlarmScheduler} 的类注释与出处）。
  *
- * 两条通道**同时排、互不依赖**：闹钟先到就先跑，Job 兜"闹钟被清掉/权限被撤"。
+ * 两条通道共用同一计划时刻：开启随机后，用持久化种子与设备本地日期为当天选一次时间，
+ * 在当天可用的范围内取值，确保跨零点附近仍按本地日期记账。
+ * 闹钟先到就先跑，Job 兜"闹钟被清掉/权限被撤"。
  * 谁先跑完都会写 {@link NativeStore#K_AUTO_RUN_DAY} 记账，后到的发现当天已完成就
  * 自己退出；执行线本身（签到先查服务端状态、任务按完成标记跳过）也是幂等的，
  * 所以双通道不会重复记账、不会重复签到。
@@ -39,6 +43,7 @@ final class AutoTaskScheduler {
 
     private static final int JOB = 2102;
     private static final String TAG = "ZeehoWebNext";
+    private static final long MINUTE_MS = 60_000L;
     /** 补跑 Job 的延迟：走正常调度入口即可，不留 0 延迟的特殊路径。 */
     private static final long CATCH_UP_DELAY_MS = 1000L;
 
@@ -51,28 +56,11 @@ final class AutoTaskScheduler {
     }
 
     static void ensure(Context c) {
-        synchronized (NativeStore.LOCK) {
-            if (!NativeStore.autoEnabled(c) || !NativeStore.autoTaskRunnable(c)) {
-                cancel(c);
-                return;
-            }
-            if (AutoTaskJobService.deferSchedule(c, -1L)) { event(c, "deferred", "info", "active_run"); return; }
-            JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            if (js == null) return;
-            boolean pending = js.getPendingJob(JOB) != null;
-            if (!pending) scheduleInternal(c, true);
-            else {
-                // Job 已在队列里：**不动 Job**，但闹钟仍要重排一次。
-                // 理由：闹钟被 force-stop / 精确闹钟权限撤销 / 时区变更清掉时，Job 的
-                // pending 判据完全看不出来（它是另一套调度器）。重排只读一次 SharedPreferences
-                // 加一次 setAlarmClock，成本极低，却能把最可靠的那条链修回来。
-                AlarmScheduler.scheduleAuto(c, AlarmScheduler.nextAt(NativeStore.autoTime(c)));
-            }
-        }
+        scheduleInternal(c, true, true);
     }
 
     static void schedule(Context c) {
-        scheduleInternal(c, true);
+        scheduleInternal(c, true, false);
     }
 
     /**
@@ -81,32 +69,37 @@ final class AutoTaskScheduler {
      * 又零结果」会在当天空转；旧的「排明天」语义在这里更稳。
      */
     static void scheduleTomorrow(Context c) {
-        scheduleInternal(c, false);
+        scheduleInternal(c, false, false);
     }
 
-    private static void scheduleInternal(Context c, boolean catchUpAllowed) {
+    private static void scheduleInternal(Context c, boolean catchUpAllowed, boolean keepPendingJob) {
         synchronized (NativeStore.LOCK) {
             if (!NativeStore.autoEnabled(c) || !NativeStore.autoTaskRunnable(c)) {
                 cancel(c);
                 return;
             }
-            // 修改时间/参数不是停止工作；同 ID schedule 也会停止正在运行的 Job。
-            if (AutoTaskJobService.deferSchedule(c, -1L)) { event(c, "deferred", "info", "active_run"); return; }
+            long now = System.currentTimeMillis();
+            ZonedDateTime local = localTimeAt(now);
+            LocalDate day = local.toLocalDate();
+            long todayAt = dailyAt(c, day, local.getZone());
+            boolean ranToday = NativeStore.autoRanOn(c, day.toString());
+            long nextAt = !ranToday && todayAt > now ? todayAt : dailyAt(c, day.plusDays(1), local.getZone());
+
+            // 修改设置时顺延到在途 Job 收尾；闹钟仍独立续排，以恢复被系统清掉的闹钟。
+            boolean deferred = AutoTaskJobService.deferSchedule(c, -1L);
             JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            if (js == null) return;
-            long delay = nextDelay(NativeStore.autoTime(c));
-            boolean catchUp = catchUpAllowed && missedToday(c, System.currentTimeMillis());
+            boolean enqueue = !deferred && js != null && (!keepPendingJob || js.getPendingJob(JOB) == null);
+            boolean catchUp = enqueue && catchUpAllowed && !ranToday && todayAt <= now;
+            // 补跑 Job 先尝试，闹钟稍后再检查一次；常规调度的两条通道共用 nextAt。
+            AlarmScheduler.scheduleAuto(c, catchUp ? now + CATCH_UP_DELAY_MS + 30_000L : nextAt);
+            if (deferred) event(c, "deferred", "info", "active_run");
+            if (!enqueue) return;
+
+            long delay = catchUp ? CATCH_UP_DELAY_MS : Math.max(0L, nextAt - System.currentTimeMillis());
             if (catchUp) {
-                delay = CATCH_UP_DELAY_MS;
                 event(c, "catch_up", "info", "missed_today");
                 Log.i(TAG, "auto catch-up for missed run today");
             }
-            // 闹钟通道与 Job 通道在**同一个判据**下排：补跑时闹钟也立刻响，常规时排到下一个 HH:mm。
-            // 补跑场景下 Job 的 1 秒延迟会先到，闹钟随后是"再来一次"的保险；
-            // 两者都由 autoRanOn 记账裁决，先到的跑完后者自动退出。
-            AlarmScheduler.scheduleAuto(c, catchUp
-                ? System.currentTimeMillis() + CATCH_UP_DELAY_MS + 30_000L
-                : AlarmScheduler.nextAt(NativeStore.autoTime(c)));
             JobInfo job = new JobInfo.Builder(JOB, new ComponentName(c, AutoTaskJobService.class))
                 .setMinimumLatency(delay)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -163,53 +156,42 @@ final class AutoTaskScheduler {
     }
 
     /**
-     * 今天设定时刻已过、而当天没有任何一轮跑到收尾记账：需要一次立刻的补跑。
-     * 调用方（schedule）已保证开关与可跑对象检查通过；「跑到收尾」见
+     * 今天的计划时刻已过、而当天没有任何一轮跑到收尾记账：允许执行。
+     * 调用方已检查启用状态；「跑到收尾」见
      * {@code AutoTaskJobService.finish}——中途被杀留不下记账，正是要补的情形。
      */
     static boolean missedToday(Context c, long now) {
-        return !NativeStore.autoRanOn(c, localDay(now)) && timePassedToday(NativeStore.autoTime(c), now);
+        ZonedDateTime local = localTimeAt(now);
+        LocalDate day = local.toLocalDate();
+        return !NativeStore.autoRanOn(c, day.toString()) && dailyAt(c, day, local.getZone()) <= now;
     }
 
     /** 设备本地 yyyy-MM-dd：autoTime 按设备本地时刻排程，补跑记账必须同一面钟。 */
     static String localDay(long at) {
-        return new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(at));
+        return localTimeAt(at).toLocalDate().toString();
     }
 
-    /** 今天的 hh:mm 是否已到点（整点整分即算过）；解析失败按 09:00，与 {@link #nextDelay} 一致。 */
-    static boolean timePassedToday(String hhmm, long now) {
-        int[] hm = parseHm(hhmm);
-        Calendar at = Calendar.getInstance();
-        at.setTimeInMillis(now);
-        at.set(Calendar.HOUR_OF_DAY, hm[0]);
-        at.set(Calendar.MINUTE, hm[1]);
-        at.set(Calendar.SECOND, 0);
-        at.set(Calendar.MILLISECOND, 0);
-        return at.getTimeInMillis() <= now;
+    private static ZonedDateTime localTimeAt(long at) {
+        return Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault());
     }
 
-    /** "HH:mm" → {h, m}；解析失败按 09:00。包内可见：{@link AlarmScheduler#nextAt} 复用同一口径。 */
-    static int[] parseHm(String hhmm) {
-        int h = 9, m = 0;
-        try {
-            String[] a = hhmm.split(":");
-            h = Integer.parseInt(a[0]);
-            m = Integer.parseInt(a[1]);
-        } catch (Exception ignored) {
-        }
-        return new int[] {Math.max(0, Math.min(23, h)), Math.max(0, Math.min(59, m))};
+    private static long dailyAt(Context c, LocalDate day, ZoneId zone) {
+        int range = NativeStore.autoRandomEnabled(c) ? NativeStore.autoRandomRangeMinutes(c) : 0;
+        return dailyAt(NativeStore.autoTime(c), range, range == 0 ? 0L : NativeStore.autoRandomSeed(c), day, zone);
     }
 
-    /** 下一次 HH:mm 的毫秒延迟；今天已过就排到明天。 */
-    static long nextDelay(String hhmm) {
-        int[] hm = parseHm(hhmm);
-        Calendar now = Calendar.getInstance();
-        Calendar at = (Calendar) now.clone();
-        at.set(Calendar.HOUR_OF_DAY, hm[0]);
-        at.set(Calendar.MINUTE, hm[1]);
-        at.set(Calendar.SECOND, 0);
-        at.set(Calendar.MILLISECOND, 0);
-        if (!at.after(now)) at.add(Calendar.DAY_OF_YEAR, 1);
-        return Math.max(1000L, at.getTimeInMillis() - now.getTimeInMillis());
+    static long dailyAt(String time, int rangeMinutes, long seed, LocalDate day, ZoneId zone) {
+        String[] parts = time.split(":");
+        long center = day.atTime(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]))
+            .atZone(zone).withLaterOffsetAtOverlap().toInstant().toEpochMilli();
+        if (rangeMinutes == 0) return center;
+
+        long start = day.atStartOfDay(zone).toInstant().toEpochMilli();
+        long end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
+        int firstOffset = (int) Math.max(-rangeMinutes, (start - center) / MINUTE_MS);
+        int lastOffset = (int) Math.min(rangeMinutes, Math.floorDiv(end - 1 - center, MINUTE_MS));
+        if (firstOffset > lastOffset) return center;
+        int offset = new SplittableRandom(seed ^ day.toEpochDay()).nextInt(firstOffset, lastOffset + 1);
+        return center + offset * MINUTE_MS;
     }
 }

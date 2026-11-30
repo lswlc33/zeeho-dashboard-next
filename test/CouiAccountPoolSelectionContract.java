@@ -1,7 +1,14 @@
 package io.github.lswlc33.zeehowebnext;
 
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
 import android.content.Context;
+import android.os.Handler;
 import java.lang.reflect.Method;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -14,6 +21,8 @@ import org.json.JSONObject;
 /** All identities and credentials in this fixture are synthetic; no transport exists. */
 public final class CouiAccountPoolSelectionContract {
     private static final Context C = new Context();
+    private static final int AUTO_JOB = 2102;
+    private static final JobScheduler JOBS = (JobScheduler) C.getSystemService(Context.JOB_SCHEDULER_SERVICE);
     private static final String CURRENT = "synthetic_current";
     private static final String LEGACY = "legacy:" + CURRENT;
     private static int passed, failed;
@@ -36,6 +45,13 @@ public final class CouiAccountPoolSelectionContract {
         NativeStore.session = new NativeStore.Session(CURRENT, "synthetic-session-token", "synthetic-session-uid");
         NativeStore.scopes.clear();
         NativeStore.enabled = true;
+        NativeStore.scheduleTime = "00:00";
+        NativeStore.randomEnabled = false;
+        NativeStore.randomRange = 15;
+        NativeStore.completedDay = "";
+        JOBS.cancel(AUTO_JOB);
+        AlarmScheduler.at = 0L;
+        Handler.pending = null;
         ApiClient.reset();
     }
     private static JSONObject row(String id, String token, Object uid, boolean noSign) {
@@ -201,13 +217,71 @@ public final class CouiAccountPoolSelectionContract {
         test("real Job entry refuses blocked pools without creating a worker", () -> {
             for (String raw : List.of(pool(current(true)), "{", "{\"v\":2,\"accounts\":[]}")) {
                 PanelStore.raw = raw;
-                check(!new AutoTaskJobService().onStartJob(new android.app.job.JobParameters()), "blocked Job must return false");
+                check(!new AutoTaskJobService().onStartJob(new JobParameters()), "blocked Job must return false");
                 check(!AutoTaskJobService.isRunning(), "blocked Job must not own a run");
             }
             PanelStore.available = false; PanelStore.raw = null;
-            check(!new AutoTaskJobService().onStartJob(new android.app.job.JobParameters()), "unavailable Job must return false");
+            check(!new AutoTaskJobService().onStartJob(new JobParameters()), "unavailable Job must return false");
             check(!AutoTaskJobService.isRunning(), "unavailable Job must not own a run");
             eq(ApiClient.writes.size(), 0, "blocked Job synthetic writes");
+        });
+        test("fixed and random schedules use the selected daily window", () -> {
+            ZoneId zone = ZoneId.of("Asia/Shanghai");
+            LocalDate firstDay = LocalDate.of(2026, 1, 1);
+            for (int range : List.of(15, 30)) {
+                boolean before = false, after = false;
+                for (int index = 0; index < 90; index++) {
+                    LocalDate day = firstDay.plusDays(index);
+                    long fixed = AutoTaskScheduler.dailyAt("9:5", 0, 42, day, zone);
+                    eq(fixed, day.atTime(9, 5).atZone(zone).toInstant().toEpochMilli(), "legacy HH:mm input");
+                    long random = AutoTaskScheduler.dailyAt("09:05", range, 42, day, zone);
+                    eq(random, AutoTaskScheduler.dailyAt("09:05", range, 42, day, zone), "repeat scheduling retains the draw");
+                    check(Math.abs(random - fixed) <= range * 60_000L, "draw outside range " + range);
+                    before |= random < fixed;
+                    after |= random > fixed;
+                    for (String time : List.of("00:00", "00:10", "23:55", "23:59")) {
+                        long edge = AutoTaskScheduler.dailyAt(time, range, 42, day, zone);
+                        long center = AutoTaskScheduler.dailyAt(time, 0, 42, day, zone);
+                        eq(Instant.ofEpochMilli(edge).atZone(zone).toLocalDate(), day, "midnight rollover");
+                        check(Math.abs(edge - center) <= range * 60_000L, "midnight draw outside range " + range);
+                    }
+                }
+                check(before && after, "draws occur before and after the configured time");
+            }
+        });
+        test("catch-up starts at the sampled time and respects completed day", () -> {
+            NativeStore.scheduleTime = "09:00";
+            NativeStore.randomEnabled = true;
+            ZoneId zone = ZoneId.systemDefault();
+            LocalDate firstDay = LocalDate.of(2026, 1, 1);
+            LocalDate day = firstDay.datesUntil(firstDay.plusDays(90))
+                .filter(date -> AutoTaskScheduler.dailyAt("09:00", 15, 42, date, zone)
+                    > AutoTaskScheduler.dailyAt("09:00", 0, 42, date, zone))
+                .findFirst().orElseThrow();
+            long selected = AutoTaskScheduler.dailyAt("09:00", 15, 42, day, zone);
+            check(!AutoTaskScheduler.missedToday(C, selected - 1), "base time cannot trigger an early catch-up");
+            check(AutoTaskScheduler.missedToday(C, selected), "selected minute is due");
+            NativeStore.completedDay = day.toString();
+            check(!AutoTaskScheduler.missedToday(C, selected), "completed day cannot run again");
+        });
+        test("alarm and Job share a target and a repeated wake keeps it", () -> {
+            NativeStore.scheduleTime = "09:00";
+            NativeStore.randomEnabled = true;
+            NativeStore.randomRange = 30;
+            NativeStore.completedDay = AutoTaskScheduler.localDay(System.currentTimeMillis());
+            AutoTaskScheduler.scheduleTomorrow(C);
+            long alarmAt = AlarmScheduler.at;
+            eq(AutoTaskScheduler.localDay(alarmAt), LocalDate.parse(NativeStore.completedDay).plusDays(1).toString(),
+                "completed day schedules the next day");
+            JobInfo pending = JOBS.getPendingJob(AUTO_JOB);
+            check(pending != null, "waiting Job was scheduled");
+            long jobAt = JOBS.enqueuedAt + pending.delay;
+            check(Math.abs(jobAt - alarmAt) < 1000L, "alarm and Job share one calculated instant");
+            AutoTaskScheduler.ensure(C);
+            eq(AlarmScheduler.at, alarmAt, "wake retains the alarm minute");
+            eq(JOBS.getPendingJob(AUTO_JOB), pending, "wake retains the pending Job");
+            check(!new AutoTaskJobService().onStartJob(new JobParameters()), "completed day skips stale Job");
+            check(Handler.pending != null && ApiClient.writes.isEmpty(), "skipped Job rearms without running tasks");
         });
         for (String mutation : List.of("token", "uid", "noSign", "invalidAt", "removed", "corrupt", "unavailable")) {
             test("production pool control stops after " + mutation + " changes", () -> {
@@ -310,6 +384,9 @@ final class PanelStore {
 final class NativeStore {
     static final Object LOCK = new Object();
     static Session session; static boolean enabled;
+    static String scheduleTime, completedDay;
+    static boolean randomEnabled;
+    static int randomRange;
     static final Map<String, AutoTaskSettings> scopes = new HashMap<>();
     static final class Session {
         final String accountId, token, uid, vin; final long epoch, vehicleEpoch;
@@ -328,6 +405,11 @@ final class NativeStore {
     static String currentAccountId(Context c) { return session.accountId; }
     static boolean sameAccount(Context c, Session old) { return session.epoch == old.epoch && session.accountId.equals(old.accountId) && session.token.equals(old.token) && session.uid.equals(old.uid); }
     static boolean autoEnabled(Context c) { return enabled; }
+    static String autoTime(Context c) { return scheduleTime; }
+    static boolean autoRandomEnabled(Context c) { return randomEnabled; }
+    static int autoRandomRangeMinutes(Context c) { return randomRange; }
+    static long autoRandomSeed(Context c) { return 42L; }
+    static boolean autoRanOn(Context c, String day) { return day.equals(completedDay); }
     static List<AccountPool.Entry> autoTaskPool(Context c) { return AccountPool.participants(c); }
     static AccountPool.Entry autoTaskPoolEntry(Context c, String id) { return AccountPool.find(c, id); }
     static AutoTaskSettings autoTaskSettings(Context c, String id) { return scopes.getOrDefault(id, new AutoTaskSettings(false, true)); }
@@ -418,9 +500,8 @@ final class Notify {
     static void autoTask(Context c, AppLog.Scope scope, boolean ok, String message, String id, String label) { throw new AssertionError("unexpected notification"); }
     static void blindbox(Context c, AutoTaskRunner.Control control, boolean ok, boolean already, String name, int integral) { throw new AssertionError("unexpected blindbox"); }
 }
-final class AutoTaskScheduler {
-    static String localDay(long at) { return "synthetic-day"; }
-    static void schedule(Context c) { throw new AssertionError("unexpected schedule"); }
-    static void scheduleTomorrow(Context c) { throw new AssertionError("unexpected scheduleTomorrow"); }
-    static void scheduleRetry(Context c, long delay) { throw new AssertionError("unexpected scheduleRetry"); }
+final class AlarmScheduler {
+    static long at;
+    static String scheduleAuto(Context c, long trigger) { at = trigger; return "synthetic alarm"; }
+    static void cancelAuto(Context c) { at = 0L; }
 }
