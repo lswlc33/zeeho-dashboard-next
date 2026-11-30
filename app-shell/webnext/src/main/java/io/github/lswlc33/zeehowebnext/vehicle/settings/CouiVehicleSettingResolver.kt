@@ -10,6 +10,7 @@ internal data class VehicleSettingsSnapshot(
     val powers: List<CouiVehicleSettingPolicy.ChargePowerOption> = emptyList(),
     val inductiveGeneration: Int = 0,
     val speedReadValid: Boolean = false,
+    val tireSettingsLoaded: Boolean = false,
 )
 
 /** 页面会话的展示上下文；凭据和写入授权仍由 Guard/Repository 校验。 */
@@ -24,6 +25,7 @@ internal data class VehicleSettingsContext(
     val seatLoaded: Boolean = false,
     val seatEditable: Boolean = false,
     val seatSaving: Boolean = false,
+    val showUnavailable: Boolean = false,
 )
 
 internal data class ResolvedVehicleSetting(
@@ -69,6 +71,7 @@ internal object CouiVehicleSettingResolver {
 
     fun supported(spec: VehicleSetting, context: VehicleSettingsContext, snapshot: VehicleSettingsSnapshot): Boolean {
         val capabilities = snapshot.capabilities
+        if (spec.bodyKind == "tire_band") return !context.demo && snapshot.tireSettingsLoaded
         if (spec.bodyKind.startsWith("speed:")) return !context.demo && !context.shared &&
             CouiVehicleSettingPolicy.modeTopSpeedSupported(context.model, capabilities.any { cap ->
                 cap.optString("functionCode") in spec.capabilities && cap.opt("isSupport") == true &&
@@ -78,7 +81,7 @@ internal object CouiVehicleSettingResolver {
         if (context.demo) return true
         // 共享车辆的普通设置同样按本车能力与回读开放；请求仍由捕获身份和服务端鉴权。
         // 仍属 AE7 专属的双电动力、灯效等行保留车型门禁，充电不限车型。
-        // 注意不再据此「整行隐藏」——用户要求全显后置灰。
+        // 保留不支持的原因；页面是否展示灰显行由 showUnavailable 统一决定。
         if (spec.modelAe7 && !CouiVehicleSettingPolicy.isAe7(context.model)) return false
         // Joystick 车型的独立/组合按键行同口径置灰；模式行的可见性由 customKeyRowVisible 统一过滤。
         if (spec.modelJoystick && !CouiVehicleSettingPolicy.isJoystick(context.model)) return false
@@ -97,8 +100,6 @@ internal object CouiVehicleSettingResolver {
                     (0 until rows.length()).mapNotNull(rows::optJSONObject).any { it.optString("functionName") == "RADAR_RCW" && it.opt("isSupportSetting") != false }
                 } == true }
         }
-        // 纯本地项（胎压区间）没有能力字段，也不写车机：永远可用。
-        if (spec.bodyKind == "tire_band") return true
         // 只读行只看「这辆车的能力表/回读里有没有这个值」：
         // 没有值就不算支持（否则列表里会有一堆恒为「—」的空开关）。
         if (spec.rowKey == "batteryInfo" && hasLithiumReadings(snapshot)) return true
@@ -141,7 +142,7 @@ internal object CouiVehicleSettingResolver {
             (!spec.modelJoystick || CouiVehicleSettingPolicy.isJoystick(context.model))
         val issue = CouiSettingDisplayPolicy.issue(
             shared = !context.demo && context.shared && spec.bodyKind in setOf("share", "nfc"),
-            loaded = snapshot.values != null || spec.bodyKind == "tire_band",
+            loaded = if (spec.bodyKind == "tire_band") snapshot.tireSettingsLoaded else snapshot.values != null,
             modelAllowed = modelAllowed,
             supported = usable || (missing && !denied),
             missingValue = missing,
@@ -154,7 +155,7 @@ internal object CouiVehicleSettingResolver {
             },
             unknownOption = !actionOnly && spec.control in setOf(VehicleControl.Choice, VehicleControl.Palette) &&
                 !spec.bodyKind.startsWith("speed:") && raw.isNotBlank() && spec.options.none { it.first == raw },
-            readOnly = spec.noWrite,
+            readOnly = spec.noWrite || (spec.bodyKind == "tire_band" && context.shared),
         )
         fun string(id: Int, vararg args: Any) = text(id, args.toList())
         val explanation = when {
@@ -174,7 +175,7 @@ internal object CouiVehicleSettingResolver {
         }
         val available = usable && !context.writing && !context.loading
         val canEdit = when {
-            spec.bodyKind == "tire_band" -> usable && !context.writing
+            spec.bodyKind == "tire_band" -> available && !context.demo && !context.shared
             spec.bodyKind == "ck_mode" -> !context.loading && !context.writing
             spec.bodyKind in setOf("share", "nfc") -> false
             spec.noState || spec.bodyKind == "button_test" || spec.bodyKind.startsWith("speed:") ->
@@ -188,6 +189,7 @@ internal object CouiVehicleSettingResolver {
             else -> false
         }
         val canOpen = when {
+            spec.bodyKind == "tire_band" -> available
             spec.rowKey == "batteryInfo" && hasLithiumReadings(snapshot) -> available
             spec.bodyKind in setOf("share", "nfc") -> available
             else -> canEdit
@@ -200,12 +202,12 @@ internal object CouiVehicleSettingResolver {
     fun resolvePage(context: VehicleSettingsContext, snapshot: VehicleSettingsSnapshot,
         text: (Int, List<Any>) -> String): VehicleSettingsPageModel {
         if (!context.hasVehicle) return VehicleSettingsPageModel(emptyMap(), emptyList())
-        fun entry(definition: VehicleEntryDefinition): ResolvedVehicleEntry {
-            val setting = definition.setting?.let { resolve(it, context, snapshot, text) }
+        fun entry(definition: VehicleEntryDefinition, rowContext: VehicleSettingsContext = context): ResolvedVehicleEntry {
+            val setting = definition.setting?.let { resolve(it, rowContext, snapshot, text) }
             val enabled = setting?.supported ?: when (definition.id) {
-                "inductive-unlock" -> !context.demo
-                "local-seat-visibility" -> context.seatLoaded && context.seatEditable && !context.seatSaving
-                "local-controller" -> CouiVehicleSettingPolicy.controllerSupported(context.model)
+                "inductive-unlock" -> !rowContext.demo
+                "local-seat-visibility" -> rowContext.seatLoaded && rowContext.seatEditable && !rowContext.seatSaving
+                "local-controller" -> CouiVehicleSettingPolicy.controllerSupported(rowContext.model)
                 else -> true
             }
             val open = setting?.canOpen ?: when (definition.id) {
@@ -216,10 +218,19 @@ internal object CouiVehicleSettingResolver {
             return ResolvedVehicleEntry(definition, setting, enabled, open,
                 setting?.canEdit ?: (definition.kind == VehicleEntryKind.LocalSetting && open))
         }
-        val groups = CouiVehicleSettingCatalog.orderedGroups.associateWith { group ->
-            CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo).map(::entry)
+        // 加载/写入只是临时禁用，不应让原本可用的行在操作期间消失。
+        val availabilityContext = context.copy(loading = false, writing = false, seatSaving = false)
+        fun visibleEntry(definition: VehicleEntryDefinition): ResolvedVehicleEntry? {
+            val row = entry(definition)
+            if (context.showUnavailable) return row
+            val available = if (availabilityContext == context) row else entry(definition, availabilityContext)
+            // 有有效读数的只读信息并未灰显；控制器等灰显但可点击的入口仍受此开关控制。
+            return row.takeIf { available.enabled && (available.setting?.spec?.noWrite == true || available.canOpen) }
         }
-        val independent = CouiVehicleSettingCatalog.visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }.map(::entry)
+        val groups = CouiVehicleSettingCatalog.orderedGroups.associateWith { group ->
+            CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo).mapNotNull(::visibleEntry)
+        }.filterValues { it.isNotEmpty() }
+        val independent = CouiVehicleSettingCatalog.visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }.mapNotNull(::visibleEntry)
         return VehicleSettingsPageModel(groups, independent)
     }
 

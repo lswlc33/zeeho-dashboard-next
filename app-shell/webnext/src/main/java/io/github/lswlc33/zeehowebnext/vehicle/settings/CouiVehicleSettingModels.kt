@@ -60,7 +60,7 @@ internal enum class VehicleEntryKind { CloudSetting, LocalSetting, ReadOnly, Nav
 internal enum class VehicleEntrySlot { Prepend, Setting, AfterSetting, Append, Independent }
 
 /** 值与选项的命名口径，不授予可写权限，也不提供回读替身。 */
-internal enum class VehicleValueNaming { None, Option, SwitchState, Percentage, RawTestValue, ReadOnly, LocalChoice }
+internal enum class VehicleValueNaming { None, Option, SwitchState, Percentage, RawTestValue, ReadOnly, LocalChoice, CloudRange }
 internal enum class VehicleOptionNaming { DeclaredResource, PaletteNumber, Minutes, Seconds, Speed, Watts, ButtonAction }
 internal data class VehicleEntryNaming(
     val value: VehicleValueNaming = VehicleValueNaming.Option,
@@ -71,12 +71,12 @@ internal data class VehicleEntryNaming(
 internal enum class VehicleVisibilityRule { VehicleSelected, CustomKey, Independent, ExternalDeviceFallback }
 
 /** 车型/演示/加载等公共门禁仍从同一 setting 读取；这里只命名分支，不重述判断结果。 */
-internal enum class VehicleEligibilityRule { Speed, Management, RearCollision, Local, ReadOnly, ChargePower, Nitro, Capability, Navigation }
+internal enum class VehicleEligibilityRule { Speed, TirePressure, Management, RearCollision, Local, ReadOnly, ChargePower, Nitro, Capability, Navigation }
 
 internal enum class VehicleOptionsRule { SpeedPresets, ChargePowers, CustomButtons, Declared }
 
 /** 保留对现有操作的引用；执行仍须经过原有确认、身份捕获与回读。 */
-internal enum class VehicleActionKind { Navigation, LocalSetting, ReadOnly, SpeedWrite, SoundSizeWrite, PhoneReminderWrite, ChargePowerWrite, PropertyWrite }
+internal enum class VehicleActionKind { Navigation, LocalSetting, ReadOnly, SpeedWrite, TirePressureWrite, SoundSizeWrite, PhoneReminderWrite, ChargePowerWrite, PropertyWrite }
 internal data class VehicleActionRef(
     val kind: VehicleActionKind,
     val destination: String? = null,
@@ -117,6 +117,7 @@ internal data class VehicleEntryDefinition(
             val spec = setting
             return when {
                 spec?.bodyKind?.startsWith("speed:") == true -> VehicleEligibilityRule.Speed
+                spec?.bodyKind == "tire_band" -> VehicleEligibilityRule.TirePressure
                 spec?.bodyKind in setOf("nfc", "share") -> VehicleEligibilityRule.Management
                 spec?.key == "radarRcw" -> VehicleEligibilityRule.RearCollision
                 kind == VehicleEntryKind.LocalSetting -> VehicleEligibilityRule.Local
@@ -149,6 +150,7 @@ internal data class VehicleEntryDefinition(
             val writable = checkNotNull(spec)
             val action = when {
                 writable.bodyKind.startsWith("speed:") -> VehicleActionKind.SpeedWrite
+                writable.bodyKind == "tire_band" -> VehicleActionKind.TirePressureWrite
                 writable.bodyKind == "volume" -> VehicleActionKind.SoundSizeWrite
                 writable.bodyKind == "phoneReminder" -> VehicleActionKind.PhoneReminderWrite
                 writable.bodyKind == "chargePower" -> VehicleActionKind.ChargePowerWrite

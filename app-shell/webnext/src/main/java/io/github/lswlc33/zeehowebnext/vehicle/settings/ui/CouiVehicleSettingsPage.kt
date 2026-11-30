@@ -36,6 +36,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -50,6 +51,9 @@ import io.github.suqi8.coui.kmp.squircle.squircleClip
 import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
 import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.icon.extended.Hide
+import io.github.suqi8.coui.kmp.icon.extended.Show
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.icon.extended.Settings
@@ -135,7 +139,9 @@ fun CouiVehicleSettingsPage(
 
     var tireBandSheet by remember(vehicleIdentity) { mutableStateOf(false) }
     var batteryInfoSheet by remember(vehicleIdentity) { mutableStateOf(false) }
-    var tireBandEdit by remember(vehicleIdentity) { mutableStateOf<TireBandEdit?>(null) }
+    var tireBandEdit by remember(vehicleIdentity) { mutableStateOf<CouiTirePressureService.Draft?>(null) }
+    var tireSettings by remember(vehicleIdentity) { mutableStateOf<CouiTirePressureService.Draft?>(null) }
+    var tireBandLoading by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandSaving by remember(vehicleIdentity) { mutableStateOf(false) }
     var tireBandError by remember(vehicleIdentity) { mutableStateOf<Int?>(null) }
     var values by remember(vehicleIdentity) { mutableStateOf<JSONObject?>(null) }
@@ -159,10 +165,48 @@ fun CouiVehicleSettingsPage(
     // 用 rememberSaveable 存展开的分组名：从「车机壁纸」等子页返回时（根 entry 会离开组合），
     // 展开状态仍能恢复，不再「一返回就全收起重来一遍」（用户反馈的返回体验差）。
     var expandedCsv by rememberSaveable(vehicleIdentity) { mutableStateOf("") }
+    var showUnavailable by rememberSaveable(vehicleIdentity) { mutableStateOf(false) }
     fun isGroupExpanded(name: String): Boolean = expandedCsv.split(',').any { it == name }
 
     val localIdentity = state.tireBandIdentity()
     val sharedVehicle = localIdentity.shared
+    val tireService = remember(repository, vehicleIdentity) {
+        CouiTirePressureService(object : CouiTirePressureService.Host {
+            override fun identity() = repository.state.value.tireBandIdentity()
+            override suspend fun call(id: String, values: Map<String, String>, body: JSONObject?, isCurrent: () -> Boolean) =
+                repository.call(id, values, body, isCurrent = isCurrent)
+            override suspend fun pause() { delay(650) }
+        })
+    }
+    suspend fun readTireSettings(identity: CouiTireSpeedPolicy.EditIdentity, openEditor: Boolean) {
+        tireBandLoading = true
+        try {
+            val result = tireService.load(identity)
+            if (repository.state.value.tireBandIdentity() != identity) return
+            when (result) {
+                is CouiTirePressureService.LoadResult.Loaded -> {
+                    tireSettings = result.draft
+                    if (openEditor && tireBandSheet) tireBandEdit = result.draft
+                }
+                CouiTirePressureService.LoadResult.Failed -> {
+                    tireSettings = null
+                    if (openEditor) tireBandError = R.string.ctsp_tire_read_failed
+                }
+                CouiTirePressureService.LoadResult.Stale -> if (openEditor) tireBandError = R.string.cv_stale
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (repository.state.value.tireBandIdentity() == identity) {
+                tireSettings = null
+                if (openEditor) tireBandError = R.string.ctsp_tire_read_failed
+            }
+        } finally { tireBandLoading = false }
+    }
+    LaunchedEffect(localIdentity, reload) {
+        if (state.vehicle != null && !state.demo && !tireBandSheet && !tireBandSaving) {
+            readTireSettings(localIdentity, openEditor = false)
+        }
+    }
     LaunchedEffect(localIdentity) {
         if (vin.isBlank() || state.demo) return@LaunchedEffect
         val mode = withContext(Dispatchers.IO) { NativeStore.seatVisibilityFor(context, vin) }
@@ -215,14 +259,16 @@ fun CouiVehicleSettingsPage(
     var ckModeCombo by remember(context, localIdentity) { mutableStateOf(CkModeStore.isCombo(context, vin)) }
     var ckModeSaving by remember(localIdentity) { mutableStateOf(false) }
     fun settingSnapshot() = VehicleSettingsSnapshot(values, battery, capabilities, chargeOptions,
-        inductiveGeneration, speedReadValid)
+        inductiveGeneration, speedReadValid, tireSettingsLoaded = tireSettings?.identity == localIdentity)
     val lithiumReadings = CouiVehicleSettingResolver.hasLithiumReadings(settingSnapshot())
     val batterySummary = stringResource(R.string.cbt_live_summary,
         couiBatteryNativeNumber(battery, "voltage")?.let { couiHistoryNumber(it, 1) } ?: "—",
         couiBatteryNativeTempC(battery)?.let { couiHistoryNumber(it, 1) } ?: "—",
         couiBatteryNativeSoh(battery)?.let { couiHistoryNumber(it, 0) } ?: "—")
-    val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle, loading, writing,
-        state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.editable(localIdentity), seatSaving)
+    val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle,
+        loading || tireBandLoading, writing || tireBandSaving,
+        state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.editable(localIdentity), seatSaving,
+        showUnavailable = showUnavailable)
     val settingText: (Int, List<Any>) -> String = { resource, args -> context.getString(resource, *args.toTypedArray()) }
     val pageModel = CouiVehicleSettingResolver.resolvePage(settingsContext, settingSnapshot(), settingText)
     val allByGroup = pageModel.groups
@@ -257,14 +303,22 @@ fun CouiVehicleSettingsPage(
         }
     }
 
-    // 顶栏右侧：用户要求只保留三颗（消息通知 / 主题 / APP 设置），消息仍然有未读才出现。
+    // 眼睛控制灰显设置项，默认隐藏；消息通知 / 主题 / APP 设置仍沿用通用顶栏。
     val topBar = rememberCouiCommonTopBarState()
     // 下拉刷新令牌：isRefreshing 一定能翻转，不会把页面卡在 Refreshing。
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || writing) { reload++ }
 
     CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier,
         snackbarHostState = snackbar.takeIf { appFeedback == null },
-        actions = { CouiCommonTopBarActions(state = state, bar = topBar) },
+        actions = {
+            IconButton(onClick = { showUnavailable = !showUnavailable }, enabled = state.vehicle != null,
+                material = false, backgroundColor = Color.Transparent, minWidth = 40.dp, minHeight = 40.dp) {
+                Icon(if (showUnavailable) COUIIcons.Hide else COUIIcons.Show,
+                    stringResource(if (showUnavailable) R.string.csd_hide_unavailable else R.string.csd_show_unavailable),
+                    Modifier.size(20.dp))
+            }
+            CouiCommonTopBarActions(state = state, bar = topBar)
+        },
         // 车辆设置页也支持下拉刷新：重新读 vehicle_set_items / vehicle_set_info。
         // 写入过程中不放开刷新，避免回读值把正在确认的那一项冲掉。
         refreshing = pullRefreshing,
@@ -302,34 +356,43 @@ fun CouiVehicleSettingsPage(
                 },
             )
             val tireEdit = tireBandEdit
-            var frontRange by remember(tireEdit, tireBandSheet) {
-                mutableStateOf((tireEdit?.front ?: CouiTireSpeedPolicy.defaultBand).let { it.low.toFloat()..it.high.toFloat() })
-            }
-            var rearRange by remember(tireEdit, tireBandSheet) {
-                mutableStateOf((tireEdit?.rear ?: CouiTireSpeedPolicy.defaultBand).let { it.low.toFloat()..it.high.toFloat() })
+            var tireRanges by remember(tireEdit, tireBandSheet) {
+                mutableStateOf(tireEdit?.settings?.associate { setting ->
+                    setting.sensor.id to (setting.band.low.toFloat()..setting.band.high.toFloat())
+                }.orEmpty())
             }
             val tireEditable = tireEdit != null && CouiTireSpeedPolicy.editable(tireEdit.identity)
-            val validTireRanges = CouiTireSpeedPolicy.band(frontRange.start.toDouble(), frontRange.endInclusive.toDouble()) != null &&
-                CouiTireSpeedPolicy.band(rearRange.start.toDouble(), rearRange.endInclusive.toDouble()) != null
+            val validTireRanges = tireEdit?.settings?.takeIf { it.isNotEmpty() }?.all { setting ->
+                tireRanges[setting.sensor.id]?.let { range ->
+                    CouiTirePressurePolicy.band(setting, range.start.toDouble(), range.endInclusive.toDouble())
+                } != null
+            } == true
             CouiBottomSheet(
                 show = tireBandSheet,
                 title = stringResource(R.string.cv_tire_band),
                 subtitle = stringResource(if (state.demo) R.string.ctsp_tire_demo_read_only else R.string.ctsp_tire_hint),
-                onDismiss = { if (!tireBandSaving) tireBandSheet = false },
+                onDismiss = {
+                    if (!tireBandSaving) {
+                        tireBandSheet = false; tireBandEdit = null
+                        if (!tireBandLoading) reload++
+                    }
+                },
             ) {
-                TireBandSlider(
-                    title = stringResource(R.string.cv_tire_band_front),
-                    range = frontRange,
-                    enabled = tireEditable && !tireBandSaving,
-                    onRangeChange = { frontRange = it; tireBandError = null },
+                if (tireBandLoading) Text(
+                    stringResource(R.string.ctsp_tire_loading),
+                    Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp),
+                    style = COUITheme.textStyles.bodyS,
                 )
-                TireBandSlider(
-                    title = stringResource(R.string.cv_tire_band_rear),
-                    range = rearRange,
-                    enabled = tireEditable && !tireBandSaving,
-                    onRangeChange = { rearRange = it; tireBandError = null },
-                )
-                val error = tireBandError ?: if (!validTireRanges) R.string.ctsp_tire_invalid else null
+                tireEdit?.settings?.forEach { setting ->
+                    TireBandSlider(
+                        title = stringResource(if (setting.sensor.position == 1) R.string.cv_tire_band_front else R.string.cv_tire_band_rear),
+                        range = tireRanges.getValue(setting.sensor.id),
+                        allowedRange = setting.minimum.toFloat()..setting.maximum.toFloat(),
+                        enabled = tireEditable && !tireBandSaving && !tireBandLoading,
+                        onRangeChange = { tireRanges = tireRanges + (setting.sensor.id to it); tireBandError = null },
+                    )
+                }
+                val error = tireBandError ?: if (tireEdit != null && !validTireRanges) R.string.ctsp_tire_invalid else null
                 if (error != null) Text(
                     text = stringResource(error),
                     modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp),
@@ -339,34 +402,38 @@ fun CouiVehicleSettingsPage(
                 Button(
                     onClick = {
                         val edit = tireEdit ?: return@Button
-                        if (tireBandSaving) return@Button
-                        tireBandSaving = true
-                        tireBandError = null
-                        val front = CouiTireSpeedPolicy.Band(frontRange.start.toDouble(), frontRange.endInclusive.toDouble())
-                        val rear = CouiTireSpeedPolicy.Band(rearRange.start.toDouble(), rearRange.endInclusive.toDouble())
+                        if (tireBandSaving || tireBandLoading) return@Button
+                        val bands = edit.settings.associate { setting ->
+                            val range = tireRanges.getValue(setting.sensor.id)
+                            setting.sensor.id to (CouiTirePressurePolicy.band(setting,
+                                range.start.toDouble(), range.endInclusive.toDouble()) ?: return@Button)
+                        }
+                        tireBandSaving = true; tireBandError = null
                         scope.launch {
                             try {
-                                val result = withContext(Dispatchers.IO) {
-                                    CouiTireSpeedPolicy.saveBands(edit.identity, repository.state.value.tireBandIdentity(), front, rear) { f, r ->
-                                        TireBandStore.write(context, edit.identity.vin, f, r)
-                                    }
-                                }
-                                // 等待磁盘时发生切换，只丢弃旧面板回执，绝不向新账号报成功。
+                                val result = tireService.save(edit, bands)
                                 if (repository.state.value.tireBandIdentity() != edit.identity) return@launch
                                 when (result) {
-                                    CouiTireSpeedPolicy.SaveResult.Saved -> {
+                                    CouiTirePressureService.SaveResult.Saved -> {
+                                        tireSettings = edit.copy(settings = edit.settings.map { it.copy(band = bands.getValue(it.sensor.id)) })
                                         status = context.getString(R.string.cv_tire_band_saved)
-                                        tireBandSheet = false
+                                        tireBandSheet = false; tireBandEdit = null
                                     }
-                                    CouiTireSpeedPolicy.SaveResult.Invalid -> tireBandError = R.string.ctsp_tire_invalid
-                                    CouiTireSpeedPolicy.SaveResult.Stale -> tireBandError = R.string.cv_stale
-                                    CouiTireSpeedPolicy.SaveResult.ReadOnly -> tireBandError = R.string.ctsp_tire_read_only
-                                    CouiTireSpeedPolicy.SaveResult.Failed -> tireBandError = R.string.ctsp_tire_save_failed
+                                    CouiTirePressureService.SaveResult.Invalid -> tireBandError = R.string.ctsp_tire_invalid
+                                    CouiTirePressureService.SaveResult.Stale -> tireBandError = R.string.cv_stale
+                                    CouiTirePressureService.SaveResult.ReadOnly -> tireBandError = R.string.ctsp_tire_read_only
+                                    CouiTirePressureService.SaveResult.ReadFailed -> tireBandError = R.string.ctsp_tire_read_failed
+                                    CouiTirePressureService.SaveResult.Changed -> tireBandError = R.string.ctsp_tire_changed
+                                    CouiTirePressureService.SaveResult.Rejected -> tireBandError = R.string.ctsp_tire_save_failed
+                                    CouiTirePressureService.SaveResult.Unverified -> tireBandError = R.string.ctsp_tire_unverified
+                                    CouiTirePressureService.SaveResult.Partial -> tireBandError = R.string.ctsp_tire_partial
                                 }
-                            } finally { tireBandSaving = false }
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { tireBandError = R.string.ctsp_tire_unverified }
+                            finally { tireBandSaving = false }
                         }
                     },
-                    enabled = tireEditable && !tireBandSaving && validTireRanges,
+                    enabled = tireEditable && !tireBandSaving && !tireBandLoading && validTireRanges,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     minHeight = 48.dp,
                     colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColorsPrimary(),
@@ -464,7 +531,7 @@ fun CouiVehicleSettingsPage(
         val groupTitles = orderedGroups.associateWith { context.getString(it.title) }
         if (state.vehicle != null) {
             for (group in orderedGroups) {
-                // 全部组都渲染（即使暂时没有能力数据），避免加载完成前后列表长度跳动。
+                // 行和分组均来自同一次解析，空分组随灰显行一同隐藏。
                 val list = allByGroup[group].orEmpty()
                 // 原版每组是一个独立圆角行：左边图标 + 标题，右边数字徽标 + 展开箭头。
                 // COUI 的 ExpandableGroupHeader 只有标题/箭头，所以这里用 BasicComponent 的
@@ -535,30 +602,21 @@ fun CouiVehicleSettingsPage(
                                         ArrowPreference(title = stringResource(spec.title), summary = batterySummary,
                                             enabled = resolved.canOpen, onClick = { batteryInfoSheet = true })
                                     } else if (spec.bodyKind == "tire_band") {
-                                        // 原版 local_tire_band：本机胎压警戒区间（不写车机）。
-                                        // 交互按用户要求：行内只显示当前区间，点行展开底部面板，
-                                        // 面板里前轮 / 后轮各一个区间滑块（1.5–3.0 bar），底部一颗长按钮保存。
-                                        val frontBand = runCatching { TireBandStore.read(context, vin, front = true) }.getOrNull()
-                                        val rearBand = runCatching { TireBandStore.read(context, vin, front = false) }.getOrNull()
+                                        // 逐轮配置来自云端传感器接口，不读取旧本地偏好。
                                         ArrowPreference(
                                             title = stringResource(spec.title),
-                                            summary = CouiSettingDisplayPolicy.summary(if (frontBand != null && rearBand != null)
-                                                tireBandSummary(context, frontBand, rearBand) else context.getString(R.string.ctsp_tire_read_failed),
+                                            summary = CouiSettingDisplayPolicy.summary(tireSettings?.takeIf { it.identity == localIdentity }?.let {
+                                                tireBandSummary(context, it.settings)
+                                            } ?: context.getString(R.string.ctsp_tire_read_failed),
                                                 issue?.let { context.getString(settingIssueTitle(it)) }, null, controlShowsValue = false),
                                             enabled = resolved.canOpen,
                                             onClick = {
-                                                try {
-                                                    val identity = repository.state.value.tireBandIdentity()
-                                                    if (identity != state.tireBandIdentity()) {
-                                                        status = context.getString(R.string.cv_stale)
-                                                    } else {
-                                                        tireBandEdit = TireBandEdit(identity,
-                                                            TireBandStore.read(context, identity.vin, front = true),
-                                                            TireBandStore.read(context, identity.vin, front = false))
-                                                        tireBandError = null
-                                                        tireBandSheet = true
-                                                    }
-                                                } catch (_: Exception) { status = context.getString(R.string.ctsp_tire_read_failed) }
+                                                val identity = repository.state.value.tireBandIdentity()
+                                                if (identity != localIdentity) status = context.getString(R.string.cv_stale)
+                                                else {
+                                                    tireBandEdit = null; tireBandError = null; tireBandSheet = true
+                                                    scope.launch { readTireSettings(identity, openEditor = true) }
+                                                }
                                             },
                                         )
                                     } else if (spec.bodyKind == "ck_mode") {
@@ -954,13 +1012,7 @@ private fun settingDescriptor(
     )
 }
 
-/** 胎压警戒区间编辑会话；此处开始为本地偏好，不属于设置行格式化策略。 */
-private data class TireBandEdit(
-    val identity: CouiTireSpeedPolicy.EditIdentity,
-    val front: CouiTireSpeedPolicy.Band,
-    val rear: CouiTireSpeedPolicy.Band,
-)
-
+/** 胎压警戒区间通过云端传感器配置；本地身份仅用于会话校验。 */
 /** 账号凭据与车辆属主凭据分别捕获，同 VIN 换属主也会使旧面板失效。 */
 private fun CouiState.tireBandIdentity(): CouiTireSpeedPolicy.EditIdentity {
     fun CouiAccount.identity() = CouiTireSpeedPolicy.AccountIdentity(id, token, userid)
@@ -969,32 +1021,12 @@ private fun CouiState.tireBandIdentity(): CouiTireSpeedPolicy.EditIdentity {
         vehicle?.raw?.optString("sharedFlag") in setOf("1", "true"))
 }
 
-/** 按 VIN 保存本地警戒区间；前后轮共用一次同步提交，只有磁盘确认才报告成功。 */
-internal object TireBandStore {
-    private const val PREFS = "coui_tire_band"
-    private fun key(vin: String, front: Boolean) = "band_" + (if (front) "front_" else "rear_") + vin
-
-    fun read(context: android.content.Context, vin: String, front: Boolean): CouiTireSpeedPolicy.Band {
-        val raw = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString(key(vin, front), null)
-        return CouiTireSpeedPolicy.readBand(raw)
-    }
-
-    fun write(context: android.content.Context, vin: String, front: CouiTireSpeedPolicy.Band, rear: CouiTireSpeedPolicy.Band): Boolean {
-        if (vin.isBlank()) return false
-        val f = CouiTireSpeedPolicy.band(front.low, front.high) ?: return false
-        val r = CouiTireSpeedPolicy.band(rear.low, rear.high) ?: return false
-        return context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
-            .putString(key(vin, true), "${f.low},${f.high}")
-            .putString(key(vin, false), "${r.low},${r.high}")
-            .commit()
-    }
-}
-
 /** 官方分类标题 + 独立卡片 + 区间偏好，数值和拖动区域由 COUI 排版。 */
 @Composable
 private fun TireBandSlider(
     title: String,
     range: ClosedFloatingPointRange<Float>,
+    allowedRange: ClosedFloatingPointRange<Float>,
     enabled: Boolean,
     onRangeChange: (ClosedFloatingPointRange<Float>) -> Unit,
 ) {
@@ -1007,11 +1039,11 @@ private fun TireBandSlider(
                         value = range,
                         onValueChange = onRangeChange,
                         title = stringResource(R.string.ctsp_tire_warning_range),
-                        summary = stringResource(R.string.ctsp_tire_bounds_hint),
+                        summary = stringResource(R.string.ctsp_tire_bounds_hint, allowedRange.start, allowedRange.endInclusive),
                         valueText = stringResource(R.string.ctsp_tire_range_value, range.start, range.endInclusive),
                         enabled = enabled,
-                        valueRange = 1.5f..3.0f,
-                        steps = 14,
+                        valueRange = allowedRange,
+                        steps = ((allowedRange.endInclusive - allowedRange.start) * 10).roundToInt().minus(1).coerceAtLeast(0),
                     )
                 }
             }
@@ -1019,8 +1051,11 @@ private fun TireBandSlider(
     }
 }
 
-private fun tireBandSummary(context: android.content.Context, front: CouiTireSpeedPolicy.Band, rear: CouiTireSpeedPolicy.Band): String =
-    context.getString(R.string.csd_tire_band_summary, front.low, front.high, rear.low, rear.high)
+private fun tireBandSummary(context: android.content.Context, settings: List<CouiTirePressurePolicy.Setting>): String =
+    settings.sortedBy { it.sensor.position }.joinToString(" · ") {
+        context.getString(if (it.sensor.position == 1) R.string.cv_tire_band_front else R.string.cv_tire_band_rear) +
+            " " + context.getString(R.string.ctsp_tire_range_value, it.band.low, it.band.high)
+    }
 
 private data class SeatVisibilityEdit(
     val identity: CouiTireSpeedPolicy.EditIdentity,
