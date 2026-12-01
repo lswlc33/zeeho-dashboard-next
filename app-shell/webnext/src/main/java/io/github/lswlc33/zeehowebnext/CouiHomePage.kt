@@ -439,7 +439,7 @@ fun CouiHomePage(
         topBarStyle = CouiTopBarStyle.Small,
         topBarContainer = { bar ->
             androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()) {
-                bar()
+                if (vehicleTheme != VEHICLE_THEME_NINEBOT) bar()
                 Row(
                     modifier = Modifier
                         .align(androidx.compose.ui.Alignment.TopStart)
@@ -823,31 +823,38 @@ fun CouiHomePage(
                 val colors = COUITheme.colorScheme
                 val frontTire = tireRow("front")
                 val rearTire = tireRow("rear")
+                val blue = colors.primary
                 Column(
                     modifier = Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 12.dp).padding(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(vehicleName, modifier = Modifier.weight(1f), style = COUITheme.textStyles.headlineM,
                                     color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                IconButton(onClick = { }) { Icon(COUIIcons.Info, stringResource(R.string.home_vehicle)) }
+                                Icon(COUIIcons.Info, stringResource(R.string.home_vehicle), Modifier.size(20.dp), tint = colors.labelSecondary)
                             }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(soc?.toInt()?.toString()?.plus("%") ?: "—", style = COUITheme.textStyles.headlineM, color = colors.labelPrimary)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(soc?.toInt()?.toString()?.plus("%") ?: "—", style = COUITheme.textStyles.headlineL, color = colors.labelPrimary)
                                     Text(stringResource(R.string.home_battery_ridable) + " " + (rangeDisplay.value?.let { homeFormat(it) } ?: "—") + " " + stringResource(R.string.home_total_mileage_unit),
                                         style = COUITheme.textStyles.bodyM, color = colors.labelSecondary)
                                 }
-                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(COUIIcons.Info, null, Modifier.size(22.dp), tint = colors.labelSecondary)
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(if (charging) stringResource(R.string.home_charging) else stringResource(R.string.home_vehicle),
+                                        style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
+                                    Text(if (locked) stringResource(R.string.home_lock_on) else stringResource(R.string.home_lock_off),
                                         style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
                                 }
                             }
                             Box(
-                                modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(18.dp)).background(colors.container8),
+                                Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)).background(colors.container8),
+                            ) {
+                                Box(Modifier.fillMaxWidth((soc ?: 0.0).coerceIn(0.0, 100.0).toFloat() / 100f).fillMaxSize().clip(RoundedCornerShape(4.dp)).background(blue))
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(18.dp)).background(colors.container8),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 val artStyle = styleChoice
@@ -860,8 +867,8 @@ fun CouiHomePage(
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                     artStyle != null && artStyle.hasVisual -> CouiVehicleArtStage(
-                                        style = artStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
-                                        contentDescription = vehicleName, showStatusOverlay = false, framing = VehicleArtFraming.Hero,
+                                        style = artStyle, vin = vehicle.vin, modifier = Modifier.fillMaxWidth().height(292.dp),
+                                        contentDescription = vehicleName, showStatusOverlay = false, framing = VehicleArtFraming.Centered,
                                         doubleTapIdentity = identity, onDoubleTap = openGaugeFromArt,
                                         retainedSession = LocalHomeVehicleViewerSession.current, active = active,
                                     )
@@ -878,21 +885,25 @@ fun CouiHomePage(
                                 frontTire?.let { reading -> TireBubble(reading, Modifier.align(Alignment.CenterStart).padding(start = 4.dp), onClick = { onOpen("tire") }) }
                                 rearTire?.let { reading -> TireBubble(reading, Modifier.align(Alignment.CenterEnd).padding(end = 4.dp), onClick = { onOpen("tire") }) }
                             }
+                            Row(Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(29.dp)).background(colors.container8).padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                NinebotActionIcon("power", blue, Modifier.size(34.dp))
+                                Text(stringResource(R.string.home_ninebot_power), style = COUITheme.textStyles.bodyM, color = colors.labelPrimary, modifier = Modifier.weight(1f))
+                                Text("›", style = COUITheme.textStyles.headlineM, color = colors.labelSecondary)
+                            }
                         }
                     }
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                HomeControlButton(stringResource(seatCommand.title), seatCommand.icon, !readOnly && seatCommand.allowed,
-                                    { confirm(seatCommand) }, modifier = Modifier.weight(1f))
-                                HomeControlButton(stringResource(R.string.home_ninebot_power), COUIIcons.Home, false, { }, modifier = Modifier.weight(1f))
-                                HomeControlButton(stringResource(R.string.home_ninebot_more), COUIIcons.Tune, false, { }, modifier = Modifier.weight(1f))
+                                NinebotActionButton(stringResource(seatCommand.title), "seat", !readOnly && seatCommand.allowed, blue, { confirm(seatCommand) }, Modifier.weight(1f))
+                                NinebotActionButton(stringResource(R.string.home_ninebot_power), "power", false, blue, {}, Modifier.weight(1f))
+                                NinebotActionButton(stringResource(R.string.home_ninebot_more), "more", false, blue, {}, Modifier.weight(1f))
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                HomeControlButton(stringResource(R.string.home_ninebot_inductive), COUIIcons.SearchDevice, false, { }, modifier = Modifier.weight(1f))
-                                HomeControlButton(stringResource(R.string.home_ninebot_rider), COUIIcons.Info, false, { }, modifier = Modifier.weight(1f))
-                                HomeControlButton(stringResource(R.string.home_ninebot_flash), loudCommand.icon, !readOnly && loudCommand.allowed,
-                                    { confirm(loudCommand) }, modifier = Modifier.weight(1f))
+                                NinebotActionButton(stringResource(R.string.home_ninebot_inductive), "inductive", false, blue, {}, Modifier.weight(1f))
+                                NinebotActionButton(stringResource(R.string.home_ninebot_rider), "rider", false, blue, {}, Modifier.weight(1f))
+                                NinebotActionButton(stringResource(R.string.home_ninebot_flash), "flash", !readOnly && loudCommand.allowed, blue, { confirm(loudCommand) }, Modifier.weight(1f))
                             }
                         }
                     }
@@ -1343,6 +1354,53 @@ private fun HomeBadgedIcon(icon: ImageVector, count: Int?, description: String, 
                 maxLines = 1,
             )
         }
+    }
+}
+
+@Composable
+private fun NinebotActionIcon(kind: String, tint: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.075f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        when (kind) {
+            "seat" -> {
+                drawRoundRect(tint, androidx.compose.ui.geometry.Offset(w * .18f, h * .18f), androidx.compose.ui.geometry.Size(w * .64f, h * .24f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * .08f), style = stroke)
+                drawLine(tint, androidx.compose.ui.geometry.Offset(w * .28f, h * .44f), androidx.compose.ui.geometry.Offset(w * .72f, h * .44f), strokeWidth = stroke.width)
+                drawLine(tint, androidx.compose.ui.geometry.Offset(w * .34f, h * .44f), androidx.compose.ui.geometry.Offset(w * .22f, h * .78f), strokeWidth = stroke.width)
+                drawLine(tint, androidx.compose.ui.geometry.Offset(w * .66f, h * .44f), androidx.compose.ui.geometry.Offset(w * .78f, h * .78f), strokeWidth = stroke.width)
+            }
+            "power" -> {
+                drawArc(tint, 35f, 290f, false, style = stroke)
+                drawLine(tint, androidx.compose.ui.geometry.Offset(w * .5f, h * .08f), androidx.compose.ui.geometry.Offset(w * .5f, h * .50f), strokeWidth = stroke.width)
+            }
+            "more" -> {
+                listOf(.25f, .5f, .75f).forEach { x -> drawCircle(tint, w * .12f, androidx.compose.ui.geometry.Offset(w * x, h * .5f)) }
+            }
+            "inductive" -> {
+                drawArc(tint, 205f, 130f, false, style = stroke)
+                drawArc(tint, 215f, 110f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                drawCircle(tint, w * .08f, androidx.compose.ui.geometry.Offset(w * .5f, h * .5f))
+            }
+            "rider" -> {
+                drawCircle(tint, w * .13f, androidx.compose.ui.geometry.Offset(w * .5f, h * .25f))
+                drawArc(tint, 205f, 130f, false, style = stroke)
+            }
+            else -> {
+                drawLine(tint, androidx.compose.ui.geometry.Offset(w * .56f, h * .08f), androidx.compose.ui.geometry.Offset(w * .28f, h * .52f), strokeWidth = stroke.width)
+                drawLine(tint, androidx.compose.ui.geometry.Offset(w * .28f, h * .52f), androidx.compose.ui.geometry.Offset(w * .54f, h * .48f), strokeWidth = stroke.width)
+                drawLine(tint, androidx.compose.ui.geometry.Offset(w * .54f, h * .48f), androidx.compose.ui.geometry.Offset(w * .38f, h * .92f), strokeWidth = stroke.width)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NinebotActionButton(title: String, kind: String, enabled: Boolean, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = COUITheme.colorScheme
+    Column(modifier = modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        NinebotActionIcon(kind, if (enabled) tint else colors.labelTertiary, Modifier.size(30.dp))
+        Text(title, style = COUITheme.textStyles.bodyXS, color = if (enabled) colors.labelPrimary else colors.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
