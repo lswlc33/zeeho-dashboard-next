@@ -600,14 +600,13 @@ fun CouiHomePage(
                 // 用户要求：移除「自定义仪表盘」入口（表盘已不能替换，功能过时）。
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                     CardListGroup { item {
-                    ArrowPreference(
-                        title = stringResource(R.string.home_theme_vehicle_art),
-                        summary = stringResource(R.string.home_theme_vehicle_art_hint),
-                        // 原版这里是独立的车辆立绘/3D 模型页（app/vehicle-style.js），
-                        // 现在接到 vehicle_model 路由。
-                        onClick = { pendingThemeRoute = "vehicle_model"; themeSheet = false },
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
+                        ArrowPreference(
+                            title = stringResource(R.string.home_theme_vehicle_art),
+                            summary = stringResource(R.string.home_theme_vehicle_art_hint),
+                            // 原版这里是独立的车辆立绘/3D 模型页（app/vehicle-style.js），
+                            // 现在接到 vehicle_model 路由。
+                            onClick = { pendingThemeRoute = "vehicle_model"; themeSheet = false },
+                        )
                     } }
                 }
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
@@ -1496,7 +1495,10 @@ internal fun HomeSurfaceButton(
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     val customSurface = LocalRootWallpaper.current
-    val surfaceModifier = if (customSurface) modifier.homeSurfaceBackground(RoundedCornerShape(cornerRadius)) else modifier
+    // ButtonDefaults.CornerRadius uses Dp.Unspecified to request a height-derived capsule.
+    // Never pass that NaN sentinel to RoundedCornerShape: Compose resolves it to four NaN px corners.
+    val surfaceShape = if (cornerRadius == androidx.compose.ui.unit.Dp.Unspecified) CircleShape else RoundedCornerShape(cornerRadius)
+    val surfaceModifier = if (customSurface) modifier.homeSurfaceBackground(surfaceShape) else modifier
     val buttonColors = if (customSurface) colors.copy(
         color = androidx.compose.ui.graphics.Color.Transparent,
         disabledColor = androidx.compose.ui.graphics.Color.Transparent,

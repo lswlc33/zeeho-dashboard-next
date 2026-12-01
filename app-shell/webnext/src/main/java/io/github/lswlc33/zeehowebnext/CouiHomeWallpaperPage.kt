@@ -166,10 +166,12 @@ fun CouiHomeWallpaperPage(
     }
 
     var importError by remember { mutableStateOf(false) }
+    var importRevision by remember { mutableIntStateOf(0) }
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val requestRevision = ++importRevision
         scope.launch {
             val copied = withContext(Dispatchers.IO) {
                 runCatching {
@@ -205,6 +207,8 @@ fun CouiHomeWallpaperPage(
                     }
                 }.getOrNull()
             }
+            // A removal made while copying must win over the late import result.
+            if (requestRevision != importRevision) return@launch
             if (copied != null) {
                 preferences.edit()
                     .putString(HOME_WALLPAPER_FILENAME_KEY, copied.name)
@@ -238,6 +242,22 @@ fun CouiHomeWallpaperPage(
                                     else -> stringResource(R.string.home_wallpaper_no_image)
                                 },
                                 onClick = { picker.launch(arrayOf("image/*")) },
+                            )
+                        }
+                        if (filename == HOME_WALLPAPER_FILENAME) item {
+                            ArrowPreference(
+                                title = stringResource(R.string.home_wallpaper_remove),
+                                summary = stringResource(R.string.home_wallpaper_remove_summary),
+                                onClick = {
+                                    importRevision++
+                                    preferences.edit()
+                                        .remove(HOME_WALLPAPER_FILENAME_KEY)
+                                        .putLong(HOME_WALLPAPER_REVISION_KEY, System.currentTimeMillis())
+                                        .apply()
+                                    filename = null
+                                    copyRevision++
+                                    importError = false
+                                },
                             )
                         }
                         item {

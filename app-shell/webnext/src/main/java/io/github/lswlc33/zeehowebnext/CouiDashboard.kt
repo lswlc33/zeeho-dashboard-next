@@ -154,7 +154,8 @@ fun CouiDashboard(
         val isDark = COUITheme.colorScheme.isDark
         val wallpaperRevision = rememberUiPrefsRevision()
         val wallpaperSurfaces = remember(context, wallpaperRevision) { CouiHomeWallpaperStore.load(context) }
-        val wallpaperBackdrop = if (wallpaperSurfaces.blur) rememberPageBackdrop() else null
+        // Top bars and overlays also need the wallpaper, independently of card blur settings.
+        val wallpaperBackdrop = rememberPageBackdrop()
         DisposableEffect(isDark) { onDarkChanged(isDark); onDispose {} }
         // 沉浸式底栏：底栏不再作为 Scaffold 的 bottomBar（那会给内容留一条实心占位），
         // 改成叠在内容之上的悬浮胶囊，页面列表滚到它下面透出内容（与原网页 .tabbar 一致）。
@@ -293,11 +294,12 @@ fun CouiDashboard(
                             finally { programmaticTarget = null }
                         }
                     }
-                    // 只有「非程序动画」的滚动结束才回写 tab（即用户横滑）。
+                    // 同时观察动画释放与滚动结束，避免中断动画后 settledPage 未变而漏掉同步。
                     LaunchedEffect(pagerState) {
-                        snapshotFlow { pagerState.settledPage }.collect { settled ->
-                            if (programmaticTarget == null && settled != tab) tab = settled
-                        }
+                        snapshotFlow { Triple(pagerState.settledPage, pagerState.isScrollInProgress, programmaticTarget) }
+                            .collect { (settled, scrolling, target) ->
+                                if (target == null && !scrolling && settled != tab) tab = settled
+                            }
                     }
                     CouiRootWallpaperHost(wallpaperSurfaces, wallpaperBackdrop) {
                     HorizontalPager(

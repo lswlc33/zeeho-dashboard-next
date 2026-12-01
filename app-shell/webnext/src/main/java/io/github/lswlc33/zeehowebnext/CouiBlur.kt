@@ -10,6 +10,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.graphics.Color
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
@@ -39,13 +40,21 @@ val LocalCouiBlurEnabled = staticCompositionLocalOf { true }
  */
 val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
-/** Returns a backdrop recording a page over the window background, or null when the blur is off. */
+/** Records the visible page base as well as its content, including a stationary wallpaper underlay. */
 @Composable
-fun rememberPageBackdrop(): LayerBackdrop? {
+fun rememberPageBackdrop(
+    underlay: Backdrop? = null,
+    coordinates: () -> LayoutCoordinates? = { null },
+): LayerBackdrop? {
     if (!LocalCouiBlurEnabled.current || !isRuntimeShaderSupported()) return null
     val background = COUITheme.colorScheme.backgroundWithCard
     return rememberLayerBackdrop {
         drawRect(background)
+        // The wallpaper is a sibling, so drawContent alone cannot capture it. Use the backdrop
+        // API to align its coordinates during pager motion; never record a layer containing us.
+        if (underlay != null) {
+            with(underlay) { drawBackdrop(this@rememberLayerBackdrop, coordinates()) }
+        }
         drawContent()
     }
 }

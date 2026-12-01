@@ -45,6 +45,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.Theme
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -160,14 +161,18 @@ fun CouiCommonTopBarSheets(
             } }
         }
         PreferenceCategory(title = stringResource(R.string.home_theme_personal))
-        ArrowPreferenceCompat(
-            title = stringResource(R.string.home_theme_vehicle_art),
-            summary = stringResource(R.string.home_theme_vehicle_art_hint),
-            onClick = { pendingThemeRoute = "vehicle_model"; bar.theme = false },
-        )
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            CardListGroup { item {
+                ArrowPreference(
+                    title = stringResource(R.string.home_theme_vehicle_art),
+                    summary = stringResource(R.string.home_theme_vehicle_art_hint),
+                    onClick = { pendingThemeRoute = "vehicle_model"; bar.theme = false },
+                )
+            } }
+        }
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
             CardListGroup { item {
-                ArrowPreferenceCompat(
+                ArrowPreference(
                     title = stringResource(R.string.app_custom_wallpaper_title),
                     summary = stringResource(R.string.app_custom_wallpaper_summary),
                     onClick = { pendingThemeRoute = HOME_WALLPAPER_ROUTE; bar.theme = false },
@@ -393,27 +398,6 @@ private fun VehicleMessageDialog(row: JSONObject, show: Boolean, onClose: () -> 
                 backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.DialogDefaults.backgroundColor(),
                 materialStroke = blur != null,
             )
-        }
-    }
-}
-
-/** 主题面板里那行「车辆立绘 / 3D 模型」入口（与爱车页同一样式）。 */
-@Composable
-private fun ArrowPreferenceCompat(title: String, summary: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Card(Modifier.fillMaxWidth()) {
-            CardListGroup {
-                item {
-                    BasicComponent(
-                        title = title,
-                        summary = summary,
-                        endIcon = {
-                            Icon(COUIIcons.ChevronForward, null, tint = COUITheme.colorScheme.labelTertiary)
-                        },
-                        onClick = onClick,
-                    )
-                }
-            }
         }
     }
 }

@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -140,7 +142,9 @@ fun CouiPageScaffold(
     backgroundContent: @Composable BoxScope.() -> Unit = {},
     content: @Composable (CouiPageContentScope) -> Unit,
 ) {
-    val backdrop = rememberPageBackdrop()
+    var pageCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val wallpaperUnderlay = if (transparentBackground && LocalRootWallpaper.current) LocalHomeWallpaperBackdrop.current else null
+    val backdrop = rememberPageBackdrop(wallpaperUnderlay) { pageCoordinates }
     val scrollBehavior = COUIScrollBehavior()
     val materialBackdrop = rememberMaterialBackdropProvider(backdrop)
     val popupBlur = rememberPopupMaterialBlur(backdrop)
@@ -200,7 +204,9 @@ fun CouiPageScaffold(
         val scope = remember(padding, scrollBehavior, backdrop) {
             CouiPageContentScope(padding, scrollBehavior, backdrop)
         }
-        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+        Box(Modifier.fillMaxSize()
+            .onGloballyPositioned { pageCoordinates = it }
+            .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
             backgroundContent()
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
