@@ -23,6 +23,110 @@ assert.ok(gson,'An existing cached Gson jar is required; no dependency downloads
 const executable=name=>process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,'bin',name+(process.platform==='win32'?'.exe':'')):name;
 const ui=readFileSync(path.join(source,'CouiGaugePage.kt'),'utf8');
 const details=readFileSync(path.join(source,'CouiDetails.kt'),'utf8');
+// Check the production route and invoked bodies: orphaned helpers/settings must not pass.
+const kotlinCode = text => text.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (match, literal) => literal ?? '');
+function blockAfter(text, pattern, label) {
+ const match = pattern.exec(text);
+ assert.ok(match, label);
+ const start = match.index + match[0].length;
+ const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{}]/g;
+ tokens.lastIndex = start;
+ let depth = 1;
+ for (let token; (token = tokens.exec(text));) {
+  if (token[0] === '{') depth++;
+  if (token[0] === '}' && --depth === 0) return text.slice(start, token.index);
+ }
+ assert.fail(label + ' has an unclosed body');
+}
+const functionBody = (text, name) => blockAfter(kotlinCode(text), new RegExp('\\bfun\\s+' + name + '\\s*\\([\\s\\S]*?\\)\\s*\\{'), name + ' body');
+function assertGaugeIntegration(files) {
+ const main = kotlinCode(files.main), dashboard = functionBody(files.dashboard, 'CouiDashboard');
+ const route = blockAfter(kotlinCode(files.details), /if\s*\(\s*id\s*==\s*"gauge"\s*\)\s*\{/, 'Feature gauge branch');
+ const page = functionBody(files.ui, 'CouiGaugePage');
+ const settings = functionBody(files.settings, 'CouiGaugeSettingsPage');
+ assert.match(main, /CouiDashboard\(repository,/, 'Activity invokes the production dashboard');
+ assert.match(dashboard, /val externalController = rememberCouiExternalDeviceController\(state, repository\)/);
+ assert.match(dashboard, /val externalDevices by externalController\.state\.collectAsState\(\)/);
+ assert.equal((dashboard.match(/rememberCouiExternalDeviceController\(/g) || []).length, 1, 'Dashboard owns one external controller');
+ assert.match(dashboard, /CouiFeaturePage\(id, repository, \{[^}]*\}, modifier, externalDevices,\s*onOpenExternalDevices = \{ openRoute\("external_devices"\) \}/, 'Dashboard forwards its live singleton state and external route');
+ assert.match(route, /CouiGaugePage\(repository,[\s\S]*externalDevices = externalDevices,[\s\S]*onOpenExternalDevices = onOpenExternalDevices/, 'Gauge receives the existing external state and navigation callback');
+ assert.match(route, /\breturn\b/, 'Gauge route does not fall through to the generic page');
+ assert.match(kotlinCode(files.ui), /fun CouiGaugePage\([\s\S]*?externalDevices:\s*ExternalDevicesState/);
+ assert.doesNotMatch(page, /\brememberCouiExternalDeviceController\s*\(/, 'Gauge reuses the dashboard controller');
+ assert.match(page, /val preferences by rememberGaugePreferences\(\)/, 'Gauge observes settings changes');
+ const actions = blockAfter(page, /actions\s*=\s*\{/, 'Gauge top bar actions');
+ assert.match(actions, /IconButton\(onClick = \{ settingsOpen = true \}\)\s*\{\s*Icon\(COUIIcons\.Settings,/, 'Settings icon opens the settings page');
+ const openSettings = blockAfter(page, /if\s*\(settingsOpen\)\s*\{/, 'Gauge settings branch');
+ assert.match(openSettings, /CouiGaugeSettingsPage\(onBack = \{ settingsOpen = false \}/);
+ assert.match(openSettings, /onOpenExternalDevices = \{[\s\S]*stop\(reason = "page_disposed"\); onOpenExternalDevices\(\)/, 'External navigation retires the gauge session');
+ assert.match(page, /BackHandler\(enabled = !settingsOpen\)/, 'Settings retains its own back handling');
+ assert.match(settings, /draftFormula = preferences\.powerFormula\s+showFormulaDialog = true/, 'Formula row opens the dialog with current preferences');
+ assert.match(settings, /CouiOverlayLifetime\s*\{\s*OverlayInputDialog\(\s*show = showFormulaDialog,/, 'Reached settings page renders the managed input dialog');
+ assert.match(settings, /onClick = onOpenExternalDevices/, 'Reached settings page forwards external navigation');
+ assert.match(page, /GaugeSpeedDial\(speedText,/, 'Gauge calls the arc dial with the selected formatted speed');
+ const dial = functionBody(files.ui, 'GaugeSpeedDial');
+ assert.match(dial, /Canvas\(/);
+ assert.equal((dial.match(/\bdrawArc\(/g) || []).length, 2, 'Dial draws track and live arcs');
+ assert.match(dial, /StrokeCap\.Round/);
+ const tiles = /val vehicleTiles = listOf\(([\s\S]*?)\n\s*\)/.exec(page)?.[1];
+ assert.ok(tiles, 'Gauge constructs live vehicle tiles');
+ assert.equal((tiles.match(/\bGaugeTile\(/g) || []).length, 6, 'Vehicle panel has six tiles');
+ for (const key of ['cg_soc', 'cg_temperature', 'cg_mode', 'cg_voltage', 'cg_current_calculated', 'cg_power_calculated']) assert.ok(tiles.includes('R.string.' + key), key);
+ assert.match(page, /GaugeTileGrid\(vehicleTiles\)/, 'Gauge renders the six vehicle tiles');
+ assert.match(functionBody(files.ui, 'GaugeTileGrid'), /tiles\.chunked\(3\)[\s\S]*GaugeMetricTile\(tile, Modifier\.weight\(1f\)\)/, 'Grid renders three equal-width cells per row');
+ assert.match(page, /CouiGaugePowerPolicy\.evaluate\(preferences\.powerFormula,/, 'Saved formula feeds live power');
+ assert.match(page, /val externalDevice = externalDevices\.telemetryDevice/);
+ assert.match(page, /DashboardTelemetryPolicy\.aggregate\(\s*vehicleCandidates = emptyList\(\), external = externalDevices\.dashboardTelemetryReadings\(\)/, 'External panel consumes external readings without vehicle fallback');
+ const external = blockAfter(page, /if\s*\(externalDevice != null\) item\(key = "external-telemetry"\)\s*\{/, 'External telemetry panel');
+ assert.match(external, /GaugeTileGrid\(listOf\(/);
+ for (const metric of ['voltage_v', 'current_a', 'power_w', 'temperature_c', 'delta_voltage_v']) assert.ok(external.includes('external("' + metric + '")'), metric + ' comes from external telemetry');
+ const topBar = blockAfter(page, /topBarContainer\s*=\s*\{\s*topBar\s*->/, 'Pinned gauge top bar');
+ assert.match(topBar, /topBar\(\)[\s\S]*TopTips\(text = topTipMessage, visible = topTipVisible, actionText = topTipAction, onAction = topTipClick,/, 'Connection status and recovery actions are pinned TopTips');
+ assert.match(page, /var requested by remember\(identity\) \{ mutableStateOf\(true\) \}/, 'Entry arms automatic connection for the current identity');
+ assert.match(page, /LaunchedEffect\(requested, resumed, permission, bluetooth, identity\)\s*\{\s*if \(requested && resumed && permission && bluetooth && session == null && !preparing\) connect\(\)/, 'Automatic connection stays foreground and environment guarded');
+ assert.match(page, /val linked = CouiGaugePolicy\.linked\(projection\) && resumed/);
+ const gpsGate = /val gpsActive = ([\s\S]*?)(?=\n\s*(?:val|var|fun|DisposableEffect)\b)/.exec(page)?.[1] || '';
+ for (const gate of ['preferences.useGpsAbove45', 'fineLocation', 'gpsAvailable', 'linked', 'vehicleSpeed != null']) assert.ok(gpsGate.includes(gate), 'GPS sampling gate includes ' + gate);
+ assert.match(gpsGate, /vehicleSpeed\s*>=\s*45(?:\.0)?(?![\d.])/, 'GPS subscription preserves the policy 45 km/h inclusive boundary');
+ assert.match(page, /rememberCouiGaugeGps\(gpsActive, identity\)/, 'Gauge invokes identity-bound GPS subscription');
+ assert.match(page, /CouiGaugePolicy\.gpsSpeed\(gpsActive, vehicleSpeed, gpsSample\?\.metersPerSecond,\s*gpsSample\?\.elapsedMs \?: 0L, SystemClock\.elapsedRealtime\(\)\)/, 'GPS policy freshness uses the monotonic sample clock');
+ assert.match(page, /val gpsFormat = [^\n]*minimumFractionDigits = 1; maximumFractionDigits = 1/, 'GPS display keeps exactly one decimal');
+ assert.match(page, /val speedText = gpsSpeed\?\.let \{ gpsFormat\.format\(it\) \} \?: (?:number\()?vehicleSpeed/, 'Dial speed falls back to vehicle and formats selected GPS');
+ assert.match(page, /if\s*\(gpsSpeed != null\)[\s\S]*Text\(stringResource\(R\.string\.cg_gps_badge\)/, 'Selected GPS speed shows its GPS badge');
+}
+const integration = Object.fromEntries(Object.entries({
+ main: readFileSync(path.join(source, 'CouiMainActivity.kt'), 'utf8'),
+ dashboard: readFileSync(path.join(source, 'CouiDashboard.kt'), 'utf8'),
+ details, ui,
+ settings: readFileSync(path.join(source, 'CouiGaugeSettingsPage.kt'), 'utf8'),
+}).map(([name, text]) => [name, kotlinCode(text)]));
+assertGaugeIntegration(integration);
+// Mutate strings only: never replace production files, even for the old-page regression.
+const mutations = [
+ ['old page body with unused new helpers/settings', 'ui', functionBody(ui, 'CouiGaugePage'), '\n Text("Legacy gauge")\n'],
+ ['lost dashboard singleton', 'dashboard', 'modifier, externalDevices,', 'modifier, ExternalDevicesState(),'],
+ ['lost feature forwarding', 'details', 'externalDevices = externalDevices,', 'externalDevices = ExternalDevicesState(),'],
+ ['orphaned arc helper', 'ui', /GaugeSpeedDial\(speedText,[^\n]*/, '// $&'],
+ ['missing dial arc', 'ui', 'drawArc(', 'retiredArc('],
+ ['orphaned grid helper', 'ui', 'GaugeTileGrid(vehicleTiles)', '// GaugeTileGrid(vehicleTiles)'],
+ ['two-column grid', 'ui', 'tiles.chunked(3)', 'tiles.chunked(2)'],
+ ['settings icon no longer opens', 'ui', 'onClick = { settingsOpen = true }', 'onClick = { settingsOpen = false }'],
+ ['orphaned settings source', 'ui', 'CouiGaugeSettingsPage(onBack', 'RetiredSettingsPage(onBack'],
+ ['missing formula input dialog', 'settings', 'OverlayInputDialog(', 'RetiredInputDialog('],
+ ['lost external telemetry feed', 'ui', 'externalDevices.dashboardTelemetryReadings()', 'emptyMap()'],
+ ['orphaned TopTips import', 'ui', 'TopTips(text = topTipMessage', 'RetiredTips(text = topTipMessage'],
+ ['manual-only connection rollback', 'ui', 'var requested by remember(identity) { mutableStateOf(true) }', 'var requested by remember(identity) { mutableStateOf(false) }'],
+ ['GPS threshold below policy', 'ui', /vehicleSpeed\s*>=\s*45(?:\.0)?(?![\d.])/, 'vehicleSpeed >= 44.9'],
+ ['GPS uses wall clock', 'ui', 'SystemClock.elapsedRealtime()', 'System.currentTimeMillis()'],
+ ['GPS badge no longer rendered', 'ui', 'R.string.cg_gps_badge', 'R.string.cg_speed_note'],
+];
+for (const [label, file, before, after] of mutations) {
+ const changed = integration[file].replace(before, after);
+ assert.ok(changed !== integration[file], 'Mutation must apply: ' + label);
+ assert.throws(() => assertGaugeIntegration({...integration, [file]: changed}), assert.AssertionError, 'Regression must fail: ' + label);
+}
+console.log('COUI gauge production route/component contracts PASS; ' + mutations.length + ' in-memory regressions rejected');
+
 assert.ok(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(ui),'No accidental control characters');
 assert.ok(ui.includes('fun CouiGaugePage(') && readFileSync(path.join(source,'CouiHomePage.kt'),'utf8').includes('onOpen("gauge")'),'Home route exposes COUI gauge');
 assert.ok(ui.includes('ObserveCouiGaugeLifecycle(identity, lifecycle') && ui.includes('if (!resumed) stop(clearRequest = false, reason = \"background\")'),'Background transition closes transport while retaining explicit user request');

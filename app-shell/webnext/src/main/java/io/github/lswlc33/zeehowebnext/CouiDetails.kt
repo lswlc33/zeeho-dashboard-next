@@ -96,7 +96,8 @@ fun CouiFeaturePage(
     onOpenExternalDevices: () -> Unit = {},
 ) {
     if (id == "gauge") {
-        CouiGaugePage(repository, onBack = onBack, modifier = modifier)
+        CouiGaugePage(repository, onBack = onBack, modifier = modifier, externalDevices = externalDevices,
+            onOpenExternalDevices = onOpenExternalDevices)
         return
     }
     val context = LocalContext.current

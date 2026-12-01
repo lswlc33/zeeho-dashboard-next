@@ -38,12 +38,26 @@ internal fun readGaugePreferences(preferences: SharedPreferences): GaugePreferen
     useGpsAbove45 = preferences.getBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, false),
 )
 
-/** Read-only observable settings for a gauge, including writes made by the settings page. */
+/** Preserve the last 0.13/0.14 GPS choice once, including an explicit opt-out. */
+internal fun migrateLegacyGaugeGpsPreferences(store: SharedPreferences, legacy: SharedPreferences) {
+    val migratedKey = "gps_speed_v1_migrated"
+    if (store.getBoolean(migratedKey, false)) return
+    val editor = store.edit()
+    val legacyKey = "zeeho.gauge.gps-speed.v1"
+    if (legacy.contains(legacyKey)) {
+        editor.putBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, legacy.getBoolean(legacyKey, false))
+    }
+    editor.putBoolean(migratedKey, true).apply()
+}
+
+/** Observable settings for a gauge, including writes made by the settings page. */
 @Composable
 fun rememberGaugePreferences(): State<GaugePreferences> {
     val context = LocalContext.current
     val preferences = remember(context) {
-        context.getSharedPreferences(CouiGaugePowerPolicy.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        context.getSharedPreferences(CouiGaugePowerPolicy.PREFERENCES_NAME, Context.MODE_PRIVATE).also { store ->
+            migrateLegacyGaugeGpsPreferences(store, context.getSharedPreferences("coui_ui", Context.MODE_PRIVATE))
+        }
     }
     val state = remember(preferences) { mutableStateOf(readGaugePreferences(preferences)) }
     val listener = remember(preferences) {
