@@ -174,9 +174,10 @@ fun CouiMediaFeaturePage(
         if (mediaIdentity(repository) != identity) return@LaunchedEffect
         selectedFile = read
         audioUploadError = ""
-        // 上传走独立的校验通道（大小上限 200KB、类型白名单），与展示层分开：
-        // 展示层允许更大文件以便试听，但上传必须守住服务端契约。
-        audioPick = withContext(Dispatchers.IO) { CouiAudioUpload.pick(context, uri).getOrNull() }
+        // 源文件允许 10MiB 以便裁剪，实际上传仍单独限制为 200KB。
+        val pickedSource = withContext(Dispatchers.IO) { CouiAudioUpload.pick(context, uri, 10 * 1024 * 1024).getOrNull() }
+        if (mediaIdentity(repository) != identity) return@LaunchedEffect
+        audioPick = pickedSource
         if (audioName.isBlank()) audioName = read.fileName.substringBeforeLast('.', read.fileName).take(30)
         // 波形：解一次 PCM 拿包络（原版 AUDIO_CODEC.peaks 96 段同口径），失败就只当作没有波形，
         // 不影响上传（有些容器的音频 MediaCodec 解不了，但服务端自己能收）。
@@ -375,7 +376,7 @@ fun CouiMediaFeaturePage(
                     text = stringResource(R.string.cm_upload_send),
                     loadingText = stringResource(R.string.cm_loading),
                     isLoading = busy,
-                    enabled = !busy && !clipBusy && audioPick != null && audioName.isNotBlank() && selectedFile?.valid == true,
+                    enabled = !busy && !clipBusy && audioPick != null && (audioPick?.bytes?.size ?: Int.MAX_VALUE) <= CouiAudioUpload.MAX_BYTES && audioName.isNotBlank() && selectedFile?.valid == true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
                     onClick = {
                         val picked = audioPick ?: return@LoadingButton

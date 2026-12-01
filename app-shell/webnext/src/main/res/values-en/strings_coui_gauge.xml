@@ -35,7 +35,7 @@
     <string name="cg_power_raw">Power field raw offset</string>
     <string name="cg_mode">Ride mode</string>
     <string name="cg_mode_raw">Raw mode</string>
-    <string name="cg_raw_note">Complete mode codes: 51 Assist, 3 Eco, 15 Street, 19 Sport; other codes are unknown. Power shows raw minus 1500, without watts or regeneration claims.</string>
+    <string name="cg_raw_note">Complete mode codes: 51 Assist, 3 Eco, 15 / 35 Street, 19 Sport; other codes are unknown. Power shows raw minus 1500, without watts or regeneration claims.</string>
     <string name="cg_period">Battery periodic reporting</string>
     <string name="cg_period_active">Enabled · each reading expires by its own sample time</string>
     <string name="cg_period_unavailable">Periodic reporting failed · gauge-only recovery; battery readings unknown</string>
@@ -49,4 +49,12 @@
     <string name="cg_auth_expired">Vehicle authorization expired. Reconnect to verify again.</string>
     <string name="cg_material_failed">The current vehicle has no valid Bluetooth address or authentication material.</string>
     <string name="cg_retry_note">Bluetooth connection or data subscription did not complete. Check the vehicle is available and retry; unavailable readings remain unknown.</string>
+    <string name="cg_gps_option">Show GPS speed at higher speeds</string>
+    <string name="cg_gps_option_note">Off by default; your choice is saved. At vehicle speeds of 45 km/h or above, prefer phone GPS speed with one decimal place. Falls back to vehicle speed when GPS is unavailable. Location is used only while the gauge is connected in the foreground.</string>
+    <string name="cg_gps_badge">GPS</string>
+    <string name="cg_gps_source">Showing phone GPS speed</string>
+    <string name="cg_gps_permission">Allow precise location</string>
+    <string name="cg_gps_permission_note">Precise location permission is required. Vehicle speed is shown without it. If no prompt appears, enable it in app permission settings.</string>
+    <string name="cg_gps_disabled">System GPS is off; showing vehicle speed.</string>
+    <string name="cg_gps_waiting">Waiting for vehicle speed of at least 45 km/h and a valid GPS reading; using vehicle speed.</string>
 </resources>

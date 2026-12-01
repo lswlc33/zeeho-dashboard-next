@@ -224,9 +224,13 @@ fun main() {
     }
     val luxFrame = modbus(data)
     val luxReading = fragmented(lux, luxFrame).single()
-    near(luxReading.voltage, 64.0, "lux voltage"); near(luxReading.current, 3.0, "lux current"); near(luxReading.power, 200.0, "lux power")
+    ok(luxReading.chargeState == ExternalChargeState.CHARGING, "lux negative current reports charging")
+    near(luxReading.voltage, 64.0, "lux voltage"); near(luxReading.current, -3.0, "lux current"); near(luxReading.power, 200.0, "lux power")
     near(luxReading.deltaVoltage, 0.01, "lux delta"); near(luxReading.temperature, 30.0, "lux max temperature")
-    ok(luxReading.chargeState == ExternalChargeState.DISCHARGING, "lux state")
+    val luxDischarging = one(lux, modbus(data.copyOf().also { it.put32(26, 300) }))
+    near(luxDischarging.current, 3.0, "lux positive current"); ok(luxDischarging.chargeState == ExternalChargeState.DISCHARGING, "lux positive current reports discharging")
+    val luxIdle = one(lux, modbus(data.copyOf().also { it.put32(26, 0) }))
+    near(luxIdle.current, 0.0, "lux zero current"); ok(luxIdle.chargeState == ExternalChargeState.IDLE, "lux zero current remains idle")
     ok(lux.onNotification(corrupt(luxFrame)).isEmpty(), "lux CRC reject")
     ok(lux.onNotification(byteArrayOf(1, 3, 178.toByte()) + luxFrame + luxFrame).size == 2, "lux fake long prefix and merged frames")
     val exception = byteArrayOf(1, 0x83.toByte(), 2, 0, 0).also { it.put16(3, checksum(it, 0, 3)) }

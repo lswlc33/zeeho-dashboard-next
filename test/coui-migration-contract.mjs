@@ -20,7 +20,8 @@ function jar(group, artifact, version) {
   throw Error('Missing cached jar: ' + artifact);
 }
 const javaHome = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const java = path.join(javaHome,'bin/java.exe'), javac = path.join(javaHome,'bin/javac.exe');
+const executableSuffix = process.platform === 'win32' ? '.exe' : '';
+const java = path.join(javaHome,'bin/java'+executableSuffix), javac = path.join(javaHome,'bin/javac'+executableSuffix);
 const sdk = process.env.NATIVE_ANDROID_JAR || 'E:/Android/Sdk/platforms/android-37.0/android.jar';
 for (const file of [java,javac,sdk]) assert.ok(existsSync(file),'Missing local dependency: '+file);
 const gson = jar('com.google.code.gson','gson');
@@ -66,14 +67,15 @@ try {
  put('android/content/SharedPreferences.java',String.raw`package android.content;
 import java.util.*;
 public interface SharedPreferences {
- Map<String,?> getAll(); boolean contains(String key); String getString(String key,String fallback);
+ Map<String,?> getAll(); boolean contains(String key); String getString(String key,String fallback); long getLong(String key,long fallback); boolean getBoolean(String key,boolean fallback);
  Editor edit();
- interface Editor { Editor putStringSet(String k,java.util.Set<String> v); Editor putString(String k,String v); Editor putBoolean(String k,boolean v); Editor putInt(String k,int v); Editor putLong(String k,long v); Editor putFloat(String k,float v); Editor remove(String k); boolean commit(); }
+ interface Editor { Editor putStringSet(String k,java.util.Set<String> v); Editor putString(String k,String v); Editor putBoolean(String k,boolean v); Editor putInt(String k,int v); Editor putLong(String k,long v); Editor putFloat(String k,float v); Editor remove(String k); boolean commit(); void apply(); }
 }
 `);
  put('android/content/Context.java',String.raw`package android.content;
 import java.io.*;import java.util.*;
 public class Context {
+ public static final int MODE_PRIVATE=0;
  private final File root; private final Map<String,Prefs> values=new HashMap<>();
  public Context(File root){this.root=root;getFilesDir().mkdirs();getNoBackupFilesDir().mkdirs();getCacheDir().mkdirs();}
  public Context getApplicationContext(){return this;}
@@ -87,10 +89,14 @@ public class Context {
   Map<String,Object> values=new LinkedHashMap<>();int commits;boolean failNext;
   public Map<String,?> getAll(){return new LinkedHashMap<>(values);} public boolean contains(String k){return values.containsKey(k);}
   public String getString(String k,String d){Object v=values.get(k);return v instanceof String?(String)v:d;}
+  public long getLong(String k,long d){Object v=values.get(k);return v instanceof Long?(Long)v:d;}
+  public boolean getBoolean(String k,boolean d){Object v=values.get(k);return v instanceof Boolean?(Boolean)v:d;}
   public Editor edit(){return new Editor(){Map<String,Object> next=new LinkedHashMap<>(values);
    public Editor putStringSet(String k,java.util.Set<String> v){next.put(k,v);return this;}public Editor putString(String k,String v){next.put(k,v);return this;}public Editor putBoolean(String k,boolean v){next.put(k,v);return this;}
    public Editor putInt(String k,int v){next.put(k,v);return this;}public Editor putLong(String k,long v){next.put(k,v);return this;}public Editor putFloat(String k,float v){next.put(k,v);return this;}
    public Editor remove(String k){next.remove(k);return this;}public boolean commit(){values=next;commits++;boolean fail=failNext;failNext=false;return !fail;}
+   // apply publishes memory immediately; commits/failNext model explicit synchronous migration commits only.
+   public void apply(){values=next;}
   };}
  }
 }
@@ -137,7 +143,24 @@ public class BatteryHistory {
  put(pkg+'/ApiClient.java', 'package io.github.lswlc33.zeehowebnext; public class ApiClient { public static final String APP_ID="fixture-app",APP_SECRET="fixture-app-secret",H5_APP_ID="fixture-h5",H5_SECRET="fixture-h5-secret"; public static String unlockSecret(String vin,int flag){return "fixture";} }');
  put(pkg+'/AccountBackupCodec.java',readFileSync(path.join(source,'AccountBackupCodec.java'),'utf8'));
   put(pkg+'/FullMigrationArchive.java',readFileSync(path.join(source,'FullMigrationArchive.java'),'utf8'));
-  put(pkg+'/NativeStore.java','package io.github.lswlc33.zeehowebnext; public class NativeStore { static class Session { public String accountId="",token="",uid="",vehicleAccountId="",vehicleToken="",vehicleUid=""; Session(String a,String b,String c,String d,String e,String f,String g,String h,long i,long j){} } private static final java.util.Map<android.content.Context,Session> sessions=new java.util.IdentityHashMap<>(); public static void setVehicleSession(android.content.Context c,Session s){sessions.put(c,s);} public static Session vehicleSession(android.content.Context c,String vin){return sessions.get(c);} }');
+ // NativeStore remains the offline UI boundary; canonical grants/barriers execute real MonitorIdentity below.
+ put(pkg+'/AppState.java',readFileSync(path.join(source,'AppState.java'),'utf8'));
+ put(pkg+'/NativeStore.java',String.raw`package io.github.lswlc33.zeehowebnext;
+public class NativeStore {
+ static class Session {
+  public String accountId,token,uid,vin,name,vehicleAccountId,vehicleToken,vehicleUid; public long epoch,vehicleEpoch;
+  Session(String a,String b,String c,String d,String e,String f,String g,String h,long i,long j){
+   accountId=a;token=b;uid=c;vin=d;name=e;vehicleAccountId=f;vehicleToken=g;vehicleUid=h;epoch=i;vehicleEpoch=j;
+  }
+ }
+ private static final java.util.Map<android.content.Context,Session> sessions=new java.util.IdentityHashMap<>();
+ public static void setVehicleSession(android.content.Context c,Session s){sessions.put(c,s);}
+ public static Session vehicleSession(android.content.Context c,String vin){return sessions.get(c);}
+ public static boolean backgroundEnabled(android.content.Context c){return c.getSharedPreferences("webnext_native",0).getBoolean("background",true);}
+ // No foreground UI receipt is published by this migration-only harness.
+ public static Session receiptSnapshot(){return null;}
+}
+`);
   put(pkg+'/InductiveVehicle.java','package io.github.lswlc33.zeehowebnext; public class InductiveVehicle { static void restore(org.json.JSONObject r,String a,String b,String c){} }');
   put(pkg+'/InductiveVault.java','package io.github.lswlc33.zeehowebnext; public class InductiveVault { static String prepareMigration(android.content.Context c,NativeStore.Session s,org.json.JSONObject r,java.io.File f) throws Exception { java.nio.file.Files.writeString(f.toPath(),"synthetic-resealed-vault");return "inductive-"+"b".repeat(64)+".vault"; } }');
  const charge=readFileSync(path.join(source,'ChargeLog.java'),'utf8');
@@ -149,7 +172,7 @@ public class BatteryHistory {
 }
 `);
  run(javac,['-encoding','UTF-8','-cp',[gson,sdk].join(separator),'-d',classes,...sources]);
- const kotlin=['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiMigrationStore.kt','CouiFullMigration.kt'].map(name=>path.join(source,name));
+ const kotlin=['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','MonitorIdentity.kt','CouiMigrationStore.kt','CouiFullMigration.kt'].map(name=>path.join(source,name));
  run(java,['-cp',compiler.join(separator),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',[classes,gson,sdk,std].join(separator),'-d',classes,...kotlin,path.join(root,'test/CouiMigrationContract.kt')]);
  run(java,['-cp',[classes,gson,std].join(separator),'io.github.lswlc33.zeehowebnext.CouiMigrationContractKt',path.join(temp,'fixtures')]);
 } finally {
