@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -85,6 +88,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -94,6 +98,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import kotlin.math.max
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.shape.CircleShape
 import io.github.suqi8.coui.kmp.icon.extended.Email
 import io.github.suqi8.coui.kmp.basic.TabRowWithContour
@@ -204,6 +209,7 @@ private data class MarketTransfer(val frame: WallpaperIdentity, val officialId: 
 private data class MarketAuthor(
     val id: String,
     val name: String,
+    val avatar: String,
     val followers: Long,
     val likes: Long,
     val self: Boolean,
@@ -225,6 +231,7 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
         if (!isCurrent() || Thread.currentThread().isInterrupted) throw CancellationException("STALE_WALLPAPER_MARKET")
     }
     private val app = context.applicationContext
+    private val responseCache = File(app.cacheDir, "wallpaper-market-api")
     private val sessions = LinkedHashMap<String, String>()
     private val expiries = HashMap<String, Long>()
     /** 每个 (base, token) 对应的超管资格；由 /session 的 admin 字段决定。 */
@@ -282,7 +289,7 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
         return json
     }
 
-    fun list(base: String, token: String, filter: String, cursor: String?): MarketPage {
+    fun list(base: String, token: String, filter: String, cursor: String?, refresh: Boolean = false): MarketPage {
         val path = when (filter) {
             "favorites" -> "/me/favorites"
             "latest" -> "/wallpapers"
@@ -291,7 +298,7 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
         }
         val target = if (cursor.isNullOrEmpty()) path
             else path + (if (path.contains('?')) "&" else "?") + "before=" + URLEncoder.encode(cursor, "UTF-8")
-        val root = request(base, target, "GET", null, MARKET_JSON_LIMIT, token)
+        val root = request(base, target, "GET", null, MARKET_JSON_LIMIT, token, bypassCache = refresh)
         val array = root.optJSONArray("items") ?: JSONArray()
         val items = (0 until array.length()).mapNotNull { index -> marketItem(array.optJSONObject(index)) }
             .distinctBy(MarketItem::id)
@@ -375,8 +382,18 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
 
     private fun checkId(id: String): String = id.takeIf { it.matches(Regex(MARKET_ID)) } ?: throw MarketHalt(R.string.mk_err_request)
 
-    private fun request(base: String, path: String, method: String, body: ByteArray?, limit: Int, token: String): JSONObject {
+    private fun request(base: String, path: String, method: String, body: ByteArray?, limit: Int, token: String,
+                        bypassCache: Boolean = false): JSONObject {
         checkMutation()
+        val cacheable = method == "GET" && !path.contains("/bundle") && limit <= MARKET_JSON_LIMIT
+        val cacheFile = if (cacheable) responseFile(base, path, token) else null
+        if (cacheFile != null && !bypassCache) {
+            val cached = runCatching {
+                if (System.currentTimeMillis() - cacheFile.lastModified() in 0..60_000L &&
+                    cacheFile.length() in 1..limit.toLong()) JSONObject(cacheFile.readText(StandardCharsets.UTF_8)) else null
+            }.getOrNull()
+            if (cached != null) { checkMutation(); return cached }
+        }
         val ticket = session(base, token)
         var reply = send(base, path, method, body, limit, ticket, null)
         // 401 = 服务端作废票据；只读请求重新核验一次，写操作绝不重放。
@@ -394,6 +411,18 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
             if (json.opt("data") == false || json.opt("ok") == false) throw MarketError(answered.status, marketServerError(answered.body))
         }
         checkMutation()
+        if (cacheable) runCatching {
+            responseCache.mkdirs()
+            val temp = File.createTempFile("market-", ".part", responseCache)
+            try {
+                temp.writeBytes(answered.body)
+                checkMutation()
+                val target = cacheFile ?: return@runCatching
+                if (!temp.renameTo(target)) target.writeBytes(answered.body)
+                responseCache.listFiles()?.filter { it.extension == "json" }
+                    ?.sortedByDescending(File::lastModified)?.drop(64)?.forEach(File::delete)
+            } finally { temp.delete() }
+        } else if (method != "GET") runCatching { responseCache.listFiles()?.forEach(File::delete) }
         return json
     }
 
@@ -432,6 +461,12 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
     }
 
     private class Reply(val status: Int, val body: ByteArray)
+
+    private fun responseFile(base: String, path: String, token: String): File = File(
+        responseCache,
+        MessageDigest.getInstance("SHA-256").digest("$base\n$path\n$token".toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(Locale.ROOT, it) } + ".json",
+    )
 
     /** multipart 表单编码：文本字段按顺序在前，文件字段各自带 filename 与 Content-Type。 */
     private fun marketMultipart(boundary: String, fields: List<Pair<String, String>>,
@@ -969,11 +1004,14 @@ private class MarketUi {
     var loadedComments by mutableStateOf(false)
     var replyNext by mutableStateOf<Map<String, String>>(emptyMap())
     var commentsLoading by mutableStateOf(false)
+    var commentVersion by mutableStateOf(0L)
     var commentsError by mutableStateOf("")
     var draft by mutableStateOf("")
     var replyTo by mutableStateOf<MarketComment?>(null)
 
     var favorites by mutableStateOf<Map<String, MarketFavorite>>(emptyMap())
+    var favoriteVersions by mutableStateOf<Map<String, Long>>(emptyMap())
+    var favoritePending by mutableStateOf<Set<String>>(emptySet())
     var menu by mutableStateOf<MarketItem?>(null)
     var preview by mutableStateOf<MarketItem?>(null)
     var pending by mutableStateOf<MarketPending?>(null)
@@ -1004,6 +1042,30 @@ private class MarketUi {
             favorites = marketLong(raw, "favorites_count"),
             dislikes = marketLong(raw, "dislikes_count"),
         ))
+    }
+
+    fun beginFavorite(item: MarketItem, dislike: Boolean): Long? {
+        if (item.id in favoritePending) return null
+        val current = effective(item)
+        val target = if (dislike) !current.disliked else !current.favorited
+        val nextFavorited = if (target && dislike) false else if (!dislike) target else current.favorited
+        val nextDisliked = if (target && !dislike) false else if (dislike) target else current.disliked
+        favorites = favorites + (item.id to MarketFavorite(
+            nextFavorited,
+            nextDisliked,
+            (current.favorites + (if (nextFavorited) 1 else 0) - (if (current.favorited) 1 else 0)).coerceAtLeast(0),
+            (current.dislikes + (if (nextDisliked) 1 else 0) - (if (current.disliked) 1 else 0)).coerceAtLeast(0),
+        ))
+        val version = (favoriteVersions[item.id] ?: 0L) + 1L
+        favoriteVersions = favoriteVersions + (item.id to version)
+        favoritePending = favoritePending + item.id
+        return version
+    }
+
+    fun finishFavorite(id: String, version: Long, result: JSONObject?) {
+        if (favoriteVersions[id] != version) return
+        if (result != null) rememberFavorite(id, result)
+        favoritePending = favoritePending - id
     }
 }
 
@@ -1147,17 +1209,23 @@ internal fun CouiWallpaperMarketTab(
         if (identity.isEmpty() || ui.saving) return
         val current = ui.effective(item)
         val target = if (dislike) !current.disliked else !current.favorited
+        val version = ui.beginFavorite(item, dislike) ?: return
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { api.favorite(api.base(), token, item.id, dislike, target) }
-                ui.rememberFavorite(item.id, result)
+                ui.finishFavorite(item.id, version, result)
             } catch (cancelled: CancellationException) {
+                ui.finishFavorite(item.id, version, JSONObject().put("favorited", current.favorited)
+                    .put("disliked", current.disliked).put("favorites_count", current.favorites)
+                    .put("dislikes_count", current.dislikes))
                 throw cancelled
             } catch (failure: Exception) {
                 halt(context.getString(R.string.mk_favorite_failed, marketErrorText(context, failure)))
                 // 请求可能已写入但响应丢失：回读服务端状态再校正。
                 val read = runCatching { withContext(Dispatchers.IO) { api.detail(api.base(), token, item.id) } }.getOrNull()
-                if (read != null) ui.rememberFavorite(item.id, read)
+                ui.finishFavorite(item.id, version, read ?: JSONObject().put("favorited", current.favorited)
+                    .put("disliked", current.disliked).put("favorites_count", current.favorites)
+                    .put("dislikes_count", current.dislikes))
             }
         }
     }
@@ -1169,20 +1237,25 @@ internal fun CouiWallpaperMarketTab(
         if (text.isEmpty()) return
         if (text.length > 500) { halt(context.getString(R.string.mk_comment_too_long)); return }
         val reply = ui.replyTo
+        val version = ui.commentVersion
         scope.launch {
             ui.commentsLoading = true
             try {
                 val author = account?.name?.takeIf { it.isNotBlank() } ?: context.getString(R.string.mk_anonymous)
                 val raw = withContext(Dispatchers.IO) { api.comment(api.base(), token, item.id, text, author, reply?.id) }
-                marketComment(raw)?.let { ui.comments = listOf(it) + ui.comments }
-                ui.draft = ""; ui.replyTo = null
-                halt(context.getString(R.string.mk_comment_sent))
+                if (ui.commentVersion == version && ui.selected?.id == item.id) {
+                    marketComment(raw)?.let { ui.comments = listOf(it) + ui.comments }
+                    ui.draft = ""; ui.replyTo = null
+                    halt(context.getString(R.string.mk_comment_sent))
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                halt(context.getString(R.string.mk_comment_failed, marketErrorText(context, failure)))
+                if (ui.commentVersion == version && ui.selected?.id == item.id) {
+                    halt(context.getString(R.string.mk_comment_failed, marketErrorText(context, failure)))
+                }
             } finally {
-                ui.commentsLoading = false
+                if (ui.commentVersion == version) ui.commentsLoading = false
             }
         }
     }
@@ -1225,6 +1298,7 @@ internal fun CouiWallpaperMarketTab(
                 ui.author = MarketAuthor(
                     id = publicId,
                     name = raw.optString("name"),
+                    avatar = marketUrl(raw.optString("avatar_url")),
                     followers = raw.optLong("followers", 0L),
                     likes = raw.optLong("likes", 0L),
                     self = raw.optBoolean("self", false),
@@ -1398,9 +1472,9 @@ internal fun CouiWallpaperMarketTab(
             ui.items = emptyList(); ui.next = null; ui.loaded = false; ui.loading = false
             return@LaunchedEffect
         }
-        ui.loading = true; ui.error = ""; ui.loaded = false; ui.items = emptyList(); ui.next = null
+        ui.loading = true; ui.error = ""; ui.loaded = ui.items.isNotEmpty()
         try {
-            val page = withContext(Dispatchers.IO) { api.list(api.base(), token, filter, null) }
+            val page = withContext(Dispatchers.IO) { api.list(api.base(), token, filter, null, refresh = ui.reload > 0) }
             ui.items = page.items
             ui.next = page.next
             ui.loaded = true
@@ -1415,6 +1489,8 @@ internal fun CouiWallpaperMarketTab(
 
     // 详情 + 首页评论：打开卡片或手动重试时触发；评论的「更多」由 loadMoreComments 追加。
     LaunchedEffect(identity, vehicleIdentity, pageRequests, ui.selected?.id, ui.detailReload) {
+        ui.commentVersion++
+        ui.commentsLoading = false
         val item = ui.selected ?: return@LaunchedEffect
         if (identity.isEmpty()) return@LaunchedEffect
         ui.detailLoading = true; ui.detailError = ""; ui.detail = item
@@ -1519,7 +1595,7 @@ internal fun CouiWallpaperMarketTab(
                             text = stringResource(
                                 if (ui.effective(menu).favorited) R.string.mk_unfavorite else R.string.mk_favorite
                             ),
-                            enabled = identity.isNotEmpty(),
+                            enabled = identity.isNotEmpty() && menu.id !in ui.favoritePending,
                         ) {
                             ui.menu = null
                             toggleFavorite(menu, dislike = false)
@@ -1537,7 +1613,9 @@ internal fun CouiWallpaperMarketTab(
                 title = preview?.name,
                 onDismissRequest = { ui.preview = null },
                 customContent = {
-                    if (preview != null) MarketInstrumentPreview(preview, pageRequests, Modifier.padding(horizontal = 16.dp))
+                    if (preview != null) MarketZoomable {
+                        MarketInstrumentPreview(preview, pageRequests, Modifier.padding(horizontal = 16.dp))
+                    }
                 },
             ) {
                 DialogButtonBar(negative = null,
@@ -1572,8 +1650,11 @@ internal fun CouiWallpaperMarketTab(
                 if (authorNow != null) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(authorNow.name.ifBlank { stringResource(R.string.mk_anonymous) },
-                            style = COUITheme.textStyles.headlineS)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MarketAvatar(authorNow.avatar, 56.dp)
+                            Text(authorNow.name.ifBlank { stringResource(R.string.mk_anonymous) },
+                                style = COUITheme.textStyles.headlineS)
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                             Column { Text(stringResource(R.string.mk_author_followers), style = COUITheme.textStyles.bodyXS,
                                 color = COUITheme.colorScheme.labelSecondary)
@@ -1630,6 +1711,7 @@ internal fun CouiWallpaperMarketTab(
                                                 title = work.name.ifBlank { stringResource(R.string.mk_anonymous_work) },
                                                 summary = stringResource(R.string.mk_author_work_meta,
                                                     work.downloads, work.favorites),
+                                                startAction = { MarketAvatar(work.thumbnail.ifBlank { work.preview }, 48.dp) },
                                                 onClick = { ui.selected = work; ui.author = null },
                                             )
                                         }
@@ -1663,6 +1745,7 @@ internal fun CouiWallpaperMarketTab(
                     stage = ui.stage,
                     progress = ui.progress,
                     saving = ui.saving,
+                    favoritePending = currentDetail.id in ui.favoritePending,
                     comments = ui.comments,
                     commentsNext = ui.commentsNext,
                     replyNext = ui.replyNext,
@@ -1867,7 +1950,7 @@ private fun MarketInstrumentPreview(item: MarketItem, requestScope: CouiFeatureR
         speed = { slot -> MarketThumb(speedUrl, slot, description = stringResource(R.string.cw_speed_area), requestScope = requestScope) })
 }
 
-/** 缩略图 / 预览由页面持有连接；缓存仅用于本地解码，不启动共享后台下载。 */
+/** 缩略图与预览共用应用级图片缓存。 */
 @Composable
 private fun MarketThumb(
     url: String,
@@ -1876,31 +1959,18 @@ private fun MarketThumb(
     requestScope: CouiFeatureRequestScope,
 ) {
     val context = LocalContext.current
-    val imageRequests = remember(url, requestScope) { requestScope.child() }
-    androidx.compose.runtime.DisposableEffect(imageRequests) { onDispose { imageRequests.close() } }
-    var bitmap by remember(url, imageRequests) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
-    var failed by remember(url, imageRequests) { mutableStateOf(false) }
-    LaunchedEffect(url, imageRequests) {
+    var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
+    var failed by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url, requestScope) {
         if (url.isBlank()) { failed = true; return@LaunchedEffect }
         if (bitmap == null) {
             val loaded = try {
                 withContext(Dispatchers.IO) {
-                    imageRequests.checkCurrent()
-                    val bytes = kotlinx.coroutines.runInterruptible {
-                        MarketApi(context, imageRequests) { imageRequests.isActive }.image(url)
-                    }
-                    imageRequests.checkCurrent()
-                    if (bytes == null) null else {
-                        val file = java.io.File.createTempFile("market-preview-", ".image", context.cacheDir)
-                        try {
-                            file.writeBytes(bytes)
-                            imageRequests.checkCurrent()
-                            HomeVehicleImageCache.local(file).also { imageRequests.checkCurrent() }
-                        } finally { file.delete() }
-                    }
+                    requestScope.checkCurrent()
+                    HomeVehicleImageCache.load(context, url).also { requestScope.checkCurrent() }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { imageRequests.checkCurrent(); null }
+            catch (_: Exception) { requestScope.checkCurrent(); null }
             bitmap = loaded
             failed = loaded == null
         }
@@ -1916,6 +1986,45 @@ private fun MarketThumb(
     }
 }
 
+@Composable
+private fun MarketAvatar(url: String, size: androidx.compose.ui.unit.Dp) {
+    val context = LocalContext.current
+    var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
+    LaunchedEffect(url) {
+        if (url.isNotBlank() && bitmap == null) bitmap = HomeVehicleImageCache.load(context, url)
+    }
+    Box(Modifier.size(size).clip(CircleShape).background(COUITheme.colorScheme.container8),
+        contentAlignment = Alignment.Center) {
+        bitmap?.let {
+            Image(it.asImageBitmap(), null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+@Composable
+private fun MarketZoomable(content: @Composable () -> Unit) {
+    var scale by remember { mutableStateOf(1f) }
+    var offsetX by remember { mutableStateOf(0f) }
+    var offsetY by remember { mutableStateOf(0f) }
+    Box(
+        Modifier.fillMaxWidth().heightIn(max = 520.dp).pointerInput(Unit) {
+            detectTransformGestures { _, pan, zoom, _ ->
+                val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                scale = nextScale
+                if (nextScale == 1f) {
+                    offsetX = 0f
+                    offsetY = 0f
+                } else {
+                    offsetX = (offsetX + pan.x).coerceIn(-size.width * (nextScale - 1f) / 2f,
+                        size.width * (nextScale - 1f) / 2f)
+                    offsetY = (offsetY + pan.y).coerceIn(-size.height * (nextScale - 1f) / 2f,
+                        size.height * (nextScale - 1f) / 2f)
+                }
+            }
+        }.graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
+    ) { content() }
+}
+
 /** 详情面板：大图 + 作者 + 计数 + 保存/应用/收藏/差评 + 评论列表与输入框。 */
 @Composable
 private fun MarketDetailContent(
@@ -1927,6 +2036,7 @@ private fun MarketDetailContent(
     stage: String,
     progress: Float?,
     saving: Boolean,
+    favoritePending: Boolean,
     comments: List<MarketComment>,
     commentsNext: String?,
     replyNext: Map<String, String>,
@@ -2024,7 +2134,7 @@ private fun MarketDetailContent(
         ) {
             Button(
                 onClick = onFavorite,
-                enabled = !saving,
+                enabled = !saving && !favoritePending,
                 modifier = Modifier.weight(1f),
                 minHeight = 44.dp,
                 colors = ButtonDefaults.buttonColorsPrimary(),
@@ -2046,7 +2156,7 @@ private fun MarketDetailContent(
         ) {
             Button(
                 onClick = onDislike,
-                enabled = !saving,
+                enabled = !saving && !favoritePending,
                 modifier = Modifier.weight(1f),
                 minHeight = 44.dp,
                 colors = ButtonDefaults.buttonColorsPrimary(),
