@@ -39,7 +39,8 @@ internal object CouiAudioUpload {
 
     /** 读取并校验用户选中的音频（大小/类型），失败返回原因。 */
     @WorkerThread
-    fun pick(context: Context, uri: Uri): Result<Picked> {
+    fun pick(context: Context, uri: Uri, maxBytes: Int = MAX_BYTES): Result<Picked> {
+        require(maxBytes in MAX_BYTES..(10 * 1024 * 1024))
         val resolver = context.contentResolver
         val type = resolver.getType(uri).orEmpty().lowercase()
         val fileName = queryName(context, uri).ifBlank { "audio" }
@@ -52,7 +53,7 @@ internal object CouiAudioUpload {
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
-                require(output.size() + n <= MAX_BYTES) { "文件超过 200KB" }
+                require(output.size() + n <= maxBytes) { "文件超过处理上限" }
                 output.write(buffer, 0, n)
             }
             output.toByteArray()

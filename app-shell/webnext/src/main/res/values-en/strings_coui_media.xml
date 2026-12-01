@@ -96,12 +96,15 @@
     <string name="cm_audio_name">Audio name</string>
     <string name="cm_audio_name_hint">1–30 characters</string>
     <string name="cm_file_info">File size: %1$d bytes; duration: %2$d seconds</string>
-    <string name="cm_file_invalid">The file must be valid audio, no larger than 200000 bytes, and no longer than 60 seconds.</string>
+    <string name="cm_file_invalid">Choose valid audio up to 10 MB and 5 minutes; trim it to 200 KB and 60 seconds before upload.</string>
     <string name="cm_upload_contract_blocked">You can choose and check a file, but uploading is not available here yet.</string>
     <string name="cm_upload_requires_contract">Uploading is not available here yet.</string>
     <string name="cm_quality_auto">Auto (recommended)</string><string name="cm_step_wifi">Join vehicle Wi-Fi</string><string name="cm_step_projection">Allow screen capture</string><string name="cm_step_display">Vehicle shows the frame</string><string name="cm_diagnostics">Diagnostics</string><string name="cm_forget">Forget this vehicle</string>
     <string name="cm_profile_forgotten">Pairing info cleared for this page</string><string name="cm_diag_shown">Diagnostics refreshed</string>
     <string name="cm_upload_hint">Pick an audio file (max 200 KB), name it, then upload to the vehicle</string><string name="cm_upload_send">Upload sound</string><string name="cm_upload_once_hint">Only one attempt per file and name; if the result is unknown refresh the list instead of retrying</string><string name="cm_upload_stale">Account or vehicle changed; this upload was discarded</string><string name="cm_upload_failed">The server did not accept this upload</string><string name="cm_upload_unknown">Upload result unknown; refresh the list before retrying</string><string name="cm_upload_verified">Uploaded; the sound is now in the list</string><string name="cm_upload_unconfirmed">Submitted. The sound is not in the list yet; refresh later.</string>
+    <string name="cm_recording_hint">Tap to start recording and tap again to stop; the clip editor opens next</string>
+    <string name="cm_recording_time">Recording %1$02d:%2$02d. Tap again to stop</string>
+    <string name="cm_manage">Manage</string><string name="cm_manage_done">Done</string>
     <string name="cm_clip_start">Clip start</string><string name="cm_clip_end">Clip end</string><string name="cm_clip_apply">Re-encode this range</string><string name="cm_clip_hint">Up to %1$d seconds; if the result exceeds 200 KB the failure is reported honestly</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">Could not encode this range (over 200 KB or unsupported codec); the current file was kept</string><string name="cm_record_start">Record a clip</string><string name="cm_record_stop">Stop recording</string><string name="cm_record_hint">Record a live phrase; it becomes the file to upload</string><string name="cm_record_failed">Recording failed or the file is invalid (too short, over 200 KB, or unsupported codec); nothing was used</string>
     <string name="am_use_downloading">Downloading…</string>
     <string name="am_retry_hint">Tap to retry</string>

@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -99,13 +100,14 @@ fun CouiMediaFeaturePage(
     var volume by remember(identity) { mutableStateOf<Int?>(null) }
     var volumeInput by remember(identity) { mutableStateOf("") }
     var deleting by remember(identity) { mutableStateOf<MediaAudio?>(null) }
+    var managingAudio by remember(identity) { mutableStateOf(false) }
     var volumeChange by remember(identity) { mutableStateOf<MediaVolumeChange?>(null) }
     var feedback by remember(identity) { mutableStateOf("") }
     var refresh by remember(identity) { mutableStateOf(0) }
     var capability by remember(identity) { mutableStateOf<JSONObject?>(null) }
-    // 上传区默认收起：上传是写操作，展开后才出现选文件/裁剪/上传的一系列行，避免误触；
-    // 收起状态用一行可点击的标题行表明它存在（不再说「只能验证本地文件」——那条早已实现上传）。
+    // 上传入口、来源选择、录音与剪辑分别呈现，录音和剪辑状态留在当前账号/车辆上下文。
     var uploadOpen by remember(identity) { mutableStateOf(false) }
+    var uploadStep by remember(identity) { mutableStateOf("main") }
     // 上传用：已校验的音频（与只做展示的 selectedFile 分开，后者只给时长/体积看板用）。
     var audioPick by remember(identity) { mutableStateOf<CouiAudioUpload.Picked?>(null) }
     var audioUploadError by remember(identity) { mutableStateOf("") }
@@ -118,6 +120,7 @@ fun CouiMediaFeaturePage(
     var clipError by remember(identity) { mutableStateOf(0) }
     // 现场录音（原版「现场录音」）：录完当成本机文件走同一条上传链路。
     var recording by remember(identity) { mutableStateOf(false) }
+    var recordingSeconds by remember(identity) { mutableIntStateOf(0) }
     var recorder by remember(identity) { mutableStateOf<CouiAudioClip.Recorder?>(null) }
     val player = remember(identity) { MediaPreviewPlayer() }
     val currentIdentity by rememberUpdatedState(identity)
@@ -128,12 +131,13 @@ fun CouiMediaFeaturePage(
         val requested = pickerIdentity
         pickerIdentity = null
         if (requested == identity && mediaIdentity(repository) == identity && uri != null) selectedUri = uri
+        else if (requested == identity && uri == null) uploadStep = "source"
     }
     // 录音授权回调：授权成功立刻开录（用户点的是「现场录音」，不该再点第二次）。
     val recordPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val requested = recordRequestIdentity
         recordRequestIdentity = null
-        if (requested != identity || mediaIdentity(repository) != identity || recording) return@rememberLauncherForActivityResult
+        if (requested != identity || mediaIdentity(repository) != identity || recording || uploadStep != "record") return@rememberLauncherForActivityResult
         if (!granted) {
             feedback = context.getString(R.string.cm_record_failed)
         } else {
@@ -146,6 +150,10 @@ fun CouiMediaFeaturePage(
     }
 
     DisposableEffect(player) { onDispose { player.stop() } }
+    LaunchedEffect(recording) {
+        recordingSeconds = 0
+        while (recording) { delay(1000); recordingSeconds++ }
+    }
     // 录音属于发起时的账号、车辆；身份切换与离页都须释放旧会话的麦克风。
     DisposableEffect(identity) { onDispose { recorder?.cancel(); recorder = null } }
     LaunchedEffect(identity, refresh) {
@@ -178,10 +186,11 @@ fun CouiMediaFeaturePage(
         val read = CouiMediaTransfer.inspect(context, uri)
         if (mediaIdentity(repository) != identity) return@LaunchedEffect
         selectedFile = read
+        uploadStep = "editor"
         audioUploadError = ""
         // 上传走独立的校验通道（大小上限 200KB、类型白名单），与展示层分开：
         // 展示层允许更大文件以便试听，但上传必须守住服务端契约。
-        audioPick = withContext(Dispatchers.IO) { CouiAudioUpload.pick(context, uri).getOrNull() }
+        audioPick = withContext(Dispatchers.IO) { CouiAudioUpload.pick(context, uri, 10 * 1024 * 1024).getOrNull() }
         if (audioName.isBlank()) audioName = read.fileName.substringBeforeLast('.', read.fileName).take(30)
         // 波形：解一次 PCM 拿包络（原版 AUDIO_CODEC.peaks 96 段同口径），失败就只当作没有波形，
         // 不影响上传（有些容器的音频 MediaCodec 解不了，但服务端自己能收）。
@@ -202,8 +211,20 @@ fun CouiMediaFeaturePage(
     }
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(busy) { refresh++ }
     CouiPage(
-        title = stringResource(R.string.cm_audio_title),
-        onBack = onBack,
+        title = stringResource(when (uploadStep) {
+            "source" -> R.string.cm_upload
+            "record" -> R.string.cm_record_start
+            "editor" -> R.string.cm_audio_name
+            else -> R.string.cm_audio_title
+        }),
+        onBack = {
+            when (uploadStep) {
+                "main" -> onBack()
+                "source" -> { uploadStep = "main"; uploadOpen = false }
+                "record" -> { recordRequestIdentity = null; recorder?.cancel(); recorder = null; recording = false; uploadStep = "source" }
+                else -> uploadStep = "source"
+            }
+        },
         modifier = modifier,
         actions = {
             IconButton(onClick = { refresh++ }, enabled = !busy) {
@@ -301,7 +322,7 @@ fun CouiMediaFeaturePage(
             }
         },
     ) {
-        item(key = "audio_market") {
+        if (uploadStep == "main") item(key = "audio_market") {
             // 原版音效页顶端有「我的音效 / 音效市场」两个分段；这里用一行入口接到市场页。
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 CardListGroup {
@@ -322,7 +343,7 @@ fun CouiMediaFeaturePage(
                 }
             }
         }
-        item(key = "status") {
+        if (uploadStep == "main") item(key = "status") {
             MediaCard {
                 // 刷新入口在顶栏（用户要求取消页内按钮式刷新）；这里只留状态行。
                 if (busy) item { BasicComponent(title = stringResource(R.string.cm_loading)) }
@@ -331,7 +352,7 @@ fun CouiMediaFeaturePage(
                 if (feedback.isNotBlank()) item { BasicComponent(summary = feedback) }
             }
         }
-        item(key = "volume") {
+        if (uploadStep == "main") item(key = "volume") {
             PreferenceCategory(title = stringResource(R.string.cm_volume))
             MediaCard {
                 item { BasicComponent(title = stringResource(R.string.cm_current_volume), summary = volume?.toString() ?: stringResource(R.string.cm_unavailable)) }
@@ -344,24 +365,42 @@ fun CouiMediaFeaturePage(
             }
         }
         item(key = "audio_upload") {
-            PreferenceCategory(title = stringResource(R.string.cm_upload))
+            if (uploadStep == "main") PreferenceCategory(title = stringResource(R.string.cm_upload))
             MediaCard {
-                // 上传链路已按原版 web 端取证实现（multipart 字段 file / vinNo / name）。
-                // 仍默认折叠：上传是写操作，展开后才选文件与上传，避免误触。
-                item {
+                // 上传链路沿用原版 multipart 字段；写入前仍保留名称、车辆和重复提交校验。
+                if (uploadStep == "main") item {
                     BasicComponent(
                         title = stringResource(R.string.cm_upload),
                         summary = stringResource(R.string.cm_upload_hint),
-                        endIcon = {
-                            Icon(COUIIcons.ExpandMore, null,
-                                Modifier.size(18.dp).rotate(if (uploadOpen) 180f else 0f),
-                                tint = COUITheme.colorScheme.labelSecondary)
-                        },
-                        onClick = { if (!busy) uploadOpen = !uploadOpen },
+                        onClick = { if (!busy) { uploadOpen = true; uploadStep = "source" } },
                     )
                 }
-                if (uploadOpen) {
+                if (uploadOpen && uploadStep == "source") {
                     item { BasicComponent(title = stringResource(R.string.cm_choose_audio), enabled = !busy, onClick = { pickerIdentity = identity; picker.launch(arrayOf("audio/*")) }) }
+                    item { BasicComponent(title = stringResource(R.string.cm_record_start), summary = stringResource(R.string.cm_record_hint), enabled = !busy, onClick = { uploadStep = "record" }) }
+                }
+                if (uploadOpen && uploadStep == "record") {
+                    item { BasicComponent(title = stringResource(if (recording) R.string.cm_record_stop else R.string.cm_record_start), summary = if (recording) stringResource(R.string.cm_recording_time, recordingSeconds / 60, recordingSeconds % 60) else stringResource(R.string.cm_record_hint), enabled = !busy, onClick = {
+                        if (recording) {
+                            val active = recorder; recorder = null; recording = false
+                            scope.launch {
+                                val done = withContext(Dispatchers.IO) { if (active == null) null else { val size = active.stop(); if (size <= 0L) null else CouiMediaTransfer.inspectFile(context, active.file) } }
+                                if (mediaIdentity(repository) == identity && done != null) { selectedFile = done.first; audioPick = done.second; uploadStep = "editor"; if (audioName.isBlank()) audioName = done.first.fileName.take(30) }
+                                else feedback = context.getString(R.string.cm_record_failed)
+                            }
+                        } else if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            recordRequestIdentity = identity
+                            recordPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            val file = java.io.File(context.cacheDir, "audio-record/" + System.nanoTime() + ".m4a")
+                            file.parentFile?.mkdirs()
+                            val started = CouiAudioClip.Recorder(context, file)
+                            if (!started.start()) feedback = context.getString(R.string.cm_record_failed)
+                            else { recorder = started; recording = true }
+                        }
+                    }) }
+                }
+                if (uploadOpen && uploadStep == "editor") {
                     selectedFile?.let { file -> item {
                         // 无效文件把原因换行追加在后面；用字符串拼接而不是模板里的 \n 转义。
                         val invalidSuffix = if (file.valid) "" else "\n" + stringResource(R.string.cm_file_invalid)
@@ -436,58 +475,11 @@ fun CouiMediaFeaturePage(
                         }
                         if (clipError != 0) item { BasicComponent(summary = stringResource(clipError)) }
                     }
-                    // 现场录音：录完写进缓存当本机文件，走同一条上传链路（原版「现场录音」）。
-                    item {
-                        BasicComponent(
-                            title = stringResource(if (recording) R.string.cm_record_stop else R.string.cm_record_start),
-                            summary = stringResource(R.string.cm_record_hint),
-                            enabled = !busy && !clipBusy,
-                            onClick = {
-                                if (recording) {
-                                    val active = recorder
-                                    recording = false
-                                    recorder = null
-                                    scope.launch {
-                                        val done = withContext(Dispatchers.IO) {
-                                            if (active == null) null else {
-                                                val size = active.stop()
-                                                if (size <= 0L) null else CouiMediaTransfer.inspectFile(context, active.file)
-                                            }
-                                        }
-                                        if (mediaIdentity(repository) != identity) return@launch
-                                        if (done == null) {
-                                            feedback = context.getString(R.string.cm_record_failed)
-                                        } else {
-                                            selectedFile = done.first
-                                            audioPick = done.second
-                                            if (audioName.isBlank()) audioName = done.first.fileName.take(30)
-                                        }
-                                    }
-                                } else if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO)
-                                    != android.content.pm.PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    // 录音要运行时授权：没有权限就直接开录会拿到空文件，先把权限要到位。
-                                    recordRequestIdentity = identity
-                                    recordPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-                                } else {
-                                    val file = java.io.File(context.cacheDir, "audio-record/" + System.nanoTime() + ".m4a")
-                                    file.parentFile?.mkdirs()
-                                    val started = CouiAudioClip.Recorder(context, file)
-                                    if (!started.start()) {
-                                        feedback = context.getString(R.string.cm_record_failed)
-                                    } else {
-                                        recorder = started
-                                        recording = true
-                                    }
-                                }
-                            },
-                        )
-                    }
                     item {
                         BasicComponent(
                             title = stringResource(R.string.cm_upload_send),
                             summary = stringResource(R.string.cm_upload_once_hint),
-                            enabled = !busy && audioName.isNotBlank() && selectedFile?.valid == true,
+                            enabled = !busy && audioName.isNotBlank() && selectedFile?.valid == true && (audioPick?.bytes?.size ?: Int.MAX_VALUE) <= CouiAudioUpload.MAX_BYTES,
                             onClick = {
                                 val picked = audioPick ?: return@BasicComponent
                                 val name = audioName.trim()
@@ -535,7 +527,7 @@ fun CouiMediaFeaturePage(
                 }
             }
         }
-        if (actions.isNotEmpty()) item(key = "actions") {
+        if (uploadStep == "main" && actions.isNotEmpty()) item(key = "actions") {
             PreferenceCategory(title = stringResource(R.string.cm_vehicle_actions))
             MediaCard {
                 actions.forEachIndexed { index, row -> item(key = index) {
@@ -545,21 +537,26 @@ fun CouiMediaFeaturePage(
                 item { BasicComponent(summary = stringResource(R.string.cm_actions_official)) }
             }
         }
-        item(key = "audio_list") {
+        if (uploadStep == "main") item(key = "audio_list") {
             PreferenceCategory(title = stringResource(R.string.cm_audio_list))
             MediaCard {
                 if (audioRows.isEmpty()) item { BasicComponent(summary = stringResource(if (busy) R.string.cm_loading else R.string.cm_audio_empty)) }
+                if (audioRows.isNotEmpty()) item {
+                    BasicComponent(title = stringResource(if (managingAudio) R.string.cm_manage_done else R.string.cm_manage),
+                        enabled = !busy, onClick = { managingAudio = !managingAudio })
+                }
                 audioRows.forEach { audio ->
-                    item(key = audio.id + ":preview") {
-                        BasicComponent(title = audio.name, summary = stringResource(if (player.playingId == audio.id) R.string.cm_stop_preview else R.string.cm_preview),
-                            enabled = !busy && audio.url.isNotBlank(), onClick = {
-                                if (player.playingId == audio.id) player.stop()
+                    item(key = audio.id) {
+                        BasicComponent(
+                            title = if (managingAudio) stringResource(R.string.cm_delete_audio, audio.name) else audio.name,
+                            summary = if (managingAudio) stringResource(R.string.cm_delete) else stringResource(if (player.playingId == audio.id) R.string.cm_stop_preview else R.string.cm_preview),
+                            enabled = !busy && if (managingAudio) capability != null && audio.id.matches(Regex("[0-9]{1,30}")) && audio.id.any { it != '0' } else audio.url.isNotBlank(),
+                            onClick = {
+                                if (managingAudio) deleting = audio
+                                else if (player.playingId == audio.id) player.stop()
                                 else player.play(audio, onError = { if (currentIdentity == identity) feedback = context.getString(R.string.cm_preview_failed) })
-                            })
-                    }
-                    item(key = audio.id + ":delete") {
-                        BasicComponent(title = stringResource(R.string.cm_delete_audio, audio.name), enabled = !busy && capability != null && audio.id.matches(Regex("[0-9]{1,30}")) && audio.id.any { it != '0' },
-                            onClick = { deleting = audio })
+                            },
+                        )
                     }
                 }
             }

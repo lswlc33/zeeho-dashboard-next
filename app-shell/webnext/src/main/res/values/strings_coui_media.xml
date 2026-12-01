@@ -96,12 +96,15 @@
     <string name="cm_audio_name">音效名称</string>
     <string name="cm_audio_name_hint">1–30 个字符</string>
     <string name="cm_file_info">文件大小：%1$d 字节；时长：%2$d 秒</string>
-    <string name="cm_file_invalid">文件须是有效音频、不超过 200000 字节且时长不超过 60 秒。</string>
+    <string name="cm_file_invalid">请选择有效音频（最大 10MB、5 分钟）；上传前需裁剪至 200KB 以内、60 秒以内。</string>
     <string name="cm_upload_contract_blocked">可选择并检查文件，暂不支持上传。</string>
     <string name="cm_upload_requires_contract">暂不支持从此处上传。</string>
     <string name="cm_quality_auto">自动（推荐）</string><string name="cm_step_wifi">连接车机 Wi-Fi</string><string name="cm_step_projection">允许录屏</string><string name="cm_step_display">车机显示画面</string><string name="cm_diagnostics">诊断信息</string><string name="cm_forget">忘掉这个车机</string>
     <string name="cm_profile_forgotten">已清除本页保存的配对信息</string><string name="cm_diag_shown">诊断信息已刷新</string>
     <string name="cm_upload_hint">选择音频文件（不超过 200KB），命名后上传到车机</string><string name="cm_upload_send">上传音效</string><string name="cm_upload_once_hint">同一文件同一名称只提交一次；结果未知时请刷新列表确认，不会自动重发</string><string name="cm_upload_stale">账号或车辆已变化，已丢弃本次上传</string><string name="cm_upload_failed">服务器未接受这次上传</string><string name="cm_upload_unknown">上传结果未知，请刷新列表确认后再决定是否重试</string><string name="cm_upload_verified">上传成功，列表已出现这个音效</string><string name="cm_upload_unconfirmed">已提交，列表暂未显示此音效。请稍后刷新。</string>
+    <string name="cm_recording_hint">点击开始录制，再次点击停止；停止后进入音效剪辑页</string>
+    <string name="cm_recording_time">录制中 %1$02d:%2$02d，再次点击停止</string>
+    <string name="cm_manage">管理</string><string name="cm_manage_done">完成</string>
     <string name="cm_clip_start">片段起点</string><string name="cm_clip_end">片段终点</string><string name="cm_clip_apply">按区间重新编码</string><string name="cm_clip_hint">只能取 %1$d 秒以内，编码后超过 200KB 会如实报失败</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">这个区间编码失败（可能超 200KB 或编码器不支持该音频），未替换当前文件</string><string name="cm_record_start">现场录音</string><string name="cm_record_stop">结束录音</string><string name="cm_record_hint">录一段现场人声，结束后直接作为本次上传的文件</string><string name="cm_record_failed">录音失败或文件无效（过短、超 200KB、或编码器不支持），未使用</string>
     <string name="am_use_downloading">正在下载…</string>
     <string name="am_retry_hint">点击重试</string>

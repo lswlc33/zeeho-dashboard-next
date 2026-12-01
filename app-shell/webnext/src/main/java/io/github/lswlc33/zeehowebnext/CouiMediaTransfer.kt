@@ -22,6 +22,7 @@ internal fun readMediaAudioFile(
 internal object CouiMediaTransfer {
     const val MAX_AUDIO_BYTES = 200_000L
     const val MAX_AUDIO_SECONDS = 60L
+    private const val MAX_EDIT_BYTES = 10 * 1024 * 1024L
 
     data class SelectedAudio(
         val uri: Uri,
@@ -42,14 +43,15 @@ internal object CouiMediaTransfer {
         file: java.io.File,
     ): Pair<SelectedAudio, CouiAudioUpload.Picked>? = withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = readMediaAudioFile(file) ?: return@runCatching null
-            if (bytes.isEmpty() || bytes.size > MAX_AUDIO_BYTES || !CouiAudioClip.looksLikeAudio(bytes)) return@runCatching null
+            if (!file.isFile || file.length() !in 1L..MAX_EDIT_BYTES) return@runCatching null
+            val bytes = file.inputStream().use { it.takeBoundedBytes(MAX_EDIT_BYTES.toInt()) }
+            if (bytes.isEmpty() || !CouiAudioClip.looksLikeAudio(bytes)) return@runCatching null
             val retriever = MediaMetadataRetriever()
             val duration = try {
                 retriever.setDataSource(file.absolutePath)
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             } finally { runCatching { retriever.release() } }
-            if (duration <= 0L || duration > MAX_AUDIO_SECONDS * 1000L) return@runCatching null
+            if (duration <= 0L || duration > 300_000L) return@runCatching null
             val display = SelectedAudio(
                 Uri.fromFile(file), file.name, bytes.size.toLong(), duration, valid = true,
             )
@@ -67,13 +69,13 @@ internal object CouiMediaTransfer {
             var total = 0L
             resolver.openInputStream(uri)?.use { input ->
                 val buffer = ByteArray(8192)
-                while (total <= MAX_AUDIO_BYTES) {
+            while (total <= MAX_EDIT_BYTES) {
                     val count = input.read(buffer)
                     if (count < 0) break
                     total += count
                 }
             } ?: return@withContext SelectedAudio(uri, name, 0, 0, false)
-            if (total <= 0 || total > MAX_AUDIO_BYTES) return@withContext SelectedAudio(uri, name, total, 0, false)
+            if (total <= 0 || total > MAX_EDIT_BYTES) return@withContext SelectedAudio(uri, name, total, 0, false)
             val mime = resolver.getType(uri).orEmpty()
             val audioType = mime.startsWith("audio/", ignoreCase = true) ||
                 name.substringAfterLast('.', "").lowercase() in setOf("mp3", "wav", "m4a", "aac", "ogg", "flac")
@@ -83,7 +85,7 @@ internal object CouiMediaTransfer {
                 retriever.setDataSource(context, uri)
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             } finally { runCatching { retriever.release() } }
-            SelectedAudio(uri, name, total, duration, duration in 1..(MAX_AUDIO_SECONDS * 1000))
+            SelectedAudio(uri, name, total, duration, duration in 1..300_000L)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { SelectedAudio(uri, "", 0, 0, false) }
     }
