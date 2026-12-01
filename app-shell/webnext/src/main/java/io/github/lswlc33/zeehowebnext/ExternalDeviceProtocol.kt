@@ -185,7 +185,7 @@ private class LuXingExternalProtocol : ExternalDeviceProtocol {
         if (frame.u8(1) != 3 || frame.u8(2) != 108) return@mapNotNull null
         val data = frame.copyOfRange(3, 111)
         val voltage = data.ule32(22).takeUnless { it == 0xFFFFFFFFL }?.div(1000.0)
-        val current = data.le32(26).takeUnless { it == 0x7FFFFFFF }?.let { -it.toDouble() / 100.0 }
+        val current = data.le32(26).takeUnless { it == 0x7FFFFFFF }?.let { it.toDouble() / 100.0 }
         val power = data.le16(20).takeUnless { it == 0x7FFF }?.toShort()?.toDouble()?.let { -it }
         val cells = List(minOf(data.u8(0), 30)) { data.le16(30 + it * 2) }.filter { it != 0xFFFF }.map { it / 1000.0 }
         val high = data.le16(92).takeUnless { it == 0xFFFF }?.div(1000.0)
