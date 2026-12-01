@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_custom_wallpaper_title">APP Custom Wallpaper</string>
+    <string name="app_custom_wallpaper_summary">Vehicle, Vehicle Settings, and Me</string>
+    <string name="home_wallpaper_choose">Choose image</string>
+    <string name="home_wallpaper_no_image">No image selected</string>
+    <string name="home_wallpaper_alpha">Control background opacity</string>
+    <string name="home_wallpaper_blur">Blur control backgrounds</string>
+    <string name="home_wallpaper_blur_summary">Blur the wallpaper behind controls</string>
+    <string name="home_wallpaper_image_content_description">Local app wallpaper</string>
+    <string name="home_wallpaper_import_error">Image could not be read. Choose a valid image up to 24 MB.</string>
+</resources>

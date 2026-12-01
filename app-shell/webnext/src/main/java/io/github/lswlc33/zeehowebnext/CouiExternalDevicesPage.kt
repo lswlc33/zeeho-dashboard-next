@@ -325,8 +325,12 @@ private fun ExternalTelemetrySurface(
             null -> unknown
         },
     )
-    Card(modifier = modifier, cornerRadius = ExternalDevicesUiDefaults.Corner,
-        insideMargin = PaddingValues(14.dp), onClick = onClick) {
+    HomeSurfaceCard(
+        modifier = modifier,
+        cornerRadius = ExternalDevicesUiDefaults.Corner,
+        insideMargin = PaddingValues(14.dp),
+        onClick = onClick,
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
             Text(state.telemetryDevice?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cext_unnamed_device),
                 modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyM,

@@ -15,7 +15,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehowebnext.CouiProfileSummary.BackgroundIndicator
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehowebnext.HomeSurfaceCard as Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.TagView

@@ -77,7 +77,7 @@ fun RowScope.CouiCommonTopBarActions(
     val unread = couiVisibleMessageUnread(state)
     // 与爱车页共用入口与总数，核对中仍可打开消息面板重试。
     Box {
-        IconButton(onClick = { bar.messages = true }) {
+        HomeSurfaceIconButton(onClick = { bar.messages = true }) {
             Icon(COUIIcons.Email, stringResource(
                 if (unread == null) R.string.cmi_messages_pending else R.string.home_topbar_messages))
         }
@@ -95,10 +95,10 @@ fun RowScope.CouiCommonTopBarActions(
             )
         }
     }
-    IconButton(onClick = { bar.theme = true }) {
+    HomeSurfaceIconButton(onClick = { bar.theme = true }) {
         Icon(COUIIcons.Theme, stringResource(R.string.home_topbar_theme))
     }
-    IconButton(onClick = { bar.settings = true }) {
+    HomeSurfaceIconButton(onClick = { bar.settings = true }) {
         Icon(COUIIcons.Settings, stringResource(R.string.home_topbar_settings))
     }
     extra()
@@ -119,13 +119,6 @@ fun CouiCommonTopBarSheets(
     onOpen: (String) -> Unit,
 ) {
     var pendingThemeRoute by remember { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
-    val preferences = remember { context.getSharedPreferences("coui_ui", 0) }
-    val uiRevision = rememberUiPrefsRevision()
-    val vehicleTheme = remember(preferences, uiRevision, state.selectedVin, state.currentAccountId) {
-        preferences.getString("vehicle_theme", VEHICLE_THEME_GEOMETRY).orEmpty()
-            .takeIf { it == VEHICLE_THEME_NINEBOT } ?: VEHICLE_THEME_GEOMETRY
-    }
     CouiTopBarMessageSheet(
         show = bar.messages,
         state = state,
@@ -172,12 +165,13 @@ fun CouiCommonTopBarSheets(
             summary = stringResource(R.string.home_theme_vehicle_art_hint),
             onClick = { pendingThemeRoute = "vehicle_model"; bar.theme = false },
         )
-        PreferenceCategory(title = stringResource(R.string.home_theme_vehicle))
-        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
             CardListGroup { item {
-                CouiVehicleThemeDropdown(vehicleTheme) { picked ->
-                    saveCouiVehicleTheme(preferences, picked)
-                }
+                ArrowPreferenceCompat(
+                    title = stringResource(R.string.app_custom_wallpaper_title),
+                    summary = stringResource(R.string.app_custom_wallpaper_summary),
+                    onClick = { pendingThemeRoute = HOME_WALLPAPER_ROUTE; bar.theme = false },
+                )
             } }
         }
         PreferenceCategory(title = stringResource(R.string.home_theme_color))

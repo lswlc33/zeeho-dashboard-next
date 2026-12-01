@@ -30,6 +30,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.lswlc33.zeehowebnext.HomeSurfaceCard as Card
+import io.github.lswlc33.zeehowebnext.HomeSurfaceButton as Button
 import io.github.suqi8.coui.kmp.utils.COUIPopupUtils.Companion.COUIPopupHost
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
@@ -150,6 +152,9 @@ fun CouiDashboard(
             LocalCouiMessageInbox provides messageInbox,
         ) {
         val isDark = COUITheme.colorScheme.isDark
+        val wallpaperRevision = rememberUiPrefsRevision()
+        val wallpaperSurfaces = remember(context, wallpaperRevision) { CouiHomeWallpaperStore.load(context) }
+        val wallpaperBackdrop = if (wallpaperSurfaces.blur) rememberPageBackdrop() else null
         DisposableEffect(isDark) { onDarkChanged(isDark); onDispose {} }
         // 沉浸式底栏：底栏不再作为 Scaffold 的 bottomBar（那会给内容留一条实心占位），
         // 改成叠在内容之上的悬浮胶囊，页面列表滚到它下面透出内容（与原网页 .tabbar 一致）。
@@ -198,6 +203,7 @@ fun CouiDashboard(
                 id == "vehicle_share" -> CouiVehicleSharePage(repository, { popRoute() }, modifier)
                 id == "vehicle_nfc" -> CouiNfcPage(repository, { popRoute() }, modifier)
                 id == "wallpapers" -> CouiWallpaperPage(repository, { popRoute() }, modifier)
+                id == HOME_WALLPAPER_ROUTE -> CouiHomeWallpaperPage({ popRoute() }, modifier)
                 // 车辆立绘 / 3D 模型（原版 app/vehicle-style.js）：数据全来自 vehicle_home，
                 // 只读不写，所以直接把当前 state 传进去，不额外拉接口。
                 id == "vehicle_model" -> CouiVehicleModelPage(state, { popRoute() }, modifier,
@@ -284,7 +290,8 @@ fun CouiDashboard(
                             if (programmaticTarget == null && settled != tab) tab = settled
                         }
                     }
-                    androidx.compose.foundation.pager.HorizontalPager(
+                    CouiRootWallpaperHost(wallpaperSurfaces, wallpaperBackdrop) {
+                    HorizontalPager(
                         state = pagerState,
                         userScrollEnabled = !heroPagerTouchLocked,
                         modifier = Modifier.fillMaxSize().horizontalPagerTouchLockBoundary { heroPagerTouchLocked },
@@ -333,6 +340,7 @@ fun CouiDashboard(
             }
             }
             }
+            }
             val navProvider = androidx.navigation3.runtime.entryProvider<androidx.navigation3.runtime.NavKey> {
                 entry<CouiRoute> { key -> routeContent(key.id) }
             }
@@ -347,11 +355,27 @@ fun CouiDashboard(
                 // 只有三 Tab 主界面显示悬浮底栏；作为录制层的同级，从背后页面取样。
                 if (route.isEmpty()) {
                     val itemColors = FloatingNavigationBarDefaults.itemColors(selectedColor = COUITheme.colorScheme.primary)
-                    FloatingNavigationBar(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
+                    val items: @Composable () -> Unit = {
                         // 底部导航图标 2026-11-28 起按车主指定换 Material Symbols（爱车=车踏板、车辆设置=齿轮）。
                         FloatingNavigationBarItem(tab == 0, { tab = 0 }, CouiMaterialSymbols.BikeScooter, stringResource(R.string.coui_home), colors = itemColors)
                         FloatingNavigationBarItem(tab == 1, { tab = 1 }, CouiMaterialSymbols.Settings, stringResource(R.string.coui_settings), colors = itemColors)
                         FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(R.string.coui_me), colors = itemColors)
+                    }
+                    val navModifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                    if (wallpaperSurfaces.alpha < 1f || wallpaperSurfaces.blur) {
+                        CompositionLocalProvider(
+                            LocalHomeWallpaperSurface provides wallpaperSurfaces,
+                            LocalHomeWallpaperBackdrop provides wallpaperBackdrop,
+                        ) {
+                            FloatingNavigationBar(
+                                modifier = navModifier,
+                                backgroundModifier = Modifier.homeSurfaceBackground(androidx.compose.foundation.shape.CircleShape),
+                                materialEffect = false,
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                            ) { items() }
+                        }
+                    } else {
+                        FloatingNavigationBar(navModifier) { items() }
                     }
                 }
             }) {
@@ -447,6 +471,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     // 顶栏右侧：用户要求只保留三颗（消息通知 / 主题 / APP 设置），消息仍然有未读才出现。
     val topBar = rememberCouiCommonTopBarState()
     CouiPage(title = stringResource(R.string.coui_me), modifier = modifier,
+        transparentBackground = LocalRootWallpaper.current,
         refreshing = profilePulling,
         onRefresh = onProfileRefresh.takeUnless { readOnly },
         actions = {

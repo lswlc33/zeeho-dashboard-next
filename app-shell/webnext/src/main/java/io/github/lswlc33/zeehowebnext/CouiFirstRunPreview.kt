@@ -9,9 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehowebnext.HomeSurfaceCard as Card
 import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Settings
@@ -39,7 +38,7 @@ internal fun CouiPreviewNotice(mode: CouiPreviewMode) {
 
 @Composable
 internal fun CouiPreviewAccountAction(onAdd: () -> Unit) {
-    IconButton(onClick = onAdd) {
+    HomeSurfaceIconButton(onClick = onAdd) {
         Icon(COUIIcons.Settings, stringResource(R.string.home_topbar_settings))
     }
 }

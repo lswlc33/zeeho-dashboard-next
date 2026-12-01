@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.unit.dp
-import io.github.suqi8.coui.kmp.basic.Button
+import io.github.lswlc33.zeehowebnext.HomeSurfaceButton as Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.InstallLoadProgress
 import io.github.suqi8.coui.kmp.basic.InstallLoadState
