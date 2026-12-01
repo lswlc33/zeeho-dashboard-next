@@ -1,7 +1,6 @@
 <resources>
     <string name="meter_key_title">★ Custom button gestures</string>
     <string name="meter_key_enable">Enable instrument gestures</string>
-    <string name="meter_key_hint">Single clicks wait until the double-click window ends. Saving gestures gives the instrument control of the button.</string>
     <string name="meter_key_none">No action</string>
     <string name="meter_key_group">Cycle information</string>
     <string name="meter_key_mute">Toggle media mute</string>

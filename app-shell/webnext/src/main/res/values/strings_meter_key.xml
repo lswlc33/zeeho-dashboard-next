@@ -1,7 +1,6 @@
 <resources>
     <string name="meter_key_title">★ 自定义键手势</string>
     <string name="meter_key_enable">启用仪表手势</string>
-    <string name="meter_key_hint">单击在双击窗口结束后触发；手势保存后由仪表接管按键。</string>
     <string name="meter_key_none">无操作</string>
     <string name="meter_key_group">切换信息组</string>
     <string name="meter_key_mute">切换媒体静音</string>

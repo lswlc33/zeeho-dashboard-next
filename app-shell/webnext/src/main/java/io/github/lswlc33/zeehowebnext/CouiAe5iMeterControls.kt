@@ -271,7 +271,7 @@ internal fun CouiAe5iMeterControls(
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {
                 item { SwitchPreference(title = stringResource(R.string.meter_key_enable),
-                    summary = stringResource(R.string.meter_key_hint), checked = draft.enabled(),
+                    checked = draft.enabled(),
                     enabled = editable, onCheckedChange = { setDraft(active = it) }) }
                 item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_single), items = actions,
                     selectedIndex = draft.single(), enabled = editable, onSelectedIndexChange = { setDraft(single = it) }) }

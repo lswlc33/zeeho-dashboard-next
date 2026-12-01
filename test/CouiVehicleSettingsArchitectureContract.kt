@@ -19,6 +19,20 @@ private fun field(root: JSONObject, path: String, value: Any?): JSONObject {
     node.put(parts.last(), value ?: JSONObject.NULL); return root
 }
 private fun spec(id: String) = CouiVehicleSettingCatalog.settings.single { it.rowKey == id }
+private fun directlySelectable(row: ResolvedVehicleEntry): Boolean {
+    val setting = row.setting?.spec ?: return false
+    return setting.bodyKind == "ck_mode" || (!setting.noWrite && !setting.noState && setting.bodyKind !in
+        setOf("nfc", "share", "tire_band", "button_test", "phoneReminder") &&
+        !setting.bodyKind.startsWith("speed:") && setting.control in
+        setOf(VehicleControl.Switch, VehicleControl.Choice, VehicleControl.Slider))
+}
+private fun requiresSecondaryPage(row: ResolvedVehicleEntry): Boolean {
+    val setting = row.setting?.spec ?: return true
+    return setting.control == VehicleControl.Palette ||
+        setting.bodyKind in setOf("nfc", "share", "tire_band", "button_test", "phoneReminder") ||
+        setting.bodyKind.startsWith("speed:") || setting.noState ||
+        setting.rowKey == "batteryInfo" && row.canOpen
+}
 // Independent expected row-to-mode wiring; never derive these pairs from production metadata.
 private val speedModes = listOf("ecoMaxSpeed" to "eco", "streetMaxSpeed" to "street", "sportMaxSpeed" to "sport")
 private val text: (Int, List<Any>) -> String = { id, args -> OfflineResources.name(id) + if (args.isEmpty()) "" else ":" + args.joinToString("|") }
@@ -84,7 +98,17 @@ private fun catalogContract() {
     }
     for ((group, ids) in expectedOrder) {
         eq(catalog.rows(group, joystick = true, combo = false, demo = true).map { it.id }, ids, "independent catalog order " + group)
-        eq(fullPage.groups[group]!!.map { it.definition.id }, ids, "independent resolved order " + group)
+        val resolvedIds = fullPage.groups[group]!!.map { it.definition.id }
+        val directIds = fullPage.groups[group]!!.filter(::directlySelectable).map { it.definition.id }.toSet()
+        val secondaryIds = fullPage.groups[group]!!.filter(::requiresSecondaryPage).map { it.definition.id }.toSet()
+        val selectableEnd = resolvedIds.indexOfLast { it in directIds }
+        val secondaryStart = resolvedIds.indexOfFirst { it in secondaryIds }
+        expect(selectableEnd < 0 || secondaryStart < 0 || selectableEnd < secondaryStart,
+            "direct controls precede secondary pages " + group)
+        eq(resolvedIds.filter { it in directIds }, ids.filter { it in directIds },
+            "direct control catalog order is stable " + group)
+        eq(resolvedIds.filter { it in secondaryIds }, ids.filter { it in secondaryIds },
+            "secondary page catalog order is stable " + group)
     }
     eq(catalog.rows(VehicleGroup.Battery, joystick = true, combo = false, demo = true).first().id, "precisionEndurance", "precision endurance is first battery catalog row")
     eq(fullPage.groups[VehicleGroup.Battery]!!.first().definition.id, "precisionEndurance", "precision endurance is first resolved battery row")
@@ -232,7 +256,14 @@ private fun previewContract() {
     eq(page.visibleCount, 67, "preview includes all 67 visible rows")
     eq(page.openableCount, 0, "preview has no openable rows")
     eq(page.editableCount, 0, "preview has no editable rows")
-    eq(rows.map { it.definition }, CouiVehicleSettingCatalog.visibleEntries, "preview projects complete catalog sequence and metadata")
+    eq(rows.map { it.definition }.toSet(), CouiVehicleSettingCatalog.visibleEntries.toSet(), "preview projects complete catalog metadata")
+    for ((group, groupRows) in page.groups) {
+        val groupIds = groupRows.map { it.definition.id }
+        val lastDirect = groupRows.indexOfLast(::directlySelectable)
+        val firstSecondary = groupRows.indexOfFirst(::requiresSecondaryPage)
+        expect(lastDirect < 0 || firstSecondary < 0 || lastDirect < firstSecondary,
+            "preview direct controls precede secondary pages " + group)
+    }
     eq(rows.map { it.definition.id }.toSet().size, 67, "preview has no duplicate row identities")
     eq(page.independent.map { it.definition.id }, listOf("widget_entry"), "preview retains standalone widget")
     expect(rows.none { it.definition.id in setOf("buttonTest", "drivingRecorderSetting.privacyMode") },
@@ -446,6 +477,10 @@ private fun resolverContract() {
         for ((group, rows) in filtered.groups) {
             val ids = rows.map { it.definition.id }
             val expected = catalog.visibleEntries.filter { it.group == group && it.id in ids }.map { it.id }
+                .sortedBy { id ->
+                    val row = rows.single { it.definition.id == id }
+                    when { directlySelectable(row) -> 0; requiresSecondaryPage(row) -> 2; else -> 1 }
+                }
             eq(ids, expected, "AE5 filtering preserves row order in " + group)
         }
     }

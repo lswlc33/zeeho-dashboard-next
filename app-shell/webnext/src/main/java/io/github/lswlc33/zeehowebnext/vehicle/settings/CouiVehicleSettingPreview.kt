@@ -21,7 +21,7 @@ internal object CouiVehicleSettingPreview {
         }
         return VehicleSettingsPageModel(
             groups = CouiVehicleSettingCatalog.orderedGroups.associateWith { group ->
-                entries.filter { it.definition.group == group }
+                CouiVehicleSettingResolver.orderForDisplay(entries.filter { it.definition.group == group })
             }.filterValues { it.isNotEmpty() },
             independent = entries.filter { it.definition.slot == VehicleEntrySlot.Independent },
         )
