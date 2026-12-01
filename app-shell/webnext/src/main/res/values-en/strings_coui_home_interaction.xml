@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cui_home_nearby_present">Your vehicle is nearby</string>
+    <string name="cui_home_nearby_present">Your vehicle is nearby\n%1$d dBm</string>
     <string name="cui_home_metric_toggle">Switch voltage, remaining range, or hide readout</string>
     <string name="cui_home_charge_history">Charging history</string>
     <string name="cui_home_speed_title">Enable the vehicle speed limit?</string>

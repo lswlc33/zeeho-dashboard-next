@@ -28,11 +28,14 @@ export function zipEntries(bytes) {
   }
   return result;
 }
-export function inspectApk(file, {buildTools='E:/Android/Sdk/build-tools/37.0.0'}={}) {
+export function releaseBuildTools() {
+  return process.env.RELEASE_BUILD_TOOLS || 'E:/Android/Sdk/build-tools/37.0.0';
+}
+export function inspectApk(file, {buildTools=releaseBuildTools(), aapt2=process.env.RELEASE_AAPT2}={}) {
   const bytes=fs.readFileSync(file), entries=zipEntries(bytes);
   const bad=[...entries.keys()].filter(n=>/coui_demo|backgroundprobe|uiprobe|rootprobe|parityprobe|featureprobe|materialprobe|externalprobe|uiaccept20261128|fixture|\.jks$|\.keystore$|keystore\.properties|local\.properties|\.p12$|\.pem$|zeeho_dashboard_alive\.zip/i.test(n));
   if(bad.length) throw Error('正式 APK 含测试/本机文件：'+bad.join(', '));
-  const aapt=path.join(buildTools,process.platform==='win32'?'aapt2.exe':'aapt2');
+  const aapt=aapt2 || path.join(buildTools,process.platform==='win32'?'aapt2.exe':'aapt2');
   const manifest=command(aapt,['dump','xmltree',file,'--file','AndroidManifest.xml']);
   const probes=/BackgroundFixtureActivity|CouiUiProbeActivity|CouiUiPolishInstrumentation|RootSupervisorHandshakeInstrumentation|CouiFeatureCompletion|CouiUiAcceptance|uiaccept20261128|CouiMaterialProbe|CouiMaterialInstrumentation|ExternalDeviceUi|backgroundprobe|uiprobe|rootprobe|parityprobe|featureprobe|materialprobe|externalprobe/i;
   if (probes.test(manifest) || /testOnly.*0xffffffff|debuggable.*0xffffffff/.test(manifest)) throw Error('正式 APK 含测试组件或调试标志');

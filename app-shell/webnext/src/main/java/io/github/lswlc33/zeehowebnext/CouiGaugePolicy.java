@@ -14,9 +14,17 @@ final class CouiGaugePolicy {
         if (!Double.isFinite(mode) || mode != Math.rint(mode)) return -1;
         if (mode == 51) return 0;
         if (mode == 3) return 1;
-        if (mode == 15) return 2;
+        if (mode == 15 || mode == 35) return 2;
         if (mode == 19) return 3;
         return -1;
+    }
+
+    /** GPS 仅替换达到阈值的有效车辆车速；无效或过期定位立即回退车辆读数。 */
+    static Double gpsSpeed(boolean enabled, Double vehicleKph, Double gpsMps, long sampleElapsedMs, long nowElapsedMs) {
+        if (!enabled || vehicleKph == null || !Double.isFinite(vehicleKph) || vehicleKph < 45 || vehicleKph > 300
+            || gpsMps == null || !Double.isFinite(gpsMps) || gpsMps < 0 || gpsMps * 3.6 > 300
+            || sampleElapsedMs <= 0 || nowElapsedMs < sampleElapsedMs || nowElapsedMs - sampleElapsedMs > FRESH_MS) return null;
+        return gpsMps * 3.6;
     }
 
     static boolean linked(JSONObject value) {
