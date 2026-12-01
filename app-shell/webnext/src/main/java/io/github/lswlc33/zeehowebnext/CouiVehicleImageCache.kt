@@ -28,6 +28,7 @@ internal object HomeVehicleImageCache {
     private const val MEMORY_BYTES = 24L * 1024 * 1024
     private const val MEMORY_ENTRIES = 128
     private const val FAILURE_COOLDOWN_MS = 1_500L
+    internal const val AVATAR_MAX_AGE_MS = 15 * 60 * 1_000L
 
     private val memoryLock = Any()
     private val memory = LinkedHashMap<CacheKey, Cached>(16, 0.75f, true)
@@ -39,15 +40,28 @@ internal object HomeVehicleImageCache {
 
     fun peek(url: String): Bitmap? = remembered(RemoteKey(url))
 
-    suspend fun load(context: Context, raw: String): Bitmap? {
+    fun peekAvatar(url: String): Bitmap? = remembered(RemoteKey(url, avatar = true), AVATAR_MAX_AGE_MS)
+
+    suspend fun loadAvatar(context: Context, raw: String): Bitmap? = loadRemoteImage(context, raw, avatar = true)
+
+    suspend fun load(context: Context, raw: String): Bitmap? = loadRemoteImage(context, raw, avatar = false)
+
+    private suspend fun loadRemoteImage(context: Context, raw: String, avatar: Boolean): Bitmap? {
         if (raw.isBlank()) return null
-        val key = RemoteKey(raw)
-        remembered(key)?.let { return it }
+        val key = RemoteKey(raw, avatar)
+        val maxAge = if (avatar) AVATAR_MAX_AGE_MS else Long.MAX_VALUE
+        remembered(key, maxAge)?.let { return it }
         return withContext(Dispatchers.IO) {
             withKey(key) {
-                remembered(key)?.let { return@withKey it }
+                remembered(key, maxAge)?.let { return@withKey it }
                 if (failureCooling(raw)) return@withKey null
                 try {
+                    // 通用磁盘 mtime 是 LRU 访问时间，不能当作头像内容年龄。
+                    // 冷启动/头像内存过期才重新取图；仅由缓存所有者失效，不改共享缓存策略。
+                    if (avatar && !CouiVehicleAssetCache.invalidate(
+                            context.applicationContext, raw, CouiVehicleAssetCache.Kind.Image, null,
+                        )) return@withKey null
+                    currentCoroutineContext().ensureActive()
                     val bitmap = loadRemote(context.applicationContext, raw)
                     currentCoroutineContext().ensureActive()
                     if (bitmap != null) {
@@ -216,9 +230,10 @@ internal object HomeVehicleImageCache {
         }
     }
 
-    private fun remembered(key: CacheKey): Bitmap? = synchronized(memoryLock) {
+    private fun remembered(key: CacheKey, maxAgeMs: Long = Long.MAX_VALUE): Bitmap? = synchronized(memoryLock) {
         val entry = memory[key] ?: return@synchronized null
-        if (entry.bitmap.isRecycled || key is HeroKey && !key.valid()) {
+        if (entry.bitmap.isRecycled || key is HeroKey && !key.valid() ||
+            SystemClock.elapsedRealtime() - entry.loadedAt >= maxAgeMs) {
             memory.remove(key)
             memoryBytes -= entry.bytes
             null
@@ -232,7 +247,7 @@ internal object HomeVehicleImageCache {
         val bytes = bitmapBytes(bitmap) + if (key is HeroKey && key.source !== bitmap) bitmapBytes(key.source) else 0L
         if (bytes > MEMORY_BYTES) return@synchronized
         memory.remove(key)?.let { memoryBytes -= it.bytes }
-        memory[key] = Cached(bitmap, bytes)
+        memory[key] = Cached(bitmap, bytes, SystemClock.elapsedRealtime())
         memoryBytes += bytes
         val iterator = memory.entries.iterator()
         while (iterator.hasNext()) {
@@ -260,7 +275,7 @@ internal object HomeVehicleImageCache {
     }
 
     private sealed interface CacheKey
-    private data class RemoteKey(val url: String) : CacheKey
+    private data class RemoteKey(val url: String, val avatar: Boolean = false) : CacheKey
     private data class LocalKey(val path: String, val modified: Long, val size: Long) : CacheKey {
         companion object {
             fun of(file: File): LocalKey? = try {
@@ -275,5 +290,5 @@ internal object HomeVehicleImageCache {
         override fun hashCode(): Int = 31 * System.identityHashCode(source) + generation
     }
     private class Flight(val mutex: Mutex = Mutex(), var users: Int = 0)
-    private data class Cached(val bitmap: Bitmap, val bytes: Long)
+    private data class Cached(val bitmap: Bitmap, val bytes: Long, val loadedAt: Long)
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -110,6 +111,21 @@ fun CouiWallpaperPage(
     repository: CouiRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+) {
+    val state by repository.state.collectAsState()
+    val requestScope = rememberCouiFeatureRequestScope(repository, state.account, state.accountEpoch, state.demo)
+    val marketInbox = rememberCouiMarketInbox(repository, requestScope)
+    CompositionLocalProvider(LocalCouiMarketInbox provides marketInbox) {
+        CouiWallpaperPageContent(repository, onBack, requestScope, modifier)
+    }
+}
+
+@Composable
+private fun CouiWallpaperPageContent(
+    repository: CouiRepository,
+    onBack: () -> Unit,
+    requestScope: CouiFeatureRequestScope,
+    modifier: Modifier,
 ) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
@@ -277,6 +293,7 @@ fun CouiWallpaperPage(
     if (tab == 1) {
         CouiWallpaperMarketTab(
             repository = repository,
+            requestScope = requestScope,
             onSwitchTab = { tab = 0; rows = localRows(rows); refresh++ },
             onOpenExperimental = null,
             onBack = onBack,
@@ -488,7 +505,7 @@ fun CouiWallpaperPage(
                                         }
                                         // 取图会发 HTTPS 请求并解码位图，必须离开主线程；
                                         // 在主线程做网络会抛 NetworkOnMainThreadException。
-                                        val images = withContext(Dispatchers.IO) { wallPublishImages(context, row, raw, canvas ?: return@withContext null) }
+                                        val images = withContext(Dispatchers.IO) { wallPublishImages(context, row, raw, canvas ?: return@withContext null, requestScope) }
                                         if (images == null) {
                                             publishMessage = context.getString(R.string.cw_publish_no_source)
                                             return@launch
@@ -521,7 +538,8 @@ fun CouiWallpaperPage(
                                                             .put("attempt", event.attempt).put("retries", event.retries)
                                                             .put("timeout", event.timeout).put("error", event.error).toString())
                                                 },
-                                                guard = { publishingJob.ensureActive(); check(wallCurrent(repository, frame) && wallpaperCloudWritable(repository.state.value, frame)) { "STALE_WALLPAPER" } },
+                                                requestScope = requestScope,
+                                                guard = { publishingJob.ensureActive(); requestScope.checkCurrent(); check(wallCurrent(repository, frame) && wallpaperCloudWritable(repository.state.value, frame)) { "STALE_WALLPAPER" } },
                                             )
                                         if (!wallCurrent(repository, frame)) {
                                             publishMessage = context.getString(R.string.cw_publish_stale)
@@ -571,13 +589,13 @@ fun CouiWallpaperPage(
                     ) { Text(stringResource(R.string.coui_cancel), style = COUITheme.textStyles.bodyM) }
                 }
             }
-            LaunchedEffect(publishNow != null) {
-                if (publishNow == null) {
+            LaunchedEffect(publishNow, requestScope) {
+                if (publishNow == null || !requestScope.isActive) {
                     publishSiteKey = ""
                     return@LaunchedEffect
                 }
                 val config = withContext(Dispatchers.IO) {
-                    CouiWallpaperPublish.config("https://" + MarketRoute.HOST)
+                    CouiWallpaperPublish.config("https://" + MarketRoute.HOST, requestScope)
                 }
                 val key = MarketChallenge.siteKey(config)
                 publishSiteKey = key ?: ""
@@ -856,23 +874,39 @@ private fun WallDetailCard(
  * canvas / speedBox；接口下发的原图尺寸不定，所以这里按 cover 裁切到目标尺寸再压 JPEG。
  * 任一步失败返回 null —— 发布不做「尺寸凑合也能传」的妥协。
  */
-private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, canvas: WallpaperCanvas): Pair<CouiWallpaperUpload.Image, CouiWallpaperUpload.Image?>? {
+private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, canvas: WallpaperCanvas, requestScope: CouiFeatureRequestScope): Pair<CouiWallpaperUpload.Image, CouiWallpaperUpload.Image?>? {
     fun fetch(url: String): android.graphics.Bitmap? {
         if (url.isBlank()) return null
         return runCatching {
+            requestScope.checkCurrent()
             val target = java.net.URI(url)
             if (target.scheme != "https" || target.host.isNullOrBlank() || target.userInfo != null) return null
             val connection = NetworkHttp.open(java.net.URL(url), "wallpaper_original")
+            requestScope.attach(connection)
             val bytes = try {
+                requestScope.checkCurrent()
                 connection.connectTimeout = 10_000
                 connection.readTimeout = 20_000
                 connection.instanceFollowRedirects = false
                 connection.setRequestProperty("User-Agent", "okhttp/4.9.2")
                 if (connection.responseCode != java.net.HttpURLConnection.HTTP_OK) return null
+                requestScope.checkCurrent()
                 if (connection.contentLengthLong > CouiWallpaperUpload.MAX_SOURCE_BYTES.toLong()) return null
-                connection.inputStream.use { it.takeBoundedBytes(CouiWallpaperUpload.MAX_SOURCE_BYTES) }
+                connection.inputStream.use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        requestScope.checkCurrent()
+                        val count = input.read(buffer)
+                        requestScope.checkCurrent()
+                        if (count < 0) break
+                        check(count <= CouiWallpaperUpload.MAX_SOURCE_BYTES - output.size()) { "SOURCE_TOO_LARGE" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                }
             } finally {
-                connection.disconnect()
+                requestScope.release(connection)
             }
             if (bytes.isEmpty()) return null
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -919,7 +953,9 @@ private fun wallPublishImages(context: Context, row: WallRow, raw: JSONObject, c
 
     val mainUrl = wallAreaUrl(raw, 2).ifBlank { wallImageUrls(raw).firstOrNull().orEmpty() }
     val speedUrl = wallAreaUrl(raw, 1).ifBlank { wallImageUrls(raw).getOrNull(1).orEmpty() }
+    requestScope.checkCurrent()
     val main = encode(fetch(mainUrl), canvas.width, canvas.height) ?: return null
+    requestScope.checkCurrent()
     val speed = if (speedUrl.isBlank()) null else encode(fetch(speedUrl), canvas.speed.pixelWidth, canvas.speed.pixelHeight) ?: return null
     return main to speed
 }

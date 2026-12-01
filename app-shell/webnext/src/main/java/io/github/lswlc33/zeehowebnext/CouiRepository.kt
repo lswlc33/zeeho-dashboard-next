@@ -696,31 +696,40 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 // 非当前账号也补全其自己的档案；不能误用当前账号的 UID/token。
                 coroutineScope {
                     val name = async {
-                        if (seed.verified.profile?.ok == true) return@async
                         var observation: CouiRequestObservation? = null
                         var handled = false
                         try {
-                            val reply = withTimeoutOrNull(8_000) {
+                            // 验证已拿到的成功档案也要发布；聚合刷新会跳过这次 user_info。
+                            val verifiedProfile = seed.verified.profile?.takeIf { it.ok && !it.auth }
+                            val stamp = mutex.withLock {
+                                if (verifiedProfile != null) seed.verified.evidenceStamp else { sequence += 1; sequence }
+                            }
+                            val reply = verifiedProfile ?: withTimeoutOrNull(8_000) {
                                 val endpoint = CouiEndpoints.byId.getValue("user_info").let {
                                     it.copy(path = it.path.replace("{uid}", android.net.Uri.encode(seed.account.userid)))
                                 }
                                 request(endpoint, emptyMap(), seed.account.token, null, seed.frame, false, logAccount = seed.account)
                                     .also { observation = it.observation }
                             } ?: return@async
+                            if (!reply.ok || reply.auth) return@async
                             val username = CouiAccountNamePolicy.username(reply, seed.account.userid)
-                            if (username.isEmpty()) return@async
                             mutex.withLock {
                                 if (!currentLocked(seed.frame, seed.frame.vehicle != null) || vehicleEpoch != seed.frame.vehicleEpoch)
                                     return@withLock
                                 val old = mutableState.value
-                                val accounts = old.accounts.map {
+                                if (old.accounts.none { CouiAccountNamePolicy.sameIdentity(it, seed.account) } ||
+                                    seed.account.id in failedCredentials ||
+                                    CouiAccountNamePolicy.sameIdentity(old.account, seed.account) &&
+                                    (tickets["user_info"] ?: 0L) > stamp) return@withLock
+                                val accounts = if (username.isEmpty()) old.accounts else old.accounts.map {
                                     if (CouiAccountNamePolicy.sameIdentity(it, seed.account)) CouiAccountNamePolicy.confirm(it, username) else it
                                 }
+                                val responses = if (CouiAccountNamePolicy.sameIdentity(old.account, seed.account))
+                                    old.responses + ("user_info" to reply) else old.responses
                                 commitCouiState {
-                                    if (accounts != old.accounts) {
-                                        val next = old.copy(accounts = accounts)
-                                        persistLocked(next)
-                                        mutableState.value = next
+                                    if (accounts != old.accounts) persistLocked(old.copy(accounts = accounts))
+                                    if (accounts != old.accounts || responses != old.responses) {
+                                        mutableState.value = old.copy(accounts = accounts, responses = responses)
                                     }
                                     // Mark inside the commit: prompt cancellation after publication must not discard it.
                                     observation?.adopted()

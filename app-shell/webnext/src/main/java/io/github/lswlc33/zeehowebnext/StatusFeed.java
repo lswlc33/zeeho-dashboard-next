@@ -20,7 +20,7 @@ final class StatusFeed {
         "tireTempFront", "tireTempRear", "todayMile", "totalMile", "lastRideMile", "lastRideMin", "homeRangeInputs"
     };
     private static final String[] READING_FIELDS = {
-        "soc", "charging", "power", "voltage", "current", "voltageText", "fullMin"
+        "soc", "charging", "power", "voltage", "current", "voltageText", "fullMin", "fullMinAt"
     };
     // 仪表续航、电池温度/SOH、充电次数及页面同口径的充后统计只随新鲜 battery_info 接受。
     private static final String[] BATTERY_FIELDS = {
@@ -258,6 +258,15 @@ final class StatusFeed {
         if (m.vehicle) fields(m.json, j, VEHICLE_FIELDS);
         // 两域共有字段在新协议里优先来自 battery；它迟到时不允许被新的 home 时钟洗白。
         if (m.battery || (m.vehicle && m.batteryAt <= 0)) fields(m.json, j, READING_FIELDS);
+        // Remaining minutes carry their own source clock; a fresh unrelated domain cannot renew them.
+        if (j.has("fullMinSource")) {
+            String source = j.optString("fullMinSource", "");
+            long at = j.optLong("fullMinAt", 0);
+            boolean accepted = "vehicle".equals(source) && m.vehicle && at == m.vehicleAt
+                || "battery".equals(source) && m.battery && at == m.batteryAt;
+            m.json.remove("fullMin"); m.json.remove("fullMinAt");
+            if (accepted) m.json.put("fullMin", j.opt("fullMin")).put("fullMinAt", at);
+        }
         if (m.battery) fields(m.json, j, BATTERY_FIELDS);
         if (m.message) fields(m.json, j, MESSAGE_FIELDS);
         if (m.vehicle) m.json.put("at", m.vehicleAt).put("vehicleAt", m.vehicleAt)
@@ -360,7 +369,7 @@ final class StatusFeed {
                 }
             }
             if (sampleValid) {
-                JSONObject accepted = new JSONObject(j.toString());
+                JSONObject accepted = new JSONObject(m.json.toString());
                 accepted.put("vehicleAt", m.vehicle ? m.vehicleAt : 0).put("batteryAt", m.batteryAt)
                     .put("sample", acceptedSample);
                 BatteryHistory.record(c, session.vin, s, accepted, vehicleScope);

@@ -459,6 +459,7 @@ final class NativeStore {
         int online = -1;
         int noRead = -1;
         int fullMin = -1;
+        long fullMinAt; // accepted source timestamp; rendering must never restart the countdown
         int chargedMin = -1;
         String eta = "";
         String charged = "";
@@ -498,7 +499,7 @@ final class NativeStore {
             s.soc = soc; s.charge = charge; s.power = power; s.voltage = voltage; s.current = current;
             s.chargeKnown = chargeKnown;
             s.lock = lock; s.seat = seat; s.online = online; s.noRead = noRead;
-            s.fullMin = fullMin; s.chargedMin = chargedMin;
+            s.fullMin = fullMin; s.fullMinAt = fullMinAt; s.chargedMin = chargedMin;
             s.eta = eta; s.charged = charged; s.voltageText = voltageText;
             s.msgTitle = msgTitle; s.msgId = msgId;
             s.msgTime = msgTime; s.updatedAt = updatedAt;
@@ -522,7 +523,7 @@ final class NativeStore {
                 && soc == o.soc && charge == o.charge && chargeKnown == o.chargeKnown
                 && power == o.power && Double.compare(voltage, o.voltage) == 0
                 && Double.compare(current, o.current) == 0 && lock == o.lock && seat == o.seat && online == o.online
-                && noRead == o.noRead && fullMin == o.fullMin && chargedMin == o.chargedMin
+                && noRead == o.noRead && fullMin == o.fullMin && fullMinAt == o.fullMinAt && chargedMin == o.chargedMin
                 && eq(eta, o.eta) && eq(charged, o.charged) && eq(voltageText, o.voltageText)
                 && eq(msgTitle, o.msgTitle) && eq(msgId, o.msgId) && eq(msgTime, o.msgTime)
                 && Float.compare(tireFront, o.tireFront) == 0 && Float.compare(tireRear, o.tireRear) == 0
@@ -563,10 +564,13 @@ final class NativeStore {
             if (j.has("seat") && !j.isNull("seat")) seat = j.optInt("seat", seat);
             if (j.has("online") && !j.isNull("online")) online = j.optInt("online", online);
             if (j.has("noRead") && !j.isNull("noRead")) noRead = j.optInt("noRead", noRead);
-            if (j.has("fullMin") && !j.isNull("fullMin")) fullMin = j.optInt("fullMin", fullMin);
-            if (j.has("chargedMin") && !j.isNull("chargedMin")) chargedMin = j.optInt("chargedMin", chargedMin);
-            if (j.has("eta")) eta = j.optString("eta", eta);
-            if (j.has("charged")) charged = j.optString("charged", charged);
+            if (j.has("fullMin")) {
+                fullMin = j.isNull("fullMin") ? -1 : j.optInt("fullMin", -1);
+                fullMinAt = fullMin > 0 ? j.optLong("fullMinAt", at) : 0;
+            }
+            if (j.has("chargedMin")) chargedMin = j.isNull("chargedMin") ? -1 : j.optInt("chargedMin", -1);
+            if (j.has("eta")) eta = j.isNull("eta") ? "" : j.optString("eta", "");
+            if (j.has("charged")) charged = j.isNull("charged") ? "" : j.optString("charged", "");
             if (j.has("msgTitle")) msgTitle = j.optString("msgTitle", msgTitle);
             if (j.has("msgId")) msgId = j.optString("msgId", msgId);
             if (j.has("msgTime")) msgTime = j.optString("msgTime", msgTime);
@@ -1264,6 +1268,7 @@ final class NativeStore {
         s.online = p.getInt(K_ONLINE, -1);
         s.noRead = p.getInt(K_NOREAD, -1);
         s.fullMin = p.getInt(K_FULL_MIN, -1);
+        s.fullMinAt = p.getLong("fullMinAt", 0L);
         s.chargedMin = p.getInt(K_CHARGED_MIN, -1);
         s.eta = p.getString(K_ETA, "");
         s.charged = p.getString(K_CHARGED, "");
@@ -1314,7 +1319,7 @@ final class NativeStore {
             .putLong(K_CURRENT_BITS, Double.doubleToLongBits(finite(s.current)))
             .remove(K_VOLTAGE).remove(K_CURRENT)
             .putInt(K_LOCK, s.lock).putInt(K_SEAT, s.seat).putInt(K_ONLINE, s.online)
-            .putInt(K_NOREAD, s.noRead).putInt(K_FULL_MIN, s.fullMin).putInt(K_CHARGED_MIN, s.chargedMin)
+            .putInt(K_NOREAD, s.noRead).putInt(K_FULL_MIN, s.fullMin).putLong("fullMinAt", s.fullMinAt).putInt(K_CHARGED_MIN, s.chargedMin)
             .putString(K_ETA, s.eta).putString(K_CHARGED, s.charged).putString(K_VOLTAGE_TEXT, s.voltageText)
             .putString(K_MSG_TITLE, s.msgTitle).putString(K_MSG_ID, s.msgId)
             .putString(K_MSG_TIME, s.msgTime).putLong(K_UPDATED, s.updatedAt)

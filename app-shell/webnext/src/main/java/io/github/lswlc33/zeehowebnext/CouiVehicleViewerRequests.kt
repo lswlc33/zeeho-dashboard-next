@@ -80,94 +80,16 @@ internal class CouiVehicleViewerRequests(
         if (!local && VehicleAssetUrls.parse(url) == null) return@synchronized null
         val binary = local || VehicleAssetUrls.extension(url) == "glb"
         if (!binary && VehicleAssetUrls.extension(url) != "gltf") return@synchronized null
-        val file = if (local) CouiVehicleArtStore.stream(app, vin, true)
-            else CouiVehicleAssetCache.file(app, url, CouiVehicleAssetCache.Kind.Model)
+        val prepared = if (local) null else CouiVehicleModelAsset.prepare(app, url, isCurrent = ::current)
+        val file = if (local) CouiVehicleArtStore.stream(app, vin, true) else prepared?.file
         if (file == null || !current() || local && CouiAccountRetention.vehicleKey(app, vin) != owner) {
             return@synchronized null
         }
-        val dependencies = dependencies(file, binary) ?: return@synchronized null
+        val dependencies = (if (local) CouiVehicleModelAsset.dependencies(file, url, binary)
+            else prepared?.dependencies) ?: return@synchronized null
         if (!current() || local && CouiAccountRetention.vehicleKey(app, vin) != owner) return@synchronized null
         Model(file, if (binary) "model/gltf-binary" else "model/gltf+json", dependencies)
             .also { model = it }
-    }
-
-    private fun dependencies(file: File, binary: Boolean): Set<String>? = try {
-        require(file.length() in 1..MAX_MODEL_BYTES)
-        val result = linkedSetOf<String>()
-        file.inputStream().use { input ->
-            val jsonLength = if (binary) {
-                val head = ByteArray(20)
-                readFully(input, head)
-                require(String(head, 0, 4, Charsets.US_ASCII) == "glTF" && little(head, 4) == 2L &&
-                    little(head, 8) == file.length() && String(head, 16, 4, Charsets.US_ASCII) == "JSON")
-                little(head, 12).also { require(it in 4..MAX_JSON_BYTES && it % 4 == 0L && it + 20 <= file.length()) }
-            } else file.length().also { require(it <= MAX_JSON_BYTES) }
-            val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-            JsonReader(InputStreamReader(LimitedInput(input, jsonLength), decoder)).use { json ->
-                json.isLenient = false
-                var asset = false
-                var buffers = false
-                var images = false
-                json.beginObject()
-                while (json.hasNext()) {
-                    when (json.nextName()) {
-                        "asset" -> {
-                            require(!asset); asset = true
-                            var version: String? = null
-                            var minimum: String? = null
-                            json.beginObject()
-                            while (json.hasNext()) when (json.nextName()) {
-                                "version" -> { require(version == null && json.peek() == JsonToken.STRING); version = json.nextString() }
-                                "minVersion" -> { require(minimum == null && json.peek() == JsonToken.STRING); minimum = json.nextString() }
-                                else -> json.skipValue()
-                            }
-                            json.endObject()
-                            require(version == "2.0" && (minimum == null || minimum == "2.0"))
-                        }
-                        "buffers" -> { require(!buffers); buffers = true; readUris(json, result) }
-                        "images" -> { require(!images); images = true; readUris(json, result) }
-                        else -> json.skipValue()
-                    }
-                }
-                json.endObject()
-                require(asset && json.peek() == JsonToken.END_DOCUMENT)
-            }
-        }
-        // Local imports previously checked only the GLB header. Reject invalid trailing chunks too.
-        if (binary) RandomAccessFile(file, "r").use { input ->
-            input.seek(12); val chunk = ByteArray(8); input.readFully(chunk)
-            val end = 20 + little(chunk, 0)
-            if (end != input.length()) {
-                require(input.length() - end >= 8); input.seek(end); input.readFully(chunk)
-                require(String(chunk, 4, 4, Charsets.US_ASCII) == "BIN\u0000" &&
-                    little(chunk, 0) % 4 == 0L && end + 8 + little(chunk, 0) == input.length())
-            }
-        }
-        result
-    } catch (_: Exception) { null }
-
-    private fun readUris(json: JsonReader, target: MutableSet<String>) {
-        var count = 0
-        json.beginArray()
-        while (json.hasNext()) {
-            require(++count <= MAX_DEPENDENCIES)
-            var seenUri = false
-            json.beginObject()
-            while (json.hasNext()) {
-                if (json.nextName() == "uri") {
-                    require(!seenUri && json.peek() == JsonToken.STRING); seenUri = true
-                    val value = json.nextString()
-                    require(value.length <= 16_384)
-                    val resolved = runCatching { URI(url).resolve(URI(value)).normalize().toASCIIString() }.getOrNull()
-                    if (resolved != null && VehicleAssetUrls.parse(resolved) != null &&
-                        VehicleAssetUrls.extension(resolved) in RESOURCE_MIMES) target.add(resolved)
-                } else json.skipValue()
-            }
-            json.endObject()
-        }
-        json.endArray()
-        require(target.size <= MAX_DEPENDENCIES)
     }
 
     private fun response(input: InputStream, mime: String, encoding: String?, length: Long? = null): WebResourceResponse {
@@ -198,20 +120,6 @@ internal class CouiVehicleViewerRequests(
             if (!finished.compareAndSet(false, true)) return
             synchronized(streamsLock) { streams.remove(this) }
             source.close()
-        }
-    }
-
-    private class LimitedInput(private val source: InputStream, private var remaining: Long) : FilterInputStream(source) {
-        override fun read(): Int {
-            if (remaining == 0L) return -1
-            return source.read().also { require(it >= 0); remaining-- }
-        }
-        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-            if (length == 0) return 0
-            if (remaining == 0L) return -1
-            return source.read(bytes, offset, minOf(remaining, length.toLong()).toInt()).also {
-                require(it > 0); remaining -= it
-            }
         }
     }
 

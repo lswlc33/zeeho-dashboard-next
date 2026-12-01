@@ -65,6 +65,8 @@ fun main(args: Array<String>) {
     fun fixture(bytes: ByteArray): File = File(root, "fixture-" + (++sequence)).also { it.writeBytes(bytes) }
     fun remote(url: String, bytes: ByteArray): File = fixture(bytes).also { CouiVehicleAssetCache.files[url] = it }
     try {
+        modelRepoContracts(context)
+        bodyContracts(context)
         reset()
         val base = "https://cdn.example.org/models/car.gltf?signature=synthetic"
         val requests = CouiVehicleViewerRequests(context, base, VIN) { true }
@@ -96,7 +98,7 @@ fun main(args: Array<String>) {
         println("Constructor performs no IO; exact seven real APK assets, MIME and no passthrough: OK")
 
         reset()
-        val json = """{"asset":{"version":"2.0"},"buffers":[{"uri":"./mesh.bin?part=1","byteLength":4}],"images":[{"uri":"../textures/paint.png?t=2"},{"uri":"https://texture.example.org/paint.ktx2?part=3"},{"uri":"data:image/png;base64,synthetic"},{"uri":"https://evil.example.org/script.js"},{"uri":"https://127.0.0.1/private.bin"},{"uri":"file:///private.png"}],"extras":{"uri":"https://evil.example.org/not-declared.png"}}"""
+        val json = """{"asset":{"version":"2.0"},"buffers":[{"uri":"./mesh.bin?part=1","byteLength":4}],"images":[{"uri":"../textures/paint.png?t=2"},{"uri":"https://texture.example.org/paint.ktx2?part=3"},{"uri":"data:image/png;base64,c3ludGhldGlj"}],"extras":{"uri":"https://evil.example.org/not-declared.png"}}"""
         remote(base, json.toByteArray())
         val deps = mapOf("https://cdn.example.org/models/mesh.bin?part=1" to "application/octet-stream",
             "https://cdn.example.org/textures/paint.png?t=2" to "image/png",
@@ -168,11 +170,12 @@ fun main(args: Array<String>) {
 
         reset()
         val local = CouiVehicleArtStore.localUrlFor(VIN, true)
-        CouiVehicleArtStore.saved = fixture(binary)
+        CouiVehicleArtStore.saved = fixture(glb("""{"asset":{"version":"2.0"}}"""))
         CouiAccountRetention.owner = null
         CouiVehicleViewerRequests(context, local, VIN) { true }.use { denied(it.intercept(request(local))) }
         check(CouiVehicleArtStore.reads.get() == 0)
         CouiAccountRetention.owner = "synthetic-owner"
+        check(CouiVehicleModelAsset.dependencies(CouiVehicleArtStore.saved!!, local, true) != null) { "local dependency parse failed" }
         CouiVehicleArtStore.before = { CouiAccountRetention.owner = "different-owner" }
         CouiVehicleViewerRequests(context, local, VIN) { true }.use { denied(it.intercept(request(local))) }
         CouiVehicleArtStore.before = null

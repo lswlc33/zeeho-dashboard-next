@@ -120,9 +120,9 @@ fun main() = runBlocking {
     expect(confirmedVehicleUnreadCount(6, parsed(rawPage(0, 1, 1)).rows, allLocalReads, true) == 6,
         "terminal evidence excludes historical or server-read IDs from the deduction")
     expect(confirmedVehicleUnreadCount(-1, emptyList(), emptySet(), true) == null, "missing server count stays unknown")
-    expect(messageUnreadTotal(7, 5) == 12, "vehicle plus wallpaper total")
-    expect(messageUnreadTotal(null, 5) == null && messageUnreadTotal(7, null) == null, "partial total stays unknown")
-    expect(messageUnreadTotal(Int.MAX_VALUE, 1) == Int.MAX_VALUE, "total cannot overflow into a negative badge")
+    expect(messageUnreadTotal(7) == 7, "only vehicle messages contribute to the global badge")
+    expect(messageUnreadTotal(null) == null && messageUnreadTotal(-1) == null, "unconfirmed vehicle total stays unknown")
+    expect(messageUnreadTotal(Int.MAX_VALUE) == Int.MAX_VALUE, "confirmed vehicle total stays intact")
 
     // Exercise the production Repository, not only the injected controller boundary.
     val fixtureDir = java.nio.file.Files.createTempDirectory("coui-message-repo-").toFile()
@@ -193,11 +193,11 @@ fun main() = runBlocking {
 
     val market = CouiMarketInboxController(loaded = false, unreadCount = 5)
     LocalCouiMarketInbox.current = market
-    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == null, "wallpaper loading is an unconfirmed total")
+    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == 0, "confirmed vehicle badge remains zero while wallpaper is unloaded")
     market.loaded = true
-    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == 5, "shared total includes loaded wallpaper replies")
+    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == 0, "wallpaper replies never change the global vehicle badge")
     market.available = false
-    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == 0, "unavailable wallpaper source is excluded")
+    expect(couiVisibleMessageUnread(CouiState(), coldInbox) == 0, "wallpaper availability never changes the global badge")
     LocalCouiMarketInbox.current = null
 
     val historical = CouiMessageInboxController(this, captured, { identity }, { id, _, _ ->
@@ -205,6 +205,9 @@ fun main() = runBlocking {
     }, { allLocalReads }, {}, count(6))
     historical.reconcileUnread(); settle()
     expect(historical.unreadCount == 6, "historical ledger never deducts server-read or absent messages")
+    LocalCouiMarketInbox.current = market.apply { available = true; loaded = true; unreadCount = 5 }
+    expect(couiVisibleMessageUnread(CouiState(), historical) == 6, "global badge remains vehicle-only when wallpaper replies are unread")
+    LocalCouiMarketInbox.current = null
 
     var failedRequests = 0
     val unknown = CouiMessageInboxController(this, captured, { identity }, { id, _, _ ->
@@ -285,5 +288,5 @@ fun main() = runBlocking {
     expect(identityProbe.rows.isEmpty() && !identityProbe.available, "A-B-A epochs discard old-account completion")
     inbox.dispose()
     expect(!inbox.available, "disposed controller cannot accept returning identity")
-    println("PASS production message inbox: raw flags, cold 26-row reconciliation, historical/server-read exclusion, shared vehicle+wallpaper total, unknown/error/repeated evidence, bounded automatic retry, serial paging, refresh/read-all generations, A-B-A, guarded readback")
+    println("PASS production message inbox: raw flags, cold 26-row reconciliation, historical/server-read exclusion, vehicle-only global total, unknown/error/repeated evidence, bounded automatic retry, serial paging, refresh/read-all generations, A-B-A, guarded readback")
 }

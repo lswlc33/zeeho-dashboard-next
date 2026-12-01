@@ -194,15 +194,20 @@ fun CouiVehicleModelPage(
         if (choice.presetFile.isBlank() || staleReprobed) return@LaunchedEffect
         staleReprobed = true
         val ticket = selectionTicket
-        val entry = CouiVehicleRepo.Item(choice.presetId, choice.presetName, choice.presetFile, 0L, "")
+        val entry = repoItems.orEmpty().firstOrNull {
+            it.id == choice.presetId || it.file == choice.presetFile
+        } ?: CouiVehicleRepo.Item(choice.presetId, choice.presetName, choice.presetFile, 0L, "")
+        val requestContext = currentCoroutineContext()
         val url = withContext(Dispatchers.IO) {
-            CouiVehicleRepo.candidates(entry, want3d).firstOrNull { CouiVehicleRepo.reachable(it, want3d) }.orEmpty()
+            CouiVehicleRepo.prepare(context, entry, want3d, isCurrent = {
+                requestContext.isActive && isCurrent(ticket)
+            })
         }
         if (url.isNotBlank() && url != choice.presetUrl) commit(choice.copy(presetUrl = url), ticket)
     }
 
-    // 点选预设：逐个探测候选地址（镜像优先、官方源兜底），拿到第一个真能取到字节的再落盘。
-    // 不探测就存地址的话，主页 hero 会在打开时才失败，用户根本不知道是哪一步错了。
+    // 点选预设：逐个完整下载并校验候选（官方源优先、失败再镜像），拿到完整素材才落盘。
+    // 只做请求头探测会把截断模型当成功，主页 hero 才失败；3D 还会同步准备本地车身缓存。
     var probingId by remember(selectionScope) { mutableStateOf("") }
     var probeFailed by remember(selectionScope) { mutableStateOf(false) }
 
@@ -492,10 +497,12 @@ fun CouiVehicleModelPage(
                                                 probeFailed = false
                                                 scope.launch {
                                                     try {
+                                                        val requestContext = currentCoroutineContext()
                                                         val url = withContext(Dispatchers.IO) {
-                                                            CouiVehicleRepo.candidates(entry, ticket.scope.channel3d)
-                                                                .firstOrNull { CouiVehicleRepo.reachable(it, ticket.scope.channel3d) }
-                                                                .orEmpty()
+                                                            CouiVehicleRepo.prepare(
+                                                                context, entry, ticket.scope.channel3d,
+                                                                isCurrent = { requestContext.isActive && isCurrent(ticket) },
+                                                            )
                                                         }
                                                         if (!isCurrent(ticket)) return@launch
                                                         if (url.isBlank()) probeFailed = true else commit(choice.copy(

@@ -18,9 +18,9 @@ function jar(group, artifact, version) {
   }
   throw Error('Missing local jar: '+artifact);
 }
-const javaHome = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const java = path.join(javaHome,'bin/java.exe');
-assert.ok(existsSync(java),'Missing local JDK: '+java);
+const java = process.env.JAVA_HOME
+  ? path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java')
+  : 'java';
 const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
 const coroutines = jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm');
 const annotations = jar('org.jetbrains','annotations');

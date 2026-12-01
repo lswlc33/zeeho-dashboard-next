@@ -67,6 +67,7 @@ internal object CouiWallpaperPublish {
         private val guard: () -> Unit = {},
         private val active: () -> Boolean = { true },
         private val diagnostic: (Diagnostic) -> Unit = {},
+        private val requestScope: CouiFeatureRequestScope? = null,
     ) {
         private val connection = AtomicReference<HttpURLConnection?>()
         private val startedAt = System.nanoTime()
@@ -78,6 +79,7 @@ internal object CouiWallpaperPublish {
         }
 
         fun check() {
+            requestScope?.checkCurrent()
             if (!active() || Thread.currentThread().isInterrupted) throw CancellationException("WALLPAPER_PUBLISH_CANCELLED")
             try { guard() }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -89,13 +91,17 @@ internal object CouiWallpaperPublish {
 
         fun attach(value: HttpURLConnection) {
             connection.set(value)
+            requestScope?.attach(value)
             check()
         }
 
-        fun disconnect() { runCatching { connection.getAndSet(null)?.disconnect() } }
+        fun disconnect() { release(connection.getAndSet(null)) }
 
         fun release(value: HttpURLConnection?) {
-            if (value != null && connection.compareAndSet(value, null)) runCatching { value.disconnect() }
+            if (value != null) {
+                connection.compareAndSet(value, null)
+                if (requestScope != null) requestScope.release(value) else runCatching { value.disconnect() }
+            }
         }
     }
 
@@ -108,8 +114,9 @@ internal object CouiWallpaperPublish {
 
     /** 市场站点配置：siteKey 用于 Turnstile，localTest 表示本地调试直接放行。 */
     @androidx.annotation.WorkerThread
-    fun config(base: String): JSONObject? {
-        val reply = read(base + "/config", "GET", null, null, null) ?: return null
+    fun config(base: String, requestScope: CouiFeatureRequestScope): JSONObject? {
+        requestScope.checkCurrent()
+        val reply = read(base + "/config", "GET", null, null, null, control = RequestControl(requestScope = requestScope)) ?: return null
         if (reply.first !in 200..299) return null
         return runCatching { JSONObject(String(reply.second, Charsets.UTF_8)) }.getOrNull()
     }
@@ -167,9 +174,10 @@ internal object CouiWallpaperPublish {
         main: CouiWallpaperUpload.Image,
         speed: CouiWallpaperUpload.Image?,
         guard: () -> Unit,
+        requestScope: CouiFeatureRequestScope? = null,
         diagnostic: (Diagnostic) -> Unit = {},
     ): Outcome = suspendCancellableCoroutine { continuation ->
-        val control = RequestControl(guard, { continuation.isActive }, diagnostic)
+        val control = RequestControl(guard, { continuation.isActive }, diagnostic, requestScope)
         val future = AtomicReference<Future<*>?>()
         continuation.invokeOnCancellation {
             control.emit(Diagnostic("cancelled", error = "cancelled"))

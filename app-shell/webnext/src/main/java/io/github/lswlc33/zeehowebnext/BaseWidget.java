@@ -636,9 +636,10 @@ abstract class BaseWidget extends AppWidgetProvider {
                 return new StatCell("", clock.group(1), "");
             }
             int min = s.fullMin;
-            if (min > 0 && min <= 12 * 60 && s.updatedAt > 0) {
+            long sampledAt = s.fullMinAt > 0 ? s.fullMinAt : s.updatedAt;
+            if (min > 0 && min <= 12 * 60 && sampledAt > 0) {
                 return new StatCell("", new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
-                    .format(new java.util.Date(s.updatedAt + min * 60_000L)), "");
+                    .format(new java.util.Date(sampledAt + min * 60_000L)), "");
             }
             return new StatCell("", "—", "");
         }
@@ -1021,9 +1022,10 @@ abstract class BaseWidget extends AppWidgetProvider {
         if (s.eta != null && !s.eta.isEmpty()) return s.eta;
         int min = s.fullMin;
         // 只用接口真正给了的值；历史充电曲线外推是 App 内的估算，不放到桌面冒充"预计"。
-        if (min > 0 && min <= 12 * 60) {
+        long sampledAt = s.fullMinAt > 0 ? s.fullMinAt : s.updatedAt;
+        if (min > 0 && min <= 12 * 60 && sampledAt > 0) {
             String clock = new SimpleDateFormat("HH:mm", Locale.CHINA)
-                .format(new Date(now + min * 60_000L));
+                .format(new Date(sampledAt + min * 60_000L));
             return c.getString(R.string.widget_eta, clock);
         }
         if (s.charged != null && !s.charged.isEmpty()

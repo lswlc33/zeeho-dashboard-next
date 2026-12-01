@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehowebnext
 
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.WindowInsets
@@ -129,7 +130,6 @@ fun CouiDashboard(
     val snackbar = remember { SnackbarHostState() }
     // 账号级收件箱由 Dashboard 持有一次，首页、我的页和壁纸市场共用同一份快照。
     val messageInbox = rememberCouiMessageInbox(repository, state)
-    val marketInbox = rememberCouiMarketInbox(repository, foregroundOpen)
     val scope = rememberCoroutineScope()
     BackHandler(route.isNotEmpty()) { popRoute() }
     CouiForegroundRefresh(repository, state)
@@ -148,7 +148,6 @@ fun CouiDashboard(
             io.github.suqi8.coui.kmp.squircle.LocalSquircleEnabled provides true,
             LocalHomeVehicleViewerSession provides homeViewerSession,
             LocalCouiMessageInbox provides messageInbox,
-            LocalCouiMarketInbox provides marketInbox,
         ) {
         val isDark = COUITheme.colorScheme.isDark
         DisposableEffect(isDark) { onDarkChanged(isDark); onDispose {} }
@@ -425,7 +424,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     }
     val showAppSettingsState = remember { mutableStateOf(false) }
     fun openAccountSettings() {
-        if (readOnly) onOpen("accounts") else showAppSettingsState.value = true
+        showAppSettingsState.value = true
     }
     // 手势独立于业务请求，慢接口不再无限锁住页面滚动。
     var profileBusy by remember { mutableStateOf(false) }
@@ -444,7 +443,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     val home = preview?.home ?: state.obj("vehicle_home")
     val analyse = preview?.analyse ?: state.obj("analyse")
     val integral = state.obj("integral_total")
-    val user = preview?.user ?: state.obj("user_info")
+    val user = preview?.user ?: CouiProfilePolicy.parse(state.responses["user_info"], account?.userid.orEmpty())
     // 顶栏右侧：用户要求只保留三颗（消息通知 / 主题 / APP 设置），消息仍然有未读才出现。
     val topBar = rememberCouiCommonTopBarState()
     CouiPage(title = stringResource(R.string.coui_me), modifier = modifier,
@@ -468,15 +467,6 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
             onMonetChanged = onMonetChanged,
             onOpen = onOpen,
         )
-        // 用户要求：APP 设置走底部面板，不再跳整页（与顶部齿轮里的面板一致）。
-        // 与「爱车」页齿轮打开的是同一个组件（用户要求统一）。
-        CouiAppSettingsSheet(
-            show = showAppSettingsState.value,
-            state = state,
-            repository = repository,
-            onDismiss = { showAppSettingsState.value = false },
-            onOpen = onOpen,
-        )
         // 统计格明细：在本页直接弹，不跳路由。
         socialKind?.let { kind ->
             CouiSocialSheet(
@@ -487,6 +477,14 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
             )
         }
         }
+        // APP 本地设置在首次空账号状态也可打开，账号业务入口仍由面板自行约束。
+        CouiAppSettingsSheet(
+            show = showAppSettingsState.value,
+            state = state,
+            repository = repository,
+            onDismiss = { showAppSettingsState.value = false },
+            onOpen = onOpen,
+        )
     }) {
         if (readOnly) item("preview_notice") { CouiPreviewNotice(previewMode) }
         if (state.demo) item(key = "me_demo") {
@@ -532,11 +530,15 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                     val statReply = state.obj("account_uid_like")
                     // optJSONObject 在 Kotlin 里是平台类型（可能为 null），显式补一个空对象兜底，
                     // 避免「接口还没回来」时这里直接 NPE。
-                    val statProfile = statReply.optJSONObject("ps0004_01_004_VO") ?: org.json.JSONObject()
+                    fun ownStatProfile(key: String) = CouiProfilePolicy.parse(
+                        state.responses["account_uid_like"]?.copy(data = statReply.optJSONObject(key)),
+                        account?.userid.orEmpty(),
+                    )
+                    val statProfile = ownStatProfile("ps0004_01_004_VO")
                     // 档案来源优先级：user_info（本人档案）→ 点赞接口里的资料 VO → 空对象。
                     // 三者都按「本人」取，缺哪个用哪个，绝不拿别人的档案兜底。
                     val social = user.takeIf { it.length() > 0 }
-                        ?: statReply.optJSONObject("ps0004_01_002_VO")
+                        ?: ownStatProfile("ps0004_01_002_VO").takeIf { it.length() > 0 }
                         ?: statProfile
                     // 头像 + 昵称 + 签名 + 任务按钮
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -546,10 +548,14 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                         val avatarUrl = social.couiText("avatar", fallback = "").ifBlank {
                             statProfile.couiText("avatar", fallback = "")
                         }
-                        ProfileAvatar(url = avatarUrl)
+                        ProfileAvatar(
+                            url = avatarUrl.takeUnless { readOnly }.orEmpty(),
+                            identity = listOf(state.currentAccountId, state.accountEpoch, state.vehicleEpoch),
+                            refreshSignal = listOf(profileRefreshToken, profileStatusRevision, state.responses["user_info"]?.receivedAt),
+                        )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             // 昵称 / 签名同样先 user_info 再档案 VO。
-                            val nick = social.couiText("nickName", "memoName", fallback = "").trim()
+                            val nick = social.couiText("nickName", fallback = "").trim()
                                 .ifBlank { statProfile.couiText("nickName", fallback = "").trim() }
                                 .ifBlank { state.account?.let { it.name.ifBlank { it.userid } } ?: stringResource(R.string.me_current_account) }
                             Text(stringResource(R.string.me_svip_name, nick), style = COUITheme.textStyles.headlineS, maxLines = 1)
@@ -802,13 +808,17 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
  * 无 URL 时直接画占位图标，不去发请求。
  */
 @Composable
-private fun ProfileAvatar(url: String, modifier: Modifier = Modifier) {
+private fun ProfileAvatar(url: String, identity: Any, refreshSignal: Any, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    // 用 peek 拿缓存命中，避免每次进页面头像先闪一下占位图标。
-    var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
-    LaunchedEffect(url) {
-        if (url.isBlank() || bitmap != null) return@LaunchedEffect
-        bitmap = HomeVehicleImageCache.load(context, url)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // 账号/车辆代次改变时换独立状态，迟到图片不能写进新账号的头像。
+    var bitmap by remember(url, identity) { mutableStateOf(HomeVehicleImageCache.peekAvatar(url)) }
+    LaunchedEffect(url, identity, refreshSignal, lifecycleOwner) {
+        if (url.isBlank()) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            val loaded = CouiAvatarRecovery.load { HomeVehicleImageCache.loadAvatar(context, url) }
+            if (loaded != null) bitmap = loaded
+        }
     }
     Box(
         modifier = modifier.size(64.dp).clip(androidx.compose.foundation.shape.CircleShape)

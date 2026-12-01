@@ -1585,9 +1585,10 @@ final class Notify {
         if (s.eta != null && !s.eta.isEmpty()) return s.eta;
         int min = s.fullMin;
         // A VIN-only history lookup can belong to another owner; use only this accepted scope snapshot.
-        if (min > 0 && min <= 12 * 60) {
+        long sampledAt = s.fullMinAt > 0 ? s.fullMinAt : s.updatedAt;
+        if (min > 0 && min <= 12 * 60 && sampledAt > 0) {
             String clock = new SimpleDateFormat("HH:mm", Locale.CHINA)
-                .format(new Date(System.currentTimeMillis() + min * 60_000L));
+                .format(new Date(sampledAt + min * 60_000L));
             return "预计 " + clock + " 充满";
         }
         if (s.charged != null && !s.charged.isEmpty()) {

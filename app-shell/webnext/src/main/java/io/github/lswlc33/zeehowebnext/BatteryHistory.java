@@ -265,7 +265,7 @@ final class BatteryHistory {
         // 总里程与已充时长只用于事后对账，取不到就标记未知，绝不拿缓存值补齐。
         int odo = s != null ? s.totalMile : -1;
         int chargedMin = j.optInt("chargedMin", -1);
-        if (chargedMin < 0) chargedMin = s != null ? s.chargedMin : -1;
+        // A missing value belongs to this accepted sample, never to the cached prior session.
         // ⚠️ 2026-11-02 真机 ANR 实证：这里的加密与磁盘 IO 绝不能在本方法的临界区里做。
         // 调用方（StatusFeed.applyLocked）本身已经持有 NativeStore.LOCK，而 Keystore 的
         // AES-GCM 在 K90 上走 keymint TEE，单次可占满一核（内核态为主）。一旦在锁里加密，

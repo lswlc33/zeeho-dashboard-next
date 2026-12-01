@@ -94,6 +94,10 @@ fun main() = runBlocking {
             verify(second !== first && factory.views.size == 2, "retry allocates exactly one replacement")
             session.detach(Any())
             verify(second.destroyCalls == 0, "unrelated dispose cannot destroy current slot")
+            factory.reports[1](ModelStatus.Failed(ModelFailure.Model))
+            await("failure settles the generation") { session.statusFor(url, vin) is ModelStatus.Failed }
+            factory.reports[1](ModelStatus.Ready); delay(50)
+            verify(session.statusFor(url, vin) is ModelStatus.Failed, "late ready cannot overwrite a failed terminal")
             val changed = "https://cdn.example.org/models/second.gltf"
             session.select(changed, vin)
             verify(second.destroyCalls == 1 && factory.adapters[1].closed, "new model releases old resources immediately")
@@ -134,6 +138,50 @@ fun main() = runBlocking {
             verify(captures.get() == 1 && !racing.canShow(url, "SYNTHETIC-SLOW"), "same-key pending capture deduplicates and late result cannot replace current")
             racing.close()
 
+            val timeoutEntered = CountDownLatch(1); val timeoutRelease = CountDownLatch(1)
+            CouiAccountRetention.keys["SYNTHETIC-TIMEOUT"] = "synthetic-owner-a"
+            CouiAccountRetention.beforeRead = { target ->
+                if (target == "SYNTHETIC-TIMEOUT") {
+                    timeoutEntered.countDown()
+                    timeoutRelease.await(3, TimeUnit.SECONDS)
+                }
+            }
+            val shortDeadline = CouiVehicleViewerSession(context, loadingTimeoutMillis = 150L)
+            shortDeadline.select(url, "SYNTHETIC-TIMEOUT")
+            await("short-deadline owner lookup reaches IO") { timeoutEntered.count == 0L }
+            await("native timeout starts before blocked owner IO") {
+                (shortDeadline.statusFor(url, "SYNTHETIC-TIMEOUT") as? ModelStatus.Failed)?.failure == ModelFailure.Timeout
+            }
+            timeoutRelease.countDown(); CouiAccountRetention.beforeRead = null
+            delay(30)
+            verify(shortDeadline.statusFor(url, "SYNTHETIC-TIMEOUT") is ModelStatus.Failed, "late owner capture cannot replace timeout")
+            shortDeadline.close()
+
+            val ordered = CouiVehicleViewerSession(context)
+            ordered.select(url, vin)
+            await("ordered test source authorized") { ordered.canShow(url, vin) }
+            val orderedFactory = Factory(); ordered.obtainView(url, vin, orderedFactory::create)
+            val firstGuard = CountDownLatch(1); val releaseGuard = CountDownLatch(1)
+            val guardReads = AtomicInteger()
+            CouiAccountRetention.beforeRead = {
+                if (guardReads.incrementAndGet() == 1) {
+                    firstGuard.countDown()
+                    releaseGuard.await(3, TimeUnit.SECONDS)
+                }
+            }
+            try {
+                orderedFactory.reports[0](ModelStatus.Failed(ModelFailure.Model))
+                await("first terminal event waits on owner IO") { firstGuard.count == 0L }
+                orderedFactory.reports[0](ModelStatus.Ready)
+                delay(50)
+                verify(guardReads.get() == 1 && ordered.statusFor(url, vin) is ModelStatus.Loading,
+                    "late ready cannot overtake the first terminal owner check")
+            } finally {
+                releaseGuard.countDown(); CouiAccountRetention.beforeRead = null
+            }
+            await("first terminal arrival wins") { ordered.statusFor(url, vin) is ModelStatus.Failed }
+            ordered.close()
+
             val guarded = CouiVehicleViewerSession(context)
             guarded.select(url, vin)
             await("guarded source authorized") { guarded.canShow(url, vin) }
@@ -173,7 +221,7 @@ fun main() = runBlocking {
             verify(finalView.destroyCalls == 1 && lifecycle.observerCount == 0, "owner composition disposal removes observers exactly once")
             verify(CouiAccountRetention.readThreads.isNotEmpty() && CouiAccountRetention.readThreads.none { it == "contract-main" },
                 "all captured/current vehicle ownership lookups stay off Main")
-            verify(parseModelEvent("ready") is ModelStatus.Ready && parseModelEvent("progress:100") is ModelStatus.Ready, "native readiness parser accepts both production completion events")
+            verify(parseModelEvent("ready") is ModelStatus.Ready && parseModelEvent("progress:100") is ModelStatus.Loading, "only the load event may declare native readiness")
             verify(parseModelEvent("progress:50") is ModelStatus.Loading && parseModelEvent("script") is ModelStatus.Loading, "setup/progress stay Loading")
             verify((parseModelEvent("nowebgl") as ModelStatus.Failed).failure == ModelFailure.NoWebGl, "WebGL failure preserves reason")
             verify((parseModelEvent("error:timeout") as ModelStatus.Failed).failure == ModelFailure.Timeout, "timeout exposes safe retry reason")

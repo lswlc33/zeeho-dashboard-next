@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +41,10 @@ import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -73,7 +78,19 @@ fun CouiAudioMarketPage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val state by repository.state.collectAsState()
+    val lifecycleRequests = rememberCouiFeatureRequestScope(repository, state.accountEpoch, state.vehicleEpoch)
+    val requestScope = remember(lifecycleRequests) {
+        val accountEpoch = state.accountEpoch
+        val vehicleEpoch = state.vehicleEpoch
+        lifecycleRequests.child {
+            val current = repository.state.value
+            current.accountEpoch == accountEpoch && current.vehicleEpoch == vehicleEpoch
+        }
+    }
+    val parentScope = rememberCoroutineScope()
+    val pageJob = remember(requestScope) { SupervisorJob(parentScope.coroutineContext[Job]) }
+    val scope = remember(pageJob) { CoroutineScope(parentScope.coroutineContext + pageJob) }
     val snackbar = remember { SnackbarHostState() }
     var catalog by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var categories by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -94,9 +111,21 @@ fun CouiAudioMarketPage(
     var retryToken by remember { mutableIntStateOf(0) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var previewLog by remember { mutableStateOf<MarketAudioPreviewLog?>(null) }
+    var previewJob by remember { mutableStateOf<Job?>(null) }
+    var previewRequests by remember { mutableStateOf<CouiFeatureRequestScope?>(null) }
+    var previewFile by remember { mutableStateOf<java.io.File?>(null) }
+    fun stopPreview() {
+        previewRequests?.close(); previewRequests = null
+        previewJob?.cancel(); previewJob = null
+        previewLog?.stop(); previewLog = null
+        player?.let { runCatching { it.stop() }; runCatching { it.release() } }; player = null
+        previewFile?.delete(); previewFile = null
+        playing = ""
+    }
 
     // 重试同时重读目录与下架名单；名单未确认前仍不展示条目。
-    LaunchedEffect(retryToken) {
+    LaunchedEffect(retryToken, requestScope) {
+        if (!requestScope.isActive) return@LaunchedEffect
         loadBusy = true
         hiddenOk = false
         hidden = null
@@ -113,18 +142,28 @@ fun CouiAudioMarketPage(
             }
             catalog = loaded?.first.orEmpty()
             categories = loaded?.second.orEmpty()
-            hidden = withContext(Dispatchers.IO) { fetchAudioHidden() }
+            hidden = runInterruptible(Dispatchers.IO) { fetchAudioHidden(requestScope) }
+            requestScope.checkCurrent()
             hiddenOk = loaded != null && hidden != null
             page = 1
         } finally {
             loadBusy = false
         }
     }
-    DisposableEffect(Unit) { onDispose {
-        previewLog?.stop()
-        previewLog = null
-        player?.release(); player = null
+    DisposableEffect(requestScope) { onDispose {
+        requestScope.close()
+        pageJob.cancel()
+        stopPreview()
     } }
+    // STARTED 边界关闭连接的同时停止本地播放器，不等待页面重新进入组合。
+    val audioLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(audioLifecycle, requestScope) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+            if (!audioLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) stopPreview()
+        }
+        audioLifecycle.addObserver(observer)
+        onDispose { audioLifecycle.removeObserver(observer) }
+    }
 
     val visible = remember(catalog, hidden, category, query) {
         val blocked = hidden
@@ -172,7 +211,9 @@ fun CouiAudioMarketPage(
                         useTargetId = target.item.optString("id")
                         scope.launch {
                             try {
+                                requestScope.checkCurrent()
                                 val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
+                                requestScope.checkCurrent()
                                 if (!captured.vehicleReady()) { snackbar.showSnackbar(context.getString(R.string.am_use_need_vehicle)); return@launch }
                                 // 同一 VIN + 同一文件 + 同一名称只提交一次；结果未知时不允许重发。
                                 if (!CouiAudioUpload.claimAttempt(context, captured.vin, target.picked, target.name)) {
@@ -184,7 +225,9 @@ fun CouiAudioMarketPage(
                                     NativeStore.vehicleTokenFor(context, captured.vin)
                                 }
                                 if (token.isBlank()) { snackbar.showSnackbar(context.getString(R.string.am_use_need_vehicle)); return@launch }
+                                requestScope.checkCurrent()
                                 val outcome = withContext(Dispatchers.IO) { CouiAudioUpload.upload(captured.vin, token, target.name, target.picked) }
+                                requestScope.checkCurrent()
                                 snackbar.showSnackbar(context.getString(
                                     when {
                                         outcome.accepted -> R.string.am_use_ok
@@ -251,30 +294,55 @@ fun CouiAudioMarketPage(
                     onPreview = {
                         val id = item.optString("id")
                         val url = item.optString("url")
-                        previewLog?.stop()
-                        previewLog = null
-                        player?.let { runCatching { it.stop() }; it.release(); player = null }
-                        if (playing == id) {
+                        val wasPlaying = playing == id
+                        stopPreview()
+                        if (wasPlaying) {
                             playing = ""
-                        } else if (safeAudioUrl(url) != null) {
-                            val created = MediaPlayer()
+                        } else if (safeAudioUrl(url) != null && requestScope.isActive) {
+                            val requests = requestScope.child()
+                            previewRequests = requests
+                            playing = id
                             val sessionLog = MarketAudioPreviewLog(
                                 AppLog.application(context.applicationContext, "audio-market-preview")
                                     .withRun(java.util.UUID.randomUUID().toString()),
                             )
                             previewLog = sessionLog
-                            runCatching {
-                                created.setDataSource(url)
-                                created.setOnPreparedListener { sessionLog.ready(); it.start(); playing = id }
-                                created.setOnCompletionListener { sessionLog.stop(); playing = ""; it.release() }
-                                created.setOnErrorListener { mp, _, _ -> sessionLog.error(); playing = ""; mp.release(); true }
-                                created.prepareAsync()
-                            }.onFailure {
-                                sessionLog.error()
-                                runCatching { created.release() }
-                                scope.launch { snackbar.showSnackbar(context.getString(R.string.am_play_failed)) }
+                            previewJob = scope.launch {
+                                try {
+                                    val result = runInterruptible(Dispatchers.IO) {
+                                        MarketAudioDownloader.download(context, item, requests, preserveOriginal = true)
+                                    }
+                                    requests.checkCurrent()
+                                    val picked = (result as? MarketAudioDownloader.Download.Ok)?.picked
+                                        ?: throw java.io.IOException("AUDIO_PREVIEW_UNAVAILABLE")
+                                    val file = java.io.File.createTempFile("market-audio-preview-", ".audio", context.cacheDir)
+                                    previewFile = file
+                                    runInterruptible(Dispatchers.IO) { file.writeBytes(picked.bytes); requests.checkCurrent() }
+                                    requests.checkCurrent()
+                                    val created = MediaPlayer()
+                                    player = created
+                                    // 播放器只读本地文件；所有远程字节都经可断连、禁跳转的页面连接。
+                                    created.setDataSource(file.absolutePath)
+                                    created.setOnPreparedListener { mp ->
+                                        if (requests.isActive && player === mp) { sessionLog.ready(); mp.start() }
+                                        else if (player === mp) stopPreview()
+                                    }
+                                    created.setOnCompletionListener { mp -> if (player === mp) stopPreview() }
+                                    created.setOnErrorListener { mp, _, _ ->
+                                        sessionLog.error()
+                                        if (player === mp) stopPreview()
+                                        true
+                                    }
+                                    created.prepareAsync()
+                                } catch (cancelled: CancellationException) {
+                                    if (previewRequests === requests) stopPreview()
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    sessionLog.error()
+                                    if (previewRequests === requests) stopPreview()
+                                    if (requestScope.isActive) snackbar.showSnackbar(context.getString(R.string.am_play_failed))
+                                }
                             }
-                            player = created
                         } else {
                             scope.launch { snackbar.showSnackbar(context.getString(R.string.am_url_rejected)) }
                         }
@@ -288,8 +356,9 @@ fun CouiAudioMarketPage(
                         useErrors = useErrors - id
                         scope.launch {
                             try {
-                                val failure = when (val result = withContext(Dispatchers.IO) { MarketAudioDownloader.download(context, item) }) {
+                                val failure = when (val result = runInterruptible(Dispatchers.IO) { MarketAudioDownloader.download(context, item, requestScope) }) {
                                     is MarketAudioDownloader.Download.Ok -> {
+                                        requestScope.checkCurrent()
                                         useAction = MarketUse(item, result.picked)
                                         null
                                     }
@@ -482,17 +551,23 @@ private object MarketAudioDownloader {
         data object Failed : Download
     }
 
-    fun download(context: Context, item: JSONObject): Download {
+    fun download(context: Context, item: JSONObject, requestScope: CouiFeatureRequestScope, preserveOriginal: Boolean = false): Download {
+        requestScope.checkCurrent()
         val url = safeAudioUrl(item.optString("url")) ?: return Download.Failed
         var connection: HttpURLConnection? = null
         return try {
-            connection = NetworkHttp.open(URL(url), "audio_market").apply {
+            connection = NetworkHttp.open(URL(url), "audio_market")
+            requestScope.attach(connection)
+            connection.apply {
                 connectTimeout = 8000
                 readTimeout = 15000
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "okhttp/4.9.2")
             }
-            if (connection.responseCode != 200) return Download.Failed
+            requestScope.checkCurrent()
+            val status = connection.responseCode
+            requestScope.checkCurrent()
+            if (status != 200) return Download.Failed
             val type = connection.contentType.orEmpty().lowercase()
             // 源站对 mp3 常常回 application/x-www-form-urlencoded（酷狗 CDN 就是这样），
             // 所以按「扩展名 + MIME」双判据，和本地选文件同一口径，不单看 Content-Type。
@@ -506,13 +581,16 @@ private object MarketAudioDownloader {
                 val out = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
+                    requestScope.checkCurrent()
                     val n = input.read(buffer)
+                    requestScope.checkCurrent()
                     if (n < 0) break
                     if (out.size() + n > DOWNLOAD_MAX_BYTES) return Download.TooLarge
                     out.write(buffer, 0, n)
                 }
                 out.toByteArray()
             }
+            requestScope.checkCurrent()
             if (bytes.isEmpty()) return Download.Failed
             val name = linkName
             val mime = when {
@@ -525,15 +603,20 @@ private object MarketAudioDownloader {
                 else -> "audio/wav"
             }
             val picked = CouiAudioUpload.Picked(bytes, name.ifBlank { "audio" }, mime, bytes.sha256Hex())
-            if (picked.bytes.size <= MAX_BYTES) return Download.Ok(picked)
+            if (preserveOriginal || picked.bytes.size <= MAX_BYTES) return Download.Ok(picked)
             // 超过车机 200KB 上限：用系统编解码器重编码成窄带 AAC。
             // 压不下来就返回 TooLarge，界面如实说明，不拿超限文件去上传。
-            val shrunk = CouiAudioTranscode.transcode(context, picked, MAX_BYTES) ?: return Download.TooLarge
+            requestScope.checkCurrent()
+            val shrunk = CouiAudioTranscode.transcode(context, picked, MAX_BYTES)
+            requestScope.checkCurrent()
+            if (shrunk == null) return Download.TooLarge
             Download.Ok(shrunk)
-        } catch (_: Exception) {
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            requestScope.checkCurrent()
             Download.Failed
         } finally {
-            runCatching { connection?.disconnect() }
+            connection?.let(requestScope::release)
         }
     }
 }
@@ -546,33 +629,44 @@ private fun safeAudioUrl(url: String): String? = runCatching {
 /** 拉下架名单（公开只读，不带会话票据；失败返回 null 让调用方 fail-closed）。 */
 private const val AUDIO_HIDDEN_MAX_BYTES = 512 * 1024
 
-private fun fetchAudioHidden(): Set<String>? = runCatching {
-    val base = "https://zeeho.wintsa123.top"
-    val connection = NetworkHttp.open(URL("$base/audio/hidden"), "audio_market_hidden").apply {
-        connectTimeout = 8000
-        readTimeout = 8000
-        instanceFollowRedirects = false
-        setRequestProperty("User-Agent", "okhttp/4.9.2")
-    }
-    try {
-        if (connection.responseCode != HttpURLConnection.HTTP_OK || connection.contentLengthLong > AUDIO_HIDDEN_MAX_BYTES) return null
+private fun fetchAudioHidden(requestScope: CouiFeatureRequestScope): Set<String>? {
+    requestScope.checkCurrent()
+    var connection: HttpURLConnection? = null
+    return try {
+        val base = "https://zeeho.wintsa123.top"
+        connection = NetworkHttp.open(URL("$base/audio/hidden"), "audio_market_hidden")
+        requestScope.attach(connection)
+        connection.apply {
+            connectTimeout = 8000
+            readTimeout = 8000
+            instanceFollowRedirects = false
+            setRequestProperty("User-Agent", "okhttp/4.9.2")
+        }
+        requestScope.checkCurrent()
+        val status = connection.responseCode
+        requestScope.checkCurrent()
+        if (status != HttpURLConnection.HTTP_OK || connection.contentLengthLong > AUDIO_HIDDEN_MAX_BYTES) return null
         val text = connection.inputStream.use { input ->
             val out = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {
+                requestScope.checkCurrent()
                 val count = input.read(buffer)
+                requestScope.checkCurrent()
                 if (count < 0) break
                 if (out.size() + count > AUDIO_HIDDEN_MAX_BYTES) return null
                 out.write(buffer, 0, count)
             }
             out.toString("UTF-8")
         }
+        requestScope.checkCurrent()
         val ids = JSONObject(text).optJSONArray("ids") ?: return null
         (0 until ids.length()).mapNotNull { ids.optString(it).takeIf(String::isNotBlank) }.toSet()
-    } finally {
-        runCatching { connection.disconnect() }
-    }
-}.getOrNull()
+            .also { requestScope.checkCurrent() }
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { requestScope.checkCurrent(); null }
+    finally { connection?.let(requestScope::release) }
+}
 
 /** 时长格式化：1:23 / 0:35。 */
 private fun formatMarketDuration(ms: Long): String {

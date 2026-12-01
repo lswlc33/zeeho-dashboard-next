@@ -341,15 +341,24 @@ final class Poller {
             double total = parseKm(ApiClient.text(h, "totalRideMile"));
             if (total >= 0) j.put("totalMile", (int) Math.round(total * 1000));
             String eta = ApiClient.text(h, "expectFullTimeDescribe"), charged = ApiClient.text(h, "chargeTimeString");
-            if (!eta.isEmpty()) j.put("eta", eta);
-            if (!charged.isEmpty()) j.put("charged", charged);
+            // A successful home response replaces this session's duration fields, including unknowns.
+            j.put("eta", eta).put("charged", charged);
             int chargedMin = ApiClient.chargedMinutes(charged);
-            if (chargedMin >= 0) j.put("chargedMin", chargedMin);
+            j.put("chargedMin", chargedMin >= 0 ? chargedMin : JSONObject.NULL);
         }
         CouiRangeStore.attachStatusInputs(j, h, b);
         int fullMin = ApiClient.fullMinutes(h);
-        if (fullMin <= 0) fullMin = ApiClient.fullMinutes(b);
-        if (fullMin > 0) j.put("fullMin", fullMin);
+        String fullMinSource = "vehicle";
+        long fullMinAt = vehicleAt;
+        if (fullMin <= 0) {
+            fullMin = ApiClient.fullMinutes(b);
+            fullMinSource = b != null ? "battery" : "vehicle";
+            fullMinAt = b != null ? batteryAt : vehicleAt;
+        }
+        if (h != null || b != null) {
+            j.put("fullMin", fullMin > 0 ? fullMin : JSONObject.NULL)
+                .put("fullMinAt", fullMinAt).put("fullMinSource", fullMinSource);
+        }
 
         double v = voltageOf(b), rawA = numeric(b, "current"), declared = numeric(b, "power");
         double amp = BatteryReading.currentAmp(v, rawA, declared);

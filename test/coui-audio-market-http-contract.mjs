@@ -17,8 +17,7 @@ function jar(group, artifact, version) {
     }
   throw Error('Missing cached jar: '+artifact);
 }
-const jdk = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const executable = name => path.join(jdk,'bin',name+(process.platform === 'win32'?'.exe':''));
+const executable = name => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME,'bin',name+(process.platform === 'win32'?'.exe':'')) : name;
 const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
 const annotations = jar('org.jetbrains','annotations');
 const gson = jar('com.google.code.gson','gson');
@@ -60,6 +59,7 @@ try {
     'import java.net.HttpURLConnection',
     'import java.net.URI',
     'import java.net.URL',
+    'import java.util.concurrent.CancellationException',
     'internal object CouiAudioUpload { const val MAX_BYTES=200*1024; data class Picked(val bytes:ByteArray,val fileName:String,val mime:String,val sha256:String) }',
     'internal object CouiAudioTranscode { fun transcode(c:Context,p:CouiAudioUpload.Picked,max:Int):CouiAudioUpload.Picked? = p.copy(bytes=p.bytes.copyOf(max)) }',
     'internal fun ByteArray.sha256Hex():String = java.security.MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }',
@@ -67,7 +67,7 @@ try {
   const unit = put('AudioMarketHttp.kt',boundary+'\n'+production+'\n'+readFileSync(path.join(root,'test/CouiAudioMarketHttpContract.kt'),'utf8'));
   const runtime = [classes,std,annotations,gson].join(path.delimiter);
   run(executable('java'),['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-    '-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,unit]);
+    '-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,unit,path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiFeatureRequestScope.kt')]);
   run(executable('java'),['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',runtime,
     'io.github.lswlc33.zeehowebnext.AudioMarketHttpKt']);
 } finally {

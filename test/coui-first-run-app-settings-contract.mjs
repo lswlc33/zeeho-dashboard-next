@@ -1,0 +1,21 @@
+// 首装入口静态装配约束；空账号刷新无网络由 coui-profile-recovery-contract 实际执行。
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+const dashboard = readFileSync(fileURLToPath(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiDashboard.kt', import.meta.url)), 'utf8');
+const open = dashboard.match(/fun openAccountSettings\(\) \{([\s\S]*?)\n    \}/)?.[1];
+assert.ok(open);
+assert.match(open, /showAppSettingsState\.value = true/);
+assert.doesNotMatch(open, /onOpen|readOnly|accounts/);
+const overlay = dashboard.slice(dashboard.indexOf('overlays = {', dashboard.indexOf('fun openAccountSettings()')));
+const beforeSheet = overlay.slice(0, overlay.indexOf('CouiAppSettingsSheet('));
+assert.ok(beforeSheet.includes('if (!readOnly) {'));
+const braceText = beforeSheet.split("\n").map(line => line.split("//")[0]).join("\n");
+assert.equal([...braceText].reduce((depth, ch) => depth + (ch === '{' ? 1 : ch === '}' ? -1 : 0), 0), 1, 'APP settings mounts outside account-only block');
+assert.match(dashboard, /url = avatarUrl\.takeUnless \{ readOnly \}\.orEmpty\(\)/, 'First-run preview never fetches demo avatar');
+assert.match(dashboard, /repeatOnLifecycle\(androidx\.lifecycle\.Lifecycle\.State\.STARTED\)/);
+assert.match(dashboard, /LaunchedEffect\(url, identity, refreshSignal, lifecycleOwner\)/);
+assert.match(dashboard, /identity = listOf\(state\.currentAccountId, state\.accountEpoch, state\.vehicleEpoch\)/);
+assert.match(dashboard, /refreshSignal = listOf\(profileRefreshToken, profileStatusRevision, state\.responses\["user_info"\]\?\.receivedAt\)/);
+assert.doesNotMatch(dashboard, /rememberCouiMarketInbox|LocalCouiMarketInbox provides/);
+console.log('First-run APP settings + avatar lifecycle wiring: 11 checks passed');

@@ -11,6 +11,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -78,7 +79,7 @@ internal class VehicleAssetDiskCache(
         if (previous != null) {
             if (!download) return null
             return try {
-                if (previous.done.get() || previous.maintenance) access(raw, kind, download) else null
+                if (previous.done.get(120, TimeUnit.SECONDS) || previous.maintenance) access(raw, kind, download) else null
             } catch (_: InterruptedException) { Thread.currentThread().interrupt(); null }
             catch (_: Exception) { null }
         }
@@ -115,13 +116,15 @@ internal class VehicleAssetDiskCache(
         val temp = File(root, "$key.part-$nonce")
         val tempMeta = File(root, "$key.meta-part-$nonce")
         try {
+            val deadline = System.nanoTime() + 120_000_000_000L
             val metadata = fetch(raw).use { response ->
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                require(System.nanoTime() < deadline)
                 val mime = response.mime.substringBefore(';').trim().lowercase(Locale.ROOT)
                 require(VehicleAssetFormats.allowed(raw, kind, mime))
                 require(response.length == null || response.length in 1..kind.limit)
                 val digest = MessageDigest.getInstance("SHA-256")
                 var total = 0L
-                val deadline = System.nanoTime() + 120_000_000_000L
                 FileOutputStream(temp).use { sink ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
@@ -144,6 +147,8 @@ internal class VehicleAssetDiskCache(
                 sink.write(("1\n" + metadata.mime + "\n" + metadata.size + "\n" + metadata.hash + "\n").toByteArray(Charsets.US_ASCII))
                 sink.fd.sync()
             }
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            require(System.nanoTime() < deadline)
             return state.maintenance.withLock {
                 val data = File(root, "$key.asset"); val meta = File(root, "$key.meta")
                 // Metadata is the commit marker: a crash between these moves is never a trusted hit.

@@ -18,9 +18,9 @@ function jar(group, artifact, version) {
   }
   throw Error('Missing cached jar: '+artifact);
 }
-const jdk = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const java = path.join(jdk,'bin',process.platform === 'win32'?'java.exe':'java');
-const javac = path.join(jdk,'bin',process.platform === 'win32'?'javac.exe':'javac');
+const executable = name => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME,'bin',name+(process.platform === 'win32'?'.exe':'')) : name;
+const java = executable('java');
+const javac = executable('javac');
 const std = jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
 const annotations = jar('org.jetbrains','annotations');
 const coroutines = jar('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm');
@@ -48,7 +48,7 @@ try {
     path.join(root,'test/CouiKotlinHttpLogStub.java'),path.join(sourceDir,'NetworkHttp.java')]);
   const runtime=[classes,std,annotations,coroutines,gson].join(path.delimiter);
   run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',runtime,'-d',classes,
-    source,path.join(sourceDir,'CouiWallpaperCanvasPolicy.kt'),images,path.join(root,'test/CouiWallpaperPublishCancellationContract.kt')]);
+    source,path.join(sourceDir,'CouiFeatureRequestScope.kt'),path.join(sourceDir,'CouiWallpaperCanvasPolicy.kt'),images,path.join(root,'test/CouiWallpaperPublishCancellationContract.kt')]);
   run(java,['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiWallpaperPublishCancellationContractKt']);
 } finally {
   const resolved=path.resolve(temp);

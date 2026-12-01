@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle')) / 'caches/modules-2/files-2.1'
 SOURCE = ROOT / 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext'
 RES = ROOT / 'app-shell/webnext/src/main/res'
-JAVA = Path(os.environ.get('JAVA_HOME', 'E:/Java/jdk-21.0.12.1+1')) / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
+JAVA = Path(os.environ.get('JAVA_HOME', 'E:/Java/jdk-21.0.12.1+1' if os.name == 'nt' else '/usr/lib/jvm/java-21-openjdk-arm64')) / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
 
 def version_key(text):
     return tuple(int(part) if part.isdigit() else part for part in re.split(r'(\d+)', text))
@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix='coui-model-polish-compile-') as folder:
         [str(SOURCE / name) for name in pure] + [str(ROOT / 'test/CouiModelPolishContract.kt')])
     run(['-cp', os.pathsep.join(map(str, [runtime, stdlib])), 'io.github.lswlc33.zeehowebnext.CouiModelPolishContractKt'])
 
-    android = Path(os.environ.get('ANDROID_HOME', 'E:/Android/Sdk')) / 'platforms/android-37.0/android.jar'
+    android = Path(os.environ.get('ANDROID_HOME', 'E:/Android/Sdk' if os.name == 'nt' else '/opt/android-sdk')) / 'platforms/android-37.0/android.jar'
     assert android.exists(), android
     classpath = [android, stdlib, annotations, coroutines]
     for group in CACHE.iterdir():
@@ -110,10 +110,12 @@ import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 @Composable internal fun rememberCouiPullRefresh(busy: Boolean, trigger: () -> Unit): Pair<Boolean, () -> Unit> = false to trigger
 @Composable internal fun styleStatusText(style: CouiVehicleStyle.Style): String = ""
 internal suspend fun syncCouiWidgetCar(context: Context, state: CouiState, provider: () -> CouiState) {}
+internal object CouiAccountRetention { fun vehicleKey(context: Context, vin: String): String? = null }
 object R { object string {
 ''' + '\n'.join('const val ' + key + ' = ' + str(index + 1) for index, key in enumerate(keys)) + '\n} }\n', encoding='utf-8')
     files = ['CouiModels.kt', 'CouiVehicleModelPage.kt', 'CouiVehicleModelPageStyle.kt', 'CouiVehicleRepo.kt',
-             'CouiVehicleArtStore.kt', *pure]
+             'CouiVehicleArtStore.kt', 'CouiVehicleAssetCache.kt', 'CouiVehicleAssetDiskCache.kt',
+             'CouiVehicleAssetValidation.kt', 'CouiVehicleModelAsset.kt', 'CouiVehicleModelBody.kt', *pure]
     run(compiler_args + ['-Xplugin=' + str(plugin), '-classpath', os.pathsep.join(map(str, classpath)),
                         '-d', str(temp / 'ui'), str(stubs)] + [str(SOURCE / name) for name in files] +
         [str(ROOT / 'test/CouiKotlinHttpLogStub.java'), str(SOURCE / 'NetworkHttp.java')])

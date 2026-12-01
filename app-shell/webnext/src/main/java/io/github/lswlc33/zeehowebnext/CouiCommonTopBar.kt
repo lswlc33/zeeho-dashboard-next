@@ -206,7 +206,6 @@ internal fun CouiTopBarMessageSheet(
 ) {
     val scope = rememberCoroutineScope()
     val inbox = LocalCouiMessageInbox.current ?: rememberCouiMessageInbox(repository, state)
-    val market = LocalCouiMarketInbox.current
     val identity = state.messageReadIdentity()
     val (_, markRead) = rememberCouiMessageReads(state)
     val session = remember(repository, identity, show) { CouiMessageReadSession(identity) }
@@ -228,7 +227,6 @@ internal fun CouiTopBarMessageSheet(
         if (!isCurrent() || allReadBusy) return
         allReadFeedback = null
         inbox.refresh()
-        market?.refresh()
     }
     LaunchedEffect(repository, show, identity) {
         if (show) refresh() else detailShown = false
@@ -261,7 +259,7 @@ internal fun CouiTopBarMessageSheet(
             IconButton(
                 onClick = { confirmReadAll = true },
                 enabled = isCurrent() && !allReadBusy && !inbox.markingRead &&
-                    (inbox.available || market?.available == true),
+                    inbox.available,
                 modifier = Modifier.semantics { contentDescription = label },
             ) {
                 if (allReadBusy || inbox.markingRead) CircularProgressIndicator(size = 24.dp)
@@ -341,7 +339,6 @@ internal fun CouiTopBarMessageSheet(
             Text(stringResource(R.string.cmi_end), style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.fillMaxWidth().padding(16.dp))
         }
-        CouiWallpaperRepliesSection()
     }
     CouiOverlayDialog(
         show = show && confirmReadAll,
@@ -357,13 +354,10 @@ internal fun CouiTopBarMessageSheet(
                     allReadBusy = true
                     allReadFeedback = null
                     try {
-                        // Both sources have independent readback; neither may mask the other's failure.
                         val vehicleOk = !inbox.available || inbox.markAllRead()
                         if (!isCurrent()) return@launch
-                        val marketOk = market?.let { !it.available || it.markAllRead() } ?: true
-                        if (!isCurrent()) return@launch
                         allReadFeedback = when {
-                            vehicleOk && marketOk -> R.string.cmi_read_all_verified
+                            vehicleOk -> R.string.cmi_read_all_verified
                             inbox.readAllResult == CouiMessageReadAllResult.FAILED -> R.string.cmi_read_all_failed
                             else -> R.string.cmi_read_all_unconfirmed
                         }

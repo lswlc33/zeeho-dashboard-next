@@ -31,9 +31,9 @@ import kotlinx.coroutines.launch
 
 internal val LocalCouiMarketInbox = staticCompositionLocalOf<CouiMarketInbox?> { null }
 
-/** 在 Dashboard 仅调用一次；与车辆、属主、原生上传凭据完全解耦。 */
+/** 只在车机壁纸页持有；离页或转后台时取消，账号身份与车辆属主独立。 */
 @Composable
-internal fun rememberCouiMarketInbox(repository: CouiRepository, foregroundOpen: Int = 0): CouiMarketInbox {
+internal fun rememberCouiMarketInbox(repository: CouiRepository, requestScope: CouiFeatureRequestScope): CouiMarketInbox {
     val context = LocalContext.current.applicationContext
     val state by repository.state.collectAsState()
     val preferences = remember(context) { context.getSharedPreferences("coui_ui", Context.MODE_PRIVATE) }
@@ -50,11 +50,11 @@ internal fun rememberCouiMarketInbox(repository: CouiRepository, foregroundOpen:
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val base = remember(configChange, foregroundOpen) { runCatching { couiMarketInboxBase(context) }.getOrNull() }
+    val base = remember(configChange, requestScope) { runCatching { couiMarketInboxBase(context) }.getOrNull() }
     val account = state.account
     val identity = listOf(base, configChange, account?.id, account?.userid, account?.token, state.accountEpoch, state.demo)
     val parentScope = rememberCoroutineScope()
-    val inbox = remember(repository, identity) {
+    val inbox = remember(repository, identity, requestScope) {
         val capturedEpoch = state.accountEpoch
         val capturedRevision = sourceRevision.get()
         val job = SupervisorJob(parentScope.coroutineContext[Job])
@@ -63,25 +63,25 @@ internal fun rememberCouiMarketInbox(repository: CouiRepository, foregroundOpen:
         val current: () -> Boolean = {
             val now = repository.state.value
             val selected = now.account
-            job.isActive && !now.demo && available && selected != null &&
+            job.isActive && requestScope.isActive && !now.demo && available && selected != null &&
                 selected.id == account?.id && selected.userid == account?.userid && selected.token == account?.token &&
                 now.accountEpoch == capturedEpoch && sourceRevision.get() == capturedRevision &&
                 runCatching { couiMarketInboxBase(context) }.getOrNull() == base
         }
         CouiMarketInbox(
             available = available,
-            transport = if (available && base != null) couiMarketInboxTransport(context, base, account!!.token, current) else null,
+            transport = if (available && base != null) couiMarketInboxTransport(context, base, account!!.token, current, requestScope) else null,
             scope = scope,
             isCurrent = current,
             initialError = if (available && base == null) CouiMarketInboxError.CONFIG else null,
         )
     }
     DisposableEffect(inbox) { onDispose { inbox.dispose() } }
-    LaunchedEffect(inbox, foregroundOpen) { inbox.refresh() }
+    LaunchedEffect(inbox, requestScope) { if (requestScope.isActive) inbox.refresh() }
     return inbox
 }
 
-/** 全局消息面板与市场旧入口使用同一组件、同一份账号收件箱状态。 */
+/** 壁纸功能页内部的回复列表，不参与全局消息与角标。 */
 @Composable
 internal fun CouiWallpaperRepliesSection() {
     val inbox = LocalCouiMarketInbox.current ?: return

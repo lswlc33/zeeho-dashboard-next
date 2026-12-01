@@ -20,6 +20,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,11 +52,17 @@ internal fun rememberCouiVehicleViewerSession(identity: Any?): CouiVehicleViewer
  * run on Main. Lazy/Pager detachment clears callbacks and pauses this same WebView; only a new
  * source, retry, account/vehicle owner or final owner disposal destroys it.
  */
-internal class CouiVehicleViewerSession(private val context: Context) {
+internal class CouiVehicleViewerSession(
+    private val context: Context,
+    private val loadingTimeoutMillis: Long = 180_000L,
+) {
     private data class Source(val url: String, val vin: String, val attempt: Int)
     private val closed = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pending: Job? = null
+    private var deadline: Job? = null
+    private var events: Channel<ModelStatus>? = null
+    private var eventConsumer: Job? = null
     private var source: Source? = null
     private var generation = 0L
     private var contentAlive = AtomicBoolean(false)
@@ -103,6 +111,16 @@ internal class CouiVehicleViewerSession(private val context: Context) {
         val expectedGeneration = generation
         val alive = AtomicBoolean(true)
         contentAlive = alive
+        // Native fallback also covers a silent bridge, a constructor failure and owner lookup stalls.
+        deadline = scope.launch {
+            delay(loadingTimeoutMillis)
+            if (!closed.get() && generation == expectedGeneration && alive.get() && status is ModelStatus.Loading) {
+                status = ModelStatus.Failed(ModelFailure.Timeout)
+                requests?.close()
+                events?.close()
+                platformLog?.error()
+            }
+        }
         // Retention lookup can fall back to disk. Never read it from composition/Main or gestures.
         pending = scope.launch {
             val captured = withContext(Dispatchers.IO) {
@@ -110,7 +128,7 @@ internal class CouiVehicleViewerSession(private val context: Context) {
                     CouiAccountRetention.vehicleKey(context, next.vin)
                 }.getOrNull()
             }
-            if (closed.get() || generation != expectedGeneration || !alive.get()) return@launch
+            if (closed.get() || generation != expectedGeneration || !alive.get() || status !is ModelStatus.Loading) return@launch
             if (captured == null) {
                 status = ModelStatus.Failed(ModelFailure.Model)
                 return@launch
@@ -143,28 +161,34 @@ internal class CouiVehicleViewerSession(private val context: Context) {
         requests = adapter
         val log = CouiPlatformWebViewLog("model_webview")
         platformLog = log
+        val queue = Channel<ModelStatus>(Channel.UNLIMITED)
+        events = queue
+        // A single consumer preserves bridge/error arrival order across suspended owner checks.
+        eventConsumer = scope.launch {
+            for (next in queue) {
+                val current = withContext(Dispatchers.IO) { guard() }
+                if (!current || closed.get() || generation != expectedGeneration || status !is ModelStatus.Loading) continue
+                status = next
+                when (next) {
+                    ModelStatus.Ready -> log.ready()
+                    is ModelStatus.Failed -> log.error()
+                    else -> Unit
+                }
+                if (next !is ModelStatus.Loading) { deadline?.cancel(); queue.close() }
+            }
+        }
         return try {
             factory(adapter) { next ->
-                // JS bridges and WebView error callbacks have different calling threads.
-                // Validate on IO, then publish only into this still-current generation on Main.
-                scope.launch {
-                    val current = withContext(Dispatchers.IO) { guard() }
-                    if (current && !closed.get() && generation == expectedGeneration) {
-                        if (!(status is ModelStatus.Ready && next is ModelStatus.Loading)) status = next
-                        when (next) {
-                            ModelStatus.Ready -> log.ready()
-                            is ModelStatus.Failed -> log.error()
-                            else -> Unit
-                        }
-                    }
-                }
+                queue.trySend(next)
             }.also { view = it; log.start(); applyRuntime() }
         } catch (error: Throwable) {
             adapter.close()
             requests = null
             log.stop()
             platformLog = null
-            status = ModelStatus.Failed(ModelFailure.Page)
+            deadline?.cancel()
+            queue.close()
+            if (status is ModelStatus.Loading) status = ModelStatus.Failed(ModelFailure.Page)
             throw error
         }
     }
@@ -217,6 +241,12 @@ internal class CouiVehicleViewerSession(private val context: Context) {
         authorized = false
         pending?.cancel()
         pending = null
+        deadline?.cancel()
+        deadline = null
+        events?.close()
+        events = null
+        eventConsumer?.cancel()
+        eventConsumer = null
         requests?.close()
         requests = null
         platformLog?.stop()

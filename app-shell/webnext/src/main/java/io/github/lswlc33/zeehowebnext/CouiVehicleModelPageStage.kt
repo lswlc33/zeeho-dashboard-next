@@ -569,16 +569,24 @@ internal fun modelViewerHtml(rawUrl: String): String {
             var report = function (value) {
               try { if (window.$BRIDGE_NAME && window.$BRIDGE_NAME.state) window.$BRIDGE_NAME.state(value); } catch (e) {}
             };
+            var settled = false, booted = false;
+            var finish = function (value) { if (settled) return; settled = true; report(value); };
+            // Arm before loading the external runtime, including a script that never calls onload.
+            setTimeout(function () { finish('error:timeout'); }, 180000);
+            window.__zeehoRendererFailed = function () { finish('renderer'); };
             window.__zeehoBoot = function () {
+              if (booted || settled) return;
+              booted = true;
+              try {
               var Viewer = window.customElements && window.customElements.get('model-viewer');
-              if (!Viewer) { report('noscript'); return; }
+              if (!Viewer) { finish('noscript'); return; }
               // Pin before element construction/src, otherwise decoder defaults can reach a CDN.
               Viewer.dracoDecoderLocation = '$BASE_URL' + 'vehicle-viewer/draco/1.5.6/';
               Viewer.ktx2TranscoderLocation = '$BASE_URL' + 'vehicle-viewer/basis/2021-04-15-ba1c3e4/';
               Viewer.meshoptDecoderLocation = '$BASE_URL' + 'vehicle-viewer/meshopt/0.18.1/meshopt_decoder.js';
               var probe = document.createElement('canvas');
               if (!window.WebGLRenderingContext || !(probe.getContext('webgl') || probe.getContext('experimental-webgl'))) {
-                report('nowebgl'); return;
+                finish('nowebgl'); return;
               }
               report('webgl');
               var mv = document.createElement('model-viewer');
@@ -598,16 +606,13 @@ internal fun modelViewerHtml(rawUrl: String): String {
                 mv.style.width = w + 'px'; mv.style.height = h + 'px';
               };
               fit(); window.addEventListener('resize', fit); setTimeout(fit, 200);
-              var settled = false;
-              var finish = function (value) { if (settled) return; settled = true; report(value); };
               mv.addEventListener('progress', function (event) {
                 if (settled) return;
                 var total = (event && event.detail && event.detail.totalProgress) || 0;
-                var pct = Math.round(total * 100);
+                var pct = Math.min(99, Math.max(0, Math.floor(total * 100)));
                 if (pct > 0) report('progress:' + pct);
               });
-              setTimeout(function () { if (!settled && !mv.loaded) finish('error:timeout'); }, 180000);
-              mv.addEventListener('load', function () { settled = true; fit(); report('ready'); });
+              mv.addEventListener('load', function () { if (settled) return; fit(); finish('ready'); });
               mv.addEventListener('error', function (event) {
                 var detail = (event && event.detail) || {};
                 finish('error:' + (detail.type || mv.error || 'load'));
@@ -615,12 +620,13 @@ internal fun modelViewerHtml(rawUrl: String): String {
               mv.setAttribute('src', "$src");
               document.body.appendChild(mv);
               if (!(mv instanceof Viewer)) finish('notupgraded');
-              else report('script');
+              else if (!settled) report('script');
+              } catch (e) { finish('renderer'); }
             };
           })();
         </script>
         <script src="$MODEL_VIEWER_SCRIPT" onload="window.__zeehoBoot()"
-          onerror="try{window.$BRIDGE_NAME.state('renderer')}catch(e){}"></script>
+          onerror="window.__zeehoRendererFailed()"></script>
         </body></html>
     """.trimIndent()
 }
@@ -628,8 +634,7 @@ internal fun modelViewerHtml(rawUrl: String): String {
 /** 把 JS 侧事件串转成状态；进度事件只用于确认「还在加载」，不单独占一档。 */
 internal fun parseModelEvent(value: String): ModelStatus = when {
     value == "ready" -> ModelStatus.Ready
-    // 进度 100% 就是就绪：不同型号/构建的事件顺序不一定先 load 再 progress。
-    value == "progress:100" -> ModelStatus.Ready
+    // Download completion is not renderer completion: only the load event may report Ready.
     value.startsWith("progress:") -> ModelStatus.Loading
     // webgl / script 是阶段性探针，都还在加载路上。
     value == "webgl" || value == "script" -> ModelStatus.Loading

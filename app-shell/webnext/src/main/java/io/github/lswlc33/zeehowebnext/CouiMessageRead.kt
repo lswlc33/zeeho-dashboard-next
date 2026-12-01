@@ -28,10 +28,8 @@ internal fun confirmedVehicleUnreadCount(
     return remaining.takeIf { readIds.all { it in observed } }
 }
 
-/** A partial source is not a confirmed total, including a wallpaper inbox still loading. */
-internal fun messageUnreadTotal(vehicle: Int?, wallpaper: Int?): Int? =
-    if (vehicle == null || wallpaper == null || vehicle < 0 || wallpaper < 0) null
-    else (vehicle.toLong() + wallpaper).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+/** Global messages and badges only describe the vehicle inbox. */
+internal fun messageUnreadTotal(vehicle: Int?): Int? = vehicle?.takeIf { it >= 0 }
 
 /** 账号与车辆分开捕获；切走再切回也不能接收旧面板的请求或关闭回调。 */
 internal fun CouiState.messageReadIdentity(): List<Any> = listOf(
@@ -111,7 +109,5 @@ internal fun couiVisibleMessageUnread(
             list.optJSONArray("list")?.couiObjects().orEmpty(), read, complete = false,
         )
     }
-    val market = LocalCouiMarketInbox.current
-    val wallpaper = if (market == null || !market.available) 0 else market.unreadCount.takeIf { market.loaded }
-    return messageUnreadTotal(vehicle, wallpaper)
+    return messageUnreadTotal(vehicle)
 }

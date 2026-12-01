@@ -87,6 +87,10 @@ fun main(args: Array<String>) {
         val failRoot=folder(); val failing=VehicleAssetDiskCache(failRoot,{throw IllegalStateException("synthetic")})
         check(failing.file(imageUrl,VehicleAssetKind.Image)==null && failRoot.listFiles().orEmpty().isEmpty())
         println("MIME, framing-length, unknown-length oversize, transport failure leave no cache: OK")
+        val boundedStart = System.nanoTime()
+        val bounded = CouiVehicleAssetCache.withDeadline(40) { Thread.sleep(2_000); File("unreachable") }
+        check(bounded == null && (System.nanoTime() - boundedStart) / 1_000_000 < 1_000) { "total deadline must bound blocked transport and DNS" }
+        println("Total deadline includes a blocked transport: OK")
 
         val pool=Executors.newFixedThreadPool(8)
         try {

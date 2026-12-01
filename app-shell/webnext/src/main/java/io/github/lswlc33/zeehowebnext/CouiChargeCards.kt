@@ -88,7 +88,7 @@ internal fun readChargeLedger(context: android.content.Context, captured: Native
     root.optJSONObject("current")?.takeIf { it.optJSONArray("pts") != null }?.let { rows += it }
     for (key in listOf("sessions", "segments")) {
         val array = root.optJSONArray(key) ?: continue
-        for (index in 0 until minOf(array.length(), 100)) {
+        for (index in 0 until array.length()) {
             array.optJSONObject(index)?.takeIf { it.optJSONArray("pts") != null }?.let { rows += it }
         }
     }
@@ -122,11 +122,23 @@ private fun chargeSessionOf(row: JSONObject): ChargeSession? {
         ended = row.optBoolean("ended", true),
         socStart = socOf(points.firstOrNull()),
         socEnd = socOf(points.lastOrNull()),
-        minutes = ((max(to, from) - from) / 60000.0).takeIf { it > 0 },
+        minutes = chargeDurationMinutes(row),
         points = points,
         truncated = row.optBoolean("truncated") || pts.length() > 2000,
         rangeCycle = couiRangeCycle(row, points, row.optBoolean("truncated") || pts.length() > 2000),
     )
+}
+
+/** Prefer a reported duration; ledger stop polling can lag behind the last charging sample. */
+internal fun chargeDurationMinutes(row: JSONObject): Double? {
+    historyNumber(row.opt("durMin"))?.takeIf { it >= 0 }?.let { return it }
+    val points = row.optJSONArray("pts") ?: return null
+    val ordered = (0 until points.length()).mapNotNull(points::optJSONObject)
+        .mapNotNull { p -> historyNumber(p.opt("t"))?.takeIf { it in 946_684_800_000.0..4_102_444_800_000.0 }?.let { it to p } }
+        .sortedBy { it.first }
+    if (ordered.isEmpty()) return null
+    historyNumber(ordered.last().second.opt("cf"))?.takeIf { it >= 0 }?.let { return it }
+    return ((ordered.last().first - ordered.first().first) / 60000.0).takeIf { it > 0 }
 }
 
 /** 充电外推结果（照 chargelog.js 的 fit：最近 60 分钟、至少 3 条、跨度 ≥ 4 分钟）。 */
@@ -152,15 +164,31 @@ private const val ETA_MAX_GAP_MS = 5 * 60_000L
  * 最后一条采样超过 5 分钟也判为过期；近 12 小时算不出来的不给钟点。
  */
 internal fun chargeEta(points: List<JSONObject>, nowMs: Long = System.currentTimeMillis()): ChargeEta? {
-    val series = points.mapNotNull { p ->
-        val t = historyNumber(p.opt("t"))?.toLong() ?: return@mapNotNull null
-        val soc = p.optInt("soc", -1).takeIf { it in 0..100 } ?: return@mapNotNull null
-        t to soc.toDouble()
-    }.sortedBy { it.first }
-    if (series.size < 3 || nowMs - series.last().first > ETA_MAX_GAP_MS) return null
+    val samples = points.mapNotNull { p ->
+        val t = historyNumber(p.opt("t"))?.takeIf { it > 0 && it <= nowMs }?.toLong() ?: return@mapNotNull null
+        Triple(t, p.optInt("soc", -1).takeIf { it in 0..100 }?.toDouble(), p)
+    }.sortedBy { it.first }.distinctBy { it.first }
+    if (samples.isEmpty() || nowMs - samples.last().first > ETA_MAX_GAP_MS) return null
+    var start = 0
+    for (i in samples.indices) {
+        val sample = samples[i]
+        val soc = sample.second
+        if (soc == null) { start = i + 1; continue }
+        if (i == 0) continue
+        val previous = samples[i - 1]
+        val previousSoc = previous.second
+        val cf = historyNumber(sample.third.opt("cf"))?.takeIf { it >= 0 }
+        val previousCf = historyNumber(previous.third.opt("cf"))?.takeIf { it >= 0 }
+        if (sample.third.optBoolean("gap") || sample.third.optBoolean("healthGap") ||
+            sample.first - previous.first > ETA_MAX_GAP_MS || previousSoc == null ||
+            soc < previousSoc || cf != null && previousCf != null && cf < previousCf) start = i
+    }
+    val series = samples.drop(start).mapNotNull { p -> p.second?.let { p.first to it } }
+    if (series.size < 3) return null
     val xEnd = series.last().first
-    // 只看最近一条缺测之后的连续段：跨缺口的斜率不是真实充电速度。
-    val window = series.filter { it.first >= xEnd - (ETA_WINDOW_MIN * 60_000).toLong() }.takeIf { it.size >= 3 } ?: series
+    // A sparse recent window must not fall back across a gap into an older charging session.
+    val window = series.filter { it.first >= xEnd - (ETA_WINDOW_MIN * 60_000).toLong() }
+    if (window.size < 3) return null
     val spanMin = (window.last().first - window.first().first) / 60000.0
     if (spanMin < ETA_MIN_SPAN_MIN) return null
     val n = window.size
@@ -180,7 +208,7 @@ internal fun chargeEta(points: List<JSONObject>, nowMs: Long = System.currentTim
     return ChargeEta(
         ratePerHour = slope * 60,
         etaMinutes = etaMin,
-        atMs = etaMin?.takeIf { it <= ETA_MAX_MINUTES }?.let { nowMs + (it * 60_000).toLong() },
+        atMs = etaMin?.takeIf { it <= ETA_MAX_MINUTES }?.let { xEnd + (it * 60_000).toLong() },
         stalled = slope <= ETA_MIN_SLOPE,
         samples = n,
         spanMinutes = spanMin,

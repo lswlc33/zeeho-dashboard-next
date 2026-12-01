@@ -30,8 +30,8 @@
     <string name="vm_no_image">Image not provided or failed to load</string>
     <string name="vm_url_3d">3D model URL</string>
     <string name="vm_note">Styles apply only in this app and do not change the vehicle. Presets and custom assets are stored on this phone per vehicle and are not uploaded.</string>
-    <string name="vm_repo_title">Model repository</string><string name="vm_repo_loading">Loading repository list…</string><string name="vm_repo_failed">Repository unreachable: %1$s</string><string name="vm_repo_empty">The repository list is empty</string><string name="vm_repo_current">In use</string><string name="vm_repo_none">Default vehicle style (no preset selected)</string><string name="vm_repo_hint">The list comes from the public model repository (same one the web version uses); the official source is tried first, then mirrors.</string><string name="vm_repo_unavailable">Could not load the model repository list; check the network and retry</string>
-    <string name="vm_repo_probing">Probing repository asset URLs…</string><string name="vm_repo_in_use">Using repository model: %1$s</string>
+    <string name="vm_repo_title">Model repository</string><string name="vm_repo_loading">Loading repository list…</string><string name="vm_repo_failed">Repository unreachable: %1$s</string><string name="vm_repo_empty">The repository list is empty</string><string name="vm_repo_current">In use</string><string name="vm_repo_none">Default vehicle style (no preset selected)</string><string name="vm_repo_hint">The list comes from the public model repository (same as the web version); 3D assets are fully validated from the official source first, then mirrors; pictures keep repository order.</string><string name="vm_repo_unavailable">Could not load the model repository list; check the network and retry</string>
+    <string name="vm_repo_probing">Downloading and validating asset…</string><string name="vm_repo_in_use">Selected repository model: %1$s</string>
     <string name="vm_custom_title">Local custom asset</string><string name="vm_custom_pick">Choose a local file</string><string name="vm_custom_none">No custom assets yet. Using the default style or a preset.</string><string name="vm_custom_clear">Remove custom asset</string><string name="vm_custom_invalid">This file cannot be used as a vehicle asset (3D needs a standard GLB; images must be PNG/JPG/WebP and within the size limit)</string><string name="vm_custom_hint_3d">Stored on this phone per vehicle and never uploaded. GLB only, up to 60 MB.</string><string name="vm_custom_hint_pic">Stored on this phone per vehicle and never uploaded. PNG, JPG, or WebP, up to 8 MB.</string>
     <string name="vm_official_type">Vehicle model</string>
     <string name="vm_missing_bad_url">Not provided (URL unusable)</string>
@@ -56,6 +56,6 @@
     <string name="vm_custom_repick">Choose another file</string>
     <string name="vm_custom_saving">Saving file…</string>
     <string name="vm_custom_pick_failed">This file was not saved</string>
-    <string name="vm_repo_probe_failed">None of the candidate URLs for this asset respond; pick another one or retry later</string>
+    <string name="vm_repo_probe_failed">No candidate could be downloaded or validated; pick another one or retry later</string>
     <string name="vm_repo_bg_note">Repo assets may have a white background, which looks different from the official transparent art in dark mode.</string>
 </resources>

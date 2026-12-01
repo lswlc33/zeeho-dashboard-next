@@ -16,12 +16,12 @@ function artifact(group,name,version,suffix='.jar') {
   if(file.endsWith(suffix))return path.join(directory,hash,file);
  throw Error('Missing cached artifact: '+group+':'+name+':'+version);
 }
-const java=path.join(process.env.JAVA_HOME||'E:/Java/jdk-21.0.12.1+1','bin',process.platform==='win32'?'java.exe':'java');
+const java=path.join(process.env.JAVA_HOME||(process.platform==='win32'?'E:/Java/jdk-21.0.12.1+1':'/usr/lib/jvm/java-21-openjdk-arm64'),'bin',process.platform==='win32'?'java.exe':'java');
 assert.ok(existsSync(java),'Missing local JDK: '+java);
 const std=artifact('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
 const annotations=artifact('org.jetbrains','annotations','23.0.0');
 const coroutines=artifact('org.jetbrains.kotlinx','kotlinx-coroutines-core-jvm','1.11.0');
-const coroutinesTest=artifact('org.jetbrains.kotlinx','kotlinx-coroutines-test-jvm','1.11.0');
+// Local dispatcher boundary avoids requiring an uncached coroutines-test dependency.
 const compiler=[artifact('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.4.20'),std,annotations,
  artifact('org.jetbrains.kotlin','kotlin-script-runtime','2.4.20'),artifact('org.jetbrains.kotlin','kotlin-reflect','1.6.10'),coroutines].join(path.delimiter);
 const temp=mkdtempSync(path.join(tmpdir(),'coui-vehicle-viewer-session-'));
@@ -46,24 +46,42 @@ const boundaries={
 
 try {
  const real=process.argv.includes('--compile-real');
- let files,classpath=[std,annotations,coroutines,coroutinesTest],extra=[];
+ let files,classpath=[std,annotations,coroutines],extra=[];
  if(real) {
-  const platformCandidates=[process.env.ANDROID_HOME,process.env.ANDROID_SDK_ROOT,'E:/Android/Sdk','E:/Android/Sdk/cmdline-tools/latest/bin/AndroidSdk'].filter(Boolean)
+  const platformCandidates=[process.env.ANDROID_HOME,process.env.ANDROID_SDK_ROOT,'/opt/android-sdk','E:/Android/Sdk','E:/Android/Sdk/cmdline-tools/latest/bin/AndroidSdk'].filter(Boolean)
    .flatMap(base=>{const platforms=path.join(base,'platforms');return existsSync(platforms)?readdirSync(platforms).filter(name=>name.startsWith('android-')).sort((a,b)=>b.localeCompare(a,'en',{numeric:true})).map(name=>path.join(platforms,name,'android.jar')):[]});
   const android=platformCandidates.find(existsSync);assert.ok(android,'Missing cached Android platform jar');classpath.push(android);
   const jar=path.join(path.dirname(java),process.platform==='win32'?'jar.exe':'jar');
   for(const [group,name,version] of [
    ['androidx.compose.runtime','runtime-android','1.11.2'],['androidx.compose.ui','ui-android','1.11.2'],
    ['androidx.compose.ui','ui-unit-android','1.11.2'],['androidx.compose.ui','ui-geometry-android','1.11.2'],
-   ['androidx.lifecycle','lifecycle-runtime-android','2.11.0'],['androidx.lifecycle','lifecycle-runtime-compose-android','2.11.0']]) {
+   ['androidx.lifecycle','lifecycle-runtime-android','2.10.0'],['androidx.lifecycle','lifecycle-runtime-compose-android','2.10.0']]) {
    const archive=artifact(group,name,version,'.aar'),directory=path.join(temp,name);mkdirSync(directory);
    const result=spawnSync(jar,['xf',archive,'classes.jar'],{cwd:directory,encoding:'utf8',timeout:10000});
    assert.equal(result.status,0,result.stderr);classpath.push(path.join(directory,'classes.jar'));
   }
-  classpath.push(artifact('androidx.lifecycle','lifecycle-common-jvm','2.11.0'));
+  classpath.push(artifact('androidx.lifecycle','lifecycle-common-jvm','2.10.0'));
   extra=['-Xplugin='+artifact('org.jetbrains.kotlin','kotlin-compose-compiler-plugin-embeddable','2.4.20')];
   files=[['AppBoundary.kt',boundaries['AppBoundary.kt']]];
  } else files=Object.entries(boundaries);
+ if(!real) files.push(['ContractMain.kt',`@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+package kotlinx.coroutines.test
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.internal.MainDispatcherFactory
+private object ContractMain: MainCoroutineDispatcher() {
+ lateinit var target: CoroutineDispatcher
+ override val immediate:MainCoroutineDispatcher get()=this
+ override fun isDispatchNeeded(context:CoroutineContext)=target.isDispatchNeeded(context)
+ override fun dispatch(context:CoroutineContext,block:Runnable)=target.dispatch(context,block)
+}
+class ContractMainFactory: MainDispatcherFactory {
+ override val loadPriority:Int get()=Int.MAX_VALUE
+ override fun createDispatcher(allFactories:List<MainDispatcherFactory>):MainCoroutineDispatcher=ContractMain
+}
+fun Dispatchers.setMain(dispatcher:CoroutineDispatcher){ContractMain.target=dispatcher}
+fun Dispatchers.resetMain(){}
+`]);
  const boundaryFiles=files.map(([name,text])=>{const file=path.join(temp,name);writeFileSync(file,text);return file});
  const stage=readFileSync(path.join(source,'CouiVehicleModelPageStage.kt'),'utf8');
  const htmlSource=path.join(temp,'Html.kt');writeFileSync(htmlSource,'package io.github.lswlc33.zeehowebnext\n'+stage.slice(stage.indexOf('private const val BRIDGE_NAME')));
@@ -72,7 +90,8 @@ try {
  const cp=classpath.join(path.delimiter);
  run(['-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17',...extra,'-classpath',cp,'-d',classes,
   ...boundaryFiles,path.join(source,'CouiVehicleViewerSession.kt'),htmlSource,exportSource,...contracts],'Production viewer compile');
- if(real) console.log('PASS production viewer session + HTML compile with Android, Compose 1.11.2, lifecycle 2.11.0 APIs (not device acceptance)');
+ if(!real){const services=path.join(classes,'META-INF/services');mkdirSync(services,{recursive:true});writeFileSync(path.join(services,'kotlinx.coroutines.internal.MainDispatcherFactory'),'kotlinx.coroutines.test.ContractMainFactory');}
+  if(real) console.log('PASS production viewer session + HTML compile with Android, Compose 1.11.2, lifecycle 2.10.0 APIs (not device acceptance)');
  else {
   process.stdout.write(run(['-cp',[classes,...classpath].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiVehicleViewerSessionContractKt'],'Session lifecycle contract'));
   const signed='https://models.example.org/vehicle/synthetic.gltf?signature=fixture&x="</script><script>fixture</script>';

@@ -15,9 +15,7 @@ const sheet=text.slice(text.indexOf('internal fun CouiTopBarMessageSheet('),text
 assert.match(sheet,/startAction = \{[\s\S]*?IconButton\([\s\S]*?contentDescription = label[\s\S]*?COUIIcons.Basic.Check/);
 assert.match(sheet,/show = show && confirmReadAll/);
 assert.match(sheet,/inbox.markAllRead\(\)/);
-assert.match(sheet,/it.markAllRead\(\)/);
-assert.match(sheet,/market\?\.refresh\(\)/);
-assert.match(sheet,/CouiWallpaperRepliesSection\(\)/);
+assert.doesNotMatch(sheet,/LocalCouiMarketInbox|market\?\.|CouiWallpaperRepliesSection/);
 assert.match(sheet,/scrollState = scroll/);
 assert.match(sheet,/snapshotFlow[\s\S]*?scroll.value >= scroll.maxValue[\s\S]*?inbox.loadMore\(\)/);
 assert.match(sheet,/onDispose \{ session.close/);
@@ -36,7 +34,7 @@ assert.match(text,/unread != null && unread > 0/);
 assert.match(home,/colors.primary[\s\S]*?colors.onPrimary/);
 assert.match(text,/background\(COUITheme.colorScheme.primary\)[\s\S]*?color = COUITheme.colorScheme.onPrimary/);
 assert.doesNotMatch(text,/BadgeDefaults/);
-assert.match(reads,/market.unreadCount.takeIf \{ market.loaded \}/);
+assert.doesNotMatch(reads,/LocalCouiMarketInbox|market.unreadCount/);
 assert.match(inbox,/controller.reconcileUnread\(\)/);
 assert.match(inbox,/evidenceComplete = !pages.hasMore && !pages.repeatedPage/);
 assert.match(home,/var messageSheet by remember\(repository\) \{ mutableStateOf\(false\) \}/);
@@ -100,7 +98,7 @@ try {
  run(compile.command,[...compileArgs,...['CouiMessageRead.kt','CouiMessagePaging.kt','CouiMessageInbox.kt'].map(f=>path.join(source,f)),compose,local,market,path.join(root,'test/CouiMessageInboxContract.kt')]);
  const entry=runJvm.args.indexOf('io.github.lswlc33.zeehowebnext.CouiAccountNameContractKt');
  run(runJvm.command,[...runJvm.args.slice(0,entry),'io.github.lswlc33.zeehowebnext.CouiMessageInboxContractKt']);
- console.log('PASS message sheet contract: shared confirmed vehicle+wallpaper total, primary/onPrimary badges, hidden-prefetch ledger guard, pending and bilingual feedback, explicit sheet open, confirm/readback and bottom append');
+ console.log('PASS message sheet contract: confirmed vehicle-only total, primary/onPrimary badges, hidden-prefetch ledger guard, pending and bilingual feedback, explicit sheet open, confirm/readback and bottom append');
 } finally {
  if(prepared)rmSync(prepared.temp,{recursive:true,force:true});
  rmSync(scratch,{recursive:true,force:true});

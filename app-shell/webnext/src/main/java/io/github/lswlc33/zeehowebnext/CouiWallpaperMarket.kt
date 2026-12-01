@@ -219,8 +219,11 @@ private typealias MarketFrame = WallpaperIdentity
 // 市场客户端（阻塞实现；调用点自己切 Dispatchers.IO）
 // ---------------------------------------------------------------------------
 
-private class MarketApi(context: Context, private val isCurrent: () -> Boolean) {
-    private fun checkMutation() { if (!isCurrent() || Thread.currentThread().isInterrupted) throw CancellationException("STALE_WALLPAPER_MARKET") }
+private class MarketApi(context: Context, private val requestScope: CouiFeatureRequestScope, private val isCurrent: () -> Boolean) {
+    private fun checkMutation() {
+        requestScope.checkCurrent()
+        if (!isCurrent() || Thread.currentThread().isInterrupted) throw CancellationException("STALE_WALLPAPER_MARKET")
+    }
     private val app = context.applicationContext
     private val sessions = LinkedHashMap<String, String>()
     private val expiries = HashMap<String, Long>()
@@ -245,6 +248,11 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
         val reply = send(base, "/config", "GET", null, 64 * 1024, null, null)
         if (reply.status !in 200..299) throw MarketError(reply.status, marketServerError(reply.body))
         return runCatching { JSONObject(marketText(reply.body)) }.getOrElse { throw MarketError(reply.status) }
+    }
+
+    fun image(url: String): ByteArray? {
+        val reply = send(url, "", "GET", null, 3 * 1024 * 1024, null, null)
+        return reply.body.takeIf { reply.status == 200 && it.isNotEmpty() }
     }
 
     /**
@@ -368,11 +376,13 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
     private fun checkId(id: String): String = id.takeIf { it.matches(Regex(MARKET_ID)) } ?: throw MarketHalt(R.string.mk_err_request)
 
     private fun request(base: String, path: String, method: String, body: ByteArray?, limit: Int, token: String): JSONObject {
+        checkMutation()
         val ticket = session(base, token)
         var reply = send(base, path, method, body, limit, ticket, null)
         // 401 = 服务端作废票据；只读请求重新核验一次，写操作绝不重放。
         var answered = reply
         if (reply.status == 401 && method == "GET") {
+            checkMutation()
             forget(base, token)
             answered = send(base, path, method, body, limit, session(base, token), null)
             if (answered.status == 401) forget(base, token)
@@ -383,11 +393,13 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
             checkMutation()
             if (json.opt("data") == false || json.opt("ok") == false) throw MarketError(answered.status, marketServerError(answered.body))
         }
+        checkMutation()
         return json
     }
 
     /** 会话票据：同一 (base, token) 缓存到 expiresAt，不足 30 秒余量就重新核验。 */
     private fun session(base: String, token: String): String {
+        checkMutation()
         val key = base + "\n" + token
         synchronized(sessions) {
             val hit = sessions[key]
@@ -401,7 +413,9 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
         if (ticket.length !in 20..1024 || ticket.any { it.code < 33 || it.code > 126 }) throw MarketError(reply.status)
         val expires = json.optLong("expiresAt", 0L).takeIf { it > System.currentTimeMillis() + 30_000L }
             ?: (System.currentTimeMillis() + MARKET_SESSION_TTL_MS)
+        checkMutation()
         synchronized(sessions) {
+            checkMutation()
             if (sessions.size >= 8) {
                 val oldest = sessions.keys.firstOrNull()
                 if (oldest != null) { sessions.remove(oldest); expiries.remove(oldest) }
@@ -449,7 +463,10 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
             throw MarketConfigError()
         var connection: HttpURLConnection? = null
         try {
-            connection = NetworkHttp.open(url, "wallpaper_market").apply {
+            checkMutation()
+            connection = NetworkHttp.open(url, "wallpaper_market")
+            requestScope.attach(connection)
+            connection.apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
                 readTimeout = 60000
@@ -461,6 +478,7 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
                 doOutput = true
                 setFixedLengthStreamingMode(body.size)
             }
+            checkMutation()
             connection.outputStream.use { output ->
                 var offset = 0
                 while (offset < body.size) {
@@ -469,25 +487,31 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
                     output.write(body, offset, count); offset += count
                 }
             }
+            checkMutation()
             val status = connection.responseCode
+            checkMutation()
             val output = java.io.ByteArrayOutputStream()
             (if (status >= 400) connection.errorStream else connection.inputStream)?.use { input ->
                 val buffer = ByteArray(8192)
                 while (true) {
+                    checkMutation()
                     val count = input.read(buffer)
+                    checkMutation()
                     if (count < 0) break
                     if (output.size() + count > MARKET_JSON_LIMIT) throw MarketError(status)
                     output.write(buffer, 0, count)
                 }
             }
             if (status == 401) forget(base, token)
+            checkMutation()
             return Reply(status, output.toByteArray())
         } catch (failure: MarketError) {
             throw failure
         } catch (_: java.io.IOException) {
+            checkMutation()
             throw MarketError(0, "")
         } finally {
-            connection?.disconnect()
+            connection?.let(requestScope::release)
         }
     }
 
@@ -500,13 +524,16 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
         ticket: String?,
         bearer: String?,
     ): Reply {
-        if (method != "GET") checkMutation()
+        checkMutation()
         val url = try { URL(base + path) } catch (_: Exception) { throw MarketConfigError() }
         if (url.protocol != "https" || url.userInfo != null || (url.port != -1 && url.port != 443) || !url.host.orEmpty().contains('.'))
             throw MarketConfigError()
         var connection: HttpURLConnection? = null
         try {
-            connection = NetworkHttp.open(url, "wallpaper_market").apply {
+            checkMutation()
+            connection = NetworkHttp.open(url, "wallpaper_market")
+            requestScope.attach(connection)
+            connection.apply {
                 requestMethod = method
                 connectTimeout = 8000
                 readTimeout = 16000
@@ -522,25 +549,31 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
                 connection.setFixedLengthStreamingMode(body.size)
                 connection.outputStream.use { it.write(body) }
             }
-            if (method != "GET") checkMutation()
+            checkMutation()
+            checkMutation()
             val status = connection.responseCode
+            checkMutation()
             val output = ByteArrayOutputStream()
             (if (status >= 400) connection.errorStream else connection.inputStream)?.use { input ->
                 val buffer = ByteArray(8192)
                 while (true) {
+                    checkMutation()
                     val count = input.read(buffer)
+                    checkMutation()
                     if (count < 0) break
                     if (output.size() + count > limit) throw MarketError(status)
                     output.write(buffer, 0, count)
                 }
             }
+            checkMutation()
             return Reply(status, output.toByteArray())
         } catch (failure: MarketError) {
             throw failure
         } catch (_: IOException) {
+            checkMutation()
             throw MarketError(0, "")
         } finally {
-            connection?.disconnect()
+            connection?.let(requestScope::release)
         }
     }
 
@@ -555,16 +588,18 @@ private class MarketApi(context: Context, private val isCurrent: () -> Boolean) 
 private fun marketText(body: ByteArray): String = String(body, StandardCharsets.UTF_8)
 
 /** 仅暴露收件箱所需的窄边界，不将市场的车辆上传类型或会话暴露出去。 */
-internal fun couiMarketInboxBase(context: Context): String = MarketApi(context) { false }.base()
+internal fun couiMarketInboxBase(context: Context): String = MarketApi(context, CouiFeatureRequestScope { false }) { false }.base()
 
 internal fun couiMarketInboxTransport(
     context: Context,
     base: String,
     token: String,
     isCurrent: () -> Boolean,
+    requestScope: CouiFeatureRequestScope,
 ): CouiMarketInboxTransport {
-    val api = MarketApi(context, isCurrent)
+    val api = MarketApi(context, requestScope, isCurrent)
     fun checkCurrent() {
+        requestScope.checkCurrent()
         if (!isCurrent()) throw CancellationException("STALE_MARKET_INBOX")
     }
     return object : CouiMarketInboxTransport {
@@ -984,28 +1019,32 @@ private class MarketUi {
  * 商城不是独立页面；所以这里只输出内容，顶栏与页签由 `CouiWallpaperPage` 统一持有。
  */
 @Composable
-fun CouiWallpaperMarketTab(
+internal fun CouiWallpaperMarketTab(
     repository: CouiRepository,
+    requestScope: CouiFeatureRequestScope,
     onSwitchTab: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenExperimental: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val pageRequests = remember(requestScope) { requestScope.child() }
+    androidx.compose.runtime.DisposableEffect(pageRequests) { onDispose { pageRequests.close() } }
     val state by repository.state.collectAsState()
     val replyInbox = LocalCouiMarketInbox.current
     var repliesOpen by remember(state.account?.id, state.accountEpoch) { mutableStateOf(false) }
     val nativeSession = rememberWallpaperSession(state)
     val vehicleIdentity = listOf(state.account, state.vehicle?.ownerAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch, nativeSession?.epoch, nativeSession?.vehicleEpoch)
-    val ui = remember(vehicleIdentity) { MarketUi() }
+    val ui = remember(vehicleIdentity, pageRequests) { MarketUi() }
     val parentScope = rememberCoroutineScope()
-    val scope = remember(vehicleIdentity) { kotlinx.coroutines.CoroutineScope(parentScope.coroutineContext + kotlinx.coroutines.SupervisorJob(parentScope.coroutineContext[kotlinx.coroutines.Job])) }
+    val scope = remember(vehicleIdentity, pageRequests) { kotlinx.coroutines.CoroutineScope(parentScope.coroutineContext + kotlinx.coroutines.SupervisorJob(parentScope.coroutineContext[kotlinx.coroutines.Job])) }
     androidx.compose.runtime.DisposableEffect(scope) { onDispose { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel() } }
-    val api = remember(vehicleIdentity, state.accountEpoch, state.vehicleEpoch) {
+    val api = remember(vehicleIdentity, state.accountEpoch, state.vehicleEpoch, pageRequests) {
         val captured = state
-        MarketApi(context.applicationContext) {
+        MarketApi(context.applicationContext, pageRequests) {
             val now = repository.state.value
-            !now.demo && now.account != null && now.account == captured.account &&
+            scope.coroutineContext[kotlinx.coroutines.Job]?.isActive == true && pageRequests.isActive &&
+                !now.demo && now.account != null && now.account == captured.account &&
                 now.selectedVin == captured.selectedVin && now.vehicle?.ownerAccountId == captured.vehicle?.ownerAccountId &&
                 now.accountEpoch == captured.accountEpoch && now.vehicleEpoch == captured.vehicleEpoch &&
                 (nativeSession?.let { NativeStore.receiptState(it) == 1 } ?: (now.vehicle == null))
@@ -1353,7 +1392,7 @@ fun CouiWallpaperMarketTab(
 
     // ---- 取数 ----
     // 列表：身份 / 筛选变化时重取；翻页由 loadMoreItems 追加。
-    LaunchedEffect(identity, vehicleIdentity, ui.filter, ui.reload) {
+    LaunchedEffect(identity, vehicleIdentity, pageRequests, ui.filter, ui.reload) {
         val filter = ui.filter
         if (identity.isEmpty()) {
             ui.items = emptyList(); ui.next = null; ui.loaded = false; ui.loading = false
@@ -1375,7 +1414,7 @@ fun CouiWallpaperMarketTab(
     }
 
     // 详情 + 首页评论：打开卡片或手动重试时触发；评论的「更多」由 loadMoreComments 追加。
-    LaunchedEffect(identity, vehicleIdentity, ui.selected?.id, ui.detailReload) {
+    LaunchedEffect(identity, vehicleIdentity, pageRequests, ui.selected?.id, ui.detailReload) {
         val item = ui.selected ?: return@LaunchedEffect
         if (identity.isEmpty()) return@LaunchedEffect
         ui.detailLoading = true; ui.detailError = ""; ui.detail = item
@@ -1498,7 +1537,7 @@ fun CouiWallpaperMarketTab(
                 title = preview?.name,
                 onDismissRequest = { ui.preview = null },
                 customContent = {
-                    if (preview != null) MarketInstrumentPreview(preview, Modifier.padding(horizontal = 16.dp))
+                    if (preview != null) MarketInstrumentPreview(preview, pageRequests, Modifier.padding(horizontal = 16.dp))
                 },
             ) {
                 DialogButtonBar(negative = null,
@@ -1616,6 +1655,7 @@ fun CouiWallpaperMarketTab(
                 onDismiss = { ui.selected = null; ui.detail = null; ui.message = "" },
             ) {
                 if (currentDetail != null) MarketDetailContent(
+                    requestScope = pageRequests,
                     item = currentDetail,
                     detailLoading = ui.detailLoading,
                     detailError = ui.detailError,
@@ -1709,6 +1749,7 @@ fun CouiWallpaperMarketTab(
                 ) {
                     trio.forEach { entry ->
                         MarketCard(
+                            requestScope = pageRequests,
                             item = entry,
                             downloads = marketCountText(context, entry.downloads),
                             favorites = marketCountText(context, entry.favorites),
@@ -1757,6 +1798,7 @@ private fun MarketMenuButton(text: String, enabled: Boolean = true, onClick: () 
 @Composable
 private fun MarketCard(
     item: MarketItem,
+    requestScope: CouiFeatureRequestScope,
     downloads: String,
     favorites: String,
     dislikes: String,
@@ -1782,7 +1824,7 @@ private fun MarketCard(
                 .clip(RoundedCornerShape(10.dp))
                 .background(COUITheme.colorScheme.backgroundWithCard),
             contentAlignment = Alignment.Center,
-        ) { MarketThumb(url = item.thumbnail, modifier = Modifier.fillMaxSize()) }
+        ) { MarketThumb(url = item.thumbnail, requestScope = requestScope, modifier = Modifier.fillMaxSize()) }
         Text(item.name, style = COUITheme.textStyles.bodyS, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MarketStat(COUIIcons.Download, downloads)
@@ -1807,7 +1849,7 @@ private fun MarketStat(
 }
 
 @Composable
-private fun MarketInstrumentPreview(item: MarketItem, modifier: Modifier = Modifier) {
+private fun MarketInstrumentPreview(item: MarketItem, requestScope: CouiFeatureRequestScope, modifier: Modifier = Modifier) {
     val mainUrl = item.previews["main"].orEmpty().ifEmpty { item.images["main"].orEmpty() }
     val speedUrl = item.previews["speed"].orEmpty().ifEmpty { item.images["speed"].orEmpty() }
     val canvas = item.manifest?.let { WallpaperCanvas(it.canvasW, it.canvasH) }
@@ -1820,25 +1862,45 @@ private fun MarketInstrumentPreview(item: MarketItem, modifier: Modifier = Modif
     WallpaperInstrumentPreview(canvas, showSpeed, modifier, speedBox = box,
         main = { slot ->
             if (mainUrl.isNotBlank() || !showSpeed) MarketThumb(mainUrl.ifEmpty { item.preview }.ifEmpty { item.thumbnail }, slot,
-                description = stringResource(R.string.cw_main_area))
+                description = stringResource(R.string.cw_main_area), requestScope = requestScope)
         },
-        speed = { slot -> MarketThumb(speedUrl, slot, description = stringResource(R.string.cw_speed_area)) })
+        speed = { slot -> MarketThumb(speedUrl, slot, description = stringResource(R.string.cw_speed_area), requestScope = requestScope) })
 }
 
-/** 缩略图 / 预览：复用车辆图缓存（HTTPS-only、限 3MiB、禁跳转），失败留提示不炸布局。 */
+/** 缩略图 / 预览由页面持有连接；缓存仅用于本地解码，不启动共享后台下载。 */
 @Composable
 private fun MarketThumb(
     url: String,
     modifier: Modifier = Modifier,
     description: String? = null,
+    requestScope: CouiFeatureRequestScope,
 ) {
     val context = LocalContext.current
-    var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
-    var failed by remember(url) { mutableStateOf(false) }
-    LaunchedEffect(url) {
+    val imageRequests = remember(url, requestScope) { requestScope.child() }
+    androidx.compose.runtime.DisposableEffect(imageRequests) { onDispose { imageRequests.close() } }
+    var bitmap by remember(url, imageRequests) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
+    var failed by remember(url, imageRequests) { mutableStateOf(false) }
+    LaunchedEffect(url, imageRequests) {
         if (url.isBlank()) { failed = true; return@LaunchedEffect }
         if (bitmap == null) {
-            val loaded = runCatching { HomeVehicleImageCache.load(context, url) }.getOrNull()
+            val loaded = try {
+                withContext(Dispatchers.IO) {
+                    imageRequests.checkCurrent()
+                    val bytes = kotlinx.coroutines.runInterruptible {
+                        MarketApi(context, imageRequests) { imageRequests.isActive }.image(url)
+                    }
+                    imageRequests.checkCurrent()
+                    if (bytes == null) null else {
+                        val file = java.io.File.createTempFile("market-preview-", ".image", context.cacheDir)
+                        try {
+                            file.writeBytes(bytes)
+                            imageRequests.checkCurrent()
+                            HomeVehicleImageCache.local(file).also { imageRequests.checkCurrent() }
+                        } finally { file.delete() }
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { imageRequests.checkCurrent(); null }
             bitmap = loaded
             failed = loaded == null
         }
@@ -1858,6 +1920,7 @@ private fun MarketThumb(
 @Composable
 private fun MarketDetailContent(
     item: MarketItem,
+    requestScope: CouiFeatureRequestScope,
     detailLoading: Boolean,
     detailError: String,
     message: String,
@@ -1929,7 +1992,7 @@ private fun MarketDetailContent(
                     modifier = Modifier.fillMaxWidth(), progress = progress)
             }
         }
-        MarketInstrumentPreview(item, Modifier.padding(horizontal = 16.dp))
+        MarketInstrumentPreview(item, requestScope, Modifier.padding(horizontal = 16.dp))
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,

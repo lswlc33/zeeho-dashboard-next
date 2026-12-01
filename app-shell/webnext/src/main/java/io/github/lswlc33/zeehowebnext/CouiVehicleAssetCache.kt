@@ -9,6 +9,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -25,8 +28,20 @@ internal object CouiVehicleAssetCache {
 
     private val stores = ConcurrentHashMap<String, VehicleAssetDiskCache>()
 
-    fun file(context: Context, rawUrl: String, kind: Kind): File? = safely {
-        store(context).file(rawUrl, VehicleAssetKind.valueOf(kind.name))
+    private val downloads = ThreadPoolExecutor(0, 4, 30L, TimeUnit.SECONDS, SynchronousQueue<Runnable>(),
+        { work -> Thread(work, "vehicle-asset-download").apply { isDaemon = true } })
+
+    fun file(context: Context, rawUrl: String, kind: Kind, timeoutMillis: Long = 120_000L): File? =
+        withDeadline(timeoutMillis) { store(context).file(rawUrl, VehicleAssetKind.valueOf(kind.name)) }
+
+    /** Includes DNS, headers, flight wait and body. At most four stalled public fetches can exist. */
+    internal fun withDeadline(timeoutMillis: Long, work: () -> File?): File? {
+        if (timeoutMillis <= 0 || Thread.currentThread().isInterrupted) return null
+        val future = try { downloads.submit<File?> { work() } } catch (_: Exception) { return null }
+        return try { future.get(timeoutMillis, TimeUnit.MILLISECONDS) }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); null }
+        catch (_: Exception) { null }
+        finally { if (!future.isDone) future.cancel(true) }
     }
 
     /** Disk only; does not resolve DNS or download. Invalid entries are removed. */
@@ -63,6 +78,7 @@ private object VehicleAssetHttps {
             journal.executing()
             val addresses = InetAddress.getAllByName(hostname)
             require(addresses.isNotEmpty() && addresses.all(VehicleAssetUrls::isPublic)) { "asset_dns" }
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             // Prefer the platform's first DNS answer; failures return null rather than widening policy.
             val tcp = Socket()
             socket = tcp

@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
+import android.content.Context
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -71,12 +72,33 @@ internal object CouiVehicleRepo {
         val dir = if (channel3d) "models/pic3d/" else "models/pic/"
         val name = item.file.replace("\"", "")
         val mirrors = FILE_BASES.map { it + dir + name }
-        // 镜像在前：官方 OSS 不给 Access-Control-Allow-Origin，WebView 里 model-viewer 跨源取
-        // 会被 CORS 拦下（实测 loadfailure）；jsDelivr 等镜像回 `*`，所以先试镜像，官方源兜底。
-        return mirrors + (if (item.origin.isNotBlank()) listOf(item.origin) else emptyList())
+        val official = listOf(item.origin).filter { it.isNotBlank() }
+        // Native interception supplies local CORS headers; official OSS is safe to try first for 3D.
+        return (if (channel3d) official + mirrors else mirrors + official).distinct().filter {
+            !channel3d || VehicleAssetUrls.parse(it) != null
+        }
     }
 
-    /** 探测候选地址是否真能取到字节（只读头部少量数据，避免整包下载）。 */
+    /** Persist only a completely downloaded and validated 3D candidate, including external resources.
+     * Rendering remains a separate retained viewer state; no header-only probe can select a model.
+     */
+    fun prepare(context: Context, item: Item, channel3d: Boolean, totalTimeoutMillis: Long = 120_000L,
+        isCurrent: () -> Boolean = { true }): String {
+        val deadline = System.nanoTime() + totalTimeoutMillis.coerceIn(1, 120_000L) * 1_000_000L
+        fun remaining() = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(0)
+        fun current() = !Thread.currentThread().isInterrupted && remaining() > 0 && isCurrent()
+        for (url in candidates(item, channel3d)) {
+            if (!current()) return ""
+            val valid = if (channel3d) CouiVehicleModelAsset.prepare(context, url,
+                timeoutMillis = minOf(45_000L, remaining()), isCurrent = ::current) != null
+                else reachable(url, false)
+            if (!current()) return ""
+            if (valid) return url
+        }
+        return ""
+    }
+
+    /** Picture-channel compatibility probe only; 3D application uses prepare. */
     fun reachable(url: String, channel3d: Boolean): Boolean {
         val limit = if (channel3d) LIMIT_3D else LIMIT_PIC
         var connection: HttpURLConnection? = null

@@ -5,6 +5,8 @@ private class AudioHttpFixture(
     val type: String = "audio/mpeg",
     val declaredLength: Long = body.size.toLong(),
     val failOnRead: Boolean = false,
+    val onHeaders: () -> Unit = {},
+    val onRead: () -> Unit = {},
 ) {
     var disconnected = 0
     var closed = 0
@@ -15,6 +17,8 @@ private class AudioHttpFixture(
 
 private lateinit var audioHttpFixture: AudioHttpFixture
 private var audioHttpChecks = 0
+private var audioHttpConnections = 0
+private fun audioCancelled(action: () -> Unit) = try { action(); false } catch (_: CancellationException) { true }
 private val audioHttpFailures = mutableListOf<String>()
 private fun audioHttpCheck(value: Boolean, label: String) {
     audioHttpChecks++
@@ -30,7 +34,7 @@ private fun audioHttpLifecycle(before: Int, alias: String, readFailed: Boolean) 
 private fun audioHttpHidden(fixture: AudioHttpFixture): Set<String>? {
     audioHttpFixture = fixture
     val before = AppLog.networkRequests.size
-    val result = fetchAudioHidden()
+    val result = fetchAudioHidden(CouiFeatureRequestScope())
     audioHttpLifecycle(before, "audio_market_hidden", fixture.failOnRead)
     audioHttpCheck(fixture.disconnected == 1, "hidden connection closes exactly once")
     return result
@@ -38,7 +42,7 @@ private fun audioHttpHidden(fixture: AudioHttpFixture): Set<String>? {
 private fun audioHttpDownload(fixture: AudioHttpFixture, url: String = "https://synthetic.invalid/tone.mp3"): MarketAudioDownloader.Download {
     audioHttpFixture = fixture
     val before = AppLog.networkRequests.size
-    val result = MarketAudioDownloader.download(Context(), JSONObject().put("url", url))
+    val result = MarketAudioDownloader.download(Context(), JSONObject().put("url", url), CouiFeatureRequestScope())
     audioHttpLifecycle(before, "audio_market", fixture.failOnRead)
     audioHttpCheck(fixture.disconnected == 1, "download connection closes exactly once")
     return result
@@ -48,12 +52,14 @@ fun main() {
     URL.setURLStreamHandlerFactory { scheme ->
         if (scheme != "https") null else object : java.net.URLStreamHandler() {
             override fun openConnection(url: URL): java.net.URLConnection {
+                audioHttpConnections++
                 val fixture = audioHttpFixture
                 return object : HttpURLConnection(url) {
                     override fun connect() = Unit
                     override fun usingProxy() = false
                     override fun disconnect() { fixture.disconnected++ }
                     override fun getResponseCode(): Int {
+                        fixture.onHeaders()
                         fixture.followsRedirects = instanceFollowRedirects
                         return fixture.status
                     }
@@ -65,12 +71,14 @@ fun main() {
                         return object : java.io.InputStream() {
                             override fun read(): Int {
                                 if (fixture.failOnRead) throw java.io.IOException("synthetic read failure")
+                                fixture.onRead()
                                 val value = stream.read()
                                 if (value >= 0) fixture.read++
                                 return value
                             }
                             override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
                                 if (fixture.failOnRead) throw java.io.IOException("synthetic read failure")
+                                fixture.onRead()
                                 val count = stream.read(bytes, offset, length)
                                 if (count > 0) fixture.read += count
                                 return count
@@ -124,6 +132,34 @@ fun main() {
     audioHttpCheck(audioHttpDownload(unreadable) == MarketAudioDownloader.Download.Failed && unreadable.closed == 1, "audio read failure closes its stream")
     val transcode = AudioHttpFixture(ByteArray(CouiAudioUpload.MAX_BYTES + 1))
     audioHttpCheck(audioHttpDownload(transcode) is MarketAudioDownloader.Download.Ok && transcode.closed == 1, "transcoding path still closes the source")
+    // The production transport must reject stale pages before open, not return failure/empty data.
+    val stale = CouiFeatureRequestScope().also { it.close() }
+    val openBefore = audioHttpConnections
+    audioHttpCheck(audioCancelled { fetchAudioHidden(stale) }, "closed hidden lease propagates cancellation")
+    audioHttpCheck(audioCancelled { MarketAudioDownloader.download(Context(), JSONObject().put("url", "https://synthetic.invalid/tone.mp3"), stale) }, "closed audio lease propagates cancellation")
+    audioHttpCheck(audioHttpConnections == openBefore, "closed pages open no HTTP connection")
+    for (duringRead in listOf(false, true)) {
+        val hiddenLease = CouiFeatureRequestScope()
+        val hiddenFixture = AudioHttpFixture(
+            onHeaders = { if (!duringRead) hiddenLease.close() },
+            onRead = { if (duringRead) hiddenLease.close() },
+        )
+        audioHttpFixture = hiddenFixture
+        audioHttpCheck(audioCancelled { fetchAudioHidden(hiddenLease) }, "hidden in-flight close is not swallowed")
+        audioHttpCheck(hiddenFixture.disconnected == 1, "hidden close disconnects exactly once")
+        val audioLease = CouiFeatureRequestScope()
+        val audioFixture = AudioHttpFixture(
+            onHeaders = { if (!duringRead) audioLease.close() },
+            onRead = { if (duringRead) audioLease.close() },
+        )
+        audioHttpFixture = audioFixture
+        audioHttpCheck(audioCancelled { MarketAudioDownloader.download(Context(), JSONObject().put("url", "https://synthetic.invalid/tone.mp3"), audioLease) }, "audio in-flight close is not reported as download failure")
+        audioHttpCheck(audioFixture.disconnected == 1, "audio close disconnects exactly once")
+    }
+    val original = AudioHttpFixture(ByteArray(CouiAudioUpload.MAX_BYTES + 1))
+    audioHttpFixture = original
+    val originalResult = MarketAudioDownloader.download(Context(), JSONObject().put("url", "https://synthetic.invalid/tone.mp3"), CouiFeatureRequestScope(), preserveOriginal = true)
+    audioHttpCheck(originalResult is MarketAudioDownloader.Download.Ok && originalResult.picked.bytes.size == original.body.size, "preview keeps source quality within bounded download")
     val beforePreview = AppLog.networkRequests.size
     AppLog.platformEvents.clear()
     val previewScope = AppLog.application(null, "synthetic-preview")

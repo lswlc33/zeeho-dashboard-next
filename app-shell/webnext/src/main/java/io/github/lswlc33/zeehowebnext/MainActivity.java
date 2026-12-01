@@ -579,7 +579,7 @@ public final class MainActivity extends Activity {
     private void startCachedPage() {
         if (destroyed || engineBlocked || cache == null || startupQueued) return;
         startupQueued = true;
-        if (marketRoute == null) { marketRoute = new MarketRoute(this); marketRoute.start(); }
+        // 原生市场按可见页面持有请求；旧 Web 宿主启动不注册路由探测或网络回调。
         final WebCache owner = cache;
         try { owner.prepareStartupAsync(() -> main.post(() -> {
             if (destroyed || isFinishing() || isDestroyed() || cache != owner) return;

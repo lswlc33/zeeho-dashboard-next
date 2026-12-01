@@ -180,6 +180,7 @@ fun CouiHistoryPage(
                     val session = NativeStore.snapshot(context)
                     if (!historySessionMatches(session, state)) throw IllegalStateException("stale")
                     val report = JSONObject(ChargeLog.historySnapshot(context, session))
+                    if (report.has("ok") && !report.optBoolean("ok", false)) throw IllegalStateException("history_unreadable")
                     if (!NativeStore.sameVehicle(context, session)) throw IllegalStateException("stale")
                     HistoryLoad(charge = report)
                 }
@@ -468,7 +469,7 @@ fun CouiHistoryPage(
                 item(key = "charge_summary") {
                     val all = data.charge.optJSONArray("sessions")?.couiObjects().orEmpty()
                     val totalKwh = all.sumOf { historyNumber(it.opt("kwh")) ?: 0.0 } * displayScale
-                    val totalMin = all.sumOf { historyNumber(it.opt("durMin")) ?: 0.0 }
+                    val totalMin = all.sumOf { chargeDurationMinutes(it) ?: 0.0 }
                     val lastAt = all.maxByOrNull { historyMilliseconds(it.opt("to")) ?: 0L }?.let { historyMilliseconds(it.opt("to")) }
                     HistoryStatGrid(
                         cells = listOf(
@@ -811,7 +812,7 @@ private fun hydratedSessions(root: JSONObject): List<JSONObject> {
     // historySnapshot 把原 segments hydrate 成 sessions；旧快照只接受确实带 pts 的段。
     for (key in listOf("sessions", "segments")) {
         val array = root.optJSONArray(key) ?: continue
-        for (index in 0 until minOf(array.length(), 100)) array.optJSONObject(index)?.let { if (it.optJSONArray("pts") != null) records += it }
+        for (index in 0 until array.length()) array.optJSONObject(index)?.let { if (it.optJSONArray("pts") != null) records += it }
     }
     return records.distinctBy(::sessionKey)
 }

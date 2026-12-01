@@ -19,13 +19,13 @@ function jar(group,artifact,version) {
   }
  throw Error('缺少本机依赖：'+group+':'+artifact);
 }
-const javaHome=process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const java=path.join(javaHome,'bin/java.exe'), javac=path.join(javaHome,'bin/javac.exe');
+const executable=name=>process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME,'bin',name+(process.platform==='win32'?'.exe':'')) : name;
+const java=executable('java'), javac=executable('javac');
 const localProperties=path.join(root,'app-shell/local.properties');
 const sdkConfig=existsSync(localProperties)?readFileSync(localProperties,'utf8').match(/^sdk\.dir=(.+)$/m):null;
-const sdk=(process.env.ANDROID_HOME || sdkConfig?.[1]?.trim() || 'E:/Android/Sdk').replaceAll('\\',path.sep);
+const sdk=(process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || sdkConfig?.[1]?.trim() || (existsSync('/opt/android-sdk')?'/opt/android-sdk':path.join(homedir(),'Android/Sdk'))).replaceAll('\\',path.sep);
 const android=path.join(sdk,'platforms/android-37.0/android.jar');
-for(const p of [java,javac,android]) assert.ok(existsSync(p),'缺少本机文件：'+p);
+for(const p of [android,...(process.env.JAVA_HOME?[java,javac]:[])]) assert.ok(existsSync(p),'缺少本机文件：'+p);
 const gson=jar('com.google.code.gson','gson');
 const std=jar('org.jetbrains.kotlin','kotlin-stdlib','2.4.20');
 const annotations=jar('org.jetbrains','annotations');
@@ -78,7 +78,7 @@ try {
  assert.ok(!market.includes('repository.call("wallpaper_use"') && !market.includes('repository.call("wallpaper_progress"'),'商城应用必须走原生 VERIFY');
  assert.ok(market.includes('if (shared) {') && market.includes('couiWallpaperLocalIntent(') && market.includes('syncVerifiedWallpaper('),'共享/车主均接入原生结果');
  assert.ok(page.includes('CouiWallpaperReceipt.reconcile(') && page.includes('CouiWallpaperReceipt.deleted(') && page.includes('CouiWallpaperReceipt.clear('),'列表确认/删除/默认清理已接线');
- assert.ok(page.includes('guard = { publishingJob.ensureActive(); check(wallCurrent('),'发布取消 guard 必须接入');
+ assert.ok(page.includes('guard = { publishingJob.ensureActive(); requestScope.checkCurrent(); check(wallCurrent('),'发布取消、页面租约与身份 guard 必须接入');
  assert.ok(editor.includes('withTimeout(30_000)') && upload.includes('continuation.invokeOnCancellation') && upload.includes('input.getAndSet(null)?.close()'),'裁剪超时取消关闭输入');
  assert.ok(activity.includes('prepareImages(handoff)') && activity.includes('confirmedGeneration') && activity.includes('CouiWallpaperReceipt.verified('),'本地打包、确认代次、成功回执已接线');
  console.log('Wallpaper UI/lifetime wiring: 7 passed');
