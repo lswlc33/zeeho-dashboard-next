@@ -18,7 +18,7 @@ const put=(name,text)=>{const p=path.join(temp,name);mkdirSync(path.dirname(p),{
 function run(command,args){const r=spawnSync(command,args,{encoding:'utf8',timeout:90000,maxBuffer:2*1024*1024});if(r.error)throw r.error;if(r.stdout)process.stdout.write(r.stdout);assert.equal(r.status,0,r.stderr||'Market request regression failed');}
 try{
  const files=Object.entries(jsonStubs).map(([n,t])=>put(n,t));
- files.push(put('android/content/Context.java','package android.content; public class Context { public static final int MODE_PRIVATE=0; public Context getApplicationContext(){return this;} public Preferences getSharedPreferences(String n,int m){return new Preferences();} public static class Preferences { public String getString(String k,String d){return d;} } }'));
+ files.push(put('android/content/Context.java','package android.content; public class Context { public static final int MODE_PRIVATE=0; public Context getApplicationContext(){return this;} public java.io.File getCacheDir(){java.io.File f=new java.io.File(System.getProperty("java.io.tmpdir"),"market-contract-"+System.identityHashCode(this));f.mkdirs();return f;} public Preferences getSharedPreferences(String n,int m){return new Preferences();} public static class Preferences { public String getString(String k,String d){return d;} } }'));
  files.push(path.join(root,'test/CouiKotlinHttpLogStub.java'),path.join(src,'NetworkHttp.java'));
  run(java('javac'),['-encoding','UTF-8','-cp',gson,'-d',classes,...files]);
  const source=readFileSync(path.join(src,'CouiWallpaperMarket.kt'),'utf8');
@@ -33,7 +33,10 @@ import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.File
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 private const val MARKET_SESSION_TTL_MS=1800000L
 private const val MARKET_JSON_LIMIT=524288
