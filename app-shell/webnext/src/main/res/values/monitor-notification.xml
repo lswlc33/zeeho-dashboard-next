@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="monitor_notify_account">账号 · %1$s</string>
+    <string name="monitor_notify_vehicle">车辆 · %1$s</string>
+    <string name="monitor_notify_front">前轮</string>
+    <string name="monitor_notify_rear">后轮</string>
+    <string name="monitor_notify_open">监控通知</string>
+    <string name="monitor_notify_loading">正在查找该通知的目标…</string>
+    <string name="monitor_notify_unavailable">该通知的账号、车辆或消息已不可用。</string>
+</resources>

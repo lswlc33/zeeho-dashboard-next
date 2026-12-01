@@ -90,6 +90,16 @@ public final class MonitorService extends Service {
     private volatile long backgroundGeneration;
     private volatile long pollGeneration;
     private volatile PollRun currentPoll;
+    private PollSubscription pollSubscription;
+
+    /** One subscriber per Service polling generation, regardless of the number of ticks. */
+    private final class PollSubscription implements java.util.function.BooleanSupplier {
+        final long generation = pollGeneration;
+        final long background = backgroundGeneration;
+        @Override public boolean getAsBoolean() {
+            return generation == pollGeneration && background == NativeStore.backgroundGeneration() && pollActive();
+        }
+    }
     private volatile AppLog.Scope serviceScope;
     /**
      * 面板后台检查用的缓存实例。
@@ -244,14 +254,14 @@ public final class MonitorService extends Service {
         return !cancelled && running && activeService == this && session != null
             && NativeStore.backgroundEnabled(this)
             && backgroundGeneration == NativeStore.backgroundGeneration()
-            && NativeStore.sameVehicle(this, session);
+            && NativeStore.monitorConfigured(this);
     }
 
     private boolean pollActive(PollRun run) {
         return currentPoll == run && !run.cancelled && run.generation == pollGeneration
             && !Thread.currentThread().isInterrupted() && pollActive()
             && run.backgroundGeneration == NativeStore.backgroundGeneration()
-            && NativeStore.sameVehicle(this, run.session);
+            && NativeStore.monitorConfigured(this);
     }
 
     static void refreshServiceNotificationNow(Context context) {
@@ -266,6 +276,8 @@ public final class MonitorService extends Service {
             if (activeService == this) running = false;
             pollGeneration++;
             pollingSession = null;
+            if (pollSubscription != null) Poller.unsubscribe(pollSubscription);
+            pollSubscription = null;
             main.removeCallbacks(tick);
             PollRun run = currentPoll;
             currentPoll = null;
@@ -315,13 +327,18 @@ public final class MonitorService extends Service {
             synchronized (NativeStore.LOCK) {
                 if (!pollActive() || io == null || io.isShutdown()) return;
                 if (currentPoll == null) {
+                    if (pollSubscription == null || pollSubscription.generation != pollGeneration) {
+                        if (pollSubscription != null) Poller.unsubscribe(pollSubscription);
+                        pollSubscription = new PollSubscription();
+                    }
+                    final PollSubscription subscriber = pollSubscription;
                     final PollRun run = new PollRun(pollGeneration, pollingSession, backgroundGeneration);
                     currentPoll = run;
                     try {
                         io.execute(() -> {
                             run.worker = Thread.currentThread();
                             try {
-                                if (pollActive(run)) Poller.poll(MonitorService.this, () -> pollActive(run), "monitor-service");
+                                if (pollActive(run)) Poller.poll(MonitorService.this, subscriber, "monitor-service");
                             } catch (Exception e) {
                                 if (pollActive(run)) Log.w(TAG, "monitor poll failed", e);
                             } finally {
@@ -358,21 +375,7 @@ public final class MonitorService extends Service {
      * 状态陈旧（超过 30 分钟没更新）时按中间档 1 分钟试一轮，让状态尽快回到确定值；
      * 不确定就不该假设"静置"——那样一次骑行可能 5 分钟才被看见。
      */
-    private long nextTickMs() {
-        try {
-            NativeStore.Status s = NativeStore.status(this);
-            if (s == null) return TICK_UNKNOWN_MS;
-            long at = Math.max(s.updatedAt, s.batteryAt);
-            boolean stale = at <= 0 || System.currentTimeMillis() - at > 30 * 60_000L;
-            if (s.chargeKnown && (s.charge == 1 || s.charge == 2)) return TICK_CHARGING_MS;
-            if (stale) return TICK_UNKNOWN_MS;
-            if (s.lock == 0) return TICK_POWERED_MS;      // headLockState=0 表示整车已开机
-            if (s.lock == 1) return TICK_IDLE_MS;
-            return TICK_UNKNOWN_MS;
-        } catch (RuntimeException failure) {
-            return TICK_UNKNOWN_MS;
-        }
-    }
+    private long nextTickMs() { return 30_000L; }
 
     private static void event(Context c, String phase, String level, String detail) {
         try { AppLog.event(AppLog.application(c, "monitor-service"), "background", "monitor service", phase, level, detail); }
@@ -621,7 +624,7 @@ public final class MonitorService extends Service {
                     stopMonitoring();
                     return;
                 }
-                if (acceptedBackground != NativeStore.backgroundGeneration() || !NativeStore.sameVehicle(this, session)) {
+                if (acceptedBackground != NativeStore.backgroundGeneration()) {
                     retryStartRead(startGeneration, attempt);
                     return;
                 }

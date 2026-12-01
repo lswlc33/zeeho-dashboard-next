@@ -66,9 +66,325 @@ final class Notify {
 
     private static final ThreadLocal<AppLog.Scope> DISPATCH_SCOPE = new ThreadLocal<>();
     private static final ThreadLocal<String> BUSINESS_RESULT = new ThreadLocal<>();
-    private static final java.util.Map<Integer, AppLog.Scope> SUBMITTED_SCOPES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, AppLog.Scope> SUBMITTED_SCOPES = new java.util.concurrent.ConcurrentHashMap<>();
 
     private Notify() {
+    }
+
+    static final String MONITOR_OPEN = "io.github.lswlc33.zeehocoui.OPEN_MONITOR_NOTIFICATION";
+    private static final String MONITOR_TAG = "mon|";
+    // MonitorIdentity gate -> CARD_LOCK. Group settings can also take CARD_LOCK, never the gate.
+    static final Object CARD_LOCK = new Object();
+    private static final java.util.concurrent.ThreadPoolExecutor MONITOR_LOG = new java.util.concurrent.ThreadPoolExecutor(
+        1, 1, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(128),
+        new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+    private static boolean monitorInstalled;
+
+    private static synchronized void installMonitorSink(Context c) {
+        if (monitorInstalled) return;
+        monitorInstalled = true;
+        // Retire the singleton PUBLIC card left by older versions; tag=null cannot touch monitor/ride cards.
+        cancelLegacyChargeProgress(c);
+        // Surviving progress is reconstructed only from a fresh authorised sample.
+        cancelMonitorMatching(c, (tag, id) -> id == ID_CHARGE || !NativeStore.notifyOn(c, monitorGroupFor(id))
+            || !NativeStore.backgroundEnabled(c));
+        MonitorIdentity.addReasonedRevocationListener(Notify::monitorRevoked);
+        StatusFeed.setMonitorSink(new StatusFeed.MonitorSink() {
+            public void vehicle(Context c, MonitorIdentity.VehicleTicket ticket, NativeStore.Status status,
+                                NativeStore.Status old, JSONObject accepted, AppLog.Scope scope) {
+                MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+                    if (!"monitor".equals(ticket.accountTicket.origin)) return;
+                    synchronized (CARD_LOCK) { monitorVehicle(c, ticket, status, old, accepted, scope); }
+                });
+            }
+            public void account(Context c, MonitorIdentity.AccountTicket ticket, NativeStore.Status status,
+                                JSONObject accepted, AppLog.Scope scope) {
+                MessageNotifier.notifyUnread(c, ticket, accepted, scope);
+            }
+        });
+    }
+
+    static String digest(String value) {
+        try {
+            byte[] b = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(64);
+            for (byte valueByte : b) hex.append(Character.forDigit((valueByte >>> 4) & 15, 16))
+                .append(Character.forDigit(valueByte & 15, 16));
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+
+    static String monitorMessageTag(String scope, String mid) { return MONITOR_TAG + scope + "|" + digest(mid); }
+    static String monitorVehicleTag(String scope, String kind) { return MONITOR_TAG + scope + "|" + kind; }
+    private static boolean isMonitorTag(String tag) { return tag != null && tag.startsWith(MONITOR_TAG); }
+    private static String notificationKey(String tag, int id) { return (tag == null ? "" : tag) + "|" + id; }
+    private static int trackedId(String key) { return Integer.parseInt(key.substring(key.lastIndexOf('|') + 1)); }
+
+    private static final String MONITOR_ROUTE_EPOCH = "mn_route_epoch";
+
+    private static String routeProof(Context c, String type, String scope, String item, String credential, boolean create) {
+        android.content.SharedPreferences p = NativeStore.scopeSp(c, scope);
+        synchronized (CARD_LOCK) {
+            String epoch = p.getString(MONITOR_ROUTE_EPOCH, "");
+            if (epoch.isEmpty()) {
+                if (!create) return "";
+                epoch = java.util.UUID.randomUUID().toString();
+                p.edit().putString(MONITOR_ROUTE_EPOCH, epoch).apply();
+            }
+            String group = "message".equals(type) ? NativeStore.N_MESSAGE : PendingEvents.group(item);
+            return digest(epoch + ":" + digest(credential) + ":" + type + ":" + item + ":"
+                + PendingEvents.monitorGroupVersion(c, group));
+        }
+    }
+
+    static boolean monitorRouteValid(Context c, String type, String scope, String item, String credential, String proof) {
+        String group = "message".equals(type) ? NativeStore.N_MESSAGE : PendingEvents.group(item);
+        if (!NativeStore.backgroundEnabled(c) || !NativeStore.notifyOn(c, group) || proof.isEmpty()) return false;
+        return proof.equals(routeProof(c, type, scope, item, credential, false));
+    }
+
+    private static PendingIntent openMonitor(Context c, String type, String scope, String item, String credential) {
+        Intent i = new Intent(c, CouiMainActivity.class).setAction(MONITOR_OPEN)
+            .setData(new android.net.Uri.Builder().scheme("coui-notification").authority(type)
+                .appendPath(scope).appendPath(item).appendPath(routeProof(c, type, scope, item, credential, true)).build())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static Notification.Builder monitorBuilder(Context c, String channel, String type,
+                                                        String scope, String item, String credential, int title) {
+        Notification publicVersion = new Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(c.getString(R.string.app_name)).setShowWhen(false).build();
+        return new Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(c.getString(title)).setContentIntent(openMonitor(c, type, scope, item, credential))
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion);
+    }
+
+    private static String label(Context c, AppLog.Scope scope, String key) {
+        String account = scope == null ? "" : scope.account;
+        return account == null || account.trim().isEmpty()
+            ? c.getString(R.string.monitor_notify_account, key.substring(Math.max(0, key.length() - 6))) : account;
+    }
+
+    static boolean messageOne(Context c, MonitorIdentity.AccountTicket ticket, AppLog.Scope scope,
+                              String mid, String content, String officialTime, long when) {
+        String text = officialTime.isEmpty() ? content : content + "\n" + c.getString(R.string.notify_message_one_text, officialTime);
+        Notification.Builder b = monitorBuilder(c, CH_MSG, "message", ticket.accountKey, digest(mid), MonitorIdentity.session(ticket).token, R.string.notify_message_title)
+            .setSubText(label(c, scope, ticket.accountKey)).setContentText(text)
+            .setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_MESSAGE).setShowWhen(when > 0);
+        if (when > 0) b.setWhen(when);
+        // Do not add official message contents or text timestamps to diagnostic logs.
+        return submitMonitor(c, scope, monitorMessageTag(ticket.accountKey, mid), MSG_ID, b.build(), "message",
+            c.getString(R.string.notify_message_title));
+    }
+
+    private static String monitorGroupFor(int id) {
+        switch (id) {
+            case MSG_ID: return NativeStore.N_MESSAGE;
+            case ID_START: return NativeStore.N_CHARGE_START;
+            case ID_CHARGE: return NativeStore.N_CHARGE_PROGRESS;
+            case ID_FULL: return NativeStore.N_CHARGE_FULL;
+            case ID_STOP: return NativeStore.N_CHARGE_STOP;
+            case ID_LOW: return NativeStore.N_LOW;
+            case ID_OFFLINE: return NativeStore.N_OFFLINE;
+            default: return NativeStore.N_TIRE;
+        }
+    }
+
+    /** Only called from a canonical commit with CARD_LOCK held. Disk log IO never runs in the gate. */
+    private static boolean submitMonitor(Context c, AppLog.Scope scope, String tag, int id, Notification card,
+                                         String kind, String title) {
+        if (!NativeStore.notifyOn(c, monitorGroupFor(id))) return false;
+        String reason = blockedReason(c, card.getChannelId());
+        if (reason == null) try {
+            c.getSystemService(NotificationManager.class).notify(tag, id, card);
+        } catch (RuntimeException failure) { reason = "System submit: " + failure.getClass().getSimpleName(); }
+        boolean ok = reason == null;
+        if (ok && scope != null) {
+            // Android may evict/dismiss posted cards without a cancellation callback to this process.
+            if (SUBMITTED_SCOPES.size() >= 512) pruneMonitorTracking(c);
+            SUBMITTED_SCOPES.put(notificationKey(tag, id), scope);
+        }
+        String detail = "notificationId=" + id + ";tag=" + tag;
+        String why = ok ? "" : reason;
+        MONITOR_LOG.execute(() -> {
+            NotifyLog.trace(scope, kind, title, "attempt", "info", detail);
+            NotifyLog.record(c, scope, kind, title, "", ok, why, ok ? "submitted" : "failed", ok ? "ok" : "warn", detail);
+        });
+        return ok;
+    }
+
+    private static void pruneMonitorTracking(Context c) {
+        try {
+            java.util.Set<String> active = new java.util.HashSet<>();
+            for (android.service.notification.StatusBarNotification n : c.getSystemService(NotificationManager.class).getActiveNotifications())
+                active.add(notificationKey(n.getTag(), n.getId()));
+            SUBMITTED_SCOPES.keySet().removeIf(k -> k.startsWith(MONITOR_TAG) && !active.contains(k));
+        } catch (RuntimeException ignored) { }
+    }
+
+    private static void cancelMonitor(Context c, String tag, int id) {
+        String key = notificationKey(tag, id);
+        Progress.forget(key);
+        try {
+            NotificationManager nm = c.getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            nm.cancel(tag, id);
+            AppLog.Scope scope = SUBMITTED_SCOPES.remove(key);
+            if (scope != null) MONITOR_LOG.execute(() -> NotifyLog.trace(scope, kindFor(id), "撤销通知", "cancelled", "info",
+                "notificationId=" + id + ";tag=" + tag));
+        } catch (RuntimeException ignored) { }
+    }
+
+    private static void cancelMonitorMatching(Context c, java.util.function.BiPredicate<String, Integer> match) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        try {
+            for (android.service.notification.StatusBarNotification n : nm.getActiveNotifications()) {
+                if (isMonitorTag(n.getTag()) && match.test(n.getTag(), n.getId())) cancelMonitor(c, n.getTag(), n.getId());
+            }
+        } catch (RuntimeException ignored) { }
+    }
+
+    static void cancelMonitorMessage(Context c, String accountKey, String mid) {
+        cancelMonitor(c, monitorMessageTag(accountKey, mid), MSG_ID);
+    }
+
+    static void cancelMonitorMessages(Context c, String accountKey) {
+        cancelMonitorMatching(c, (tag, id) -> id == MSG_ID && tag.startsWith(MONITOR_TAG + accountKey + "|"));
+    }
+
+    private static void cancelMonitorGroup(Context c, String group) {
+        synchronized (CARD_LOCK) {
+            PendingEvents.invalidateMonitorGroup(c, group);
+            cancelMonitorMatching(c, (tag, id) -> group.equals(monitorGroupFor(id)));
+        }
+    }
+
+    private static void monitorRevoked(Context c, MonitorIdentity.RevocationEvent event) {
+        synchronized (CARD_LOCK) {
+            event.accountReasons.forEach((key, reason) -> {
+                MessageNotifier.revokeMonitor(c, key);
+                revokeRoute(c, key, reason);
+            });
+            event.vehicleReasons.forEach((key, reason) -> {
+                PendingEvents.revokeMonitor(c, key, null);
+                revokeRoute(c, key, reason);
+                Progress.forget(notificationKey(monitorVehicleTag(key, "charge_progress"), ID_CHARGE));
+            });
+            cancelMonitorMatching(c, (tag, id) -> {
+                String scope = tag.substring(MONITOR_TAG.length(), tag.lastIndexOf('|'));
+                MonitorIdentity.RevocationReason reason = id == MSG_ID ? event.accountReasons.get(scope) : event.vehicleReasons.get(scope);
+                return shouldCancelMonitorCard(reason, id);
+            });
+        }
+    }
+
+    private static boolean shouldCancelMonitorCard(MonitorIdentity.RevocationReason reason, int id) {
+        return reason != null && (reason != MonitorIdentity.RevocationReason.LEASE_EXPIRED || id == ID_CHARGE);
+    }
+
+    private static void revokeRoute(Context c, String key, MonitorIdentity.RevocationReason reason) {
+        if (reason != MonitorIdentity.RevocationReason.LEASE_EXPIRED)
+            NativeStore.scopeSp(c, key).edit().remove(MONITOR_ROUTE_EPOCH).apply();
+    }
+
+    private static void monitorVehicle(Context c, MonitorIdentity.VehicleTicket t, NativeStore.Status s,
+                                       NativeStore.Status old, JSONObject accepted, AppLog.Scope scope) {
+        long at = Math.max(s.updatedAt, s.batteryAt);
+        if (accepted.has("charging") && !accepted.isNull("charging") && s.chargeKnown) {
+            int before = old.chargeKnown ? old.charge : -1;
+            if (s.charge != 0) PendingEvents.forget(c, t, PendingEvents.STOP);
+            if (s.charge != 1) PendingEvents.forget(c, t, PendingEvents.START);
+            if (s.charge != 2) PendingEvents.forget(c, t, PendingEvents.FULL);
+            if (s.charge == 1 && before != 1) {
+                cancelMonitor(c, monitorVehicleTag(t.vehicleKey, PendingEvents.STOP), ID_STOP);
+                cancelMonitor(c, monitorVehicleTag(t.vehicleKey, PendingEvents.FULL), ID_FULL);
+                Alerts.raiseMonitor(c, t, PendingEvents.START, at, s.soc, -1);
+            } else if (s.charge == 2) {
+                cancelMonitor(c, monitorVehicleTag(t.vehicleKey, PendingEvents.STOP), ID_STOP);
+                Alerts.raiseMonitor(c, t, PendingEvents.FULL, at, s.soc, -1);
+            } else if (s.charge == 0 && before == 1) {
+                Alerts.raiseMonitor(c, t, PendingEvents.STOP, at, s.soc, -1);
+            }
+        }
+        monitorProgress(c, t, s, scope);
+        Alerts.checkStatus(c, t, s, old, accepted);
+        for (String kind : PendingEvents.MONITOR_KINDS) {
+            JSONObject data = PendingEvents.data(c, t, kind);
+            if (data != null) PendingEvents.attempt(c, t, kind, () -> postMonitorVehicle(c, t, scope,
+                kind, data.optInt("soc", -1), data.optDouble("pressure", -1), null));
+        }
+    }
+
+    /** Called only inside the canonical gate and CARD_LOCK, including preference-only redraws. */
+    private static void monitorProgress(Context c, MonitorIdentity.VehicleTicket t, NativeStore.Status s, AppLog.Scope scope) {
+        long at = Math.max(s.updatedAt, s.batteryAt), now = System.currentTimeMillis();
+        boolean fresh = at > 0 && at <= now + 60_000L && now - at <= 30 * 60_000L;
+        if (MonitorIdentity.isForegroundVehicle(t) || !fresh || !t.vin.equals(s.vin)
+            || !s.chargeKnown || s.charge != 1 || !NativeStore.notifyOn(c, NativeStore.N_CHARGE_PROGRESS)) {
+            cancelMonitor(c, monitorVehicleTag(t.vehicleKey, "charge_progress"), ID_CHARGE);
+        } else postMonitorVehicle(c, t, scope, "charge_progress", s.soc, -1, s);
+    }
+
+    private static boolean postMonitorVehicle(Context c, MonitorIdentity.VehicleTicket t, AppLog.Scope scope,
+                                              String kind, int soc, double pressure, NativeStore.Status current) {
+        int id, title, body;
+        String content;
+        switch (kind) {
+            case PendingEvents.START:
+                id = ID_START; title = R.string.notify_charge_start_title;
+                body = soc >= 0 ? R.string.notify_charge_start_text : R.string.notify_charge_start_text_unknown;
+                content = c.getString(body, soc); break;
+            case PendingEvents.FULL:
+                id = ID_FULL; title = R.string.notify_charge_full_title;
+                body = soc >= 0 ? R.string.notify_charge_full_text : R.string.notify_charge_full_text_unknown;
+                content = c.getString(body, soc); break;
+            case PendingEvents.STOP:
+                id = ID_STOP; title = R.string.notify_charge_stop_title;
+                body = soc >= 0 ? R.string.notify_charge_stop_text : R.string.notify_charge_stop_text_unknown;
+                content = c.getString(body, soc); break;
+            case PendingEvents.LOW:
+                id = ID_LOW; title = R.string.notify_low_title;
+                content = c.getString(R.string.notify_low_text, soc); break;
+            case PendingEvents.OFFLINE:
+                id = ID_OFFLINE; title = R.string.notify_offline_title; content = ""; break;
+            case PendingEvents.TIRE_FRONT: case PendingEvents.TIRE_REAR:
+                id = PendingEvents.TIRE_FRONT.equals(kind) ? ID_TIRE : ID_TIRE_REAR;
+                title = R.string.notify_tire_title;
+                content = c.getString(id == ID_TIRE ? R.string.monitor_notify_front : R.string.monitor_notify_rear);
+                if (pressure >= 0) content += " · " + String.format(Locale.getDefault(), "%.2f bar", pressure);
+                break;
+            default:
+                id = ID_CHARGE; title = R.string.notify_charge_title_unknown;
+                content = current != null && current.eta != null && !current.eta.trim().isEmpty() ? current.eta
+                    : c.getString(R.string.notify_charge_unknown);
+        }
+        String owner = label(c, scope, t.accountTicket.accountKey);
+        String vehicle = t.name.trim().isEmpty() ? c.getString(R.string.monitor_notify_vehicle,
+            t.vehicleKey.substring(Math.max(0, t.vehicleKey.length() - 6))) : t.name;
+        Notification.Builder b = monitorBuilder(c, channelFor(id), "vehicle", t.vehicleKey, kind, MonitorIdentity.session(t).vehicleToken, title)
+            .setSubText(owner + " · " + vehicle).setContentText(content).setShowWhen(false)
+            .setAutoCancel(id != ID_CHARGE).setOngoing(id == ID_CHARGE).setOnlyAlertOnce(id == ID_CHARGE);
+        String signature = null;
+        String tag = monitorVehicleTag(t.vehicleKey, kind), key = notificationKey(tag, id);
+        if (id == ID_CHARGE) {
+            String power = powerText((long) current.power * PanelStore.batteryDisplayScale(c, t.vin));
+            String time = timeText(c, current);
+            content = power.isEmpty() ? time : time.isEmpty() ? power : power + " · " + time;
+            if (content.isEmpty()) content = c.getString(R.string.notify_charge_unknown);
+            b.setContentText(content).setCategory(Notification.CATEGORY_STATUS);
+            if (soc >= 0) b.setContentTitle(c.getString(R.string.notify_charge_title, soc));
+            b.setProgress(100, Math.max(0, soc), soc < 0);
+            boolean promoted = LiveUpdate.promote(c, b, current);
+            signature = soc + " | " + content + " | " + owner + " | " + vehicle + " | promoted=" + promoted;
+            if (Progress.seen(key, signature)) return true;
+        } else b.setStyle(new Notification.BigTextStyle().bigText(content));
+        boolean submitted = submitMonitor(c, scope, tag, id, b.build(), kind, c.getString(title));
+        if (submitted && signature != null) Progress.remember(key, signature);
+        return submitted;
     }
 
     /** 仅附加诊断上下文，不改变调用方异常、返回值或通知去重闸门。 */
@@ -98,6 +414,7 @@ final class Notify {
     }
 
     static void ensureChannels(Context c) {
+        installMonitorSink(c);
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
@@ -594,75 +911,38 @@ final class Notify {
             c.getString(R.string.notify_charge_start_title), text, null);
     }
 
-    static void chargeProgress(Context c, NativeStore.Status s) {
-        synchronized (NativeStore.LOCK) { chargeProgressLocked(c, s); }
+    /** Compatibility entry: a UI snapshot can request redraw, never provide its notification identity/data. */
+    static void chargeProgress(Context c, NativeStore.Status ignored) {
+        refreshBatteryDisplay(c);
     }
 
-    /** 显示偏好刷新只更新进度卡；守住正常后台/身份/时钟闸门，不重放开始、停止或已满事件。 */
+    /** Preference-only redraw: no requests/events; each vehicle uses its live canonical ticket and snapshot. */
     static void refreshBatteryDisplay(Context c) {
-        synchronized (NativeStore.LOCK) {
-            NativeStore.Session session = NativeStore.snapshot(c);
-            NativeStore.Status s = NativeStore.status(c);
-            if (!NativeStore.backgroundEnabled(c) || AppState.foreground
-                || !PendingEvents.current(c, session, true) || !session.vin.equals(s.vin)
-                || !StatusFeed.freshVehicle(s) || !s.chargeKnown || s.charge != 1
-                || !NativeStore.chargingEnabled(c) || !NativeStore.notifyOn(c, NativeStore.N_CHARGE_PROGRESS)) {
-                cancelChargeProgress(c);
-                return;
-            }
-            chargeProgressLocked(c, s);
+        cancelLegacyChargeProgress(c);
+        // Enumerate outside GATE: canonical initialisation may read account storage.
+        for (MonitorIdentity.VehicleTicket ticket : MonitorIdentity.vehicles(c)) {
+            if (!"monitor".equals(ticket.accountTicket.origin)) continue;
+            AppLog.Scope scope = NativeStore.ownerScope(c, MonitorIdentity.session(ticket), "notification-display");
+            MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+                synchronized (CARD_LOCK) {
+                    monitorProgress(c, ticket, NativeStore.statusFor(c, ticket), scope);
+                }
+            });
         }
     }
 
-    private static void chargeProgressLocked(Context c, NativeStore.Status s) {
-        String title = s.soc >= 0 ? c.getString(R.string.notify_charge_title, s.soc)
-            : c.getString(R.string.notify_charge_title_unknown);
-        String skip = s.charge != 1 ? "本次没有明确的充电状态"
-            : !NativeStore.notifyOn(c, NativeStore.N_CHARGE_PROGRESS) ? "设置里关闭了「充电进度」通知" : null;
-        if (skip != null) { notifyLogged(c, ID_CHARGE, null, "charge_progress", title, "", skip); return; }
-        // 只换显示值；Status/采样/时间估算继续消费车机原始值，long 防止翻倍溢出。
-        String power = powerText((long) s.power * PanelStore.batteryDisplayScale(c, s.vin));
-        String time = timeText(c, s);
-        String text;
-        if (!power.isEmpty() && !time.isEmpty()) text = power + " · " + time;
-        else if (!power.isEmpty()) text = power;
-        else if (!time.isEmpty()) text = time;
-        else text = c.getString(R.string.notify_charge_unknown);
-
-        Notification.Builder b = base(c, CH_CHARGE, R.string.notify_charge_title_unknown, 0)
-            .setContentTitle(s.soc >= 0
-                ? c.getString(R.string.notify_charge_title, s.soc)
-                : c.getString(R.string.notify_charge_title_unknown))
-            .setContentText(text)
-            .setSubText(s.vehicleName)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_STATUS)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setWhen(s.updatedAt > 0 ? s.updatedAt : System.currentTimeMillis());
-        if (s.soc >= 0 && s.soc <= 100) {
-            b.setProgress(100, s.soc, false);
+    private static void cancelLegacyChargeProgress(Context c) {
+        synchronized (CARD_LOCK) {
+            // Exactly the retired singleton; same integer with a monitor tag is a different object.
+            Progress.forget(ID_CHARGE);
+            try {
+                NotificationManager nm = c.getSystemService(NotificationManager.class);
+                if (nm != null) nm.cancel(null, ID_CHARGE);
+                SUBMITTED_SCOPES.remove(notificationKey(null, ID_CHARGE));
+            } catch (RuntimeException ignored) { }
         }
-        // Android 16+ 实况通知（Live Updates）：拿到资格就把这条升级成「提升常驻」，
-        // 状态栏多一个电量胶囊、通知栏顶部展开不可折叠。拿不到资格（旧系统 / 用户关了实况 /
-        // OEM 裁剪）就保持上面那条普通进度条——**同一条通知，不是两条**。
-        boolean promoted = LiveUpdate.promote(c, b, s);
-        // 2026-11-03 日志审计：充电进度是**同一条常驻通知反复覆盖**，每次轮询都记
-        // attempt + submitted 两条。真机 30 分钟里 "充电中 · 53%" 记了 14 条、"57%" 10 条，
-        // 而内容（电量/功率/剩余时间）根本没变——纯噪声。
-        // 现在内容跟上次完全一样就不重投也不记日志；电量/功率/时间任一变化才照常刷新。
-        // 分隔符用不可打印字符会写坏源码（真机上成了裸 NUL 字节，javac 直接报错），改用稳定的字符串。
-        // 同内容但资格/展示模式变化也必须重新提交；车辆显示名同样是可见内容。
-        final String signature = title + " | " + text + " | " + s.vehicleName + " | promoted=" + promoted;
-        // ⚠️ **先投递、成功才记账**（2026-11-04 审查）：
-        // 以前 memoize() 在投递之前就把签名写进 SEEN，一旦这次被系统拦下（通知权限关了、
-        // 渠道被用户关闭）或 nm.notify 临时抛异常，签名已经被消费——恢复正常后同样的电量/功率/ETA
-        // 会被当成"内容没变"永久跳过，充电卡一直不出现，只能等电量涨一格才刷新出来。
-        // 探针实证：权限恢复后同内容重投 0 次、SOC 变了才 1 次。
-        if (Progress.seen(ID_CHARGE, signature)) return;
-        if (!notifyLogged(c, ID_CHARGE, b.build(), "charge_progress", title, text, null)) return;
-        Progress.remember(ID_CHARGE, signature);
     }
+
 
     /**
      * 进度类常驻通知上次真正投出去的内容，只服务"内容没变就别重投"。
@@ -675,15 +955,18 @@ final class Notify {
      * 正好让被收掉的卡不会因为下一轮同电量的轮询又弹回来。这是巧合但刻意保留。
      */
     private static final class Progress {
-        private static final java.util.Map<Integer, String> SEEN = new java.util.concurrent.ConcurrentHashMap<>();
+        private static final java.util.Map<String, String> SEEN = new java.util.concurrent.ConcurrentHashMap<>();
         /** true = 和上次**成功投出去**的内容一样，可以跳过；false = 内容变了或没有记录。 */
         static boolean seen(int id, String signature) {
-            return signature.equals(SEEN.get(id));
+            return seen(notificationKey(null, id), signature);
         }
         /** 只有系统真的接受了这次提交才调用；失败绝不能消费签名，否则恢复后不会再重试。 */
-        static void remember(int id, String signature) { SEEN.put(id, signature); }
-        static void forget(int id) { SEEN.remove(id); }
-        static void clear() { SEEN.clear(); }
+        static void remember(int id, String signature) { remember(notificationKey(null, id), signature); }
+        static void forget(int id) { forget(notificationKey(null, id)); }
+        static boolean seen(String key, String signature) { return signature.equals(SEEN.get(key)); }
+        static void remember(String key, String signature) { SEEN.put(key, signature); }
+        static void forget(String key) { SEEN.remove(key); }
+        static void clear() { SEEN.keySet().removeIf(k -> !k.startsWith(MONITOR_TAG)); }
     }
 
     /**
@@ -1222,6 +1505,7 @@ final class Notify {
 
     /** 关掉某一组时把已经挂在通知栏的同类通知撤掉（不然关了还看见，等于没关）。 */
     static void cancelGroup(Context c, String group) {
+        cancelMonitorGroup(c, group == null ? "" : group);
         PendingEvents.clearGroup(c, group == null ? "" : group);
         switch (group == null ? "" : group) {
             case NativeStore.N_SERVICE:
@@ -1269,7 +1553,7 @@ final class Notify {
         try {
             // 通用后台/账号清理不能拆掉录制的前台通知；身份失效由 RideService 校验并显式 cancelRide。
             for (android.service.notification.StatusBarNotification active : nm.getActiveNotifications()) {
-                if (active.getId() == ID_RIDE) continue;
+                if (active.getId() == ID_RIDE || isMonitorTag(active.getTag())) continue;
                 if (keepService && active.getId() == ID_SERVICE && active.getTag() == null) continue;
                 if (active.getTag() == null) nm.cancel(active.getId());
                 else nm.cancel(active.getTag(), active.getId());
@@ -1279,11 +1563,11 @@ final class Notify {
             NotifyLog.trace(scope, "all", "撤销全部通知", "cancel_failed", "err", failure.getClass().getSimpleName());
             throw failure;
         }
-        for (java.util.Map.Entry<Integer, AppLog.Scope> entry : SUBMITTED_SCOPES.entrySet()) {
-            if (entry.getKey() == ID_RIDE) continue;
-            NotifyLog.trace(entry.getValue(), kindFor(entry.getKey()), "撤销通知", "cancelled", "info",
+        for (java.util.Map.Entry<String, AppLog.Scope> entry : SUBMITTED_SCOPES.entrySet()) {
+            if (trackedId(entry.getKey()) == ID_RIDE || entry.getKey().startsWith("mon|")) continue;
+            NotifyLog.trace(entry.getValue(), kindFor(trackedId(entry.getKey())), "撤销通知", "cancelled", "info",
                 "notificationId=" + entry.getKey() + "；cancelAll；已提交系统撤销");
-            if (keepService && entry.getKey() == ID_SERVICE) continue;
+            if (keepService && trackedId(entry.getKey()) == ID_SERVICE) continue;
             SUBMITTED_SCOPES.remove(entry.getKey(), entry.getValue());
         }
         NotifyLog.trace(scope, "all", "撤销全部通知", "cancelled", "info", "已提交系统撤销");
@@ -1300,7 +1584,7 @@ final class Notify {
     private static String timeText(Context c, NativeStore.Status s) {
         if (s.eta != null && !s.eta.isEmpty()) return s.eta;
         int min = s.fullMin;
-        if (min <= 0) min = ChargeLog.estimateMinutes(c, s.vin, s.soc);
+        // A VIN-only history lookup can belong to another owner; use only this accepted scope snapshot.
         if (min > 0 && min <= 12 * 60) {
             String clock = new SimpleDateFormat("HH:mm", Locale.CHINA)
                 .format(new Date(System.currentTimeMillis() + min * 60_000L));
@@ -1410,7 +1694,7 @@ final class Notify {
                 "系统提交失败：" + failure.getClass().getSimpleName(), "failed", "err", metadata);
             return false;
         }
-        try { if (scope != null) SUBMITTED_SCOPES.put(id, scope); } catch (Throwable ignored) { }
+        try { if (scope != null) SUBMITTED_SCOPES.put(notificationKey(tag, id), scope); } catch (Throwable ignored) { }
         NotifyLog.record(c, scope, kind, title, text, true, "", "submitted", "ok", metadata);
         return true;
     }
@@ -1420,7 +1704,7 @@ final class Notify {
         String kind = kindFor(id), title = c.getString(id == ID_SERVICE
             ? R.string.cn_history_monitor : R.string.cn_history_capture);
         NotifyLog.trace(scope, kind, title, "attempt", "info", "notificationId=" + id + "；channel=" + channelFor(id));
-        try { if (submitted && scope != null) SUBMITTED_SCOPES.put(id, scope); } catch (Throwable ignored) { }
+        try { if (submitted && scope != null) SUBMITTED_SCOPES.put(notificationKey(null, id), scope); } catch (Throwable ignored) { }
         NotifyLog.record(c, scope, kind, title, "", submitted, reason,
             submitted ? "submitted" : "failed", submitted ? "ok" : "err", "notificationId=" + id + "；channel=" + channelFor(id));
     }
@@ -1433,7 +1717,7 @@ final class Notify {
         // 签名必须无条件清掉：下面可能因为「从没提交过」提前 return，
         // 但内容签名只要还在，下次真的充电时同样的电量就会被当成"没变"而不显示。
         Progress.forget(id);
-        AppLog.Scope scope = SUBMITTED_SCOPES.get(id);
+        AppLog.Scope scope = SUBMITTED_SCOPES.get(notificationKey(null, id));
         // 2026-11-03 真机日志审计：这个 id 本轮**根本没提交过**就别记日志。
         // 以前每次 cancelAllCharge/cancelVehicle 都无条件 cancel 四个 id 各写一条，
         // 而轮询每轮都会走一遍 —— 3.5 小时刷了 343 条"撤销通知"，其中 82% 间隔不到 5 秒，
@@ -1455,7 +1739,7 @@ final class Notify {
             if (scope != null) NotifyLog.trace(scope, kindFor(id), "撤销通知", "cancel_failed", "err", detail + "；" + failure.getClass().getSimpleName());
             throw failure; // 只补诊断，不改变原来取消失败的异常语义。
         }
-        SUBMITTED_SCOPES.remove(id);
+        SUBMITTED_SCOPES.remove(notificationKey(null, id));
         // 这次没有可归属的日志 scope（典型是跨进程重建后）：撤销已经完成，不再写一条
         // 没处归属的日志——这正是当初加提前 return 想省掉的噪声。
         if (scope != null) {

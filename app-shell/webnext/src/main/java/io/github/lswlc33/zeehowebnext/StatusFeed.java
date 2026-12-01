@@ -14,7 +14,6 @@ final class StatusFeed {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final long WIDGET_IDLE_REFRESH_MS = 15 * 60_000L;
     private static final long VEHICLE_FRESH_MS = 30 * 60_000L;
-    private static final long MESSAGE_FRESH_MS = 24 * 60 * 60_000L;
     private static long lastWidgetAt;
     private static final String[] VEHICLE_FIELDS = {
         "lock", "seat", "online", "eta", "charged", "chargedMin", "tireFront", "tireRear",
@@ -30,6 +29,115 @@ final class StatusFeed {
     private static final String[] MESSAGE_FIELDS = { "noRead", "msgTitle", "msgId", "msgTime", "integral" };
 
     private StatusFeed() { }
+
+    /** Installed by scoped notifications. Callbacks run under MonitorIdentity's short commit gate.
+     * No callback may acquire NativeStore.LOCK, do network or encrypted file IO. */
+    interface MonitorSink {
+        void vehicle(Context c, MonitorIdentity.VehicleTicket ticket, NativeStore.Status status,
+                     NativeStore.Status old, JSONObject accepted, AppLog.Scope scope);
+        void account(Context c, MonitorIdentity.AccountTicket ticket, NativeStore.Status status,
+                     JSONObject accepted, AppLog.Scope scope);
+    }
+    private static volatile MonitorSink monitorSink;
+    static void setMonitorSink(MonitorSink sink) { monitorSink = sink; }
+
+    static void apply(Context c, JSONObject j, MonitorIdentity.VehicleTicket ticket, AppLog.Scope scope) {
+        HistoryClear.prepareCharge(c);
+        NativeStore.Session ui = NativeStore.snapshot(c);
+        final NativeStore.Status[] projection = {null};
+        MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+            try {
+                NativeStore.Status old = NativeStore.statusFor(c, ticket);
+                Merge m = merge(j, old, true, false);
+                boolean tire = acceptMonitorTire(c, ticket, j.optJSONObject("tireSample"), m.json);
+                if (!m.vehicle && !m.battery && !tire) return;
+                JSONObject sample = j.optJSONObject("sample");
+                int charge = sampleCharge(sample, m);
+                if (m.battery && sample != null) m.json.put("charging", charge >= 0 ? charge : JSONObject.NULL);
+                NativeStore.Status s = old.copy(); s.apply(m.json); setClocks(s, old, m);
+                s.vin = ticket.vin; s.vehicleName = ticket.name;
+                JSONObject accepted = new JSONObject(m.json.toString());
+                JSONObject point = sample == null ? null : new JSONObject(sample.toString());
+                if (point != null) {
+                    point.put("charging", charge);
+                    if (!m.vehicle || "battery".equals(point.optString("chargeSource", ""))) point.put("vehicleAt", 0);
+                }
+                accepted.put("sample", point);
+                NativeStore.saveStatusFor(c, ticket, s);
+                if (m.battery) {
+                    if (validSample(point, m.batteryAt)) BatteryHistory.record(c, ticket, s, accepted, scope);
+                }
+                if (charge >= 0) ChargeLog.recordHistory(c, ticket, point, -1, charge, m.batteryAt, chargeRequestAt(point, m), scope);
+                else if (m.vehicle && m.batteryAt <= 0 && m.json.has("charging") && !m.json.isNull("charging")) {
+                    int homeCharge = m.json.optInt("charging", -1);
+                    if (homeCharge == 0 || homeCharge == 2) ChargeLog.recordHistory(c, ticket, null, -1, homeCharge, m.vehicleAt, m.vehicleRequestAt, scope);
+                }
+                MonitorSink sink = monitorSink;
+                if (sink != null) sink.vehicle(c, ticket, s, old, accepted, scope);
+                projection[0] = s;
+            } catch (Exception failure) { Log.w(TAG, "monitor vehicle merge failed: " + failure.getClass().getSimpleName()); }
+        });
+        // UI projection has its own strict route/epoch gate, outside the background commit gate.
+        if (projection[0] != null) {
+            // PanelStore serialization/fsync stays outside both identity locks; final rename revalidates ticket.
+            CouiBatteryTelemetryStore.record(c, ticket, j);
+            NativeStore.Session owner = MonitorIdentity.session(ticket);
+            if (ui.vin.equals(ticket.vin) && ui.vehicleAccountId.equals(owner.vehicleAccountId)
+                && ui.vehicleToken.equals(owner.vehicleToken) && ui.vehicleUid.equals(owner.vehicleUid)) {
+                synchronized (NativeStore.LOCK) {
+                    if (NativeStore.receiptState(ui) == 1 && NativeStore.sameVehicle(c, ui)) {
+                        MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+                            NativeStore.Status shown = NativeStore.status(c);
+                            NativeStore.Status next = projection[0].copy();
+                            next.noRead = shown.noRead; next.msgTitle = shown.msgTitle; next.msgId = shown.msgId;
+                            next.msgTime = shown.msgTime; next.msgAt = shown.msgAt; next.msgRequestAt = shown.msgRequestAt;
+                            if (next.updatedAt >= shown.updatedAt && next.batteryAt >= shown.batteryAt) {
+                                NativeStore.saveStatus(c, ui, next);
+                            }
+                        });
+                    }
+                }
+            }
+            WidgetProviders.updateAll(c);
+        }
+    }
+
+    static void apply(Context c, JSONObject j, MonitorIdentity.AccountTicket ticket, AppLog.Scope scope) {
+        MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+            try {
+                NativeStore.Status old = NativeStore.statusFor(c, ticket);
+                Merge m = merge(j, old, false, true);
+                if (!m.message) return;
+                NativeStore.Status s = old.copy(); s.apply(m.json); setClocks(s, old, m);
+                NativeStore.saveStatusFor(c, ticket, s);
+                MonitorSink sink = monitorSink;
+                if (sink != null) sink.account(c, ticket, s, j, scope);
+            } catch (Exception failure) { Log.w(TAG, "monitor message merge failed: " + failure.getClass().getSimpleName()); }
+        });
+    }
+
+    private static boolean acceptMonitorTire(Context c, MonitorIdentity.VehicleTicket ticket,
+                                             JSONObject sample, JSONObject accepted) throws Exception {
+        if (sample == null) return false;
+        long at = sample.optLong("at", 0), requested = sample.optLong("requestAt", 0);
+        if (requested <= 0 || requested > at || !fresh(at, VEHICLE_FRESH_MS)) return false;
+        android.content.SharedPreferences p = NativeStore.scopeSp(c, ticket.vehicleKey);
+        android.content.SharedPreferences.Editor ack = p.edit();
+        boolean any = false;
+        for (String side : new String[] {"Front", "Rear"}) {
+            String key = "tireAcceptedAt" + side;
+            long old = p.getLong(key, 0);
+            if (at <= old || requested < old) continue;
+            String[] fields = {"tire" + side, "tireTemp" + side, "tireWarning" + side};
+            if (!any(sample, fields)) continue;
+            fields(accepted, sample, fields);
+            accepted.put("tireAt" + side, at);
+            ack.putLong(key, at);
+            any = true;
+        }
+        if (any) ack.apply();
+        return any;
+    }
 
     /** 只供桥的后台 worker 等待前面的网页样本；不能持身份锁或在本 IO 线程等待自己。 */
     static void awaitPageSync() throws Exception {
@@ -71,6 +179,7 @@ final class StatusFeed {
         final AppLog.Scope accountScope = NativeStore.journalScope(app, session, "status-feed-page");
         try {
             final JSONObject j = new JSONObject(json);
+            HistoryClear.prepareCharge(app);
             if (!session.vin.equals(j.optString("vin", ""))
                 || j.optLong("sessionId", -1L) != session.vehicleEpoch
                 || (j.has("uid") && !session.uid.equals(j.optString("uid", "")))
@@ -96,6 +205,7 @@ final class StatusFeed {
 
     static void apply(Context c, JSONObject j, NativeStore.Session session, boolean foreground, boolean manual,
                       AppLog.Scope vehicleScope, AppLog.Scope accountScope) {
+        HistoryClear.prepareCharge(c);
         synchronized (NativeStore.LOCK) {
             applyLocked(c, j, session, foreground, manual, vehicleScope, accountScope);
         }
@@ -204,6 +314,10 @@ final class StatusFeed {
         return state;
     }
 
+    private static long chargeRequestAt(JSONObject sample, Merge m) {
+        return "battery".equals(sample.optString("chargeSource", "")) ? m.batteryRequestAt : m.vehicleRequestAt;
+    }
+
     private static void applyLocked(Context c, JSONObject j, NativeStore.Session session,
                                     boolean foreground, boolean manual, AppLog.Scope vehicleScope, AppLog.Scope accountScope) {
         if (j == null || session == null) return;
@@ -251,79 +365,27 @@ final class StatusFeed {
                     .put("sample", acceptedSample);
                 BatteryHistory.record(c, session.vin, s, accepted, vehicleScope);
             }
-            if (m.message) Notify.withScope(accountScope, () -> messages(c, s, foreground));
+            // UI projection is data-only. Business notification identity, retries and cancellation
+            // belong exclusively to the canonical MonitorSink, even after an Activity onStop.
             // msg-only 不能把旧充电/离线态重新解释成一次新事件，更不能用缓存 V/I 添历史。
             if (!m.vehicle && !m.battery) return;
             if (m.json.has("charging") && freshVehicle(s)) chargeTransition(vehicleScope, session, s, old);
-            boolean chargeUpdate = m.json.has("charging") && !m.json.isNull("charging")
-                && s.chargeKnown && freshVehicle(s);
-            if (chargeUpdate) Notify.withScope(vehicleScope, () -> charging(c, session, s, old, foreground, vehicleScope));
             // 完整段从同一份已重验的真实电池记录建立；未知状态不能结束或续写一段。
             if (acceptedCharge >= 0) {
                 ChargeLog.recordHistory(c, session, sampleValid ? acceptedSample : null,
                     m.vehicle && j.has("chargedMin") ? j.optInt("chargedMin", -1) : -1,
-                    acceptedCharge, m.batteryAt, vehicleScope);
+                    acceptedCharge, m.batteryAt, chargeRequestAt(sample, m), vehicleScope);
             } else if (m.vehicle && m.batteryAt <= 0 && m.json.has("charging") && !m.json.isNull("charging")) {
                 // 真实 home-only 停止可以封段，但不能拿它的缓存 V/I 伪造电池点。
                 int state = m.json.optInt("charging", -1);
-                if (state == 0 || state == 2) ChargeLog.recordHistory(c, session, null, -1, state, m.vehicleAt, vehicleScope);
+                if (state == 0 || state == 2) ChargeLog.recordHistory(c, session, null, -1, state, m.vehicleAt, m.vehicleRequestAt, vehicleScope);
             }
             // 2026-11-03 合并后不再需要「估算样本追加」：这条电池样本已经由上面的
             // BatteryHistory.record 写进统一采样表，充电曲线的点直接从同一批采样读。
             // 旧实现这里还会再 fsync 一次 charge_log.json，是纯重复 IO。
-            // 前台也要复位低电量标志，但提醒本身仍留给后台。
-            Notify.withScope(vehicleScope, () -> Alerts.checkStatus(c, s, old, foreground, m.json.has("online")));
-            if (!foreground && NativeStore.backgroundEnabled(c) && freshVehicle(s)) {
-                Notify.retryVehicleEvents(c, session, s);
-            }
             MonitorService.refreshServiceReadingNow();
         } catch (Exception e) {
             Log.w(TAG, "apply status failed: " + e.getClass().getSimpleName());
-        }
-    }
-
-    private static void messages(Context c, NativeStore.Status s, boolean foreground) {
-        if (s.noRead < 0) return;
-        if (foreground) {
-            NativeStore.setSeen(c, s.noRead, s.msgId);
-            Notify.cancelMessage(c);
-        } else if (!NativeStore.backgroundEnabled(c) || !NativeStore.messagesEnabled(c)) {
-            Notify.cancelMessage(c);
-        } else if (s.noRead == 0) {
-            Notify.cancelMessage(c);
-            NativeStore.setSeen(c, 0, s.msgId);
-        } else if (fresh(s.msgAt, MESSAGE_FRESH_MS)) {
-            int seen = NativeStore.seenNoRead(c);
-            String notified = NativeStore.notifiedMsgId(c);
-            if (s.noRead > seen || (!s.msgId.isEmpty() && !s.msgId.equals(notified))) {
-                // 逐条通知（2026-11-01 用户要求：每条单独发，**绝不合并**，要带官方时间）。
-                // ⚠️ 这里在 NativeStore.LOCK 内被调用，所以**不能**发网络请求：拉列表会持锁十几秒，
-                // 切号/后台开关/主线程的状态读取都会被卡住（P1）。改成：锁内只做"该去提醒了"的判定，
-                // 锁外异步拉列表；逐条派发与成功记账各自回到身份锁内重验账号会话。
-                //
-                // 失败也不降级成合并通知——用户明确禁止合并。失败就保留重试机会：
-                // 不推进 seenNoRead，靠下轮轮询/对账再试；tombstone 让已发过的消息不会重发。
-                final NativeStore.Session session = NativeStore.snapshot(c);
-                final Context app = c.getApplicationContext();
-                final int expectNoRead = s.noRead;
-                final String expectMsgId = s.msgId;
-                if (!session.accountReady()) return;   // 账号态不完整：等下一轮，别拿别人的 token 去拉
-                IO.execute(() -> {
-                    boolean ok = false;
-                    try {
-                        ok = MessageNotifier.notifyUnread(app, session);
-                    } catch (Exception e) {
-                        Log.w(TAG, "per-message notify failed: " + e.getClass().getSimpleName());
-                    }
-                    if (!ok) return;   // 有失败：不推进水位，下一轮重试（已发的靠 tombstone 去重）
-                    // 消息只归账号；代次/凭据校验与水位提交必须和切号共用同一把锁。
-                    synchronized (NativeStore.LOCK) {
-                        if (NativeStore.sameAccount(app, session)) {
-                            NativeStore.setSeen(app, expectNoRead, expectMsgId);
-                        }
-                    }
-                });
-            }
         }
     }
 
@@ -355,74 +417,8 @@ final class StatusFeed {
                 + (before == -1 ? "；此前状态未知，不能确定实际开始/停止时间" : ""));
     }
 
-    private static void charging(Context c, NativeStore.Session session, NativeStore.Status s,
-                                  NativeStore.Status old, boolean foreground, AppLog.Scope scope) {
-        // unknown → 1 可能只是同一场充电恢复采样，不能借此清墓碑、续 TTL 或重新提醒。
-        boolean started = s.charge == 1 && (old.chargeKnown ? old.charge != 1
-            : !PendingEvents.hasStartCycle(c, session));
-        boolean stopped = s.charge == 0 && old.chargeKnown && old.charge == 1;
-        if (s.charge != 0) PendingEvents.forget(c, session, PendingEvents.STOP);
-        if (s.charge != 1) PendingEvents.forget(c, session, PendingEvents.START);
-        if (started) {
-            Notify.cancelAllCharge(c);
-            NativeStore.setFullNotified(c, false);
-            NativeStore.setStopNotified(c, false);
-            ChargeLog.startSession(c, session.vin, scope);
-        } else if (s.charge == 2 && (!old.chargeKnown || old.charge != 2)) {
-            NativeStore.setFullNotified(c, false);
-            NativeStore.setStopNotified(c, false);
-        }
-        if (started) Notify.pendingStart(c, session, s, foreground || !NativeStore.backgroundEnabled(c));
-        if (stopped && !NativeStore.fullNotified(c) && !NativeStore.stopNotified(c)) {
-            Notify.pendingStop(c, session, s, foreground || !NativeStore.backgroundEnabled(c));
-        }
-        if (foreground || !NativeStore.backgroundEnabled(c)) {
-            PendingEvents.suppress(c, session, PendingEvents.START);
-            Notify.cancelChargeProgress(c);
-            if (s.charge == 0) { PendingEvents.suppress(c, session, PendingEvents.STOP); NativeStore.setFullNotified(c, false); }
-            return;
-        }
-        if (!NativeStore.chargingEnabled(c)) { Notify.cancelChargeProgress(c); return; }
-        if (s.charge == 2) {
-            Notify.cancelChargeProgress(c);
-            Notify.cancelChargeStop(c);
-            if (!NativeStore.fullNotified(c) && Notify.chargeFull(c, s)) NativeStore.setFullNotified(c, true);
-        } else if (s.charge == 1) {
-            NativeStore.setFullNotified(c, false);
-            Notify.chargeProgress(c, s);
-        } else {
-            Notify.cancelChargeProgress(c);
-            NativeStore.setFullNotified(c, false);
-        }
-    }
-
-    /** Home 不发网络；后台开关与真实车辆时钟必须同时满足，消息沿当前帐号的独立时钟。 */
+    /** Settings may refresh the projection; canonical polling alone owns business cards. */
     static void reconcileBackground(Context c) {
-        synchronized (NativeStore.LOCK) {
-            if (!NativeStore.backgroundEnabled(c) || AppState.foreground) {
-                NativeStore.Session current = NativeStore.snapshot(c);
-                PendingEvents.suppress(c, current, PendingEvents.START);
-                Notify.cancelChargeProgress(c);
-                return;
-            }
-            NativeStore.Session session = NativeStore.snapshot(c);
-            NativeStore.Status s = NativeStore.status(c);
-            if (PendingEvents.current(c, session, false)) messages(c, s, false);
-            if (!PendingEvents.current(c, session, true) || !freshVehicle(s) || !s.chargeKnown) {
-                Notify.cancelChargeProgress(c);
-                return;
-            }
-            if (NativeStore.chargingEnabled(c) && s.charge == 1) {
-                Notify.chargeProgress(c, s);
-            } else {
-                Notify.cancelChargeProgress(c);
-                if (NativeStore.chargingEnabled(c) && s.charge == 2
-                    && !NativeStore.fullNotified(c) && Notify.chargeFull(c, s)) {
-                    NativeStore.setFullNotified(c, true);
-                }
-            }
-            Notify.retryVehicleEvents(c, session, s);
-            WidgetProviders.updateAll(c);
-        }
+        WidgetProviders.updateAll(c);
     }
 }

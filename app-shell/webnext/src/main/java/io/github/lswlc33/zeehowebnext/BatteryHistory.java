@@ -157,6 +157,8 @@ final class BatteryHistory {
         ClearBackup(AppLog.Scope scope) { this.scope = scope; }
     }
     private static String pendingVin = "";
+    private static MonitorIdentity.VehicleTicket pendingTicket;
+    private static HistoryClear.Mark pendingClear;
     private static ByteArrayOutputStream pending = new ByteArrayOutputStream();
     private static int pendingCount;
     // 只在内存保存提交时的日志身份；后台 flush 不得按届时当前账号重新归属旧点。
@@ -166,6 +168,10 @@ final class BatteryHistory {
      * 也不能把旧点写进新车（VIN 串车比丢几个点严重得多）。
      */
     private static final List<PendingBlock> stalledBlocks = new ArrayList<>();
+    private static final class Watermark {
+        long at, trim; int state = -1, powered = -1;
+    }
+    private static final java.util.Map<String, Watermark> watermarks = new java.util.HashMap<>();
     private static long lastRecordAt;
     private static long lastTrimAt;
     /** 上一条已接受样本的充电态/整车开机，用来识别跃迁（见 wanted）。 */
@@ -215,10 +221,19 @@ final class BatteryHistory {
 
     static void record(Context context, String vin, NativeStore.Status s, JSONObject j, AppLog.Scope scope) {
         if (context == null || j == null || vin == null || vin.isEmpty()) return;
-        vin = CouiAccountRetention.vehicleKey(context, vin);
-        if (vin == null) return;
+        String key = CouiAccountRetention.vehicleKey(context, vin);
+        if (key != null) recordScoped(context, key, s, j, scope, null);
+    }
+
+    static void record(Context context, MonitorIdentity.VehicleTicket ticket, NativeStore.Status s, JSONObject j, AppLog.Scope scope) {
+        MonitorIdentity.commitIfAuthorized(context, ticket, () -> recordScoped(context, ticket.vehicleKey, s, j, scope, ticket));
+    }
+
+    private static void recordScoped(Context context, String vin, NativeStore.Status s, JSONObject j, AppLog.Scope scope, MonitorIdentity.VehicleTicket ticket) {
         JSONObject sample = j.optJSONObject("sample");
         long t = j.optLong("batteryAt", 0);
+        HistoryClear.Mark clear = HistoryClear.capture(context, vin, j.optLong("batteryRequestAt", t), t);
+        if (clear == null) return;
         if (sample == null || t <= 0 || t > System.currentTimeMillis()
             || sample.optLong("batteryAt", 0) != t) return;
         double rawSoc = number(sample, "soc");
@@ -257,39 +272,18 @@ final class BatteryHistory {
         // UI 线程与 JS 同步桥同时等锁 → 输入事件 5 秒发不下去 = 用户说的「点一下整个卡住」。
         // 所以临界区只做内存记账，加密/落盘一律交给 WRITER 在锁外串行执行。
         Context c = context.getApplicationContext();
-        boolean readWatermark = false;
         synchronized (LOCK) {
+            // A clear may have won after capture while this admission waited for LOCK.
+            // Recheck inside the same memory boundary clear uses before adding recent/FIFO.
+            if (!HistoryClear.commit(context, clear, () -> { })) return;
             if (!pendingVin.equals(vin)) {
-                // 换车：旧尾块摘下交给写线程（不在锁里加密）。写失败也不阻止新车——
-                // 未写成的块进 stalledBlocks 继续重试，绝不会记到新车上。
                 drainPendingLocked(c);
                 pendingVin = vin;
-                needWatermark = true;
-                lastRecordAt = 0;
-                lastTrimAt = 0;
-                lastState = -1;
-                lastPowered = -1;
+                Watermark mark = watermarks.computeIfAbsent(vin, ignored -> new Watermark());
+                lastRecordAt = mark.at; lastTrimAt = mark.trim;
+                lastState = mark.state; lastPowered = mark.powered;
             }
-            if (needWatermark) {
-                readWatermark = true;      // 读要解密，出锁再做
-            } else if (!wanted(t, state, powered)) {
-                return;
-            }
-        }
-        if (readWatermark) {
-            // ⚠️ 绝对不在这里 readAll：调用方持着 NativeStore.LOCK，而这里要解密整份历史。
-            // 冷启动第一条采样必然走这个分支（needWatermark 刚被置位），
-            // 于是"打开 App 一秒后点一下卡死"会稳定复现——正是 11-02 那次 ANR 的同一条路，
-            // 只不过换了个入口。现在改成：内存水位未知就**先收下这一条**（它是本次真实样本，
-            // 收下不会错），水位校验交给写线程落地时再做。
-            synchronized (LOCK) {
-                if (!pendingVin.equals(vin)) return;
-                if (lastRecordAt > 0 && !wanted(t, state, powered)) return;
-                needWatermark = false;     // 不再等磁盘；见上方说明
-            }
-        }
-        synchronized (LOCK) {
-            if (!pendingVin.equals(vin)) return;
+            pendingTicket = ticket; pendingClear = clear;
             if (!wanted(t, state, powered)) return;
             if (queuedRecordsLocked() >= MAX_PENDING_RECORDS) {
                 schedulePumpLocked(c);
@@ -310,6 +304,8 @@ final class BatteryHistory {
             // 不改变采样节奏；同 VIN 失败块仍在前面，压缩/fsync 仍只由锁外 worker 做。
             drainPendingLocked(c);
             maybeTrimLocked(c, System.currentTimeMillis(), scope);
+            Watermark mark = watermarks.computeIfAbsent(vin, ignored -> new Watermark());
+            mark.at = lastRecordAt; mark.trim = lastTrimAt; mark.state = lastState; mark.powered = lastPowered;
         }
         NativeStore.journal(scope, "battery", "电池样本", "accepted", "info",
             NativeStore.journalVehicle(vin) + "；sampleAt=" + t + "；soc=" + soc + "；voltage=" + v
@@ -335,7 +331,7 @@ final class BatteryHistory {
     /** 三档节奏：充电 2.5 分钟 > 开机 1 分钟 > 静置 5 分钟（充电最费电也最需要精度）。 */
     private static long recordGapMs(int state, int powered) {
         if (state == 1 || state == 2) return GAP_CHARGING_MS;
-        if (powered == 1) return GAP_POWERED_MS;
+        if (powered == 1 || powered < 0 || state < 0) return GAP_POWERED_MS;
         return GAP_IDLE_MS;
     }
 
@@ -456,6 +452,8 @@ final class BatteryHistory {
 
     /** 清除推进世代；删除排在同一写队列，超时返回 busy 而不是假成功。归档另行显式清理。 */
     static void clearStored(Context c) throws IOException {
+        HistoryClear.advance(c, null);
+        CouiBatteryTelemetryStore.clearAll(c);
         CouiAccountRetention.clearCategory(c, "batteryHistory");
         final java.util.concurrent.Future<?> clear;
         AppLog.Scope scope = NativeStore.journalScope(c, NativeStore.snapshot(c), "battery-history");
@@ -471,6 +469,7 @@ final class BatteryHistory {
             // 备份不被读取/泵处理，但计入总预算。旧任务立即失效，busy 也不能提前复活。
             activeClear = backup;
             generation++;
+            watermarks.clear();
             pending.reset(); pendingCount = 0; pendingVin = ""; lastRecordAt = 0; lastTrimAt = 0;
             pendingScopes.clear(); stalledBlocks.clear();
             RECENT.clear(); recentVin = ""; recentWarmRequested = false;
@@ -489,6 +488,29 @@ final class BatteryHistory {
         }
     }
 
+    static void clearScope(Context c, MonitorIdentity.VehicleTicket ticket) throws IOException {
+        String key = ticket.vehicleKey;
+        HistoryClear.advance(c, key);
+        NativeStore.Session owner = MonitorIdentity.session(ticket);
+        CouiBatteryTelemetryStore.clearScope(c, key, owner.vehicleAccountId, owner.vin);
+        CouiAccountRetention.clearScope(c, key, "batteryHistory");
+        synchronized (IO_LOCK) {
+            synchronized (LOCK) {
+                stalledBlocks.removeIf(block -> block.vin.equals(key));
+                watermarks.remove(key);
+                if (key.equals(recentVin)) { RECENT.clear(); recentVin=""; recentWarmRequested=false; }
+                if (pendingVin.equals(key)) {
+                    pending.reset(); pendingCount=0; pendingScopes.clear(); pendingVin="";
+                    lastRecordAt=0; lastTrimAt=0; lastState=-1; lastPowered=-1;
+                }
+                invalidateCachesLocked();
+            }
+            File file = fileFor(c,key);
+            if (file.exists() && !file.delete()) throw new IOException("history_clear_failed");
+            TAILS.remove(file.getPath());
+        }
+    }
+
     private static void finishClear(Context c, ClearBackup backup) {
         IOException failure = null;
         int restored = 0, discarded = 0;
@@ -503,7 +525,7 @@ final class BatteryHistory {
                     if (failure == null || backup.removedLive.contains(name)
                         || (backup.scanned && !backup.failedScopes.contains(name))) discarded += block.count;
                     else {
-                        old.add(new PendingBlock(block.vin, block.plain, block.count, block.scopes, generation));
+                        old.add(new PendingBlock(block.vin, block.plain, block.count, block.scopes, generation, block.ticket, block.clear));
                         restored += block.count;
                     }
                 }
@@ -984,9 +1006,17 @@ final class BatteryHistory {
         final int count;
         final List<AppLog.Scope> scopes;
         final long generation;
+        final MonitorIdentity.VehicleTicket ticket;
+        final HistoryClear.Mark clear;
         PendingBlock(String vin, byte[] plain, int count, List<AppLog.Scope> scopes, long generation) {
+            this(vin, plain, count, scopes, generation, pendingTicket);
+        }
+        PendingBlock(String vin, byte[] plain, int count, List<AppLog.Scope> scopes, long generation, MonitorIdentity.VehicleTicket ticket) {
+            this(vin, plain, count, scopes, generation, ticket, pendingClear);
+        }
+        PendingBlock(String vin, byte[] plain, int count, List<AppLog.Scope> scopes, long generation, MonitorIdentity.VehicleTicket ticket, HistoryClear.Mark clear) {
             this.vin = vin; this.plain = plain; this.count = count; this.scopes = scopes;
-            this.generation = generation;
+            this.generation = generation; this.ticket = ticket; this.clear = clear;
         }
     }
 
@@ -1024,9 +1054,27 @@ final class BatteryHistory {
                             if (block.generation != generation || !stalledBlocks.contains(block)) continue;
                         }
                         File file = fileFor(c, block.vin);
-                        ensureAppendable(file, block.vin, block.scopes);
-                        byte[] fresh = trimAlreadyPersisted(file, block.plain);
-                        appendChunk(file, fresh, block.vin, block.scopes);
+                        if (block.ticket != null && !MonitorIdentity.historyAuthorized(c, block.ticket)) {
+                            synchronized (LOCK) { stalledBlocks.remove(block); }
+                            continue;
+                        }
+                        File output = file;
+                        if (block.clear != null) {
+                            output = new File(file.getPath() + ".monitor-stage");
+                            if (java.nio.file.Files.isSymbolicLink(output.toPath())) throw new IOException("history_stage_symlink");
+                            if (file.exists()) java.nio.file.Files.copy(file.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                            else if (output.exists() && !output.delete()) throw new IOException("history_stage_stale");
+                        }
+                        ensureAppendable(output, block.vin, block.scopes);
+                        byte[] fresh = trimAlreadyPersisted(output, block.plain);
+                        appendChunk(output, fresh, block.vin, block.scopes);
+                        if (block.clear != null && !MonitorFiles.publish(c, block.ticket, block.clear, output, file)) {
+                            if (!HistoryClear.commit(c, block.clear, () -> {}) || block.ticket != null && !MonitorIdentity.historyAuthorized(c, block.ticket)) {
+                                synchronized (LOCK) { stalledBlocks.remove(block); }
+                                continue;
+                            }
+                            throw new IOException("history_publish_failed");
+                        }
                         synchronized (LOCK) {
                             if (block.generation != generation) continue;
                             stalledBlocks.remove(block);

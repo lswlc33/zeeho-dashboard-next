@@ -47,11 +47,23 @@ internal object CouiBatteryTelemetryStore {
             if (captured.accountId != account.id || captured.token != account.token || captured.uid != account.userid ||
                 captured.vin != state.selectedVin || captured.vehicleAccountId != owner.id ||
                 captured.vehicleToken != owner.token || captured.vehicleUid != owner.userid) return
-            recordLocked(context, key, t, voltage, temp)
+            recordLocked(context, CouiAccountRetention.scopeKey(owner.id, owner.userid, state.selectedVin), t, voltage, temp, requestAt = reply.requestAt)
         }
     }
 
-    private fun recordLocked(context: Context, key: String, t: Long, voltage: Double?, temp: Double?) {
+    @JvmStatic fun record(context: Context, ticket: MonitorIdentity.VehicleTicket, json: JSONObject) {
+        val t = json.optLong("batteryAt", 0)
+        if (t <= 0 || t > System.currentTimeMillis() || t < System.currentTimeMillis() - RETENTION_MS) return
+        val voltage = CouiVehicleSettingPolicy.telemetryVoltage(valueOrNull(json.opt("voltage")))
+        val temp = CouiVehicleSettingPolicy.telemetryTemperature(valueOrNull(json.opt("batteryTemp")))
+        if (voltage == null && temp == null) return
+        if (MonitorIdentity.authorized(context, ticket, "telemetry_prepare"))
+            recordLocked(context, ticket.vehicleKey, t, voltage, temp, ticket, json.optLong("batteryRequestAt", t))
+    }
+
+    private val storeLock = Any()
+    private fun recordLocked(context: Context, key: String, t: Long, voltage: Double?, temp: Double?, ticket: MonitorIdentity.VehicleTicket? = null, requestAt: Long): Unit = synchronized(storeLock) {
+        val mark = HistoryClear.capture(context, key, requestAt, t) ?: return
         val stored = runCatching { JSONObject(PanelStore.get(context, KEY) ?: "{}") }.getOrNull() ?: return
         val rows = stored.optJSONArray(key) ?: JSONArray()
         val last = (rows.length() - 1 downTo 0).asSequence().mapNotNull { rows.optJSONObject(it) }
@@ -70,7 +82,22 @@ internal object CouiBatteryTelemetryStore {
         }
         trim(rows, t)
         stored.put(key, rows)
-        PanelStore.put(context, KEY, stored.toString())
+        PanelStore.putHistory(context, KEY, stored.toString(), ticket, mark)
+    }
+
+    @JvmStatic fun clearAll(context: Context) = synchronized(storeLock) {
+        check(PanelStore.put(context, KEY, "{}")) { "TELEMETRY_CLEAR_FAILED" }
+    }
+
+    @JvmStatic fun clearScope(context: Context, key: String, ownerId: String, vin: String) = synchronized(storeLock) {
+        val stored = JSONObject(PanelStore.get(context, KEY) ?: "{}")
+        val remove = mutableListOf<String>()
+        stored.keys().forEach { old ->
+            val fields = runCatching { JSONArray(old) }.getOrNull()
+            if (old == key || fields?.length() == 3 && fields.optString(1) == ownerId && fields.optString(2) == vin) remove += old
+        }
+        remove.forEach { stored.remove(it) }
+        check(PanelStore.put(context, KEY, stored.toString())) { "TELEMETRY_CLEAR_FAILED" }
     }
 
     fun scopeKey(state: CouiState): String? {
@@ -90,13 +117,20 @@ internal object CouiBatteryTelemetryStore {
         val root = JSONObject(PanelStore.get(context, KEY) ?: "{}")
         val rows = JSONArray()
         val frozen = CouiAccountRetention.frozenTelemetry(context, key)
-        val live = root.optJSONArray(key) ?: JSONArray()
-        for (array in listOf(frozen, live)) for (index in 0 until array.length()) rows.put(array.opt(index))
+        val stable = CouiAccountRetention.scopeKey(captured.vehicleAccountId, captured.vehicleUid, captured.vin)
+        val arrays = mutableListOf(frozen, root.optJSONArray(stable) ?: JSONArray())
+        // Compatibility: only keys with the same verified owner and VIN; viewer is never authority.
+        root.keys().forEach { old ->
+            val fields = runCatching { JSONArray(old) }.getOrNull()
+            if (fields?.length() == 3 && fields.optString(1) == captured.vehicleAccountId && fields.optString(2) == captured.vin)
+                arrays += root.optJSONArray(old) ?: JSONArray()
+        }
+        for (array in arrays) for (index in 0 until array.length()) rows.put(array.opt(index))
         return (0 until rows.length()).mapNotNull { index ->
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val t = row.optLong("t", -1).takeIf { it > 0 } ?: return@mapNotNull null
             CouiBatteryTelemetrySample(t, valueOrNull(row.opt("v")), valueOrNull(row.opt("c")))
-        }.filter { it.voltage != null || it.tempC != null }.associateBy { it.timeMs }.values.sortedBy { it.timeMs }
+        }.filter { (it.voltage != null || it.tempC != null) && HistoryClear.after(context, stable, it.timeMs) }.associateBy { it.timeMs }.values.sortedBy { it.timeMs }
     }
 
     private fun indexOfTime(rows: JSONArray, timeMs: Long): Int {

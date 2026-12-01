@@ -44,6 +44,36 @@ final class Alerts {
         }
     }
 
+    /** Monitor input is a clock-filtered, already accepted sample. This path never fetches. */
+    static void checkStatus(Context c, MonitorIdentity.VehicleTicket t, NativeStore.Status s,
+                            NativeStore.Status old, JSONObject accepted) {
+        long at = Math.max(s.updatedAt, s.batteryAt);
+        boolean charging = s.chargeKnown && (s.charge == 1 || s.charge == 2);
+        if (charging || s.soc >= 25) PendingEvents.forget(c, t, PendingEvents.LOW);
+        else if ((accepted.has("soc") || accepted.has("charging")) && s.chargeKnown && s.charge == 0
+            && s.soc >= 0 && s.soc <= 20) raiseMonitor(c, t, PendingEvents.LOW, at, s.soc, -1);
+        if (accepted.has("online") && !accepted.isNull("online")) {
+            if (s.online == 1) PendingEvents.forget(c, t, PendingEvents.OFFLINE);
+            else if (s.online == 0 && old.online == 1) raiseMonitor(c, t, PendingEvents.OFFLINE, s.updatedAt, -1, -1);
+        }
+        monitorTire(c, t, accepted, "Front", PendingEvents.TIRE_FRONT, accepted.optLong("tireAtFront", 0));
+        monitorTire(c, t, accepted, "Rear", PendingEvents.TIRE_REAR, accepted.optLong("tireAtRear", 0));
+    }
+
+    private static void monitorTire(Context c, MonitorIdentity.VehicleTicket t, JSONObject accepted,
+                                    String side, String kind, long at) {
+        if (at <= 0 || !NativeStore.notifyOn(c, NativeStore.N_TIRE)) return;
+        double pressure = accepted.optDouble("tire" + side, -1);
+        int warning = accepted.optInt("tireWarning" + side, -1);
+        if (warning > 0 || pressure >= 0 && pressure < TIRE_WARN_BAR) raiseMonitor(c, t, kind, at, -1, pressure);
+        else if (warning == 0 || pressure >= TIRE_WARN_BAR) PendingEvents.forget(c, t, kind);
+    }
+
+    static void raiseMonitor(Context c, MonitorIdentity.VehicleTicket t, String kind, long at, int soc, double pressure) {
+        try { PendingEvents.raise(c, t, kind, at, new JSONObject().put("soc", soc).put("pressure", pressure)); }
+        catch (Exception ignored) { }
+    }
+
     /** 胎压检查：只在 15 分钟兜底任务里调用，避免给 60 秒轮询再加一个请求。 */
     static void checkTire(Context c) {
         checkTire(c, () -> true);

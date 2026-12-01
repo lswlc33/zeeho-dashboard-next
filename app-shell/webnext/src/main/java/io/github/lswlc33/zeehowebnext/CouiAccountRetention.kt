@@ -18,7 +18,7 @@ internal object CouiAccountRetention {
     private val snapshots = ConcurrentHashMap<String, CouiAccountStorage.Snapshot>()
     private val removing = ConcurrentHashMap.newKeySet<String>()
     private val recovering = ConcurrentHashMap.newKeySet<String>()
-    fun beginRemoval(context: Context, id: String) { removing.add(cacheKey(context) + "|" + id) }
+    fun beginRemoval(context: Context, id: String) { MonitorIdentity.barrier(context) { removing.add(cacheKey(context) + "|" + id); MonitorIdentity.removing(context, id) } }
     fun endRemoval(context: Context, id: String) { removing.remove(cacheKey(context) + "|" + id) }
     data class Proof(val id: String, val uidDigest: String, val credentialDigest: String, val vins: List<String>,
         val historyVins: List<String> = vins)
@@ -31,9 +31,15 @@ internal object CouiAccountRetention {
         .digest(value.toByteArray(StandardCharsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun root(context: Context) = File(context.filesDir, DIR)
     private fun cacheKey(context: Context) = context.filesDir.absolutePath
-    fun publish(context: Context, snapshot: CouiAccountStorage.Snapshot) { snapshots[cacheKey(context)] = snapshot }
+    fun publish(context: Context, snapshot: CouiAccountStorage.Snapshot) {
+        MonitorIdentity.barrier(context) {
+            snapshots[cacheKey(context)] = snapshot
+            MonitorIdentity.published(context, snapshot)
+        }
+    }
+    fun monitorSnapshot(context: Context) = snapshot(context)
     fun invalidate(context: Context) { snapshots.remove(cacheKey(context)) }
-    fun beginRecovery(context: Context) { recovering.add(cacheKey(context)); invalidate(context) }
+    fun beginRecovery(context: Context) { MonitorIdentity.barrier(context) { recovering.add(cacheKey(context)); invalidate(context) } }
     fun completeRecovery(context: Context) {
         val key = cacheKey(context)
         if (!recovering.contains(key)) return
@@ -81,6 +87,9 @@ internal object CouiAccountRetention {
         val proof = saved.proofs.firstOrNull { matches(it, account) && vin in it.vins } ?: return null
         return scopeKey(proof.id, account.userid, vin)
     }
+    @JvmStatic fun vehicleKey(context: Context, ownerId: String, token: String, uid: String, vin: String): String? =
+        if (vehicleAllowed(context, ownerId, token, uid, vin)) scopeKey(ownerId, uid, vin) else null
+
     @JvmStatic fun recentKey(context: Context, vin: String): String = vehicleKey(context, vin).orEmpty()
     fun proofJson(proof: Proof) = JSONObject().put("id",proof.id).put("uidDigest",proof.uidDigest)
         .put("credentialDigest",proof.credentialDigest).put("vins",JSONArray(proof.vins)).put("historyVins",JSONArray(proof.historyVins))
@@ -153,8 +162,8 @@ internal object CouiAccountRetention {
             val telemetryState=PanelStore.readState(context,"zeeho.coui.battery.telemetry.v1");check(telemetryState.available) { "RETENTION_SOURCE_UNAVAILABLE" }
             val telemetry=JSONObject(telemetryState.value ?: "{}")
             val rows=JSONObject();val iterator=telemetry.keys()
-            while(iterator.hasNext()) { val key=iterator.next();val scope=runCatching { JSONArray(key) }.getOrNull() ?: continue
-                if(scope.opt(0)==account.id || scope.opt(1)==account.id) rows.put(key,telemetry.opt(key)) }
+            while(iterator.hasNext()) { val key=iterator.next();val scope=runCatching { JSONArray(key) }.getOrNull()
+                if(key in keys || scope?.opt(0)==account.id || scope?.opt(1)==account.id) rows.put(key,telemetry.opt(key)) }
             atomic(File(folder,"telemetry.json"),rows.toString())
             atomic(File(folder,"manifest.json"),JSONObject().put("version",1).put("files",files).toString())
             return Retired(account.id,uidDigest(account.userid),now,now+MIN_RETAIN_MS,archiveId,keys)
@@ -205,12 +214,14 @@ internal object CouiAccountRetention {
         for(row in saved.retired) {
             if(row.id!=viewer && row.id!=owner)continue
             val principal=saved.accounts.firstOrNull { it.id==row.id && uidDigest(it.userid)==row.uidDigest } ?: continue
-            if(!hasProof(context,principal) || cleared(context,row.archiveId,"batteryHistory"))continue
+            if(!hasProof(context,principal) || cleared(context,row.archiveId,"batteryHistory") ||
+                cleared(context,row.archiveId,"batteryHistory-"+digest(scopeKey(owner,session.vehicleUid,vin))))continue
             val folder=File(root(context),row.archiveId);val manifest=File(folder,"manifest.json")
             val file=File(folder,"telemetry.json")
             check(manifest.isFile && !Files.isSymbolicLink(manifest.toPath()) &&
                 file.isFile && !Files.isSymbolicLink(file.toPath())) { "RETENTION_ARCHIVE_DAMAGED" }
-            val points=JSONObject(file.readText()).optJSONArray(key) ?: continue
+            val archived=JSONObject(file.readText())
+            val points=archived.optJSONArray(key) ?: archived.optJSONArray(scopeKey(owner,session.vehicleUid,vin)) ?: continue
             for(i in 0 until points.length())result.put(points.opt(i))
         }
         return result
@@ -235,7 +246,20 @@ internal object CouiAccountRetention {
             val name=entry.getString("file");check(name.matches(Regex("part-[0-9]+\\.bin"))) { "RETENTION_MANIFEST" }
             val target=File(folder,name);check(!target.exists() || target.delete()) { "RETENTION_CLEAR_FAILED" }
         }
-        if(category=="batteryHistory" && key==null) { val telemetry=File(folder,"telemetry.json");check(!telemetry.exists() || telemetry.delete()) { "RETENTION_CLEAR_FAILED" } }
+        if(category=="batteryHistory") {
+            val telemetry=File(folder,"telemetry.json")
+            if(key==null) check(!telemetry.exists() || telemetry.delete()) { "RETENTION_CLEAR_FAILED" }
+            else if(telemetry.isFile) {
+                val rows=JSONObject(telemetry.readText());val remove=mutableListOf<String>()
+                val accounts=snapshot(context)?.accounts.orEmpty()
+                rows.keys().forEach { candidate ->
+                    val scope=runCatching { JSONArray(candidate) }.getOrNull()
+                    val owner=if(scope?.length()==3) accounts.firstOrNull { it.id==scope.opt(1)?.toString() } else null
+                    if(candidate==key || owner!=null && scopeKey(owner.id,owner.userid,scope!!.opt(2)?.toString().orEmpty())==key)remove+=candidate
+                }
+                remove.forEach { rows.remove(it) };atomic(telemetry,rows.toString())
+            }
+        }
     }
     @JvmStatic fun clearScope(context: Context, key: String, category: String) {
         require(category in setOf("batteryHistory","chargeHistory","chargeEstimate"))

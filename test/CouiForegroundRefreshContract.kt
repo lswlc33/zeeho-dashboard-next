@@ -32,13 +32,28 @@ private class Transport : CouiTransport {
         calls += request
         hook?.invoke(request)?.let { return it }
         val now = System.currentTimeMillis()
+        val account = when (request.token) {
+            viewer.token -> viewer
+            owner.token -> owner
+            else -> return CouiReply(ok = false, auth = true, code = "SYNTHETIC_UNKNOWN_TOKEN")
+        }
         val data: Any = when (request.endpoint.id) {
-            "vehicle_list" -> JSONArray().put(JSONObject().put("vinNo", if (request.token == owner.token) carA.vin else carB.vin)
+            "vehicle_list" -> JSONArray().put(JSONObject().put("vinNo", if (account.id == owner.id) carA.vin else carB.vin)
                 .put("vehicleName", "合成车辆"))
+            // 与生产验证协议一致：身份来自该 token 的只读回执，不预置 proof。
+            "account_uid_like", "account_uid_favorite", "account_uid_activity" ->
+                JSONObject().put("ps0004_01_004_VO", JSONObject().put("id", account.userid))
             "vehicle_set_items" -> JSONArray()
-            "user_info" -> JSONObject().put("data", JSONObject().put("userInfo", JSONObject()
-                .put("userId", if (request.token == viewer.token) viewer.userid else owner.userid).put("nickName", "合成昵称")))
-            else -> JSONObject().put("bmssoc", 81).put("receipt", request.endpoint.id)
+            "user_info" -> {
+                expect(request.path == "/v1.0/mine/cfmotoservermine/setting/other/${account.userid}", "档案路径匹配该 token 的 UID")
+                expect(request.query.isEmpty(), "档案 UID 只进入路径")
+                JSONObject().put("data", JSONObject().put("userInfo", JSONObject()
+                    .put("userId", account.userid).put("nickName", "合成昵称")))
+            }
+            "vehicle_home", "battery_info", "tire_monitor", "ride_home", "vehicle_set_info",
+            "integral_total", "signin_count", "msg_unread", "car_horn" ->
+                JSONObject().put("bmssoc", 81).put("receipt", request.endpoint.id)
+            else -> return CouiReply(ok = false, code = "SYNTHETIC_UNHANDLED_ENDPOINT")
         }
         return CouiReply(ok = true, data = data, requestAt = now, receivedAt = now)
     }
@@ -107,6 +122,9 @@ fun main(args: Array<String>) = runBlocking {
             } finally { release.complete(Unit) }
             run.await()
         }
+        expect(listOf(viewer, owner).all { CouiAccountRetention.hasProof(f.context, it) }, "完整列表经过真实验证并保存双方 proof")
+        expect(f.transport.calls.filter { it.endpoint.id == "account_uid_like" }.map { it.token }.toSet() ==
+            setOf(viewer.token, owner.token), "当前账号和车辆属主各自取得身份回执")
         f.expire(); f.transport.calls.clear(); f.repo.refreshVisible()
         expect(f.transport.calls.none { it.endpoint.id == "vehicle_list" }, "完整列表按低频核验")
     }

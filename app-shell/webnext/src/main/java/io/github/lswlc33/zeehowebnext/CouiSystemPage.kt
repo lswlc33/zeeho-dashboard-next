@@ -62,6 +62,7 @@ private data class SystemSnapshot(
     val root: org.json.JSONObject = org.json.JSONObject(),
     val heartbeat: Long = 0,
     val coolingDown: Boolean = false,
+    val monitor: MonitorSummary = MonitorSummary(),
 )
 
 private val couiNotifyGroups = linkedMapOf(
@@ -196,6 +197,7 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                 batteryIgnoring = power?.isIgnoringBatteryOptimizations(context.packageName) == true,
                 exactAlarm = AlarmScheduler.exactAllowed(context),
                 lastPoll = NativeStore.lastPoll(context), updatedAt = status.updatedAt,
+                monitor = MonitorSummary.read(context),
                 widgetBound = WidgetProviders.anyBound(context),
             )
         }
@@ -355,6 +357,10 @@ fun CouiSystemPage(id: String, repository: CouiRepository, onBack: () -> Unit, m
                             else -> R.string.cbg_not_running
                         })) }
                         item { BasicComponent(title = if (!snapshot.loaded) stringResource(R.string.cbg_loading) else stringResource(if (snapshot.scheduled) R.string.cs_scheduled else R.string.cs_not_scheduled)) }
+                        item { BasicComponent(title = stringResource(R.string.monitor_scope_title), summary = if (!snapshot.loaded) stringResource(R.string.cbg_loading) else stringResource(R.string.monitor_scope_values, snapshot.monitor.currentVehicles, snapshot.monitor.retainedAccounts, snapshot.monitor.retainedVehicles, snapshot.monitor.leaseMinutes)) }
+                        item { BasicComponent(title = stringResource(R.string.monitor_queue_title), summary = stringResource(R.string.monitor_queue_values, snapshot.monitor.running, snapshot.monitor.queued, snapshot.monitor.retrying, snapshot.monitor.auth)) }
+                        item { BasicComponent(title = stringResource(R.string.monitor_success_title), summary = couiSystemTime(snapshot.monitor.lastSuccess, never)) }
+                        item { BasicComponent(title = stringResource(R.string.monitor_retry_title), summary = couiSystemTime(snapshot.monitor.nextRetry, never)) }
                         item { BasicComponent(title = stringResource(R.string.cs_refresh), enabled = !busy, onClick = { BackgroundProtection.refresh(context); revision++ }) }
                     }
                 }

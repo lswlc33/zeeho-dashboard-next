@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="monitor_scope_title">监控对象</string>
+    <string name="monitor_scope_values">当前账号 %1$d 辆；保留 %2$d 个账号、%3$d 辆车，最近租约剩余 %4$d 分钟。仅监控当前账号及切走后 60 分钟内的账号。</string>
+    <string name="monitor_queue_title">业务队列</string>
+    <string name="monitor_queue_values">进行中 %1$d，等待 %2$d，网络退避 %3$d，鉴权等待 %4$d</string>
+    <string name="monitor_success_title">最近车辆采样成功</string>
+    <string name="monitor_retry_title">下次退避重试</string>
+</resources>

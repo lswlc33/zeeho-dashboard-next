@@ -17,6 +17,14 @@ class CouiMainActivity : ComponentActivity() {
     private val backgroundRequests = mutableIntStateOf(0)
     private val foregroundOpens = mutableIntStateOf(0)
     private var shortcutRequest by mutableStateOf<CouiShortcutRequest?>(null)
+    private var monitorRequest by mutableStateOf<CouiMonitorNotificationRoute?>(null)
+    private val monitorVehicleOpens = mutableIntStateOf(0)
+
+    private fun acceptMonitor(incoming: Intent?, restore: Boolean = false) {
+        monitorRequest = if (restore) null else CouiMonitorNotificationRoute.take(incoming)
+        if (incoming?.action == Notify.MONITOR_OPEN)
+            setIntent(Intent(this, CouiMainActivity::class.java).setAction(Intent.ACTION_MAIN))
+    }
 
     private fun acceptShortcut(incoming: Intent?, restore: Boolean = false) {
         shortcutRequest?.cancel()
@@ -37,6 +45,7 @@ class CouiMainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         acceptShortcut(intent)
+        acceptMonitor(intent)
         if (intent.action == BackgroundTileService.OPEN_SETTINGS) backgroundRequests.intValue++
     }
 
@@ -56,6 +65,7 @@ class CouiMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         acceptShortcut(intent, restore = savedInstanceState != null)
+        acceptMonitor(intent, restore = savedInstanceState != null)
         if (intent?.action == BackgroundTileService.OPEN_SETTINGS) backgroundRequests.intValue++
         DialogCoordinator.bindNative(this)
         setContent {
@@ -77,8 +87,19 @@ class CouiMainActivity : ComponentActivity() {
             } else {
                 val repository = remember { CouiRepository(applicationContext) }
                 androidx.compose.foundation.layout.Box {
-                    CouiDashboard(repository, backgroundRequest = backgroundRequests.intValue,
-                        foregroundOpen = foregroundOpens.intValue, onDarkChanged = systemBars)
+                    androidx.compose.runtime.key(monitorVehicleOpens.intValue) {
+                        CouiDashboard(repository, backgroundRequest = backgroundRequests.intValue,
+                            foregroundOpen = foregroundOpens.intValue, onDarkChanged = systemBars)
+                    }
+                    monitorRequest?.let { request ->
+                        CouiMonitorNotificationPage(repository, request, onVehicleOpened = {
+                            if (monitorRequest === request) {
+                                monitorVehicleOpens.intValue++
+                                backgroundRequests.intValue = 0
+                                monitorRequest = null
+                            }
+                        }, onClose = { if (monitorRequest === request) monitorRequest = null })
+                    }
                     shortcutRequest?.let { request ->
                         CouiShortcutPage(repository, request, onClose = {
                             request.cancel()

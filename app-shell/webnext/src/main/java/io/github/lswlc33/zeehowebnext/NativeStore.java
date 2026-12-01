@@ -43,6 +43,7 @@ final class NativeStore {
     private static final String K_VEHICLE_AUTH_OWNER = "vehicle_auth_owner";
     private static final String K_VEHICLE_AUTH_TOKEN = "vehicle_auth_token";
     private static final String K_VEHICLE_AUTH_UID = "vehicle_auth_uid";
+    private static final String K_VEHICLE_AUTH_CREDENTIAL = "vehicle_auth_credential";
     private static final String K_VEHICLE_AUTH_EPOCH = "vehicle_auth_epoch";
     private static final String K_VEHICLE_AUTH_FRAME = "vehicle_auth_frame";
     private static final String K_VEHICLE_AUTH_VIN = "vehicle_auth_vin";
@@ -683,8 +684,54 @@ final class NativeStore {
     // 用单独文件而不是加前缀塞进同一个文件：主文件里的键名一个都不用动，
     // 老的读写路径完全不受影响，读不到新快照时还能回退到主键那份。
     private static SharedPreferences vinSp(Context c, String vin) {
-        String name = "vin_" + Math.abs(safe(vin).hashCode());
-        return c.getApplicationContext().getSharedPreferences(name, Context.MODE_PRIVATE);
+        Session route = vehicleSession(c, vin);
+        String key = route == null ? "unavailable" : CouiAccountRetention.INSTANCE.scopeKey(route.vehicleAccountId, route.vehicleUid, vin);
+        return scopeSp(c, key);
+    }
+
+    static SharedPreferences scopeSp(Context c, String key) {
+        if (!key.matches("scope:[0-9a-f]{64}")) key = "unavailable";
+        return c.getApplicationContext().getSharedPreferences("monitor_" + key.replace(':', '_'), Context.MODE_PRIVATE);
+    }
+
+    static Status statusFor(Context c, MonitorIdentity.VehicleTicket ticket) {
+        SharedPreferences prefs = scopeSp(c, ticket.vehicleKey);
+        return monitorStatusMatches(prefs, MonitorIdentity.session(ticket)) ? readStatus(prefs) : new Status();
+    }
+    static Status statusFor(Context c, MonitorIdentity.AccountTicket ticket) {
+        SharedPreferences prefs = scopeSp(c, ticket.accountKey);
+        return monitorStatusMatches(prefs, MonitorIdentity.session(ticket)) ? readStatus(prefs) : new Status();
+    }
+    static void saveStatusFor(Context c, MonitorIdentity.VehicleTicket ticket, Status status) {
+        MonitorIdentity.commitIfAuthorized(c, ticket, () -> writeMonitorIdentity(writeStatus(scopeSp(c, ticket.vehicleKey).edit(), status), MonitorIdentity.session(ticket)).apply());
+    }
+    static void saveStatusFor(Context c, MonitorIdentity.AccountTicket ticket, Status status) {
+        MonitorIdentity.commitIfAuthorized(c, ticket, () -> writeMonitorIdentity(writeStatus(scopeSp(c, ticket.accountKey).edit(), status), MonitorIdentity.session(ticket)).apply());
+    }
+
+    private static SharedPreferences.Editor writeMonitorIdentity(SharedPreferences.Editor e, Session s) {
+        return e.putString("monitor_owner", s.vehicleAccountId).putString("monitor_uid", CouiAccountRetention.INSTANCE.uidDigest(s.vehicleUid))
+            .putString("monitor_credential", credentialProof(s.vehicleAccountId, s.vehicleToken, s.vehicleUid)).putString(K_STATUS_VIN, s.vin);
+    }
+    private static String credentialProof(String id, String token, String uid) {
+        return CouiAccountRetention.INSTANCE.verified(new CouiAccount(id, token, uid, "", ""), java.util.Collections.emptyList()).getCredentialDigest();
+    }
+    private static boolean monitorStatusMatches(SharedPreferences p, Session s) {
+        return s != null && s.vehicleAccountId.equals(p.getString("monitor_owner", ""))
+            && CouiAccountRetention.INSTANCE.uidDigest(s.vehicleUid).equals(p.getString("monitor_uid", ""))
+            && credentialProof(s.vehicleAccountId, s.vehicleToken, s.vehicleUid).equals(p.getString("monitor_credential", ""));
+    }
+
+    /** Remove every legacy snapshot credential copy, including VINs never revisited. Canonical prefs are excluded. */
+    static void cleanLegacySnapshots(Context c) {
+        java.io.File dir = new java.io.File(c.getApplicationInfo().dataDir, "shared_prefs");
+        java.io.File[] files = dir.listFiles((d, name) -> name.matches("vin_-?[0-9]+[.]xml"));
+        if (files == null) return;
+        for (java.io.File file : files) {
+            String name = file.getName().substring(0, file.getName().length() - 4);
+            c.getSharedPreferences(name, Context.MODE_PRIVATE).edit().remove(K_STATUS_OWNER_TOKEN)
+                .remove(K_STATUS_OWNER_UID).remove(K_VEHICLE_AUTH_TOKEN).remove(K_VEHICLE_AUTH_UID).commit();
+        }
     }
 
     /** 按 VIN 存一份摘要（小组件用）。 */
@@ -700,8 +747,9 @@ final class NativeStore {
     private static SharedPreferences.Editor writeIdentity(SharedPreferences.Editor e, Session session) {
         return e.putString(K_STATUS_VIN, session.vin).putLong(K_STATUS_EPOCH, session.epoch)
             .putLong(K_STATUS_VEHICLE_EPOCH, session.vehicleEpoch).putString(K_STATUS_ACCOUNT_ID, session.accountId)
-            .putString(K_STATUS_OWNER_ID, session.vehicleAccountId).putString(K_STATUS_OWNER_TOKEN, session.vehicleToken)
-            .putString(K_STATUS_OWNER_UID, session.vehicleUid);
+            .putString(K_STATUS_OWNER_ID, session.vehicleAccountId).remove(K_STATUS_OWNER_TOKEN).remove(K_STATUS_OWNER_UID)
+            .putString("status_owner_uid_digest", CouiAccountRetention.INSTANCE.uidDigest(session.vehicleUid))
+            .putString("status_credential_digest", CouiAccountRetention.INSTANCE.verified(new CouiAccount(session.vehicleAccountId, session.vehicleToken, session.vehicleUid, "", ""), java.util.Collections.emptyList()).getCredentialDigest());
     }
 
     private static boolean statusMatches(SharedPreferences p, Session session) {
@@ -710,8 +758,8 @@ final class NativeStore {
         if (!p.contains(K_STATUS_OWNER_ID)) return !spLegacyV2(p) && session.accountId.equals(session.vehicleAccountId);
         return session.accountId.equals(p.getString(K_STATUS_ACCOUNT_ID, ""))
             && session.vehicleAccountId.equals(p.getString(K_STATUS_OWNER_ID, ""))
-            && session.vehicleToken.equals(p.getString(K_STATUS_OWNER_TOKEN, ""))
-            && session.vehicleUid.equals(p.getString(K_STATUS_OWNER_UID, ""));
+            && CouiAccountRetention.INSTANCE.uidDigest(session.vehicleUid).equals(p.getString("status_owner_uid_digest", ""))
+            && CouiAccountRetention.INSTANCE.verified(new CouiAccount(session.vehicleAccountId, session.vehicleToken, session.vehicleUid, "", ""), java.util.Collections.emptyList()).getCredentialDigest().equals(p.getString("status_credential_digest", ""));
     }
 
     private static boolean spLegacyV2(SharedPreferences p) { return p.getBoolean(K_SESSION_V2, false); }
@@ -722,7 +770,8 @@ final class NativeStore {
             if (safe(vin).isEmpty()) return null;
             SharedPreferences p = vinSp(c, vin);
             Session route = vehicleSession(c, vin);
-            if (!statusMatches(p, route)) return null;
+            if (route == null || !CouiAccountRetention.vehicleAllowed(c, route.vehicleAccountId, route.vehicleToken, route.vehicleUid, vin)) return null;
+            if (!monitorStatusMatches(p, route) && !statusMatches(p, route)) return null;
             return readStatus(p);
         }
     }
@@ -767,6 +816,7 @@ final class NativeStore {
             Session current = snapshot(c);
             // 只读车况不需要消息域 UID，只有 token 的账号同样能为固定车辆提供监控。
             if (!current.signinReady()) return false;
+            if (!MonitorIdentity.accounts(c).isEmpty() || !MonitorIdentity.vehicles(c).isEmpty()) return true;
             if (current.vehicleReady() && sameVehicle(c, current)) return true;
             // 不读全局默认/孤立配置：没有桌面实例引用的路由不能单独拉起监控。
             for (int id : widgetIds(c)) {
@@ -836,8 +886,7 @@ final class NativeStore {
     private static boolean authMatches(SharedPreferences p, Session s) {
         return s.vin.equals(p.getString(K_VEHICLE_AUTH_VIN, ""))
             && s.vehicleAccountId.equals(p.getString(K_VEHICLE_AUTH_OWNER, ""))
-            && s.vehicleToken.equals(p.getString(K_VEHICLE_AUTH_TOKEN, ""))
-            && s.vehicleUid.equals(p.getString(K_VEHICLE_AUTH_UID, ""));
+            && credentialProof(s.vehicleAccountId, s.vehicleToken, s.vehicleUid).equals(p.getString(K_VEHICLE_AUTH_CREDENTIAL, ""));
     }
 
     static boolean vehicleAuthFailed(Context c, Session s) {
@@ -865,13 +914,14 @@ final class NativeStore {
             if (failed) {
                 boolean was = authMatches(p, s) && p.getBoolean(K_VEHICLE_AUTH_FAILED, false);
                 e.putString(K_VEHICLE_AUTH_VIN, s.vin).putString(K_VEHICLE_AUTH_OWNER, s.vehicleAccountId)
-                    .putString(K_VEHICLE_AUTH_TOKEN, s.vehicleToken).putString(K_VEHICLE_AUTH_UID, s.vehicleUid)
+                    .putString(K_VEHICLE_AUTH_CREDENTIAL, credentialProof(s.vehicleAccountId, s.vehicleToken, s.vehicleUid))
+                    .remove(K_VEHICLE_AUTH_TOKEN).remove(K_VEHICLE_AUTH_UID)
                     .putBoolean(K_VEHICLE_AUTH_FAILED, true);
                 if (!was) e.putLong(K_VEHICLE_AUTH_AT, System.currentTimeMillis());
             } else {
                 e.remove(K_VEHICLE_AUTH_FAILED).remove(K_VEHICLE_AUTH_AT)
                     .remove(K_VEHICLE_AUTH_VIN).remove(K_VEHICLE_AUTH_OWNER)
-                    .remove(K_VEHICLE_AUTH_TOKEN).remove(K_VEHICLE_AUTH_UID);
+                    .remove(K_VEHICLE_AUTH_TOKEN).remove(K_VEHICLE_AUTH_UID).remove(K_VEHICLE_AUTH_CREDENTIAL);
             }
             e.apply();
             if (changed) journal(scope, "action", "车辆授权状态", failed ? "invalid" : "recovered",
@@ -1013,8 +1063,9 @@ final class NativeStore {
         // 空的新车摘要也带目标身份，让同账号切车后消息域保持自己的值与 freshness。
         e.putString(K_STATUS_VIN, v).putLong(K_STATUS_EPOCH, epoch)
             .putLong(K_STATUS_VEHICLE_EPOCH, vehicleEpoch).putString(K_STATUS_ACCOUNT_ID, a)
-            .putString(K_STATUS_OWNER_ID, owner).putString(K_STATUS_OWNER_TOKEN, vehicleToken)
-            .putString(K_STATUS_OWNER_UID, vehicleUid).putString(K_STATUS_NAME, n);
+            .putString(K_STATUS_OWNER_ID, owner).remove(K_STATUS_OWNER_TOKEN).remove(K_STATUS_OWNER_UID)
+            .putString("status_owner_uid_digest", CouiAccountRetention.INSTANCE.uidDigest(vehicleUid))
+            .putString("status_credential_digest", credentialProof(owner, vehicleToken, vehicleUid)).putString(K_STATUS_NAME, n);
         // 只有身份真正变化才封回执；同身份改设置/名字不该把完成态又变成 pending。
         boolean identityChanged = accountChanged || vehicleChanged;
         Session accepted = null;
@@ -1508,7 +1559,7 @@ final class NativeStore {
             // 与轮询最终写入/通知互斥；快速关开也不能让旧请求重新取得有效身份。
             boolean changed = backgroundEnabled(c) != on;
             AppLog.Scope scope = journalScope(c, snapshot(c), "native-store");
-            if (changed) backgroundGeneration++;
+            if (changed) { backgroundGeneration++; MonitorIdentity.backgroundChanged(c, on); }
             sp(c).edit().putBoolean(K_BG, on).apply();
             if (changed) accepted(scope, "后台同步设置", "enabled=" + on);
         }

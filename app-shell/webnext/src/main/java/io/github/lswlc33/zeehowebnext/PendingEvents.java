@@ -29,12 +29,109 @@ final class PendingEvents {
 
     private PendingEvents() { }
 
+    // A separate canonical path; current(Session,...) remains the strict UI contract.
+    // Capacity is per target and bounded by these seven state kinds, never by a global car count.
+    static final String FULL = "charge_full", LOW = "low";
+    static final String[] MONITOR_KINDS = {START, STOP, FULL, LOW, OFFLINE, TIRE_FRONT, TIRE_REAR};
+    static String monitorGroup(String kind) {
+        if (FULL.equals(kind)) return NativeStore.N_CHARGE_FULL;
+        if (LOW.equals(kind)) return NativeStore.N_LOW;
+        return group(kind);
+    }
+    static boolean current(Context c, MonitorIdentity.VehicleTicket ticket) {
+        return ticket != null && "monitor".equals(ticket.accountTicket.origin)
+            && MonitorIdentity.authorized(c, ticket, "notification");
+    }
+    private static String version(MonitorIdentity.VehicleTicket t) {
+        return t.accountTicket.credentialVersion + ":" + t.accountTicket.grantVersion + ":" + t.membershipVersion;
+    }
+    private static String monitorKey(String kind) { return "mn_event_" + kind; }
+    private static SharedPreferences groupPrefs(Context c) {
+        return c.getSharedPreferences("monitor_notification_groups", Context.MODE_PRIVATE);
+    }
+    static long monitorGroupVersion(Context c, String group) { return groupPrefs(c).getLong(group, 0); }
+    static void invalidateMonitorGroup(Context c, String group) {
+        groupPrefs(c).edit().putLong(group, monitorGroupVersion(c, group) + 1).apply();
+    }
+    static void forget(Context c, MonitorIdentity.VehicleTicket t, String kind) {
+        MonitorIdentity.commitIfAuthorized(c, t, () -> NativeStore.scopeSp(c, t.vehicleKey)
+            .edit().remove(monitorKey(kind)).apply());
+    }
+    static void raise(Context c, MonitorIdentity.VehicleTicket t, String kind, long at, JSONObject data) {
+        if (!java.util.Arrays.asList(MONITOR_KINDS).contains(kind) || at <= 0) return;
+        MonitorIdentity.commitIfAuthorized(c, t, () -> {
+            if (!"monitor".equals(t.accountTicket.origin)) return;
+            SharedPreferences p = NativeStore.scopeSp(c, t.vehicleKey);
+            String key = monitorKey(kind);
+            if (read(p, key) != null) return; // retries never renew TTL, including expired/suppressed tombstones
+            try {
+                long ttl = START.equals(kind) ? 120_000L : STOP.equals(kind) ? 6 * 60 * 60_000L : DAY_MS;
+                JSONObject row = new JSONObject().put("kind", kind).put("version", version(t))
+                    .put("at", at).put("until", Math.min(at, System.currentTimeMillis()) + ttl)
+                    .put("groupVersion", monitorGroupVersion(c, monitorGroup(kind)))
+                    .put("state", NativeStore.notifyOn(c, monitorGroup(kind))
+                        && !MonitorIdentity.isForegroundVehicle(t) ? "pending" : "suppressed")
+                    .put("data", data);
+                p.edit().putString(key, row.toString()).apply();
+            } catch (Exception ignored) { }
+        });
+    }
+    static JSONObject data(Context c, MonitorIdentity.VehicleTicket t, String kind) {
+        JSONObject row = read(NativeStore.scopeSp(c, t.vehicleKey), monitorKey(kind));
+        return row == null ? null : row.optJSONObject("data");
+    }
+    static boolean attempt(Context c, MonitorIdentity.VehicleTicket t, String kind, BooleanSupplier submit) {
+        final boolean[] sent = {false};
+        MonitorIdentity.commitIfAuthorized(c, t, () -> {
+            if (!"monitor".equals(t.accountTicket.origin)) return;
+            SharedPreferences p = NativeStore.scopeSp(c, t.vehicleKey);
+            String key = monitorKey(kind);
+            JSONObject row = read(p, key);
+            if (row == null || !"pending".equals(row.optString("state"))) return;
+            try {
+                long now = System.currentTimeMillis();
+                String state = !version(t).equals(row.optString("version")) ? "revoked"
+                    : now >= row.optLong("until", 0) || now < row.optLong("at", 0) ? "expired"
+                    : !NativeStore.notifyOn(c, monitorGroup(kind)) || MonitorIdentity.isForegroundVehicle(t)
+                        || row.optLong("groupVersion", -1) != monitorGroupVersion(c, monitorGroup(kind)) ? "suppressed" : "pending";
+                if ("pending".equals(state)) {
+                    if (now < row.optLong("retryAfter", 0)) return;
+                    sent[0] = submit.getAsBoolean();
+                    if (!sent[0]) {
+                        row.put("retryAfter", now + (START.equals(kind) ? 60_000L : 15 * 60_000L));
+                        p.edit().putString(key, row.toString()).apply();
+                        return;
+                    }
+                    state = "submitted";
+                }
+                row.put("state", state).remove("data");
+                p.edit().putString(key, row.toString()).apply();
+            } catch (Exception ignored) { }
+        });
+        return sent[0];
+    }
+    static void revokeMonitor(Context c, String scope, String onlyGroup) {
+        SharedPreferences p = NativeStore.scopeSp(c, scope);
+        SharedPreferences.Editor edit = p.edit();
+        for (String kind : MONITOR_KINDS) {
+            if (onlyGroup != null && !onlyGroup.equals(monitorGroup(kind))) continue;
+            JSONObject row = read(p, monitorKey(kind));
+            if (row == null || !"pending".equals(row.optString("state"))) continue;
+            try { row.put("state", "suppressed").remove("data"); edit.putString(monitorKey(kind), row.toString()); }
+            catch (Exception ignored) { }
+        }
+        edit.apply();
+    }
+
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(SP, Context.MODE_PRIVATE);
     }
 
     static String group(String kind) {
         if (START.equals(kind)) return NativeStore.N_CHARGE_START;
+        if (FULL.equals(kind)) return NativeStore.N_CHARGE_FULL;
+        if (LOW.equals(kind)) return NativeStore.N_LOW;
+        if ("charge_progress".equals(kind)) return NativeStore.N_CHARGE_PROGRESS;
         if (STOP.equals(kind)) return NativeStore.N_CHARGE_STOP;
         if (OFFLINE.equals(kind)) return NativeStore.N_OFFLINE;
         if (AUTH.equals(kind) || VEHICLE_AUTH.equals(kind)) return NativeStore.N_AUTH;

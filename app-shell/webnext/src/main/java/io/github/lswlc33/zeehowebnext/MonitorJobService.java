@@ -67,7 +67,7 @@ public final class MonitorJobService extends JobService {
         return owns(run) && !run.cancelled && !Thread.currentThread().isInterrupted()
             && NativeStore.backgroundEnabled(this)
             && run.backgroundGeneration == NativeStore.backgroundGeneration()
-            && NativeStore.sameVehicle(this, run.session);
+            && NativeStore.monitorConfigured(this);
     }
 
     /** 配置变更先中断旧请求；真正收到 system onStop 前，worker 仍须归还 Job 槽。 */
@@ -85,7 +85,7 @@ public final class MonitorJobService extends JobService {
             Run run = service.current;
             if (!NativeStore.backgroundEnabled(context)
                 || run.backgroundGeneration != NativeStore.backgroundGeneration()
-                || !NativeStore.sameVehicle(context, run.session)) run.cancel();
+                || !NativeStore.monitorConfigured(context)) run.cancel();
         }
     }
 
@@ -115,7 +115,6 @@ public final class MonitorJobService extends JobService {
                 String phase = "interrupted";
                 try {
                     if (active(run)) Poller.poll(this, () -> active(run), "monitor-job");
-                    if (active(run)) Alerts.checkTire(this, () -> active(run), "monitor-job-tire");
                     if (active(run)) phase = "end";
                 } catch (Exception e) {
                     phase = "failed";

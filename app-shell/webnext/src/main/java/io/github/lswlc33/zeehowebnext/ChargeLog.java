@@ -47,7 +47,7 @@ final class ChargeLog {
     /** 读旧账本时认得的老格式：v2 带完整 pts，升级后一次性折叠成段边界 + legacy 曲线。 */
     private static final int V2_VERSION = 2;
     private static final long HISTORY_MS = 31L * 24 * 60 * 60 * 1000;
-    private static final int MAX_SCOPES = 12;
+    private static final int MAX_PENDING_HISTORY = 4096;
     private static final String FLOOR_FILE = "floor.json";
     private static final long MAX_HISTORY_BYTES = 2 * 1024 * 1024L;
     private static final int MAX_POINTS = 600;
@@ -107,10 +107,14 @@ final class ChargeLog {
         final AppLog.Scope scope;
         final NativeStore.Session session;
         final Context context;
-        final long generation;
-        PendingHistory(int state, long stateAt, AppLog.Scope scope, NativeStore.Session session, long generation, Context context) {
+        final MonitorIdentity.VehicleTicket ticket;
+        final HistoryClear.Mark clear;
+        final long requestAt;
+        PendingHistory(int state, long stateAt, AppLog.Scope scope, NativeStore.Session session, Context context,
+                       MonitorIdentity.VehicleTicket ticket, HistoryClear.Mark clear, long requestAt) {
             this.state = state; this.stateAt = stateAt; this.scope = scope;
-            this.session = session; this.generation = generation; this.context = context;
+            this.session = session; this.context = context; this.ticket = ticket;
+            this.clear = clear; this.requestAt = requestAt;
         }
     }
 
@@ -156,6 +160,7 @@ final class ChargeLog {
      */
     static String historySnapshot(Context c, NativeStore.Session captured) {
         if (!selected(c, captured)) return failure("stale_session");
+        HistoryClear.prepareCharge(c);
         final String retainedKey = CouiAccountRetention.vehicleKey(c, captured.vin);
         if (retainedKey == null) return failure("account_verification_required");
         final long generation;
@@ -170,11 +175,12 @@ final class ChargeLog {
                 ledger = readLedger(file);
                 if (ledger == null) return failure("history_unreadable");
                 if (ledger.length() == 0) ledger = emptyHistory(c, captured);
-                applyFloor(c, ledger);
+                applyFloor(c, retainedKey, ledger);
                 if (!sameOwner(ledger, captured)) return failure("owner_mismatch");
                 for (File frozenFile : CouiAccountRetention.frozenFiles(c, retainedKey, "chargeHistory")) {
                     JSONObject frozen = readLedger(frozenFile, false, true);
                     if (frozen == null || !sameOwner(frozen, captured)) return failure("retained_history_unreadable");
+                    applyFloor(c, retainedKey, frozen);
                     ledger = mergeFrozenHistory(ledger, frozen);
                 }
             }
@@ -192,9 +198,11 @@ final class ChargeLog {
         catch (Exception busy) { return false; }
     }
 
-    private static void applyFloor(Context c, JSONObject ledger) throws Exception {
+    private static void applyFloor(Context c, String scopeKey, JSONObject ledger) throws Exception {
         File dir = new File(c.getFilesDir(), HISTORY_DIR);
-        long floor = readClearAllFloor(dir);
+        long clearedAt = HistoryClear.chargeWatermark(c, scopeKey);
+        if (clearedAt < 0) throw new java.io.IOException("invalid_charge_clear");
+        long floor = Math.max(readClearAllFloor(dir), clearedAt);
         if (ledger.optLong("clearAt", 0) < floor) {
             ledger.put("clearAt", floor).put("at", Math.max(floor, ledger.optLong("at", 0)))
                 .put("current", JSONObject.NULL).put("segments", new JSONArray()).put("legacy", new JSONArray())
@@ -219,10 +227,12 @@ final class ChargeLog {
                 if (!sameOwner(ledger, captured)) return failure("owner_mismatch");
                 String key = CouiAccountRetention.vehicleKey(c, captured.vin);
                 if (key == null) return failure("account_verification_required");
+                HistoryClear.advanceCharge(c, key);
+                backup.committed = true;
                 CouiAccountRetention.clearScope(c, key, "chargeHistory");
+                applyFloor(c, key, ledger);
                 tombstone(ledger);
                 if (!writeLedger(file, ledger)) return failure("history_write_failed");
-                backup.committed = true;
             }
             if (!selected(c, captured)) return failure("stale_session");
             return response(ledger, captured);
@@ -232,7 +242,6 @@ final class ChargeLog {
 
     /** 缓存管理的全部 scope 清理：只处理合法本类文件，墓碑不能当缓存删掉。 */
     static void clearHistoryStored(Context c) throws java.io.IOException {
-        CouiAccountRetention.clearCategory(c, "chargeHistory");
         HistoryClearBackup backup = isolateClear(c, null);
         try { synchronized (HISTORY_IO) { clearHistoryStoredIo(c, backup); } }
         finally { settleClear(c, backup); }
@@ -246,7 +255,10 @@ final class ChargeLog {
         if (files == null) files = new File[0];
         // 未落第一条的失败队列也属于全清范围；先持久全局下限，空scope以后不能补旧点。
         try {
-            long at = Math.max(System.currentTimeMillis(), readFloor(dir));
+            HistoryClear.advanceCharge(c, null);
+            backup.committed = true;
+            CouiAccountRetention.clearCategory(c, "chargeHistory");
+            long at = Math.max(HistoryClear.chargeWatermark(c, "*"), readFloor(dir));
             long revision = Math.max(at, readFloorRevision(dir) + 1);
             if (!atomicWrite(new File(dir, FLOOR_FILE), new JSONObject().put("version", VERSION)
                 .put("at", at).put("clearAll", at).put("revision", revision))) {
@@ -282,18 +294,35 @@ final class ChargeLog {
      * 身份锁内只冻结并受理有界状态；读写 JSON 在独立串行 worker 中，不能用小文件替锁内 I/O 辩护。
      */
     static boolean recordHistory(Context c, NativeStore.Session session, JSONObject sample, int chargedMin,
-                                 int state, long stateAt, AppLog.Scope scope) {
-        // admission 强验与入队必须同一个身份临界区，切换发生在二者之间不能白收旧状态。
+                                 int state, long stateAt, long requestAt, AppLog.Scope scope) {
         synchronized (NativeStore.LOCK) {
-            if (CouiAccountRetention.vehicleKey(c, session.vin) == null || !selected(c, session) || stateAt <= 0 || stateAt > System.currentTimeMillis() || state < 0 || state > 2) return false;
-            synchronized (ChargeLog.class) {
-                String key = identity(c, session) + "|" + stateAt;
-                int queued = pendingHistory.size() + (activeHistoryClear == null ? 0 : activeHistoryClear.items.size());
-                if (queued >= MAX_SCOPES * MAX_POINTS && !pendingHistory.containsKey(key)) return false;
-                pendingHistory.putIfAbsent(key, new PendingHistory(state, stateAt, scope, session, historyGeneration, c.getApplicationContext()));
-                scheduleHistoryLocked(c.getApplicationContext());
-                return true; // 仅内存受理；worker 的持久化回执才是成功保存。
-            }
+            if (!selected(c, session)) return false;
+            String scopeKey = CouiAccountRetention.vehicleKey(c, session.vin);
+            return scopeKey != null && enqueueHistory(c, session, null, scopeKey, state, stateAt, requestAt, scope);
+        }
+    }
+
+    static boolean recordHistory(Context c, MonitorIdentity.VehicleTicket ticket, JSONObject sample, int chargedMin,
+                                 int state, long stateAt, long requestAt, AppLog.Scope scope) {
+        final boolean[] accepted = {false};
+        MonitorIdentity.commitIfAuthorized(c, ticket, () -> accepted[0] = enqueueHistory(c,
+            MonitorIdentity.session(ticket), ticket, ticket.vehicleKey, state, stateAt, requestAt, scope));
+        return accepted[0];
+    }
+
+    private static boolean enqueueHistory(Context c, NativeStore.Session session, MonitorIdentity.VehicleTicket ticket,
+                                          String scopeKey, int state, long stateAt, long requestAt, AppLog.Scope scope) {
+        if (stateAt <= 0 || stateAt > System.currentTimeMillis() || state < 0 || state > 2) return false;
+        synchronized (ChargeLog.class) {
+            HistoryClear.Mark clear = HistoryClear.captureCharge(c, scopeKey, requestAt, stateAt);
+            if (clear == null) return false;
+            String key = identity(c, session) + "|" + stateAt;
+            int queued = pendingHistory.size() + (activeHistoryClear == null ? 0 : activeHistoryClear.items.size());
+            if (queued >= MAX_PENDING_HISTORY && !pendingHistory.containsKey(key)) return false;
+            pendingHistory.putIfAbsent(key, new PendingHistory(state, stateAt, scope, session,
+                c.getApplicationContext(), ticket, clear, requestAt));
+            scheduleHistoryLocked(c.getApplicationContext());
+            return true;
         }
     }
 
@@ -331,7 +360,9 @@ final class ChargeLog {
                     }
                     // 已受理的是历史事实，不是待授权的新请求；切车/切号只改变当前显示，
                     // 不能把 A 的受理队列当成功丢掉，也不能借当前 B 的身份重算落盘路径。
-                    saved = writeState(item.context, item.session, item.state, item.stateAt, item.scope);
+                    saved = !HistoryClear.chargeCurrent(item.context, item.clear)
+                        || item.ticket != null && !MonitorIdentity.historyAuthorized(item.context, item.ticket)
+                        || writeState(item);
                 }
                 synchronized (ChargeLog.class) {
                     // clear 可能在磁盘 I/O 期间已受理：其任务随后在 HISTORY_IO 下写墓碑。
@@ -352,7 +383,12 @@ final class ChargeLog {
         }
     }
 
-    private static boolean writeState(Context c, NativeStore.Session session, int state, long stateAt, AppLog.Scope scope) {
+    private static boolean writeState(PendingHistory item) {
+        Context c = item.context;
+        NativeStore.Session session = item.session;
+        int state = item.state;
+        long stateAt = item.stateAt;
+        MonitorIdentity.VehicleTicket ticket = item.ticket;
         // 只能由受理 FIFO 的 worker 调用；凭据/frame 已在受理时强验。
         // 后续只保存冻结 owner 的本地历史，仍受同作用域墓碑与 HISTORY_IO 串行提交约束。
         try {
@@ -360,18 +396,22 @@ final class ChargeLog {
             JSONObject ledger = readLedger(file);
             if (ledger == null) return false;
             if (ledger.length() == 0) ledger = emptyHistory(c, session);
-            applyFloor(c, ledger);
+            applyFloor(c, item.clear.key, ledger);
             if (!sameOwner(ledger, session)) return false;
             long clearAt = ledger.optLong("clearAt", 0), previousAt = ledger.optLong("at", 0);
-            if (stateAt <= clearAt || stateAt <= previousAt) return true;
+            if (stateAt <= clearAt || stateAt <= previousAt || (clearAt > 0 && item.requestAt <= clearAt)) return true;
             if (stateAt > System.currentTimeMillis() || state < 0 || state > 2) return false;
             int before = ledger.optInt("state", -1); boolean changed = false;
             if (state == 1 && before != 1) {
                 ledger.put("current", new JSONObject().put("id", UUID.randomUUID().toString()).put("from", stateAt)); changed = true;
             } else if (state != 1 && before == 1) { endCurrent(ledger, stateAt); changed = true; }
             ledger.put("at", stateAt).put("state", state).put("revision", nextRevision(ledger));
-            if (!writeLedger(file, ledger)) return false;
-            if (selected(c, session) && changed) NativeStore.journal(scope, "charge", state == 1 ? "充电记录开始" : "充电记录已结束",
+            File staged = new File(file.getPath() + ".monitor-stage");
+            if (!writeLedger(staged, ledger)) return false;
+            // HISTORY_IO is held through this check and rename, the same lock used by both clears.
+            if (!HistoryClear.chargeCurrent(c, item.clear)) { staged.delete(); return true; }
+            if (!MonitorFiles.publish(c, ticket, staged, file)) return ticket != null && !MonitorIdentity.historyAuthorized(c, ticket);
+            if (changed) NativeStore.journal(item.scope, "charge", state == 1 ? "充电记录开始" : "充电记录已结束",
                 state == 1 ? "history_started" : "history_ended", "ok", NativeStore.journalVehicle(session.vin)
                     + "；sampleAt=" + stateAt + "；revision=" + ledger.optLong("revision", 0));
             return true;
@@ -916,38 +956,12 @@ final class ChargeLog {
         File dir = file.getParentFile();
         if (dir == null || Files.isSymbolicLink(dir.toPath()) || (!dir.isDirectory() && !dir.mkdirs())) return false;
         if (Files.isSymbolicLink(file.toPath()) || (file.exists() && !file.isFile())) return false;
-        File[] existing = dir.listFiles(f -> f.getName().matches("charge-[0-9a-f]{64}\\.json"));
-        if (existing == null || (!file.exists() && existing.length > MAX_SCOPES)) return false;
-        // 新记录先原子提交；tmp写入或替换失败时，旧scope与驱逐水位都必须原封不动。
-        if (!atomicWrite(file, ledger)) return false;
-        // 此时保存已成功。整理失败允许暂留第13份有效原件，下次读/写恢复到上限，不谎报写失败。
-        trimHistory(dir, file);
-        return true;
+        return atomicWrite(file, ledger);
     }
 
+    /** Retention is bounded per vehicle, never by deleting another owner's scope. */
     private static boolean trimHistory(File dir, File keep) {
-        if (dir == null || Files.isSymbolicLink(dir.toPath())) return false;
-        File[] files = dir.listFiles(f -> f.getName().matches("charge-[0-9a-f]{64}\\.json"));
-        if (files == null) return !dir.exists();
-        if (files.length <= MAX_SCOPES) return true;
-        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
-        int remaining = files.length;
-        for (File oldest : files) {
-            if (remaining <= MAX_SCOPES) break;
-            if (oldest.equals(keep)) continue;
-            JSONObject prior = readLedger(oldest, false);   // 马上要删，别再迁移写回
-            if (prior == null) return false;
-            // 下限持久化先于旧scope移除；重启后空快照仍能压过已经被驱逐的镜像。
-            try {
-                long floor = Math.max(prior.optLong("clearAt", 0), Math.max(readFloor(dir), prior.optLong("at", 0)));
-                long revision = Math.max(System.currentTimeMillis(), Math.max(readFloorRevision(dir), prior.optLong("revision", 0)) + 1);
-                if (!atomicWrite(new File(dir, FLOOR_FILE), new JSONObject().put("version", VERSION)
-                    .put("at", floor).put("clearAll", readClearAllFloor(dir)).put("revision", revision))) return false;
-                Files.delete(oldest.toPath());
-                remaining--;
-            } catch (Exception e) { return false; }
-        }
-        return remaining <= MAX_SCOPES;
+        return dir != null && !Files.isSymbolicLink(dir.toPath());
     }
 
     private static long readFloor(File dir) throws Exception {

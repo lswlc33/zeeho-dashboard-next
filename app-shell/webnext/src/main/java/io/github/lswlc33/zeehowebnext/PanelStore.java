@@ -460,10 +460,30 @@ final class PanelStore {
 
     private static boolean commit(Context c, JSONObject puts, Set<String> removes,
                                   Map<String, String> expected, long revision) {
+        return commit(c, puts, removes, expected, revision, null);
+    }
+
+    static boolean putMonitor(Context c, String key, String value, MonitorIdentity.VehicleTicket ticket) {
+        if (!validKey(key) || value == null || !fitsUtf8(value, MAX_VALUE_BYTES)) return false;
+        try { return commit(c, new JSONObject().put(key, value), Collections.emptySet(), null, 0, ticket); }
+        catch (Exception invalid) { return false; }
+    }
+
+    private static boolean commit(Context c, JSONObject puts, Set<String> removes,
+                                  Map<String, String> expected, long revision, MonitorIdentity.VehicleTicket ticket) {
+        return commit(c, puts, removes, expected, revision, ticket, null);
+    }
+    static boolean putHistory(Context c, String key, String value, MonitorIdentity.VehicleTicket ticket, HistoryClear.Mark mark) {
+        if (!validKey(key) || value == null || !fitsUtf8(value, MAX_VALUE_BYTES) || mark == null) return false;
+        try { return commit(c, new JSONObject().put(key,value), Collections.emptySet(), null, 0, ticket, mark); }
+        catch (Exception failure) { return false; }
+    }
+    private static boolean commit(Context c, JSONObject puts, Set<String> removes,
+                                  Map<String, String> expected, long revision, MonitorIdentity.VehicleTicket ticket, HistoryClear.Mark mark) {
         while (true) {
             synchronized (LOCK) {
                 if (WRITE_LOCK.tryLock()) {
-                    try { return commitLocked(c, puts, removes, expected, revision); }
+                    try { return commitLocked(c, puts, removes, expected, revision, ticket, mark); }
                     finally { WRITE_LOCK.unlock(); }
                 }
             }
@@ -474,7 +494,7 @@ final class PanelStore {
     }
 
     private static boolean commitLocked(Context c, JSONObject puts, Set<String> removes,
-                                        Map<String, String> expected, long revision) {
+                                        Map<String, String> expected, long revision, MonitorIdentity.VehicleTicket ticket, HistoryClear.Mark mark) {
         synchronized (LOCK) {
             try {
                 if (expected != null && REVISION.get() != revision) return false;
@@ -494,6 +514,8 @@ final class PanelStore {
                 }
                 // 已持久的相同值才可直接确认；坏库仍须先经过 load 的 fail-closed 闸门。
                 if (!changed) {
+                    if (mark != null && !HistoryClear.commit(c, mark, () -> {})) return false;
+                    if (ticket != null && !MonitorIdentity.authorized(c, ticket, "telemetry_noop")) return false;
                     // 真正新库的空事务也必须落盘，不能把仅内存 {} 当作可删除迁移源的凭据。
                     if (!persisted) {
                         String text = current.toString();
@@ -517,7 +539,12 @@ final class PanelStore {
                 String text = next.toString();
                 if (!fitsUtf8(text, MAX_STORE_BYTES)) return false;
                 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-                writeBytes(bytes);
+                if (ticket == null && mark == null) writeBytes(bytes);
+                else {
+                    File staged = Files.createTempFile(file.getParentFile().toPath(), "telemetry-", ".new").toFile();
+                    try (FileOutputStream out = new FileOutputStream(staged)) { out.write(bytes); out.getFD().sync(); }
+                    if (!MonitorFiles.publish(c, ticket, mark, staged, file)) return false;
+                }
                 // 同一把锁内先提交磁盘再交换快照；没有等待主线程或未确认成功的防抖任务。
                 persisted = true;
                 data = next;

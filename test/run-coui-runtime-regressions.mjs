@@ -15,7 +15,8 @@ const source = process.env.COUI_RUNTIME_SOURCE_DIR || path.join(root, 'app-shell
 const group = process.argv.length === 2 ? 'all' : process.argv[2] === '--group' ? process.argv[3] : '';
 assert.ok(['all', 'monitor', 'updates'].includes(group), '用法：node test/run-coui-runtime-regressions.mjs [--group monitor|updates]');
 const javaHome = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
-const java = path.join(javaHome, 'bin/java.exe'), javac = path.join(javaHome, 'bin/javac.exe');
+const suffix = process.platform === 'win32' ? '.exe' : '';
+const java = path.join(javaHome, 'bin', 'java' + suffix), javac = path.join(javaHome, 'bin', 'javac' + suffix);
 for (const executable of [java, javac]) assert.ok(existsSync(executable), '缺少本机 JDK：' + executable);
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1/com.google.code.gson/gson');
 let gson;
@@ -289,8 +290,21 @@ class WidgetProviders { static boolean anyBound(Context context) { return true; 
 class MonitorScheduler { static void ensure(Context context) {} }
 class AutoTaskScheduler { static void ensure(Context context) {} }
 class Poller {
-    static final List<NativeStore.Session> calls=new CopyOnWriteArrayList<>();
-    static void poll(Context context,BooleanSupplier active,String source) { if(active.getAsBoolean())calls.add(NativeStore.now); }
+    // Service→Poller 调用边界；canonical目标授权由真实Identity/Queue套件独立执行。
+    record Invocation(BooleanSupplier active,String source,boolean accepted) {}
+    static final List<Invocation> calls=new CopyOnWriteArrayList<>();
+    static volatile boolean hold;
+    static java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1),release=new java.util.concurrent.CountDownLatch(1);
+    static void unsubscribe(BooleanSupplier consumer) {}
+    static void poll(Context context,BooleanSupplier active,String source) {
+        boolean accepted=active.getAsBoolean();
+        if(!accepted)return;
+        calls.add(new Invocation(active,source,accepted));
+        if(hold) {
+            entered.countDown();
+            try { release.await(); } catch(InterruptedException cancelled) { Thread.currentThread().interrupt(); }
+        }
+    }
 }
 class BatteryHistory { static void flush(Context context) {} }
 class AppState { static boolean foreground=true; }
@@ -379,6 +393,7 @@ public final class RuntimeRegressions {
         Notify.enabled=true; Notify.readings.clear(); CouiMonitorNotification.beforePublish=()->{};
         NativeStore.background=true; NativeStore.configured=true; NativeStore.failSnapshot=false;
         NativeStore.backgroundRevision=0; NativeStore.reads=0;
+        Poller.hold=false; Poller.entered=new CountDownLatch(1); Poller.release=new CountDownLatch(1);
         MonitorService service=new MonitorService();
         put(MonitorService.class,null,"activeService",service);
         put(MonitorService.class,null,"running",true);
@@ -402,9 +417,10 @@ public final class RuntimeRegressions {
             if(io!=null&&!io.isShutdown())io.submit(()->{}).get(3,TimeUnit.SECONDS);
         }
     }
-    static void expectPoll(String id,long epoch) {
-        check(!Poller.calls.isEmpty(),"必须真正提交生产轮询");
-        check(Poller.calls.stream().allMatch(s->s.accountId.equals(id)&&s.epoch==epoch),"只能轮询当前身份，旧身份不得送达 Poller");
+    static void expectPollingBoundary() {
+        check(!Poller.calls.isEmpty(),"真实Service必须调用Poller边界");
+        check(Poller.calls.stream().allMatch(call->call.source().equals("monitor-service")&&call.accepted()),
+            "Service提交到Poller时后台守卫必须有效；不以UI身份断言canonical目标集合");
     }
     static void monitorTests() throws Exception {
         test("monitor/widget leaves status notification available at startup and on toggle",()->{
@@ -434,25 +450,27 @@ public final class RuntimeRegressions {
             MonitorService.refreshServiceReadingNow(); backgroundIdle();
             check(Notify.readings.size()==2,"已关闭的通知不能复活");
         });
-        test("monitor/current identity starts polling",()->{
+        test("monitor/configured background starts the polling boundary",()->{
             MonitorService service=service(); read(service); settle(service);
-            expectPoll("A",1); check(MonitorService.isRunning(),"正常启动保持运行");
+            expectPollingBoundary(); check(MonitorService.isRunning(),"正常启动保持运行");
         });
-        test("monitor/late A callback rereads B after a delay",()->{
-            MonitorService service=service(); read(service); NativeStore.now=new NativeStore.Session("B",2); Handler.drain();
-            check(Poller.calls.isEmpty(),"重读前不得轮询旧身份");
-            check(Handler.delayed()==1&&Handler.nextDelay()>0&&Handler.nextDelay()<1000,"必须排入有限延后重读，不能静默丢失或忙循环");
-            Handler.advance(1000); settle(service); expectPoll("B",2);
-            check(MonitorService.isRunning()&&!service.stopped,"稳定的新身份应继续运行");
+        test("monitor/UI A-B keeps an authorized startup scheduled",()->{
+            MonitorService service=service(); read(service); NativeStore.now=new NativeStore.Session("B",2); settle(service);
+            expectPollingBoundary();
+            check(Poller.calls.size()==1&&(Long)get(MonitorService.class,service,"pollGeneration")==2L,"只安装一次调度器并发起一次轮询，UI切换不额外重启");
+            check(Handler.delayed()==1&&Handler.nextDelay()==30_000L,"只留下正常调度周期，无UI重试忙循环");
+            check(MonitorService.isRunning()&&!service.stopped,"切UI不停止有效后台监控");
         });
-        test("monitor/A-B-A still invalidates the captured generation",()->{
-            MonitorService service=service(); read(service); NativeStore.now=new NativeStore.Session("A",3); Handler.drain();
-            check(Poller.calls.isEmpty()&&Handler.delayed()==1,"同账号返回也必须识别身份代次");
-            Handler.advance(1000); settle(service); expectPoll("A",3);
+        test("monitor/UI A-B-A keeps its independent background generation",()->{
+            MonitorService service=service(); read(service);
+            NativeStore.now=new NativeStore.Session("B",2); NativeStore.now=new NativeStore.Session("A",3); settle(service);
+            expectPollingBoundary();
+            check(Poller.calls.size()==1&&(Long)get(MonitorService.class,service,"pollGeneration")==2L,"ABA的UI epoch变化不制造额外调度器或重复请求");
+            check(Handler.delayed()==1&&Handler.nextDelay()==30_000L&&!service.stopped,"只保留正常周期且监控仍运行");
         });
-        test("monitor/switch after installation is repaired by the queued tick",()->{
+        test("monitor/UI switch after installation leaves the queued tick valid",()->{
             MonitorService service=service(); read(service); check(Handler.one(),"需要已排队的启动回调");
-            NativeStore.now=new NativeStore.Session("B",2); settle(service); expectPoll("B",2);
+            NativeStore.now=new NativeStore.Session("B",2); settle(service); expectPollingBoundary();
         });
         test("monitor/background off stops instead of retrying",()->{
             MonitorService service=service(); read(service); NativeStore.background=false; NativeStore.backgroundRevision++;
@@ -462,45 +480,96 @@ public final class RuntimeRegressions {
         test("monitor/background off-on invalidates the old read",()->{
             MonitorService service=service(); read(service); NativeStore.backgroundRevision+=2; Handler.drain();
             check(Poller.calls.isEmpty()&&Handler.delayed()==1,"快速关开不能复用旧后台代次");
-            Handler.advance(1000); settle(service); expectPoll("A",1);
+            Handler.advance(1000); settle(service); expectPollingBoundary();
         });
         test("monitor/last account removed stops after reread",()->{
             MonitorService service=service(); read(service); NativeStore.now=new NativeStore.Session("empty",2); NativeStore.configured=false;
             Handler.drain(); Handler.advance(1000); settle(service);
             check(service.stopped&&!MonitorService.isRunning()&&Poller.calls.isEmpty(),"无账号必须停止且不得采样旧账号");
         });
-        test("monitor/continuous switches exhaust a finite retry budget",()->{
+        test("monitor/continuous background changes exhaust a finite retry budget",()->{
             MonitorService service=service(); read(service);
             for(int i=0;i<3;i++) {
-                NativeStore.now=new NativeStore.Session("changed-"+i,i+2); Handler.drain();
+                NativeStore.backgroundRevision++; Handler.drain();
                 if(i<2) {
-                    check(Handler.delayed()==1&&Handler.nextDelay()>0,"重读之间必须让出主线程");
-                    Handler.advance(1000); backgroundIdle();
+                    long delay=100L*(i+1);
+                    check(Handler.delayed()==1&&Handler.nextDelay()==delay,"重读只允许100ms/200ms延后，让出主线程");
+                    int reads=NativeStore.reads; Handler.advance(delay-1); backgroundIdle();
+                    check(NativeStore.reads==reads&&Poller.calls.isEmpty(),"未到延后期限不得重读或提交旧代次");
+                    Handler.advance(1); backgroundIdle();
                 }
             }
             check(service.stopped&&!MonitorService.isRunning(),"耗尽预算必须撤销空挂常驻状态");
-            check(NativeStore.reads==3&&Poller.calls.isEmpty(),"总计只允许三次读取且不送出旧身份");
+            check(NativeStore.reads==3&&Poller.calls.isEmpty(),"总计只允许三次读取且不送出旧后台代次");
             Handler.advance(60_000); backgroundIdle(); Handler.drain();
             check(NativeStore.reads==3&&Handler.delayed()==0,"停止后不能留下重试心跳");
         });
+        test("monitor/frequent UI switches keep the same scheduler without busy loops",()->{
+            MonitorService service=service(); read(service); settle(service);
+            Object executor=get(MonitorService.class,service,"io");
+            long generation=(Long)get(MonitorService.class,service,"pollGeneration");
+            for(int i=0;i<8;i++) {
+                NativeStore.now=new NativeStore.Session("ui-"+i,i+2);
+                int calls=Poller.calls.size(); Handler.drain(); backgroundIdle();
+                check(Poller.calls.size()==calls,"单独切UI不能额外发起轮询");
+                check(Handler.delayed()==1&&Handler.nextDelay()==30_000L,"切UI不产生额外重试心跳");
+                Handler.advance(30_000L); settle(service); expectPollingBoundary();
+                check(Poller.calls.size()==calls+1,"每个正常周期只提交一次轮询");
+                check(get(MonitorService.class,service,"io")==executor&&(Long)get(MonitorService.class,service,"pollGeneration")==generation,
+                    "UI切换不能重启有效后台executor或修改后台请求代次");
+                check(MonitorService.isRunning()&&!service.stopped,"频繁切UI不能耗尽后台重试预算");
+            }
+        });
         test("monitor/new start invalidates a delayed old retry",()->{
-            MonitorService service=service(); read(service); NativeStore.now=new NativeStore.Session("B",2); Handler.drain();
+            MonitorService service=service(); read(service); NativeStore.now=new NativeStore.Session("B",2); NativeStore.backgroundRevision++; Handler.drain();
             int reads=NativeStore.reads; put(MonitorService.class,service,"pollGeneration",2L);
             Handler.advance(1000); backgroundIdle(); Handler.drain();
             check(NativeStore.reads==reads&&!service.stopped,"旧回调不能读身份或停止新启动");
-            read(service); settle(service); expectPoll("B",2);
+            read(service); settle(service); expectPollingBoundary();
         });
         test("monitor/destroy invalidates a delayed retry",()->{
-            MonitorService service=service(); read(service); NativeStore.now=new NativeStore.Session("B",2); Handler.drain();
+            MonitorService service=service(); read(service); NativeStore.now=new NativeStore.Session("B",2); NativeStore.backgroundRevision++; Handler.drain();
             service.onDestroy(); int reads=NativeStore.reads;
             Handler.advance(1000); backgroundIdle(); Handler.drain();
             check(NativeStore.reads==reads&&!MonitorService.isRunning()&&Poller.calls.isEmpty(),"销毁后旧重试不能复活服务");
+        });
+        test("monitor/timeout cancels an active scheduler and its captured guard",()->{
+            MonitorService service=service(); Poller.hold=true; read(service); Handler.drain();
+            check(Poller.entered.await(3,TimeUnit.SECONDS),"Poller边界已进入真实在途请求");
+            ExecutorService executor=(ExecutorService)get(MonitorService.class,service,"io");
+            Poller.Invocation submitted=Poller.calls.get(0); int calls=Poller.calls.size();
+            check(submitted.active().getAsBoolean(),"取消前在途请求的真实服务守卫仍有效");
+            service.onTimeout(1,1); Poller.release.countDown();
+            check(executor.awaitTermination(3,TimeUnit.SECONDS),"timeout中断并结束在途executor");
+            check(service.stopped&&!MonitorService.isRunning()&&!submitted.active().getAsBoolean(),"timeout停止服务并立即撤销已提交请求守卫");
+            check(get(MonitorService.class,service,"io")==null&&get(MonitorService.class,service,"currentPoll")==null,"timeout释放executor与在途槽");
+            Handler.advance(60_000); settle(service);
+            check(Poller.calls.size()==calls&&Handler.delayed()==0,"timeout后的旧tick不能继续轮询或留下心跳");
+        });
+        test("monitor/destroy cancels an installed scheduler and its captured guard",()->{
+            MonitorService service=service(); Poller.hold=true; read(service); Handler.drain();
+            check(Poller.entered.await(3,TimeUnit.SECONDS),"Poller边界已进入真实在途请求");
+            ExecutorService executor=(ExecutorService)get(MonitorService.class,service,"io");
+            Poller.Invocation submitted=Poller.calls.get(0); int calls=Poller.calls.size();
+            check(submitted.active().getAsBoolean(),"取消前在途请求的真实服务守卫仍有效");
+            service.onDestroy(); Poller.release.countDown();
+            check(executor.awaitTermination(3,TimeUnit.SECONDS),"销毁中断并结束在途executor");
+            check(!MonitorService.isRunning()&&!submitted.active().getAsBoolean(),"销毁立即撤销已提交请求的守卫");
+            Handler.advance(60_000); backgroundIdle(); Handler.drain();
+            check(Poller.calls.size()==calls&&Handler.delayed()==0,"销毁后的旧tick不能重新调度");
+        });
+        test("monitor/timeout invalidates a delayed retry",()->{
+            MonitorService service=service(); read(service); NativeStore.backgroundRevision++; Handler.drain();
+            check(Handler.delayed()==1&&Handler.nextDelay()==100L,"确实建立了等待中的代次重读");
+            service.onTimeout(1); int reads=NativeStore.reads;
+            Handler.advance(1000); backgroundIdle(); Handler.drain();
+            check(service.stopped&&!MonitorService.isRunning()&&NativeStore.reads==reads&&Poller.calls.isEmpty(),"timeout后旧延迟回调不能读取或复活轮询");
         });
         test("monitor/late read failure cannot stop a newer start",()->{
             MonitorService service=service(); NativeStore.failSnapshot=true; read(service);
             NativeStore.failSnapshot=false; put(MonitorService.class,service,"pollGeneration",2L); Handler.drain();
             check(!service.stopped,"旧读取失败只能结束自己的代次");
-            read(service); settle(service); expectPoll("A",1);
+            read(service); settle(service); expectPollingBoundary();
         });
         stopService();
     }

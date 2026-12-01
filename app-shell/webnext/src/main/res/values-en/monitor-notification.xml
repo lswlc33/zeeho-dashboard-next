@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="monitor_notify_account">Account · %1$s</string>
+    <string name="monitor_notify_vehicle">Vehicle · %1$s</string>
+    <string name="monitor_notify_front">Front tire</string>
+    <string name="monitor_notify_rear">Rear tire</string>
+    <string name="monitor_notify_open">Monitoring notification</string>
+    <string name="monitor_notify_loading">Finding the target of this notification…</string>
+    <string name="monitor_notify_unavailable">The account, vehicle, or message for this notification is no longer available.</string>
+</resources>

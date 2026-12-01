@@ -1,7 +1,6 @@
 package io.github.lswlc33.zeehowebnext;
 
 import android.content.Context;
-import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -16,121 +15,136 @@ import java.util.Locale;
  * - 通知必须写明**官方发出时间**（服务端 messageTime），不是接收时钟；通知的 when 也用官方时间；
  * - 派发成功的消息按「稳定账号 + messageId」持久记账，之后再轮询不会重发历史未读。
  *
- * 拉列表为什么异步：30 秒轮询只拉 pageSize=1（只看未读总数，省流量）。轮询确认"有新未读"后，
- * 才来这里拉正文列表（十几 KB，低频），然后逐条派发。
+ * 页面由统一监控调度获取；此处只消费已通过 canonical 授权的消息页面，不另开网络请求。
  * 记账语义：只有**成功提交到系统**的消息才记 tombstone；失败留给下一轮重试，
  * 不做"拉不到就发合并通知"的降级（用户明确禁止合并）。
  */
 final class MessageNotifier {
 
-    private static final String TAG = "ZeehoWebNext";
-    /** 每页上限（接口封顶 20）。 */
-    private static final int PAGE_SIZE = 20;
-    /** 最多翻几页：未读数再大也只扫这么多条，避免一次轮询把界面拖住。 */
-    private static final int MAX_PAGES = 3;
-    /**
-     * 一次派发失败后的重试间隔。
-     *
-     * 为什么必须有（2026-11-23 核查）：通知权限被拒或渠道被用户关掉时，每条消息都
-     * "提交失败"，而失败刻意不记 tombstone（保留重试机会）→ 下一轮轮询会再拉一遍
-     * 最多 3 页列表，60 秒一轮、整夜不停。失败现在按 15 分钟节流：仍然会重试，
-     * 但不会把流量和电量烧在一条永远发不出去的通知上。
-     */
+    /** 每账号的系统提交失败退避；不影响统一调度继续接受页面、对账已读。 */
     private static final long RETRY_MS = 15 * 60_000L;
-    /** 系统层面整类被拦（全局通知权限 / 渠道关闭）时拉列表纯属白跑，退避更久。 */
+    /** 全局通知权限或渠道关闭时，仅延后该账号的系统提交尝试。 */
     private static final long BLOCKED_RETRY_MS = 30 * 60_000L;
-
-    private static volatile long retryAfter;
 
     private MessageNotifier() {
     }
 
-    /**
-     * 拉未读消息并逐条通知。返回 true = 这一轮全部提交成功（调用方可以推进"已提醒"水位）；
-     * false = 有失败/异常，保留重试机会（**不要**因此发合并通知）。
-     */
-    static boolean notifyUnread(Context c, NativeStore.Session session) {
-        if (session == null || !session.accountReady()) return false;
-        synchronized (NativeStore.LOCK) {
-            if (!NativeStore.sameAccount(c, session)) return false;
-        }
-        long now = System.currentTimeMillis();
-        if (now < retryAfter) return false;
-        // 整类被系统拦掉时连列表都不用拉：先把退避时间推远，再如实返回 false
-        // （调用方不推进已提醒水位，恢复权限后仍会补发）。
-        if (!Notify.allowed(c, Notify.CH_MSG)) {
-            retryAfter = now + BLOCKED_RETRY_MS;
-            Log.i(TAG, "per-message notify skipped: channel blocked");
-            return false;
-        }
-        AppLog.Scope scope = NativeStore.accountScope(c, session.accountId, "", "message-notify");
-        ApiClient api = new ApiClient(session.token, scope);
-        boolean all = true;
-        int dispatched = 0;
-        int unreadSeen = 0;
-        // 见到过 unread 字段的条数：用来区分"确实全已读"和"字段完全缺失"（后者不能吞消息）。
-        int fieldSeen = 0;
-        // 是否真的翻到了列表末尾（空页/短页/无进展）。只有翻完了才能断言"没有未读"。
-        boolean allPagesScanned = false;
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        for (int page = 1; page <= MAX_PAGES; page++) {
-            ApiClient.Result r;
-            try {
-                r = api.msgList(session.uid, PAGE_SIZE, page);
-            } catch (Exception e) {
-                Log.w(TAG, "unread list fetch failed", e);
-                return fail();
+    private static final String MON_PENDING = "mn_message_pending", MON_SENT = "mn_message_sent";
+    private static final String MON_RETRY = "mn_message_retry", MON_GROUP = "mn_message_group", MON_EXPIRED = "mn_message_expired";
+    private static final int MON_MAX_PENDING = 60, MON_MAX_SENT = 512;
+    private static final long MON_TTL = 24 * 60 * 60_000L;
+
+    /** Consume each accepted page; the first page and aggregate unread count are not dedupe gates. */
+    static void notifyUnread(Context c, MonitorIdentity.AccountTicket ticket, JSONObject accepted, AppLog.Scope scope) {
+        MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+            synchronized (Notify.CARD_LOCK) {
+                if (!"monitor".equals(ticket.origin)) return;
+                boolean foreground = MonitorIdentity.isForegroundAccount(ticket);
+                if (foreground) Notify.cancelMonitorMessages(c, ticket.accountKey);
+                // Foreground suppresses posting, never accepted-page reconciliation or success receipts.
+                deliverMonitor(c, ticket, accepted, scope, !foreground);
             }
-            if (!r.ok || !(r.data instanceof org.json.JSONObject)) return fail();
-            org.json.JSONObject data = (org.json.JSONObject) r.data;
-            JSONArray list = data.optJSONArray("messageVOList");
-            if (list == null || list.length() == 0) { allPagesScanned = true; break; }
-            boolean progressed = false;
-            for (int i = 0; i < list.length(); i++) {
-                org.json.JSONObject m = list.optJSONObject(i);
-                if (m == null) continue;
-                String mid = ApiClient.text(m, "messageId");
-                if (mid.isEmpty() || !seen.add(mid)) continue;   // 同一页重复/空 id 不处理
-                progressed = true;
-                if (!m.has("unread") || m.isNull("unread")) continue;   // 字段缺失：既不计数也不算已读
-                fieldSeen++;
-                // unread 反向：1=已读 / 0=未读（2026-10-28 字节码实证）。缺证据按已读，避免重发。
-                if (!"0".equals(ApiClient.text(m, "unread"))) continue;
-                unreadSeen++;
-                String content = ApiClient.text(m, "content");
-                String ts = ApiClient.text(m, "messageTime");
-                String official = officialTime(ts, ApiClient.text(m, "messageTimeStr"));
-                long when = officialMillis(ts);
-                // 消息归账号：锁内重验账号代次/凭据，提交与去重记账不能被切号穿插。
-                // 列表网络请求仍在锁外；单纯换车不会作废当前账号的消息。
-                synchronized (NativeStore.LOCK) {
-                    if (!NativeStore.sameAccount(c, session)) return false;
-                    if (Notify.messageAlreadySent(c, session.accountId, mid)) continue;
-                    if (Notify.messageOne(c, mid, content, official, when)) {
-                        Notify.markMessageSent(c, session.accountId, mid);
-                        dispatched++;
-                    } else {
-                        all = false;   // 渠道被拦/提交失败：不记 tombstone，下一轮再试
-                    }
-                }
-            }
-            if (!progressed || list.length() < PAGE_SIZE) { allPagesScanned = true; break; }   // 到底了
-        }
-        Log.i(TAG, "per-message notify done: unread=" + unreadSeen + " dispatched=" + dispatched
-            + " all=" + all + " scanned=" + allPagesScanned);
-        if (!all) retryAfter = System.currentTimeMillis() + RETRY_MS;
-        // 一条未读都没看到时分两种：
-        //  · 列表翻到了末尾、且每条都带 unread 字段 → 确实全已读（或已被别处读完）。这时**必须**
-        //    返回 true 让调用方推进水位，否则 60 秒一轮永远重复拉最多 3 页列表
-        //    （2026-11-23 核查出的真实流量坑：用户读完消息后后台仍在整夜刷接口）。
-        //  · 没翻完 / 字段完全缺失 → 判不准：既不能推进水位（会吞掉未读），也别每轮重拉，按失败退避。
-        if (unreadSeen == 0) return fieldSeen > 0 && allPagesScanned ? true : fail();
-        return all;
+        });
     }
 
-    /** 失败时记录退避并如实返回 false（调用方不会因此推进已提醒水位）。 */
-    private static boolean fail() {
-        retryAfter = System.currentTimeMillis() + RETRY_MS;
+    private static void deliverMonitor(Context c, MonitorIdentity.AccountTicket ticket, JSONObject accepted, AppLog.Scope scope, boolean maySubmit) {
+        android.content.SharedPreferences p = NativeStore.scopeSp(c, ticket.accountKey);
+        long now = System.currentTimeMillis();
+        long generation = PendingEvents.monitorGroupVersion(c, NativeStore.N_MESSAGE);
+        boolean sameGroup = generation == p.getLong(MON_GROUP, 0);
+        java.util.LinkedHashMap<String, JSONObject> retry = new java.util.LinkedHashMap<>();
+        JSONArray pending = sameGroup ? array(p.getString(MON_PENDING, "[]")) : new JSONArray();
+        java.util.LinkedHashSet<String> sent = new java.util.LinkedHashSet<>(java.util.Arrays.asList(
+            p.getString(MON_SENT, "").split(" ")));
+        sent.remove("");
+        java.util.LinkedHashSet<String> expired = new java.util.LinkedHashSet<>(java.util.Arrays.asList(
+            p.getString(MON_EXPIRED, "").split(" ")));
+        expired.remove("");
+        for (int i = 0; i < pending.length(); i++) {
+            JSONObject row = pending.optJSONObject(i);
+            if (row == null) continue;
+            String mid = ApiClient.text(row, "messageId");
+            if (mid.isEmpty()) continue;
+            String key = Notify.digest(mid);
+            if (row.optLong("until", 0) <= now || row.optLong("created", 0) > now) expired.add(key);
+            else if (!sent.contains(key)) retry.put(mid, row);
+        }
+        JSONArray pages = accepted.optJSONArray("messagePages");
+        if (pages == null) pages = new JSONArray().put(accepted.optJSONObject("messagePage"));
+        // Present data supersedes the retry cache. No fresh TTL is assigned to an existing row.
+        java.util.Set<String> observed = new java.util.HashSet<>();
+        for (int page = 0; page < pages.length(); page++) {
+            JSONObject obj = pages.optJSONObject(page);
+            JSONArray rows = obj == null ? null : obj.optJSONArray("messageVOList");
+            for (int i = 0; rows != null && i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                String mid = ApiClient.text(row, "messageId");
+                String unread = ApiClient.text(row, "unread");
+                if (mid.isEmpty() || !("0".equals(unread) || "1".equals(unread)) || !observed.add(mid)) continue;
+                if ("1".equals(unread)) { retry.remove(mid); Notify.cancelMonitorMessage(c, ticket.accountKey, mid); continue; }
+                String key = Notify.digest(mid);
+                if (sent.contains(key) || expired.contains(key) || retry.size() >= MON_MAX_PENDING || retry.containsKey(mid)) continue;
+                try {
+                    retry.put(mid, new JSONObject().put("messageId", mid)
+                        .put("content", ApiClient.text(row, "content")).put("messageTime", ApiClient.text(row, "messageTime"))
+                        .put("messageTimeStr", ApiClient.text(row, "messageTimeStr"))
+                        .put("created", now).put("until", now + MON_TTL));
+                } catch (Exception ignored) { }
+            }
+        }
+        long after = sameGroup ? p.getLong(MON_RETRY, 0) : 0;
+        long watermark = p.getLong("mn_message_submitted_at", 0);
+        if (!NativeStore.notifyOn(c, NativeStore.N_MESSAGE)) retry.clear();
+        if (maySubmit && !retry.isEmpty() && (after <= now || after > now + BLOCKED_RETRY_MS)) {
+            if (!Notify.allowed(c, Notify.CH_MSG)) after = now + BLOCKED_RETRY_MS;
+            else {
+                boolean failed = false;
+                for (java.util.Iterator<JSONObject> it = retry.values().iterator(); it.hasNext();) {
+                    JSONObject row = it.next();
+                    String mid = ApiClient.text(row, "messageId"), rawTime = ApiClient.text(row, "messageTime");
+                    String displayed = ApiClient.text(row, "messageTimeStr");
+                    long when = officialMillis(rawTime);
+                    if (when <= 0) when = officialMillis(displayed);
+                    if (!Notify.messageOne(c, ticket, scope, mid, ApiClient.text(row, "content"), officialTime(rawTime, displayed), when)) {
+                        failed = true;
+                        continue;
+                    }
+                    sent.add(Notify.digest(mid));
+                    watermark = Math.max(watermark, when);
+                    it.remove();
+                }
+                after = failed ? now + RETRY_MS : 0;
+            }
+        }
+        if (retry.isEmpty()) after = 0;
+        while (sent.size() > MON_MAX_SENT) sent.remove(sent.iterator().next());
+        while (expired.size() > MON_MAX_SENT) expired.remove(expired.iterator().next());
+        JSONArray keep = new JSONArray();
+        for (JSONObject row : retry.values()) keep.put(row);
+        // Only successful individual submissions contribute to this informational watermark. Never use it to skip a page.
+        p.edit().putString(MON_PENDING, keep.toString()).putString(MON_SENT, String.join(" ", sent))
+            .putString(MON_EXPIRED, String.join(" ", expired)).putLong(MON_GROUP, generation)
+            .putLong(MON_RETRY, after).putLong("mn_message_submitted_at", watermark).apply();
+    }
+
+    private static JSONArray array(String value) {
+        try { return new JSONArray(value); }
+        catch (Exception invalid) { return new JSONArray(); }
+    }
+
+    static void revokeMonitor(Context c, String accountKey) {
+        NativeStore.scopeSp(c, accountKey).edit().remove(MON_PENDING).remove(MON_RETRY).apply();
+    }
+
+    static boolean monitorMessageSubmitted(Context c, String scope, String item) {
+        return java.util.Arrays.asList(NativeStore.scopeSp(c, scope).getString(MON_SENT, "").split(" ")).contains(item);
+    }
+
+    /** UI projections never publish business notifications. Only accepted canonical monitor pages
+     * may reach deliverMonitor, so an onStop race cannot create a second tag, receipt or request loop.
+     * False is deliberate: this retired entry point must not claim a successful submission. */
+    static boolean notifyUnread(Context c, NativeStore.Session session) {
         return false;
     }
 

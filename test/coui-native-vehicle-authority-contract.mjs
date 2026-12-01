@@ -51,12 +51,18 @@ public class SharedPreferences {
   public void apply(){if(clear)values.clear();for(Map.Entry<String,Object> e:changes.entrySet()){if(e.getValue()==null)values.remove(e.getKey());else values.put(e.getKey(),e.getValue());}}
  }
 }`);
- put('android/content/Context.java','package android.content; import java.util.*; public class Context { public static final int MODE_PRIVATE=0; private final Map<String,SharedPreferences> files=new HashMap<>(); public Context getApplicationContext(){return this;} public SharedPreferences getSharedPreferences(String name,int mode){return files.computeIfAbsent(name,k->new SharedPreferences());} }');
+ put('android/content/Context.java','package android.content; import java.util.*; public class Context { public static final int MODE_PRIVATE=0; private final Map<String,SharedPreferences> files=new HashMap<>(); public static class ApplicationInfo {public String dataDir=System.getProperty("test.snapshot.root");} public ApplicationInfo getApplicationInfo(){return new ApplicationInfo();} public Context getApplicationContext(){return this;} public SharedPreferences getSharedPreferences(String name,int mode){return files.computeIfAbsent(name,k->new SharedPreferences());} }');
  put('android/content/ComponentName.java','package android.content; public class ComponentName {public ComponentName(Context c,Class<?> cls){}}');
  put('android/appwidget/AppWidgetManager.java','package android.appwidget; public class AppWidgetManager {public static AppWidgetManager getInstance(android.content.Context c){return new AppWidgetManager();}public int[] getAppWidgetIds(android.content.ComponentName name){return new int[0];}}');
  put(pkg+'AuthorityBoundaries.java',String.raw`package io.github.lswlc33.zeehowebnext;
 import android.content.Context;import java.util.*;
 final class CouiAccountRetention {
+ static final CouiAccountRetention INSTANCE=new CouiAccountRetention();
+ static String hash(String v){try{return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(v.getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(Exception e){throw new RuntimeException(e);}}
+ String uidDigest(String v){return hash(v);}
+ String scopeKey(String id,String uid,String vin){return "scope:"+hash(new org.json.JSONArray().put(id).put(uidDigest(uid)).put(vin).toString());}
+ static class Proof {String credential;Proof(String v){credential=v;}String getCredentialDigest(){return credential;}}
+ Proof verified(CouiAccount a,java.util.List<String> vins){return new Proof(hash(a.token));}
  static final Map<String,String[]> accounts=new HashMap<>(),proofCredentials=new HashMap<>();
  static final Map<String,Set<String>> current=new HashMap<>(),history=new HashMap<>();static final Set<String> removing=new HashSet<>();
  static void canonical(String id,String token,String uid,String... vins){accounts.put(id,new String[]{token,uid});proofCredentials.put(id,new String[]{token,uid});current.put(id,new HashSet<>(Arrays.asList(vins)));history.computeIfAbsent(id,k->new HashSet<>()).addAll(Arrays.asList(vins));}
@@ -70,6 +76,15 @@ final class AutoTaskScheduler {static void cancel(Context c){}}
 final class Notify {static void cancelAll(Context c){}static void cancelVehicle(Context c){}}
 final class BatteryHistory {static <T>T retentionLocked(Context c,java.util.concurrent.Callable<T> work)throws Exception{return work.call();}static void retentionAssertIdle(){}}
 final class ChargeLog {static void retentionDrain(Context c){}static <T>T migrationLocked(java.util.concurrent.Callable<T> work)throws Exception{return work.call();}}
+final class CouiAccount {String token;CouiAccount(String id,String token,String uid,String name,String label){this.token=token;}}
+final class MonitorIdentity {
+ static class AccountTicket {String accountKey;} static class VehicleTicket {String vehicleKey;}
+ static NativeStore.Session session(Object t){return null;}
+ static boolean commitIfAuthorized(Context c,Object t,Runnable r){return false;}
+ static java.util.List<AccountTicket> accounts(Context c){return java.util.Collections.emptyList();}
+ static java.util.List<VehicleTicket> vehicles(Context c){return java.util.Collections.emptyList();}
+ static void backgroundChanged(Context c,boolean on){}
+}
 class BaseWidget {}
 final class WidgetProviders {static List<Class<? extends BaseWidget>> allClasses(){return Collections.emptyList();}}
 final class WidgetStats {static final int SLOTS=8,SLOTS_4X2=4;static final class Field {String id;boolean retired;}static List<Field> resolve(List<String> ids,int slots){return Collections.emptyList();}static Field byId(String id){return null;}}
@@ -84,7 +99,7 @@ public final class NativeVehicleAuthorityContract {
  static JSONObject doc(String vin,JSONObject... routes){JSONArray list=new JSONArray();for(JSONObject row:routes)list.put(row);return new JSONObject().put("accountId",A).put("token",T).put("uid",U).put("vin",vin).put("name","synthetic-name").put("vehicles",list);}
  static void raw(Context c,String owner,String token,String uid,String vin,boolean listed){SharedPreferences.Editor e=prefs(c).edit().putString("account_id",A).putString("token",T).putString("uid",U).putString("vin",vin).putString("name","synthetic-name").putString("vehicle_account_id",owner).putString("vehicle_token",token).putString("vehicle_uid",uid);if(listed)e.putString("vehicle_routes",new JSONArray().put(route(owner,token,uid,vin)).toString());else e.remove("vehicle_routes");e.apply();}
  static void rejected(Context c,String vin){NativeStore.Session now=NativeStore.snapshot(c);expect(!now.vehicleReady(),"snapshot masks withdrawn route");expect(now.vin.isEmpty()&&now.name.isEmpty(),"snapshot does not expose unauthorized selected VIN/name");expect(now.vehicleToken.isEmpty()&&now.vehicleUid.isEmpty(),"snapshot masks owner credentials");expect(NativeStore.vehicleSession(c,vin)==null,"target route denied");expect(NativeStore.vehicleTokenFor(c,vin).isEmpty(),"scalar route token denied");expect(NativeStore.vin(c).isEmpty()&&NativeStore.name(c).isEmpty(),"legacy scalar selected route denied");expect(!NativeStore.isConfigured(c)&&!NativeStore.monitorConfigured(c),"stale route cannot configure background monitor");}
- public static void main(String[] args){
+ public static void main(String[] args) throws Exception {
   Context c=new Context();CouiAccountRetention.canonical(A,T,U,V1,V2);
   NativeStore.Session captured=NativeStore.updateSessionV2(c,doc(V1,route(A,T,U,V1),route(A,T,U,V2)));
   expect(captured.vehicleReady()&&captured.vin.equals(V1),"initial current route admitted");expect(NativeStore.sameVehicle(c,captured),"initial captured route matches");
@@ -129,6 +144,30 @@ public final class NativeVehicleAuthorityContract {
   rejected(c,V2);expect(!NativeStore.sameAccount(c,beforeRemoval),"revocation rejects captured account identity");
   // No canonical record is not permission to revive a legacy native projection.
   raw(c,A,T,U,V2,true);CouiAccountRetention.accounts.clear();rejected(c,V2);expect(NativeStore.token(c).isEmpty()&&NativeStore.uid(c).isEmpty(),"legacy scalar credentials cannot bypass canonical removal");
+  // Java's known hash collision must no longer alias the two VIN snapshots.
+  expect("Aa".hashCode()=="BB".hashCode(),"synthetic old-key collision established");
+  CouiAccountRetention.canonical(A,T,U,"Aa","BB");
+  NativeStore.Session hashOwner=NativeStore.updateSessionV2(c,doc("Aa",route(A,T,U,"Aa"),route(A,T,U,"BB")));
+  NativeStore.Status one=new NativeStore.Status();one.soc=31;NativeStore.saveStatusFor(c,hashOwner,"Aa",one);
+  NativeStore.Status two=new NativeStore.Status();two.soc=72;NativeStore.saveStatusFor(c,hashOwner,"BB",two);
+  expect(NativeStore.statusFor(c,"Aa").soc==31&&NativeStore.statusFor(c,"BB").soc==72,"colliding integer VIN hashes retain separate snapshots");
+  String keyA=CouiAccountRetention.INSTANCE.scopeKey(A,U,"Aa");
+  SharedPreferences stable=NativeStore.scopeSp(c,keyA);
+  expect(!stable.contains("status_owner_token")&&!stable.contains("status_owner_uid"),"new snapshot contains no raw credential copies");
+  CouiAccountRetention.canonical(B,TB,UB,"Aa");raw(c,B,TB,UB,"Aa",true);
+  expect(NativeStore.statusFor(c,"Aa")==null,"different owner same VIN cannot see A snapshot");
+  NativeStore.Status other=new NativeStore.Status();other.soc=48;NativeStore.saveStatusFor(c,NativeStore.snapshot(c),"Aa",other);
+  expect(NativeStore.statusFor(c,"Aa").soc==48&&NativeStore.scopeSp(c,keyA).getInt("soc",-1)==31,"same VIN owners keep independent persistent snapshots");
+  NativeStore.Session authOwner=NativeStore.snapshot(c);expect(NativeStore.setVehicleAuthFailed(c,authOwner,true)&&NativeStore.vehicleAuthFailed(c,authOwner),"vehicle auth state remains bound to current credential digest");
+  SharedPreferences authPrefs=NativeStore.scopeSp(c,CouiAccountRetention.INSTANCE.scopeKey(B,UB,"Aa"));
+  expect(!authPrefs.contains("vehicle_auth_token")&&!authPrefs.contains("vehicle_auth_uid")&&authPrefs.contains("vehicle_auth_credential"),"auth snapshot stores proof without raw credential copy");
+  // Startup sweeps all old snapshot files, including targets never selected again.
+  java.io.File oldDir=new java.io.File(c.getApplicationInfo().dataDir,"shared_prefs");oldDir.mkdirs();
+  java.io.File old=new java.io.File(oldDir,"vin_-123.xml");old.createNewFile();
+  SharedPreferences legacy=c.getSharedPreferences("vin_-123",0);legacy.edit().putString("status_owner_token","synthetic-secret").putString("status_owner_uid","synthetic-old-uid").putString("vehicle_auth_token","synthetic-old-auth").putString("vehicle_auth_uid","synthetic-old-auth-uid").putInt("soc",52).commit();
+  prefs(c).edit().putString("token",T).commit();NativeStore.cleanLegacySnapshots(c);
+  expect(!legacy.contains("status_owner_token")&&!legacy.contains("status_owner_uid")&&!legacy.contains("vehicle_auth_token")&&!legacy.contains("vehicle_auth_uid")&&legacy.getInt("soc",-1)==52,"startup sweep removes credentials and preserves other legacy fields");
+  expect(prefs(c).getString("token","").equals(T),"snapshot cleanup excludes canonical/native active credential store");
   System.out.println("PASS native vehicle canonical authority: "+checks+" assertions; complete production NativeStore; synthetic Android/canonical-authority boundaries");
  }
  static void rejectedAfterSync(Context c,NativeStore.Session s,String vin){expect(!s.vehicleReady()&&s.vin.isEmpty(),"bridge admission rejects withdrawn VIN");rejected(c,vin);}
@@ -136,6 +175,6 @@ public final class NativeVehicleAuthorityContract {
 `);
  sources.push(path.join(src,'NativeStore.java'));
  run('javac',['-J-Dfile.encoding=UTF-8','-encoding','UTF-8','--release','17','-cp',gson,'-d',classes,...sources]);
- run('java',['-Dfile.encoding=UTF-8','-cp',[classes,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.NativeVehicleAuthorityContract']);
+ run('java',['-Dfile.encoding=UTF-8','-Dtest.snapshot.root='+temp,'-cp',[classes,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.NativeVehicleAuthorityContract']);
  console.log('PASS helper CURRENT proof.vins and startup consumer source boundaries (static checks; production helper separately exercised by account retention contract)');
 } finally {rmSync(temp,{recursive:true,force:true});}

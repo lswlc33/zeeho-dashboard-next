@@ -143,7 +143,7 @@ fun main(args:Array<String>)=runBlocking {
         val row=CouiAccountRetention.Retired("synthetic",CouiAccountRetention.uidDigest("synthetic-uid"),1000,1001,"a".repeat(32),emptyList())
         requireSafe(runCatching { CouiAccountRetention.decodeRetired(CouiAccountRetention.retiredJson(row)) }.isFailure,"short retention accepted")
     }
-    scenario("actual charge decoder and thirteen-scope eviction preserve frozen older records") {
+    scenario("actual charge decoder preserves all thirteen live scopes and frozen older records") {
         RetentionChargeProbe.verify(File(root,"charge-policy"))
     }
     scenario("silent AtomicFile finish failure cannot acknowledge canonical account removal") {

@@ -24,6 +24,8 @@ public final class WebNextApp extends Application {
         new Thread(() -> {
             // 显示倍率只读 canonical 持久偏好；先在 worker 预热，绘制持身份锁时不再碰磁盘。
             PanelStore.warmBatteryDisplay(this);
+            // 删除旧车辆快照中冗余的原始凭据；后台关闭时也执行。
+            NativeStore.cleanLegacySnapshots(this);
             // 壁纸临时包只服务单次任务；上次进程被杀时没人收尾，换进程后先清掉。
             WallpaperTransferJobs.sweepStaleLocal(this, null);
             UpdateChecker.prepareTrust(this);

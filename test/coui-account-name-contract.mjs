@@ -97,6 +97,11 @@ internal object CouiMigrationStore {
 internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<CouiVehicle>()
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
+internal object MonitorIdentity {
+ fun <T> barrier(c:Context,action:()->T):T=action()
+ fun published(c:Context,s:CouiAccountStorage.Snapshot){}
+ fun removing(c:Context,id:String){}
+}
 internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
 internal object NativeStore {
  class Session(val accountId:String="",val token:String="",val uid:String="",val vin:String="",val vehicleAccountId:String="",val vehicleToken:String="",val vehicleUid:String="")

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="monitor_scope_title">Monitoring targets</string>
+    <string name="monitor_scope_values">Current account: %1$d vehicles. Retained: %2$d accounts, %3$d vehicles; earliest lease ends in %4$d minutes. Covers the current account and accounts left within 60 minutes.</string>
+    <string name="monitor_queue_title">Business queue</string>
+    <string name="monitor_queue_values">Running %1$d, queued %2$d, network backoff %3$d, authentication wait %4$d</string>
+    <string name="monitor_success_title">Latest successful vehicle sample</string>
+    <string name="monitor_retry_title">Next backoff retry</string>
+</resources>

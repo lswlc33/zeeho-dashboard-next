@@ -98,75 +98,20 @@ final class Poller {
     }
 
     static void poll(Context context, java.util.function.BooleanSupplier callerGuard, String source) {
-        Context c = context.getApplicationContext();
-        long backgroundGeneration = NativeStore.backgroundGeneration();
-        java.util.function.BooleanSupplier guard = () -> callerGuard.getAsBoolean() && NativeStore.backgroundEnabled(c)
-            && backgroundGeneration == NativeStore.backgroundGeneration();
-        if (Thread.currentThread().isInterrupted() || !guard.getAsBoolean()) {
-            log(ApiClient.applicationScope(c, source, ""), "skipped", "info", "background_cancelled");
-            return;
-        }
-        long now = System.currentTimeMillis();
-        if (now - lastAttemptAt < MIN_INTERVAL_MS) {
-            log(ApiClient.applicationScope(c, source, ""), "skipped", "info", "interval_throttle");
-            return;
-        }
-        if (!RUNNING.compareAndSet(false, true)) {
-            log(ApiClient.applicationScope(c, source, ""), "skipped", "info", "already_running");
-            return;
-        }
-        lastAttemptAt = now;
-        try {
-            pollOnce(context, false, guard, source);
-        } finally {
-            RUNNING.set(false);
-            // 手动待办不借已经取消的 Job 线程继续发请求，改交独立用户刷新线程。
-            if (!Thread.currentThread().isInterrupted() && guard.getAsBoolean()) drainPendingForce(context);
-            else if (PENDING_FORCE) new Thread(() -> drainPendingForce(context), "widget-pending-refresh").start();
-        }
+        heartbeat(context);
+        try { MonitorPolling.run(context, false, callerGuard, source); }
+        finally { heartbeat(context); }
     }
 
-    /**
-     * 手动刷新（微件上的按钮）：绕过 30 秒节流和鉴权冷却，但仍然串行、不排队。
-     * 不依赖后台同步开关/前台服务——用户点的那一下就该真的打一次接口。
-     */
+    static void unsubscribe(java.util.function.BooleanSupplier consumer) {
+        MonitorPolling.unsubscribe(consumer);
+    }
+
+    /** User refresh joins the same per-object in-flight work and concurrency budget. */
     static void pollNow(Context context) {
-        if (!RUNNING.compareAndSet(false, true)) {
-            // 已经有一轮在跑（多半是刚被 MonitorService.start 拉起的 60 秒 tick）。
-            // **不能就这么 return**：那一轮是"非 force"，会把「页面刚同步过就跳过」
-            // 和 ride/score/tire 的 10/20 分钟节流踩满，用户点的那一下等于没点。
-            // 记一个"跑完再来一次强制轮"的标记，由正在跑的那轮在 finally 里接手。
-            PENDING_FORCE = true;
-            log(ApiClient.applicationScope(context, "widget-refresh", ""), "queued", "info", "pending_force");
-            return;
-        }
-        lastAttemptAt = System.currentTimeMillis();
-        try {
-            pollOnce(context, true, () -> true, "widget-refresh");
-        } finally {
-            RUNNING.set(false);
-            drainPendingForce(context);
-        }
+        MonitorPolling.run(context, true, () -> true, "widget-refresh");
     }
 
-    /** 手动刷新被"正在跑的一轮"挡下时的待办标记（见 pollNow）。 */
-    private static volatile boolean PENDING_FORCE;
-
-    /** 上一轮结束后补跑那次被挡下的强制刷新；只跑一次，不排队。 */
-    private static void drainPendingForce(Context context) {
-        if (!PENDING_FORCE) return;
-        PENDING_FORCE = false;
-        if (!RUNNING.compareAndSet(false, true)) {
-            PENDING_FORCE = true;    // 又被别人抢到了，留给下一轮
-            return;
-        }
-        lastAttemptAt = System.currentTimeMillis();
-        try {
-            pollOnce(context, true, () -> true, "widget-refresh");
-        } finally {
-            RUNNING.set(false);
-        }
-    }
 
     /** 每轮额外轮询的「非当前车」预算；超过预算的车辆留给下一轮，不是永久上限。 */
     static final int MAX_EXTRA_VINS = 5;
@@ -467,7 +412,7 @@ final class Poller {
         return j;
     }
 
-    private static void putExtras(JSONObject j, JSONObject ride, JSONObject score, JSONObject tire) throws Exception {
+    static void putExtras(JSONObject j, JSONObject ride, JSONObject score, JSONObject tire) throws Exception {
         if (ride != null) {
             double today = parseKm(ApiClient.text(ride, "rideMileageDay"));
             if (today >= 0) j.put("todayMile", (int) Math.round(today * 1000));
@@ -486,17 +431,23 @@ final class Poller {
             int total = ApiClient.intOr(score, "integralTotal", -1);
             if (total >= 0) j.put("integral", total);
         }
+        putTireFields(j, tire);
+    }
+
+    static void putTireFields(JSONObject j, JSONObject tire) throws Exception {
         JSONArray sensors = tire == null ? null : tire.optJSONArray("realTimeData");
         for (int i = 0; sensors != null && i < sensors.length(); i++) {
             JSONObject st = sensors.optJSONObject(i);
             if (st == null) continue;
+            int position = st.optInt("sensorPosition", 0);
+            if (position != 1 && position != 2) continue;
+            String side = position == 1 ? "Front" : "Rear";
             double bar = st.optDouble("tirePressure", -1);
-            if (!Double.isFinite(bar) || bar < 0) continue;
-            int position = st.optInt("sensorPosition", 0), temp = st.optInt("tireTemp", -1);
-            if (position == 1 || position == 2) {
-                j.put(position == 1 ? "tireFront" : "tireRear", bar);
-                if (temp >= 0) j.put(position == 1 ? "tireTempFront" : "tireTempRear", temp);
-            }
+            int temperature = st.optInt("tireTemp", -1);
+            int warning = st.optInt("warningType", -1);
+            if (Double.isFinite(bar) && bar >= 0) j.put("tire" + side, bar);
+            if (temperature >= 0) j.put("tireTemp" + side, temperature);
+            if (warning >= 0) j.put("tireWarning" + side, warning);
         }
     }
 
