@@ -98,6 +98,7 @@ fun CouiSoundSendPage(
     val scope = rememberCoroutineScope()
     val main = remember { Handler(Looper.getMainLooper()) }
     val foreground = remember { AtomicBoolean(true) }
+    val operation = remember { CouiSoundOperation() }
 
     var resumed by remember { mutableStateOf(true) }
     var slots by remember(identity) { mutableStateOf<List<SoundSlot>>(emptyList()) }
@@ -132,10 +133,21 @@ fun CouiSoundSendPage(
         localPickerIdentity = null
         if (requested == identity && mediaIdentity(repository) == identity && uri != null) {
             prepared = false; payload = null; preparedLocal = null
-            localPick = runCatching { CouiAudioUpload.pick(context, uri).getOrNull() }.getOrNull()
+            localPick = null
             localPcm = null; localPeaks = emptyList(); localStart = 0f; localEnd = 1f
-            localName = localPick?.fileName?.substringBeforeLast('.')?.take(30)
-                ?.takeIf { it.isNotBlank() } ?: context.getString(R.string.cm_unnamed)
+            scope.launch {
+                localBusy = true
+                try {
+                    val picked = withContext(Dispatchers.IO) {
+                        runCatching { CouiAudioUpload.pick(context, uri, 10 * 1024 * 1024).getOrNull() }.getOrNull()
+                    }
+                    if (mediaIdentity(repository) != requested) return@launch
+                    localPick = picked
+                    localName = picked?.fileName?.substringBeforeLast('.')?.take(30)
+                        ?.takeIf { it.isNotBlank() } ?: context.getString(R.string.cm_unnamed)
+                    if (picked == null) feedback = context.getString(R.string.cm_file_invalid)
+                } finally { localBusy = false }
+            }
         }
     }
     LaunchedEffect(selectedAudio) {
@@ -168,6 +180,7 @@ fun CouiSoundSendPage(
     val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { environmentRevision++ }
 
     fun stop(clearPrepared: Boolean = true) {
+        operation.invalidate()
         attempt++
         review = null
         localUploadReview = null
@@ -342,11 +355,13 @@ fun CouiSoundSendPage(
                         val picked = localUploadReview ?: return@DialogButtonBarAction
                         val name = localUploadName
                         localUploadReview = null
-                        if (picked !== localPick || name != localName.trim() || mediaIdentity(repository) != identity) return@DialogButtonBarAction
+                        if (picked !== localPick || picked.bytes.size !in 1..CouiAudioUpload.MAX_BYTES ||
+                            name != localName.trim() || mediaIdentity(repository) != identity) return@DialogButtonBarAction
+                        val uploadTicket = operation.capture()
                         scope.launch {
                             localBusy = true
                             prepared = false; payload = null; preparedLocal = null
-                            fun current() = foreground.get() && mediaIdentity(repository) == identity &&
+                            fun current() = operation.isCurrent(uploadTicket, foreground.get()) && mediaIdentity(repository) == identity &&
                                 localPick === picked && localName.trim() == name
                             try {
                                 val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(app) }
@@ -366,7 +381,9 @@ fun CouiSoundSendPage(
                                 if (!claimed) { feedback = context.getString(R.string.cm_upload_unknown); return@launch }
                                 val uploaded = withContext(Dispatchers.IO) {
                                     if (!current() || !NativeStore.sameVehicle(app, captured)) null
-                                    else CouiAudioUpload.upload(captured.vin, captured.vehicleToken, name, picked)
+                                    else CouiAudioUpload.upload(captured.vin, captured.vehicleToken, name, picked) {
+                                        current() && NativeStore.sameVehicle(app, captured)
+                                    }
                                 }
                                 if (!current()) return@launch
                                 if (uploaded == null || !uploaded.accepted) {
@@ -412,15 +429,18 @@ fun CouiSoundSendPage(
                         val frozen = review ?: return@DialogButtonBarAction
                         review = null
                         if (!current || frozen.session !== session) return@DialogButtonBarAction
+                        val sendTicket = operation.capture()
                         scope.launch {
+                            fun currentSend() = operation.isCurrent(sendTicket, foreground.get()) &&
+                                frozen.attempt == attempt && session === frozen.session && mediaIdentity(repository) == identity
                             busy = true; feedback = ""
                             try {
                                 val bytes = frozen.payload
-                                if (mediaIdentity(repository) != identity || !foreground.get()) return@launch
+                                if (!currentSend()) return@launch
                                 val waiter = CompletableDeferred<Int>()
                                 ackWait = waiter
                                 frozen.session.send(frozen.device, frozen.audio.audioNo, bytes)
-                                val ack = withTimeout(35_000L) { waiter.await() }
+                                val ack = withTimeout(CouiSoundSession.sendTimeoutMs(bytes.size)) { waiter.await() }
                                 ackWait = null
                                 if (ack != 0) {
                                     feedback = context.getString(R.string.cs_vehicle_rejected)
@@ -433,15 +453,15 @@ fun CouiSoundSendPage(
                                     .put("nr", frozen.audio.audioNo.toString())
                                     .toString()
                                 val saved = repository.saveSetting("101", parameter) {
-                                    mediaIdentity(repository) == identity && foreground.get()
+                                    currentSend()
                                 }
-                                if (mediaIdentity(repository) != identity) return@launch
+                                if (!currentSend()) return@launch
                                 if (!saved.ok) {
                                     feedback = context.getString(R.string.cs_cloud_failed)
                                     return@launch
                                 }
                                 val readback = repository.call("custom_audio_list", mapOf("settingFlag" to "1", "vehicleAction" to frozen.slot.code.toString()))
-                                if (mediaIdentity(repository) != identity) return@launch
+                                if (!currentSend()) return@launch
                                 val confirmed = readback.ok && soundSlots(readback.data as? JSONObject)
                                     .firstOrNull { it.code == frozen.slot.code }?.audioId == frozen.audio.id
                                 feedback = context.getString(if (confirmed) R.string.cs_verified else R.string.cs_unconfirmed)
@@ -450,7 +470,10 @@ fun CouiSoundSendPage(
                                 feedback = context.getString(R.string.cs_ack_timeout)
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { feedback = context.getString(R.string.cs_write_failed) }
-                            finally { busy = false; ackWait = null }
+                            finally {
+                                busy = false; ackWait = null
+                                if (session === frozen.session) stop(clearPrepared = false) else frozen.session.close()
+                            }
                         }
                     },
                 )
@@ -500,7 +523,7 @@ fun CouiSoundSendPage(
                         } finally { localBusy = false }
                     }
                 })
-            SoundStageAction(text = localPrepareBtn, enabled = !working && localPick != null,
+            SoundStageAction(text = localPrepareBtn, enabled = !working && localPick != null && (localPick?.bytes?.size ?: Int.MAX_VALUE) <= CouiAudioUpload.MAX_BYTES,
                 isLoading = localBusy, loadingText = localPreparing,
                 onClick = {
                     val picked = localPick ?: return@SoundStageAction

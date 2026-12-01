@@ -616,7 +616,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         if (command !in SETTING_COMMANDS) return failure("UNSUPPORTED_SETTING", "该设置尚未确认写入指令")
         if (!validSetting(command, value)) return failure("SETTING_VALUE", "设置值不在已确认范围内")
         return callCaptured("set_property", emptyMap(), propertyBody(command, value, vin,
-            if (command in setOf("45", "55", "72")) "" else "v2"), frame)
+            if (command in setOf("45", "55", "72")) "" else "v2"), frame, isMessageCurrent = isCurrent)
     }
 
     private suspend fun ensureInitialized() { if (!initialized) initialize() }

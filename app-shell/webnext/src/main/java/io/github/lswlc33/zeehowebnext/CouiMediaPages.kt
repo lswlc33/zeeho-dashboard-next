@@ -241,6 +241,8 @@ fun CouiMediaFeaturePage(
                                 val rows = objectData?.let { mediaAudioRows(context, it) }
                                 if (readback.ok && objectData?.optJSONArray("audioList") != null && rows != null) {
                                     audioRows = rows
+                                    slotAudioOptions = emptyMap()
+                                    refresh++
                                     feedback = context.getString(if (rows.none { it.id == row.id }) R.string.cm_delete_verified else R.string.cm_delete_unconfirmed)
                                 } else feedback = context.getString(R.string.cm_delete_unconfirmed)
                             } catch (cancelled: CancellationException) { throw cancelled }

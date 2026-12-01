@@ -76,7 +76,7 @@ internal object CouiAudioUpload {
      * 避免结果未知时重复提交产生重复音效。
      */
     @WorkerThread
-    fun upload(vin: String, token: String, name: String, picked: Picked): Outcome {
+    fun upload(vin: String, token: String, name: String, picked: Picked, isCurrent: (() -> Boolean)? = null): Outcome {
         require(name.length in 1..30) { "名称长度必须在 1–30 字" }
         require(picked.bytes.size in 1..MAX_BYTES) { "上传文件必须在 200KB 以内" }
         val query = linkedMapOf("vinNo" to vin)
@@ -89,6 +89,7 @@ internal object CouiAudioUpload {
         val signed = CouiCredentials.signApp(query, "")
         var connection: HttpURLConnection? = null
         return try {
+            if (isCurrent?.invoke() == false) return Outcome(0, "CANCELLED", "", unknown = false, accepted = false)
             connection = NetworkHttp.open(URL("https://tapi.zeehoev.com$UPLOAD_PATH?$encodedQuery"), "audio_upload").apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
@@ -107,7 +108,11 @@ internal object CouiAudioUpload {
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             connection.setFixedLengthStreamingMode(body.size)
-            connection.outputStream.use { output -> output.write(body) }
+            if (isCurrent?.invoke() == false) return Outcome(0, "CANCELLED", "", unknown = false, accepted = false)
+            connection.outputStream.use { output ->
+                if (isCurrent?.invoke() == false) return Outcome(0, "CANCELLED", "", unknown = true, accepted = false)
+                output.write(body)
+            }
             val http = connection.responseCode
             val stream = if (http >= 400) connection.errorStream else connection.inputStream
             val text = stream?.use { input ->

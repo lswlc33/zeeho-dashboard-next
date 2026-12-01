@@ -57,7 +57,14 @@ internal class CouiSoundSession(
         private const val ACK_MS = 20_000L
         private const val GUARD_MS = 250L
         private const val MAX_DEVICES = 32
-        private const val MAX_WRITE_ATTEMPTS = 3
+        /** Outer UI guard covers every phase and each packet's write deadline. */
+        fun sendTimeoutMs(payloadSize: Int): Long {
+            require(payloadSize in 1..CouiSoundFrame.MAX_PAYLOAD)
+            val frameSize = payloadSize + CouiSoundFrame.HEADER_SIZE + CouiSoundFrame.BODY_PREFIX_SIZE + 2
+            val packetCount = (frameSize + CouiSoundFrame.CHUNK_SIZE - 1) / CouiSoundFrame.CHUNK_SIZE
+            return CONNECT_MS + DISCOVER_MS + PREPARE_MS + ACK_MS +
+                packetCount * (WRITE_MS + CouiSoundFrame.CHUNK_INTERVAL_MS) + 2 * GUARD_MS
+        }
     }
 
     private val app: Context = context.applicationContext
@@ -90,6 +97,7 @@ internal class CouiSoundSession(
     private var audioNo = 0
     private var chunks: List<ByteArray> = emptyList()
     private var nextChunk = 0
+    private var progress: CouiSoundWriteProgress? = null
     private var ackResult = -1
     private var logSequence = 0
 
@@ -300,15 +308,10 @@ internal class CouiSoundSession(
         try {
             val service: BluetoothGattService? = value.getService(SERVICE)
             if (service == null) { fail("sound_service_missing"); return }
-            var candidate: BluetoothGattCharacteristic? = service.getCharacteristic(WRITE)
-            if (candidate == null) {
-                for (characteristic in service.characteristics) {
-                    val properties = characteristic.properties
-                    if (properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or
-                            BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) { candidate = characteristic; break }
-                }
+            val candidate = service.getCharacteristic(WRITE)
+            if (candidate == null || candidate.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0) {
+                fail("write_unavailable"); return
             }
-            if (candidate == null) { fail("write_unavailable"); return }
             write = candidate
             // 抓包只记录了 B555 下的 B356 写入与一帧 8 字节回执，没记录通知特征的 UUID：
             // 因此必须在 B555 里动态找带 NOTIFY/INDICATE 的特征，不能凭空写死一个。
@@ -341,10 +344,12 @@ internal class CouiSoundSession(
             if (!value.setCharacteristicNotification(characteristic, true)) { fail("notify_failed"); return }
             val descriptor = characteristic.getDescriptor(CCCD)
                 ?: return fail("notify_descriptor_missing")
+            val cccdValue = if (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
             val accepted = if (Build.VERSION.SDK_INT >= 33) {
-                value.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == 0
+                value.writeDescriptor(descriptor, cccdValue) == 0
             } else {
-                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                descriptor.value = cccdValue
                 value.writeDescriptor(descriptor)
             }
             log("notify", "phase", "accepted")
@@ -361,6 +366,7 @@ internal class CouiSoundSession(
         val built = try { CouiSoundFrame.build(audioNo, target) } catch (_: IllegalArgumentException) { fail("invalid_payload"); return }
         chunks = CouiSoundFrame.chunks(built)
         nextChunk = 0
+        progress = CouiSoundWriteProgress(chunks.size)
         phase("sending", "", 0)
         if (!active(false)) return
         writeNext()
@@ -375,6 +381,7 @@ internal class CouiSoundSession(
         val chunk = chunks[nextChunk]
         deadline = SystemClock.elapsedRealtime() + WRITE_MS
         try {
+            progress?.submit()
             val accepted = if (Build.VERSION.SDK_INT >= 33) {
                 transport.writeCharacteristic(characteristic, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
             } else {
@@ -392,11 +399,16 @@ internal class CouiSoundSession(
         if (closed.get() || value !== gatt || characteristic !== write || state != "sending") return
         if (!active(false)) return
         if (status != BluetoothGatt.GATT_SUCCESS) { fail("write_failed"); return }
+        progress?.written()
         nextChunk++
         log("write", "phase", "completed", "index", nextChunk, "total", chunks.size)
         publish()
         deadline = SystemClock.elapsedRealtime() + WRITE_MS
-        if (nextChunk >= chunks.size) { phase("ack", "", ACK_MS); return }
+        if (nextChunk >= chunks.size) {
+            phase("ack", "", ACK_MS)
+            progress?.result()?.let { finishAcknowledgement(it) }
+            return
+        }
         // 抓包实测相邻两包间隔 88–90 ms；这里保持同样的节拍，避免车机缓存溢出。
         actor.postDelayed({ writeNext() }, CouiSoundFrame.CHUNK_INTERVAL_MS)
     }
@@ -408,9 +420,14 @@ internal class CouiSoundSession(
             log("ack", "phase", "ignored", "bytes", bytes.size)
             return
         }
-        val result = CouiSoundFrame.ackResult(bytes)
-        log("ack", "phase", "received", "result", result)
         if (!active(false)) return
+        progress?.acknowledge(CouiSoundFrame.ackResult(bytes))
+        progress?.result()?.let { finishAcknowledgement(it) }
+    }
+
+    private fun finishAcknowledgement(result: Int) {
+        if (state != "ack" || nextChunk != chunks.size || !active(false)) return
+        log("ack", "phase", "received", "result", result)
         ackResult = result
         sendPending.set(false)
         if (result == 0) {
