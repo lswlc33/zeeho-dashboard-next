@@ -59,6 +59,21 @@ internal data class VehicleSettingsPageModel(
 
 /** 目录 → 一次解析 → 页面与计数共用结果。无 Compose、存储或网络调用。 */
 internal object CouiVehicleSettingResolver {
+    private fun displayPriority(row: ResolvedVehicleEntry): Int {
+        val spec = row.setting?.spec ?: return 2
+        return when {
+            spec.bodyKind == "ck_mode" -> 0
+            spec.bodyKind in setOf("nfc", "share", "tire_band", "button_test") || spec.bodyKind.startsWith("speed:") ||
+                spec.bodyKind == "phoneReminder" || spec.noState || spec.control == VehicleControl.Palette ||
+                spec.rowKey == "batteryInfo" && row.canOpen -> 2
+            spec.noWrite || spec.control == VehicleControl.Value -> 1
+            spec.control in setOf(VehicleControl.Switch, VehicleControl.Choice, VehicleControl.Slider) -> 0
+            else -> 2
+        }
+    }
+
+    fun orderForDisplay(rows: List<ResolvedVehicleEntry>): List<ResolvedVehicleEntry> = rows.sortedBy(::displayPriority)
+
     private fun modelAllowed(spec: VehicleSetting, model: String): Boolean =
         (!spec.modelAe7 || CouiVehicleSettingPolicy.isAe7(model)) &&
             (!spec.modelJoystick || CouiVehicleSettingPolicy.isJoystick(model)) &&
@@ -267,7 +282,7 @@ internal object CouiVehicleSettingResolver {
             return row.takeIf { available.enabled && (available.setting?.spec?.noWrite == true || available.canOpen) }
         }
         val groups = CouiVehicleSettingCatalog.orderedGroups.associateWith { group ->
-            CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo).mapNotNull(::visibleEntry)
+            orderForDisplay(CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo).mapNotNull(::visibleEntry))
         }.filterValues { it.isNotEmpty() }
         val independent = CouiVehicleSettingCatalog.visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }.mapNotNull(::visibleEntry)
         return VehicleSettingsPageModel(groups, independent)
