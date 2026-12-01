@@ -257,7 +257,7 @@ internal fun HomeChargingCard(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+    HomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column(
             Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -594,7 +594,7 @@ internal fun CouiRecentChargeCard(
     val days = usage.days
     val dayText = days?.let { if (it == 0) stringResource(R.string.cb_less_day) else stringResource(R.string.cb_days, it) }
     val short = listOfNotNull(dayText, km?.let { couiHistoryNumber(it, 1) + " km" }).joinToString(" · ")
-    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+    HomeSurfaceCard(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column {
             // 标题行是一整块可点控件；打开记录始终是独立 bottom sheet。
             BasicComponent(title = stringResource(R.string.cb_charge_info),

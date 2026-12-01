@@ -136,6 +136,8 @@ fun CouiPageScaffold(
     floatingActionButtonPosition: FabPosition = FabPosition.End,
     floatingToolbar: @Composable () -> Unit = {},
     floatingToolbarPosition: ToolbarPosition = ToolbarPosition.BottomCenter,
+    transparentBackground: Boolean = false,
+    backgroundContent: @Composable BoxScope.() -> Unit = {},
     content: @Composable (CouiPageContentScope) -> Unit,
 ) {
     val backdrop = rememberPageBackdrop()
@@ -144,6 +146,7 @@ fun CouiPageScaffold(
     val popupBlur = rememberPopupMaterialBlur(backdrop)
     Scaffold(
         modifier = modifier,
+        containerColor = if (transparentBackground) Color.Transparent else COUITheme.colorScheme.background,
         topBar = {
             // 顶栏在录制层外；按钮、搜索框和锚定菜单都可采样页面。
             CompositionLocalProvider(
@@ -198,6 +201,7 @@ fun CouiPageScaffold(
             CouiPageContentScope(padding, scrollBehavior, backdrop)
         }
         Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+            backgroundContent()
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
                 // 内容在录制层内，不能继承外壳/父页面的 view backdrop，防止自采样。
@@ -255,6 +259,8 @@ fun CouiPage(
     /** 下拉刷新：非空即启用，值表示「正在刷新」，回调触发重载。弹窗类页面不传。 */
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    transparentBackground: Boolean = false,
+    backgroundContent: @Composable BoxScope.() -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
     val bottomClearance = LocalCouiBottomBarClearance.current
@@ -270,6 +276,8 @@ fun CouiPage(
         topBarContainer = topBarContainer,
         snackbarHostState = snackbarHostState,
         topBarSearchState = topBarSearchState,
+        transparentBackground = transparentBackground,
+        backgroundContent = backgroundContent,
     ) { scope ->
         Box(Modifier.fillMaxSize()) {
             // 列表从窗口顶部开始录制，内容内边距随列表滚走，顶栏才有内容可以采样。
@@ -298,7 +306,11 @@ fun CouiPage(
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
                 trackPadding = scope.contentPadding,
             )
-            overlays()
+            CompositionLocalProvider(
+                LocalRootWallpaper provides false,
+                LocalHomeWallpaperSurface provides CouiHomeWallpaperSurfaceConfig(),
+                LocalHomeWallpaperBackdrop provides null,
+            ) { overlays() }
         }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,8 +38,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.CircularProgressType
 import io.github.suqi8.coui.kmp.basic.CompProgressIndicator
@@ -432,6 +435,7 @@ fun CouiHomePage(
     // semantics 的 lambda 不是 @Composable，stringResource 必须先在外面取好再塞进去。
     val switchVehicleLabel = stringResource(R.string.home_vehicle_switch)
     CouiPage(
+        transparentBackground = LocalRootWallpaper.current,
         // 顶栏默认收起的小标题。标题文字由我们自己画（车名 + COUI 下箭头图标），
         // 这样箭头是正规组件图标而不是难看的文字符号，整块点击区域也够大（用户反馈箭头几乎点不到）。
         title = "",
@@ -483,10 +487,10 @@ fun CouiHomePage(
             }
             HomeBadgedIcon(icon = COUIIcons.Email, count = unreadCount,
                 description = stringResource(if (unreadCount == null) R.string.cmi_messages_pending else R.string.home_topbar_messages)) { messageSheet = true }
-            IconButton(onClick = { themeSheet = true }) {
+            HomeSurfaceIconButton(onClick = { themeSheet = true }) {
                 Icon(COUIIcons.Theme, stringResource(R.string.home_topbar_theme))
             }
-            IconButton(onClick = { appSettingsSheet = true }) {
+            HomeSurfaceIconButton(onClick = { appSettingsSheet = true }) {
                 Icon(COUIIcons.Settings, stringResource(R.string.home_topbar_settings))
             }
             }
@@ -599,18 +603,19 @@ fun CouiHomePage(
                         title = stringResource(R.string.home_theme_vehicle_art),
                         summary = stringResource(R.string.home_theme_vehicle_art_hint),
                         // 原版这里是独立的车辆立绘/3D 模型页（app/vehicle-style.js），
-                        // 现在接到 vehicle_model 路由；壁纸入口仍在「我的」页单独提供。
+                        // 现在接到 vehicle_model 路由。
                         onClick = { pendingThemeRoute = "vehicle_model"; themeSheet = false },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                     } }
                 }
-                PreferenceCategory(title = stringResource(R.string.home_theme_vehicle))
-                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp)) {
                     CardListGroup { item {
-                        CouiVehicleThemeDropdown(vehicleTheme) { picked ->
-                            saveCouiVehicleTheme(preferences, picked)
-                        }
+                        ArrowPreference(
+                            title = stringResource(R.string.app_custom_wallpaper_title),
+                            summary = stringResource(R.string.app_custom_wallpaper_summary),
+                            onClick = { pendingThemeRoute = HOME_WALLPAPER_ROUTE; themeSheet = false },
+                        )
                     } }
                 }
                 PreferenceCategory(title = stringResource(R.string.home_theme_color))
@@ -825,7 +830,7 @@ fun CouiHomePage(
                 val rearTire = tireRow("rear")
                 val blue = colors.primary
                 Column(
-                    modifier = Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Card(Modifier.fillMaxWidth()) {
@@ -854,7 +859,7 @@ fun CouiHomePage(
                                 Box(Modifier.fillMaxWidth((soc ?: 0.0).coerceIn(0.0, 100.0).toFloat() / 100f).fillMaxSize().clip(RoundedCornerShape(4.dp)).background(blue))
                             }
                             Box(
-                                modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(18.dp)).background(colors.container8),
+                                modifier = Modifier.fillMaxWidth().height(300.dp).homeSurfaceBackground(RoundedCornerShape(18.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 val artStyle = styleChoice
@@ -885,7 +890,7 @@ fun CouiHomePage(
                                 frontTire?.let { reading -> TireBubble(reading, Modifier.align(Alignment.CenterStart).padding(start = 4.dp), onClick = { onOpen("tire") }) }
                                 rearTire?.let { reading -> TireBubble(reading, Modifier.align(Alignment.CenterEnd).padding(end = 4.dp), onClick = { onOpen("tire") }) }
                             }
-                            Row(Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(29.dp)).background(colors.container8).padding(horizontal = 10.dp),
+                            Row(Modifier.fillMaxWidth().height(58.dp).homeSurfaceBackground(RoundedCornerShape(29.dp)).padding(horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 NinebotActionIcon("power", blue, Modifier.size(34.dp))
                                 Text(stringResource(R.string.home_ninebot_power), style = COUITheme.textStyles.bodyM, color = colors.labelPrimary, modifier = Modifier.weight(1f))
@@ -1241,7 +1246,14 @@ fun CouiHomePage(
             if (state.error.isNotBlank()) item(key = "home_error") {
                 val errorTitle = stringResource(R.string.home_error_title)
                 val errorPages = remember(errorTitle, state.error) { listOf(CardInstructionPage(title = errorTitle, summary = state.error)) }
-                CardInstructionPreference(errorPages, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
+                CardInstructionPreference(
+                    errorPages,
+                    Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)
+                        .homeSurfaceBackground(RoundedCornerShape(io.github.suqi8.coui.kmp.preference.CardInstructionPreferenceDefaults.CornerRadius)),
+                    colors = io.github.suqi8.coui.kmp.preference.CardInstructionPreferenceDefaults.cardInstructionPreferenceColors(
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    ),
+                )
             }
         }
         item(key = "home_bottom_inset") { Spacer(Modifier.height(16.dp)) }
@@ -1319,8 +1331,7 @@ private fun TireBubble(reading: TireReading, modifier: Modifier = Modifier, onCl
     }
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
-            .background(colors.container8)
+            .homeSurfaceBackground(RoundedCornerShape(11.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.Bottom,
@@ -1338,7 +1349,7 @@ private fun TireBubble(reading: TireReading, modifier: Modifier = Modifier, onCl
 private fun HomeBadgedIcon(icon: ImageVector, count: Int?, description: String, warning: Boolean = false, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
     Box {
-        IconButton(onClick = onClick) { Icon(icon, description) }
+        HomeSurfaceIconButton(onClick = onClick) { Icon(icon, description) }
         if (count != null && count > 0) Box(
             modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
                 .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
@@ -1418,8 +1429,7 @@ private fun HomeControlButton(
     val colors = COUITheme.colorScheme
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(colors.cardBackground)
+            .homeSurfaceBackground(RoundedCornerShape(18.dp))
             .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -1430,6 +1440,111 @@ private fun HomeControlButton(
                 color = if (enabled) colors.labelPrimary else colors.labelTertiary)
         }
     }
+}
+
+@Composable
+internal fun Modifier.homeSurfaceBackground(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    val config = LocalHomeWallpaperSurface.current
+    val backdrop = LocalHomeWallpaperBackdrop.current
+    val canBlur = LocalCouiBlurEnabled.current && backdrop != null &&
+        io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
+    val alpha = if (config.blur && !canBlur) 1f else config.alpha.coerceIn(0f, 1f)
+    val material = if (config.blur && canBlur) {
+        Modifier.couiMaterialBlur(
+            backdrop = requireNotNull(backdrop),
+            style = io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults.dialog(COUITheme.colorScheme.isDark).copy(
+                mixColor = androidx.compose.ui.graphics.Color.Transparent,
+                blendColor = androidx.compose.ui.graphics.Color.Transparent,
+            ),
+        )
+    } else Modifier
+    // Dark COUI card colors are translucent white tints. Resolve the theme surface first;
+    // replacing the token's alpha directly turns those cards solid white.
+    val surface = CardDefaults.defaultColors().color.compositeOver(COUITheme.colorScheme.background)
+    return clip(shape)
+        .then(material)
+        .background(surface.copy(alpha = alpha), shape)
+}
+
+@Composable
+internal fun HomeSurfaceIconButton(onClick: () -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
+    if (!LocalRootWallpaper.current) {
+        IconButton(onClick = onClick, enabled = enabled) { content() }
+        return
+    }
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.homeSurfaceBackground(CircleShape),
+        enabled = enabled,
+        material = false,
+        backgroundColor = androidx.compose.ui.graphics.Color.Transparent,
+    ) { content() }
+}
+
+@Composable
+internal fun HomeSurfaceButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    minWidth: androidx.compose.ui.unit.Dp = io.github.suqi8.coui.kmp.basic.ButtonDefaults.MinWidth,
+    minHeight: androidx.compose.ui.unit.Dp = io.github.suqi8.coui.kmp.basic.ButtonDefaults.MinHeight,
+    cornerRadius: androidx.compose.ui.unit.Dp = io.github.suqi8.coui.kmp.basic.ButtonDefaults.CornerRadius,
+    colors: io.github.suqi8.coui.kmp.basic.ButtonColors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(),
+    insideMargin: PaddingValues = io.github.suqi8.coui.kmp.basic.ButtonDefaults.InsideMargin,
+    materialBackdrop: Boolean = true,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val customSurface = LocalRootWallpaper.current
+    val surfaceModifier = if (customSurface) modifier.homeSurfaceBackground(RoundedCornerShape(cornerRadius)) else modifier
+    val buttonColors = if (customSurface) colors.copy(
+        color = androidx.compose.ui.graphics.Color.Transparent,
+        disabledColor = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = COUITheme.colorScheme.labelPrimary,
+        disabledContentColor = COUITheme.colorScheme.labelTertiary,
+    ) else colors
+    Button(
+        onClick = onClick, modifier = surfaceModifier, enabled = enabled,
+        minWidth = minWidth, minHeight = minHeight, cornerRadius = cornerRadius,
+        colors = buttonColors, insideMargin = insideMargin,
+        material = if (customSurface) io.github.suqi8.coui.kmp.basic.ButtonMaterial.None else io.github.suqi8.coui.kmp.basic.ButtonMaterial.Auto,
+        materialBackdrop = !customSurface && materialBackdrop,
+        content = content,
+    )
+}
+
+@Composable
+internal fun HomeSurfaceCard(
+    modifier: Modifier = Modifier,
+    cornerRadius: androidx.compose.ui.unit.Dp = CardDefaults.CornerRadius,
+    insideMargin: PaddingValues = CardDefaults.InsideMargin,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val customSurface = LocalRootWallpaper.current
+    val defaults = CardDefaults.defaultColors()
+    val cardColors = if (customSurface) defaults.copy(color = androidx.compose.ui.graphics.Color.Transparent) else defaults
+    val surfaceModifier = if (customSurface) modifier.homeSurfaceBackground(RoundedCornerShape(cornerRadius)) else modifier
+    if (onClick == null) {
+        io.github.suqi8.coui.kmp.basic.Card(
+            modifier = surfaceModifier,
+            cornerRadius = cornerRadius,
+            insideMargin = insideMargin,
+            colors = cardColors,
+        ) { content() }
+    } else {
+        io.github.suqi8.coui.kmp.basic.Card(
+            modifier = surfaceModifier,
+            cornerRadius = cornerRadius,
+            insideMargin = insideMargin,
+            colors = cardColors,
+            onClick = onClick,
+        ) { content() }
+    }
+}
+
+@Composable
+private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    HomeSurfaceCard(modifier = modifier, content = content)
 }
 
 // ---------------------------------------------------------------------------
@@ -1445,11 +1560,11 @@ private fun HomeCardBox(
 ) {
     // 用 COUI 的 Card 承载，语义色与同页其它卡片一致（自绘 backgroundColor 会和页面底太接近）。
     // 双列共享父 Row 的高度，内容在同一可用高度内布局。
-    Card(
+    HomeSurfaceCard(
         modifier = modifier.fillMaxHeight(),
         cornerRadius = 18.dp,
-        onClick = onClick,
         insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
+        onClick = onClick,
     ) { Box(Modifier.fillMaxWidth()) { content() } }
 }
 
@@ -1497,8 +1612,7 @@ private fun HomeLocationCard(
             // 有坐标就画地图，坐标缺失才退回文字占位。
             // 地图使用标题和文字以外的剩余空间，双列共享外部高度。
             androidx.compose.foundation.layout.BoxWithConstraints(
-                modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp))
-                    .background(COUITheme.colorScheme.container8),
+                modifier = Modifier.fillMaxWidth().weight(1f).homeSurfaceBackground(RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 val mapHeight = maxHeight

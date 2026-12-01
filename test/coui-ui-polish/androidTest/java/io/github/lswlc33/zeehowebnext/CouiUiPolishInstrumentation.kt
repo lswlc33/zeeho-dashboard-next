@@ -39,6 +39,7 @@ class CouiUiPolishInstrumentation : Instrumentation() {
                 runOnMainSync { activity.finish() }
                 sendStatus(0, Bundle().apply { putString("stream", "Captured $captures $variant/$screen") })
             }
+            if (args.getString("homeWallpaper") == "true") captures += verifyHomeWallpaper(directory)
             if (args.getString("layoutNavigation") == "true") captures += layoutNavigation(directory)
             if (args.getString("authValidation") == "true") captures += authValidation(directory)
             if (args.getString("polish") == "true") captures += homePolish(directory)

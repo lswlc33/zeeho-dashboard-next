@@ -14,7 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehowebnext.LocalRootWallpaper
+import io.github.lswlc33.zeehowebnext.HomeSurfaceCard
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
 import io.github.suqi8.coui.kmp.basic.Text
@@ -39,12 +40,13 @@ internal fun CouiReadOnlyVehicleSettings(
     val pageModel = CouiVehicleSettingPreview.resolve { id, args -> context.getString(id, *args.toTypedArray()) }
     val groupTitles = CouiVehicleSettingCatalog.orderedGroups.associateWith { context.getString(it.title) }
     CouiPage(title = stringResource(R.string.cv_title), modifier = modifier, onBack = onBack,
+        transparentBackground = onBack == null && LocalRootWallpaper.current,
         actions = { if (state.previewMode == CouiPreviewMode.FirstRun) CouiPreviewAccountAction(onAddAccount) }) {
         item("preview_notice") { CouiPreviewNotice(state.previewMode) }
         pageModel.groups.forEach { (group, rows) ->
             item("group-${group.name}") {
                 val open = expanded(group)
-                Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
+                HomeSurfaceCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
                     cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp)) {
                     Column {
                         GroupHeaderRow(
@@ -66,7 +68,7 @@ internal fun CouiReadOnlyVehicleSettings(
         }
         pageModel.independent.forEach { row ->
             item(row.definition.id) {
-                Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
+                HomeSurfaceCard(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
                     cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp)) {
                     PreviewSettingRow(row)
                 }

@@ -22,7 +22,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
-import io.github.suqi8.coui.kmp.basic.Card
+import io.github.lswlc33.zeehowebnext.LocalRootWallpaper
+import io.github.lswlc33.zeehowebnext.HomeSurfaceIconButton
+import io.github.lswlc33.zeehowebnext.HomeSurfaceCard as Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.ColorSwatchPicker
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
@@ -338,9 +340,10 @@ fun CouiVehicleSettingsPage(
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || writing) { reload++ }
 
     CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier,
+        transparentBackground = onBack == null && LocalRootWallpaper.current,
         snackbarHostState = snackbar.takeIf { appFeedback == null },
         actions = {
-            IconButton(onClick = {
+            HomeSurfaceIconButton(onClick = {
                 val next = !showUnavailable
                 showUnavailable = next
                 unavailableToast?.cancel()
