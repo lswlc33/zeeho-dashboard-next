@@ -14,16 +14,26 @@ internal object CouiRoutePolicy {
             parts[1] to parts[2] else null
     }
 
+    fun soundApply(audioId: String, slotCode: Int? = null): String {
+        if (!audioId.matches(Regex("[0-9]{1,30}"))) return "sound_apply"
+        return "sound_apply/" + audioId + if (slotCode != null && slotCode in 1..4) "/$slotCode" else ""
+    }
+
+    fun soundApplyArgs(route: String): String? =
+        Regex("sound_apply/([0-9]{1,30})(?:/[1-4])?").matchEntire(route)?.groupValues?.get(1)
+
+    fun soundApplySlot(route: String): Int? = if (soundApplyArgs(route) != null)
+        route.split('/').getOrNull(2)?.toIntOrNull() else null
+
     fun open(history: List<String>, route: String): List<String> {
-        val stack = history.filterNot { it == "wallpaper_experimental" }.takeIf { it.firstOrNull() == "" } ?: listOf("")
-        if (route == "wallpaper_experimental") return stack
+        val stack = history.takeIf { it.firstOrNull() == "" } ?: listOf("")
         if (route.isEmpty()) return listOf("")
         if (stack.last() == route) return stack
         val index = stack.indexOf(route)
         return if (index >= 0) stack.take(index + 1) else stack + route
     }
     fun back(history: List<String>): List<String> =
-        history.filterNot { it == "wallpaper_experimental" }.let { stack ->
+        history.let { stack ->
             if (stack.size > 1 && stack.first() == "") stack.dropLast(1) else listOf("")
         }
 }

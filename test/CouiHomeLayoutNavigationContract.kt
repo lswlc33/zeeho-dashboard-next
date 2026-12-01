@@ -52,9 +52,9 @@ fun main() {
     expect(CouiRoutePolicy.open(listOf("", "accounts", "capture"), "") == listOf(""))
     expect(CouiRoutePolicy.open(emptyList(), "battery") == listOf("", "battery"))
     expect(CouiRoutePolicy.back(emptyList()) == listOf(""))
-    expect(CouiRoutePolicy.open(listOf("", "wallpapers"), "wallpaper_experimental") == listOf("", "wallpapers"))
-    expect(CouiRoutePolicy.open(listOf("", "wallpaper_experimental"), "accounts") == listOf("", "accounts"))
-    expect(CouiRoutePolicy.back(listOf("", "wallpapers", "wallpaper_experimental", "accounts")) == listOf("", "wallpapers"))
+    expect(CouiRoutePolicy.open(listOf("", "wallpapers"), "wallpaper_experimental") == listOf("", "wallpapers", "wallpaper_experimental"))
+    expect(CouiRoutePolicy.open(listOf("", "wallpaper_experimental"), "accounts") == listOf("", "wallpaper_experimental", "accounts"))
+    expect(CouiRoutePolicy.back(listOf("", "wallpapers", "wallpaper_experimental", "accounts")) == listOf("", "wallpapers", "wallpaper_experimental"))
     expect(CouiRoutePolicy.back(listOf("", "wallpaper_experimental")) == listOf(""))
     val date = "2026-11-01"
     val tripKey = "trip/1:2"

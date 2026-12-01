@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cm_cast_title">车机投屏</string>
-    <string name="cm_audio_title">原生车机音效</string>
+    <string name="cm_audio_title">车机音效</string>
     <string name="cm_cancel">取消</string>
     <string name="cm_confirm">确认</string>
     <string name="cm_yes">是</string>
@@ -64,13 +64,12 @@
     <string name="cm_audio_empty">暂未读到音效。</string>
     <string name="cm_unnamed">未命名音效</string>
     <string name="cm_audio_list">我的音效</string>
-    <string name="cm_preview">点击试听</string>
-    <string name="cm_stop_preview">点击停止试听</string>
+    <string name="cm_preview">试听</string>
+    <string name="cm_stop_preview">停止试听</string>
     <string name="cm_no_preview_url">没有可试听地址</string>
     <string name="cm_audio_url_invalid">音效地址不是有效的 HTTPS 地址，未播放。</string>
     <string name="cm_preview_failed">音效试听失败，请稍后重试。</string>
-    <string name="cm_vehicle_actions">车辆动作音效</string>
-    <string name="cm_actions_official">动作绑定请在官方 App 中配置，本页不会假装应用到车机。</string>
+    <string name="cm_vehicle_actions">当前音效</string>
     <string name="cm_delete">删除</string>
     <string name="cm_delete_audio">删除「%1$s」</string>
     <string name="cm_delete_title">确认删除音效</string>
@@ -91,7 +90,7 @@
     <string name="cm_volume_failed">音量设置未被受理，请刷新核对。</string>
     <string name="cm_volume_verified">已核对云端音量设置。</string>
     <string name="cm_volume_unconfirmed">指令结果尚未确认，请刷新核对；不代表车机已生效。</string>
-    <string name="cm_upload">本地音效文件</string>
+    <string name="cm_upload">上传本地音频</string>
     <string name="cm_choose_audio">选择本地音频</string>
     <string name="cm_audio_name">音效名称</string>
     <string name="cm_audio_name_hint">1–30 个字符</string>
@@ -102,7 +101,77 @@
     <string name="cm_quality_auto">自动（推荐）</string><string name="cm_step_wifi">连接车机 Wi-Fi</string><string name="cm_step_projection">允许录屏</string><string name="cm_step_display">车机显示画面</string><string name="cm_diagnostics">诊断信息</string><string name="cm_forget">忘掉这个车机</string>
     <string name="cm_profile_forgotten">已清除本页保存的配对信息</string><string name="cm_diag_shown">诊断信息已刷新</string>
     <string name="cm_upload_hint">选择音频文件（不超过 200KB），命名后上传到车机</string><string name="cm_upload_send">上传音效</string><string name="cm_upload_once_hint">同一文件同一名称只提交一次；结果未知时请刷新列表确认，不会自动重发</string><string name="cm_upload_stale">账号或车辆已变化，已丢弃本次上传</string><string name="cm_upload_failed">服务器未接受这次上传</string><string name="cm_upload_unknown">上传结果未知，请刷新列表确认后再决定是否重试</string><string name="cm_upload_verified">上传成功，列表已出现这个音效</string><string name="cm_upload_unconfirmed">已提交，列表暂未显示此音效。请稍后刷新。</string>
-    <string name="cm_clip_start">片段起点</string><string name="cm_clip_end">片段终点</string><string name="cm_clip_apply">按区间重新编码</string><string name="cm_clip_hint">只能取 %1$d 秒以内，编码后超过 200KB 会如实报失败</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">这个区间编码失败（可能超 200KB 或编码器不支持该音频），未替换当前文件</string><string name="cm_record_start">现场录音</string><string name="cm_record_stop">结束录音</string><string name="cm_record_hint">录一段现场人声，结束后直接作为本次上传的文件</string><string name="cm_record_failed">录音失败或文件无效（过短、超 200KB、或编码器不支持），未使用</string>
+    <string name="cm_clip_start">片段起点</string><string name="cm_clip_end">片段终点</string><string name="cm_clip_apply">按区间重新编码</string><string name="cm_clip_hint">只能取 %1$d 秒以内，编码后超过 200KB 会如实报失败</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">这个区间编码失败（可能超 200KB 或编码器不支持该音频），未替换当前文件</string>
     <string name="am_use_downloading">正在下载…</string>
     <string name="am_retry_hint">点击重试</string>
+    <!-- Sound-effect write-to-vehicle (BLE + cloud slot binding) -->
+    <string name="cs_title">应用音效</string>
+    <string name="cs_load_failed">音效列表加载失败，请稍后重试</string>
+    <string name="cs_stale">账号或车辆已切换，操作已中止</string>
+    <string name="cs_confirm_title">确认写入车机</string>
+    <string name="cs_confirm_body">把「%1$s」写入 %2$s 槽位，并下发给 %3$s？写入后车机会播放该音效，且云端绑定会同步更新。</string>
+    <string name="cs_write">写入车机</string>
+    <string name="cs_download_failed">音效下载或校验失败，未下发</string>
+    <string name="cs_vehicle_rejected">车机未确认接收，未写入云端</string>
+    <string name="cs_vehicle_acked">车机已确认接收</string>
+    <string name="cs_cloud_failed">车机已接收，但云端绑定失败；请勿重复下发</string>
+    <string name="cs_verified">写入成功，云端回读已核对</string>
+    <string name="cs_unconfirmed">车机已接收，但云端回读未能核对到新绑定</string>
+    <string name="cs_ack_timeout">等待车机应答超时，未写入云端</string>
+    <string name="cs_write_failed">写入失败</string>
+    <string name="cs_connection">第二步：连接车机</string>
+    <string name="cs_vehicle">当前车辆</string>
+    <string name="cs_environment">BLE 环境未就绪</string>
+    <string name="cs_permission_note">缺少蓝牙扫描/连接或定位权限</string>
+    <string name="cs_bluetooth_off">蓝牙未开启</string>
+    <string name="cs_location_off">定位服务未开启（安卓 11 及以下扫描需要）</string>
+    <string name="cs_scan">扫描车机</string>
+    <string name="cs_scanning">正在扫描…</string>
+    <string name="cs_session_hint">上次连接已释放，请重新扫描</string>
+    <string name="cs_devices">附近设备</string>
+    <string name="cs_unnamed_device">未命名设备</string>
+    <string name="cs_selected">已选</string>
+    <string name="cs_tap_select">点击选择</string>
+    <string name="cs_slots">音效槽位</string>
+    <string name="cs_loading">加载中…</string>
+    <string name="cs_empty_slots">没有可写入的槽位</string>
+    <string name="cs_audios">云端音效</string>
+    <string name="cs_no_audio">暂无已上传音效，请先到音效市场上传</string>
+    <string name="cs_audio_no">音效编号 #%1$d</string>
+    <string name="cs_write_title">第三步：传入音效</string>
+    <string name="cs_write_note">确认上方音效、车机与应用槽位后再写入。收到车机应答后将保存槽位绑定并回读核对。</string>
+    <string name="cs_sending">正在分包下发…</string>
+    <string name="cs_preparing">正在准备 BLE 会话…</string>
+    <string name="cs_connecting">正在连接车机…</string>
+    <string name="cs_waiting_ack">等待车机应答…</string>
+    <string name="cs_transport_busy">BLE 通道被其他功能占用，请稍后重试</string>
+    <string name="cs_no_devices">未发现车机，请确认车辆已上电并靠近手机</string>
+    <string name="cs_no_channel">车机 BLE 通道不可用（服务或通知特征不匹配）</string>
+    <string name="cs_ble_failed">BLE 下发失败</string>
+    <string name="cs_idle">尚未连接</string>
+    <string name="cm_sound_apply">试验性音效应用</string>
+    <string name="cm_apply_sound">应用「%1$s」到车机</string>
+
+    <string name="sa_local_prepare">第一步：本地上传并裁剪</string>
+    <string name="sa_download_prepare">第一步：下载资源</string>
+    <string name="sa_choose_audio">选择本地音频</string>
+    <string name="sa_file_info">%1$d 字节</string>
+    <string name="sa_clip_start">裁剪起点</string>
+    <string name="sa_clip_end">裁剪终点</string>
+    <string name="sa_clip_apply">按区间重新编码</string>
+    <string name="sa_clip_failed">裁剪失败（检查时长或 200KB 上限）</string>
+    <string name="sa_clip_range">%1$s – %2$s</string>
+    <string name="sa_prepare_local">准备本地音效</string>
+    <string name="sa_prepare_download">第一步：下载音效</string>
+    <string name="sa_preparing">正在准备…</string>
+    <string name="sa_prepared">已准备好，可以下发</string>
+    <string name="sa_prepare_done">音效已就绪</string>
+    <string name="sa_no_audio">未选择音效</string>
+    <string name="sa_prepare_hint">先下载云端音效，再下发到车机</string>
+    <string name="sa_upload_title">上传并准备本地音效</string>
+    <string name="sa_upload_body">将「%1$s」上传到我的音效，取得音效编号后准备下发素材。此步骤不会向车机发送音频。</string>
+    <string name="cm_play_audio">播放或继续试听「%1$s」</string>
+    <string name="cm_pause_audio">暂停试听「%1$s」</string>
+    <string name="cm_upload_expand">选择音频并上传</string>
+    <string name="cm_upload_collapse">收起上传区域</string>
 </resources>

@@ -175,6 +175,7 @@ fun CouiDashboard(
             val routeContent: @Composable (String) -> Unit = { id ->
             val rideDay = CouiRoutePolicy.rideDayArgs(id)
             val rideTrip = CouiRoutePolicy.rideTripArgs(id)
+            val soundApplyAudioId = CouiRoutePolicy.soundApplyArgs(id)
             androidx.compose.runtime.CompositionLocalProvider(LocalCouiBottomBarClearance provides if (id.isEmpty()) 86.dp else 0.dp) {
             when {
                 // 「登录与账号」整页已移除：这里只剩「添加账号」（token / 手机号 两个页签）。
@@ -185,7 +186,9 @@ fun CouiDashboard(
                 id == "location" -> CouiLocationPage(state, onBack = { popRoute() }, modifier = modifier)
                 id == "audio_market" -> CouiAudioMarketPage(repository, { popRoute() }, modifier)
                 id == "audio" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier,
-                    onOpenMarket = { openRoute("audio_market") }, onOpenInstrument = { openRoute("ota_push") })
+                    onOpenMarket = { openRoute("audio_market") }, onOpenInstrument = { openRoute("ota_push") },
+                    onOpenSoundApply = { audioId, slotCode -> openRoute(CouiRoutePolicy.soundApply(audioId, slotCode)) },
+                    onOpenSoundApplyLocal = { openRoute("sound_apply") })
                 // 默认入口只检查固件更新；本地推包工具从右上角设置进入。
                 id == "ota" -> CouiFirmwareCheckPage(repository, onBack = { popRoute() }, modifier = modifier,
                     onOpen = { openRoute(it) })
@@ -197,7 +200,9 @@ fun CouiDashboard(
                 id in setOf("background", "notifications", "widgets") -> CouiSystemPage(id, repository, { popRoute() }, modifier)
                 id == "vehicle_share" -> CouiVehicleSharePage(repository, { popRoute() }, modifier)
                 id == "vehicle_nfc" -> CouiNfcPage(repository, { popRoute() }, modifier)
-                id == "wallpapers" -> CouiWallpaperPage(repository, { popRoute() }, modifier)
+                id == "wallpapers" -> CouiWallpaperPage(repository, { popRoute() }, modifier,
+                    onOpenExperimental = { openRoute("wallpaper_experimental") })
+                id == "wallpaper_experimental" -> CouiWallpaperExperimentalPage(repository, { popRoute() }, modifier)
                 // 车辆立绘 / 3D 模型（原版 app/vehicle-style.js）：数据全来自 vehicle_home，
                 // 只读不写，所以直接把当前 state 传进去，不额外拉接口。
                 id == "vehicle_model" -> CouiVehicleModelPage(state, { popRoute() }, modifier,
@@ -260,6 +265,9 @@ fun CouiDashboard(
                 id in setOf("charge", "tire") -> CouiHistoryPage(id, repository, { popRoute() }, modifier)
                 // COUI 的恢复入口直接承接旧版账号、设置与历史迁移。
                 id == "recovery" -> CouiMigrationPage(repository, { popRoute() }, modifier)
+                soundApplyAudioId != null -> CouiSoundSendPage(repository, { popRoute() }, modifier,
+                    initialAudioId = soundApplyAudioId, initialSlotCode = CouiRoutePolicy.soundApplySlot(id))
+                id == "sound_apply" -> CouiSoundSendPage(repository, { popRoute() }, modifier, initialMode = "local")
                 id.isNotEmpty() -> CouiFeaturePage(id, repository, { popRoute() }, modifier)
                 // 三页放进横向 Pager：左右滑动即可切换（原版 U.bindHorizontalPages 的行为），
                 // 点底栏时通过 animateScrollToPage 同步过去，两种操作共用同一个 pagerState。

@@ -20,7 +20,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -30,15 +29,22 @@ import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CardListGroupScope
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.icon.COUIIcons
-import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.basic.DropdownEntry
+import io.github.suqi8.coui.kmp.basic.DropdownItem
+import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.basic.LoadingButton
+import androidx.compose.ui.text.style.TextOverflow
+import io.github.suqi8.coui.kmp.icon.extended.Play
+import io.github.suqi8.coui.kmp.icon.extended.Pause
+import io.github.suqi8.coui.kmp.icon.extended.Delete
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -57,12 +63,11 @@ import androidx.compose.ui.draw.clip
 import io.github.suqi8.coui.kmp.preference.SliderPreference
 import androidx.compose.foundation.layout.Box
 import io.github.suqi8.coui.kmp.basic.Text
-import androidx.core.content.ContextCompat
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
+import io.github.suqi8.coui.kmp.icon.extended.Settings
 
 private data class MediaAudio(val id: String, val name: String, val url: String)
-private data class MediaVolumeChange(val before: Int, val after: Int)
 
 /** 原生媒体页；只显示 API 和设备的实际结果，写入之后重新读取。 */
 @Composable
@@ -73,6 +78,8 @@ fun CouiMediaFeaturePage(
     modifier: Modifier = Modifier,
     onOpenMarket: () -> Unit = {},
     onOpenInstrument: () -> Unit = {},
+    onOpenSoundApply: (id: String, slotCode: Int) -> Unit = { _, _ -> },
+    onOpenSoundApplyLocal: () -> Unit = {},
 ) {
     if (id == "cast") {
         val context = LocalContext.current
@@ -94,17 +101,14 @@ fun CouiMediaFeaturePage(
     var selectedFile by remember(identity) { mutableStateOf<CouiMediaTransfer.SelectedAudio?>(null) }
     var audioName by remember(identity) { mutableStateOf("") }
     var audioRows by remember(identity) { mutableStateOf<List<MediaAudio>>(emptyList()) }
+    var slotAudioOptions by remember(identity) { mutableStateOf<Map<Int, List<MediaAudio>>>(emptyMap()) }
     var actions by remember(identity) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var busy by remember(identity) { mutableStateOf(false) }
-    var volume by remember(identity) { mutableStateOf<Int?>(null) }
-    var volumeInput by remember(identity) { mutableStateOf("") }
     var deleting by remember(identity) { mutableStateOf<MediaAudio?>(null) }
-    var volumeChange by remember(identity) { mutableStateOf<MediaVolumeChange?>(null) }
     var feedback by remember(identity) { mutableStateOf("") }
     var refresh by remember(identity) { mutableStateOf(0) }
     var capability by remember(identity) { mutableStateOf<JSONObject?>(null) }
-    // 上传区默认收起：上传是写操作，展开后才出现选文件/裁剪/上传的一系列行，避免误触；
-    // 收起状态用一行可点击的标题行表明它存在（不再说「只能验证本地文件」——那条早已实现上传）。
+    // 默认收起；展开按钮与实际提交按钮分开，选文件和裁剪后再上传。
     var uploadOpen by remember(identity) { mutableStateOf(false) }
     // 上传用：已校验的音频（与只做展示的 selectedFile 分开，后者只给时长/体积看板用）。
     var audioPick by remember(identity) { mutableStateOf<CouiAudioUpload.Picked?>(null) }
@@ -116,38 +120,16 @@ fun CouiMediaFeaturePage(
     var clipEnd by remember(identity) { mutableStateOf(1f) }
     var clipBusy by remember(identity) { mutableStateOf(false) }
     var clipError by remember(identity) { mutableStateOf(0) }
-    // 现场录音（原版「现场录音」）：录完当成本机文件走同一条上传链路。
-    var recording by remember(identity) { mutableStateOf(false) }
-    var recorder by remember(identity) { mutableStateOf<CouiAudioClip.Recorder?>(null) }
     val player = remember(identity) { MediaPreviewPlayer() }
     val currentIdentity by rememberUpdatedState(identity)
-    // 系统选择器与权限窗口会跨重组返回；只接收发起操作时同一账号、车辆的结果。
+    // 系统选择器会跨重组返回；只接收发起操作时同一账号、车辆的结果。
     var pickerIdentity by remember { mutableStateOf<List<String>?>(null) }
-    var recordRequestIdentity by remember { mutableStateOf<List<String>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val requested = pickerIdentity
         pickerIdentity = null
         if (requested == identity && mediaIdentity(repository) == identity && uri != null) selectedUri = uri
     }
-    // 录音授权回调：授权成功立刻开录（用户点的是「现场录音」，不该再点第二次）。
-    val recordPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val requested = recordRequestIdentity
-        recordRequestIdentity = null
-        if (requested != identity || mediaIdentity(repository) != identity || recording) return@rememberLauncherForActivityResult
-        if (!granted) {
-            feedback = context.getString(R.string.cm_record_failed)
-        } else {
-            val file = java.io.File(context.cacheDir, "audio-record/" + System.nanoTime() + ".m4a")
-            file.parentFile?.mkdirs()
-            val started = CouiAudioClip.Recorder(context, file)
-            if (!started.start()) feedback = context.getString(R.string.cm_record_failed)
-            else { recorder = started; recording = true }
-        }
-    }
-
     DisposableEffect(player) { onDispose { player.stop() } }
-    // 录音属于发起时的账号、车辆；身份切换与离页都须释放旧会话的麦克风。
-    DisposableEffect(identity) { onDispose { recorder?.cancel(); recorder = null } }
     LaunchedEffect(identity, refresh) {
         if (state.vehicle == null) return@LaunchedEffect
         busy = true
@@ -157,7 +139,8 @@ fun CouiMediaFeaturePage(
             if (mediaIdentity(repository) != identity) return@LaunchedEffect
             capability = if (caps.ok) findAudioCapability(caps.data) else null
             val flag = capability?.optString("settingFlag")?.takeIf { it.isNotBlank() } ?: "1"
-            val list = repository.call("custom_audio_list", mapOf("settingFlag" to (capability?.optString("settingFlag")?.takeIf { it.isNotBlank() } ?: "1")))
+            slotAudioOptions = emptyMap()
+            val list = repository.call("custom_audio_list", mapOf("settingFlag" to flag))
             if (mediaIdentity(repository) != identity) return@LaunchedEffect
             val root = list.data as? JSONObject
             if (!list.ok) feedback = list.message.ifBlank { context.getString(R.string.cm_load_failed) }
@@ -165,10 +148,22 @@ fun CouiMediaFeaturePage(
             else {
                 audioRows = mediaAudioRows(context, root)
                 actions = root.optJSONArray("actions")?.let { array -> (0 until array.length()).mapNotNull(array::optJSONObject) }.orEmpty()
+                // The server includes built-in defaults only for a specific vehicle action.
+                val choices = mutableMapOf<Int, List<MediaAudio>>()
+                for (code in actions.map { it.optInt("code") }.filter { it in 1..4 }.distinct()) {
+                    val detail = repository.call("custom_audio_list", mapOf("settingFlag" to flag, "vehicleAction" to code.toString()))
+                    if (mediaIdentity(repository) != identity) return@LaunchedEffect
+                    val detailRoot = detail.data as? JSONObject
+                    val detailActions = detailRoot?.optJSONArray("actions")
+                    val matchesSlot = detailActions?.length() == 1 && detailActions.optJSONObject(0)?.optInt("code") == code
+                    if (detail.ok && detailRoot?.optJSONArray("audioList") != null && matchesSlot) {
+                        choices[code] = (mediaAudioRows(context, detailRoot) + audioRows.filter { it.id != "0" }).distinctBy { it.id }
+                    } else {
+                        feedback = detail.message.ifBlank { context.getString(R.string.cm_load_failed) }
+                    }
+                }
+                slotAudioOptions = choices
             }
-            val settings = repository.call("vehicle_set_info")
-            if (mediaIdentity(repository) != identity) return@LaunchedEffect
-            volume = if (settings.ok) mediaVolume(settings.data) else null
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { feedback = context.getString(R.string.cm_load_failed) }
         finally { busy = false }
@@ -208,6 +203,9 @@ fun CouiMediaFeaturePage(
         actions = {
             IconButton(onClick = { refresh++ }, enabled = !busy) {
                 Icon(COUIIcons.Refresh, stringResource(R.string.cm_refresh))
+            }
+            IconButton(onClick = onOpenSoundApplyLocal, enabled = !busy) {
+                Icon(COUIIcons.Settings, stringResource(R.string.cm_sound_apply))
             }
         },
         refreshing = pullRefreshing,
@@ -251,54 +249,7 @@ fun CouiMediaFeaturePage(
                     },
                 )
             }
-            val change = volumeChange
-            CouiOverlayDialog(
-                show = change != null,
-                title = stringResource(R.string.cm_volume_confirm_title),
-                summary = change?.let { context.getString(R.string.cm_volume_confirm_body, it.before, it.after) },
-                onDismissRequest = { if (!busy) volumeChange = null },
-            ) {
-                DialogButtonBar(
-                    negative = DialogButtonBarAction(stringResource(R.string.cm_cancel), enabled = !busy) { volumeChange = null },
-                    positive = DialogButtonBarAction(stringResource(R.string.cm_confirm), recommended = true, enabled = !busy && change != null) {
-                        val frozen = volumeChange ?: return@DialogButtonBarAction
-                        volumeChange = null
-                        scope.launch {
-                            busy = true
-                            feedback = ""
-                            try {
-                                if (mediaIdentity(repository) != identity) return@launch
-                                val before = repository.call("vehicle_set_info")
-                                if (mediaIdentity(repository) != identity) return@launch
-                                if (!before.ok) { feedback = context.getString(R.string.cm_load_failed); return@launch }
-                                if (mediaVolume(before.data) != frozen.before) {
-                                    volume = mediaVolume(before.data)
-                                    feedback = context.getString(R.string.cm_volume_changed)
-                                    return@launch
-                                }
-                                val sent = repository.call("set_sound_size", body = JSONObject().put("size", frozen.after).put("vcu", state.selectedVin))
-                                if (mediaIdentity(repository) != identity) return@launch
-                                if (!sent.ok || sent.data == false) {
-                                    feedback = sent.message.ifBlank { context.getString(R.string.cm_volume_failed) }
-                                    return@launch
-                                }
-                                feedback = context.getString(R.string.cm_volume_unconfirmed)
-                                for (attempt in 0 until 3) {
-                                    delay(600)
-                                    val readback = repository.call("vehicle_set_info")
-                                    if (mediaIdentity(repository) != identity) return@launch
-                                    if (readback.ok) {
-                                        volume = mediaVolume(readback.data)
-                                        if (volume == frozen.after) { feedback = context.getString(R.string.cm_volume_verified); break }
-                                    }
-                                }
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { feedback = context.getString(R.string.cm_volume_unconfirmed) }
-                            finally { busy = false }
-                        }
-                    },
-                )
-            }
+
         },
     ) {
         item(key = "audio_market") {
@@ -331,36 +282,17 @@ fun CouiMediaFeaturePage(
                 if (feedback.isNotBlank()) item { BasicComponent(summary = feedback) }
             }
         }
-        item(key = "volume") {
-            PreferenceCategory(title = stringResource(R.string.cm_volume))
-            MediaCard {
-                item { BasicComponent(title = stringResource(R.string.cm_current_volume), summary = volume?.toString() ?: stringResource(R.string.cm_unavailable)) }
-                item { InputPreference(value = volumeInput, onValueChange = { value -> volumeInput = value.filter { it in '0'..'9' }.take(3) },
-                    title = stringResource(R.string.cm_volume_value), hint = stringResource(R.string.cm_volume_hint), enabled = !busy && volume != null, maxCount = 3) }
-                item { BasicComponent(title = stringResource(R.string.cm_volume_apply),
-                    enabled = !busy && volume != null && volumeInput.toIntOrNull()?.let { it in 0..100 } == true,
-                    onClick = { val before = volume; val after = volumeInput.toIntOrNull(); if (before != null && after != null && after in 0..100) volumeChange = MediaVolumeChange(before, after) }) }
-                item { BasicComponent(summary = stringResource(R.string.cm_volume_contract)) }
-            }
-        }
         item(key = "audio_upload") {
             PreferenceCategory(title = stringResource(R.string.cm_upload))
-            MediaCard {
-                // 上传链路已按原版 web 端取证实现（multipart 字段 file / vinNo / name）。
-                // 仍默认折叠：上传是写操作，展开后才选文件与上传，避免误触。
-                item {
-                    BasicComponent(
-                        title = stringResource(R.string.cm_upload),
-                        summary = stringResource(R.string.cm_upload_hint),
-                        endIcon = {
-                            Icon(COUIIcons.ExpandMore, null,
-                                Modifier.size(18.dp).rotate(if (uploadOpen) 180f else 0f),
-                                tint = COUITheme.colorScheme.labelSecondary)
-                        },
-                        onClick = { if (!busy) uploadOpen = !uploadOpen },
-                    )
-                }
-                if (uploadOpen) {
+            TextButton(
+                text = stringResource(if (uploadOpen) R.string.cm_upload_collapse else R.string.cm_upload_expand),
+                onClick = { uploadOpen = !uploadOpen },
+                enabled = !busy && !clipBusy,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            )
+            if (uploadOpen) {
+                MediaCard {
+                    item { BasicComponent(summary = stringResource(R.string.cm_upload_hint)) }
                     item { BasicComponent(title = stringResource(R.string.cm_choose_audio), enabled = !busy, onClick = { pickerIdentity = identity; picker.launch(arrayOf("audio/*")) }) }
                     selectedFile?.let { file -> item {
                         // 无效文件把原因换行追加在后面；用字符串拼接而不是模板里的 \n 转义。
@@ -436,134 +368,140 @@ fun CouiMediaFeaturePage(
                         }
                         if (clipError != 0) item { BasicComponent(summary = stringResource(clipError)) }
                     }
-                    // 现场录音：录完写进缓存当本机文件，走同一条上传链路（原版「现场录音」）。
-                    item {
-                        BasicComponent(
-                            title = stringResource(if (recording) R.string.cm_record_stop else R.string.cm_record_start),
-                            summary = stringResource(R.string.cm_record_hint),
-                            enabled = !busy && !clipBusy,
-                            onClick = {
-                                if (recording) {
-                                    val active = recorder
-                                    recording = false
-                                    recorder = null
-                                    scope.launch {
-                                        val done = withContext(Dispatchers.IO) {
-                                            if (active == null) null else {
-                                                val size = active.stop()
-                                                if (size <= 0L) null else CouiMediaTransfer.inspectFile(context, active.file)
-                                            }
-                                        }
-                                        if (mediaIdentity(repository) != identity) return@launch
-                                        if (done == null) {
-                                            feedback = context.getString(R.string.cm_record_failed)
-                                        } else {
-                                            selectedFile = done.first
-                                            audioPick = done.second
-                                            if (audioName.isBlank()) audioName = done.first.fileName.take(30)
-                                        }
-                                    }
-                                } else if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO)
-                                    != android.content.pm.PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    // 录音要运行时授权：没有权限就直接开录会拿到空文件，先把权限要到位。
-                                    recordRequestIdentity = identity
-                                    recordPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-                                } else {
-                                    val file = java.io.File(context.cacheDir, "audio-record/" + System.nanoTime() + ".m4a")
-                                    file.parentFile?.mkdirs()
-                                    val started = CouiAudioClip.Recorder(context, file)
-                                    if (!started.start()) {
-                                        feedback = context.getString(R.string.cm_record_failed)
-                                    } else {
-                                        recorder = started
-                                        recording = true
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    item {
-                        BasicComponent(
-                            title = stringResource(R.string.cm_upload_send),
-                            summary = stringResource(R.string.cm_upload_once_hint),
-                            enabled = !busy && audioName.isNotBlank() && selectedFile?.valid == true,
-                            onClick = {
-                                val picked = audioPick ?: return@BasicComponent
-                                val name = audioName.trim()
-                                scope.launch {
-                                    busy = true
-                                    try {
-                                        val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
-                                        if (!captured.vehicleReady() || captured.vin != state.selectedVin ||
-                                            captured.vehicleAccountId != state.vehicle?.ownerAccountId) {
-                                            feedback = context.getString(R.string.cm_upload_stale); return@launch
-                                        }
-                                        // 同一 VIN + 文件 + 名称只提交一次；结果未知不得重发（上传无幂等键）。
-                                        val claimed = withContext(Dispatchers.IO) {
-                                            CouiAudioUpload.claimAttempt(context, captured.vin, picked, name)
-                                        }
-                                        if (!claimed) { feedback = context.getString(R.string.cm_upload_unknown); return@launch }
-                                        val result = withContext(Dispatchers.IO) {
-                                            CouiAudioUpload.upload(captured.vin, captured.vehicleToken, name, picked)
-                                        }
-                                        if (!result.accepted) {
-                                            feedback = context.getString(if (result.unknown) R.string.cm_upload_unknown else R.string.cm_upload_failed)
-                                            if (result.message.isNotBlank()) audioUploadError = result.message
-                                            return@launch
-                                        }
-                                        audioPick = null; audioName = ""
-                                        // 写后回读：列表里真的出现同名条目才算成功，不拿 HTTP 200 当成功。
-                                        val list = repository.call("custom_audio_list", mapOf("settingFlag" to
-                                            (capability?.optString("settingFlag")?.takeIf { it.isNotBlank() } ?: "1")))
-                                        val names = (list.data as? JSONObject)?.optJSONArray("audioList")?.let { array ->
-                                            (0 until array.length()).mapNotNull(array::optJSONObject).map { it.optString("showName") }
-                                        }.orEmpty()
-                                        feedback = context.getString(
-                                            if (list.ok && names.any { it == name }) R.string.cm_upload_verified
-                                            else R.string.cm_upload_unconfirmed,
-                                        )
-                                        refresh++
-                                    } catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { feedback = context.getString(R.string.cm_upload_unknown) }
-                                    finally { busy = false }
-                                }
-                            },
-                        )
-                    }
+                    item { BasicComponent(summary = stringResource(R.string.cm_upload_once_hint)) }
                     if (audioUploadError.isNotBlank()) item { BasicComponent(summary = audioUploadError) }
                 }
+                LoadingButton(
+                    text = stringResource(R.string.cm_upload_send),
+                    loadingText = stringResource(R.string.cm_loading),
+                    isLoading = busy,
+                    enabled = !busy && !clipBusy && audioPick != null && audioName.isNotBlank() && selectedFile?.valid == true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                    onClick = {
+                        val picked = audioPick ?: return@LoadingButton
+                        val name = audioName.trim()
+                        scope.launch {
+                            busy = true
+                            try {
+                                val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
+                                if (!captured.vehicleReady() || captured.vin != state.selectedVin ||
+                                    captured.vehicleAccountId != state.vehicle?.ownerAccountId) {
+                                    feedback = context.getString(R.string.cm_upload_stale); return@launch
+                                }
+                                // 同一 VIN + 文件 + 名称只提交一次；结果未知不得重发（上传无幂等键）。
+                                val claimed = withContext(Dispatchers.IO) {
+                                    CouiAudioUpload.claimAttempt(context, captured.vin, picked, name)
+                                }
+                                if (!claimed) { feedback = context.getString(R.string.cm_upload_unknown); return@launch }
+                                val result = withContext(Dispatchers.IO) {
+                                    CouiAudioUpload.upload(captured.vin, captured.vehicleToken, name, picked)
+                                }
+                                if (!result.accepted) {
+                                    feedback = context.getString(if (result.unknown) R.string.cm_upload_unknown else R.string.cm_upload_failed)
+                                    if (result.message.isNotBlank()) audioUploadError = result.message
+                                    return@launch
+                                }
+                                audioPick = null; audioName = ""
+                                // 写后回读：列表里真的出现同名条目才算成功，不拿 HTTP 200 当成功。
+                                val list = repository.call("custom_audio_list", mapOf("settingFlag" to
+                                    (capability?.optString("settingFlag")?.takeIf { it.isNotBlank() } ?: "1")))
+                                val names = (list.data as? JSONObject)?.optJSONArray("audioList")?.let { array ->
+                                    (0 until array.length()).mapNotNull(array::optJSONObject).map { it.optString("showName") }
+                                }.orEmpty()
+                                feedback = context.getString(
+                                    if (list.ok && names.any { it == name }) R.string.cm_upload_verified
+                                    else R.string.cm_upload_unconfirmed,
+                                )
+                                refresh++
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { feedback = context.getString(R.string.cm_upload_unknown) }
+                            finally { busy = false }
+                        }
+                    },
+                )
             }
         }
         if (actions.isNotEmpty()) item(key = "actions") {
             PreferenceCategory(title = stringResource(R.string.cm_vehicle_actions))
             MediaCard {
                 actions.forEachIndexed { index, row -> item(key = index) {
-                    BasicComponent(title = row.optString("name").ifBlank { stringResource(R.string.cm_vehicle_actions) },
-                        summary = row.optString("audioName").ifBlank { stringResource(R.string.cm_unavailable) })
+                    val currentId = row.optString("audioId")
+                    val currentLabel = row.optString("audioName").ifBlank { stringResource(R.string.cm_unavailable) }
+                    val code = row.optInt("code", 0)
+                    val options = slotAudioOptions[code] ?: audioRows.filter { it.id != "0" }
+                    OverlayDropdownPreference(
+                        title = row.optString("name").ifBlank { stringResource(R.string.cm_vehicle_actions) },
+                        entry = DropdownEntry(
+                            title = currentLabel,
+                            items = options.map { audio ->
+                                DropdownItem(text = audio.name, selected = audio.id == currentId,
+                                    onClick = select@{
+                                        if (busy || mediaIdentity(repository) != identity || code !in 1..4) return@select
+                                        player.stop()
+                                        onOpenSoundApply(audio.id, code)
+                                    })
+                            },
+                        ),
+                        enabled = !busy && state.vehicle != null && code in 1..4 && options.isNotEmpty(),
+                    )
                 } }
-                item { BasicComponent(summary = stringResource(R.string.cm_actions_official)) }
             }
         }
+        // 内置默认只进入对应槽位选项，不属于可删除的「我的音效」。
+        val myAudioRows = audioRows.filter { it.id != "0" }
         item(key = "audio_list") {
             PreferenceCategory(title = stringResource(R.string.cm_audio_list))
-            MediaCard {
-                if (audioRows.isEmpty()) item { BasicComponent(summary = stringResource(if (busy) R.string.cm_loading else R.string.cm_audio_empty)) }
-                audioRows.forEach { audio ->
-                    item(key = audio.id + ":preview") {
-                        BasicComponent(title = audio.name, summary = stringResource(if (player.playingId == audio.id) R.string.cm_stop_preview else R.string.cm_preview),
-                            enabled = !busy && audio.url.isNotBlank(), onClick = {
-                                if (player.playingId == audio.id) player.stop()
-                                else player.play(audio, onError = { if (currentIdentity == identity) feedback = context.getString(R.string.cm_preview_failed) })
-                            })
-                    }
-                    item(key = audio.id + ":delete") {
-                        BasicComponent(title = stringResource(R.string.cm_delete_audio, audio.name), enabled = !busy && capability != null && audio.id.matches(Regex("[0-9]{1,30}")) && audio.id.any { it != '0' },
-                            onClick = { deleting = audio })
-                    }
-                }
+            if (myAudioRows.isEmpty()) MediaCard {
+                item { BasicComponent(summary = stringResource(if (busy) R.string.cm_loading else R.string.cm_audio_empty)) }
             }
         }
+        myAudioRows.forEach { audio -> item(key = "audio:" + audio.id) {
+            MediaAudioCard(
+                audio = audio,
+                playing = player.playingId == audio.id && player.isPlaying,
+                previewEnabled = !busy && audio.url.isNotBlank(),
+                deleteEnabled = !busy && capability != null && audio.id.matches(Regex("[0-9]{1,30}")) && audio.id.any { it != '0' },
+                onPreview = {
+                    player.toggle(audio, onError = { if (currentIdentity == identity) feedback = context.getString(R.string.cm_preview_failed) })
+                },
+                onDelete = { deleting = audio },
+            )
+        } }
+
+    }
+}
+
+/** 单行音效卡：名称与两个带无障碍描述的图标操作。 */
+@Composable
+private fun MediaAudioCard(
+    audio: MediaAudio,
+    playing: Boolean,
+    previewEnabled: Boolean,
+    deleteEnabled: Boolean,
+    onPreview: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp)) {
+        BasicComponent(
+            content = {
+                Text(audio.name, style = COUITheme.textStyles.bodyL,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            endActions = {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    IconButton(onClick = onPreview, enabled = previewEnabled, modifier = Modifier.size(48.dp)) {
+                        Icon(if (playing) COUIIcons.Pause else COUIIcons.Play,
+                            stringResource(if (playing) R.string.cm_pause_audio else R.string.cm_play_audio, audio.name),
+                            modifier = Modifier.size(24.dp))
+                    }
+                    IconButton(onClick = onDelete, enabled = deleteEnabled, modifier = Modifier.size(48.dp)) {
+                        Icon(COUIIcons.Delete, stringResource(R.string.cm_delete_audio, audio.name),
+                            modifier = Modifier.size(24.dp))
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -616,7 +554,7 @@ private fun clipTimeText(durationMs: Long, fraction: Float): String {
 private fun clipTimeLabel(pcm: CouiAudioClip.Pcm?, fraction: Float): String =
     clipTimeText(pcm?.durationMs ?: 0L, fraction)
 
-private fun mediaIdentity(repository: CouiRepository): List<String> {
+internal fun mediaIdentity(repository: CouiRepository): List<String> {
     val state = repository.state.value
     val owner = state.accounts.firstOrNull { it.id == state.vehicle?.ownerAccountId }
     return listOf(state.currentAccountId, state.account?.token.orEmpty(), state.selectedVin, state.vehicle?.ownerAccountId.orEmpty(), owner?.token.orEmpty())
@@ -629,12 +567,6 @@ private fun mediaAudioRows(context: Context, root: JSONObject): List<MediaAudio>
         val id = row.opt("id")?.takeUnless { it == JSONObject.NULL }?.toString().orEmpty()
         if (id.isBlank()) null else MediaAudio(id, row.optString("showName").ifBlank { context.getString(R.string.cm_unnamed) }, row.optString("audioUrl"))
     }.distinctBy { it.id }
-}
-
-private fun mediaVolume(data: Any?): Int? {
-    val root = data as? JSONObject ?: return null
-    val current = root.optJSONObject("soundEffectSetting")?.opt("soundSize") ?: root.opt("soundSize")
-    return current?.toString()?.toDoubleOrNull()?.takeIf { it.isFinite() && it in 0.0..100.0 && it % 1 == 0.0 }?.toInt()
 }
 
 private fun findAudioCapability(data: Any?): JSONObject? {
@@ -655,28 +587,56 @@ private fun findAudioCapability(data: Any?): JSONObject? {
 
 private class MediaPreviewPlayer {
     private var player: MediaPlayer? = null
+    private var prepared = false
     var playingId by mutableStateOf("")
         private set
+    // 准备期间也保存播放意图；暂停后准备完成不会擅自开播。
+    var isPlaying by mutableStateOf(false)
+        private set
+
     fun stop() {
         val previous = player
         player = null
+        prepared = false
         playingId = ""
+        isPlaying = false
         if (previous != null) {
             runCatching { previous.stop() }; runCatching { previous.release() }
             AppLog.networkPlatform(null, "audio_preview", "stop")
         }
     }
-    fun play(audio: MediaAudio, onError: () -> Unit) {
+
+    fun toggle(audio: MediaAudio, onError: () -> Unit) {
+        val current = player
+        if (playingId != audio.id || current == null) {
+            play(audio, onError)
+            return
+        }
+        val resume = !isPlaying
+        runCatching {
+            if (prepared) {
+                if (resume) current.start() else current.pause()
+            }
+            isPlaying = resume
+        }.onFailure {
+            AppLog.networkPlatform(null, "audio_preview", "error")
+            stop(); onError()
+        }
+    }
+
+    private fun play(audio: MediaAudio, onError: () -> Unit) {
         stop()
         val parsed = runCatching { URI(audio.url) }.getOrNull()
         if (parsed?.scheme != "https" || parsed.host.isNullOrBlank() || parsed.userInfo != null) { onError(); return }
         val next = MediaPlayer()
         player = next
         playingId = audio.id
+        isPlaying = true
         AppLog.networkPlatform(null, "audio_preview", "start")
         next.setOnPreparedListener {
             if (player === next) runCatching {
-                next.start()
+                prepared = true
+                if (isPlaying) next.start()
                 AppLog.networkPlatform(null, "audio_preview", "ready")
             }.onFailure {
                 AppLog.networkPlatform(null, "audio_preview", "error")

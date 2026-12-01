@@ -25,7 +25,7 @@
     <string name="cf_wallpapers">车机壁纸</string>
     <string name="cf_wallpapers_hint">查看、管理和传输车机壁纸</string>
     <string name="cf_audio">车机音效</string>
-    <string name="cf_audio_hint">音效列表与车辆音量当前值</string>
+    <string name="cf_audio_hint">当前音效与我的音效</string>
     <string name="cf_services">智能服务</string>
     <string name="cf_services_hint">服务状态与有效期</string>
     <string name="cf_logs">诊断日志</string>

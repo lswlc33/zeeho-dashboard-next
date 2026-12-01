@@ -111,12 +111,13 @@ fun CouiWallpaperPage(
     repository: CouiRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenExperimental: (() -> Unit)? = null,
 ) {
     val state by repository.state.collectAsState()
     val requestScope = rememberCouiFeatureRequestScope(repository, state.account, state.accountEpoch, state.demo)
     val marketInbox = rememberCouiMarketInbox(repository, requestScope)
     CompositionLocalProvider(LocalCouiMarketInbox provides marketInbox) {
-        CouiWallpaperPageContent(repository, onBack, requestScope, modifier)
+        CouiWallpaperPageContent(repository, onBack, requestScope, modifier, onOpenExperimental)
     }
 }
 
@@ -126,6 +127,7 @@ private fun CouiWallpaperPageContent(
     onBack: () -> Unit,
     requestScope: CouiFeatureRequestScope,
     modifier: Modifier,
+    onOpenExperimental: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
@@ -288,6 +290,8 @@ private fun CouiWallpaperPageContent(
         }
         return
     }
+    // 试验性壁纸应用入口：两个页签共用同一个回调；未注入时先切到商城页让入口可见。
+    val openExperimental: () -> Unit = { onOpenExperimental?.invoke() ?: run { tab = 1 } }
     // 壁纸商城是同一页的第二个页签（原版 bindPageTabs），不是独立页面：
     // 所以商城侧也画同一个标题与页签栏，切页签不换标题、不多一个返回箭头。
     if (tab == 1) {
@@ -295,7 +299,7 @@ private fun CouiWallpaperPageContent(
             repository = repository,
             requestScope = requestScope,
             onSwitchTab = { tab = 0; rows = localRows(rows); refresh++ },
-            onOpenExperimental = null,
+            onOpenExperimental = openExperimental,
             onBack = onBack,
             modifier = modifier,
         )
@@ -310,6 +314,9 @@ private fun CouiWallpaperPageContent(
             // 刷新统一放顶栏（用户要求取消按钮式刷新）；「我的壁纸」页同时支持下拉刷新。
             if (tab == 0) IconButton(onClick = { refresh++ }, enabled = !loading) {
                 Icon(COUIIcons.Refresh, stringResource(R.string.cw_refresh))
+            }
+            IconButton(onClick = openExperimental) {
+                Icon(COUIIcons.UploadCloud, stringResource(R.string.cw_exp_entry))
             }
         },
         topBarBottomContent = {
