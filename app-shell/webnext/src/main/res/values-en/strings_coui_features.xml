@@ -25,7 +25,7 @@
     <string name="cf_wallpapers">Vehicle wallpapers</string>
     <string name="cf_wallpapers_hint">Browse, manage, and transfer vehicle wallpapers</string>
     <string name="cf_audio">Vehicle audio</string>
-    <string name="cf_audio_hint">Audio list and current vehicle volume</string>
+    <string name="cf_audio_hint">Current sounds and your sound library</string>
     <string name="cf_services">Smart services</string>
     <string name="cf_services_hint">Service status and expiry</string>
     <string name="cf_logs">Diagnostic logs</string>

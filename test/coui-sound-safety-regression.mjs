@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
+const root='app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/';
+const contract = compileKotlinOffline({ sources: [root+'CouiSoundWriteProgress.kt', root+'CouiSoundOperation.kt', 'test/CouiSoundSafetyRegression.kt'], mainClass: 'io.github.lswlc33.zeehowebnext.CouiSoundSafetyRegressionKt' });
+try { console.log(contract.run()); } finally { contract.dispose(); }
+const page=readFileSync(root+'CouiSoundSendPage.kt','utf8');
+const session=readFileSync(root+'CouiSoundSession.kt','utf8');
+const repository=readFileSync(root+'CouiRepository.kt','utf8');
+const upload=readFileSync(root+'CouiAudioUpload.kt','utf8');
+assert.match(page,/CouiAudioUpload.pick\(context, uri, 10 \* 1024 \* 1024\)/);
+assert.match(page,/operation.isCurrent\(uploadTicket, foreground.get\(\)\)/);
+assert.match(page,/operation.isCurrent\(sendTicket, foreground.get\(\)\)/);
+assert.match(page,/withTimeout\(CouiSoundSession.sendTimeoutMs\(bytes.size\)\)/);
+assert.match(session,/progress\?\.submit\(\)/);
+assert.match(session,/progress\?\.written\(\)/);
+assert.match(session,/progress\?\.acknowledge/);
+assert.ok(!session.includes("candidate = characteristic"), "write characteristic must never fall back");
+assert.match(session,/ENABLE_INDICATION_VALUE/);
+assert.match(repository,/if \(command in setOf\("45", "55", "72"\)\) "" else "v2"\), frame, isMessageCurrent = isCurrent/);
+assert.match(upload,/connection.outputStream.use \{ output ->\s+if \(isCurrent\?\.invoke\(\) == false\)/);
+console.log('PASS sound safety integration wiring (static checks; no Android or network)');

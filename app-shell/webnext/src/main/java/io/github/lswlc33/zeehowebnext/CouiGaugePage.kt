@@ -6,6 +6,8 @@ import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.location.LocationManager
+import android.os.SystemClock
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,19 +15,10 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.style.TextAlign
-import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.basic.IconButton
-import io.github.suqi8.coui.kmp.icon.COUIIcons
-import io.github.suqi8.coui.kmp.icon.extended.Settings
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
@@ -39,9 +32,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.basic.TopTips
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Location
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -56,17 +54,13 @@ private fun gaugeIdentity(state: CouiState): List<Any?> {
         state.account?.token, state.account?.userid, owner?.id, owner?.token, owner?.userid, state.demo)
 }
 
-/** 前台、当前账号与车辆的真实 BLE1 仪表；进入页面自动订阅，后台暂停，离开或身份切换时释放。 */
+/** 前台、当前账号与车辆的真实 BLE1 仪表；只有用户发起的连接意图可在回前台后恢复。 */
 @Composable
-fun CouiGaugePage(
-    repository: CouiRepository,
-    onBack: () -> Unit,
-    externalDevices: ExternalDevicesState = ExternalDevicesState(),
-    onOpenExternalDevices: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
+fun CouiGaugePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val app = context.applicationContext
+    val preferences = remember(app) { app.getSharedPreferences("coui_ui", 0) }
+    var gpsEnabled by remember(preferences) { mutableStateOf(preferences.getBoolean("zeeho.gauge.gps-speed.v1", false)) }
     val state by repository.state.collectAsState()
     val identity = gaugeIdentity(state)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -76,9 +70,7 @@ fun CouiGaugePage(
     var projection by remember(identity) { mutableStateOf<JSONObject?>(null) }
     var attempt by remember { mutableLongStateOf(0L) }
     var preparing by remember(identity) { mutableStateOf(false) }
-    var requested by remember(identity) { mutableStateOf(true) }
-    var settingsOpen by remember(identity) { mutableStateOf(false) }
-    val preferences by rememberGaugePreferences()
+    var requested by remember(identity) { mutableStateOf(false) }
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var environmentRevision by remember { mutableIntStateOf(0) }
     // 每次样本触发重组都取当前时间；秒级环境轮询只负责无新帧时让读数过期。
@@ -90,11 +82,17 @@ fun CouiGaugePage(
     val bluetooth = environmentRevision.let {
         permission && runCatching { app.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true }.getOrDefault(false)
     }
-    var permissionDenied by remember { mutableStateOf(false) }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        permissionDenied = !granted
-        environmentRevision++
+    val fineLocation = environmentRevision.let {
+        app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
+    val gpsAvailable = environmentRevision.let {
+        runCatching { app.getSystemService(LocationManager::class.java)?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true }.getOrDefault(false)
+    }
+    val gpsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { environmentRevision++ }
+    fun requestGpsPermission() {
+        gpsPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { environmentRevision++ }
     val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { environmentRevision++ }
     fun stop(clearRequest: Boolean = true, reason: String = "manual_disconnect") {
         if (clearRequest) requested = false
@@ -119,16 +117,21 @@ fun CouiGaugePage(
         if ((!permission || !bluetooth) && (requested || preparing || session != null)) stop(reason = "environment_changed")
     }
     val linked = CouiGaugePolicy.linked(projection) && resumed
+    val gpsActive = gpsEnabled && fineLocation && gpsAvailable && linked
+    val gpsSample = rememberCouiGaugeGps(gpsActive, identity)
+    val vehicleSpeed = if (linked) CouiGaugePolicy.metric(projection, "speedKph", now) else null
+    val gpsSpeed = CouiGaugePolicy.gpsSpeed(gpsActive, vehicleSpeed, gpsSample?.metersPerSecond,
+        gpsSample?.elapsedMs ?: 0L, SystemClock.elapsedRealtime())
     val view = LocalView.current
     DisposableEffect(view, linked) {
         val previous = view.keepScreenOn
         if (linked) view.keepScreenOn = true
         onDispose { if (linked) view.keepScreenOn = previous }
     }
-    BackHandler(enabled = !settingsOpen) { stop(reason = "page_disposed"); onBack() }
+    BackHandler { stop(reason = "page_disposed"); onBack() }
     val busy = preparing || projection?.optBoolean("busy") == true
     fun connect() {
-        if (busy || !resumed || !permission || !bluetooth || state.vehicle == null || state.demo) return
+        if (busy || !resumed || !permission || !bluetooth) return
         stop(clearRequest = false, reason = "restart_requested")
         preparing = true
         val serial = attempt
@@ -167,186 +170,112 @@ fun CouiGaugePage(
             held.start()
         }
     }
-    // A new foreground/environment entry re-arms auto-connect; terminal failures stay bounded until then.
-    LaunchedEffect(resumed, permission, bluetooth, identity) {
-        if (resumed && permission && bluetooth && state.vehicle != null && !state.demo) requested = true
-    }
     LaunchedEffect(requested, resumed, permission, bluetooth, identity) {
         if (requested && resumed && permission && bluetooth && session == null && !preparing) connect()
     }
     val status = if (!resumed) R.string.cg_disconnected else if (preparing) R.string.cg_verifying else gaugeStatus(projection, now)
-    val terminalFailure = projection?.optString("state") in listOf("error", "stale_session", "disconnected")
-    val failureReason = projection?.optString("reason").orEmpty()
-    val topTipVisible = resumed && !settingsOpen && (!permission || !bluetooth || busy || terminalFailure ||
-        (linked && status != R.string.cg_live))
-    val topTipMessage = when {
-        !permission -> stringResource(R.string.cg_permission_note)
-        !bluetooth -> stringResource(R.string.cg_bluetooth_note)
-        terminalFailure && (failureReason.contains("timeout", ignoreCase = true) || failureReason.contains("timed_out", ignoreCase = true)) -> stringResource(R.string.cg_timeout_note)
-        terminalFailure -> stringResource(gaugeFailure(failureReason))
-        preparing -> stringResource(R.string.cg_verifying)
-        else -> stringResource(status)
-    }
-    val topTipAction = when {
-        !permission -> stringResource(if (permissionDenied) R.string.cg_open_settings else R.string.cg_permission)
-        !bluetooth -> stringResource(R.string.cg_bluetooth)
-        terminalFailure -> stringResource(R.string.cg_retry)
-        else -> null
-    }
-    val topTipClick: (() -> Unit)? = when {
-        !permission -> ({ if (resumed) {
-            if (permissionDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-            else if (Build.VERSION.SDK_INT >= 31) permissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-        } })
-        !bluetooth -> ({ if (resumed) runCatching { bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) } })
-        terminalFailure -> ({ if (resumed && !busy) requested = true })
-        else -> null
-    }
     val unknown = stringResource(R.string.cg_unknown)
     val format = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1; isGroupingUsed = false } }
-    fun metric(key: String): Double? = CouiGaugePolicy.metric(projection, key, now)
-    fun number(value: Double?): String = value?.let { format.format(it) } ?: unknown
-    fun withUnit(value: Double?, unit: String): String = value?.let { "${number(it)} $unit" } ?: unknown
-    fun power(value: Double?): String = value?.let {
-        if (kotlin.math.abs(it) >= 1000.0) withUnit(it / 1000.0, "kW") else withUnit(it, "W")
-    } ?: unknown
-    val vehicleSpeed = metric("speedKph")
-    val gpsSpeed = rememberGaugeGpsSpeed(preferences.useGpsAbove45 && resumed && !settingsOpen && vehicleSpeed != null && vehicleSpeed > 45.0)
-    val speed = if (preferences.useGpsAbove45 && vehicleSpeed != null && vehicleSpeed > 45.0) gpsSpeed ?: vehicleSpeed else vehicleSpeed
-    val voltage = metric("voltageV")
-    // Decoder exposes raw minus 1500; restore x before applying the user's formula exactly once.
-    val powerRaw = metric("powerDeltaRaw")?.plus(1500.0)
-    val powerW = powerRaw?.let { CouiGaugePowerPolicy.evaluate(preferences.powerFormula, it) }
-    val currentA = CouiGaugePowerPolicy.currentAmps(powerW, voltage)
-    val vehicleTiles = listOf(
-        GaugeTile(stringResource(R.string.cg_soc), withUnit(metric("socPercent"), "%")),
-        GaugeTile(stringResource(R.string.cg_temperature), withUnit(metric("tempC"), "°C")),
-        GaugeTile(stringResource(R.string.cg_mode), stringResource(gaugeMode(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(projection, "modeRaw", now)))), number(metric("modeRaw"))),
-        GaugeTile(stringResource(R.string.cg_voltage), withUnit(voltage, "V")),
-        GaugeTile(stringResource(R.string.cg_current_calculated), withUnit(currentA, "A")),
-        GaugeTile(stringResource(R.string.cg_power_calculated), power(powerW), number(powerRaw)),
-    )
-    val tireA = metric("tireKpaA")
-    val tireB = metric("tireKpaB")
-    val externalDevice = externalDevices.telemetryDevice
-    // Separate panel: never relabel a vehicle BLE value as an external-device reading.
-    val externalSnapshot = DashboardTelemetryPolicy.aggregate(
-        vehicleCandidates = emptyList(), external = externalDevices.dashboardTelemetryReadings(), nowMs = now)
-    fun external(key: String): Double? = externalSnapshot[key].value
-    val externalCharge = externalDevices.reading.chargeState?.takeIf {
-        externalDevice != null && externalDevices.lastDataAtMs > 0 && now >= externalDevices.lastDataAtMs && now - externalDevices.lastDataAtMs <= 15_000
-    }
-    if (settingsOpen) {
-        CouiGaugeSettingsPage(onBack = { settingsOpen = false }, onOpenExternalDevices = {
-            settingsOpen = false; stop(reason = "page_disposed"); onOpenExternalDevices()
-        }, modifier = modifier)
-        return
-    }
-    CouiPage(title = stringResource(R.string.cg_title), modifier = modifier,
-        onBack = { stop(reason = "page_disposed"); onBack() }, actions = {
-            IconButton(onClick = { settingsOpen = true }) {
-                Icon(COUIIcons.Settings, stringResource(R.string.cg_settings))
+    val gpsFormat = remember { NumberFormat.getNumberInstance().apply { minimumFractionDigits = 1; maximumFractionDigits = 1; isGroupingUsed = false } }
+    val speedText = gpsSpeed?.let { gpsFormat.format(it) } ?: vehicleSpeed?.let { format.format(it) } ?: unknown
+    fun reading(key: String): String = CouiGaugePolicy.metric(projection, key, now)?.let { format.format(it) } ?: unknown
+    CouiPage(title = stringResource(R.string.cg_title), modifier = modifier, onBack = { stop(reason = "page_disposed"); onBack() }) {
+        item(key = "connection") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { BasicComponent(title = state.vehicle?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cg_vehicle),
+                        summary = stringResource(status)) }
+                    if (!permission) item {
+                        BasicComponent(title = stringResource(R.string.cg_permission), summary = stringResource(R.string.cg_permission_note),
+                            enabled = resumed, onClick = { if (Build.VERSION.SDK_INT >= 31) permissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) })
+                    }
+                    if (permission && !bluetooth) item {
+                        BasicComponent(title = stringResource(R.string.cg_bluetooth), summary = stringResource(R.string.cg_bluetooth_note),
+                            enabled = resumed, onClick = { runCatching { bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) } })
+                    }
+                    item { BasicComponent(title = stringResource(if (requested || linked || busy) R.string.cg_disconnect else R.string.cg_connect),
+                        summary = stringResource(R.string.cg_read_only),
+                        enabled = resumed && (requested || linked || busy || (permission && bluetooth && state.vehicle != null && !state.demo)),
+                        onClick = { if (requested || linked || busy) stop() else { requested = true; connect() } }) }
+                    if (projection?.optString("state") == "error") item {
+                        BasicComponent(title = stringResource(R.string.cg_connection_failed), summary = stringResource(gaugeFailure(projection?.optString("reason").orEmpty())))
+                    }
+                    if (!permission) item {
+                        BasicComponent(title = stringResource(R.string.cg_open_settings), enabled = resumed, onClick = {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        })
+                    }
+                }
             }
-        }, topBarContainer = { topBar ->
-            Column {
-                topBar()
-                TopTips(text = topTipMessage, visible = topTipVisible, actionText = topTipAction, onAction = topTipClick,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
-            }
-        }) {
+        }
         item(key = "speed") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(state.vehicle?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cg_vehicle),
-                        style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                    GaugeSpeedDial(number(speed), speed)
-                    Text(stringResource(if (gpsSpeed != null && preferences.useGpsAbove45 && vehicleSpeed != null && vehicleSpeed > 45.0) R.string.cg_speed_gps else R.string.cg_speed_vehicle),
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.cg_speed), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    Text(speedText, style = COUITheme.textStyles.bodyM.copy(fontSize = 64.sp, lineHeight = 76.sp, fontWeight = FontWeight.Medium),
+                        color = if (vehicleSpeed != null) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelTertiary)
+                    Text(stringResource(R.string.cg_speed_unit), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    if (gpsSpeed != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(COUIIcons.Location, null, Modifier.size(14.dp), tint = COUITheme.colorScheme.primary)
+                        Text(stringResource(R.string.cg_gps_badge), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.primary)
+                    }
+                    Text(stringResource(if (gpsSpeed != null) R.string.cg_gps_source else R.string.cg_speed_note), modifier = Modifier.padding(top = 12.dp),
                         style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                 }
             }
         }
         item(key = "telemetry") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                GaugeTileGrid(vehicleTiles)
-            }
-        }
-        if (tireA != null || tireB != null) item(key = "tires") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Row(Modifier.fillMaxWidth().padding(8.dp)) {
-                    GaugeMetricTile(GaugeTile(stringResource(R.string.cg_tire_a), withUnit(tireA, "kPa")), Modifier.weight(1f))
-                    GaugeMetricTile(GaugeTile(stringResource(R.string.cg_tire_b), withUnit(tireB, "kPa")), Modifier.weight(1f))
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { BasicComponent(title = stringResource(R.string.cg_soc), summary = stringResource(R.string.cg_value_percent, reading("socPercent"))) }
+                    item { BasicComponent(title = stringResource(R.string.cg_voltage), summary = stringResource(R.string.cg_value_voltage, reading("voltageV"))) }
+                    item { BasicComponent(title = stringResource(R.string.cg_temperature), summary = stringResource(R.string.cg_value_temp, reading("tempC"))) }
+                    item { BasicComponent(title = stringResource(R.string.cg_power_raw), summary = reading("powerDeltaRaw")) }
+                    item { BasicComponent(title = stringResource(R.string.cg_mode),
+                        summary = stringResource(gaugeMode(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(projection, "modeRaw", now))))) }
+                    item { BasicComponent(title = stringResource(R.string.cg_mode_raw), summary = reading("modeRaw")) }
+                    item { BasicComponent(summary = stringResource(R.string.cg_raw_note)) }
                 }
             }
         }
-        if (externalDevice != null) item(key = "external-telemetry") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Text(externalDevice.name, modifier = Modifier.padding(start = 16.dp, top = 14.dp),
-                    style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                GaugeTileGrid(listOf(
-                    GaugeTile(stringResource(R.string.cg_fused_voltage), withUnit(external("voltage_v"), "V")),
-                    GaugeTile(stringResource(R.string.cg_fused_current), withUnit(external("current_a"), "A")),
-                    GaugeTile(stringResource(R.string.cg_fused_power), power(external("power_w"))),
-                    GaugeTile(stringResource(R.string.cg_fused_temperature), withUnit(external("temperature_c"), "°C")),
-                    GaugeTile(stringResource(R.string.cg_fused_delta_voltage), withUnit(external("delta_voltage_v"), "V")),
-                    GaugeTile(stringResource(R.string.cg_charge_state), stringResource(when (externalCharge) {
-                        ExternalChargeState.CHARGING -> R.string.cg_charge_charging
-                        ExternalChargeState.DISCHARGING -> R.string.cg_charge_discharging
-                        ExternalChargeState.IDLE -> R.string.cg_charge_idle
-                        null -> R.string.cg_unknown
-                    })),
-                ))
+        item(key = "evidence") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { BasicComponent(title = stringResource(R.string.cg_period), summary = stringResource(when {
+                        projection?.optBoolean("periodUnavailable") == true -> R.string.cg_period_unavailable
+                        linked && projection?.optBoolean("telemetryRunning") == true -> R.string.cg_period_active
+                        else -> R.string.cg_not_active
+                    })) }
+                    item { BasicComponent(title = stringResource(R.string.cg_dash), summary = stringResource(when {
+                        !linked -> R.string.cg_not_active
+                        projection?.optBoolean("dashConfirmed") == true -> R.string.cg_acknowledged
+                        projection?.optBoolean("dashRunning") == true -> R.string.cg_requested
+                        else -> R.string.cg_not_active
+                    })) }
+                    item { BasicComponent(summary = stringResource(R.string.cg_fresh_note)) }
+                }
             }
         }
-    }
-}
-
-private data class GaugeTile(val label: String, val value: String, val raw: String? = null)
-
-@Composable
-private fun GaugeTileGrid(tiles: List<GaugeTile>) {
-    Column(Modifier.fillMaxWidth().padding(8.dp)) {
-        tiles.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { tile -> GaugeMetricTile(tile, Modifier.weight(1f)) }
+        item(key = "gps_speed_settings") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { SwitchPreference(title = stringResource(R.string.cg_gps_option), summary = stringResource(R.string.cg_gps_option_note),
+                        checked = gpsEnabled, enabled = resumed, onCheckedChange = { enabled ->
+                            gpsEnabled = enabled
+                            preferences.edit().putBoolean("zeeho.gauge.gps-speed.v1", enabled).apply()
+                            if (enabled && !fineLocation) requestGpsPermission()
+                        }) }
+                    if (gpsEnabled) item { BasicComponent(summary = stringResource(when {
+                        !fineLocation -> R.string.cg_gps_permission_note
+                        !gpsAvailable -> R.string.cg_gps_disabled
+                        gpsSpeed != null -> R.string.cg_gps_source
+                        else -> R.string.cg_gps_waiting
+                    })) }
+                    if (gpsEnabled && !fineLocation) item {
+                        BasicComponent(title = stringResource(R.string.cg_gps_permission), enabled = resumed, onClick = { requestGpsPermission() })
+                    }
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun GaugeMetricTile(tile: GaugeTile, modifier: Modifier = Modifier) {
-    var rawHeld by remember(tile.label) { mutableStateOf(false) }
-    val gesture = if (tile.raw == null) Modifier else Modifier.pointerInput(tile.label) {
-        detectTapGestures(onLongPress = { rawHeld = true }, onPress = {
-            try { tryAwaitRelease() } finally { rawHeld = false }
-        })
-    }
-    Column(modifier.then(gesture).heightIn(min = 88.dp).padding(horizontal = 4.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Text(if (rawHeld) tile.raw ?: tile.value else tile.value,
-            style = COUITheme.textStyles.bodyM.copy(fontSize = 22.sp, fontWeight = FontWeight.Medium),
-            color = COUITheme.colorScheme.labelPrimary, textAlign = TextAlign.Center)
-        Text(if (rawHeld) stringResource(R.string.cg_raw_value) else tile.label,
-            modifier = Modifier.padding(top = 4.dp), style = COUITheme.textStyles.bodyS,
-            color = COUITheme.colorScheme.labelSecondary, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
-private fun GaugeSpeedDial(value: String, speed: Double?) {
-    val trackColor = COUITheme.colorScheme.labelTertiary.copy(alpha = 0.18f)
-    val activeColor = COUITheme.colorScheme.primary
-    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(216.dp)) {
-            val inset = 10.dp.toPx()
-            val arcSize = Size(size.width - 2 * inset, size.height - 2 * inset)
-            drawArc(trackColor, 150f, 240f, false, Offset(inset, inset), arcSize, style = Stroke(7.dp.toPx(), cap = StrokeCap.Round))
-            if (speed != null) drawArc(activeColor, 150f, 240f * (speed / 120.0).coerceIn(0.0, 1.0).toFloat(), false,
-                Offset(inset, inset), arcSize, style = Stroke(7.dp.toPx(), cap = StrokeCap.Round))
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = COUITheme.textStyles.bodyM.copy(fontSize = 72.sp, lineHeight = 82.sp, fontWeight = FontWeight.Medium), color = activeColor)
-            Text(stringResource(R.string.cg_speed_unit), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
         }
     }
 }

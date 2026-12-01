@@ -233,9 +233,10 @@ fun CouiHomePage(
         }
     }
     val nearby = if (readOnly) null else rememberCouiNearbyVehicle(state, repository, hidden = locationVisibility.ready && !locationVisibility.shown && active)
+    val nearbyPresent = preview == null && !locationVisibility.shown && nearby?.rssi != null
     val locationText = if (preview != null) stringResource(R.string.coui_preview_location)
     else if (!locationVisibility.shown) nearby?.rssi?.let {
-        stringResource(R.string.cui_home_nearby_present)
+        stringResource(R.string.cui_home_nearby_present, it)
     } ?: stringResource(R.string.cp_location_hidden)
     else regeoAddress.ifBlank { address }.ifBlank {
         if (longitude != null && latitude != null) context.getString(R.string.home_location_coordinates,
@@ -915,7 +916,7 @@ fun CouiHomePage(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (locationVisibility.shown) {
                             HomeLocationCard(
-                                title = stringResource(R.string.home_location), text = locationText,
+                                title = stringResource(R.string.home_location), text = locationText, nearbyPresent = nearbyPresent,
                                 meta = null, latLng = homeLatLng(home), modifier = Modifier.weight(1f), visibility = locationVisibility,
                                 onClick = if (readOnly) null else ({ onOpen("big_map") }),
                             )
@@ -1186,7 +1187,7 @@ fun CouiHomePage(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     HomeLocationCard(
-                        title = locationTitle, text = locationText,
+                        title = locationTitle, text = locationText, nearbyPresent = nearbyPresent,
                         // 原版 .loc-meta 一行给「时间 更新 · 海拔 x m」。用户反馈海拔多出一行（换行），
                         // 这里把时间压成「时分」再拼，保证整体只占一行；卡片内 meta 也改回单行。
                         meta = listOfNotNull(
@@ -1597,6 +1598,7 @@ private fun HomeTile(k: String, v: String, unit: String? = null, modifier: Modif
 private fun HomeLocationCard(
     title: String,
     text: String,
+    nearbyPresent: Boolean,
     meta: String?,
     latLng: Pair<Double, Double>?,
     modifier: Modifier = Modifier,
@@ -1628,7 +1630,9 @@ private fun HomeLocationCard(
                     }
                 } else {
                     Text(text, style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = if (nearbyPresent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
             if (visibility.shown) CouiTrailingAddress(text)

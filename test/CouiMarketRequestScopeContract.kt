@@ -27,6 +27,8 @@ fun main(){
  current=true
  api.replies("https://synthetic.invalid","synthetic-account-token")
  val before=requests.size
+ api.replies("https://synthetic.invalid","synthetic-account-token")
+ check(requests.size==before){"Repeated read should use the local response cache"}
  current=false
  check(cancelled{api.replies("https://synthetic.invalid","synthetic-account-token")}){"Cached session must still reject stale GET"}
  check(requests.size==before){"Cached session sent request after leaving page"}
@@ -44,6 +46,8 @@ fun main(){
  val inbox=root.child()
  val tabApi=testApi({true},tab)
  tabApi.replies("https://synthetic.invalid","synthetic-account-token-2")
+ tabApi.followAuthor("https://synthetic.invalid","synthetic-account-token-2","0123456789abcdef0123456789abcdef",true)
+ requests.clear()
  val retryBefore=requests.size
  responseStatus={path->if(path=="/me/replies")401 else 200}
  onHeaders={path->if(path=="/me/replies")tab.close()}

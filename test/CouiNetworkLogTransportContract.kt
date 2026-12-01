@@ -34,6 +34,9 @@ fun main() = runBlocking {
     val entered = CountDownLatch(1)
     val release = CountDownLatch(1)
     val calls = AtomicInteger()
+    val bodyEntered = CountDownLatch(1)
+    val bodyRelease = CountDownLatch(1)
+    val written = AtomicInteger()
     URL.setURLStreamHandlerFactory { scheme ->
         if (scheme != "https") null else object : URLStreamHandler() {
             override fun openConnection(url: URL): HttpURLConnection {
@@ -53,7 +56,12 @@ fun main() = runBlocking {
                         else -> ByteArrayInputStream("{\"code\":10000,\"data\":true}".toByteArray())
                     }
                     override fun getErrorStream(): InputStream = inputStream
-                    override fun getOutputStream(): java.io.OutputStream = java.io.ByteArrayOutputStream()
+                    override fun getOutputStream(): java.io.OutputStream {
+                        if (selected != 7) return java.io.ByteArrayOutputStream()
+                        bodyEntered.countDown()
+                        check(bodyRelease.await(5, TimeUnit.SECONDS))
+                        return object : java.io.OutputStream() { override fun write(value: Int) { written.incrementAndGet() } }
+                    }
                 }
             }
         }
@@ -105,5 +113,32 @@ fun main() = runBlocking {
         }
         check(journal.contains("ota_check_version") && journal.contains("discarded"))
     } finally { context.filesDir.deleteRecursively() }
+    // Live authorization must be checked by the actual HTTP worker, not just its caller.
+    val authorized = java.util.concurrent.atomic.AtomicBoolean(true)
+    suspend fun guarded(trace: Trace): Boolean = try {
+        CouiApi(5000).execute(CouiApi.Request(endpoint.copy(method="PUT"), endpoint.path,
+            emptyMap(), "synthetic-private-token", org.json.JSONObject().put("synthetic", true),
+            observation=trace, sideEffect=true, isCurrent={ authorized.get() }))
+        false
+    } catch (_: CancellationException) { true }
+    withTimeout(5000) { while (executor.activeCount != 0 || executor.queue.isNotEmpty()) delay(5) }
+    val workerEntered=CountDownLatch(8); val workerRelease=CountDownLatch(1)
+    val countBeforeQueued=calls.get()
+    try {
+        repeat(8) { executor.execute { workerEntered.countDown(); workerRelease.await(5,TimeUnit.SECONDS) } }
+        check(withContext(Dispatchers.IO) { workerEntered.await(2,TimeUnit.SECONDS) })
+        val trace=Trace(); val queued=async { guarded(trace) }
+        withTimeout(3000) { while (executor.queue.isEmpty()) delay(5) }
+        authorized.set(false); workerRelease.countDown()
+        check(queued.await()); check(calls.get()==countBeforeQueued)
+        check(trace.terminal=="cancelled" && trace.terminals.get()==1)
+    } finally { workerRelease.countDown() }
+    authorized.set(true); mode.set(7)
+    val trace=Trace(); val connecting=async { guarded(trace) }
+    check(withContext(Dispatchers.IO) { bodyEntered.await(2,TimeUnit.SECONDS) })
+    authorized.set(false); bodyRelease.countDown()
+    check(connecting.await()); check(written.get()==0)
+    check(trace.terminal=="cancelled" && trace.terminals.get()==1)
+    println("PASS live request authorization: queued work opens no connection; blocked outputStream writes zero bytes")
     println("PASS real CouiApi fake connections: success, malformed, HTTP+stream failure, timeout, cancellation, queue rejection, privacy and no retry")
 }

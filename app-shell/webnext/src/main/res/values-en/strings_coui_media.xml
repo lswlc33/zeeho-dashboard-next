@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cm_cast_title">Vehicle casting</string>
-    <string name="cm_audio_title">Native vehicle audio</string>
+    <string name="cm_audio_title">Vehicle sounds</string>
     <string name="cm_cancel">Cancel</string>
     <string name="cm_confirm">Confirm</string>
     <string name="cm_yes">Yes</string>
@@ -64,13 +64,12 @@
     <string name="cm_audio_empty">No audio was returned.</string>
     <string name="cm_unnamed">Unnamed audio</string>
     <string name="cm_audio_list">My audio</string>
-    <string name="cm_preview">Tap to preview</string>
-    <string name="cm_stop_preview">Tap to stop preview</string>
+    <string name="cm_preview">Preview</string>
+    <string name="cm_stop_preview">Stop preview</string>
     <string name="cm_no_preview_url">No preview URL</string>
     <string name="cm_audio_url_invalid">The audio URL is not a valid HTTPS URL. Nothing was played.</string>
     <string name="cm_preview_failed">Audio preview failed. Try again later.</string>
-    <string name="cm_vehicle_actions">Vehicle action audio</string>
-    <string name="cm_actions_official">Configure action bindings in the official app. This page does not pretend to apply them to the vehicle.</string>
+    <string name="cm_vehicle_actions">Current sounds</string>
     <string name="cm_delete">Delete</string>
     <string name="cm_delete_audio">Delete “%1$s”</string>
     <string name="cm_delete_title">Confirm audio deletion</string>
@@ -91,21 +90,94 @@
     <string name="cm_volume_failed">The volume setting was not accepted. Refresh to check.</string>
     <string name="cm_volume_verified">The volume setting was verified online.</string>
     <string name="cm_volume_unconfirmed">The command is not confirmed. Refresh to check; this does not mean the vehicle applied it.</string>
-    <string name="cm_upload">Local audio file</string>
+    <string name="cm_upload">Upload local audio</string>
     <string name="cm_choose_audio">Choose local audio</string>
     <string name="cm_audio_name">Audio name</string>
     <string name="cm_audio_name_hint">1–30 characters</string>
     <string name="cm_file_info">File size: %1$d bytes; duration: %2$d seconds</string>
-    <string name="cm_file_invalid">Choose valid audio up to 10 MB and 5 minutes; trim it to 200 KB and 60 seconds before upload.</string>
+    <string name="cm_file_invalid">The file must be valid audio, no larger than 200000 bytes, and no longer than 60 seconds.</string>
     <string name="cm_upload_contract_blocked">You can choose and check a file, but uploading is not available here yet.</string>
     <string name="cm_upload_requires_contract">Uploading is not available here yet.</string>
     <string name="cm_quality_auto">Auto (recommended)</string><string name="cm_step_wifi">Join vehicle Wi-Fi</string><string name="cm_step_projection">Allow screen capture</string><string name="cm_step_display">Vehicle shows the frame</string><string name="cm_diagnostics">Diagnostics</string><string name="cm_forget">Forget this vehicle</string>
     <string name="cm_profile_forgotten">Pairing info cleared for this page</string><string name="cm_diag_shown">Diagnostics refreshed</string>
     <string name="cm_upload_hint">Pick an audio file (max 200 KB), name it, then upload to the vehicle</string><string name="cm_upload_send">Upload sound</string><string name="cm_upload_once_hint">Only one attempt per file and name; if the result is unknown refresh the list instead of retrying</string><string name="cm_upload_stale">Account or vehicle changed; this upload was discarded</string><string name="cm_upload_failed">The server did not accept this upload</string><string name="cm_upload_unknown">Upload result unknown; refresh the list before retrying</string><string name="cm_upload_verified">Uploaded; the sound is now in the list</string><string name="cm_upload_unconfirmed">Submitted. The sound is not in the list yet; refresh later.</string>
-    <string name="cm_recording_hint">Tap to start recording and tap again to stop; the clip editor opens next</string>
-    <string name="cm_recording_time">Recording %1$02d:%2$02d. Tap again to stop</string>
-    <string name="cm_manage">Manage</string><string name="cm_manage_done">Done</string>
-    <string name="cm_clip_start">Clip start</string><string name="cm_clip_end">Clip end</string><string name="cm_clip_apply">Re-encode this range</string><string name="cm_clip_hint">Up to %1$d seconds; if the result exceeds 200 KB the failure is reported honestly</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">Could not encode this range (over 200 KB or unsupported codec); the current file was kept</string><string name="cm_record_start">Record a clip</string><string name="cm_record_stop">Stop recording</string><string name="cm_record_hint">Record a live phrase; it becomes the file to upload</string><string name="cm_record_failed">Recording failed or the file is invalid (too short, over 200 KB, or unsupported codec); nothing was used</string>
+    <string name="cm_clip_start">Clip start</string><string name="cm_clip_end">Clip end</string><string name="cm_clip_apply">Re-encode this range</string><string name="cm_clip_hint">Up to %1$d seconds; if the result exceeds 200 KB the failure is reported honestly</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">Could not encode this range (over 200 KB or unsupported codec); the current file was kept</string>
     <string name="am_use_downloading">Downloading…</string>
     <string name="am_retry_hint">Tap to retry</string>
+    <!-- Sound-effect write-to-vehicle (BLE + cloud slot binding) -->
+    <string name="cs_title">Apply sound</string>
+    <string name="cs_load_failed">Failed to load the sound list. Try again.</string>
+    <string name="cs_stale">Account or vehicle changed; operation aborted</string>
+    <string name="cs_confirm_title">Confirm write</string>
+    <string name="cs_confirm_body">Write "%1$s" to the %2$s slot on %3$s? The vehicle will play the sound and the cloud binding will be updated.</string>
+    <string name="cs_write">Write to vehicle</string>
+    <string name="cs_download_failed">Sound download or verification failed; nothing was sent</string>
+    <string name="cs_vehicle_rejected">Vehicle did not acknowledge; cloud binding was not written</string>
+    <string name="cs_vehicle_acked">Vehicle acknowledged the sound</string>
+    <string name="cs_cloud_failed">Vehicle accepted the sound, but saving the cloud binding failed; do not resend</string>
+    <string name="cs_verified">Write succeeded and the cloud readback matches</string>
+    <string name="cs_unconfirmed">Vehicle accepted the sound, but the cloud readback did not show the new binding</string>
+    <string name="cs_ack_timeout">Timed out waiting for the vehicle; cloud binding was not written</string>
+    <string name="cs_write_failed">Write failed</string>
+    <string name="cs_connection">Step 2: Connect to vehicle</string>
+    <string name="cs_vehicle">Current vehicle</string>
+    <string name="cs_environment">BLE environment not ready</string>
+    <string name="cs_permission_note">Bluetooth scan/connect or location permission is missing</string>
+    <string name="cs_bluetooth_off">Bluetooth is off</string>
+    <string name="cs_location_off">Location services are off (required for scanning on Android 11 and below)</string>
+    <string name="cs_scan">Scan for vehicle</string>
+    <string name="cs_scanning">Scanning…</string>
+    <string name="cs_session_hint">The previous connection was released. Scan again.</string>
+    <string name="cs_devices">Nearby devices</string>
+    <string name="cs_unnamed_device">Unnamed device</string>
+    <string name="cs_selected">Selected</string>
+    <string name="cs_tap_select">Tap to select</string>
+    <string name="cs_slots">Sound slots</string>
+    <string name="cs_loading">Loading…</string>
+    <string name="cs_empty_slots">No writable slots</string>
+    <string name="cs_audios">Cloud sounds</string>
+    <string name="cs_no_audio">No uploaded sounds yet. Upload one from the sound market first.</string>
+    <string name="cs_audio_no">Sound #%1$d</string>
+    <string name="cs_write_title">Step 3: Send sound</string>
+    <string name="cs_write_note">Confirm the prepared sound, vehicle and selected slot before sending. After the vehicle acknowledges, the slot binding is saved and read back for verification.</string>
+    <string name="cs_sending">Sending packets…</string>
+    <string name="cs_preparing">Preparing BLE session…</string>
+    <string name="cs_connecting">Connecting to vehicle…</string>
+    <string name="cs_waiting_ack">Waiting for vehicle acknowledgement…</string>
+    <string name="cs_transport_busy">BLE channel is in use. Try again later.</string>
+    <string name="cs_no_devices">No vehicle found. Power on the vehicle and move closer.</string>
+    <string name="cs_no_channel">BLE channel unavailable (service or notify characteristic mismatch)</string>
+    <string name="cs_ble_failed">BLE write failed</string>
+    <string name="cs_idle">Not connected</string>
+    <string name="cm_sound_apply">Experimental sound apply</string>
+    <string name="cm_apply_sound">Apply "%1$s" to vehicle</string>
+
+    <string name="sa_local_prepare">Step 1: Local upload / trim</string>
+    <string name="sa_download_prepare">Step 1: Download resource</string>
+    <string name="sa_choose_audio">Choose local audio</string>
+    <string name="sa_file_info">%1$d bytes</string>
+    <string name="sa_clip_start">Clip start</string>
+    <string name="sa_clip_end">Clip end</string>
+    <string name="sa_clip_apply">Re-encode selection</string>
+    <string name="sa_clip_failed">Could not trim or encode. Choose a 0.1–60 second clip within 200 KB (200000 bytes), or choose another compatible file.</string>
+    <string name="sa_clip_range">%1$s – %2$s</string>
+    <string name="sa_prepare_local">Prepare local sound</string>
+    <string name="sa_prepare_download">Step 1: Download sound</string>
+    <string name="sa_preparing">Preparing…</string>
+    <string name="sa_prepared">Ready to send</string>
+    <string name="sa_prepare_done">Sound prepared</string>
+    <string name="sa_no_audio">No sound selected</string>
+    <string name="sa_prepare_hint">Download the cloud sound before sending it to the vehicle</string>
+    <string name="sa_upload_title">Upload and prepare local sound</string>
+    <string name="sa_upload_body">Upload “%1$s” to your sounds, obtain its assigned number, then prepare it for transfer. This step does not send audio to the vehicle.</string>
+    <string name="cm_play_audio">Play or resume preview of “%1$s”</string>
+    <string name="cm_pause_audio">Pause preview of “%1$s”</string>
+    <string name="cm_upload_expand">Choose audio to upload</string>
+    <string name="cm_upload_collapse">Collapse upload area</string>
+    <string name="sa_source_invalid">Choose a valid audio source up to 10 MiB. The upload after trimming must be at most 200 KB (200000 bytes).</string>
+    <string name="sa_edit_limits">Source limit: 10 MiB. Clip length: 0.1–60 seconds. Upload limit: 200 KB (200000 bytes).</string>
+    <string name="sa_decode_failed">This file could not be decoded for trimming. Choose another compatible audio file; uploads must be at most 200 KB (200000 bytes).</string>
+    <string name="sa_recover_title">Continue preparing uploaded sound</string>
+    <string name="sa_recover_body">The server accepted “%1$s”. Only check the resource and download it again. This does not upload again or send audio to the vehicle.</string>
+    <string name="sa_recover_unconfirmed">Upload accepted, but a unique resource is not confirmed or the list is unavailable. Try Continue preparing uploaded sound later; it will not upload again.</string>
 </resources>

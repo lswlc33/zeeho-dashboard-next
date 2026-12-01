@@ -131,12 +131,18 @@ internal object AppLog {
  fun startNetwork(scope:Scope,api:String,method:String)=NetworkRequest(scope,api,method).also{network+=it}
  fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}
 }
+// Background monitoring is outside this foreground repository/transport fixture.
+internal object MonitorIdentity {
+ fun barrier(c:Context,block:()->Unit) { synchronized(this) { block() } }
+ fun removing(c:Context,id:String) {}
+ fun published(c:Context,snapshot:CouiAccountStorage.Snapshot) {}
+}
 internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:Int)=n in 0..255}
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiAccountNamePolicy.kt','CouiNetworkLog.kt','vehicle/settings/CouiTirePressurePolicy.kt',
  'CouiRepository.kt','CouiVehicleAlerts.kt','CouiApi.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt',
- 'CouiRemoteControlPolicy.kt'].map(file=>path.join(source,file));
+ 'CouiRemoteControlPolicy.kt','CouiSoundFrame.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,path.join(root,'test/CouiAuthPerformanceContract.kt')]},

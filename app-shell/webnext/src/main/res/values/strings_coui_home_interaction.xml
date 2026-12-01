@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cui_home_nearby_present">车辆正在附近</string>
+    <string name="cui_home_nearby_present">车辆正在附近\n%1$d dBm</string>
     <string name="cui_home_metric_toggle">切换电压、剩余续航或收起读数</string>
     <string name="cui_home_charge_history">充电历史</string>
     <string name="cui_home_speed_title">开启车辆限速？</string>

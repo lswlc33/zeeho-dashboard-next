@@ -616,7 +616,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         if (command !in SETTING_COMMANDS) return failure("UNSUPPORTED_SETTING", "该设置尚未确认写入指令")
         if (!validSetting(command, value)) return failure("SETTING_VALUE", "设置值不在已确认范围内")
         return callCaptured("set_property", emptyMap(), propertyBody(command, value, vin,
-            if (command in setOf("45", "55", "72")) "" else "v2"), frame)
+            if (command in setOf("45", "55", "72")) "" else "v2"), frame, isMessageCurrent = isCurrent)
     }
 
     private suspend fun ensureInitialized() { if (!initialized) initialize() }
@@ -1047,7 +1047,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             observed.set(observation)
             try {
                 val reply = api.execute(CouiApi.Request(endpoint, endpoint.path, query, token, body,
-                    endpoint.id == "auth_login", observation = observation, sideEffect = endpoint.id in SIDE_EFFECT_ENDPOINTS))
+                    endpoint.id == "auth_login", observation = observation, sideEffect = endpoint.id in SIDE_EFFECT_ENDPOINTS,
+                    isCurrent = isMessageCurrent))
                 reply.copy(observation = reply.observation ?: observation)
             } catch (failure: Throwable) {
                 observation.discarded()
@@ -1213,8 +1214,12 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         val path = fill(endpoint.path)
         require(!path.contains('?') && !path.contains('#') && !path.contains("..") && path.none { it.code < 32 })
         val query = LinkedHashMap<String, String>()
+        if (endpoint.id == "custom_audio_list") {
+            require(input["vehicleAction"].isNullOrEmpty() || input["vehicleAction"] in setOf("1", "2", "3", "4"))
+        }
         endpoint.query.forEach { (key, template) ->
-            val value = if (template.isEmpty()) "" else if (!template.contains('{') && !input[key].isNullOrEmpty()) input.getValue(key) else fill(template)
+            val value = if (endpoint.id == "custom_audio_list" && key == "vehicleAction") input[key].orEmpty()
+                else if (template.isEmpty()) "" else if (!template.contains('{') && !input[key].isNullOrEmpty()) input.getValue(key) else fill(template)
             if (value.isNotEmpty()) query[key] = value
         }
         return path to query
@@ -1289,6 +1294,13 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
     private fun propertyBody(command: String, value: String, vin: String, version: String = "v2") = JSONObject()
         .put("commond", command).put("commondParam", value).put("relatedFunctions", JSONObject.NULL).put("vcu", vin).put("version", version)
     private fun validSetting(command: String, value: String): Boolean {
+        if (command == "101") return runCatching {
+            val data = JSONObject(value)
+            val soundType = data.opt("soundType")
+            val nr = data.opt("nr")
+            soundType is Number && soundType.toInt().toDouble() == soundType.toDouble() && soundType.toInt() in 1..4 &&
+                nr is String && nr.matches(Regex("[0-9]{1,3}")) && nr.toInt() in 1..CouiSoundFrame.MAX_AUDIO_NO
+        }.getOrDefault(false)
         if (command == "63" && value.startsWith("{")) return runCatching {
             val data = JSONObject(value)
             val speed = data.opt("speed")
@@ -1334,7 +1346,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             "wallpaper_page", "wallpaper_count", "wallpaper_detail", "wallpaper_vehicle", "wallpaper_use", "wallpaper_progress", "wallpaper_delete", "wallpaper_save",
             "theme_list", "ota_info", "ota_content", "ota_check_version", "ota_status", "ota_list", "ota_redpoint", "ota_upstatus", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock",
             "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_low_power_phone_remind", "charge_power_options", "set_charge_power", "custom_audio_list", "custom_audio_add", "custom_audio_delete")
-        private val SETTING_COMMANDS = setOf("45", "71", "91", "92", "2", "3", "5", "32", "33", "51", "54", "55", "56", "57", "58", "59", "61", "62", "63", "38", "64", "69", "66", "72", "73", "74", "81", "82", "90", "103", "107", "108", "136", "137", "142", "149", "150", "151", "152", "153", "154", "156", "158", "160", "161", "109", "180", "181")
+        private val SETTING_COMMANDS = setOf("101", "45", "71", "91", "92", "2", "3", "5", "32", "33", "51", "54", "55", "56", "57", "58", "59", "61", "62", "63", "38", "64", "69", "66", "72", "73", "74", "81", "82", "90", "103", "107", "108", "136", "137", "142", "149", "150", "151", "152", "153", "154", "156", "158", "160", "161", "109", "180", "181")
     }
 }
 

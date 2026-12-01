@@ -61,9 +61,27 @@ public final class CouiGaugeContract {
         state.put("authorizationFresh",false);check(CouiGaugePolicy.status(state,now).equals("disconnected"),"expired auth masks all readings");
         check(CouiGaugePolicy.status(json("state","stale_session"),now).equals("stale_session"),"identity replacement explicit");
     }
+    static void gps() {
+        long now = 100_000;
+        check(Objects.equals(CouiGaugePolicy.gpsSpeed(true,45.0,12.5,now,now),45.0),"45 inclusive threshold converts GPS m/s to km/h");
+        check(Objects.equals(CouiGaugePolicy.gpsSpeed(true,50.0,0.0,now,now),0.0),"valid GPS zero is not missing");
+        check(Objects.equals(CouiGaugePolicy.gpsSpeed(true,50.0,13.0,now,now+5000),46.800000000000004),"GPS freshness boundary inclusive");
+        check(CouiGaugePolicy.gpsSpeed(false,50.0,12.5,now,now)==null,"default/disabled GPS never replaces vehicle speed");
+        for (Double vehicle : new Double[]{null,44.9,Double.NaN,Double.POSITIVE_INFINITY,301.0})
+            check(CouiGaugePolicy.gpsSpeed(true,vehicle,12.5,now,now)==null,"missing, stale or subthreshold vehicle speed cannot activate GPS");
+        for (Double speed : new Double[]{null,-1.0,100.0,Double.NaN,Double.POSITIVE_INFINITY})
+            check(CouiGaugePolicy.gpsSpeed(true,50.0,speed,now,now)==null,"invalid GPS speed falls back to vehicle");
+        check(CouiGaugePolicy.gpsSpeed(true,50.0,12.5,now,now+5001)==null,"stale GPS cannot be displayed");
+        check(CouiGaugePolicy.gpsSpeed(true,50.0,12.5,now+1,now)==null,"future GPS rejected");
+        check(CouiGaugePolicy.gpsSpeed(true,50.0,12.5,0,now)==null,"missing GPS timestamp rejected");
+        JSONObject state=connected();sample(state,"speedKph",50,now-5001);
+        check(CouiGaugePolicy.gpsSpeed(true,CouiGaugePolicy.metric(state,"speedKph",now),12.5,now,now)==null,"GPS cannot revive expired BLE sample");
+        sample(state,"speedKph",50,now);state.put("connected",false);
+        check(CouiGaugePolicy.gpsSpeed(true,CouiGaugePolicy.metric(state,"speedKph",now),12.5,now,now)==null,"GPS cannot revive disconnected BLE session");
+    }
     static void modes() {
         long now=100_000;
-        for(int[] pair:new int[][]{{51,0},{3,1},{15,2},{19,3}}) {
+        for(int[] pair:new int[][]{{51,0},{3,1},{15,2},{35,2},{19,3}}) {
             int raw=pair[0],gear=pair[1];
             check(CouiGaugePolicy.gearCode(raw)==gear,"full BLE1 code "+raw);
             JSONObject gauge=connected();sample(gauge,"modeRaw",raw,now);
@@ -75,11 +93,11 @@ public final class CouiGaugeContract {
             JSONObject recorded=RideProjection.sample(json("modeRaw",raw),json("modeRaw",now),"ble_dash");
             check(recorded.optJSONObject("values").optLong("modeRaw")==raw,"recorded sample retains full code "+raw);
         }
-        for(Object raw:new Object[]{0,1,2,16,31,35,67,4294967295L,-1,3.5,"3",null,JSONObject.NULL,Double.NaN,Double.POSITIVE_INFINITY})
+        for(Object raw:new Object[]{0,1,2,16,31,67,4294967295L,-1,3.5,"3",null,JSONObject.NULL,Double.NaN,Double.POSITIVE_INFINITY})
             check(CouiGaugePolicy.gearCode(raw)==-1,"unknown/malformed code never aliases a known gear: "+raw);
         JSONObject times=new JSONObject();
-        JSONObject unknown=RideProjection.telemetry(json("modeRaw",35,"gearCode",3),json("modeRaw",now,"gearCode",now),times);
-        check(unknown.optLong("modeRaw")==35 && times.optLong("modeRaw")==now,"unknown raw retained for diagnosis");
+        JSONObject unknown=RideProjection.telemetry(json("modeRaw",67,"gearCode",3),json("modeRaw",now,"gearCode",now),times);
+        check(unknown.optLong("modeRaw")==67 && times.optLong("modeRaw")==now,"unknown raw retained for diagnosis");
         check(!unknown.has("gearCode") && !times.has("gearCode"),"unknown raw cannot fall back to known legacy gear");
         JSONObject invalid=RideProjection.telemetry(json("modeRaw",3.5,"gearCode",1),json("modeRaw",now,"gearCode",now),new JSONObject());
         check(!invalid.has("modeRaw") && !invalid.has("gearCode"),"fractional raw rejected rather than truncated");
@@ -243,5 +261,5 @@ public final class CouiGaugeContract {
         f.session.close("manual_disconnect");Handler.drain();Handler.advance(60_000);
         check(Handler.pending()==0 && InductiveKeyManager.creates==2,"manual stop cancels retry and stability timers");
     }
-    public static void main(String[] args) {policy();modes();session();recovery();renewalAndDiagnostics();stableRecoveryBudget();System.out.println("CouiGaugeContract PASS: "+checks+" checks (synthetic policy/actor only; real BLE/Android UI unverified)");}
+    public static void main(String[] args) {policy();modes();gps();session();recovery();renewalAndDiagnostics();stableRecoveryBudget();System.out.println("CouiGaugeContract PASS: "+checks+" checks (synthetic policy/actor only; real BLE/Android UI unverified)");}
 }
