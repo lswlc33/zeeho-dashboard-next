@@ -274,6 +274,27 @@ fun main(args: Array<String>) = runBlocking {
         expect(logs.all { it.disposition == "adopted" && it.events.count { event -> event == "adopted" } == 1 && !it.events.contains("discarded") },
             "prompt cancellation after committed list keeps all committed observations adopted exactly once")
     }
+    withTimeout(15_000) {
+        val allowed=java.util.concurrent.atomic.AtomicBoolean(true)
+        val f=fixture(root,"sound-write-guard") { request ->
+            expect(request.isCurrent?.invoke()==true,"101 carries live approval into transport")
+            allowed.set(false)
+            expect(request.isCurrent?.invoke()==false,"101 predicate observes invalidation at transport boundary")
+            accepted
+        }
+        val parameter=JSONObject().put("soundType",3).put("nr","11").toString()
+        f.repo.saveSetting("101",parameter) { allowed.get() }
+        expect(f.calls.size==1,"valid sound binding reaches transport exactly once")
+        expect(f.calls.single().body?.optString("commond")=="101","sound binding retains command101")
+        val count=f.calls.size
+        f.repo.saveSetting("101",parameter) { false }
+        expect(f.calls.size==count,"invalid approval blocks101 before dispatch")
+        for (bad in listOf("0","1", "{\"soundType\":0,\"nr\":\"9\"}",
+            "{\"soundType\":1,\"nr\":\"0\"}", "{\"soundType\":1,\"nr\":9}")) {
+            expect(!f.repo.saveSetting("101",bad).ok,"invalid101 JSON rejected: $bad")
+        }
+        expect(f.calls.size==count,"invalid101 values never reach transport")
+    }
     check(failures.isEmpty()) { failures.joinToString("\n") }
     println("PASS Repository network attribution/adoption: $assertions assertions (synthetic boundary only)")
 }

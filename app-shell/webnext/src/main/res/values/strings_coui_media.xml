@@ -159,7 +159,7 @@
     <string name="sa_clip_start">裁剪起点</string>
     <string name="sa_clip_end">裁剪终点</string>
     <string name="sa_clip_apply">按区间重新编码</string>
-    <string name="sa_clip_failed">裁剪失败（检查时长或 200KB 上限）</string>
+    <string name="sa_clip_failed">裁剪或编码失败。请选择 0.1–60 秒且不超过 200 KB（200000 字节）的片段，或另选兼容文件。</string>
     <string name="sa_clip_range">%1$s – %2$s</string>
     <string name="sa_prepare_local">准备本地音效</string>
     <string name="sa_prepare_download">第一步：下载音效</string>
@@ -174,4 +174,10 @@
     <string name="cm_pause_audio">暂停试听「%1$s」</string>
     <string name="cm_upload_expand">选择音频并上传</string>
     <string name="cm_upload_collapse">收起上传区域</string>
+    <string name="sa_source_invalid">请选择有效音频，源文件不超过 10 MiB；裁剪后的上传文件须不超过 200 KB（200000 字节）。</string>
+    <string name="sa_edit_limits">源文件上限 10 MiB；裁剪区间为 0.1–60 秒；上传文件上限 200 KB（200000 字节）。</string>
+    <string name="sa_decode_failed">无法解码此文件，不能裁剪。请选择另一份兼容音频；上传文件须不超过 200 KB（200000 字节）。</string>
+    <string name="sa_recover_title">继续准备已上传音效</string>
+    <string name="sa_recover_body">「%1$s」已被服务器接受。仅重新确认资源并下载，不会再次上传，也不会向车机发送音频。</string>
+    <string name="sa_recover_unconfirmed">上传已被接受，但尚未确认唯一资源或暂时无法查询。请稍后点击“继续准备已上传音效”；不会重复上传。</string>
 </resources>

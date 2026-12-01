@@ -159,7 +159,7 @@
     <string name="sa_clip_start">Clip start</string>
     <string name="sa_clip_end">Clip end</string>
     <string name="sa_clip_apply">Re-encode selection</string>
-    <string name="sa_clip_failed">Clip failed (check duration / 200KB limit)</string>
+    <string name="sa_clip_failed">Could not trim or encode. Choose a 0.1–60 second clip within 200 KB (200000 bytes), or choose another compatible file.</string>
     <string name="sa_clip_range">%1$s – %2$s</string>
     <string name="sa_prepare_local">Prepare local sound</string>
     <string name="sa_prepare_download">Step 1: Download sound</string>
@@ -174,4 +174,10 @@
     <string name="cm_pause_audio">Pause preview of “%1$s”</string>
     <string name="cm_upload_expand">Choose audio to upload</string>
     <string name="cm_upload_collapse">Collapse upload area</string>
+    <string name="sa_source_invalid">Choose a valid audio source up to 10 MiB. The upload after trimming must be at most 200 KB (200000 bytes).</string>
+    <string name="sa_edit_limits">Source limit: 10 MiB. Clip length: 0.1–60 seconds. Upload limit: 200 KB (200000 bytes).</string>
+    <string name="sa_decode_failed">This file could not be decoded for trimming. Choose another compatible audio file; uploads must be at most 200 KB (200000 bytes).</string>
+    <string name="sa_recover_title">Continue preparing uploaded sound</string>
+    <string name="sa_recover_body">The server accepted “%1$s”. Only check the resource and download it again. This does not upload again or send audio to the vehicle.</string>
+    <string name="sa_recover_unconfirmed">Upload accepted, but a unique resource is not confirmed or the list is unavailable. Try Continue preparing uploaded sound later; it will not upload again.</string>
 </resources>

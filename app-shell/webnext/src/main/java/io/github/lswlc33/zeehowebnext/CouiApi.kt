@@ -31,6 +31,7 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
         val basicAuth: Boolean = false,
         val observation: CouiRequestObservation? = null,
         val sideEffect: Boolean = false,
+        val isCurrent: (() -> Boolean)? = null,
     )
 
     override suspend fun execute(request: Request): CouiReply {
@@ -78,6 +79,7 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
                 val reply = perform(request, active) { !continuation.isActive }
                 if (continuation.isActive) continuation.resume(reply)
             } catch (cancelled: CancellationException) {
+                request.observation?.cancelled()
                 if (continuation.isActive) continuation.resumeWithException(cancelled)
             } catch (failure: Exception) {
                 if (continuation.isActive) {
@@ -101,7 +103,9 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
     private fun HttpURLConnection.disconnectQuietly() { runCatching { disconnect() } }
 
     private fun perform(request: Request, active: AtomicReference<HttpURLConnection?>, isCancelled: () -> Boolean): CouiReply {
-        fun checkActive() { if (isCancelled()) throw CancellationException("HTTP request cancelled") }
+        fun checkActive() {
+            if (isCancelled() || request.isCurrent?.invoke() == false) throw CancellationException("HTTP request cancelled")
+        }
         checkActive()
         val requestedAt = System.currentTimeMillis()
         val endpoint = request.endpoint
@@ -163,7 +167,10 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(bodyText.toByteArray(StandardCharsets.UTF_8).size)
             request.observation?.sent()
-            connection.outputStream.use { it.write(bodyText.toByteArray(StandardCharsets.UTF_8)) }
+            connection.outputStream.use { output ->
+                checkActive() // Acquiring the stream can block while the page loses its authorization.
+                output.write(bodyText.toByteArray(StandardCharsets.UTF_8))
+            }
         }
         checkActive()
         request.observation?.sent()

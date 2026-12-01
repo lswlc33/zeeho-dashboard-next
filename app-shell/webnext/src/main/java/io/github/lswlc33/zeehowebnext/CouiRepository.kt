@@ -1047,7 +1047,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             observed.set(observation)
             try {
                 val reply = api.execute(CouiApi.Request(endpoint, endpoint.path, query, token, body,
-                    endpoint.id == "auth_login", observation = observation, sideEffect = endpoint.id in SIDE_EFFECT_ENDPOINTS))
+                    endpoint.id == "auth_login", observation = observation, sideEffect = endpoint.id in SIDE_EFFECT_ENDPOINTS,
+                    isCurrent = isMessageCurrent))
                 reply.copy(observation = reply.observation ?: observation)
             } catch (failure: Throwable) {
                 observation.discarded()
