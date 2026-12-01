@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cgs_title">仪表设置</string>
+    <string name="cgs_speed_category">速度</string>
+    <string name="cgs_gps_above_45">超过 45 km/h 使用 GPS 速度</string>
+    <string name="cgs_gps_summary">车速超过 45 km/h 时优先使用 5 秒内的 GPS 速度；需要前台精确位置权限。离开仪表或进入后台后停止定位。</string>
+    <string name="cgs_gps_permission_denied">未获得精确位置权限，GPS 速度未启用。可再次打开开关以授权。</string>
+    <string name="cgs_power_category">功率与电流</string>
+    <string name="cgs_power_formula">功率公式（W）</string>
+    <string name="cgs_formula_summary">x 为原始功率值；仅支持十进制数字、变量 x、+ - * / 和括号，可使用正负号。默认 (x - 1500)*20，最多 256 字符。</string>
+    <string name="cgs_formula_error">公式无效，无法保存。</string>
+    <string name="cgs_formula_cancel">取消</string>
+    <string name="cgs_formula_save">保存</string>
+    <string name="cgs_current_summary">电流（A）= 功率（W）÷ 电压（V）。公式无法计算、除零、非有限值或电压无效时显示未知。</string>
+    <string name="cgs_external_devices">外接设备</string>
+    <string name="cgs_external_summary">连接或管理外接电池与控制器</string>
+</resources>

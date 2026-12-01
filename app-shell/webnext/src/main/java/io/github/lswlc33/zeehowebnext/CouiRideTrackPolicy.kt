@@ -22,6 +22,16 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** Only created inside the visible track session. Coordinates never enter the hidden telemetry path. */
+internal enum class RideTrackSpeedSource { RECORDED, DERIVED, UNKNOWN }
+internal enum class RideTrackMetricQuality { MEASURED, SMOOTHED, INTERPOLATED, LOW_CONFIDENCE, UNKNOWN }
+internal data class RideTrackDynamics(
+    val accelerationMps2: Double?,
+    val decelerationMps2: Double?,
+    val source: RideTrackSpeedSource,
+    val quality: RideTrackMetricQuality,
+    val reason: String? = null,
+)
+
 internal data class RideTrackSample(
     val longitude: Double,
     val latitude: Double,
@@ -31,9 +41,11 @@ internal data class RideTrackSample(
     val speedKmh: Double?,
     val distanceMeters: Double?,
     val gapBefore: Boolean,
+    val speedSource: RideTrackSpeedSource = RideTrackSpeedSource.RECORDED,
 )
 
 internal data class RideTrackVertex(val x: Double, val y: Double, val sourceIndex: Int, val gapBefore: Boolean)
+internal data class RideTrackSpeedEdge(val startKmh: Double, val endKmh: Double)
 internal data class RideTrackTimed(val sample: RideTrackSample, val sourceIndex: Int, val gapBefore: Boolean)
 internal data class RideTrackFrame(
     val timeMs: Long,
@@ -43,6 +55,7 @@ internal data class RideTrackFrame(
     val distanceMeters: Double?,
     val sourceIndex: Int?,
     val interpolated: Boolean = false,
+    val dynamics: RideTrackDynamics = RideTrackDynamics(null, null, RideTrackSpeedSource.UNKNOWN, RideTrackMetricQuality.UNKNOWN, "no_sample"),
 ) { val missing: Boolean get() = x == null || y == null }
 
 internal data class RideTrack(
@@ -120,9 +133,20 @@ internal object RideTrackPolicy {
             val gap = skipped || (previous != null && (previous.timeMs == null || orderedTime == null ||
                 orderedTime - previous.timeMs > MAX_INTERPOLATION_MS))
             if (gap) incomplete = true
+            val distanceMeters = number(fields.getOrNull(4))?.takeIf { it >= 0.0 }
+            val recordedSpeed = number(fields.getOrNull(2))?.takeIf { it in 0.0..250.0 }
+            val derivedSpeed = if (recordedSpeed == null && !gap && lastTimed != null && orderedTime != null && distanceMeters != null) {
+                val deltaMs = orderedTime - lastTimed.timeMs!!
+                (distanceMeters * 3_600.0 / deltaMs).takeIf { deltaMs in 1..MAX_INTERPOLATION_MS && it.isFinite() && it in 0.0..250.0 }
+            } else null
+            val speed = recordedSpeed ?: derivedSpeed
+            val speedSource = when {
+                recordedSpeed != null -> RideTrackSpeedSource.RECORDED
+                derivedSpeed != null -> RideTrackSpeedSource.DERIVED
+                else -> RideTrackSpeedSource.UNKNOWN
+            }
             val sample = RideTrackSample(longitude, latitude, x, normY(latitude), orderedTime,
-                number(fields.getOrNull(2))?.takeIf { it in 0.0..250.0 },
-                number(fields.getOrNull(4))?.takeIf { it >= 0.0 }, gap)
+                speed, distanceMeters, gap, speedSource)
             samples += sample
             if (orderedTime != null) lastTimed = sample
             skipped = false
@@ -180,6 +204,46 @@ internal object RideTrackPolicy {
         return result
     }
 
+    /** Color only a real adjacent interval; reduced geometry cannot vouch for omitted speed samples. */
+    fun speedEdge(track: RideTrack, a: RideTrackVertex, b: RideTrackVertex): RideTrackSpeedEdge? {
+        if (b.gapBefore || b.sourceIndex != a.sourceIndex + 1) return null
+        val left = track.samples.getOrNull(a.sourceIndex) ?: return null
+        val right = track.samples.getOrNull(b.sourceIndex) ?: return null
+        if (right.gapBefore) return null
+        val startMs = left.timeMs ?: return null
+        val endMs = right.timeMs ?: return null
+        if (endMs - startMs !in 1..MAX_INTERPOLATION_MS) return null
+        val startSpeed = left.speedKmh?.takeIf { it.isFinite() && it in 0.0..250.0 } ?: return null
+        val endSpeed = right.speedKmh?.takeIf { it.isFinite() && it in 0.0..250.0 } ?: return null
+        return RideTrackSpeedEdge(startSpeed, endSpeed)
+    }
+
+    // Blue, green, yellow, then red. These anchors are independent of the app accent.
+    private val speedColorAnchors = listOf(0.0 to 220f, 33.0 to 140f, 66.0 to 55f, 100.0 to 0f)
+
+    internal fun speedColorHue(speedKmh: Double): Float {
+        val speed = speedKmh.coerceIn(0.0, 100.0)
+        val upper = speedColorAnchors.indexOfFirst { speed <= it.first }.coerceAtLeast(1)
+        val (left, leftHue) = speedColorAnchors[upper - 1]
+        val (right, rightHue) = speedColorAnchors[upper]
+        return leftHue + (rightHue - leftHue) * ((speed - left) / (right - left)).toFloat()
+    }
+
+    /** Interior shader stops preserve intermediate hues and the clamped regions. */
+    fun speedColorStops(edge: RideTrackSpeedEdge): List<Pair<Float, Float>> = buildList(6) {
+        val start = edge.startKmh
+        val end = edge.endKmh
+        add(0f to speedColorHue(start))
+        val anchors = if (start <= end) speedColorAnchors else speedColorAnchors.asReversed()
+        for ((speed, hue) in anchors) {
+            if (speed > minOf(start, end) && speed < maxOf(start, end)) {
+                val fraction = ((speed - start) / (end - start)).toFloat()
+                if (fraction > last().first && fraction < 1f) add(fraction to hue)
+            }
+        }
+        add(1f to speedColorHue(end))
+    }
+
     fun frame(track: RideTrack, requestedMs: Long): RideTrackFrame? {
         val rows = track.timeline
         if (rows.isEmpty()) return null
@@ -207,12 +271,44 @@ internal object RideTrackPolicy {
         val distance = if (leftDistance != null && rightDistance != null)
             blend(leftDistance, rightDistance) else null
         return RideTrackFrame(time, a.x + (b.x - a.x) * fraction, a.y + (b.y - a.y) * fraction,
-            blend(a.speedKmh, b.speedKmh), distance, left.sourceIndex, interpolated = true)
+            blend(a.speedKmh, b.speedKmh), distance, left.sourceIndex, interpolated = true,
+            dynamics = interpolatedDynamics(a, b, duration))
     }
 
     private fun observed(track: RideTrack, point: RideTrackTimed, timelineIndex: Int): RideTrackFrame = point.sample.let {
         RideTrackFrame(it.timeMs!!, it.x, it.y, it.speedKmh,
-            track.cumulativeDistanceMeters.getOrNull(point.sourceIndex), point.sourceIndex)
+            track.cumulativeDistanceMeters.getOrNull(point.sourceIndex), point.sourceIndex, false,
+            dynamics(track, timelineIndex))
+    }
+
+    private fun interpolatedDynamics(a: RideTrackSample, b: RideTrackSample, durationMs: Long): RideTrackDynamics {
+        val source = when {
+            a.speedKmh == null || b.speedKmh == null -> RideTrackSpeedSource.UNKNOWN
+            a.speedSource == RideTrackSpeedSource.RECORDED && b.speedSource == RideTrackSpeedSource.RECORDED -> RideTrackSpeedSource.RECORDED
+            else -> RideTrackSpeedSource.DERIVED
+        }
+        if (b.gapBefore || a.speedKmh == null || b.speedKmh == null || durationMs !in 1..MAX_INTERPOLATION_MS) {
+            return RideTrackDynamics(null, null, source, RideTrackMetricQuality.UNKNOWN, "missing_speed")
+        }
+        val acceleration = ((b.speedKmh - a.speedKmh) / 3.6) / (durationMs / 1000.0)
+        if (!acceleration.isFinite()) return RideTrackDynamics(null, null, source, RideTrackMetricQuality.UNKNOWN, "invalid_value")
+        return RideTrackDynamics(acceleration, (-acceleration).coerceAtLeast(0.0), source, RideTrackMetricQuality.INTERPOLATED)
+    }
+
+    private fun dynamics(track: RideTrack, timelineIndex: Int): RideTrackDynamics {
+        val current = track.timeline.getOrNull(timelineIndex) ?: return RideTrackDynamics(null, null, RideTrackSpeedSource.UNKNOWN, RideTrackMetricQuality.UNKNOWN, "no_sample")
+        val source = current.sample.speedSource
+        if (current.gapBefore) return RideTrackDynamics(null, null, source, RideTrackMetricQuality.UNKNOWN, "gap_or_missing_time")
+        val previous = track.timeline.getOrNull(timelineIndex - 1)
+        val left = previous ?: current
+        val right = if (previous != null) current else track.timeline.getOrNull(timelineIndex + 1)
+            ?: return RideTrackDynamics(null, null, source, RideTrackMetricQuality.UNKNOWN, "insufficient_samples")
+        if (right.gapBefore || right.sourceIndex != left.sourceIndex + 1) return RideTrackDynamics(null, null, source, RideTrackMetricQuality.UNKNOWN, "gap_or_missing_time")
+        // Always subtract in chronological order, including the first frame's forward difference.
+        val duration = right.sample.timeMs!! - left.sample.timeMs!!
+        val result = interpolatedDynamics(left.sample, right.sample, duration)
+        return if (result.accelerationMps2 == null) result else result.copy(quality =
+            if (result.source == RideTrackSpeedSource.RECORDED) RideTrackMetricQuality.MEASURED else RideTrackMetricQuality.LOW_CONFIDENCE)
     }
 
     fun seek(track: RideTrack, progress: Float): Long {

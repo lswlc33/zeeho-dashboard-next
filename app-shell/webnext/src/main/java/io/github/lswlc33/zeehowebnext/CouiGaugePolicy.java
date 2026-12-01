@@ -42,7 +42,9 @@ final class CouiGaugePolicy {
             case "socPercent": return number >= 0 && number <= 100 ? number : null;
             case "voltageV": return number >= 0 && number <= 200 ? number : null;
             case "tempC": return number >= -50 && number <= 150 ? number : null;
-            // 仅展示零点偏移的原数；倍率和正负物理含义尚未验证，不输出 W 或回充判断。
+            // Ordered pair only; wheel positions and units require hardware verification.
+            case "tireKpaA": case "tireKpaB": return number >= 100 && number <= 400 ? number : null;
+            // 保留偏移原数；显示层按用户设置公式换算，不在协议层宣称已校准单位。
             case "powerDeltaRaw": return number >= -1500 && number <= 98500 ? number : null;
             case "modeRaw": case "odometerRaw": return number >= 0 && number <= 0xffffffffL && number == Math.rint(number) ? number : null;
             default: return null;

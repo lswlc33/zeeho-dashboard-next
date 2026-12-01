@@ -32,8 +32,8 @@ assert.ok(ui.includes('couiWidgetIdentityMatches(current, frame)'),'Existing acc
 assert.ok(ui.includes('ActivityResultContracts.RequestPermission()') && ui.includes('ACTION_REQUEST_ENABLE'),'Permission and Bluetooth entry are actionable');
 assert.ok(!ui.includes('optDouble(') && !ui.includes('optInt('),'UI cannot default a missing sensor to zero');
 assert.equal((ui.match(/held[.]start[(][)]/g)||[]).length,1,'One explicit connection startup site');
-assert.ok(ui.includes('onClick = { if (requested || linked || busy) stop() else { requested = true; connect() } }'),'Connect intent is user initiated');
-assert.ok(ui.includes('remember(identity) { mutableStateOf(false) }') && ui.includes('LaunchedEffect(requested, resumed, permission, bluetooth, identity)'),'Recovery intent belongs to current page identity');
+assert.ok(ui.includes('mutableStateOf(true)') && ui.includes('LaunchedEffect(resumed, permission, bluetooth, identity)'), 'Page entry and eligible foreground environment arm automatic connection');
+assert.ok(ui.includes('remember(identity) { mutableStateOf(true) }') && ui.includes('LaunchedEffect(requested, resumed, permission, bluetooth, identity)'),'Recovery intent belongs to current page identity');
 assert.ok(ui.includes('if (requested && resumed && permission && bluetooth && session == null && !preparing) connect()'),'Resume requires prior user request, foreground and current environment');
 assert.ok(ui.includes('if (clearRequest) requested = false') && ui.includes('(!permission || !bluetooth) && (requested || preparing || session != null)'),'Explicit stop and permission/adapter loss revoke recovery');
 assert.ok(ui.includes('gaugeMode(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(projection, "modeRaw", now)))'),'Gauge labels use exact code parser and independent sample freshness');
@@ -42,7 +42,11 @@ for (const file of ['RideProjection.java','InductiveUserSession.java','Notify.ja
  assert.ok(text.includes('CouiGaugePolicy.gearCode('),file+' shares exact raw parser');
  assert.ok(!/mode\s*&\s*0x0f/.test(text),file+' cannot alias low bits as a mode');
 }
-assert.ok(ui.includes('RequestPermission()) { environmentRevision++ }') && ui.includes('StartActivityForResult()) { environmentRevision++ }'),'Permission results never auto-connect');
+assert.ok(ui.includes('permissionDenied = !granted') && ui.includes('StartActivityForResult()) { environmentRevision++ }'),'Permission callback records denial for settings recovery; guarded effect owns auto-connect');
+assert.ok(ui.includes('TopTips(text = topTipMessage') && ui.includes('topBarContainer = { topBar ->'),'Connection prompts use pinned COUI TopTips');
+assert.ok(ui.includes('terminalFailure && (failureReason.contains("timeout"') && ui.includes('terminalFailure -> ({ if (resumed && !busy) requested = true })'),'Timeout/retry presentation applies only after terminal failure; retry uses the guarded connection effect');
+assert.ok(ui.includes('if (permissionDenied) context.startActivity') && ui.includes('R.string.cg_open_settings'),'Denied permission keeps an actionable settings path');
+assert.ok(!ui.includes('Text(stringResource(status)') && !ui.includes('BasicComponent(title = stringResource(R.string.cg_permission)'),'Connection prompts do not remain in gauge cards');
 const resource=locale=>readFileSync(path.join(root,'app-shell/webnext/src/main/res',locale,'strings_coui_gauge.xml'),'utf8');
 const keys=text=>[...text.matchAll(/<string name="([^"]+)"/g)].map(x=>x[1]);
 const cn=keys(resource('values')),en=keys(resource('values-en'));

@@ -260,7 +260,8 @@ fun CouiDashboard(
                 id in setOf("charge", "tire") -> CouiHistoryPage(id, repository, { popRoute() }, modifier)
                 // COUI 的恢复入口直接承接旧版账号、设置与历史迁移。
                 id == "recovery" -> CouiMigrationPage(repository, { popRoute() }, modifier)
-                id.isNotEmpty() -> CouiFeaturePage(id, repository, { popRoute() }, modifier)
+                id.isNotEmpty() -> CouiFeaturePage(id, repository, { popRoute() }, modifier, externalDevices,
+                    onOpenExternalDevices = { openRoute("external_devices") })
                 // 三页放进横向 Pager：左右滑动即可切换（原版 U.bindHorizontalPages 的行为），
                 // 点底栏时通过 animateScrollToPage 同步过去，两种操作共用同一个 pagerState。
                 else -> {

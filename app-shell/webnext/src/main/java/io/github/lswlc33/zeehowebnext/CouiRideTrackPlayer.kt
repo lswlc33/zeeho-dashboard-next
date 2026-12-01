@@ -38,8 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -60,7 +63,6 @@ import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.DropdownDefaults
 import io.github.suqi8.coui.kmp.basic.DropdownEntry
 import io.github.suqi8.coui.kmp.basic.DropdownItem
@@ -235,15 +237,22 @@ internal fun CouiRideTrackPlayer(
                             for (index in 1 until track.geometry.size) {
                                 val a = track.geometry[index - 1]; val b = track.geometry[index]
                                 val completed = cursorIndex != null && b.sourceIndex <= cursorIndex
-                                drawLine(if (b.gapBefore) palette.labelSecondary else palette.primary.copy(alpha = if (completed) 1f else 0.45f),
-                                    screen(a.x, a.y), screen(b.x, b.y), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round,
-                                    pathEffect = if (b.gapBefore) dashed else null)
+                                val start = screen(a.x, a.y); val end = screen(b.x, b.y)
+                                val edge = RideTrackPolicy.speedEdge(track, a, b)
+                                if (edge == null) {
+                                    drawLine(palette.labelSecondary, start, end, strokeWidth = 5.dp.toPx(),
+                                        cap = StrokeCap.Round, pathEffect = dashed)
+                                } else if (start != end) {
+                                    val alpha = if (completed) 1f else 0.72f
+                                    val stops = RideTrackPolicy.speedColorStops(edge).map { (fraction, hue) ->
+                                        fraction to Color.hsv(hue, saturation = 0.48f, value = 0.94f)
+                                    }.toTypedArray()
+                                    // Shader interpolation changes only the stroke, never the samples or replay clock.
+                                    drawLine(brush = Brush.linearGradient(*stops, start = start, end = end),
+                                        start = start, end = end, strokeWidth = 5.dp.toPx(),
+                                        cap = StrokeCap.Round, alpha = alpha)
+                                }
                             }
-                            val first = track.samples.first(); val last = track.samples.last()
-                            drawCircle(palette.card, 7.dp.toPx(), screen(first.x, first.y))
-                            drawCircle(palette.primary, 4.dp.toPx(), screen(first.x, first.y))
-                            drawCircle(palette.card, 7.dp.toPx(), screen(last.x, last.y))
-                            drawCircle(palette.labelPrimary, 4.dp.toPx(), screen(last.x, last.y))
                             if (frame?.x != null && frame.y != null) {
                                 val point = screen(frame.x, frame.y)
                                 drawCircle(palette.primary.copy(alpha = 0.22f), 13.dp.toPx(), point)
@@ -262,31 +271,42 @@ internal fun CouiRideTrackPlayer(
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.heightIn(max = panelMaxHeight).verticalScroll(rememberScrollState())) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            RideTrackMetric(stringResource(R.string.ctr_time_label), frame?.let { rideTrackClock(it.timeMs).substringBeforeLast('.') }
-                                ?: stringResource(R.string.ch_no_value), Modifier.weight(1f))
                             RideTrackMetric(stringResource(R.string.ctr_speed_label), frame?.speedKmh?.let { couiHistoryNumber(it, 1) + " " + context.getString(R.string.ch_kmh) }
+                                ?: stringResource(R.string.ch_no_value), Modifier.weight(1f))
+                            RideTrackMetric(stringResource(R.string.ctr_time_label), frame?.let { rideTrackClock(it.timeMs).substringBeforeLast('.') }
                                 ?: stringResource(R.string.ch_no_value), Modifier.weight(1f))
                             RideTrackMetric(stringResource(R.string.ctr_distance_label), frame?.distanceMeters?.let { context.getString(R.string.ctr_meters, couiHistoryNumber(it, 0)) }
                                 ?: stringResource(R.string.ch_no_value), Modifier.weight(1f))
                         }
-                        CardListGroup {
-                            item {
-                                SliderPreference(value = progress, onValueChange = {
-                                    if (track.playable && resumed && current.value()) {
-                                        replayEpoch++
-                                        playing = false
-                                        cursorMs = RideTrackPolicy.seek(track, it)
-                                        // Follow every drag update, even while paused or after a map gesture.
-                                        viewport?.let { view ->
-                                            viewport = RideTrackFollowPolicy.onSeek(view, RideTrackPolicy.frame(track, cursorMs),
-                                                size.width, size.height)
-                                        }
-                                    }
-                                }, title = stringResource(R.string.ctr_progress),
-                                    valueText = stringResource(R.string.ctr_elapsed, rideTrackElapsed(cursorMs - track.startMs), rideTrackElapsed(track.durationMs)),
-                                    valueRange = 0f..1f, enabled = track.playable && resumed)
-                            }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            RideTrackMetric(stringResource(R.string.ctr_acceleration_label), frame?.dynamics?.accelerationMps2?.let {
+                                context.getString(R.string.ctr_mps2, String.format(Locale.getDefault(), "%+.2f", it))
+                            } ?: stringResource(R.string.ch_no_value), Modifier.weight(1f))
+                            RideTrackMetric(stringResource(R.string.ctr_longitude_label), frame?.x?.let {
+                                couiHistoryNumber(RideTrackPolicy.longitude(it), 5)
+                            } ?: stringResource(R.string.ch_no_value), Modifier.weight(1f))
+                            RideTrackMetric(stringResource(R.string.ctr_latitude_label), frame?.y?.let {
+                                couiHistoryNumber(RideTrackPolicy.latitude(it), 5)
+                            } ?: stringResource(R.string.ch_no_value), Modifier.weight(1f))
                         }
+                        SliderPreference(
+                            value = progress,
+                            onValueChange = {
+                                if (track.playable && resumed && current.value()) {
+                                    replayEpoch++
+                                    playing = false
+                                    cursorMs = RideTrackPolicy.seek(track, it)
+                                    viewport?.let { view ->
+                                        viewport = RideTrackFollowPolicy.onSeek(view, RideTrackPolicy.frame(track, cursorMs),
+                                            size.width, size.height)
+                                    }
+                                }
+                            },
+                            title = stringResource(R.string.ctr_progress),
+                            valueText = stringResource(R.string.ctr_elapsed, rideTrackElapsed(cursorMs - track.startMs), rideTrackElapsed(track.durationMs)),
+                            valueRange = 0f..1f,
+                            enabled = track.playable && resumed,
+                        )
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             RideTrackButton(stringResource(R.string.ctr_replay), {
                                 if (current.value() && resumed && track.playable) {

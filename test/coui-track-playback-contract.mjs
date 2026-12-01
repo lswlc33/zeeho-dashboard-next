@@ -61,6 +61,21 @@ assert.match(detail,/if \(trackOpen && trackExpanded && record != null\) \{\s*Ba
 assert.match(detail,/isCurrent = \{ trackOpen && trackExpanded && rideDetailIdentity\(repository\.state\.value\) == identity &&\s*repository\.state\.value\.demo == state\.demo/);
 assert.match(detail,/if \(trackExpanded\) \{[\s\S]*?RideStaticTrackPreview\([\s\S]*?\.clickable \{ trackOpen = true \}/);
 assert.doesNotMatch(detail,/rdv_fullscreen|mapVisibility\.shown/);
+const metricLabels = [...player.matchAll(/RideTrackMetric\(stringResource\(R\.string\.(ctr_\w+_label)\)/g)].map(match => match[1]);
+assert.deepEqual(metricLabels, ['ctr_speed_label', 'ctr_time_label', 'ctr_distance_label',
+  'ctr_acceleration_label', 'ctr_longitude_label', 'ctr_latitude_label'], 'Playback keeps the requested six-cell order');
+assert.doesNotMatch(player,/ctr_deceleration_label|ctr_source_label|dynamics\?\.source|speed < (?:10|30|60|90)/);
+assert.match(player,/frame\?\.x\?\.let\s*\{\s*couiHistoryNumber\(RideTrackPolicy\.longitude\(it\), 5\)/);
+assert.match(player,/frame\?\.y\?\.let\s*\{\s*couiHistoryNumber\(RideTrackPolicy\.latitude\(it\), 5\)/);
+assert.match(player,/String\.format\(Locale\.getDefault\(\), "%\+\.2f", it\)/, 'Acceleration always shows its sign');
+assert.match(player,/val edge = RideTrackPolicy\.speedEdge\(track, a, b\)/);
+assert.match(player,/RideTrackPolicy\.speedColorStops\(edge\)[\s\S]*?Color\.hsv\(hue, saturation = 0\.48f, value = 0\.94f[\s\S]*?Brush\.linearGradient\(\*stops,/, 'Replay map draws the soft palette using all crossed speed anchors');
+assert.doesNotMatch(player,/ctr_speed_legend|RideTrackSeekSlider|material = false/, 'Speed colors do not replace the native slider or take up map space');
+assert.match(player,/if \(edge == null\) \{\s*drawLine\(palette\.labelSecondary,[\s\S]*?pathEffect = dashed/);
+assert.match(player,/strokeWidth = 5\.dp\.toPx\(\)/, 'Replay route stroke is visibly thicker');
+assert.match(player,/SliderPreference\([\s\S]*?value = progress[\s\S]*?valueRange = 0f\.\.1f[\s\S]*?enabled = track\.playable && resumed/, 'Replay uses the original COUI SliderPreference styling and behavior');
+assert.doesNotMatch(player,/track\.samples\.(?:forEach|first|last)/, 'No static sample or endpoint markers remain in replay');
+assert.doesNotMatch(player,/Color\(0x|Color\.(?:Red|Blue|Green|Gray)|reverseGeocode/);
 assert.match(player,/RideTrackButton\([\s\S]*?ctr_rate_value[\s\S]*?ratePicker = true/);
 assert.match(player,/Box\(Modifier\.weight\(1f\)\) \{\s*CouiOverlayLifetime \{[\s\S]*?RideTrackButton\([\s\S]*?OverlayDropdownPopup\([\s\S]*?selected = rate == option[\s\S]*?replayEpoch\+\+[\s\S]*?ratePicker = false/);
 assert.doesNotMatch(player,/CouiBottomSheet|RadioButtonPreference|OverlayDropdownPreference/);
@@ -76,7 +91,7 @@ assert.match(player,/Lifecycle\.State\.RESUMED/);
 assert.match(player,/if \(!resumed\) playing = false/);
 assert.match(player,/RideTrackPolicy\.advance\(startMs, now - started, activeRate, track\.endMs\)/);
 assert.match(player,/playing = false\s*cursorMs = RideTrackPolicy\.seek/);
-const seekChange = player.slice(player.indexOf('SliderPreference(value = progress'),player.indexOf('valueRange = 0f..1f'));
+const seekChange = player.slice(player.indexOf('SliderPreference('),player.indexOf('title = stringResource(R.string.ctr_progress)'));
 assert.match(seekChange,/onValueChange = \{\s*if \(track\.playable && resumed && current\.value\(\)\)/);
 assert.match(seekChange,/replayEpoch\+\+\s*playing = false\s*cursorMs = RideTrackPolicy\.seek[\s\S]*?viewport = RideTrackFollowPolicy\.onSeek\(view, RideTrackPolicy\.frame\(track, cursorMs\),\s*size\.width, size\.height\)/);
 assert.doesNotMatch(seekChange,/onValueChangeFinished|LaunchedEffect|mapGestureActive|followAfterMs|RideTrackPolicy\.(?:parse|fit|bounds)/);
@@ -86,6 +101,7 @@ assert.doesNotMatch(map,/cursorMs|withFrameNanos/);
 assert.match(mapSource,/invokeOnCancellation \{ connection\?\.disconnect\(\) \}/);
 for (const locale of ['values','values-en']) {
   const xml = readFileSync(path.join(root,'app-shell/webnext/src/main/res',locale,'strings_coui_track.xml'),'utf8');
+  assert.doesNotMatch(xml,/name="ctr_(?:deceleration|source)_label"/);
   for (const key of [...player.matchAll(/R\.string\.(ctr_\w+)/g),...map.matchAll(/R\.string\.(ctr_\w+)/g)].map(m=>m[1])) assert.ok(xml.includes('name="'+key+'"'),locale+' missing '+key);
 }
-console.log('COUI track privacy/lifecycle/basemap/bilingual wiring: PASS (source contract; not device acceptance)');
+console.log('COUI track gradient/six-cell metrics/privacy/lifecycle/basemap/bilingual wiring: PASS (source contract; not device acceptance)');
