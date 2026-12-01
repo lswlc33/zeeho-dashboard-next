@@ -4,6 +4,7 @@ import android.app.job.JobParameters;
 import android.app.job.JobService;
 import android.content.Context;
 import android.os.Build;
+import android.os.Handler;
 import android.util.Log;
 
 import java.util.ArrayList;
@@ -24,7 +25,7 @@ public final class AutoTaskJobService extends JobService {
         final JobParameters params;
         final long generation;
         // 定时时间是设备本地时钟；跨零点的旧轮次只能记开始日，不能认领收尾时的新一天。
-        final String day = AutoTaskScheduler.localDay(System.currentTimeMillis());
+        final String day;
         final String runId = java.util.UUID.randomUUID().toString();
         final java.util.concurrent.atomic.AtomicBoolean ended = new java.util.concurrent.atomic.AtomicBoolean();
         final AppLog.Scope logScope;
@@ -35,9 +36,10 @@ public final class AutoTaskJobService extends JobService {
         long scheduleDelay = -1L;
         volatile Thread worker;
 
-        Run(Context context, JobParameters params, long generation, java.util.List<AutoTaskRunner.Control> controls) {
+        Run(Context context, JobParameters params, long generation, long startedAt, java.util.List<AutoTaskRunner.Control> controls) {
             this.params = params;
             this.generation = generation;
+            this.day = AutoTaskScheduler.localDay(startedAt);
             this.controls = controls;
             AppLog.Scope scope = null;
             try { scope = AppLog.application(context, "auto-task-job").withRun(runId); }
@@ -244,9 +246,15 @@ public final class AutoTaskJobService extends JobService {
             }
             activeService = this;
             if (!NativeStore.autoEnabled(this)) { log(null, "skipped", "info", "disabled"); return false; }
+            long startedAt = System.currentTimeMillis();
+            if (!AutoTaskScheduler.missedToday(this, startedAt)) {
+                log(null, "skipped", "info", "no_due_run");
+                new Handler(getMainLooper()).post(() -> AutoTaskScheduler.schedule(this));
+                return false;
+            }
             List<AutoTaskRunner.Control> controls = controls();
             if (controls.isEmpty()) { log(null, "skipped", "info", "no_accounts"); return false; }
-            run = new Run(this, params, ++generation, controls);
+            run = new Run(this, params, ++generation, startedAt, controls);
             log(run, "start", "info", "job=" + params.getJobId() + " accounts=" + controls.size());
             run.worker = new Thread(() -> {
                 List<AutoTaskRunner.Result> results = new ArrayList<>(

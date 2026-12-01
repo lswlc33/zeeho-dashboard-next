@@ -78,6 +78,7 @@ internal object CouiProfileSummary {
         val signTimes: List<String> = emptyList(),
         val taskTimes: List<String> = emptyList(),
         val presetTimes: List<String> = emptyList(),
+        val randomRangeMinutes: Int? = null,
     )
 
     /** 两类任务独立归组，支持多个预设；只整理已经读取到的时间，不补造默认时间。 */

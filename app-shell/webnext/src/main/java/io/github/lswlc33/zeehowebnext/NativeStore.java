@@ -352,6 +352,11 @@ final class NativeStore {
 
     private static final String K_AUTO_ON = "auto_on";
     private static final String K_AUTO_TIME = "auto_time";
+    private static final String K_AUTO_RANDOM_ENABLED = "auto_random_enabled";
+    private static final String K_AUTO_RANDOM_RANGE_MINUTES = "auto_random_range_minutes";
+    private static final String K_AUTO_RANDOM_SEED = "auto_random_seed";
+    static final int AUTO_RANDOM_RANGE_SHORT = 15;
+    static final int AUTO_RANDOM_RANGE_LONG = 30;
     private static final String K_AUTO_CONTENT = "auto_content";
     private static final String K_AUTO_DELETE = "auto_delete";
     private static final String K_AUTO_GAP = "auto_gap";
@@ -1921,6 +1926,19 @@ final class NativeStore {
         return validTime(t) ? t : "09:00";
     }
 
+    static boolean autoRandomEnabled(Context c) {
+        return sp(c).getBoolean(K_AUTO_RANDOM_ENABLED, false);
+    }
+
+    static int autoRandomRangeMinutes(Context c) {
+        int range = sp(c).getInt(K_AUTO_RANDOM_RANGE_MINUTES, AUTO_RANDOM_RANGE_SHORT);
+        return range == AUTO_RANDOM_RANGE_LONG ? range : AUTO_RANDOM_RANGE_SHORT;
+    }
+
+    static long autoRandomSeed(Context c) {
+        return sp(c).getLong(K_AUTO_RANDOM_SEED, 0L);
+    }
+
     /** 原始任务配置：空串代表执行时展开的日期默认，不能在保存/回读时固化某一天。 */
     static String autoContent(Context c) {
         return normalizeAutoContent(sp(c).getString(K_AUTO_CONTENT, ""));
@@ -2142,22 +2160,32 @@ final class NativeStore {
         return sp(c).getString(K_AUTO_LAST_RESULT, "");
     }
 
-    static void setAuto(Context c, boolean on, String time, String content,
+    static void setAuto(Context c, boolean on, String time, boolean randomEnabled, int randomRangeMinutes, String content,
                         boolean delete, int gap, String lastResult) {
         synchronized (LOCK) {
             AutoTaskSettings old = autoTaskSettings(c, snapshot(c).accountId);
-            boolean changed = autoEnabled(c) != on || !autoTime(c).equals(validTime(time) ? time : "09:00");
+            String savedTime = validTime(time) ? time : "09:00";
+            int savedRange = randomRangeMinutes == AUTO_RANDOM_RANGE_LONG ? AUTO_RANDOM_RANGE_LONG : AUTO_RANDOM_RANGE_SHORT;
+            boolean changed = autoEnabled(c) != on || !autoTime(c).equals(savedTime)
+                || autoRandomEnabled(c) != randomEnabled || autoRandomRangeMinutes(c) != savedRange;
             AppLog.Scope scope = journalScope(c, snapshot(c), "native-store");
             if (autoEnabled(c) && !on) AutoTaskScheduler.cancel(c);
-            sp(c).edit()
-            .putBoolean(K_AUTO_ON, on)
-            .putString(K_AUTO_TIME, validTime(time) ? time : "09:00")
-            .putString(K_AUTO_CONTENT, normalizeAutoContent(content))
-            .putBoolean(K_AUTO_DELETE, delete)
-            .putInt(K_AUTO_GAP, Math.max(0, Math.min(60000, gap)))
-            .putString(K_AUTO_LAST_RESULT, safe(lastResult))
-            .apply();
-            if (changed) accepted(scope, "自动任务计划", "enabled=" + on + "；time=" + autoTime(c));
+            SharedPreferences prefs = sp(c);
+            SharedPreferences.Editor edit = prefs.edit()
+                .putBoolean(K_AUTO_ON, on)
+                .putString(K_AUTO_TIME, savedTime)
+                .putBoolean(K_AUTO_RANDOM_ENABLED, randomEnabled)
+                .putInt(K_AUTO_RANDOM_RANGE_MINUTES, savedRange)
+                .putString(K_AUTO_CONTENT, normalizeAutoContent(content))
+                .putBoolean(K_AUTO_DELETE, delete)
+                .putInt(K_AUTO_GAP, Math.max(0, Math.min(60000, gap)))
+                .putString(K_AUTO_LAST_RESULT, safe(lastResult));
+            if (randomEnabled && !prefs.contains(K_AUTO_RANDOM_SEED)) {
+                edit.putLong(K_AUTO_RANDOM_SEED, java.util.concurrent.ThreadLocalRandom.current().nextLong());
+            }
+            edit.apply();
+            if (changed) accepted(scope, "自动任务计划", "enabled=" + on + "；time=" + savedTime
+                + "；randomRangeMinutes=" + (randomEnabled ? savedRange : 0));
             taskAccepted(scope, old, autoTaskSettings(c, snapshot(c).accountId));
         }
     }

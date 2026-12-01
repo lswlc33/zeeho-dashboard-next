@@ -9,7 +9,7 @@ import android.util.Log;
  * 定时/唤醒广播的统一入口。
  *
  * 这里**只负责"现在该检查一遍待办"，不直接跑签到**——真正的执行一律交给
- * {@link AutoTaskScheduler#schedule}（它会按"当日是否已跑完"裁决要不要补跑，
+ * {@link AutoTaskScheduler#ensure}（它会按"当日是否已跑完"裁决要不要补跑，
  * 并把活派给已有的 {@link AutoTaskJobService}）。这样做的好处：
  *  · 唤醒通道可以有很多个（闹钟/开机/网络/充电/小组件/时间变更），
  *    但"要不要跑"的判据只有一份，不会因为加通道而重复执行或重复记账；
@@ -86,16 +86,9 @@ public final class AlarmReceiver extends BroadcastReceiver {
         }
     }
 
-    /** 闹钟到点：先把闹钟排到下一次（保证即便下面抛异常，链条也不会断），再触发检查。 */
+    /** 闹钟到点：按统一计划续排闹钟并检查 Job。 */
     private static void onAutoAlarm(Context c) {
         journal(c, "闹钟触发", "fired", "info", "channel=alarmClock");
-        // 立刻排下一天：如果先跑任务再排，中途被杀就彻底丢链（和 JobScheduler 的
-        // 一次性 Job 同一个坑）。重排本身幂等，多排一次只会覆盖。
-        if (NativeStore.autoEnabled(c) && NativeStore.autoTaskRunnable(c)) {
-            AlarmScheduler.scheduleAuto(c, AlarmScheduler.nextAt(NativeStore.autoTime(c)));
-        } else {
-            AlarmScheduler.cancelAuto(c);
-        }
         onWake(c, "alarm");
     }
 
@@ -129,20 +122,9 @@ public final class AlarmReceiver extends BroadcastReceiver {
         journal(c, "小组件唤醒", "checked", "info", "channel=widget");
     }
 
-    /**
-     * 所有唤醒通道共用的收尾：重排闹钟 + 恢复 Job + 判补跑。
-     *
-     * 顺序有意为之：**先重排闹钟**（最可靠的那条链），再 ensure Job，
-     * 最后才让 AutoTaskScheduler 判"今天是不是漏了"——它可能会立刻排一个补跑 Job。
-     */
+    /** 唤醒后恢复调度，并刷新监控和小组件。 */
     private static void onWake(Context c, String reason) {
-        if (NativeStore.autoEnabled(c) && NativeStore.autoTaskRunnable(c)) {
-            AlarmScheduler.scheduleAuto(c, AlarmScheduler.nextAt(NativeStore.autoTime(c)));
-            AutoTaskScheduler.ensure(c);
-        } else {
-            AlarmScheduler.cancelAuto(c);
-            AutoTaskScheduler.cancel(c);
-        }
+        AutoTaskScheduler.ensure(c);
         try {
             MonitorScheduler.ensure(c);
         } catch (RuntimeException ignored) {

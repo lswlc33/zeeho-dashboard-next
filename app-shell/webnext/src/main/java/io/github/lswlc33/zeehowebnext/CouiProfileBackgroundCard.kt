@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -136,18 +137,23 @@ private fun guardDetail(summary: CouiProfileSummary.GuardSummary): String? {
 
 @Composable
 private fun taskDetail(summary: CouiProfileSummary.TaskSummary): String? {
+    val context = LocalContext.current
     val separator = stringResource(R.string.cps_time_separator)
+    val range = summary.randomRangeMinutes
+    fun timesText(times: List<String>) = times.joinToString(separator) { time ->
+        if (range == null) time else context.getString(R.string.cu_auto_random_time, time, range)
+    }
     return when (summary.status) {
         CouiProfileSummary.TaskStatus.UNKNOWN, CouiProfileSummary.TaskStatus.OFF -> null
         CouiProfileSummary.TaskStatus.NO_SCOPE -> if (summary.presetTimes.isEmpty()) {
             stringResource(R.string.cps_tasks_no_scope)
-        } else stringResource(R.string.cps_tasks_preset_no_scope, summary.presetTimes.joinToString(separator))
+        } else stringResource(R.string.cps_tasks_preset_no_scope, timesText(summary.presetTimes))
         CouiProfileSummary.TaskStatus.SCHEDULED -> {
             val signs = if (summary.signTimes.isNotEmpty()) {
-                stringResource(R.string.cps_tasks_sign, summary.signTimes.joinToString(separator))
+                stringResource(R.string.cps_tasks_sign, timesText(summary.signTimes))
             } else null
             val tasks = if (summary.taskTimes.isNotEmpty()) {
-                stringResource(R.string.cps_tasks_daily, summary.taskTimes.joinToString(separator))
+                stringResource(R.string.cps_tasks_daily, timesText(summary.taskTimes))
             } else null
             listOfNotNull(signs, tasks).joinToString("\n")
         }

@@ -7,8 +7,6 @@ import android.content.Intent;
 import android.os.Build;
 import android.util.Log;
 
-import java.util.Calendar;
-
 /**
  * 定时任务的**精确触发**通道：AlarmManager.setAlarmClock。
  *
@@ -71,7 +69,7 @@ final class AlarmScheduler {
     /**
      * 排下一次自动任务闹钟。
      *
-     * @param atMillis 绝对触发时刻（毫秒）。调用方用 {@link #nextAt} 算。
+     * @param atMillis {@link AutoTaskScheduler} 计算的绝对触发时刻（毫秒）。
      * @return 实际用上的通道："alarmClock" / "exactIdle" / "window" / ""（未排）
      */
     static String scheduleAuto(Context c, long atMillis) {
@@ -180,19 +178,6 @@ final class AlarmScheduler {
             event(c, "cancelled", "info", "auto_alarm");
         } catch (RuntimeException ignored) {
         }
-    }
-
-    /** 下一次 HH:mm 的绝对毫秒时刻；今天已过就明天。解析口径与 {@link AutoTaskScheduler#nextDelay} 一致。 */
-    static long nextAt(String hhmm) {
-        int[] hm = AutoTaskScheduler.parseHm(hhmm);
-        Calendar now = Calendar.getInstance();
-        Calendar at = (Calendar) now.clone();
-        at.set(Calendar.HOUR_OF_DAY, hm[0]);
-        at.set(Calendar.MINUTE, hm[1]);
-        at.set(Calendar.SECOND, 0);
-        at.set(Calendar.MILLISECOND, 0);
-        if (!at.after(now)) at.add(Calendar.DAY_OF_YEAR, 1);
-        return at.getTimeInMillis();
     }
 
     /** 精确闹钟权限是否已授予（设置页/自检用）。API 30 及以下恒为 true。 */

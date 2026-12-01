@@ -85,6 +85,10 @@
     <string name="cu_auto_time">每日执行时间</string>
     <string name="cu_auto_time_hint">使用设备本地时区</string>
     <string name="cu_auto_choose_time">选择每日时间</string>
+    <string name="cu_auto_random_enabled">允许随机时间执行</string>
+    <string name="cu_auto_random_range">允许随机时间范围</string>
+    <string name="cu_auto_random_minutes">前后 %1$d 分钟</string>
+    <string name="cu_auto_random_time">%1$s 前后 %2$d 分钟内随机</string>
     <string name="cu_auto_sign">自动签到</string>
     <string name="cu_auto_tasks">自动积分任务</string>
     <string name="cu_auto_tasks_hint">任务可能公开发帖、点赞和分享，并按配置删除所发帖子。</string>

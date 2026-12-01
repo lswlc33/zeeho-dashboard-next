@@ -42,6 +42,8 @@ internal data class CouiAutoSnapshot(
     val session: NativeStore.Session,
     val enabled: Boolean,
     val time: String,
+    val randomEnabled: Boolean,
+    val randomRangeMinutes: Int,
     val accounts: List<CouiAutoAccount>,
     val lastAt: Long,
     val lastResult: String,
@@ -223,7 +225,8 @@ internal object CouiUtilityAutomation {
                     valid, valid && entry!!.participating, settings.sign, settings.tasks, settings.content,
                     settings.delete, settings.gap.toString(), if (valid) entry else null)
             }
-            CouiAutoSnapshot(session, NativeStore.autoEnabled(context), NativeStore.autoTime(context), rows,
+            CouiAutoSnapshot(session, NativeStore.autoEnabled(context), NativeStore.autoTime(context),
+                NativeStore.autoRandomEnabled(context), NativeStore.autoRandomRangeMinutes(context), rows,
                 NativeStore.autoLastAt(context), CouiLogReader.safeText(context, NativeStore.autoLastResult(context), state.accounts.map { it.token }))
         }
     }
@@ -233,7 +236,7 @@ internal object CouiUtilityAutomation {
             if (!isCurrent() || !NativeStore.sameAccount(context, baseline.session)) return@synchronized false
             val current = NativeStore.snapshot(context)
             if (current.epoch != baseline.session.epoch || current.vehicleEpoch != baseline.session.vehicleEpoch) return@synchronized false
-            if (NativeStore.autoEnabled(context) != baseline.enabled || NativeStore.autoTime(context) != baseline.time) return@synchronized false
+            if (!matchesSchedule(context, baseline)) return@synchronized false
             require(NativeStore.validTime(draft.time))
             for (before in baseline.accounts) {
                 val target = before.entry ?: continue
@@ -254,12 +257,14 @@ internal object CouiUtilityAutomation {
                         .put("deleteAfterPost", account.deleteAfterPost).put("gapMs", gap)))
             }
             if (!isCurrent() || !NativeStore.sameAccount(context, baseline.session)) return@synchronized false
-            NativeStore.setAuto(context, draft.enabled, draft.time, NativeStore.autoContent(context),
-                NativeStore.autoDelete(context), NativeStore.autoGap(context), NativeStore.autoLastResult(context))
+            NativeStore.setAuto(context, draft.enabled, draft.time, draft.randomEnabled, draft.randomRangeMinutes,
+                NativeStore.autoContent(context), NativeStore.autoDelete(context), NativeStore.autoGap(context), NativeStore.autoLastResult(context))
             // 不使用 ensure/schedule：这两条会补跑今天。这里只安排下一常规时刻。
-            if (draft.enabled && (!baseline.enabled || baseline.time != draft.time)) AutoTaskScheduler.scheduleTomorrow(context)
+            val scheduleChanged = baseline.time != draft.time || baseline.randomEnabled != draft.randomEnabled ||
+                (draft.randomEnabled && baseline.randomRangeMinutes != draft.randomRangeMinutes)
+            if (draft.enabled && (!baseline.enabled || scheduleChanged)) AutoTaskScheduler.scheduleTomorrow(context)
             if (!draft.enabled && baseline.enabled) AutoTaskScheduler.cancel(context)
-            if (NativeStore.autoEnabled(context) != draft.enabled || NativeStore.autoTime(context) != draft.time) return@synchronized false
+            if (!matchesSchedule(context, draft)) return@synchronized false
             draft.accounts.filter { it.available }.all { account ->
                 val actual = NativeStore.autoTaskSettings(context, account.id)
                 actual.sign == account.sign && actual.tasks == account.tasks && actual.content == NativeStore.normalizeAutoContent(account.content) &&
@@ -267,4 +272,9 @@ internal object CouiUtilityAutomation {
             }
         }
     }
+
+    private fun matchesSchedule(context: Context, config: CouiAutoSnapshot): Boolean =
+        NativeStore.autoEnabled(context) == config.enabled && NativeStore.autoTime(context) == config.time &&
+            NativeStore.autoRandomEnabled(context) == config.randomEnabled &&
+            NativeStore.autoRandomRangeMinutes(context) == config.randomRangeMinutes
 }

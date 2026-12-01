@@ -1519,7 +1519,8 @@ public final class MainActivity extends Activity {
                         j.has("alertsTire") ? j.optBoolean("alertsTire") : NativeStore.alertTire(this));
                     if (j.has("enabled") || j.has("time") || j.has("postContent")
                         || j.has("deleteAfterPost") || j.has("gapMs")) {
-                        NativeStore.setAuto(this, enabled, time, content, delete, gap,
+                        NativeStore.setAuto(this, enabled, time, NativeStore.autoRandomEnabled(this),
+                            NativeStore.autoRandomRangeMinutes(this), content, delete, gap,
                             NativeStore.autoLastResult(this));
                     }
                     if (enabled) {
