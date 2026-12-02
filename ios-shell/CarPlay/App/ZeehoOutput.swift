@@ -33,8 +33,8 @@ final class ZeehoOutput {
     typealias TelemetryProvider = @Sendable () -> (telemetry: ZeehoVehicleTelemetry, connected: Bool, boundName: String?)
     typealias FusionOverlayProvider = @Sendable (ReceiverConfiguration.UltraDisplayMode, TimeInterval) -> FusionOverlayState
 
-    static let width = 1024
-    static let height = 600
+    static let width = ZeehoDisplayProfile.standardSize.width
+    static let height = ZeehoDisplayProfile.standardSize.height
     static let defaultFPS = 60
     static let fps = defaultFPS
 
@@ -87,6 +87,7 @@ final class ZeehoOutput {
     }
 
     func start(localAddress: String, targetAddress: String, phone: ZeehoPhoneInfo,
+               profile: ZeehoDisplayProfile,
                targetFPS: Int = ZeehoOutput.defaultFPS,
                keyControlEnabled: Bool = true,
                keyMap: ZeehoKeyMapConfig? = nil,
@@ -109,7 +110,7 @@ final class ZeehoOutput {
             return m
         }()
         let next = Session(queue: queue, altQueue: altQueue, localAddress: localAddress, targetAddress: targetAddress,
-                           phone: phone, targetFPS: targetFPS, keyControlEnabled: keyControlEnabled,
+                           phone: phone, profile: profile, targetFPS: targetFPS, keyControlEnabled: keyControlEnabled,
                            keyMap: resolvedMap,
                            ultraMode: initialMode, telemetryProvider: initialProvider,
                            fusionOverlayProvider: initialFusionProvider,
@@ -418,6 +419,7 @@ final class ZeehoOutput {
         let localAddress: String
         let targetAddress: String
         let phone: ZeehoPhoneInfo
+        let profile: ZeehoDisplayProfile
         let targetFPS: Int
         let keyControlEnabled: Bool
         let translator: ZeehoKeyTranslator
@@ -435,6 +437,7 @@ final class ZeehoOutput {
 
         private var connection: ZeehoConnection?
         private var encoder: H264Encoder?
+        private var outputSize = ZeehoDisplayProfile.standardSize
         private lazy var compositor = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
         private var lastKeyframe = -Double.infinity
         private var encoderCreatedAt = -Double.infinity
@@ -450,7 +453,7 @@ final class ZeehoOutput {
         private let ultraRenderer = ZeehoUltraRenderer()
 
         init(queue: DispatchQueue, altQueue: DispatchQueue, localAddress: String, targetAddress: String,
-             phone: ZeehoPhoneInfo, targetFPS: Int, keyControlEnabled: Bool,
+             phone: ZeehoPhoneInfo, profile: ZeehoDisplayProfile, targetFPS: Int, keyControlEnabled: Bool,
              keyMap: ZeehoKeyMapConfig,
              ultraMode: ReceiverConfiguration.UltraDisplayMode, telemetryProvider: TelemetryProvider?,
              fusionOverlayProvider: FusionOverlayProvider?,
@@ -464,6 +467,7 @@ final class ZeehoOutput {
             self.localAddress = localAddress
             self.targetAddress = targetAddress
             self.phone = phone
+            self.profile = profile
             self.targetFPS = max(15, min(60, targetFPS))
             self.keyControlEnabled = keyControlEnabled
             self.ultraMode = ultraMode
@@ -546,7 +550,7 @@ final class ZeehoOutput {
                     }
                     reportPhase(.connecting)
                     let current = ZeehoConnection(localIP: liveLocalIP ?? localAddress, targetIP: targetAddress,
-                        profile: .zeeho62, phone: phone, onKeyEvent: { [weak self] event in
+                        profile: profile, phone: phone, onKeyEvent: { [weak self] event in
                             self?.handleKeyEvent(event)
                         }, log: onLog)
                     let shouldStart = lock.withLock { () -> Bool in
@@ -557,10 +561,15 @@ final class ZeehoOutput {
                     guard shouldStart else { break }
 
                     do {
-                        try current.start()
+                        let negotiatedSize = try current.start()
                         guard active else {
                             current.close()
                             break
+                        }
+                        if outputSize != negotiatedSize {
+                            encoder?.invalidate()
+                            encoder = nil
+                            outputSize = negotiatedSize
                         }
                         failures = 0
                         report("仪表已连接，等待 CarPlay 画面…")
@@ -648,7 +657,7 @@ final class ZeehoOutput {
                                 case .fusionMap: statusLabel = "正在投屏 · 融合地图仪表 · \(targetFPS) FPS"
                                 case .fullCluster: statusLabel = "正在投屏 · 全屏数字仪表 · \(targetFPS) FPS"
                                 case .overlayBar: statusLabel = "正在投屏 · CarPlay + 悬浮条 · \(targetFPS) FPS"
-                                case .off: statusLabel = "正在投屏 · 1024×600 · \(targetFPS) FPS"
+                                case .off: statusLabel = "正在投屏 · \(outputSize.width)×\(outputSize.height) · \(targetFPS) FPS"
                                 }
                             }
                             guard let result else {
@@ -740,7 +749,7 @@ final class ZeehoOutput {
             do {
                 if encoder == nil {
                     guard now - lastEncoderCreateFailure >= 0.15 else { return nil }
-                    encoder = try H264Encoder(width: ZeehoOutput.width, height: ZeehoOutput.height,
+                    encoder = try H264Encoder(width: outputSize.width, height: outputSize.height,
                                               fps: targetFPS, bitrate: ZeehoOutput.bitrate(forFPS: targetFPS)) { [weak self] result in
                         guard let self else { return }
                         self.lock.withLock { self.encoded = result }
@@ -749,7 +758,10 @@ final class ZeehoOutput {
                     lastKeyframe = -.infinity
                 }
                 guard let encoder else { return nil }
-                try encoder.encode(try fittedImage(image), presentationTime: CMTime(seconds: now, preferredTimescale: 1_000_000),
+                let keepsFullImage = outputSize != ZeehoDisplayProfile.standardSize
+                let frameImage = try fittedImage(image, width: outputSize.width, height: outputSize.height,
+                                                 keepsFullImage: keepsFullImage)
+                try encoder.encode(frameImage, presentationTime: CMTime(seconds: now, preferredTimescale: 1_000_000),
                                    forceKeyframe: forceKeyframe || lastKeyframe == -.infinity)
                 encoder.complete()
                 let result = lock.withLock {
@@ -818,8 +830,8 @@ final class ZeehoOutput {
             return buffer
         }
 
-        private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
-            let width = ZeehoOutput.width, height = ZeehoOutput.height
+        private func fittedImage(_ image: CVPixelBuffer, width: Int = ZeehoOutput.width,
+                                 height: Int = ZeehoOutput.height, keepsFullImage: Bool = false) throws -> CVPixelBuffer {
             if CVPixelBufferGetWidth(image) == width,
                CVPixelBufferGetHeight(image) == height,
                CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA { return image }
@@ -827,16 +839,18 @@ final class ZeehoOutput {
             let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
                                              [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
             guard status == kCVReturnSuccess, let buffer else { throw ConfigurationError("无法分配极核缩放画面（\(status)）") }
-            // Cover fill：铺满 1024×600，裁掉超出部分，避免上下/左右黑边。
             let source = CIImage(cvPixelBuffer: image)
-            let scale = max(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
+            let scaleX = CGFloat(width) / source.extent.width
+            let scaleY = CGFloat(height) / source.extent.height
+            let scale = keepsFullImage ? min(scaleX, scaleY) : max(scaleX, scaleY)
             let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             let positioned = scaled.transformed(by: CGAffineTransform(
                 translationX: (CGFloat(width) - scaled.extent.width) / 2,
                 y: (CGFloat(height) - scaled.extent.height) / 2))
             let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-            compositor.render(positioned.cropped(to: bounds),
-                              to: buffer, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
+            let frame = keepsFullImage ? positioned.composited(over: CIImage(color: .black)) : positioned
+            compositor.render(frame.cropped(to: bounds), to: buffer, bounds: bounds,
+                              colorSpace: CGColorSpaceCreateDeviceRGB())
             return buffer
         }
 

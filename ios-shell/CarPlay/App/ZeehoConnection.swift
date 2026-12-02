@@ -1,10 +1,29 @@
 import Foundation
 
-struct ZeehoDisplayProfile {
-    let width: Int
-    let height: Int
-    /// 实车屏 1024×600；应答编码尺寸用 600 满屏（488/480 为原厂可视区，会上下留黑边）。
-    static let zeeho62 = ZeehoDisplayProfile(width: 1024, height: 600)
+enum ZeehoDisplayProfile: Int, CaseIterable, Sendable {
+    case zeeho62 = 0
+    case zeehoAE4i = 1
+    static let standardSize = (width: 1024, height: 600)
+
+    var title: String {
+        switch self {
+        case .zeeho62: "极核通用 6.2 寸"
+        case .zeehoAE4i: "极核 AE4i Pro+"
+        }
+    }
+
+    func outputSize(width: Int, height: Int) -> (width: Int, height: Int)? {
+        switch self {
+        case .zeeho62:
+            // 480/488 是原厂可视区，按整屏 600 编码可避免上下留黑边。
+            guard width == 1024, [480, 488, 600].contains(height) else { return nil }
+            return Self.standardSize
+        case .zeehoAE4i:
+            guard (1024...2048).contains(width), (480...1080).contains(height),
+                  width >= height, width.isMultiple(of: 2), height.isMultiple(of: 2) else { return nil }
+            return (width, height)
+        }
+    }
 }
 
 struct ZeehoPhoneInfo {
@@ -55,7 +74,7 @@ final class ZeehoConnection: @unchecked Sendable {
     private var reverseControl: ZeehoSocket?
     private var sentH264Prefix = false
     private var mediaStarted = false
-    private var configured = false
+    private var outputSize: (width: Int, height: Int)?
 
     init(localIP: String, targetIP: String, profile: ZeehoDisplayProfile = .zeeho62, phone: ZeehoPhoneInfo,
          ports: ZeehoPorts = .ios, identityProvider: @escaping () throws -> ZeehoIdentity = ZeehoIdentity.load,
@@ -64,7 +83,7 @@ final class ZeehoConnection: @unchecked Sendable {
         self.ports = ports; self.identityProvider = identityProvider; self.onKeyEvent = onKeyEvent; self.log = log
     }
 
-    func start() throws {
+    func start() throws -> (width: Int, height: Int) {
         let loaded = try identityProvider()
         condition.lock(); identity = loaded; condition.unlock()
         // 先全部监听，再请求仪表反向连接；不使用所有网卡的通配地址。
@@ -130,7 +149,9 @@ final class ZeehoConnection: @unchecked Sendable {
                 + "多半是 PC 侧会话已结束或 10930 上不是极核模拟器，看一眼 Soft_Tool 日志面板")
         }
         try checkLocked()
+        guard let outputSize else { throw ZeehoError.protocolFailure("仪表尚未协商媒体尺寸") }
         log("极核 媒体协商完成，等待仪表逐帧请求")
+        return outputSize
     }
 
     /// 连 10930 失败时给出能直接照做的提示（超时多半是没人监听 + 防火墙丢包）。
@@ -303,6 +324,10 @@ final class ZeehoConnection: @unchecked Sendable {
             switch request.command {
             case 0x10000, 0x20000, 0x10740, 0x10040, 0x70000000:
                 break
+            case 0x103b0 where profile == .zeehoAE4i:
+                break
+            case 0x103b1 where profile == .zeehoAE4i:
+                continue
             case 0x10690, 0x10780:
                 // 极核上报 FTP 速率和运行日志，投屏会话只确认收到。
                 break
@@ -440,10 +465,9 @@ final class ZeehoConnection: @unchecked Sendable {
                 guard request.payload.count >= 32 else {
                     throw ZeehoError.protocolFailure("媒体配置载荷不足 32 字节")
                 }
-                let width = request.payload.uint16LE(0)
-                let height = request.payload.uint16LE(2)
-                // 车机可能报告 480/488（原厂可视）或 600（整屏）；编码仍按 profile 回 1024×600 满屏。
-                guard width == 1024 && (height == 480 || height == 488 || height == 600) else {
+                let width = Int(request.payload.uint16LE(0))
+                let height = Int(request.payload.uint16LE(2))
+                guard let size = profile.outputSize(width: width, height: height) else {
                     throw ZeehoError.protocolFailure("仪表媒体尺寸 \(width)×\(height) 与极核配置不符")
                 }
                 let deadline = Date().addingTimeInterval(5)
@@ -470,13 +494,18 @@ final class ZeehoConnection: @unchecked Sendable {
                 }
                 try identity.verify(echoed, huid: huid)
                 payload.appendLE(UInt32(2))
-                payload.appendLE(UInt16(profile.width))
-                payload.appendLE(UInt16(profile.height))
+                payload.appendLE(UInt16(size.width))
+                payload.appendLE(UInt16(size.height))
                 response = 0x11
-                condition.lock(); configured = true; condition.unlock()
-                log("媒体身份回显校验通过，仪表报告 \(width)×\(height)，回应 H.264 / \(profile.width)×\(profile.height)")
+                let matches = condition.withLock {
+                    if let outputSize { return outputSize == size }
+                    outputSize = size
+                    return true
+                }
+                guard matches else { throw ZeehoError.protocolFailure("仪表在同一会话内更改了媒体尺寸") }
+                log("媒体身份回显校验通过，仪表报告 \(width)×\(height)，回应 H.264 / \(size.width)×\(size.height)")
             case 0x70:
-                condition.lock(); let ready = configured; condition.unlock()
+                let ready = condition.withLock { outputSize != nil }
                 guard ready else { throw ZeehoError.protocolFailure("仪表在配置完成前请求媒体启动") }
                 try socket.write(ZeehoProtocol.auxiliary(0x71, token: request.token))
                 condition.lock(); mediaStarted = true; condition.broadcast(); condition.unlock()

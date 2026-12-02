@@ -158,6 +158,22 @@ for (const source of ['Integration.swift','ReceiverViewController.swift','Direct
 }
 assert.ok(bundled.includes('THIRD_PARTY_NOTICES.txt'));
 assert.match(read(ios+'ZeehoCouiApp/ComposeView.swift'),/if #available\(iOS 16\.0, \*\) \{\s*return CarPlayHostController\(\)/);
+const carPlaySource = name => read(ios+'CarPlay/App/'+name+'.swift');
+const zeehoConnection = carPlaySource('ZeehoConnection');
+const zeehoControl = zeehoConnection.split('private func control(')[1].split('private func sendControl(')[0];
+assert.match(zeehoControl, /var payload = Data\(\)\s+switch request\.command/);
+assert.match(zeehoControl, /case 0x103b0 where profile == \.zeehoAE4i:\s+break\s+case 0x103b1 where profile == \.zeehoAE4i:\s+continue/);
+assert.match(zeehoControl, /try replyControl\(socket, request, payload: payload\)/);
+assert.match(zeehoControl, /ZeehoProtocol\.control\(request\.command &\+ 1, identifier: request\.identifier, payload: payload\)/);
+assert.match(carPlaySource('ReceiverConfiguration'), /var zeehoProfile: ZeehoDisplayProfile = \.zeeho62/);
+assert.match(carPlaySource('ReceiverViewController'), /if !LANSimulator\.isActive \{\s+config\.zeehoProfile = ZeehoDisplayProfile\(rawValue: zeehoProfileControl\.selectedSegmentIndex\)/);
+assert.match(carPlaySource('NativeReceiver'), /profile: configuration\.zeehoProfile/);
+const zeehoOutput = carPlaySource('ZeehoOutput');
+assert.match(zeehoOutput, /ZeehoConnection\(localIP:[^\n]*\n\s+profile: profile/);
+assert.match(zeehoConnection, /case \.zeehoAE4i:\s+guard \(1024\.\.\.2048\).*\n\s+width >= height, width\.isMultiple\(of: 2\), height\.isMultiple\(of: 2\) else \{ return nil \}\s+return \(width, height\)/);
+assert.match(zeehoConnection, /payload\.appendLE\(UInt16\(size\.width\)\)\s+payload\.appendLE\(UInt16\(size\.height\)\)/);
+assert.match(zeehoOutput, /let negotiatedSize = try current\.start\(\)[\s\S]*?outputSize = negotiatedSize/);
+assert.match(zeehoOutput, /H264Encoder\(width: outputSize\.width, height: outputSize\.height/);
 const privacy=plist(read(ios+'ZeehoCouiApp/PrivacyInfo.xcprivacy'));
 assert.equal(privacy.NSPrivacyTracking,false); assert.deepEqual(privacy.NSPrivacyTrackingDomains,[]);
 assert.deepEqual(privacy.NSPrivacyAccessedAPITypes,[{NSPrivacyAccessedAPIType:'NSPrivacyAccessedAPICategoryUserDefaults',NSPrivacyAccessedAPITypeReasons:['1C8F.1','CA92.1']}]);

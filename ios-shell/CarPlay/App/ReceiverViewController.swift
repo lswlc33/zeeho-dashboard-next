@@ -93,6 +93,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var statusTileCards: [UIView] = []
 
     // Settings controls
+    private let zeehoProfileControl = ChoiceMenu(items: ZeehoDisplayProfile.allCases.map(\.title))
     private let frameRateControl = ChoiceMenu(items: ReceiverConfiguration.zeehoFPSOptions.map { "\($0) FPS" })
     private let iconSizeControl = ChoiceMenu(items: ReceiverConfiguration.iconSizes.map { "\($0.title)（\($0.widthMM) mm）" })
     private let appearanceControl = ChoiceMenu(items: ReceiverConfiguration.Appearance.allCases.map(\.title))
@@ -1142,6 +1143,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     private func configureDisplay(_ config: inout ReceiverConfiguration) {
         let fps = selectedZeehoFPS
+        if !LANSimulator.isActive {
+            config.zeehoProfile = ZeehoDisplayProfile(rawValue: zeehoProfileControl.selectedSegmentIndex) ?? .zeeho62
+        }
         config.width = ZeehoOutput.width
         config.height = ZeehoOutput.height
         config.maxFPS = max(30, fps)
@@ -2402,6 +2406,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let hasLastBound = WiFiPresetStore.lastBound() != nil
         reconnectWiFiButton.isEnabled = value && (dashboardHosted || hasLastBound)
         reconnectWiFiButton.isHidden = !dashboardHosted && !hasLastBound
+        zeehoProfileControl.isEnabled = value
         frameRateControl.isEnabled = value
         iconSizeControl.isEnabled = value
     }
@@ -2492,6 +2497,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     private func saveDisplaySettings() {
         let defaults = UserDefaults.standard
+        defaults.set(zeehoProfileControl.selectedSegmentIndex, forKey: "zeehoDisplayProfile")
         defaults.set(selectedZeehoFPS, forKey: "zeehoTargetFPS")
         defaults.set(iconWidthMM, forKey: "widthPhysicalMM")
     }
@@ -2755,11 +2761,12 @@ extension ReceiverViewController {
     fileprivate func configureSettingsControls() {
         let defaults = UserDefaults.standard
 
+        zeehoProfileControl.selectedSegmentIndex = ZeehoDisplayProfile(rawValue: defaults.integer(forKey: "zeehoDisplayProfile"))?.rawValue ?? 0
         let savedFPS = defaults.object(forKey: "zeehoTargetFPS") as? Int ?? ZeehoOutput.defaultFPS
         frameRateControl.selectedSegmentIndex = ReceiverConfiguration.zeehoFPSOptions.firstIndex(of: savedFPS) ?? 0
         let savedWidth = defaults.object(forKey: "widthPhysicalMM") as? Int ?? CarPlayInfo.defaultWidthPhysicalMM
         iconSizeControl.selectedSegmentIndex = ReceiverConfiguration.iconSizes.firstIndex { $0.widthMM == savedWidth } ?? 1
-        [frameRateControl, iconSizeControl].forEach {
+        [zeehoProfileControl, frameRateControl, iconSizeControl].forEach {
             $0.addTarget(self, action: #selector(displaySettingChanged), for: .valueChanged)
         }
 
@@ -2903,7 +2910,8 @@ extension ReceiverViewController {
                         self.audioRouteManager.snapshot.summaryText
                     }) { [unowned self] in self.audioRoutePage() }
                 ]),
-                SettingsSection("仪表画面", footer: editingLockedFooter ?? "以 1024×600 H.264 默认直连 \(Self.defaultZeehoAddress) 推流并开启把件旋钮控制；锁屏或后台依赖静音音频与蓝牙后台模式自动保活，请确认系统「锁定时允许 CarPlay」已打开。", [
+                SettingsSection("仪表画面", footer: editingLockedFooter ?? "按所选仪表车型协商 H.264 画面，默认直连 \(Self.defaultZeehoAddress) 推流并开启把件旋钮控制；锁屏或后台依赖静音音频与蓝牙后台模式自动保活，请确认系统「锁定时允许 CarPlay」已打开。", [
+                    .control("仪表车型", icon: ("display", .systemBlue), zeehoProfileControl),
                     .control("投屏帧率", icon: ("gauge.with.dots.needle.67percent", .systemGreen), frameRateControl),
                     .control("CarPlay 图标大小", icon: ("square.grid.2x2.fill", .systemPurple), iconSizeControl),
                     .control("CarPlay 外观", icon: ("circle.lefthalf.filled", .systemBlue), appearanceControl)

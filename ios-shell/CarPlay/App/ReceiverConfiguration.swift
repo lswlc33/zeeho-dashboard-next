@@ -22,6 +22,7 @@ struct ReceiverConfiguration {
     /// 会话请求里省略无线网络组，避免空 SSID 触发「数据格式错误」。
     var skipsWiFiJoin = false
     var zeehoAddress: String? = "192.168.0.1"
+    var zeehoProfile: ZeehoDisplayProfile = .zeeho62
     var zeehoPhoneInfo: ZeehoPhoneInfo?
     var zeehoKeyControlEnabled = true
     var zeehoCustomLeftDoubleTapAction: ZeehoCustomLeftDoubleTapAction = .playPause

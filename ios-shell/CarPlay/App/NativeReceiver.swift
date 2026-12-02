@@ -166,6 +166,7 @@ final class NativeReceiver {
             return host.isActive ? host.currentFrame() : nil
         }
         zeeho.start(localAddress: configuration.address, targetAddress: target, phone: phone,
+            profile: configuration.zeehoProfile,
             targetFPS: configuration.zeehoFPS,
             keyControlEnabled: configuration.zeehoKeyControlEnabled,
             keyMap: configuration.zeehoKeyMap,
