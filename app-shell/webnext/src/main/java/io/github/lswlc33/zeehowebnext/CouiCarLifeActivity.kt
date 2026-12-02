@@ -13,17 +13,22 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -31,21 +36,35 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.carwithin.CarLifeKeyAction
+import com.example.carwithin.CarLifeKeyBinding
 import com.example.carwithin.DisplayArea
 import com.example.carwithin.ProjectionService
 import com.example.carwithin.ProjectionState
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.DropdownDefaults
+import io.github.suqi8.coui.kmp.basic.DropdownEntry
+import io.github.suqi8.coui.kmp.basic.DropdownItem
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
+import io.github.suqi8.coui.kmp.popup.OverlayDropdownPopup
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.SliderPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
@@ -77,8 +96,23 @@ class CouiCarLifeActivity : ComponentActivity() {
             )) {
                 val service = projection
                 val state = service?.state?.collectAsState()?.value ?: ProjectionState()
-                CouiPage(title = stringResource(R.string.cl_title), onBack = ::finish) {
+                var settingsOpen by rememberSaveable { mutableStateOf(false) }
+                BackHandler(settingsOpen) { settingsOpen = false }
+                CouiPage(
+                    title = stringResource(if (settingsOpen) R.string.cl_keys_settings else R.string.cl_title),
+                    onBack = { if (settingsOpen) settingsOpen = false else finish() },
+                    actions = {
+                        if (!settingsOpen) IconButton(onClick = { settingsOpen = true }) {
+                            Icon(CouiMaterialSymbols.Settings, stringResource(R.string.cl_keys_settings),
+                                Modifier.size(20.dp), tint = COUITheme.colorScheme.labelPrimary)
+                        }
+                    },
+                ) {
                     if (service == null) return@CouiPage
+                    if (settingsOpen) {
+                        item(key = "projection-settings") { CarLifeSettings(service, state) }
+                        return@CouiPage
+                    }
                     item(key = "connection") {
                         PreferenceCategory(title = stringResource(R.string.cl_instrument))
                         Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -122,16 +156,6 @@ class CouiCarLifeActivity : ComponentActivity() {
                                         onClick = { service.startOutput(true) },
                                     )
                                 }
-                                item {
-                                    val rates = listOf(20, 25, 30)
-                                    OverlayDropdownPreference(
-                                        title = stringResource(R.string.cl_fps),
-                                        items = rates.map { stringResource(R.string.cl_fps_value, it) },
-                                        selectedIndex = rates.indexOf(state.fps),
-                                        enabled = !state.carLifeRunning && !state.outputRunning,
-                                        onSelectedIndexChange = { service.selectFps(rates[it]) },
-                                    )
-                                }
                             }
                         }
                     }
@@ -170,6 +194,88 @@ class CouiCarLifeActivity : ComponentActivity() {
         if (bound) unbindService(connection)
         super.onDestroy()
     }
+}
+
+@Composable
+private fun CarLifeSettings(service: ProjectionService, state: ProjectionState) {
+    Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        CardListGroup {
+            item {
+                CarLifeChoice(
+                    stringResource(R.string.cl_fps), stringResource(R.string.cl_fps_value, state.fps),
+                    !state.carLifeRunning && !state.outputRunning, stringResource(R.string.cl_keys_rate_help),
+                    listOf(20, 25, 30, 60).map { rate ->
+                        DropdownItem(text = stringResource(R.string.cl_fps_value, rate),
+                            selected = state.fps == rate, enabled = rate != 60 || state.highRateSupported, onClick = { service.selectFps(rate) })
+                    },
+                )
+            }
+        }
+    }
+    PreferenceCategory(title = stringResource(R.string.cl_keys_group))
+    Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        CardListGroup {
+            item {
+                BasicComponent(title = stringResource(R.string.cl_keys_exit),
+                    summary = stringResource(R.string.cl_keys_exit_fixed))
+            }
+            CarLifeKeyBinding.entries.forEach { binding ->
+                item {
+                    val selected = state.keyActions[binding] ?: binding.defaultAction
+                    CarLifeChoice(
+                        stringResource(binding.label), stringResource(selected.label), true, null,
+                        CarLifeKeyAction.entries.map { action ->
+                            DropdownItem(text = stringResource(action.label),
+                                selected = selected == action, onClick = { service.selectKeyAction(binding, action) })
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarLifeChoice(title: String, value: String, enabled: Boolean, summary: String?, items: List<DropdownItem>) {
+    var expanded by remember(enabled) { mutableStateOf(false) }
+    val colors = COUITheme.colorScheme
+    val thumbColor = if (enabled) colors.primary else colors.labelTertiary
+    BasicComponent(
+        title = title,
+        summary = summary,
+        enabled = enabled,
+        onClick = { expanded = true },
+        endActions = {
+            Box {
+                Row(
+                    modifier = Modifier.background(thumbColor.copy(alpha = if (expanded) 0.18f else 0.10f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(value, color = thumbColor,
+                        style = COUITheme.textStyles.bodyM, fontWeight = FontWeight.SemiBold)
+                    Icon(COUIIcons.ExpandMore, null, Modifier.size(16.dp).rotate(if (expanded) 180f else 0f), tint = thumbColor)
+                }
+                CouiOverlayLifetime {
+                    OverlayDropdownPopup(
+                        entry = DropdownEntry(items = items),
+                        show = expanded,
+                        onDismiss = { expanded = false },
+                        onDismissFinished = {},
+                        maxHeight = null,
+                        dropdownColors = DropdownDefaults.dropdownColors(
+                            selectedContentColor = colors.labelPrimary,
+                            selectedContainerColor = colors.primary.copy(alpha = 0.13f),
+                            selectedIndicatorColor = colors.primary,
+                        ),
+                        renderInRootScaffold = true,
+                        collapseOnSelection = true,
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable

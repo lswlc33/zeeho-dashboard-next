@@ -74,6 +74,8 @@ final class NativeReceiver {
     private let zeeho = ZeehoOutput()
     private let fusionController = FusionDashboardController()
     private var audioRouteManager: AudioRouteManager?
+    var onZeehoHighRate: ((String, Bool) -> Void)?
+    var onZeehoExit: (() -> Void)?
     var onZeehoState: ((String) -> Void)?
     var onZeehoPhase: ((ZeehoStreamPhase) -> Void)?
     var onLog: ((String) -> Void)?
@@ -165,6 +167,7 @@ final class NativeReceiver {
             let host = AppScreenHost.shared
             return host.isActive ? host.currentFrame() : nil
         }
+        let run = generation
         zeeho.start(localAddress: configuration.address, targetAddress: target, phone: phone,
             profile: configuration.zeehoProfile,
             targetFPS: configuration.zeehoFPS,
@@ -176,7 +179,20 @@ final class NativeReceiver {
             onLog: { [weak self] in self?.log($0) },
             requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: "极核解码恢复") },
             requestAltKeyframe: { [weak self] in self?.requestAltKeyFrame(reason: "极核副屏解码恢复") },
-            onControl: { [weak self] in self?.press($0) })
+            onControl: { [weak self] in self?.press($0) },
+            onExit: { [weak self] in
+                guard let self else { return }
+                self.queue.async { [weak self] in
+                    guard let self, self.generation == run else { return }
+                    DispatchQueue.main.async { [weak self] in self?.onZeehoExit?() }
+                }
+            },
+            onHighRate: { [weak self] supported in
+                self?.queue.async { [weak self] in
+                    guard let self, self.generation == run else { return }
+                    self.onZeehoHighRate?(configuration.address, supported)
+                }
+            })
         log("无本机渲染模式：请求 \(configuration.width)×\(configuration.height) @ \(configuration.maxFPS) FPS \(configuration.videoCodec.displayName)（极核 \(configuration.zeehoFPS) FPS）；音频走 iPhone/蓝牙")
     }
 

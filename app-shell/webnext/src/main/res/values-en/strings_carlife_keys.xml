@@ -1,0 +1,24 @@
+<resources>
+    <string name="cl_keys_settings">Settings</string>
+    <string name="cl_keys_group">Handlebar controls</string>
+    <string name="cl_keys_exit">Hold BACK</string>
+    <string name="cl_keys_exit_fixed">Exit CarLife · fixed</string>
+    <string name="cl_keys_up">Up</string>
+    <string name="cl_keys_down">Down</string>
+    <string name="cl_keys_set">SET</string>
+    <string name="cl_keys_back">Tap BACK</string>
+    <string name="cl_keys_star_tap">* tap</string>
+    <string name="cl_keys_star_double">* double tap</string>
+    <string name="cl_keys_star_hold">* hold</string>
+    <string name="cl_keys_action_none">None</string>
+    <string name="cl_keys_action_up">Rotary up</string>
+    <string name="cl_keys_action_down">Rotary down</string>
+    <string name="cl_keys_action_select">Select</string>
+    <string name="cl_keys_action_back">Back</string>
+    <string name="cl_keys_action_home">Home</string>
+    <string name="cl_keys_action_play_pause">Play / pause</string>
+    <string name="cl_keys_action_voice">Voice assistant</string>
+    <string name="cl_keys_action_previous">Previous track</string>
+    <string name="cl_keys_action_next">Next track</string>
+    <string name="cl_keys_rate_help">With 60 FPS selected, compatible Zeeho firmware enables 6 Mib/s. Other Zeeho firmware uses 25 FPS.</string>
+</resources>

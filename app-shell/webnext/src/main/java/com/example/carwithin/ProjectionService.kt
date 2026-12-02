@@ -35,6 +35,8 @@ internal data class ProjectionState(
     val outputRunning: Boolean = false,
     val testPattern: Boolean = false,
     val fps: Int = 20,
+    val highRateSupported: Boolean = false,
+    val keyActions: Map<CarLifeKeyBinding, CarLifeKeyAction> = emptyMap(),
     val model: InstrumentModel = InstrumentModel.ZEEHO,
     val displayArea: DisplayArea = DisplayArea.FULL,
     val logs: List<String> = emptyList(),
@@ -60,6 +62,29 @@ class ProjectionService : Service() {
     private var autoOutput = false
     private val settings by lazy { getSharedPreferences("projection", MODE_PRIVATE) }
 
+    private val keys = CarLifeKeys({ task, delay -> main.postDelayed(task, delay) }, main::removeCallbacks, { binding ->
+        state.value.keyActions[binding] ?: binding.defaultAction
+    }, { action ->
+        val session = source
+        if (session != null && action != CarLifeKeyAction.NONE) {
+            if (action == CarLifeKeyAction.PLAY_PAUSE) {
+                val audio = getSystemService(android.media.AudioManager::class.java)
+                val code = android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                audio?.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+                audio?.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+            } else {
+                session.link.hardKey(action.wireCode)
+            }
+        }
+    }, {
+        if (source == null) pauseOutput() else stopCarLife()
+    })
+
+    internal fun selectKeyAction(binding: CarLifeKeyBinding, action: CarLifeKeyAction) {
+        settings.edit().putString("key_" + binding.name, action.name).apply()
+        mutableState.update { it.copy(keyActions = it.keyActions + (binding to action)) }
+    }
+
     override fun onCreate() {
         super.onCreate()
 
@@ -68,13 +93,20 @@ class ProjectionService : Service() {
             settings.getInt("zeeho_area_top", 0), settings.getInt("zeeho_area_bottom", 0))
         mutableState.update {
             it.copy(fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
+                keyActions = CarLifeKeyBinding.entries.associateWith { binding ->
+                    val saved = settings.getString("key_" + binding.name, null)
+                    CarLifeKeyAction.entries.firstOrNull { action -> action.name == saved } ?: binding.defaultAction
+                },
                 displayArea = savedArea.takeIf { area -> area.validFor(profile.width(), profile.height()) } ?: DisplayArea.FULL)
         }
         p2p = P2pController(this, object : P2pController.Listener {
             override fun log(message: String) = record(message)
             override fun peers(peers: List<WifiP2pDevice>) = mutableState.update { it.copy(peers = peers) }
             override fun route(next: P2pController.Route?) {
-                if (next != route) stopOutput()
+                if (next != route) {
+                    stopOutput()
+                    mutableState.update { it.copy(highRateSupported = false, fps = if (it.fps == 60) 30 else it.fps) }
+                }
                 route = next
                 mutableState.update { it.copy(
                     connected = next != null,
@@ -127,7 +159,8 @@ class ProjectionService : Service() {
     internal fun disconnect() = p2p.disconnect()
 
     internal fun selectFps(fps: Int) {
-        if (source != null || output != null || fps !in listOf(20, 25, 30)) return
+        if (source != null || output != null || fps !in listOf(20, 25, 30, 60)) return
+        if (fps == 60 && !state.value.highRateSupported) return
         mutableState.update { it.copy(fps = fps) }
         settings.edit().putInt("fps", fps).apply()
     }
@@ -205,6 +238,20 @@ class ProjectionService : Service() {
         var failed: String? = null
         session = InstrumentOutput(
             this, target, settings.model.profile, settings.displayArea, if (testPattern) null else preview,
+            requestedFps = settings.fps,
+            onKey = { code, type ->
+                val now = SystemClock.uptimeMillis()
+                main.post { if (output === session) keys.handle(code, type, now) }
+            },
+            onHighRate = { supported ->
+                main.post {
+                    if (output === session && route == target) {
+                        mutableState.update {
+                            it.copy(highRateSupported = supported, fps = if (!supported && it.fps == 60) 30 else it.fps)
+                        }
+                    }
+                }
+            },
             onStatus = { status ->
                 main.post {
                     if (output === session) mutableState.update { it.copy(output = status) }
@@ -242,6 +289,7 @@ class ProjectionService : Service() {
     private fun stopOutput(message: String = "投屏已停止") {
         val session = output ?: return
         output = null
+        keys.reset()
         session.stop()
         source?.enableInstrument(false)
         mutableState.update { it.copy(outputRunning = false, testPattern = false, output = message) }

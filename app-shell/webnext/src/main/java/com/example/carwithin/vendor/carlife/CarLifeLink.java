@@ -106,6 +106,7 @@ public final class CarLifeLink {
 
     // 数据面
     static final int MSG_VIDEO_FRAME = 131073;         // 0x20001
+    static final int MSG_TOUCH_HARD_KEY = 0x00068008;
     static final int MSG_TOUCH_DOWN = 425986;
     static final int MSG_TOUCH_UP = 425987;
     static final int MSG_TOUCH_MOVE = 425988;
@@ -667,6 +668,16 @@ public final class CarLifeLink {
         return true;
     }
 
+    public void hardKey(int keyCode) {
+        if (!running || closed || !videoStarted) return;
+        synchronized (touchQueue) {
+            if (touchQueue.size() >= 16) return;
+            touchQueue.add(new int[]{MSG_TOUCH_HARD_KEY, keyCode});
+            ensureTouchThread();
+            touchQueue.notifyAll();
+        }
+    }
+
     private void ensureTouchThread() {
         if (touchThreadStarted) {
             return;
@@ -686,7 +697,9 @@ public final class CarLifeLink {
                     cmd = touchQueue.poll();
                 }
                 try {
-                    byte[] body = new Proto.Writer().int32(1, cmd[1]).int32(2, cmd[2]).toByteArray();
+                    Proto.Writer message = new Proto.Writer().int32(1, cmd[1]);
+                    if (cmd[0] != MSG_TOUCH_HARD_KEY) message.int32(2, cmd[2]);
+                    byte[] body = message.toByteArray();
                     byte[] wire = encryptionOn ? aesOrThrow(Cipher.ENCRYPT_MODE, body) : body;
                     writeFrame(Channel.TOUCH, cmd[0], wire);
                 } catch (Exception e) {

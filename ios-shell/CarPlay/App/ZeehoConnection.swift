@@ -74,6 +74,7 @@ final class ZeehoConnection: @unchecked Sendable {
     private var reverseControl: ZeehoSocket?
     private var sentH264Prefix = false
     private var mediaStarted = false
+    private var enhancedVideo = false
     private var outputSize: (width: Int, height: Int)?
 
     init(localIP: String, targetIP: String, profile: ZeehoDisplayProfile = .zeeho62, phone: ZeehoPhoneInfo,
@@ -83,7 +84,7 @@ final class ZeehoConnection: @unchecked Sendable {
         self.ports = ports; self.identityProvider = identityProvider; self.onKeyEvent = onKeyEvent; self.log = log
     }
 
-    func start() throws -> (width: Int, height: Int) {
+    func start() throws -> (width: Int, height: Int, enhancedVideo: Bool) {
         let loaded = try identityProvider()
         condition.lock(); identity = loaded; condition.unlock()
         // 先全部监听，再请求仪表反向连接；不使用所有网卡的通配地址。
@@ -151,7 +152,7 @@ final class ZeehoConnection: @unchecked Sendable {
         try checkLocked()
         guard let outputSize else { throw ZeehoError.protocolFailure("仪表尚未协商媒体尺寸") }
         log("极核 媒体协商完成，等待仪表逐帧请求")
-        return outputSize
+        return (outputSize.width, outputSize.height, enhancedVideo)
     }
 
     /// 连 10930 失败时给出能直接照做的提示（超时多半是没人监听 + 防火墙丢包）。
@@ -497,9 +498,12 @@ final class ZeehoConnection: @unchecked Sendable {
                 payload.appendLE(UInt16(size.width))
                 payload.appendLE(UInt16(size.height))
                 response = 0x11
+                let enhanced = request.payload.uint32LE(4) == 60 && request.payload.uint32LE(8) == 2
+                    && request.payload.uint32LE(20) == 6_291_456
                 let matches = condition.withLock {
-                    if let outputSize { return outputSize == size }
+                    if let outputSize { return outputSize == size && enhancedVideo == enhanced }
                     outputSize = size
+                    enhancedVideo = enhanced
                     return true
                 }
                 guard matches else { throw ZeehoError.protocolFailure("仪表在同一会话内更改了媒体尺寸") }

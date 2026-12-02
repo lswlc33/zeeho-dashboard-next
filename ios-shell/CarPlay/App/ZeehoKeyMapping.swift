@@ -4,6 +4,11 @@ enum ZeehoKeyEvent: Equatable {
     case pxcButton(code: Int, type: Int)
     case systemKey(keyValue: Int16)
     case switchFront
+
+    var isBackHoldInput: Bool {
+        if case let .pxcButton(code, _) = self { return code == 0x0414 || code == 0x1020 }
+        return false
+    }
 }
 
 enum ZeehoCustomLeftDoubleTapAction: Int, CaseIterable {
@@ -174,6 +179,10 @@ final class ZeehoKeyTranslator: @unchecked Sendable {
     private let echoWindow: TimeInterval
     private let onControl: ((CarPlayControl) -> Void)?
     private let onLog: ((String) -> Void)?
+    private let onExit: (() -> Void)?
+    private let keyControlEnabled: Bool
+    private var backHeld = false
+    private var backHoldWork: DispatchWorkItem?
 
     private var pendingSystemKeyEcho: (key: Int16, at: TimeInterval)?
     private var pendingSwitchFrontEcho: TimeInterval?
@@ -198,11 +207,15 @@ final class ZeehoKeyTranslator: @unchecked Sendable {
     init(keyMap: ZeehoKeyMapConfig = .defaults,
          echoWindow: TimeInterval = 0.55,
          onControl: ((CarPlayControl) -> Void)? = nil,
-         onLog: ((String) -> Void)? = nil) {
+         onLog: ((String) -> Void)? = nil,
+         onExit: (() -> Void)? = nil,
+         keyControlEnabled: Bool = true) {
         self.keyMap = keyMap
         self.echoWindow = echoWindow
         self.onControl = onControl
         self.onLog = onLog
+        self.onExit = onExit
+        self.keyControlEnabled = keyControlEnabled
     }
 
     convenience init(doubleTapAction: ZeehoCustomLeftDoubleTapAction,
@@ -233,6 +246,7 @@ final class ZeehoKeyTranslator: @unchecked Sendable {
     }
 
     deinit {
+        backHoldWork?.cancel()
         repeatTimer?.cancel()
         repeatTimer = nil
         customLeftLongWork?.cancel()
@@ -242,6 +256,9 @@ final class ZeehoKeyTranslator: @unchecked Sendable {
     }
 
     private func resetState() {
+        backHoldWork?.cancel()
+        backHoldWork = nil
+        backHeld = false
         stopRepeatTimer()
         customLeftDown = false
         customLeftLongFired = false
@@ -259,6 +276,7 @@ final class ZeehoKeyTranslator: @unchecked Sendable {
             handlePXCButton(code: code, type: type)
 
         case let .systemKey(keyValue):
+            if keyValue == 0x0414 && backHeld { return }
             let hexValue = String(format: "0x%04X", UInt16(bitPattern: keyValue))
             if let pending = pendingSystemKeyEcho,
                pending.key == keyValue,
@@ -288,6 +306,26 @@ final class ZeehoKeyTranslator: @unchecked Sendable {
     }
 
     private func handlePXCButton(code: Int, type: Int) {
+        if code == 0x0414 || code == 0x1020 {
+            if type == 0, backHeld {
+                backHeld = false
+                if let work = backHoldWork {
+                    work.cancel()
+                    backHoldWork = nil
+                    if keyControlEnabled, let control = keyMap.backAction.control { onControl?(control) }
+                }
+            } else if (type == 1 || type == 2), !backHeld {
+                backHeld = true
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.backHoldWork = nil
+                    self.onExit?()
+                }
+                backHoldWork = work
+                queue.asyncAfter(deadline: .now() + 0.6, execute: work)
+            }
+            return
+        }
         if code == 0x1030 {
             handleCustomLeftButton(type: type)
             return
@@ -453,10 +491,6 @@ final class ZeehoKeyTranslator: @unchecked Sendable {
         case 0x1070: keyMap.setAction.control
         case 0x1060: .select
         case 0x1010, 0x1040, 0x1080: .home
-        case 0x1020: .back
-        // 真机的 BACK / HOME 走 0x20 系统键帧；局域网模拟器把 0x0414 / 0x0412 当 PXC 按键发，
-        // 这里同样接住，否则模拟器上返回键毫无反应。
-        case 0x0414: keyMap.backAction.control
         case 0x0412: .home
         case 0x1041: .next
         case 0x1042: .previous

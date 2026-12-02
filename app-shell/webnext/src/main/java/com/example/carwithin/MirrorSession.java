@@ -10,7 +10,11 @@ import java.util.*;
 import java.util.concurrent.locks.LockSupport;
 
 public final class MirrorSession {
-    public interface Listener {void log(String message);void stats(String message);void finished();}
+    public interface Listener {void log(String message);void stats(String message);void finished();
+        default void highRateSupported(boolean supported) {}
+        default int requestedFps() { return 25; }
+        default void key(int code, int type) {}
+    }
     public interface FrameSource {
         boolean draw(Canvas canvas, Paint paint, int frame);
         default long freshFrames() { return -1; }
@@ -68,9 +72,14 @@ public final class MirrorSession {
         long[] packets={0},bytes={0};int frames=0,replies=0,counter=0;long lastReply=0;
         try {
             if(stopped)return;
+            StreamProfile profile = this.profile;
             boolean self=route==null;
-            if(pxc!=null)pxc.start();
-            else if(!self) {
+            if(pxc!=null) {
+                pxc.start();
+                listener.highRateSupported(pxc.supportsHighRate());
+                profile = pxc.negotiatedProfile(listener.requestedFps());
+                listener.log("极核 H.264 输出目标："+profile.fps()+" FPS · "+profile.bitrate()+" bit/s");
+            } else if(!self) {
                 video=socket(5012);control=socket(5013);
                 listener.log("UDP 已绑定 "+route.local().getHostAddress()+":5012/5013 → "+route.remote().getHostAddress()+
                     (route.network()==null?"（P2P 本地地址绑定）":"（P2P Network 绑定）"));
@@ -140,6 +149,7 @@ public final class MirrorSession {
             byte[] csd=new byte[0];ByteArrayOutputStream partial=new ByteArrayOutputStream();
             long partialPts=-1;boolean partialKey=false;int submitted=0;
             long began=SystemClock.elapsedRealtime(),nextFrame=began,nextBeat=began+1000,nextSync=began+500,nextStats=began+1000,firstPts=-1,lastSubmittedAt=-1;
+            if (profile.fps() == 60) nextFrame = FramePacing.nextDeadline(began, began, 60);
             Map<Integer,Long> probes=new LinkedHashMap<>();
             long lastStatsAt=began,lastSourceFrames=0,lastEncodedFrames=0,sourceFrames=0;
             record Pending(long captured,long ready,long drawStarted,long queued,boolean fresh) {}

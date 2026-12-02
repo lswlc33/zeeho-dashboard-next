@@ -29,6 +29,15 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile jpeg43(){return new StreamProfile(480,272,10,1500000,0,Scale.FIT,Codec.JPEG,80);}
     public static StreamProfile tailing43(){return new StreamProfile(480,272,20,1500000,0,Scale.FIT,Codec.JPEG,80,Transport.TAILING_TCP);}
     public static StreamProfile zeeho62(){return new StreamProfile(1024,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
+    boolean supportsZeehoHighRate(byte[] configuration) {
+        if (transport != Transport.ZEEHO_TCP || configuration == null || configuration.length < 32) return false;
+        var fields = java.nio.ByteBuffer.wrap(configuration).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        return fields.getInt(4) == 60 && fields.getInt(8) == 2 && fields.getInt(20) == 6_291_456;
+    }
+    public StreamProfile forZeehoCapture(byte[] configuration, int requestedFps) {
+        if (requestedFps != 60 || !supportsZeehoHighRate(configuration)) return this;
+        return new StreamProfile(width, height, 60, 6_291_456, rotation, scale, codec, jpegQuality, transport);
+    }
     public String label(){return transport==Transport.ZEEHO_TCP?"极核 6.2 寸 H.264 / TCP":transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
     public String encode(){return width+","+height+","+fps+","+bitrate+","+rotation+","+scale.ordinal()+","+codec.ordinal()+","+jpegQuality+","+transport.ordinal();}
     public static StreamProfile decode(String text) {
@@ -51,8 +60,8 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         if(transport==Transport.TAILING_TCP && codec!=Codec.JPEG)throw new IllegalArgumentException("台铃TCP模式仅支持JPEG");
         if(width<64||height<64||width>1920||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
             throw new IllegalArgumentException("宽高须为64–1920之间的偶数，总像素不超过1920×1080");
-        if(fps<5||fps>30||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)
-            throw new IllegalArgumentException("帧率5–30，码率250–8000kbps，旋转0/90/180/270度");
+        if(fps<5||fps>(transport==Transport.ZEEHO_TCP?60:30)||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)
+            throw new IllegalArgumentException("帧率超出此车型支持范围，码率250–8000kbps，旋转0/90/180/270度");
     }
     /** Output placement in display coordinates, independent of Android so scaling can be tested. */
     public float[] rect(int sourceWidth,int sourceHeight) {

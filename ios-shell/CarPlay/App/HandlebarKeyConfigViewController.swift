@@ -605,6 +605,7 @@ final class HandlebarKeyConfigViewController: UIViewController {
         header.spacing = 2
         inspectorStack.addArrangedSubview(header)
         inspectorStack.addArrangedSubview(makeHairline())
+        inspectorStack.addArrangedSubview(makeFootnote("长按 BACK 退出 CarPlay · 固定操作"))
 
         switch key {
         case .customStar:

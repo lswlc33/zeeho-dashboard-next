@@ -1,0 +1,24 @@
+<resources>
+    <string name="cl_keys_settings">设置</string>
+    <string name="cl_keys_group">把件按键配置</string>
+    <string name="cl_keys_exit">长按 BACK</string>
+    <string name="cl_keys_exit_fixed">退出 CarLife · 固定操作</string>
+    <string name="cl_keys_up">上</string>
+    <string name="cl_keys_down">下</string>
+    <string name="cl_keys_set">SET</string>
+    <string name="cl_keys_back">BACK 短按</string>
+    <string name="cl_keys_star_tap">* 短按</string>
+    <string name="cl_keys_star_double">* 双击</string>
+    <string name="cl_keys_star_hold">* 长按</string>
+    <string name="cl_keys_action_none">无动作</string>
+    <string name="cl_keys_action_up">旋钮上移</string>
+    <string name="cl_keys_action_down">旋钮下移</string>
+    <string name="cl_keys_action_select">确认</string>
+    <string name="cl_keys_action_back">返回</string>
+    <string name="cl_keys_action_home">主页</string>
+    <string name="cl_keys_action_play_pause">播放 / 暂停</string>
+    <string name="cl_keys_action_voice">语音助手</string>
+    <string name="cl_keys_action_previous">上一曲</string>
+    <string name="cl_keys_action_next">下一曲</string>
+    <string name="cl_keys_rate_help">选择 60 FPS 后，极核仪表握手确认支持时启用 6 Mib/s 高码率，否则按 25 FPS 输出。</string>
+</resources>

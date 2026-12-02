@@ -86,6 +86,9 @@ internal class InstrumentOutput(
     profile: StreamProfile,
     margins: DisplayArea,
     preview: VideoPreview?,
+    requestedFps: Int,
+    onKey: (Int, Int) -> Unit,
+    onHighRate: (Boolean) -> Unit,
     onStatus: (String) -> Unit,
     onLog: (String) -> Unit,
     onFinished: () -> Unit,
@@ -110,6 +113,9 @@ internal class InstrumentOutput(
         }
         override fun stats(message: String) = onStatus(message)
         override fun finished() = onFinished()
+        override fun highRateSupported(supported: Boolean) = onHighRate(supported)
+        override fun requestedFps() = requestedFps
+        override fun key(code: Int, type: Int) = onKey(code, type)
     })
 
     fun run() = session.run()

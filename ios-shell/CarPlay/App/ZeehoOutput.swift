@@ -35,7 +35,7 @@ final class ZeehoOutput {
 
     static let width = ZeehoDisplayProfile.standardSize.width
     static let height = ZeehoDisplayProfile.standardSize.height
-    static let defaultFPS = 60
+    static let defaultFPS = 30
     static let fps = defaultFPS
 
     static func bitrate(forFPS fps: Int) -> Int {
@@ -96,7 +96,9 @@ final class ZeehoOutput {
                onLog: @escaping (String) -> Void,
                requestKeyframe: @escaping () -> Void,
                requestAltKeyframe: @escaping () -> Void = {},
-               onControl: ((CarPlayControl) -> Void)? = nil) {
+               onControl: ((CarPlayControl) -> Void)? = nil,
+               onExit: (() -> Void)? = nil,
+               onHighRate: ((Bool) -> Void)? = nil) {
         stop()
         let (initialMode, initialProvider, initialFusionProvider, storedMap, initialAppProvider) = configLock.withLock {
             if let keyMap { self.keyMap = keyMap }
@@ -116,7 +118,7 @@ final class ZeehoOutput {
                            fusionOverlayProvider: initialFusionProvider,
                            onState: onState, onPhase: onPhase, onLog: onLog,
                            requestKeyframe: requestKeyframe, requestAltKeyframe: requestAltKeyframe,
-                           onControl: onControl)
+                           onControl: onControl, onExit: onExit, onHighRate: onHighRate)
         session = next
         next.setAppScreenProvider(initialAppProvider)
         next.start()
@@ -420,7 +422,10 @@ final class ZeehoOutput {
         let targetAddress: String
         let phone: ZeehoPhoneInfo
         let profile: ZeehoDisplayProfile
-        let targetFPS: Int
+        private let requestedFPS: Int
+        private var targetFPS: Int
+        private let onHighRate: ((Bool) -> Void)?
+        private var outputBitrate = 0
         let keyControlEnabled: Bool
         let translator: ZeehoKeyTranslator
         let onState: (String) -> Void
@@ -461,14 +466,18 @@ final class ZeehoOutput {
              onLog: @escaping (String) -> Void,
              requestKeyframe: @escaping () -> Void,
              requestAltKeyframe: @escaping () -> Void,
-             onControl: ((CarPlayControl) -> Void)?) {
+             onControl: ((CarPlayControl) -> Void)?,
+             onExit: (() -> Void)?, onHighRate: ((Bool) -> Void)?) {
             self.queue = queue
             self.altQueue = altQueue
             self.localAddress = localAddress
             self.targetAddress = targetAddress
             self.phone = phone
             self.profile = profile
-            self.targetFPS = max(15, min(60, targetFPS))
+            let fps = max(15, min(60, targetFPS))
+            self.requestedFPS = fps
+            self.targetFPS = fps
+            self.onHighRate = onHighRate
             self.keyControlEnabled = keyControlEnabled
             self.ultraMode = ultraMode
             self.telemetryProvider = telemetryProvider
@@ -482,7 +491,9 @@ final class ZeehoOutput {
             self.translator = ZeehoKeyTranslator(
                 keyMap: keyMap,
                 onControl: { control in onControl?(control) },
-                onLog: onLog
+                onLog: onLog,
+                onExit: onExit,
+                keyControlEnabled: keyControlEnabled
             )
             applyDecodingPolicy(for: ultraMode)
         }
@@ -524,7 +535,7 @@ final class ZeehoOutput {
 
         private func handleKeyEvent(_ event: ZeehoKeyEvent) {
             guard active else { return }
-            guard keyControlEnabled else {
+            guard keyControlEnabled || event.isBackHoldInput else {
                 onLog("收到极核把件按键事件，当前已关闭把件控制转发")
                 return
             }
@@ -561,17 +572,24 @@ final class ZeehoOutput {
                     guard shouldStart else { break }
 
                     do {
-                        let negotiatedSize = try current.start()
+                        let negotiated = try current.start()
+                        let negotiatedSize = (width: negotiated.width, height: negotiated.height)
                         guard active else {
                             current.close()
                             break
                         }
-                        if outputSize != negotiatedSize {
+                        onHighRate?(negotiated.enhancedVideo)
+                        let fps = requestedFPS == 60 && !negotiated.enhancedVideo ? ZeehoOutput.defaultFPS : requestedFPS
+                        let bitrate = fps == 60 ? 6_291_456 : ZeehoOutput.bitrate(forFPS: fps)
+                        if outputSize != negotiatedSize || outputBitrate != bitrate || targetFPS != fps {
+                            targetFPS = fps
+                            outputBitrate = bitrate
                             encoder?.invalidate()
                             encoder = nil
                             outputSize = negotiatedSize
                         }
                         failures = 0
+                        onLog("极核 H.264 输出目标：\(targetFPS) FPS · \(bitrate) bit/s")
                         report("仪表已连接，等待 CarPlay 画面…")
                         reportPhase(.connectedWaitingVideo)
                         var first = true
@@ -687,6 +705,7 @@ final class ZeehoOutput {
                             reportPhase(.streaming)
                         }
                     } catch {
+                        translator.reset()
                         current.close()
                         lock.withLock {
                             if connection === current { connection = nil }
@@ -708,6 +727,7 @@ final class ZeehoOutput {
                         continue
                     }
 
+                    translator.reset()
                     current.close()
                     lock.withLock {
                         if connection === current { connection = nil }
@@ -750,7 +770,7 @@ final class ZeehoOutput {
                 if encoder == nil {
                     guard now - lastEncoderCreateFailure >= 0.15 else { return nil }
                     encoder = try H264Encoder(width: outputSize.width, height: outputSize.height,
-                                              fps: targetFPS, bitrate: ZeehoOutput.bitrate(forFPS: targetFPS)) { [weak self] result in
+                                              fps: targetFPS, bitrate: outputBitrate) { [weak self] result in
                         guard let self else { return }
                         self.lock.withLock { self.encoded = result }
                     }

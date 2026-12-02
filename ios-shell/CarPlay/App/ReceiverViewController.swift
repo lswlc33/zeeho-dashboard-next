@@ -86,7 +86,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let startButton = UIButton(type: .system)
     private let scanWiFiButton = UIButton(type: .system)
     private let reconnectWiFiButton = UIButton(type: .system)
-    private let keyConfigButton = UIButton(type: .system)
     private let marketButton = UIButton(type: .system)
     private let quickActions = UIStackView()
     private let versionFooterLabel = UILabel()
@@ -94,6 +93,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     // Settings controls
     private let zeehoProfileControl = ChoiceMenu(items: ZeehoDisplayProfile.allCases.map(\.title))
+    private var highRateNetwork: (address: String, ssid: String)?
     private let frameRateControl = ChoiceMenu(items: ReceiverConfiguration.zeehoFPSOptions.map { "\($0) FPS" })
     private let iconSizeControl = ChoiceMenu(items: ReceiverConfiguration.iconSizes.map { "\($0.title)（\($0.widthMM) mm）" })
     private let appearanceControl = ChoiceMenu(items: ReceiverConfiguration.Appearance.allCases.map(\.title))
@@ -368,20 +368,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         reconnectWiFiButton.configuration = reconnectConfig
         reconnectWiFiButton.addTarget(self, action: #selector(connectLastBoundWiFi), for: .touchUpInside)
 
-        var keyConfig = UIButton.Configuration.tinted()
-        keyConfig.title = "把件按键"
-        keyConfig.image = UIImage(systemName: "gamecontroller.fill", withConfiguration: symConfig)
-        keyConfig.imagePadding = 5
-        keyConfig.cornerStyle = .capsule
-        keyConfig.contentInsets = pillInsets
-        keyConfig.baseBackgroundColor = panelTheme?.primary ?? .systemOrange
-        keyConfig.baseForegroundColor = panelTheme?.primary ?? .systemOrange
-        keyConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
-            var out = $0; out.font = pillFont; return out
-        }
-        keyConfigButton.configuration = keyConfig
-        keyConfigButton.addTarget(self, action: #selector(openHandlebarKeyConfig), for: .touchUpInside)
-
         var marketConfig = UIButton.Configuration.tinted()
         marketConfig.title = "应用市场"
         marketConfig.image = UIImage(systemName: "square.grid.2x2.fill", withConfiguration: symConfig)
@@ -398,7 +384,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
         quickActions.addArrangedSubview(scanWiFiButton)
         if !dashboardHosted { quickActions.addArrangedSubview(reconnectWiFiButton) }
-        quickActions.addArrangedSubview(keyConfigButton)
         quickActions.addArrangedSubview(marketButton)
         quickActions.axis = .horizontal
         quickActions.distribution = .fillEqually
@@ -681,6 +666,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self?.presentSystemAudioPickerIfForeground() ?? false
         }
         receiver.onLog = { [weak self] in self?.log($0) }
+        receiver.onZeehoHighRate = { [weak self] address, supported in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard !LANSimulator.isActive, self.localCarPlayAddress == address else { return }
+                self.highRateNetwork = supported ? (address, self.boundWiFiName) : nil
+                self.refreshHighRateOption()
+            }
+        }
+        receiver.onZeehoExit = { [weak self] in
+            guard let self, self.running else { return }
+            self.stop(endNavigationIfEnabled: true, reason: "长按 BACK 退出 CarPlay")
+        }
         // 应用市场的日志（含红果核心启动/缺库原因）也进同一份日志，方便上机排查。
         AppScreenHost.shared.onLog = { [weak self] in self?.log($0) }
         AppScreenHost.shared.onActiveChange = { [weak self] active in
@@ -1119,11 +1116,27 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].widthMM
     }
 
+    private var highRateAvailable: Bool {
+        guard !LANSimulator.isActive, let highRateNetwork else { return false }
+        return highRateNetwork.address == localCarPlayAddress && highRateNetwork.ssid == boundWiFiName
+    }
+
+    private func refreshHighRateOption() {
+        let options = ReceiverConfiguration.zeehoFPSOptions
+        guard let highRateIndex = options.firstIndex(of: 60) else { return }
+        let enabled = highRateAvailable
+        frameRateControl.setEnabled(enabled, forSegmentAt: highRateIndex)
+        if !enabled, frameRateControl.selectedSegmentIndex == highRateIndex {
+            frameRateControl.selectedSegmentIndex = options.firstIndex(of: ZeehoOutput.defaultFPS) ?? 0
+        }
+    }
+
     private var selectedZeehoFPS: Int {
         let index = frameRateControl.selectedSegmentIndex
-        return ReceiverConfiguration.zeehoFPSOptions.indices.contains(index)
-            ? ReceiverConfiguration.zeehoFPSOptions[index]
-            : ZeehoOutput.defaultFPS
+        let options = ReceiverConfiguration.zeehoFPSOptions
+        guard options.indices.contains(index) else { return ZeehoOutput.defaultFPS }
+        let fps = options[index]
+        return fps == 60 && !highRateAvailable ? ZeehoOutput.defaultFPS : fps
     }
 
     private var selectedUltraMode: ReceiverConfiguration.UltraDisplayMode {
@@ -1428,30 +1441,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         present(alert, animated: true)
     }
 
-    @objc private func openHandlebarKeyConfig() {
-        view.endEditing(true)
-        let page = handlebarKeyConfigPage()
-        if let navigation = settingsNavigation {
-            navigation.popToRootViewController(animated: false)
-            navigation.pushViewController(page, animated: true)
-            return
-        }
-        let root = rootSettingsPage()
-        let navigation = UINavigationController(rootViewController: root)
-        navigation.navigationBar.prefersLargeTitles = false
-        if let panelTheme {
-            navigation.overrideUserInterfaceStyle = panelTheme.dark ? .dark : .light
-            panelTheme.styleNavigation(navigation)
-        }
-        root.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
-            self?.settingsNavigation?.view.endEditing(true)
-            self?.settingsNavigation?.dismiss(animated: true) { self?.settingsDismissed() }
-        })
-        navigation.presentationController?.delegate = self
-        navigation.pushViewController(page, animated: false)
-        settingsNavigation = navigation
-        present(navigation, animated: true)
-    }
 
     @objc private func openOBDSettings() {
         view.endEditing(true)
@@ -1711,6 +1700,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     private func refreshNetworkSummary() {
+        if highRateNetwork != nil && !highRateAvailable {
+            highRateNetwork = nil
+            refreshHighRateOption()
+        }
         let currentAnyIP = ReceiverConfiguration.localIPv4Address(inSameSubnet24As: zeehoTargetAddress)
             ?? ReceiverConfiguration.wifiIPv4Address()
         if currentAnyIP != lastObservedWiFiIP {
@@ -2191,8 +2184,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         LANSimulator.isActive ? LANSimulator.localAddress : localCarPlayAddress
     }
 
+    private var boundWiFiName: String {
+        (ssidField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var localCarPlayAddress: String? {
-        let boundSSID = (ssidField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let boundSSID = boundWiFiName
         guard !boundSSID.isEmpty,
               let ip = ReceiverConfiguration.localIPv4Address(inSameSubnet24As: self.zeehoTargetAddress) else {
             return nil
@@ -2407,6 +2404,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         reconnectWiFiButton.isEnabled = value && (dashboardHosted || hasLastBound)
         reconnectWiFiButton.isHidden = !dashboardHosted && !hasLastBound
         zeehoProfileControl.isEnabled = value
+        refreshHighRateOption()
         frameRateControl.isEnabled = value
         iconSizeControl.isEnabled = value
     }
@@ -2764,6 +2762,7 @@ extension ReceiverViewController {
         zeehoProfileControl.selectedSegmentIndex = ZeehoDisplayProfile(rawValue: defaults.integer(forKey: "zeehoDisplayProfile"))?.rawValue ?? 0
         let savedFPS = defaults.object(forKey: "zeehoTargetFPS") as? Int ?? ZeehoOutput.defaultFPS
         frameRateControl.selectedSegmentIndex = ReceiverConfiguration.zeehoFPSOptions.firstIndex(of: savedFPS) ?? 0
+        refreshHighRateOption()
         let savedWidth = defaults.object(forKey: "widthPhysicalMM") as? Int ?? CarPlayInfo.defaultWidthPhysicalMM
         iconSizeControl.selectedSegmentIndex = ReceiverConfiguration.iconSizes.firstIndex { $0.widthMM == savedWidth } ?? 1
         [zeehoProfileControl, frameRateControl, iconSizeControl].forEach {
@@ -2887,6 +2886,12 @@ extension ReceiverViewController {
             connection.append(.control("退出 CarPlay 自动结束导航", icon: ("location.slash.fill", .systemRed), stopNavigationOnExitSwitch))
 
             return [
+                SettingsSection("把件按键", [
+                    .info("长按 BACK", "退出 CarPlay · 固定操作"),
+                    .page("把件按键配置", icon: ("gamecontroller.fill", .systemOrange), detail: { [unowned self] in
+                        self.keyMapConfig.summaryText
+                    }) { [unowned self] in self.handlebarKeyConfigPage() },
+                ]),
                 SettingsSection("连接与自动唤醒", footer: "支持绑定车机 BLE 蓝牙或系统经典蓝牙后自动唤醒并加入极核热点启动 CarPlay；离开极核热点达到设定时间自动关闭，退出前可发送车机导航接管指令通知高德/苹果地图结束行程。", connection),
                 SettingsSection("CarPlay Ultra 与 OBD", footer: "支持「融合地图仪表」（苹果副屏 111 地图 + OBD 实时数据合成）、「全屏数字仪表」和「CarPlay + 悬浮条」；在 CarPlay 应用列表点击「极核仪表」或把件即可实时切屏。", [
                     .page("OBD 蓝牙设备", icon: ("dot.radiowaves.left.and.right", .systemTeal), detail: { [unowned self] in
@@ -2897,9 +2902,6 @@ extension ReceiverViewController {
                         return snap.connectionState.title
                     }) { [unowned self] in self.obdPage() },
                     .control("仪表显示模式", icon: ("gauge.open.with.lines.needle.33percent", .systemIndigo), ultraModeControl),
-                    .page("把件按键配置", icon: ("gamecontroller.fill", .systemOrange), detail: { [unowned self] in
-                        self.keyMapConfig.summaryText
-                    }) { [unowned self] in self.handlebarKeyConfigPage() },
                     .control("苹果副屏地图 (altScreen 111)", icon: ("map.fill", .systemGreen), altScreenSwitch),
                     .page("副屏协议状态", icon: ("antenna.radiowaves.left.and.right.circle", .systemBlue), detail: { [unowned self] in
                         self.ultraProbeReport.summaryText
