@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cwp_canvas">Vehicle canvas</string>
+    <string name="cwp_experimental_canvas_unknown">No wallpaper dimensions match this vehicle model</string>
     <string name="cwp_canvas_unknown">No reliable wallpaper dimensions yet. Refresh vehicle data.</string>
     <string name="cwp_manual_mode">Connect manually</string>
     <string name="cwp_manual_hint">Connect to the vehicle hotspot first. The app checks the Wi-Fi name and vehicle connection. Shared vehicles support local operations only.</string>

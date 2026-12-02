@@ -27,6 +27,7 @@ verify(page, /onDismissFinished = \{[\s\S]*transferRow = target/, 'Close the det
 verify(page, /indicatorPadding = page.contentPadding[\s\S]*contentPadding = page.contentPadding/, 'Only the refresh indicator and inner list receive insets');
 verify(page, /wallpaperTransferSteps\(transfer, local = false/, 'Owned wallpaper uses the staged native flow');
 verify(experimental, /wallpaperTransferSteps\(transfer, local = true/, 'Experimental wallpaper uses the same staged native flow');
+verify(experimental, /val canvas = couiExperimentalWallpaperCanvas\(state\)[\s\S]*couiExperimentalWallpaperCanvas\(repository.state.value\) == canvas/, 'Experimental editor uses the model canvas for rendering and draft validation');
 const alignBody = editor.match(/    fun alignFrom\([^)]*\) \{([\s\S]*?)\n    \}/)?.[1] ?? '';
 verify(alignBody, /select\(sourceUri, mainFrame\.alignSpeed\(size\), size\)/, 'Align takes a new speed framing from the original full-screen source');
 assert.doesNotMatch(editor, /transfer\?*\.|\.upload\(|\.send\(|repository\.call\(/, 'The shared editor only edits and renders locally'); checks++;

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cwp_canvas">车机画布</string>
+    <string name="cwp_experimental_canvas_unknown">当前车型未匹配到壁纸尺寸</string>
     <string name="cwp_canvas_unknown">尚未读取到可靠的壁纸尺寸，请刷新车况</string>
     <string name="cwp_manual_mode">改用手动连接</string>
     <string name="cwp_manual_hint">先手动连接车机热点。应用会核对 Wi-Fi 名称和车机连接；共享车辆仅支持本地操作。</string>

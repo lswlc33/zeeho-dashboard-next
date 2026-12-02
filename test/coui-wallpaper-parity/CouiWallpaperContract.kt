@@ -44,6 +44,18 @@ fun main() = runBlocking {
     verify(exotic.height <= 400 && exotic.top == (400 - exotic.height) / 2, "unknown layout stays in bounds")
 
     var state = fixtureState()
+    verify(couiExperimentalWallpaperCanvas(state) == WallpaperCanvas(800, 480, "AE4PRO2"), "experimental canvas works from the selected vehicle list before home loads")
+    val home = JSONObject().put("vinNo", state.selectedVin).put("vehicleType", "AE7 Pro")
+        .put("supportCustomWallpaper", false).put("wallpaperResolutionWidth", 800)
+    val withHome = state.copy(responses = mapOf("vehicle_home" to CouiReply(ok = true, data = home)))
+    verify(couiExperimentalWallpaperCanvas(withHome) == WallpaperCanvas(1024, 600, "AE7PRO"), "local canvas uses the model despite a false cloud flag and a partial cloud size")
+    verify(couiWallpaperCanvas(withHome) == null, "cloud still honors the explicit unsupported flag")
+    home.put("vinNo", "OTHER")
+    verify(couiExperimentalWallpaperCanvas(withHome) == WallpaperCanvas(800, 480, "AE4PRO2"), "experimental canvas ignores another vehicle's home model")
+    home.put("vinNo", state.selectedVin).put("vehicleType", JSONObject.NULL)
+    verify(couiExperimentalWallpaperCanvas(withHome) == WallpaperCanvas(800, 480, "AE4PRO2"), "null home model falls back to the vehicle list")
+    home.put("vehicleType", "AE6")
+    verify(couiExperimentalWallpaperCanvas(withHome) == null, "ambiguous model stays unknown")
     val first = session(state); NativeStore.current = first
     val frame = captureWallpaperIdentity(state, first)!!
     verify(wallpaperIdentityCurrent(state, frame), "fresh exact identity")

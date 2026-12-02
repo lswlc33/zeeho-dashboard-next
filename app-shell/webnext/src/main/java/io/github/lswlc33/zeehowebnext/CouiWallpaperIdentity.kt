@@ -24,6 +24,14 @@ internal fun couiWallpaperCanvas(state: CouiState): WallpaperCanvas? {
         value("wallpaperResolutionWidth"), value("wallpaperResolutionHeight"), supported)
 }
 
+internal fun couiExperimentalWallpaperCanvas(state: CouiState): WallpaperCanvas? {
+    val vehicle = state.vehicle ?: return null
+    val home = state.obj("vehicle_home")
+    val homeModel = home.takeIf { it.optString("vinNo") == vehicle.vin }?.opt("vehicleType") as? String
+    val model = homeModel.orEmpty().ifBlank { vehicle.raw.opt("vehicleType") as? String ?: "" }
+    return CouiWallpaperCanvasPolicy.resolve(model, null, null)
+}
+
 /** 页面身份还要绑定 Repository 的代次，覆盖同凭据 A→B→A 和原生同步之前的窗口。 */
 internal data class WallpaperIdentity(
     val account: CouiAccount, val owner: CouiAccount, val vin: String,

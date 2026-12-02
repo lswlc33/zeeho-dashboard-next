@@ -26,7 +26,7 @@ internal object CouiWallpaperCanvasPolicy {
     private val screens = listOf(
         Screen(setOf("AE8S+", "AE8S+MY25"), 0, 0),
         Screen(setOf("AE8S+", "AE8S+MY24"), 800, 480),
-        Screen(setOf("AE7"), 1024, 600),
+        Screen(setOf("AE7", "AE7PRO"), 1024, 600),
         Screen(setOf("AE6", "AE6旧款"), 0, 0),
         Screen(setOf("AE6", "AE626款"), 1024, 600),
         Screen(setOf("AE4", "AE4旧款"), 0, 0),
@@ -41,7 +41,7 @@ internal object CouiWallpaperCanvasPolicy {
         Screen(setOf("AE3LR"), 0, 0),
         Screen(setOf("AE3IPRO"), 0, 0),
         Screen(setOf("AE4IPRO+"), 1024, 600),
-        Screen(setOf("AE5I"), 1024, 600),
+        Screen(setOf("AE5", "AE5I"), 1024, 600),
         Screen(setOf("AE5IPRO"), 1024, 600),
         Screen(setOf("AEONE"), 800, 480),
         Screen(setOf("EZ3"), 0, 0),

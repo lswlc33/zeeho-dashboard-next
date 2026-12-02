@@ -32,7 +32,7 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
     val session = rememberWallpaperSession(state)
     val frameKey = listOf(state.demo, state.account, state.selectedVin, state.accountEpoch, state.vehicleEpoch, session?.epoch, session?.vehicleEpoch)
     val frame = remember(frameKey) { session?.let { captureWallpaperIdentity(state, it) } }
-    val canvas = couiWallpaperCanvas(state)
+    val canvas = couiExperimentalWallpaperCanvas(state)
     val main = remember(frameKey, canvas) { WallpaperLayerDraft() }
     val speed = remember(frameKey, canvas) { WallpaperLayerDraft() }
     val scope = rememberCoroutineScope()
@@ -75,7 +75,7 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
     // 解码归属页面而不是 LazyColumn 的可见项：滚到打包按钮也不能取消屏外图层。
     val mainFrame = canvas?.let { WallpaperFraming(it, WallpaperLayer.MAIN, main.edit) }
     val speedFrame = canvas?.let { WallpaperFraming(it, WallpaperLayer.SPEED, speed.edit) }
-    fun draftCurrent() = frame != null && current(frame) && couiWallpaperCanvas(repository.state.value) == canvas
+    fun draftCurrent() = frame != null && current(frame) && couiExperimentalWallpaperCanvas(repository.state.value) == canvas
     RenderWallpaperLayer(main, mainFrame, WallpaperEditorOutput.LOCAL_PNG, ::draftCurrent)
     RenderWallpaperLayer(speed, speedFrame, WallpaperEditorOutput.LOCAL_PNG, ::draftCurrent)
     fun alignSpeed() {
@@ -113,7 +113,7 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
         }) {
         item("canvas") {
             WallpaperEditorCard {
-                item { BasicComponent(title = stringResource(R.string.cwp_canvas), summary = canvas?.let { "${it.width} × ${it.height}" } ?: stringResource(R.string.cwp_canvas_unknown)) }
+                item { BasicComponent(title = stringResource(R.string.cwp_canvas), summary = canvas?.let { "${it.width} × ${it.height}" } ?: stringResource(R.string.cwp_experimental_canvas_unknown)) }
                 item { ArrowPreference(title = stringResource(R.string.cw_exp_refresh), enabled = !refreshing && !locked, onClick = { refresh() }) }
             }
         }
