@@ -106,10 +106,11 @@ fun main(args: Array<String>) {
         "local-external-device" to R.string.cvs_list_external_hint,
     )
     for ((id, resource) in navigationHints) equal(vehicleEntryHint(id), resource, "Reviewed navigation usage resource: $id")
-    equal(context.getString(vehicleEntryHint("local-external-device")),
+    equal(context.getString(vehicleEntryHint("local-external-device")!!),
         if (chinese) "连接电池外设蓝牙，展示在首页" else context.getString(R.string.cext_entry_hint), "External device reviewed copy")
     equal(vehicleEntryHint("action-audio"), R.string.cv_tool_audio_hint, "Untouched audio hint is unchanged")
-    equal(vehicleEntryHint("widget_entry"), R.string.cf_widgets_hint, "Untouched widget hint is unchanged")
+    equal(vehicleEntryHint("action-carlife"), null, "CarLife row no longer borrows the widgets hint")
+    equal(vehicleEntryHint("widget_entry"), null, "Widget entry renders its own card copy, not a row summary")
     val explanationHints = mapOf(
         "originNfc" to R.string.cvp_nfc_hint,
         "vehicleShare" to R.string.cv_share_hint,

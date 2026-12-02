@@ -10,4 +10,5 @@
     <string name="cvs_list_wallpaper_hint"></string>
     <string name="cvs_list_firmware_hint"></string>
     <string name="cvs_list_external_hint">连接电池外设蓝牙，展示在首页</string>
+    <string name="cvs_entry_beta">测试</string>
 </resources>

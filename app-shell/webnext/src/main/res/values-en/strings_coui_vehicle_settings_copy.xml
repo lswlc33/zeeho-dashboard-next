@@ -10,4 +10,5 @@
     <string name="cvs_list_wallpaper_hint">Custom dash wallpaper, stored per vehicle</string>
     <string name="cvs_list_firmware_hint">Check for dash firmware updates for this vehicle</string>
     <string name="cvs_list_external_hint">Connect a Bluetooth battery device to view six live readings</string>
+    <string name="cvs_entry_beta">Beta</string>
 </resources>

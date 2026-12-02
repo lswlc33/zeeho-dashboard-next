@@ -280,7 +280,7 @@ final class Poller {
                     && j.optLong("msgAt", 0) == 0 && rideData == null && scoreData == null && tireData == null) return;
                 if (active(c, session, guard)) {
                     JSONObject h = homeResult.object(old.updatedAt);
-                    picHolder[0] = ApiClient.text(h, "vehiclePicUrl");
+                    picHolder[0] = widgetCarPicUrl(h);
                 }
                 NativeStore.setLastPoll(c);
                 StatusFeed.apply(c, j, session, false, force, vehicleScope, accountScope);
@@ -291,6 +291,18 @@ final class Poller {
         if (active(c, session, guard) && !picHolder[0].isEmpty())
             WidgetCar.ensure(c, session, session.vin, picHolder[0], guard);
         pollExtraWidgetVins(c, session, guard, force, session.vin, source, runId);
+    }
+
+    /**
+     * 官方 2D 车图地址：与 App 内展示（含 3D 立绘的静态回退图）使用同一取值顺序。
+     * 只读 vehiclePicUrl 会让「云端只给缩放图」的车在页面有图、桌面小组件永远空白。
+     */
+    private static String widgetCarPicUrl(JSONObject home) {
+        for (String key : new String[]{"vehicleScalePicUrl", "scalePic", "vehiclePicUrl"}) {
+            String value = ApiClient.text(home, key).trim();
+            if (value.startsWith("https://") || value.startsWith("http://")) return value;
+        }
+        return "";
     }
 
     /** 只组装已核实本次来源的字段，供最终落盘与离线回归共用。 */
@@ -552,7 +564,7 @@ final class Poller {
                 if (!vehicleFailed && (home.ok() || battery.ok())) recoveredAuth(c, route, guard, true);
                 // 用本轮首页的真实车图 URL；下载不能持 NativeStore.LOCK，避免阻塞桥和其它快照。
                 JSONObject h = home.object(cached == null ? 0 : cached.updatedAt);
-                String pic = ApiClient.text(h, "vehiclePicUrl");
+                String pic = widgetCarPicUrl(h);
                 if (!pic.isEmpty()) WidgetCar.ensure(c, route, vin, pic, guard);
                 final TimedResult batteryResult = battery;
                 write(c, route, guard, () -> {

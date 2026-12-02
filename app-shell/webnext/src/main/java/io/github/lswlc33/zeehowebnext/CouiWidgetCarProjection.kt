@@ -65,12 +65,13 @@ internal suspend fun syncCouiWidgetCar(
     val guard = CouiWidgetProjectionGuard(app, session, state.accountEpoch, state.vehicleEpoch, choice, local, stamp, stateProvider)
     if (!guard.getAsBoolean()) { guard.close(); return }
     try {
-        // 新图加载/解码失败时清除旧投影；协程取消仍必须原样上抛，禁止写入。
+        // 取到新图才写投影；取不到保留旧图。协程取消仍必须原样上抛，禁止写入。
         val data = try {
             val style = withContext(Dispatchers.IO) { CouiVehicleStyle.resolve(app, session.vin, state.obj("vehicle_home")) }
             // 3D 选择不能把用户的 2D 通道投进小组件：RemoteViews 只能承载 Bitmap，
-            // 因此读取同一 Style 的官方静态回退图；加载失败时清空投影，让 WidgetCar.load
-            // 继续使用 Poller 的官方缓存。自定义 2D 仍只读 picture 通道。
+            // 因此读取同一 Style 的官方静态回退图。自定义 2D 仍只读 picture 通道。
+            // 用户要求「无论如何都要有图片显示」：取图失败时**保留上一张投影**，不再写空 dataUrl
+            // 把已有图删掉（旧实现会把唯一那张图清掉，桌面就只剩空白）。
             val shouldProject = style.use3d || style.source in setOf(CouiVehicleStyle.Source.Custom, CouiVehicleStyle.Source.Repo)
             if (shouldProject) {
                 val image = if (!style.use3d && style.localPicFile != null) withContext(Dispatchers.IO) {
@@ -82,7 +83,7 @@ internal suspend fun syncCouiWidgetCar(
                     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1280) sample *= 2
                     BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
                 } else HomeVehicleImageCache.load(app, style.picUrl)
-                if (image == null) "" else withContext(Dispatchers.IO) {
+                if (image == null) null else withContext(Dispatchers.IO) {
                     try {
                         val scale = minOf(1f, 420f / image.width, 280f / image.height)
                         val resized = Bitmap.createScaledBitmap(image, maxOf(1, (image.width * scale).toInt()), maxOf(1, (image.height * scale).toInt()), true)
@@ -96,11 +97,13 @@ internal suspend fun syncCouiWidgetCar(
                 }
             } else ""
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { "" }
+        catch (_: Exception) { null }
         currentCoroutineContext().ensureActive()
         if (!guard.getAsBoolean()) return
+        // null 表示这次没拿到新图：保留既有投影，等下一次有图再覆盖。
+        val dataUrl = data ?: return
         val nav = "coui-widget-car"
-        val payload = JSONObject().put("navId", nav).put("vin", session.vin).put("frame", session.vehicleEpoch).put("dataUrl", data)
+        val payload = JSONObject().put("navId", nav).put("vin", session.vin).put("frame", session.vehicleEpoch).put("dataUrl", dataUrl)
         val ticket = WidgetCar.beginCustom(app, payload.toString(), nav, guard, { WidgetProviders.updateAll(app) })
         if (ticket.isEmpty()) return
         withTimeoutOrNull(10_000) {

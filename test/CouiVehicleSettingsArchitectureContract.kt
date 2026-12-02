@@ -440,8 +440,15 @@ private fun resolverContract() {
         expect(rows.all { it.definition.visibleInLayout }, "page only renders layout-visible definitions")
         expect(rows.none { it.definition.id in setOf("buttonTest", "drivingRecorderSetting.privacyMode") }, "hidden button test and recorder absent for every model/mode/demo")
         if (demo) eq(page.visibleCount, 68, "demo shows complete visible layout")
-        else eq(page.visibleCount, if (!CouiVehicleSettingPolicy.isJoystick(model)) 64 else if (combo) 65 else 66, "independent/combo actual page count")
-        expect(rows.filter { it.setting != null }.all { it.setting!!.visible }, "catalog and resolver visibility agree")
+        else {
+            // 眼睛开启时列表等于目录里全部渲染用条目：车型/能力表的支持性判断只让行灰显，不再删行。
+            val catalogIds = CouiVehicleSettingCatalog.orderedGroups.flatMap { group ->
+                CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(model), combo, false).map { it.id }
+            } + CouiVehicleSettingCatalog.visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }.map { it.id }
+            eq(rows.map { it.definition.id }.toSet(), catalogIds.toSet(), "eye-on page lists every layout row " + model)
+        }
+        expect(rows.all { it.setting?.visible != false || (!it.enabled && !it.canOpen) },
+            "inapplicable rows are grey instead of removed")
     }
     // 默认只过滤实际灰显行；开关只影响展示，不能改变权限或既有协议目录。
     fun pageRows(context: VehicleSettingsContext, evidence: VehicleSettingsSnapshot = snapshot) =
@@ -456,20 +463,28 @@ private fun resolverContract() {
         "local-controller", "ckMode", "customButtonLeft", "customButtonRight", "customButtonCombination",
         "lightEffectSetting.ecoColor")
     for (context in listOf(ae5, ae5i)) {
-        expect(pageRows(context, withoutHardware).none { it.definition.id in unsupportedIds },
-            "unsupported AE5 hardware and other model rows are hidden even with eye enabled")
-        expect(pageRows(context, withoutHardware).any { it.definition.id == "mileageUnit" },
+        val revealed = pageRows(context, withoutHardware)
+        val greyed = revealed.filter { it.definition.id in unsupportedIds }
+        expect(greyed.isNotEmpty(), "unsupported AE5 hardware and other model rows stay listed with eye enabled")
+        // local-controller 这类灰显但仍可打开说明的入口保持 canOpen，视觉灰显由 enabled 决定。
+        expect(greyed.all { !it.enabled && !it.canEdit },
+            "unsupported rows are grey (disabled) instead of being removed")
+        expect(pageRows(context.copy(showUnavailable = false), withoutHardware).none { it.definition.id in unsupportedIds },
+            "eye off still hides every grey row")
+        expect(revealed.any { it.definition.id == "mileageUnit" },
             "applicable unavailable row can still be revealed")
         expect(!resolve("radarBsd", context, withoutHardware).canEdit, "default radar value cannot grant write access")
         expect(!resolve("driverAssistSetting.reverseImage", context, withoutHardware).canEdit, "default camera value cannot grant write access")
     }
     val radar = capability("RADAR_BLIND_MONITOR").put("blueToothServiceCodeList", JSONArray().put(json("functionName" to "RADAR_RCW")))
     val withHardware = withoutHardware.copy(capabilities = listOf(radar, capability("VISUAL_ASSIST_DRIVING"), capability("REVERSE_IMAGING", setting = false)))
-    expect(pageRows(ae5, withHardware).none { it.definition.id == "radarRcw" }, "plain AE5 excludes RCW even with parent radar capability")
+    val plainRcw = pageRows(ae5, withHardware).single { it.definition.id == "radarRcw" }
+    expect(!plainRcw.enabled && !plainRcw.canOpen, "plain AE5 keeps RCW listed as a grey row")
     expect(!resolve("radarRcw", ae5, withHardware).canEdit, "plain AE5 cannot send RCW commands")
     val equippedIds = pageRows(ae5i, withHardware).map { it.definition.id }
     expect(equippedIds.containsAll(listOf("radarRcw", "radarBsd", "driverAssistSetting.laneAssist")), "AE5i variant retains explicitly supported hardware")
-    expect("driverAssistSetting.reverseImage" !in equippedIds, "explicit no-setting hardware remains hidden")
+    val reverseRow = pageRows(ae5i, withHardware).single { it.definition.id == "driverAssistSetting.reverseImage" }
+    expect(!reverseRow.enabled && !reverseRow.canEdit, "explicit no-setting hardware stays grey instead of disappearing")
     for (context in listOf(ae5, ae5i)) for (showUnavailable in listOf(false, true)) {
         val filtered = CouiVehicleSettingResolver.resolvePage(context.copy(showUnavailable = showUnavailable), withHardware, text)
         val catalog = CouiVehicleSettingCatalog
@@ -484,8 +499,9 @@ private fun resolverContract() {
             eq(ids, expected, "AE5 filtering preserves row order in " + group)
         }
     }
-    expect(pageRows(ae5i, withHardware.copy(capabilities = withHardware.capabilities + capability("RADAR_RCW", setting = false)))
-        .none { it.definition.id == "radarRcw" }, "direct RCW denial overrides parent")
+    val deniedRcw = pageRows(ae5i, withHardware.copy(capabilities = withHardware.capabilities + capability("RADAR_RCW", setting = false)))
+        .single { it.definition.id == "radarRcw" }
+    expect(!deniedRcw.enabled && !deniedRcw.canEdit, "direct RCW denial greys the row instead of hiding it")
     expect(pageRows(ae7.copy(showUnavailable = true), withoutHardware).any { it.definition.id == "dualPower" }, "AE7 inventory remains available")
 
     val cushionCap = listOf(capability("E_CUSHION_SENSOR"))

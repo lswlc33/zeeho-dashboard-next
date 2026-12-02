@@ -374,8 +374,10 @@ abstract class BaseWidget extends AppWidgetProvider {
                 rv.setImageViewBitmap(R.id.w_car, car);
                 rv.setViewVisibility(R.id.w_car_box, View.VISIBLE);
             } else {
-                // 缓存没有图时与桌面完全一致，不用另一张示意图冒充真实绑定。
-                rv.setViewVisibility(R.id.w_car_box, View.GONE);
+                // 用户要求「无论如何都要有图片显示」：投影图与官方缓存都拿不到时退回包内示意图，
+                // 不再整块隐藏（隐藏会在左侧留出一大片空白）。示意图只是占位，不冒充真实车辆。
+                rv.setImageViewResource(R.id.w_car, R.drawable.widget_car_preview);
+                rv.setViewVisibility(R.id.w_car_box, View.VISIBLE);
             }
         }
         if (hasCar(size)) {

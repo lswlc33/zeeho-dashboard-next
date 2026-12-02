@@ -59,12 +59,16 @@ import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.icon.extended.Hide
 import io.github.suqi8.coui.kmp.icon.extended.Show
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -621,8 +625,13 @@ fun CouiVehicleSettingsPage(
                                             }
                                             "local-controller" -> CouiControllerEntry(supported = row.enabled,
                                                 onOpen = { definition.destination?.let(onOpen) })
-                                            else -> ArrowPreference(title = stringResource(definition.title),
-                                                summary = stringResource(vehicleEntryHint(definition.id)).takeIf(String::isNotBlank),
+                                            else -> if (definition.id in vehicleEntryBetaIds) {
+                                                VehicleBetaEntry(title = stringResource(definition.title),
+                                                    summary = vehicleEntryHint(definition.id)?.let { stringResource(it) },
+                                                    enabled = row.canOpen,
+                                                    onClick = { definition.destination?.let(onOpen) })
+                                            } else ArrowPreference(title = stringResource(definition.title),
+                                                summary = vehicleEntryHint(definition.id)?.let { stringResource(it) },
                                                 enabled = row.canOpen,
                                                 onClick = { definition.destination?.let(onOpen) })
                                         }
@@ -802,15 +811,70 @@ fun CouiVehicleSettingsPage(
     }
 }
 
+/** 「测试」标签标记：CarLife / 投屏 / 壁纸 / 固件更新仍在验证阶段。 */
+private val vehicleEntryBetaIds = setOf("action-carlife", "action-cast", "action-wallpaper", "action-firmware")
+
+/**
+ * 带「测试」标签的入口行。
+ * 标签必须紧跟标题文字（用户 2026-12-03 要求），而 ArrowPreference 的 title 只接受字符串、
+ * 没有标题槽，标签只能落到行尾，还会把箭头挤成另一套对齐。这里改用 BasicComponent 的
+ * 自定义内容重载：行高、内边距、涟漪、箭头位置都由 COUI 负责，只有左侧内容换成
+ * 「标题 + 标签」的行。
+ */
+@Composable
+private fun VehicleBetaEntry(title: String, summary: String?, enabled: Boolean, onClick: () -> Unit) {
+    BasicComponent(
+        content = {
+            // COUI 把自定义内容放在行高固定、顶部对齐的区域里，不撑满就会在标题下方留出空行。
+            Column(modifier = Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = COUITheme.textStyles.bodyL, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(6.dp))
+                    VehicleEntryBetaTag()
+                }
+                // 中文 values 里投屏/壁纸/固件更新的提示串是空字符串，空串也会占一行高，
+                // 必须按空白判定，否则这几行会比其它入口高出半个行距。
+                if (!summary.isNullOrBlank()) {
+                    Text(summary, style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                }
+            }
+        },
+        endIcon = { Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp)) },
+        enabled = enabled,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun VehicleEntryBetaTag() {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(COUITheme.colorScheme.primary.copy(alpha = 0.12f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            stringResource(R.string.cvs_entry_beta),
+            style = COUITheme.textStyles.bodyXS,
+            color = COUITheme.colorScheme.primary,
+            maxLines = 1,
+        )
+    }
+}
+
 /** 附加入口只在这里选展示摘要；目的地与排序来自 Catalog。 */
-private fun vehicleEntryHint(id: String): Int = when (id) {
+private fun vehicleEntryHint(id: String): Int? = when (id) {
     "inductive-unlock" -> R.string.cvs_list_inductive_hint
     "action-cast" -> R.string.cvs_list_cast_hint
     "action-wallpaper" -> R.string.cvs_list_wallpaper_hint
     "action-firmware" -> R.string.cvs_list_firmware_hint
     "action-audio" -> R.string.cv_tool_audio_hint
     "local-external-device" -> R.string.cvs_list_external_hint
-    else -> R.string.cf_widgets_hint
+    // CarLife 原先把桌面小组件的提示串串到自己行上，用户要求这一行不带描述。
+    else -> null
 }
 
 /** 每个分组对应的图标（原版 group-head .gi 里那组线性图标）。 */

@@ -274,12 +274,16 @@ internal object CouiVehicleSettingResolver {
         val availabilityContext = context.copy(loading = false, writing = false, seatSaving = false)
         fun visibleEntry(definition: VehicleEntryDefinition): ResolvedVehicleEntry? {
             val row = entry(definition)
-            if (row.setting?.visible == false ||
-                (!context.demo && CouiVehicleSettingPolicy.isAe5Family(context.model) && definition.id == "local-controller")) return null
-            if (context.showUnavailable) return row
             val available = if (availabilityContext == context) row else entry(definition, availabilityContext)
+            // 用户规则（2026-12-03）：车型/能力表的「支持不支持」只能让行灰显，永远不许直接删行；
+            // 列表里是否出现灰显行只由眼睛开关控制（默认关闭 = 隐藏灰显行）。
+            // visible 本身就是支持性结论（车型匹配、AE5 可见项、组合键形态），所以它只参与灰显判定。
+            val applicable = row.setting?.visible ?: true
             // 有有效读数的只读信息并未灰显；控制器等灰显但可点击的入口仍受此开关控制。
-            return row.takeIf { available.enabled && (available.setting?.spec?.noWrite == true || available.canOpen) }
+            val usable = applicable && available.enabled &&
+                (available.setting?.spec?.noWrite == true || available.canOpen)
+            if (!context.showUnavailable && !usable) return null
+            return if (applicable) row else row.copy(enabled = false, canOpen = false, canEdit = false)
         }
         val groups = CouiVehicleSettingCatalog.orderedGroups.associateWith { group ->
             orderForDisplay(CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo).mapNotNull(::visibleEntry))

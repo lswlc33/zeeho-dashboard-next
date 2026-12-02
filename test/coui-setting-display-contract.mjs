@@ -89,7 +89,9 @@ for (const file of readdirSync(path.join(sourceRoot, 'res/values')).filter(it =>
 const localized = ['values', 'values-en'].map(folder => stringsIn(path.join(sourceRoot, 'res', folder, 'strings_coui_setting_display.xml')));
 const reviewedCopy = ['values', 'values-en'].map(folder => stringsIn(path.join(sourceRoot, 'res', folder, 'strings_coui_vehicle_settings_copy.xml')));
 assert.deepEqual([...reviewedCopy[0].keys()].sort(), [...reviewedCopy[1].keys()].sort(), 'Scoped summary bilingual key sets match');
-assert.match(page, /summary = stringResource\(vehicleEntryHint\(definition\.id\)\)\.takeIf\(String::isNotBlank\)/, 'Removed navigation summaries must not leave empty text slots');
+assert.match(page, /summary = vehicleEntryHint\(definition\.id\)\?\.let \{ stringResource\(it\) \}/, 'Removed navigation summaries must not leave empty text slots');
+assert.match(navigationFormatting, /else -> null/, 'CarLife and unlisted entries must not reuse the widgets hint');
+assert.match(page, /private val vehicleEntryBetaIds = setOf\("action-carlife", "action-cast", "action-wallpaper", "action-firmware"\)/, 'Beta tag covers the four verified entries');
 assert.deepEqual([...localized[0].keys()].sort(), [...localized[1].keys()].sort(), 'Chinese and English keys must match');
 for (const [key, value] of localized[0]) {
   const placeholders = text => (text.match(/%\d+\$[.\d]*[sdf]/g) || []).sort();
