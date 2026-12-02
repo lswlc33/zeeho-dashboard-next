@@ -545,8 +545,11 @@ abstract class BaseWidget extends AppWidgetProvider {
             return new StatCell("", pair, "bar");
         }
         if (f == WidgetStats.INTEGRAL) {
-            boolean ok = hasData && s.integral >= 0;
-            return new StatCell("", ok ? String.valueOf(s.integral) : "—",
+            // 积分是账号维度数据，车辆快照里经常没有（见 NativeStore.accountIntegral）；
+            // 渲染时再兜一层，避免这一格因为车辆 scope 缺字段而永远显示「—」。
+            int total = s.integral >= 0 ? s.integral : NativeStore.accountIntegral(c);
+            boolean ok = hasData && total >= 0;
+            return new StatCell("", ok ? String.valueOf(total) : "—",
                 ok ? c.getString(R.string.widget_integral_unit) : "");
         }
         if (f == WidgetStats.TOTAL) {

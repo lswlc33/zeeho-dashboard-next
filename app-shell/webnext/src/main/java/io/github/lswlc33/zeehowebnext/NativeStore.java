@@ -743,6 +743,22 @@ final class NativeStore {
         }
     }
 
+    /**
+     * 账号维度快照里的积分总数。
+     *
+     * 积分只随账号变化，与车辆无关；车辆 scope 是轮询按「这一包带了什么」写进去的，
+     * 积分有独立请求间隔，大多数轮次根本没有这个字段，于是车辆快照里的 integral
+     * 长期停在 -1，小组件那一格永远显示「—」。这里按账号 scope 兜底。
+     */
+    static int accountIntegral(Context c) {
+        Session s = snapshot(c);
+        if (s == null) return -1;
+        synchronized (LOCK) {
+            String key = CouiAccountRetention.INSTANCE.scopeKey(s.vehicleAccountId, s.vehicleUid, "");
+            return scopeSp(c, key).getInt(K_INTEGRAL, -1);
+        }
+    }
+
     /** 按 VIN 存一份摘要（小组件用）。 */
     static void saveStatusFor(Context c, Session session, String vin, Status s) {
         synchronized (LOCK) {

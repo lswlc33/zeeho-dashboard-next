@@ -67,6 +67,7 @@ final class StatusFeed {
                     if (!m.vehicle || "battery".equals(point.optString("chargeSource", ""))) point.put("vehicleAt", 0);
                 }
                 accepted.put("sample", point);
+                if (s.integral < 0) s.integral = NativeStore.accountIntegral(c);
                 NativeStore.saveStatusFor(c, ticket, s);
                 if (m.battery) {
                     if (validSample(point, m.batteryAt)) BatteryHistory.record(c, ticket, s, accepted, scope);
@@ -363,6 +364,8 @@ final class StatusFeed {
                 vehicleStatus.noRead = -1;
                 vehicleStatus.msgTitle = ""; vehicleStatus.msgId = ""; vehicleStatus.msgTime = "";
                 vehicleStatus.msgAt = 0; vehicleStatus.msgRequestAt = 0;
+                // 积分随账号走，这一包没带时用账号快照里的值补齐，否则车辆快照永远是 -1。
+                if (vehicleStatus.integral < 0) vehicleStatus.integral = NativeStore.accountIntegral(c);
                 NativeStore.saveStatusFor(c, session, session.vin, vehicleStatus);
                 long now = System.currentTimeMillis();
                 if (!s.sameData(old) || now - lastWidgetAt > WIDGET_IDLE_REFRESH_MS || manual) {
