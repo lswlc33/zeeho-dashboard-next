@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cl_title">CarLife</string>
+    <string name="cl_instrument">仪表</string>
+    <string name="cl_connect">连接仪表</string>
+    <string name="cl_disconnect">断开仪表</string>
+    <string name="cl_start_source">启动本机 CarLife</string>
+    <string name="cl_stop_source">停止 CarLife</string>
+    <string name="cl_send_output">投送 CarLife</string>
+    <string name="cl_stop_output">停止仪表投屏</string>
+    <string name="cl_test_pattern">动态测试图</string>
+    <string name="cl_fps">画面帧率</string>
+    <string name="cl_fps_value">%1$d FPS</string>
+    <string name="cl_display">显示区域</string>
+    <string name="cl_touch">CarLife 画面与触控区域</string>
+    <string name="cl_area_size">画面区域 %1$d × %2$d px</string>
+    <string name="cl_margin_size">%1$d px</string>
+    <string name="cl_left">左留白</string>
+    <string name="cl_right">右留白</string>
+    <string name="cl_top">上留白</string>
+    <string name="cl_bottom">下留白</string>
+    <string name="cl_reset">恢复默认</string>
+    <string name="cl_open_car_plus">请打开兼容的 Car+ 并进入 CarLife 连接界面</string>
+</resources>

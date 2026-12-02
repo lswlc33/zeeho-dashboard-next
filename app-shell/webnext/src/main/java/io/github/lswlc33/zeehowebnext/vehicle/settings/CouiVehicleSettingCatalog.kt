@@ -131,7 +131,7 @@ internal object CouiVehicleSettingCatalog {
             "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage",
         )),
         "Meter" to Order(listOf(
-            "action-cast", "action-wallpaper", "mileageUnit", "temperatureUnit", "timeFormat",
+            "action-cast", "action-carlife", "action-wallpaper", "mileageUnit", "temperatureUnit", "timeFormat",
             "action-firmware",
         )),
         "Battery" to Order(listOf(
@@ -174,6 +174,8 @@ internal object CouiVehicleSettingCatalog {
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "controller"),
         VehicleEntryDefinition("action-cast", VehicleGroup.Meter, R.string.cm_cast_title,
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "cast"),
+        VehicleEntryDefinition("action-carlife", VehicleGroup.Meter, R.string.cl_title,
+            kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "carlife"),
         VehicleEntryDefinition("action-wallpaper", VehicleGroup.Meter, R.string.cv_tool_wallpaper,
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "wallpapers"),
         VehicleEntryDefinition("action-firmware", VehicleGroup.Meter, R.string.cv_tool_firmware,

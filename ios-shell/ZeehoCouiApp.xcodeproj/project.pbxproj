@@ -84,6 +84,97 @@
         C10000000000000000000001 /* ZeehoCouiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* ZeehoCouiApp.swift */; };
         C10000000000000000000002 /* ComposeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* ComposeView.swift */; };
         C10000000000000000000003 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* PrivacyInfo.xcprivacy */; };
+        CC0000000000000000000001 /* AccessoryIdentityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000001 /* AccessoryIdentityStore.swift */; };
+        CC0000000000000000000002 /* AirPlayCredentials.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000002 /* AirPlayCredentials.swift */; };
+        CC0000000000000000000003 /* AppMarket.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000003 /* AppMarket.swift */; };
+        CC0000000000000000000004 /* AppMiniGames.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000004 /* AppMiniGames.swift */; };
+        CC0000000000000000000005 /* AppScreenHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000005 /* AppScreenHost.swift */; };
+        CC0000000000000000000006 /* AppScreenRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000006 /* AppScreenRenderer.swift */; };
+        CC0000000000000000000007 /* AppWeather.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000007 /* AppWeather.swift */; };
+        CC0000000000000000000008 /* AudioRouteManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000008 /* AudioRouteManager.swift */; };
+        CC0000000000000000000009 /* BackgroundKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000009 /* BackgroundKeepAlive.swift */; };
+        CC000000000000000000000A /* CarPlayControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000000A /* CarPlayControls.swift */; };
+        CC000000000000000000000B /* CarPlayInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000000B /* CarPlayInfo.swift */; };
+        CC000000000000000000000C /* CarPlayMediaSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000000C /* CarPlayMediaSession.swift */; };
+        CC000000000000000000000D /* CarPlayShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000000D /* CarPlayShortcuts.swift */; };
+        CC000000000000000000000F /* DirectAccessoryTransport.m in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000000F /* DirectAccessoryTransport.m */; };
+        CC0000000000000000000010 /* FusionDashboardController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000010 /* FusionDashboardController.swift */; };
+        CC0000000000000000000011 /* HandlebarKeyConfigViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000011 /* HandlebarKeyConfigViewController.swift */; };
+        CC0000000000000000000012 /* HeroVideoBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000012 /* HeroVideoBannerView.swift */; };
+        CC0000000000000000000013 /* HongguoAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000013 /* HongguoAPI.swift */; };
+        CC0000000000000000000014 /* HongguoCoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000014 /* HongguoCoreBridge.swift */; };
+        CC0000000000000000000015 /* HongguoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000015 /* HongguoPlayer.swift */; };
+        CC0000000000000000000016 /* LANSimulator.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000016 /* LANSimulator.swift */; };
+        CC0000000000000000000017 /* MediaSockets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000017 /* MediaSockets.swift */; };
+        CC0000000000000000000018 /* NativeReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000018 /* NativeReceiver.swift */; };
+        CC0000000000000000000019 /* ReceiverConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000019 /* ReceiverConfiguration.swift */; };
+        CC000000000000000000001A /* ReceiverViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000001A /* ReceiverViewController.swift */; };
+        CC000000000000000000001B /* logo_boot_sharp.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000001B /* logo_boot_sharp.mp4 */; };
+        CC000000000000000000001C /* SameDeviceProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000001C /* SameDeviceProbe.swift */; };
+        CC000000000000000000001D /* SettingsUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000001D /* SettingsUI.swift */; };
+        CC000000000000000000001E /* VehicleBluetoothAutoStart.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000001E /* VehicleBluetoothAutoStart.swift */; };
+        CC000000000000000000001F /* WiFiPresetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000001F /* WiFiPresetStore.swift */; };
+        CC0000000000000000000020 /* WiFiQRScannerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000020 /* WiFiQRScannerViewController.swift */; };
+        CC0000000000000000000021 /* WorkBuddyAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000021 /* WorkBuddyAccount.swift */; };
+        CC0000000000000000000022 /* WorkBuddyCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000022 /* WorkBuddyCommands.swift */; };
+        CC0000000000000000000023 /* WorkBuddyHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000023 /* WorkBuddyHost.swift */; };
+        CC0000000000000000000024 /* WorkBuddyVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000024 /* WorkBuddyVoice.swift */; };
+        CC0000000000000000000025 /* WorkBuddyWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000025 /* WorkBuddyWeb.swift */; };
+        CC0000000000000000000026 /* WorkBuddyWebController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000026 /* WorkBuddyWebController.swift */; };
+        CC0000000000000000000027 /* ZeehoConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000027 /* ZeehoConnection.swift */; };
+        CC0000000000000000000028 /* ZeehoH264Decoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000028 /* ZeehoH264Decoder.swift */; };
+        CC0000000000000000000029 /* ZeehoH264Encoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000029 /* ZeehoH264Encoder.swift */; };
+        CC000000000000000000002A /* ZeehoIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000002A /* ZeehoIdentity.swift */; };
+        CC000000000000000000002B /* ZeehoKeyMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000002B /* ZeehoKeyMapping.swift */; };
+        CC000000000000000000002C /* ZeehoOBDBleManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000002C /* ZeehoOBDBleManager.swift */; };
+        CC000000000000000000002D /* ZeehoOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000002D /* ZeehoOutput.swift */; };
+        CC000000000000000000002E /* ZeehoProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000002E /* ZeehoProtocol.swift */; };
+        CC000000000000000000002F /* ZeehoSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000002F /* ZeehoSocket.swift */; };
+        CC0000000000000000000030 /* ZeehoUltraRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000030 /* ZeehoUltraRenderer.swift */; };
+        CC0000000000000000000031 /* ZeehoWiFiOTAInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000031 /* ZeehoWiFiOTAInterface.swift */; };
+        CC0000000000000000000032 /* BigInt-LICENSE.md in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000032 /* BigInt-LICENSE.md */; };
+        CC0000000000000000000034 /* Integration.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000034 /* Integration.swift */; };
+        CC0000000000000000000035 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000035 /* LICENSE */; };
+        CC0000000000000000000036 /* LICENSES-GPL-3.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000036 /* LICENSES-GPL-3.0.txt */; };
+        CC0000000000000000000037 /* TDSCarKitCrypto.c in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000037 /* TDSCarKitCrypto.c */; };
+        CC0000000000000000000039 /* AccessoryIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000039 /* AccessoryIdentity.swift */; };
+        CC000000000000000000003A /* AccessoryMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000003A /* AccessoryMessages.swift */; };
+        CC000000000000000000003B /* AnnexB.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000003B /* AnnexB.swift */; };
+        CC000000000000000000003C /* AudioStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000003C /* AudioStream.swift */; };
+        CC000000000000000000003D /* BLEFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000003D /* BLEFrame.swift */; };
+        CC000000000000000000003E /* Binary.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000003E /* Binary.swift */; };
+        CC000000000000000000003F /* IAP2.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000003F /* IAP2.swift */; };
+        CC0000000000000000000040 /* MFiSAP.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000040 /* MFiSAP.swift */; };
+        CC0000000000000000000041 /* OPACK.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000041 /* OPACK.swift */; };
+        CC0000000000000000000042 /* PairSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000042 /* PairSetup.swift */; };
+        CC0000000000000000000043 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000043 /* Pairing.swift */; };
+        CC0000000000000000000044 /* RTSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000044 /* RTSP.swift */; };
+        CC0000000000000000000045 /* ScreenStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000045 /* ScreenStream.swift */; };
+        CC0000000000000000000046 /* Addition.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000046 /* Addition.swift */; };
+        CC0000000000000000000047 /* BigInt.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000047 /* BigInt.swift */; };
+        CC0000000000000000000048 /* BigUInt.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000048 /* BigUInt.swift */; };
+        CC0000000000000000000049 /* Bitwise Ops.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000049 /* Bitwise Ops.swift */; };
+        CC000000000000000000004A /* Codable.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000004A /* Codable.swift */; };
+        CC000000000000000000004B /* Comparable.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000004B /* Comparable.swift */; };
+        CC000000000000000000004C /* Data Conversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000004C /* Data Conversion.swift */; };
+        CC000000000000000000004D /* Division.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000004D /* Division.swift */; };
+        CC000000000000000000004E /* Exponentiation.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000004E /* Exponentiation.swift */; };
+        CC000000000000000000004F /* Floating Point Conversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000004F /* Floating Point Conversion.swift */; };
+        CC0000000000000000000050 /* GCD.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000050 /* GCD.swift */; };
+        CC0000000000000000000051 /* Hashable.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000051 /* Hashable.swift */; };
+        CC0000000000000000000052 /* Integer Conversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000052 /* Integer Conversion.swift */; };
+        CC0000000000000000000053 /* Multiplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000053 /* Multiplication.swift */; };
+        CC0000000000000000000054 /* Prime Test.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000054 /* Prime Test.swift */; };
+        CC0000000000000000000055 /* Random.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000055 /* Random.swift */; };
+        CC0000000000000000000056 /* Shifts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000056 /* Shifts.swift */; };
+        CC0000000000000000000057 /* Square Root.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000057 /* Square Root.swift */; };
+        CC0000000000000000000058 /* Strideable.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000058 /* Strideable.swift */; };
+        CC0000000000000000000059 /* String Conversion.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000059 /* String Conversion.swift */; };
+        CC000000000000000000005A /* Subtraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000005A /* Subtraction.swift */; };
+        CC000000000000000000005B /* Words and Bits.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000005B /* Words and Bits.swift */; };
+        CC000000000000000000005C /* VideoCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000005C /* VideoCodec.swift */; };
+        CC000000000000000000005D /* ZeehoCfProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000005D /* ZeehoCfProtocol.swift */; };
+        CC000000000000000000005E /* THIRD_PARTY_NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000005E /* THIRD_PARTY_NOTICES.txt */; };
 /* End PBXBuildFile section */
 /* Begin PBXFileReference section */
         B10000000000000000000001 /* ZeehoCouiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeehoCouiApp.swift; sourceTree = "<group>"; };
@@ -94,15 +185,205 @@
         B10000000000000000000006 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
         B10000000000000000000007 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
         B10000000000000000000008 /* ZeehoCouiApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZeehoCouiApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        BC0000000000000000000001 /* AccessoryIdentityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AccessoryIdentityStore.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000002 /* AirPlayCredentials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AirPlayCredentials.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000003 /* AppMarket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppMarket.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000004 /* AppMiniGames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppMiniGames.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000005 /* AppScreenHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppScreenHost.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000006 /* AppScreenRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppScreenRenderer.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000007 /* AppWeather.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppWeather.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000008 /* AudioRouteManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AudioRouteManager.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000009 /* BackgroundKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/BackgroundKeepAlive.swift"; sourceTree = "<group>"; };
+        BC000000000000000000000A /* CarPlayControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/CarPlayControls.swift"; sourceTree = "<group>"; };
+        BC000000000000000000000B /* CarPlayInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/CarPlayInfo.swift"; sourceTree = "<group>"; };
+        BC000000000000000000000C /* CarPlayMediaSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/CarPlayMediaSession.swift"; sourceTree = "<group>"; };
+        BC000000000000000000000D /* CarPlayShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/CarPlayShortcuts.swift"; sourceTree = "<group>"; };
+        BC000000000000000000000E /* DirectAccessoryTransport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "App/DirectAccessoryTransport.h"; sourceTree = "<group>"; };
+        BC000000000000000000000F /* DirectAccessoryTransport.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "App/DirectAccessoryTransport.m"; sourceTree = "<group>"; };
+        BC0000000000000000000010 /* FusionDashboardController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/FusionDashboardController.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000011 /* HandlebarKeyConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HandlebarKeyConfigViewController.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000012 /* HeroVideoBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HeroVideoBannerView.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000013 /* HongguoAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HongguoAPI.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000014 /* HongguoCoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HongguoCoreBridge.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000015 /* HongguoPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HongguoPlayer.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000016 /* LANSimulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/LANSimulator.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000017 /* MediaSockets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/MediaSockets.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000018 /* NativeReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/NativeReceiver.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000019 /* ReceiverConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ReceiverConfiguration.swift"; sourceTree = "<group>"; };
+        BC000000000000000000001A /* ReceiverViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ReceiverViewController.swift"; sourceTree = "<group>"; };
+        BC000000000000000000001B /* logo_boot_sharp.mp4 */ = {isa = PBXFileReference; lastKnownFileType = video.mp4; path = "App/Resources/logo_boot_sharp.mp4"; sourceTree = "<group>"; };
+        BC000000000000000000001C /* SameDeviceProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/SameDeviceProbe.swift"; sourceTree = "<group>"; };
+        BC000000000000000000001D /* SettingsUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/SettingsUI.swift"; sourceTree = "<group>"; };
+        BC000000000000000000001E /* VehicleBluetoothAutoStart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/VehicleBluetoothAutoStart.swift"; sourceTree = "<group>"; };
+        BC000000000000000000001F /* WiFiPresetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/WiFiPresetStore.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000020 /* WiFiQRScannerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/WiFiQRScannerViewController.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000021 /* WorkBuddyAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/WorkBuddyAccount.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000022 /* WorkBuddyCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/WorkBuddyCommands.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000023 /* WorkBuddyHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/WorkBuddyHost.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000024 /* WorkBuddyVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/WorkBuddyVoice.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000025 /* WorkBuddyWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/WorkBuddyWeb.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000026 /* WorkBuddyWebController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/WorkBuddyWebController.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000027 /* ZeehoConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoConnection.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000028 /* ZeehoH264Decoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoH264Decoder.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000029 /* ZeehoH264Encoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoH264Encoder.swift"; sourceTree = "<group>"; };
+        BC000000000000000000002A /* ZeehoIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoIdentity.swift"; sourceTree = "<group>"; };
+        BC000000000000000000002B /* ZeehoKeyMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoKeyMapping.swift"; sourceTree = "<group>"; };
+        BC000000000000000000002C /* ZeehoOBDBleManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoOBDBleManager.swift"; sourceTree = "<group>"; };
+        BC000000000000000000002D /* ZeehoOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoOutput.swift"; sourceTree = "<group>"; };
+        BC000000000000000000002E /* ZeehoProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoProtocol.swift"; sourceTree = "<group>"; };
+        BC000000000000000000002F /* ZeehoSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoSocket.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000030 /* ZeehoUltraRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoUltraRenderer.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000031 /* ZeehoWiFiOTAInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/ZeehoWiFiOTAInterface.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000032 /* BigInt-LICENSE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "BigInt-LICENSE.md"; sourceTree = "<group>"; };
+        BC0000000000000000000033 /* Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Bridging-Header.h"; sourceTree = "<group>"; };
+        BC0000000000000000000034 /* Integration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Integration.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000035 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = "LICENSE"; sourceTree = "<group>"; };
+        BC0000000000000000000036 /* LICENSES-GPL-3.0.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "LICENSES-GPL-3.0.txt"; sourceTree = "<group>"; };
+        BC0000000000000000000037 /* TDSCarKitCrypto.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "Sources/CTDSCarKitCrypto/TDSCarKitCrypto.c"; sourceTree = "<group>"; };
+        BC0000000000000000000038 /* TDSCarKitCrypto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Sources/CTDSCarKitCrypto/include/TDSCarKitCrypto.h"; sourceTree = "<group>"; };
+        BC0000000000000000000039 /* AccessoryIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/AccessoryIdentity.swift"; sourceTree = "<group>"; };
+        BC000000000000000000003A /* AccessoryMessages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/AccessoryMessages.swift"; sourceTree = "<group>"; };
+        BC000000000000000000003B /* AnnexB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/AnnexB.swift"; sourceTree = "<group>"; };
+        BC000000000000000000003C /* AudioStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/AudioStream.swift"; sourceTree = "<group>"; };
+        BC000000000000000000003D /* BLEFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/BLEFrame.swift"; sourceTree = "<group>"; };
+        BC000000000000000000003E /* Binary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Binary.swift"; sourceTree = "<group>"; };
+        BC000000000000000000003F /* IAP2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/IAP2.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000040 /* MFiSAP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/MFiSAP.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000041 /* OPACK.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/OPACK.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000042 /* PairSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/PairSetup.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000043 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Pairing.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000044 /* RTSP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/RTSP.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000045 /* ScreenStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/ScreenStream.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000046 /* Addition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Addition.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000047 /* BigInt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/BigInt.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000048 /* BigUInt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/BigUInt.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000049 /* Bitwise Ops.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Bitwise Ops.swift"; sourceTree = "<group>"; };
+        BC000000000000000000004A /* Codable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Codable.swift"; sourceTree = "<group>"; };
+        BC000000000000000000004B /* Comparable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Comparable.swift"; sourceTree = "<group>"; };
+        BC000000000000000000004C /* Data Conversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Data Conversion.swift"; sourceTree = "<group>"; };
+        BC000000000000000000004D /* Division.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Division.swift"; sourceTree = "<group>"; };
+        BC000000000000000000004E /* Exponentiation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Exponentiation.swift"; sourceTree = "<group>"; };
+        BC000000000000000000004F /* Floating Point Conversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Floating Point Conversion.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000050 /* GCD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/GCD.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000051 /* Hashable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Hashable.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000052 /* Integer Conversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Integer Conversion.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000053 /* Multiplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Multiplication.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000054 /* Prime Test.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Prime Test.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000055 /* Random.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Random.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000056 /* Shifts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Shifts.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000057 /* Square Root.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Square Root.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000058 /* Strideable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Strideable.swift"; sourceTree = "<group>"; };
+        BC0000000000000000000059 /* String Conversion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/String Conversion.swift"; sourceTree = "<group>"; };
+        BC000000000000000000005A /* Subtraction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Subtraction.swift"; sourceTree = "<group>"; };
+        BC000000000000000000005B /* Words and Bits.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/Vendor/BigInt/Words and Bits.swift"; sourceTree = "<group>"; };
+        BC000000000000000000005C /* VideoCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/VideoCodec.swift"; sourceTree = "<group>"; };
+        BC000000000000000000005D /* ZeehoCfProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sources/TDSCarKitCore/ZeehoCfProtocol.swift"; sourceTree = "<group>"; };
+        BC000000000000000000005E /* THIRD_PARTY_NOTICES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "THIRD_PARTY_NOTICES.txt"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 /* Begin PBXFrameworksBuildPhase section */
         D10000000000000000000005 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (C20000000000000000000007); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 /* Begin PBXGroup section */
-        A10000000000000000000001 = {isa = PBXGroup; children = (A10000000000000000000002 /* ZeehoCouiApp */, A10000000000000000000003 /* Configuration */, A10000000000000000000004 /* Products */, A20000000000000000000001, A20000000000000000000002); sourceTree = "<group>"; };
+        A10000000000000000000001 = {isa = PBXGroup; children = (A10000000000000000000002 /* ZeehoCouiApp */, A10000000000000000000003 /* Configuration */, A10000000000000000000004 /* Products */, A20000000000000000000001, A20000000000000000000002, AC0000000000000000000000 /* CarPlay */); sourceTree = "<group>"; };
         A10000000000000000000002 /* ZeehoCouiApp */ = {isa = PBXGroup; children = (B10000000000000000000001, B10000000000000000000002, B10000000000000000000003, B10000000000000000000004, B20000000000000000000001); path = ZeehoCouiApp; sourceTree = "<group>"; };
         A10000000000000000000003 /* Configuration */ = {isa = PBXGroup; children = (B10000000000000000000007, B10000000000000000000005, B10000000000000000000006, B2000000000000000000000A, B2000000000000000000000B, B2000000000000000000000C, B2000000000000000000000D); path = Configuration; sourceTree = "<group>"; };
         A10000000000000000000004 /* Products */ = {isa = PBXGroup; children = (B10000000000000000000008, B20000000000000000000002, B20000000000000000000003); name = Products; sourceTree = "<group>"; };
+        AC0000000000000000000000 /* CarPlay */ = {isa = PBXGroup; children = (
+            BC0000000000000000000001 /* AccessoryIdentityStore.swift */,
+            BC0000000000000000000002 /* AirPlayCredentials.swift */,
+            BC0000000000000000000003 /* AppMarket.swift */,
+            BC0000000000000000000004 /* AppMiniGames.swift */,
+            BC0000000000000000000005 /* AppScreenHost.swift */,
+            BC0000000000000000000006 /* AppScreenRenderer.swift */,
+            BC0000000000000000000007 /* AppWeather.swift */,
+            BC0000000000000000000008 /* AudioRouteManager.swift */,
+            BC0000000000000000000009 /* BackgroundKeepAlive.swift */,
+            BC000000000000000000000A /* CarPlayControls.swift */,
+            BC000000000000000000000B /* CarPlayInfo.swift */,
+            BC000000000000000000000C /* CarPlayMediaSession.swift */,
+            BC000000000000000000000D /* CarPlayShortcuts.swift */,
+            BC000000000000000000000E /* DirectAccessoryTransport.h */,
+            BC000000000000000000000F /* DirectAccessoryTransport.m */,
+            BC0000000000000000000010 /* FusionDashboardController.swift */,
+            BC0000000000000000000011 /* HandlebarKeyConfigViewController.swift */,
+            BC0000000000000000000012 /* HeroVideoBannerView.swift */,
+            BC0000000000000000000013 /* HongguoAPI.swift */,
+            BC0000000000000000000014 /* HongguoCoreBridge.swift */,
+            BC0000000000000000000015 /* HongguoPlayer.swift */,
+            BC0000000000000000000016 /* LANSimulator.swift */,
+            BC0000000000000000000017 /* MediaSockets.swift */,
+            BC0000000000000000000018 /* NativeReceiver.swift */,
+            BC0000000000000000000019 /* ReceiverConfiguration.swift */,
+            BC000000000000000000001A /* ReceiverViewController.swift */,
+            BC000000000000000000001B /* logo_boot_sharp.mp4 */,
+            BC000000000000000000001C /* SameDeviceProbe.swift */,
+            BC000000000000000000001D /* SettingsUI.swift */,
+            BC000000000000000000001E /* VehicleBluetoothAutoStart.swift */,
+            BC000000000000000000001F /* WiFiPresetStore.swift */,
+            BC0000000000000000000020 /* WiFiQRScannerViewController.swift */,
+            BC0000000000000000000021 /* WorkBuddyAccount.swift */,
+            BC0000000000000000000022 /* WorkBuddyCommands.swift */,
+            BC0000000000000000000023 /* WorkBuddyHost.swift */,
+            BC0000000000000000000024 /* WorkBuddyVoice.swift */,
+            BC0000000000000000000025 /* WorkBuddyWeb.swift */,
+            BC0000000000000000000026 /* WorkBuddyWebController.swift */,
+            BC0000000000000000000027 /* ZeehoConnection.swift */,
+            BC0000000000000000000028 /* ZeehoH264Decoder.swift */,
+            BC0000000000000000000029 /* ZeehoH264Encoder.swift */,
+            BC000000000000000000002A /* ZeehoIdentity.swift */,
+            BC000000000000000000002B /* ZeehoKeyMapping.swift */,
+            BC000000000000000000002C /* ZeehoOBDBleManager.swift */,
+            BC000000000000000000002D /* ZeehoOutput.swift */,
+            BC000000000000000000002E /* ZeehoProtocol.swift */,
+            BC000000000000000000002F /* ZeehoSocket.swift */,
+            BC0000000000000000000030 /* ZeehoUltraRenderer.swift */,
+            BC0000000000000000000031 /* ZeehoWiFiOTAInterface.swift */,
+            BC0000000000000000000032 /* BigInt-LICENSE.md */,
+            BC0000000000000000000033 /* Bridging-Header.h */,
+            BC0000000000000000000034 /* Integration.swift */,
+            BC0000000000000000000035 /* LICENSE */,
+            BC0000000000000000000036 /* LICENSES-GPL-3.0.txt */,
+            BC0000000000000000000037 /* TDSCarKitCrypto.c */,
+            BC0000000000000000000038 /* TDSCarKitCrypto.h */,
+            BC0000000000000000000039 /* AccessoryIdentity.swift */,
+            BC000000000000000000003A /* AccessoryMessages.swift */,
+            BC000000000000000000003B /* AnnexB.swift */,
+            BC000000000000000000003C /* AudioStream.swift */,
+            BC000000000000000000003D /* BLEFrame.swift */,
+            BC000000000000000000003E /* Binary.swift */,
+            BC000000000000000000003F /* IAP2.swift */,
+            BC0000000000000000000040 /* MFiSAP.swift */,
+            BC0000000000000000000041 /* OPACK.swift */,
+            BC0000000000000000000042 /* PairSetup.swift */,
+            BC0000000000000000000043 /* Pairing.swift */,
+            BC0000000000000000000044 /* RTSP.swift */,
+            BC0000000000000000000045 /* ScreenStream.swift */,
+            BC0000000000000000000046 /* Addition.swift */,
+            BC0000000000000000000047 /* BigInt.swift */,
+            BC0000000000000000000048 /* BigUInt.swift */,
+            BC0000000000000000000049 /* Bitwise Ops.swift */,
+            BC000000000000000000004A /* Codable.swift */,
+            BC000000000000000000004B /* Comparable.swift */,
+            BC000000000000000000004C /* Data Conversion.swift */,
+            BC000000000000000000004D /* Division.swift */,
+            BC000000000000000000004E /* Exponentiation.swift */,
+            BC000000000000000000004F /* Floating Point Conversion.swift */,
+            BC0000000000000000000050 /* GCD.swift */,
+            BC0000000000000000000051 /* Hashable.swift */,
+            BC0000000000000000000052 /* Integer Conversion.swift */,
+            BC0000000000000000000053 /* Multiplication.swift */,
+            BC0000000000000000000054 /* Prime Test.swift */,
+            BC0000000000000000000055 /* Random.swift */,
+            BC0000000000000000000056 /* Shifts.swift */,
+            BC0000000000000000000057 /* Square Root.swift */,
+            BC0000000000000000000058 /* Strideable.swift */,
+            BC0000000000000000000059 /* String Conversion.swift */,
+            BC000000000000000000005A /* Subtraction.swift */,
+            BC000000000000000000005B /* Words and Bits.swift */,
+            BC000000000000000000005C /* VideoCodec.swift */,
+            BC000000000000000000005D /* ZeehoCfProtocol.swift */,
+            BC000000000000000000005E /* THIRD_PARTY_NOTICES.txt */
+        ); path = CarPlay; sourceTree = "<group>"; };
 /* End PBXGroup section */
 /* Begin PBXNativeTarget section */
         D10000000000000000000001 /* ZeehoCouiApp */ = {
@@ -134,7 +415,13 @@
         };
 /* End PBXProject section */
 /* Begin PBXResourcesBuildPhase section */
-        D10000000000000000000006 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000003 /* PrivacyInfo.xcprivacy in Resources */); runOnlyForDeploymentPostprocessing = 0; };
+        D10000000000000000000006 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000003 /* PrivacyInfo.xcprivacy in Resources */,
+            CC000000000000000000001B /* logo_boot_sharp.mp4 in Resources */,
+            CC0000000000000000000032 /* BigInt-LICENSE.md in Resources */,
+            CC0000000000000000000035 /* LICENSE in Resources */,
+            CC0000000000000000000036 /* LICENSES-GPL-3.0.txt in Resources */,
+            CC000000000000000000005E /* THIRD_PARTY_NOTICES.txt in Resources */
+        ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 /* Begin PBXShellScriptBuildPhase section */
         D10000000000000000000003 /* Build Kotlin and sync Compose resources */ = {
@@ -152,7 +439,94 @@
         };
 /* End PBXShellScriptBuildPhase section */
 /* Begin PBXSourcesBuildPhase section */
-        D10000000000000000000004 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000001, C10000000000000000000002, C20000000000000000000001); runOnlyForDeploymentPostprocessing = 0; };
+        D10000000000000000000004 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000001, C10000000000000000000002, C20000000000000000000001,
+            CC0000000000000000000001 /* AccessoryIdentityStore.swift in Sources */,
+            CC0000000000000000000002 /* AirPlayCredentials.swift in Sources */,
+            CC0000000000000000000003 /* AppMarket.swift in Sources */,
+            CC0000000000000000000004 /* AppMiniGames.swift in Sources */,
+            CC0000000000000000000005 /* AppScreenHost.swift in Sources */,
+            CC0000000000000000000006 /* AppScreenRenderer.swift in Sources */,
+            CC0000000000000000000007 /* AppWeather.swift in Sources */,
+            CC0000000000000000000008 /* AudioRouteManager.swift in Sources */,
+            CC0000000000000000000009 /* BackgroundKeepAlive.swift in Sources */,
+            CC000000000000000000000A /* CarPlayControls.swift in Sources */,
+            CC000000000000000000000B /* CarPlayInfo.swift in Sources */,
+            CC000000000000000000000C /* CarPlayMediaSession.swift in Sources */,
+            CC000000000000000000000D /* CarPlayShortcuts.swift in Sources */,
+            CC000000000000000000000F /* DirectAccessoryTransport.m in Sources */,
+            CC0000000000000000000010 /* FusionDashboardController.swift in Sources */,
+            CC0000000000000000000011 /* HandlebarKeyConfigViewController.swift in Sources */,
+            CC0000000000000000000012 /* HeroVideoBannerView.swift in Sources */,
+            CC0000000000000000000013 /* HongguoAPI.swift in Sources */,
+            CC0000000000000000000014 /* HongguoCoreBridge.swift in Sources */,
+            CC0000000000000000000015 /* HongguoPlayer.swift in Sources */,
+            CC0000000000000000000016 /* LANSimulator.swift in Sources */,
+            CC0000000000000000000017 /* MediaSockets.swift in Sources */,
+            CC0000000000000000000018 /* NativeReceiver.swift in Sources */,
+            CC0000000000000000000019 /* ReceiverConfiguration.swift in Sources */,
+            CC000000000000000000001A /* ReceiverViewController.swift in Sources */,
+            CC000000000000000000001C /* SameDeviceProbe.swift in Sources */,
+            CC000000000000000000001D /* SettingsUI.swift in Sources */,
+            CC000000000000000000001E /* VehicleBluetoothAutoStart.swift in Sources */,
+            CC000000000000000000001F /* WiFiPresetStore.swift in Sources */,
+            CC0000000000000000000020 /* WiFiQRScannerViewController.swift in Sources */,
+            CC0000000000000000000021 /* WorkBuddyAccount.swift in Sources */,
+            CC0000000000000000000022 /* WorkBuddyCommands.swift in Sources */,
+            CC0000000000000000000023 /* WorkBuddyHost.swift in Sources */,
+            CC0000000000000000000024 /* WorkBuddyVoice.swift in Sources */,
+            CC0000000000000000000025 /* WorkBuddyWeb.swift in Sources */,
+            CC0000000000000000000026 /* WorkBuddyWebController.swift in Sources */,
+            CC0000000000000000000027 /* ZeehoConnection.swift in Sources */,
+            CC0000000000000000000028 /* ZeehoH264Decoder.swift in Sources */,
+            CC0000000000000000000029 /* ZeehoH264Encoder.swift in Sources */,
+            CC000000000000000000002A /* ZeehoIdentity.swift in Sources */,
+            CC000000000000000000002B /* ZeehoKeyMapping.swift in Sources */,
+            CC000000000000000000002C /* ZeehoOBDBleManager.swift in Sources */,
+            CC000000000000000000002D /* ZeehoOutput.swift in Sources */,
+            CC000000000000000000002E /* ZeehoProtocol.swift in Sources */,
+            CC000000000000000000002F /* ZeehoSocket.swift in Sources */,
+            CC0000000000000000000030 /* ZeehoUltraRenderer.swift in Sources */,
+            CC0000000000000000000031 /* ZeehoWiFiOTAInterface.swift in Sources */,
+            CC0000000000000000000034 /* Integration.swift in Sources */,
+            CC0000000000000000000037 /* TDSCarKitCrypto.c in Sources */,
+            CC0000000000000000000039 /* AccessoryIdentity.swift in Sources */,
+            CC000000000000000000003A /* AccessoryMessages.swift in Sources */,
+            CC000000000000000000003B /* AnnexB.swift in Sources */,
+            CC000000000000000000003C /* AudioStream.swift in Sources */,
+            CC000000000000000000003D /* BLEFrame.swift in Sources */,
+            CC000000000000000000003E /* Binary.swift in Sources */,
+            CC000000000000000000003F /* IAP2.swift in Sources */,
+            CC0000000000000000000040 /* MFiSAP.swift in Sources */,
+            CC0000000000000000000041 /* OPACK.swift in Sources */,
+            CC0000000000000000000042 /* PairSetup.swift in Sources */,
+            CC0000000000000000000043 /* Pairing.swift in Sources */,
+            CC0000000000000000000044 /* RTSP.swift in Sources */,
+            CC0000000000000000000045 /* ScreenStream.swift in Sources */,
+            CC0000000000000000000046 /* Addition.swift in Sources */,
+            CC0000000000000000000047 /* BigInt.swift in Sources */,
+            CC0000000000000000000048 /* BigUInt.swift in Sources */,
+            CC0000000000000000000049 /* Bitwise Ops.swift in Sources */,
+            CC000000000000000000004A /* Codable.swift in Sources */,
+            CC000000000000000000004B /* Comparable.swift in Sources */,
+            CC000000000000000000004C /* Data Conversion.swift in Sources */,
+            CC000000000000000000004D /* Division.swift in Sources */,
+            CC000000000000000000004E /* Exponentiation.swift in Sources */,
+            CC000000000000000000004F /* Floating Point Conversion.swift in Sources */,
+            CC0000000000000000000050 /* GCD.swift in Sources */,
+            CC0000000000000000000051 /* Hashable.swift in Sources */,
+            CC0000000000000000000052 /* Integer Conversion.swift in Sources */,
+            CC0000000000000000000053 /* Multiplication.swift in Sources */,
+            CC0000000000000000000054 /* Prime Test.swift in Sources */,
+            CC0000000000000000000055 /* Random.swift in Sources */,
+            CC0000000000000000000056 /* Shifts.swift in Sources */,
+            CC0000000000000000000057 /* Square Root.swift in Sources */,
+            CC0000000000000000000058 /* Strideable.swift in Sources */,
+            CC0000000000000000000059 /* String Conversion.swift in Sources */,
+            CC000000000000000000005A /* Subtraction.swift in Sources */,
+            CC000000000000000000005B /* Words and Bits.swift in Sources */,
+            CC000000000000000000005C /* VideoCodec.swift in Sources */,
+            CC000000000000000000005D /* ZeehoCfProtocol.swift in Sources */
+        ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 /* Begin XCBuildConfiguration section */
         E10000000000000000000001 /* Project Debug */ = {isa = XCBuildConfiguration; buildSettings = {CLANG_ENABLE_OBJC_ARC = YES; CLANG_WARN_DOCUMENTATION_COMMENTS = YES; GCC_C_LANGUAGE_STANDARD = gnu17; GCC_NO_COMMON_BLOCKS = YES; }; name = Debug; };

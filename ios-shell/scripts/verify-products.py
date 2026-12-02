@@ -58,6 +58,8 @@ require(shared_settings['MACH_O_TYPE'] == 'staticlib' and shared_settings['DEFIN
 require(shared_settings['IPHONEOS_DEPLOYMENT_TARGET'] == '15.0', 'Shared framework must remain available to iOS 15 host')
 
 host = binary(app, 'io.github.lswlc33.zeehocoui.ios')
+for name in ['LICENSE', 'LICENSES-GPL-3.0.txt', 'BigInt-LICENSE.md', 'THIRD_PARTY_NOTICES.txt']:
+    require((app / name).is_file() and (app / name).stat().st_size > 0, 'Missing CarPlay license resource: ' + name)
 extension = app / 'PlugIns' / 'ZeehoCouiWidgets.appex'
 widget = binary(extension, 'io.github.lswlc33.zeehocoui.ios.widgets')
 require(widget['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension', 'Expected WidgetKit extension point')

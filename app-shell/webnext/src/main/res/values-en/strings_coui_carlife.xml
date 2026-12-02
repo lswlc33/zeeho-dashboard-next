@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cl_title">CarLife</string>
+    <string name="cl_instrument">Instrument</string>
+    <string name="cl_connect">Connect instrument</string>
+    <string name="cl_disconnect">Disconnect instrument</string>
+    <string name="cl_start_source">Start CarLife on this phone</string>
+    <string name="cl_stop_source">Stop CarLife</string>
+    <string name="cl_send_output">Send CarLife to instrument</string>
+    <string name="cl_stop_output">Stop instrument projection</string>
+    <string name="cl_test_pattern">Animated test pattern</string>
+    <string name="cl_fps">Frame rate</string>
+    <string name="cl_fps_value">%1$d FPS</string>
+    <string name="cl_display">Display area</string>
+    <string name="cl_touch">CarLife display and touch area</string>
+    <string name="cl_area_size">Display area %1$d × %2$d px</string>
+    <string name="cl_margin_size">%1$d px</string>
+    <string name="cl_left">Left margin</string>
+    <string name="cl_right">Right margin</string>
+    <string name="cl_top">Top margin</string>
+    <string name="cl_bottom">Bottom margin</string>
+    <string name="cl_reset">Restore defaults</string>
+    <string name="cl_open_car_plus">Open a compatible Car+ app and go to the CarLife connection screen</string>
+</resources>

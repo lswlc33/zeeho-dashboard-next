@@ -151,7 +151,13 @@ assert.equal(nodes(scheme,'LaunchAction')[0].attrs.buildConfiguration,'Debug'); 
 assert.equal(xml(read(ios+'ZeehoCouiApp.xcodeproj/project.xcworkspace/contents.xcworkspacedata')).name,'Workspace');
 const info=plist(read(ios+'ZeehoCouiApp/Info.plist'));
 assert.equal(info.CFBundleIdentifier,'$(PRODUCT_BUNDLE_IDENTIFIER)'); assert.equal(info.CADisableMinimumFrameDurationOnPhone,true);
-assert.ok(!info.NSAppTransportSecurity && !info.UIBackgroundModes,'No broad ATS exemption or new background capabilities');
+assert.ok(!info.NSAppTransportSecurity,'No broad ATS exemption');
+assert.deepEqual(info.UIBackgroundModes,['bluetooth-central','audio']);
+for (const source of ['Integration.swift','ReceiverViewController.swift','DirectAccessoryTransport.m','TDSCarKitCrypto.c']) {
+  assert.ok(phaseFiles(target,'PBXSourcesBuildPhase').some(file=>file.split('/').at(-1)===source), 'CarPlay host source missing: '+source);
+}
+assert.ok(bundled.includes('THIRD_PARTY_NOTICES.txt'));
+assert.match(read(ios+'ZeehoCouiApp/ComposeView.swift'),/if #available\(iOS 16\.0, \*\) \{\s*return CarPlayHostController\(\)/);
 const privacy=plist(read(ios+'ZeehoCouiApp/PrivacyInfo.xcprivacy'));
 assert.equal(privacy.NSPrivacyTracking,false); assert.deepEqual(privacy.NSPrivacyTrackingDomains,[]);
 assert.deepEqual(privacy.NSPrivacyAccessedAPITypes,[{NSPrivacyAccessedAPIType:'NSPrivacyAccessedAPICategoryUserDefaults',NSPrivacyAccessedAPITypeReasons:['1C8F.1','CA92.1']}]);
@@ -187,6 +193,7 @@ for(const name of ['Debug','Release']) {
   assert.equal(host.CODE_SIGN_ENTITLEMENTS,'Entitlements/App.entitlements'); assert.equal(ext.CODE_SIGN_ENTITLEMENTS,'Entitlements/Widgets.entitlements');
   assert.equal(ext.APPLICATION_EXTENSION_API_ONLY,'YES'); assert.equal(module.MACH_O_TYPE,'staticlib'); assert.equal(module.DEFINES_MODULE,'YES');
   assert.equal(ext.ENABLE_APP_INTENTS_METADATA_GENERATION,'YES'); assert.ok(ext.OTHER_LDFLAGS.includes('-weak_framework AppIntents')); assert.ok(ext.OTHER_LDFLAGS.includes('-weak_framework ActivityKit'));
+  assert.equal(host.SWIFT_OBJC_BRIDGING_HEADER,'CarPlay/Bridging-Header.h');
   assert.equal(host.ARCHS,'arm64'); assert.equal(ext.ARCHS,'arm64'); assert.equal(module.ARCHS,'arm64');
   assert.equal(host.MARKETING_VERSION,ext.MARKETING_VERSION); assert.equal(host.CURRENT_PROJECT_VERSION,ext.CURRENT_PROJECT_VERSION);
 }

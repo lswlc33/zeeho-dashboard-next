@@ -42,15 +42,15 @@ assert.equal((page.match(/CouiVehicleSettingResolver\.resolvePage\(/g) || []).le
 assert.match(page, /val allByGroup = pageModel\.groups/);
 assert.match(page, /var showUnavailable by rememberSaveable\(vehicleIdentity\) \{ mutableStateOf\(false\) \}/, 'Grey rows hidden by default');
 assert.match(page, /showUnavailable = showUnavailable\)/, 'Toggle feeds the shared resolver context');
-const eyeButton = between('            IconButton(onClick = {', '            CouiCommonTopBarActions');
-const eyeClick = eyeButton.match(/IconButton\(onClick = \{([\s\S]*?)\n\s*\}, enabled = state\.vehicle != null\)/)?.[1];
+const eyeButton = between('            HomeSurfaceIconButton(onClick = {', '            CouiCommonTopBarActions');
+const eyeClick = eyeButton.match(/HomeSurfaceIconButton\(onClick = \{([\s\S]*?)\n\s*\}, enabled = state\.vehicle != null\)/)?.[1];
 assert.ok(eyeClick, 'Eye click stays disabled without a selected vehicle');
 const toastLifetime = between('    var unavailableToast by remember(', '    fun isGroupExpanded(');
 assert.match(toastLifetime, /remember\(vehicleIdentity\)/, 'Toast belongs to the current account and vehicle');
 assert.match(toastLifetime, /DisposableEffect\(vehicleIdentity\)/, 'Identity change or page disposal cancels feedback');
 const eyeCleanup = toastLifetime.match(/onDispose \{([\s\S]*?)\n        \}/)?.[1];
 assert.ok(eyeCleanup, 'Toast has disposal cleanup');
-assert.doesNotMatch(eyeButton, /material\s*=|backgroundColor\s*=|minWidth\s*=|minHeight\s*=|Modifier\.size/, 'Eye uses the same COUI IconButton/Icon defaults as common top-bar actions');
+assert.doesNotMatch(eyeButton, /material\s*=|backgroundColor\s*=|minWidth\s*=|minHeight\s*=|Modifier\.size/, 'Eye uses the shared top-bar button defaults');
 assert.doesNotMatch(eyeClick, /status\s*=|reload\+\+|snackbar|repository\.|scope\.launch/, 'Visibility feedback does not change business status or send vehicle requests');
 assert.doesNotMatch(eyeCleanup, /makeText|\.show\(/, 'Page disposal never replays feedback');
 assert.equal((page.match(/Toast\.makeText\(/g) || []).length, 1, 'Only an explicit eye click creates native feedback');

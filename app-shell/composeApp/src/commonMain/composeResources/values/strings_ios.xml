@@ -97,4 +97,6 @@
     <string name="ios_pull_down">Pull to refresh</string>
     <string name="ios_pull_release">Release to refresh</string>
     <string name="ios_pull_done">Refreshed</string>
+    <string name="ios_instrument_settings">Instrument settings</string>
+    <string name="ios_carplay">CarPlay</string>
 </resources>

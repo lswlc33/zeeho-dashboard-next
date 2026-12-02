@@ -20,11 +20,21 @@ import io.github.lswlc33.zeehocoui.ui.ZeehoCouiApp
 import platform.UIKit.UIViewController
 
 /** Native SwiftUI host entry point. No network, accounts or permissions are activated here. */
+public interface IosCarPlayDelegate {
+    public fun openCarPlay(dark: Boolean, colors: Map<String, String>)
+}
+
 public fun MainViewController(): UIViewController = createMainViewController(null)
 
 public fun MainViewController(delegate: IosSystemSurfacesDelegate): UIViewController = createMainViewController(delegate)
 
-private fun createMainViewController(delegate: IosSystemSurfacesDelegate?): UIViewController {
+public fun MainViewController(delegate: IosSystemSurfacesDelegate, carPlay: IosCarPlayDelegate): UIViewController =
+    createMainViewController(delegate, carPlay)
+
+private fun createMainViewController(
+    delegate: IosSystemSurfacesDelegate?,
+    carPlay: IosCarPlayDelegate? = null,
+): UIViewController {
     var controller: UIViewController? = null
     val compose = ComposeUIViewController {
         val platform = remember { IosAppPlatform() }
@@ -40,7 +50,7 @@ private fun createMainViewController(delegate: IosSystemSurfacesDelegate?): UIVi
             surfaces?.start(scope)
             onDispose { surfaces?.stop(); transport.close(); client.close() }
         }
-        ZeehoCouiApp(repository, files, surfaces = surfaces)
+        ZeehoCouiApp(repository, files, surfaces = surfaces, openCarPlay = carPlay?.let { it::openCarPlay })
     }
     controller = compose
     return compose

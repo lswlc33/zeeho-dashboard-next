@@ -17,6 +17,7 @@ const navigationFiles = {
   inductive: ['CouiInductiveUnlockPage.kt'],
   controller: ['CouiControllerPage.kt'],
   cast: ['CouiMediaPages.kt', 'CouiCastStartFlow.kt'],
+  carlife: ['CouiCarLifeActivity.kt'],
   wallpapers: ['CouiWallpaperPage.kt'],
   ota: ['CouiFirmwareCheckPage.kt'],
   audio: ['CouiMediaPages.kt'],

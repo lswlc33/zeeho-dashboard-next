@@ -73,6 +73,7 @@
 
     <!-- 方案 3：需要能看到/拉起官方极核 App（Android 11+ 包可见性） -->
     <queries>
+        <package android:name="com.oplus.ocar" />
         <package android:name="com.cfmoto" />
         <!-- 仅对 vivo 原生桌面调整微件尺寸；第三方桌面仍用原比例。 -->
         <intent>
@@ -197,6 +198,17 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="vpn_capture" />
+        </service>
+
+        <activity
+            android:name=".CouiCarLifeActivity"
+            android:exported="false" />
+        <service
+            android:name="com.example.carwithin.ProjectionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated CarLife reception and instrument projection" />
         </service>
 
         <service

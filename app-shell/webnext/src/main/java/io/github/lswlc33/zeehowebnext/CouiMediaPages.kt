@@ -81,10 +81,11 @@ fun CouiMediaFeaturePage(
     onOpenSoundApply: (id: String, slotCode: Int) -> Unit = { _, _ -> },
     onOpenSoundApplyLocal: () -> Unit = {},
 ) {
-    if (id == "cast") {
+    if (id == "cast" || id == "carlife") {
         val context = LocalContext.current
         LaunchedEffect(Unit) {
-            try { context.startActivity(Intent(context, CouiCastActivity::class.java)) }
+            val activity = if (id == "carlife") CouiCarLifeActivity::class.java else CouiCastActivity::class.java
+            try { context.startActivity(Intent(context, activity)) }
             catch (_: RuntimeException) {
                 android.widget.Toast.makeText(context, R.string.cm_cast_open_failed, android.widget.Toast.LENGTH_SHORT).show()
             }

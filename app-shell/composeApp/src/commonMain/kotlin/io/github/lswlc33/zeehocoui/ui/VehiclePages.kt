@@ -3,6 +3,10 @@ package io.github.lswlc33.zeehocoui.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.resources.*
@@ -82,8 +86,11 @@ internal fun HistoryPage(state: AppState, onBack: () -> Unit) {
 }
 
 @Composable
-internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: () -> Unit, onCapabilities: () -> Unit, onWidgets: (() -> Unit)? = null) {
+internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: () -> Unit, onCapabilities: () -> Unit, onWidgets: (() -> Unit)? = null,
+    openCarPlay: ((Boolean, Map<String, String>) -> Unit)? = null,
+) {
     val task = rememberUiTask()
+    val colors = COUITheme.colorScheme
     CouiPage(title = stringResource(Res.string.ios_settings), onBack = onBack) {
         item { OperationNotice(task.error.ifBlank { state.error }) }
         item {
@@ -98,6 +105,23 @@ internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: ()
                 item { BasicComponent(title = stringResource(Res.string.ios_storage_security), summary = stringResource(Res.string.ios_storage_security_hint)) }
                 if (onWidgets != null) item { BasicComponent(title = stringResource(Res.string.widget_title), summary = stringResource(Res.string.widget_summary), onClick = onWidgets) }
                 item { BasicComponent(title = stringResource(Res.string.ios_capabilities), onClick = onCapabilities) }
+            }
+        }
+        if (openCarPlay != null) item(key = "instrument-carplay") {
+            PreferenceCategory(title = stringResource(Res.string.ios_instrument_settings))
+            RowsCard {
+                item {
+                    BasicComponent(title = stringResource(Res.string.ios_carplay), onClick = {
+                        openCarPlay(colors.isDark, mapOf(
+                            "page" to colors.backgroundWithCard.hex(),
+                            "surface" to colors.card.hex(),
+                            "inset" to colors.backgroundWithCard.hex(),
+                            "text" to colors.labelPrimary.hex(),
+                            "muted" to colors.labelSecondary.hex(),
+                            "primary" to colors.primary.hex(),
+                        ))
+                    })
+                }
             }
         }
     }
@@ -116,3 +140,5 @@ internal fun CapabilitiesPage(onBack: () -> Unit) {
         }
     }
 }
+
+private fun Color.hex(): String = "#" + (toArgb() and 0xFFFFFF).toString(16).padStart(6, '0')

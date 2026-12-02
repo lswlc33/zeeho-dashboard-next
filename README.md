@@ -48,6 +48,8 @@ Android 应用使用独立包名 `io.github.lswlc33.zeehocoui`，可与旧版面
 | [Kotlin](https://github.com/JetBrains/kotlin) | Kotlin 编译器与序列化插件 | 2.4.20 | 构建时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) | Compose UI 构建插件与资源库 | 1.11.1 | 构建时 / 运行时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [AndroidX](https://github.com/androidx/androidx) | Activity Compose 与 Navigation 3 | 1.13.0 / 1.1.4 | 运行时 | [Apache-2.0](https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt) |
+| CarWithin / CarNine / KCP | 安卓 CarLife 会话、极核仪表传输和触控 | CarWithin `856a1a5`，CarNine `f97b930`，KCP 随 Ninebot Pro `0cf3a6e` 移植 | Android 运行时 | [AGPL-3.0-only、Apache-2.0、MIT](app-shell/webnext/src/main/assets/licenses/carlife/THIRD_PARTY_NOTICES.md) |
+| ZYNPG_JH / TDSCarKit / OpenXPlay / BigInt | iOS CarPlay 会话、极核仪表输出与协议依赖 | 取自旧面板 CarPlay 同步基线 `c3f6ea8c` | iOS 运行时 | [AGPL-3.0-only、GPL-3.0-or-later、MIT](ios-shell/CarPlay/THIRD_PARTY_NOTICES.txt) |
 | [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务与并发；coroutines-test 仅合成测试 | 1.11.0 | 运行时 / 测试时 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt) |
 | [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | 共享数据的 JSON 编解码 | 1.12.0 | 运行时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Ktor](https://github.com/ktorio/ktor) | 共享 HTTP、JVM OkHttp 与 iOS Darwin 引擎；Mock 仅测试 | 3.6.1 | 运行时 / 测试时 | [Apache-2.0](https://github.com/ktorio/ktor/blob/3.6.1/LICENSE) |

@@ -39,6 +39,7 @@ public fun ZeehoCouiApp(
     files: PlatformFileExchange,
     modifier: Modifier = Modifier,
     surfaces: SystemSurfacesController? = null,
+    openCarPlay: ((Boolean, Map<String, String>) -> Unit)? = null,
 ) {
     val state by repository.state.collectAsState()
     val surfaceTicket = if (surfaces != null) surfaces.pendingControl.collectAsState().value else null
@@ -64,7 +65,8 @@ public fun ZeehoCouiApp(
                 appEntry(AppRoute.Vehicles) { VehiclesPage(repository, state, onBack = ::back) }
                 appEntry(AppRoute.History) { HistoryPage(state, onBack = ::back) }
                 appEntry(AppRoute.Settings) {
-                    SettingsPage(repository, state, onBack = ::back, onCapabilities = { open(AppRoute.Capabilities) }, onWidgets = surfaces?.let { { open(AppRoute.SystemSurfaces) } })
+                    SettingsPage(repository, state, onBack = ::back, onCapabilities = { open(AppRoute.Capabilities) }, onWidgets = surfaces?.let { { open(AppRoute.SystemSurfaces) } },
+                        openCarPlay = openCarPlay)
                 }
                 appEntry(AppRoute.SystemSurfaces) {
                     if (surfaces != null) SystemSurfacesPage(surfaces, state, onBack = ::back)

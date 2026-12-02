@@ -97,4 +97,6 @@
     <string name="ios_pull_down">下拉刷新</string>
     <string name="ios_pull_release">松开刷新</string>
     <string name="ios_pull_done">刷新完成</string>
+    <string name="ios_instrument_settings">仪表设置</string>
+    <string name="ios_carplay">CarPlay</string>
 </resources>

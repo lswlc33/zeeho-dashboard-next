@@ -203,7 +203,7 @@ fun CouiDashboard(
                 id == "ota_push" -> CouiMeterOtaPage(repository, onBack = { popRoute() }, modifier = modifier,
                     onOpen = { openRoute(it) })
                 id == "ota_settings" -> CouiMeterOtaSettingsPage(onBack = { popRoute() }, modifier = modifier)
-                id == "cast" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier)
+                id in setOf("cast", "carlife") -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier)
                 id == "notification_history" -> CouiNotificationHistoryPage(state.demo, { popRoute() }, modifier)
                 id in setOf("background", "notifications", "widgets") -> CouiSystemPage(id, repository, { popRoute() }, modifier)
                 id == "vehicle_share" -> CouiVehicleSharePage(repository, { popRoute() }, modifier)
