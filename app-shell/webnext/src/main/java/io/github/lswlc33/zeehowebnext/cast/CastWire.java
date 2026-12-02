@@ -359,6 +359,10 @@ public final class CastWire {
             this.extended = extended;
         }
 
+        boolean supportsEnhancedPerformance() {
+            return encoder == CODEC_AVC && fps == 60 && bitrate == 3 * DEFAULT_BITRATE;
+        }
+
         /**
          * 解析 30 字节配置。
          *

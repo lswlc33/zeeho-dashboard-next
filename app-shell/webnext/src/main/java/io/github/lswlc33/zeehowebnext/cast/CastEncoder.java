@@ -295,6 +295,12 @@ public final class CastEncoder {
         format.setInteger(MediaFormat.KEY_BIT_RATE, plan.bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, plan.fps);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SECONDS);
+        if (highPerformanceKeys || plan.fps > 30) {
+            format.setInteger("operating-rate", plan.fps);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                format.setFloat("max-fps-to-encoder", (float) plan.fps);
+            }
+        }
         if (withProfileLevel) {
             format.setInteger(MediaFormat.KEY_PROFILE,
                     MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
@@ -304,12 +310,10 @@ public final class CastEncoder {
         if (highPerformanceKeys) {
             format.setInteger(MediaFormat.KEY_BITRATE_MODE, BITRATE_MODE_CBR_VALUE);
             format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-            format.setInteger("operating-rate", plan.fps);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 format.setInteger("latency", 1);
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                format.setFloat("max-fps-to-encoder", (float) plan.fps);
                 format.setInteger("prepend-sps-pps-to-idr-frames", 1);
             }
         }

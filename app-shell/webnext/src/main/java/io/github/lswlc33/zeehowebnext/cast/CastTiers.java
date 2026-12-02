@@ -206,7 +206,7 @@ public final class CastTiers {
      *
      * <p>注意两个与 CAST.md 表述不同、但以代码/JS 为准的点（详见 README「与 CAST.md 的差异」）：
      * <ol>
-     *   <li>performance 档：只有芯片串命中 {@code s905l3ab} 才用“请求码率（夹到 2 MiB）”；
+     *   <li>普通 performance 档：只有芯片串命中 {@code s905l3ab} 才用“请求码率（夹到 2 MiB）”；
      *       其他机型用固定 2621440。手机上这个分支基本不会命中 → 行为等同固定 2.5 MiB。</li>
      *   <li>compatibility 档的 fps 规则是 {@code fps >= 15 ? min(24, fps) : 24}，
      *       不是 {@code max(15, min(24, fps))}；请求 0/10 fps 时会变成 24。</li>
@@ -230,7 +230,13 @@ public final class CastTiers {
         String levelName;
         boolean baseline = false;
 
-        if (PERFORMANCE.equals(useTier)) {
+        if (PERFORMANCE.equals(useTier) && config.supportsEnhancedPerformance()) {
+            fps = requestedFps;
+            bitrate = requestedBitrate;
+            LevelRow row = pickLevelRow(width, height, fps);
+            levelId = row.id;
+            levelName = row.name;
+        } else if (PERFORMANCE.equals(useTier)) {
             fps = 30;
             bitrate = CHIPSET_S905L3AB.equals(useChipset)
                     ? clampBitrate(requestedBitrate)

@@ -441,6 +441,33 @@ public class CastLifecycleCase {
    manager=new MediaProjectionManager();manager.next.rejectDisplay=true;s=service(manager);s.onStartCommand(consent(),0,1);set(s,"sessionActive",true);set(s,"sessionId",1L);((AtomicLong)field(s,"sessionSerial")).set(1);check(!s.onStartCasting()&&manager.next.creates==1&&manager.next.stops==1&&!CastService.isProjectionReady(),"createVD rejection ends authorization, cannot reuse old token");s.onDestroy();
    manager=new MediaProjectionManager();s=service(manager);s.onStartCommand(consent(),0,1);check(manager.next.registers==1&&s.last.stop!=null,"projection callback and notification stop action installed");check(CastService.ACTION_STOP.equals(s.last.stop.intent.getAction()),"notification stop reaches service action");
    set(s,"sessionActive",true);set(s,"sessionId",1L);((AtomicLong)field(s,"sessionSerial")).set(1);
+   CastWire.MediaFrame ws = CastWire.MediaFrame.read(new ByteArrayInputStream(java.util.HexFormat.of().parseHex(
+           "10002000000000000004e8013c000000020000000200000000000000000060000001000000000000")));
+   CastWire.CaptureConfig high = CastWire.CaptureConfig.parse(ws.body);
+   check(s.currentPlan().fps == 30 && s.currentPlan().bitrate == 2621440, "without negotiation use ordinary performance");
+   for (int[] partial : new int[][]{{60, 2097152}, {30, 6291456}, {0, 2097152}}) {
+     CastTiers.Plan ordinary = s.onConfigure(new CastWire.CaptureConfig(1024, 488, partial[0], 2, partial[1], false));
+     check(ordinary.fps == 30 && ordinary.bitrate == 2621440, "partial or legacy config cannot enable enhanced performance");
+   }
+   check(!new CastWire.CaptureConfig(1024, 488, 60, 1, 6291456, false).supportsEnhancedPerformance(),
+       "a non-AVC config cannot enable enhanced performance");
+   CastProfile wsProfile = profile();
+   s.getSharedPreferences(CastService.PREFS_LEARNED, 0).edit().putString(wsProfile.p2pMac, CastTiers.BALANCED).apply();
+   set(s, "profile", wsProfile); set(s, "automaticTier", true); set(s, "tier", CastTiers.BALANCED);
+   CastTiers.Plan enhanced = s.onConfigure(high);
+   check(enhanced.fps == 60 && enhanced.bitrate == 6291456 && enhanced.levelId == 1024,
+       "firmware request enables 60fps/6Mbps/level 3.2 despite old learned tier");
+   check(s.onConfigure(new CastWire.CaptureConfig(1024, 488, 0, 2, 2097152, false)).fps == 20,
+       "legacy configuration restores the legacy learned tier");
+   set(s, "automaticTier", false);
+   CastTiers.Plan safe = s.onConfigure(high);
+   check(safe.fps == 20 && safe.bitrate == 1572864, "enhanced firmware respects a manually selected low tier");
+   CastTiers.Caps limits = new CastTiers.Caps();
+   limits.maxFps = 30; limits.maxBitrate = 2000000;
+   CastTiers.Plan capped = CastTiers.plan(high, CastTiers.PERFORMANCE, CastTiers.CHIPSET_GENERIC, limits);
+   check(capped.fps == 30 && capped.bitrate == 2000000 && capped.levelId == 512,
+       "enhanced plan respects caps and computes AVC level after FPS capping");
+   set(s, "tier", CastTiers.PERFORMANCE);
    set(s,"frameFormat","extended");CastFramePuller configuredPuller=new CastFramePuller(s,new AtomicLong(1));set(s,"framePuller",configuredPuller);
    s.onConfigure(new CastWire.CaptureConfig(1024,600,30,2,2097152,true));
    check(s.onStartCasting(),"service actual encoder/VD start");

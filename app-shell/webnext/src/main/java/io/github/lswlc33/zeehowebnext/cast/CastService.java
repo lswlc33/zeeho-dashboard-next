@@ -200,6 +200,8 @@ public final class CastService extends Service implements
     private CastTiers.Caps caps = new CastTiers.Caps();
     private String chipset = CastTiers.CHIPSET_GENERIC;
     private volatile CastTiers.Plan plan;
+    private boolean automaticTier;
+    private volatile boolean enhancedRequest;
 
     private volatile CastP2pLink p2p;
     private volatile CastControlChannel controlChannel;
@@ -573,11 +575,13 @@ public final class CastService extends Service implements
         captureSource = requestedSource;
         frameFormat = requestedFormat;
         String requestedTier = options.optString("tier", "");
-        if (CastTiers.isKnownTier(requestedTier)) {
+        automaticTier = !CastTiers.isKnownTier(requestedTier);
+        enhancedRequest = false;
+        if (!automaticTier) {
             tier = requestedTier;
         } else {
             // 页面没指定就吃“上次学到的档位”，避免每次从 performance 重新试错
-            tier = loadLearnedTier(parsed == null ? null : parsed.p2pMac);
+            tier = loadLearnedTier(parsed == null ? null : parsed.p2pMac, false);
         }
         learnedTier = tier;
         learnedThisSession = false;
@@ -1046,6 +1050,13 @@ public final class CastService extends Service implements
         }
         // 已推流后重复 16 不能改已发布的尺寸/帧格式，重复 112 同样只回确认。
         if (encoder != null && encoder.isRunning() && plan != null) return plan;
+        boolean enhanced = config.supportsEnhancedPerformance();
+        if (automaticTier && retries == 0 && enhancedRequest != enhanced) {
+            CastProfile current = profile;
+            tier = loadLearnedTier(current == null ? null : current.p2pMac, enhanced);
+            learnedTier = tier;
+        }
+        enhancedRequest = enhanced;
         CastTiers.Plan computed = CastTiers.plan(config, tier, chipset, caps);
         plan = computed;
         boolean extendedAck = wantsExtendedFrames() && config.extended;
@@ -1250,7 +1261,7 @@ public final class CastService extends Service implements
         learnedTier = tier;
         CastProfile current = profile;
         if (current != null) {
-            saveLearnedTier(current.p2pMac, tier);
+            saveLearnedTier(current.p2pMac, enhancedRequest, tier);
         }
         record("compatibility-learned", payload("compatibilityTier", tier,
                 "elapsedMs", elapsed, "sentFrames", sent));
@@ -1367,23 +1378,23 @@ public final class CastService extends Service implements
 
     /* ================= 状态 / 诊断（给桥） ================= */
 
-    private String loadLearnedTier(String p2pMac) {
+    private String loadLearnedTier(String p2pMac, boolean enhanced) {
         if (p2pMac == null || p2pMac.length() == 0) {
             return CastTiers.DEFAULT_TIER;
         }
         SharedPreferences preferences =
                 getSharedPreferences(PREFS_LEARNED, Context.MODE_PRIVATE);
-        String stored = preferences.getString(p2pMac, "");
+        String stored = preferences.getString(enhanced ? p2pMac + ":60fps" : p2pMac, "");
         return CastTiers.isKnownTier(stored) ? stored : CastTiers.DEFAULT_TIER;
     }
 
-    private void saveLearnedTier(String p2pMac, String learned) {
+    private void saveLearnedTier(String p2pMac, boolean enhanced, String learned) {
         if (p2pMac == null || p2pMac.length() == 0 || !CastTiers.isKnownTier(learned)) {
             return;
         }
         try {
             getSharedPreferences(PREFS_LEARNED, Context.MODE_PRIVATE)
-                    .edit().putString(p2pMac, learned).apply();
+                    .edit().putString(enhanced ? p2pMac + ":60fps" : p2pMac, learned).apply();
         } catch (RuntimeException error) {
             Log.w(TAG, "saveLearnedTier: " + error);
         }
