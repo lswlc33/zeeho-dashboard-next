@@ -73,8 +73,11 @@ const boundaries = put('AccountNameBoundaries.kt',String.raw`package io.github.l
 import android.content.Context
 import org.json.JSONObject
 internal class CouiApi : CouiTransport {
- data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false,val observation:CouiRequestObservation?=null,val sideEffect:Boolean=false)
- override suspend fun execute(request:Request)=CouiReply(code="OFFLINE")
+ data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false,val observation:CouiRequestObservation?=null,val sideEffect:Boolean=false,val isCurrent:(()->Boolean)?=null)
+ override suspend fun execute(request:Request):CouiReply {
+  if(request.isCurrent?.invoke()==false)throw kotlinx.coroutines.CancellationException("HTTP request cancelled")
+  return CouiReply(code="OFFLINE")
+ }
 }
 internal object BuildConfig {const val DEBUG=true}
 internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;const val coui_control_pending=3;const val coui_control_timeout=4;${authResources}}}
@@ -133,7 +136,7 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiAccountNamePolicy.kt','CouiProfilePolicy.kt',
- 'CouiRepository.kt','CouiVehicleAlerts.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+ 'CouiRepository.kt','CouiVehicleAlerts.kt','CouiRemoteControlPolicy.kt','CouiSoundFrame.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiMallEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,path.join(root,'test/coui-profile-recovery.kt')]},

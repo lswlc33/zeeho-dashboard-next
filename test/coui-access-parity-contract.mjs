@@ -44,7 +44,7 @@ const commands = [
   ['-J-Dfile.encoding=UTF-8','-encoding','UTF-8','-cp',gson,'-d',classes,...javaFiles],
   ['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect',
     '-classpath',[classes,gson,std,annotations,coroutines].join(path.delimiter),'-d',classes,source,contract,
-    ...['CouiApi.kt','CouiTransport.kt','CouiCredentials.kt','CouiModels.kt','CouiEndpoints.kt'].map(name=>path.join(sourceDir,name))],
+    ...['CouiApi.kt','CouiTransport.kt','CouiCredentials.kt','CouiModels.kt','CouiEndpoints.kt','CouiMallEndpoints.kt'].map(name=>path.join(sourceDir,name))],
   ['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,gson,std,coroutines].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiAccessParityContractKt'],
 ];
 try {

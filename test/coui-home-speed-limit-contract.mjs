@@ -93,8 +93,11 @@ const boundaries = put('HomeSpeedLimitBoundaries.kt',String.raw`package io.githu
 import android.content.Context
 import org.json.JSONObject
 internal class CouiApi : CouiTransport {
- data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false,val observation:CouiRequestObservation?=null,val sideEffect:Boolean=false)
- override suspend fun execute(request:Request):CouiReply=error("真实网络被禁用：必须注入离线 CouiTransport")
+ data class Request(val endpoint:CouiEndpoint,val path:String,val query:Map<String,String>,val token:String,val body:JSONObject?=null,val basicAuth:Boolean=false,val observation:CouiRequestObservation?=null,val sideEffect:Boolean=false,val isCurrent:(()->Boolean)?=null)
+ override suspend fun execute(request:Request):CouiReply {
+  if(request.isCurrent?.invoke()==false)throw kotlinx.coroutines.CancellationException("HTTP request cancelled")
+  error("真实网络被禁用：必须注入离线 CouiTransport")
+ }
 }
 internal object BuildConfig {const val DEBUG=true}
 internal object R {object string {const val coui_demo_readonly=1;const val coui_no_data=2;const val coui_control_pending=3;const val coui_control_timeout=4;${authResources}}}
@@ -117,6 +120,12 @@ internal object CouiMigrationStore {
 internal fun restoreCouiRoutes(c:Context,accounts:List<CouiAccount>)=emptyList<CouiVehicle>()
 internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
+// Background monitoring is outside this foreground repository fixture.
+internal object MonitorIdentity {
+ fun barrier(c:Context,action:()->Unit)=synchronized(this){action()}
+ fun published(c:Context,s:CouiAccountStorage.Snapshot){}
+ fun removing(c:Context,id:String){}
+}
 internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
 internal object NativeStore {
  class Session(val accountId:String="",val token:String="",val uid:String="",val vin:String="",val vehicleAccountId:String="",val vehicleToken:String="",val vehicleUid:String="")
@@ -158,7 +167,7 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 const capturedIdentity = put('HomeSpeedLimitCapturedIdentity.kt', 'package io.github.lswlc33.zeehowebnext\n\n' + homeIdentity.replace('private fun homeIdentity', 'internal fun speedLimitCapturedIdentity'));
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
 const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiAccountNamePolicy.kt',
- 'CouiRepository.kt','CouiVehicleAlerts.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiRemoteControlPolicy.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+ 'CouiRepository.kt','CouiVehicleAlerts.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiRemoteControlPolicy.kt','CouiSoundFrame.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiMallEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,capturedIdentity,path.join(root,'test/CouiHomeSpeedLimitContract.kt')]},

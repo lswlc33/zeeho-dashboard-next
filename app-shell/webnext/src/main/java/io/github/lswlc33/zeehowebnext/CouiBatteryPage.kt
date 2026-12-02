@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -335,7 +336,8 @@ private fun ColumnScope.BatteryOcvChart(curve: List<BatteryOcvPoint>, series: In
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        curve.forEachIndexed { index, point ->
+        curve.filter { point -> point.soc == 10.0 || point.soc % 10.0 == 0.0 && point.soc >= 10.0 }.forEach { point ->
+            val index = curve.indexOf(point)
             Text(point.label(), style = COUITheme.textStyles.bodyS,
                 color = if (index == selected) colors.primary else colors.labelSecondary)
         }
@@ -392,12 +394,21 @@ internal fun CouiChargeRecords(data: CouiBatteryData, loading: Boolean, showHead
                 visibleSessions.forEach { session -> item(key = session.id) {
                     val summary = data.displaySummaries[session.id]
                     val duration = historyNumber(summary?.opt("durMin")) ?: session.minutes
-                    val soc = if (session.socStart != null && session.socEnd != null) "${session.socStart}% → ${session.socEnd}%" else ""
-                    ArrowPreference(title = couiHistoryTime(session.fromMs), summary = listOfNotNull(
-                        if (!session.ended) stringResource(R.string.cb_active) else null,
-                        soc.takeIf { it.isNotBlank() }, duration?.let { homeDuration(it) },
-                        (historyNumber(summary?.optJSONObject("energy")?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh")))?.let { couiHistoryNumber(it, 3) + " kWh" },
-                    ).joinToString(" · "), onClick = { onOpen(session) })
+                    val soc = if (session.socStart != null && session.socEnd != null) "${session.socStart}-${session.socEnd}%" else ""
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onOpen(session) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(couiHistoryTime(session.fromMs).substringBeforeLast(":"), style = COUITheme.textStyles.bodyM)
+                            Text(listOfNotNull(
+                                if (!session.ended) stringResource(R.string.cb_active) else null,
+                                soc.takeIf { it.isNotBlank() },
+                                (historyNumber(summary?.optJSONObject("energy")?.opt("totalKwh")) ?: historyNumber(summary?.opt("kwh")))?.let { couiHistoryNumber(it, 2) + "kWh" },
+                            ).joinToString(" · "), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        }
+                        duration?.let { Text(homeDuration(it), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary) }
+                    }
                 } }
             }
         }

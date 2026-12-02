@@ -44,6 +44,8 @@ for(const locale of ['values','values-en']) {
  const xml=readFileSync(path.join(root,'app-shell/webnext/src/main/res',locale,'strings_coui_message_inbox.xml'),'utf8');
  keys.push([...xml.matchAll(/<string name="([^"]+)"/g)].map(m=>m[1]).sort());
  assert.doesNotMatch(xml,/最近20|latest 20/);
+ assert.doesNotMatch(xml,/壁纸|wallpaper/i,'vehicle inbox resources must not mention wallpaper replies');
+ assert.match(xml,locale==='values'?/车辆消息/:/vehicle messages/i,'vehicle inbox resources must describe vehicle messages');
 }
 assert.deepEqual(keys[0],keys[1]);
 for(const key of ['cmi_unread_total','cmi_unread_pending','cmi_messages_pending']) assert.ok(keys[0].includes(key));

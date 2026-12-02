@@ -799,7 +799,10 @@ private fun batteryPoints(array: JSONArray?, key: String, bucketed: Boolean): Li
         val gap = skipped || row.optBoolean("gap") || row.optBoolean("healthGap") ||
             (bucketed && bucket != null && previousBucket != null && bucket > previousBucket + 1)
         val value = historyNumber(row.opt(key))?.takeUnless { key == "soc" && it !in 0.0..100.0 }
-        output += CouiHistoryPoint(time, value, gapBefore = gap)
+        val odoMeters = row.opt("odo").let { raw ->
+            historyNumber(raw)?.takeIf { it >= 0.0 && it <= Int.MAX_VALUE }?.toInt()
+        }
+        output += CouiHistoryPoint(time, value, odoMeters = odoMeters, gapBefore = gap)
         if (bucket != null) previousBucket = bucket
         skipped = false
     }

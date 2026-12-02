@@ -121,7 +121,7 @@ fun Dispatchers.resetMain(){}
   }
   const ready=boot(),view=ready.elements[0];
   assert.deepEqual(ready.order,['construct','src','append']);assert.equal(view.attrs.src,signed);
-  assert.equal(view.attrs['touch-action'],'pan-y');assert.equal(view.attrs['camera-orbit'],'0deg 90deg 2.6m');assert.equal(view.attrs['camera-target'],'0m auto auto');
+  assert.equal(view.attrs['touch-action'],'none');assert.equal(view.attrs['camera-orbit'],'0deg 90deg 2.6m');assert.equal(view.attrs['camera-target'],'0m auto auto');
   assert.equal(view.style.width,'360px');assert.equal(view.style.height,'208px');
   ready.document.documentElement.clientHeight=240;ready.windowEvents.resize();assert.equal(view.style.height,'240px');
   view.emit('progress',{totalProgress:.5});assert.equal(ready.events.at(-1),'progress:50');
@@ -135,6 +135,6 @@ fun Dispatchers.resetMain(){}
   for(const relative of ['model-viewer-umd.min.js','draco/1.5.6/draco_decoder.js','draco/1.5.6/draco_wasm_wrapper.js','draco/1.5.6/draco_decoder.wasm',
    'basis/2021-04-15-ba1c3e4/basis_transcoder.js','basis/2021-04-15-ba1c3e4/basis_transcoder.wasm','meshopt/0.18.1/meshopt_decoder.js'])
    assert.ok(existsSync(path.join(root,'app-shell/webnext/src/main/assets/vehicle-viewer',relative)),relative+' must be local');
-  console.log('PASS generated local HTML: pinned decoder-before-element/src order, signed URL escaping, camera/pan-y, resize, progress/load/failure/timeout, seven assets (offline DOM boundary)');
+  console.log('PASS generated local HTML: pinned decoder-before-element/src order, signed URL escaping, camera/touch-action-none, resize, progress/load/failure/timeout, seven assets (offline DOM boundary)');
  }
 } finally {rmSync(temp,{recursive:true,force:true})}

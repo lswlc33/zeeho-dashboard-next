@@ -73,7 +73,7 @@ try {
     ' fun vehicleRoute(id: String) = isVehicle(id)\n' +
     ' fun validate(body: JSONObject?, setting: CouiTirePressurePolicy.Setting?) = validateBody("set_tire_sensor_setting", body, Frame(Vehicle("SYNTHETIC-VIN")), setting)\n}\n');
   const runtime = [classes, std, coroutines, annotations, gson].join(path.delimiter);
-  const production = ['CouiEndpoints.kt', 'CouiTireSpeedPolicy.kt', 'vehicle/settings/CouiVehicleSettingPolicy.kt',
+  const production = ['CouiEndpoints.kt','CouiMallEndpoints.kt', 'CouiTireSpeedPolicy.kt', 'vehicle/settings/CouiVehicleSettingPolicy.kt',
     'vehicle/settings/CouiTirePressurePolicy.kt', 'vehicle/settings/CouiTirePressureService.kt'].map(file => path.join(source, file));
   run(java, ['-Dfile.encoding=UTF-8', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect',
     '-jvm-target', '17', '-classpath', runtime, '-d', classes, ...production, boundary,

@@ -532,7 +532,7 @@ private fun ModelViewerHost(
                                 latestGesture === observer && latestIdentity == capturedIdentity && latestDoubleTap != null) accepted()
                         }
                     }
-                    // Observe only: retain model camera events and vertical scroll negotiation.
+                    // Observe only: retain model camera events; touch-action blocks both swipe directions.
                     false
                 }
             },
@@ -546,7 +546,7 @@ private const val MODEL_VIEWER_SCRIPT = "/vehicle-viewer/model-viewer-umd.min.js
 
 
 /**
- * 单页 HTML：model-viewer 占满视口，`touch-action: pan-y` 把横拖留给旋转、竖滑还给页面滚动。
+ * 单页 HTML：model-viewer 占满视口，`touch-action: none` 屏蔽横竖滑动，避免和点按翻转冲突。
  * 相机参数照抄原版 app.js:3840：`camera-orbit="0deg 90deg 2.6m"` + `camera-target="0m auto auto"`。
  * 关键是 target 的 Y/Z 必须是 auto —— 让 model-viewer 按模型实际包围盒取景；
  * 写死 `0m 0.55m 0m` 时第三方车模原点不同，会被框到画面外（实测 ready 但画面空白）。
@@ -592,7 +592,7 @@ internal fun modelViewerHtml(rawUrl: String): String {
               var mv = document.createElement('model-viewer');
               mv.id = 'mv';
               var attrs = {
-                alt: '', 'camera-controls': '', 'touch-action': 'pan-y', 'interaction-prompt': 'none',
+                alt: '', 'camera-controls': '', 'touch-action': 'none', 'interaction-prompt': 'none',
                 'shadow-intensity': '0', exposure: '1', 'camera-orbit': '0deg 90deg 2.6m',
                 'camera-target': '0m auto auto', 'min-camera-orbit': '-90deg 0deg auto',
                 'max-camera-orbit': '90deg 180deg auto', 'interpolation-decay': '200',

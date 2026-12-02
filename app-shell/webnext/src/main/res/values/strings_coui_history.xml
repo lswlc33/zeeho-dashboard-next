@@ -34,6 +34,7 @@
     <string name="ch_watts">W</string>
     <string name="ch_kwh">kWh</string>
     <string name="ch_km">km</string>
+    <string name="ch_mileage_at_point">里程 %1$s km</string>
     <string name="ch_minutes">分钟</string>
     <string name="ch_kmh">km/h</string>
     <string name="ch_bar">bar</string>

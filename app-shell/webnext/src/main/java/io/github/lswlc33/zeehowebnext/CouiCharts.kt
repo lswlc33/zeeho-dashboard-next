@@ -49,6 +49,8 @@ internal data class CouiHistoryPoint(
     val timeMs: Long,
     val value: Double?,
     val displayedValue: Double? = null,
+    /** Optional cumulative vehicle mileage in metres for a selected history sample. */
+    val odoMeters: Int? = null,
     val gapBefore: Boolean = false,
 )
 
@@ -252,6 +254,7 @@ internal fun CouiHistoryChart(
                 probing && chosen != null -> listOfNotNull(
                     formatReadout(label, chosen.displayedValue ?: chosen.value!!, unit),
                     secondChosen?.value?.let { formatReadout(secondLabel, it, secondUnit) },
+                    chosen.odoMeters?.let { context.getString(R.string.ch_mileage_at_point, couiHistoryNumber(it / 1000.0, 2)) },
                 ).joinToString("  ·  ")
                 else -> listOfNotNull(
                     valid.takeIf { it.isNotEmpty() }?.let {

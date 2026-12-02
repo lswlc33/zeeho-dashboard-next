@@ -633,6 +633,7 @@ final class BtDebugLog {
             case 1: return "经济";
             case 2: return "街道";
             case 3: return "运动";
+            case 4: return "P";
             default: return "未知模式(" + mode + ")";
         }
     }

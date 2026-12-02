@@ -130,7 +130,7 @@ fun CouiExternalDevicesPage(
             val secretValid = family != ExternalFamily.LANBAO || externalSecretValid(secret)
             val families = listOf(ExternalFamily.UNKNOWN) + ExternalFamily.values().filter { it != ExternalFamily.UNKNOWN }
             CouiOverlayDialog(
-                show = chosen != null,
+                show = chosen != null && state.vehicleAvailable,
                 title = stringResource(R.string.cext_connect_title),
                 summary = chosen?.let { it.name.ifBlank { context.getString(R.string.cext_unnamed_device) } },
                 onDismissRequest = ::dismissConnect,
@@ -179,7 +179,9 @@ fun CouiExternalDevicesPage(
                     positive = DialogButtonBarAction(
                         stringResource(R.string.cext_connect_remember),
                         recommended = true,
-                        enabled = chosen != null && family != ExternalFamily.UNKNOWN && family.supportsConnection && secretValid,
+                        enabled = state.vehicleAvailable && state.permissionGranted && state.bluetoothSupported && state.bluetoothEnabled &&
+                            chosen != null && state.devices.any { it.id == chosen.id } &&
+                            family != ExternalFamily.UNKNOWN && family.supportsConnection && secretValid,
                     ) {
                         val device = candidate
                         val selectedFamily = family
@@ -190,7 +192,7 @@ fun CouiExternalDevicesPage(
                 )
             }
             CouiOverlayDialog(
-                show = forgetCandidate != null, title = stringResource(R.string.cext_forget_title),
+                show = forgetCandidate != null && state.vehicleAvailable, title = stringResource(R.string.cext_forget_title),
                 summary = stringResource(R.string.cext_forget_body),
                 onDismissRequest = { forgetCandidate = null },
             ) {

@@ -49,7 +49,7 @@ internal class CouiWidgetProjectionGuard(
     fun close() { alive.set(false); stateProvider = null }
 }
 
-/** 将当前二维立绘投影成小组件缩略图；身份、仓库代次或选择变化立即废弃。 */
+/** 将当前立绘（含 3D 的官方静态回退）投影成小组件缩略图；身份、仓库代次或选择变化立即废弃。 */
 internal suspend fun syncCouiWidgetCar(
     context: Context,
     state: CouiState,
@@ -68,8 +68,12 @@ internal suspend fun syncCouiWidgetCar(
         // 新图加载/解码失败时清除旧投影；协程取消仍必须原样上抛，禁止写入。
         val data = try {
             val style = withContext(Dispatchers.IO) { CouiVehicleStyle.resolve(app, session.vin, state.obj("vehicle_home")) }
-            if (!style.use3d && style.source in setOf(CouiVehicleStyle.Source.Custom, CouiVehicleStyle.Source.Repo)) {
-                val image = if (style.localPicFile != null) withContext(Dispatchers.IO) {
+            // 3D 选择不能把用户的 2D 通道投进小组件：RemoteViews 只能承载 Bitmap，
+            // 因此读取同一 Style 的官方静态回退图；加载失败时清空投影，让 WidgetCar.load
+            // 继续使用 Poller 的官方缓存。自定义 2D 仍只读 picture 通道。
+            val shouldProject = style.use3d || style.source in setOf(CouiVehicleStyle.Source.Custom, CouiVehicleStyle.Source.Repo)
+            if (shouldProject) {
+                val image = if (!style.use3d && style.localPicFile != null) withContext(Dispatchers.IO) {
                     val file = style.localPicFile
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -88,7 +92,7 @@ internal suspend fun syncCouiWidgetCar(
                             require(bytes.size() <= 512 * 1024)
                             "data:image/png;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
                         } finally { if (resized !== image) resized.recycle() }
-                    } finally { if (style.localPicFile != null) image.recycle() }
+                    } finally { if (!style.use3d && style.localPicFile != null) image.recycle() }
                 }
             } else ""
         } catch (cancelled: CancellationException) { throw cancelled }

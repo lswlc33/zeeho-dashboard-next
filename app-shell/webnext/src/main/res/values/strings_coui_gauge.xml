@@ -34,8 +34,9 @@
     <string name="cg_value_temp">%1$s °C</string>
     <string name="cg_power_raw">功率字段偏移原值</string>
     <string name="cg_mode">骑行模式</string>
+    <string name="ride_gear_park">P</string>
     <string name="cg_mode_raw">模式原值</string>
-    <string name="cg_raw_note">模式按完整原码显示：51 助力、3 经济、15 / 35 街道、19 运动；其他码未知。功率仅展示原值减 1500，不换算 W 或判断回充。</string>
+    <string name="cg_raw_note">模式按完整原码显示：51 助力、3 经济、15 / 35 街道、19 运动、34 P 档；其他码未知。功率仅展示原值减 1500，不换算 W 或判断回充。</string>
     <string name="cg_period">电池周期上报</string>
     <string name="cg_period_active">已开启 · 各读数按独立样本时间判旧</string>
     <string name="cg_period_unavailable">周期上报失败 · 已改为仅请求仪表，电池读数未知</string>
