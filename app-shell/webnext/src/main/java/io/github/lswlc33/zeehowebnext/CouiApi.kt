@@ -150,7 +150,8 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
             request.basicAuth -> connection.setRequestProperty("Authorization", "Basic bWNrOjEyMzQ1Ng==")
             request.token.isNotEmpty() -> connection.setRequestProperty("Authorization", "Bearer ${request.token}")
         }
-        if (request.basicAuth) {
+        // Mall requests mirror the signed app fields in supplemental headers.
+        if (request.basicAuth || request.path.startsWith("/v1.0/mall/cfmotoservermall/")) {
             val parts = signed.param.split('&').mapNotNull { part ->
                 val at = part.indexOf('=')
                 if (at > 0) part.substring(0, at) to part.substring(at + 1) else null

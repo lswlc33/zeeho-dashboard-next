@@ -1340,7 +1340,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
         // GET mutations are explicitly classified too; no background refresh invokes these endpoints.
         internal val SIDE_EFFECT_ENDPOINTS = setOf("auth_captcha", "auth_sms", "auth_login", "adjust_by_share", "post_publish", "post_like", "post_share", "post_delete",
             "msg_read_all", "msg_del_all", "car_share_save", "car_share_cancel", "nfc_rename", "wallpaper_bt_report", "wallpaper_use", "wallpaper_delete", "wallpaper_save", "custom_audio_add", "custom_audio_delete",
-            "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_low_power_phone_remind", "set_charge_power", "set_tire_sensor_setting", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock")
+            "set_motoPlay", "set_property", "set_property2", "set_sound_size", "set_lowpower", "set_low_power_phone_remind", "set_charge_power", "set_tire_sensor_setting", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock") + CouiMallEndpoints.writes
         private val VEHICLE_ENDPOINTS = setOf("car_share_list", "car_share_save", "car_share_cancel", "nfc_list", "nfc_rename", "nfc_write_status", "wallpaper_bt_report", "vehicle_home", "battery_info", "tire_monitor", "tire_stats_24h", "tire_stats_7d", "tire_sensor_setting", "set_tire_sensor_setting",
             "vehicle_set_items", "vehicle_set_info", "vcu_lock_status", "ride_home", "ride_month", "ride_track", "analyse", "service_recharge", "ota_records",
             "wallpaper_page", "wallpaper_count", "wallpaper_detail", "wallpaper_vehicle", "wallpaper_use", "wallpaper_progress", "wallpaper_delete", "wallpaper_save",

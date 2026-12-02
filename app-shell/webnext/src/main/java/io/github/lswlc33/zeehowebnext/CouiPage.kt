@@ -262,6 +262,7 @@ fun CouiPage(
     snackbarHostState: SnackbarHostState? = null,
     listState: LazyListState = rememberLazyListState(),
     overlays: @Composable () -> Unit = {},
+    floatingToolbar: @Composable () -> Unit = {},
     /** 下拉刷新：非空即启用，值表示「正在刷新」，回调触发重载。弹窗类页面不传。 */
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
@@ -284,6 +285,7 @@ fun CouiPage(
         topBarSearchState = topBarSearchState,
         transparentBackground = transparentBackground,
         backgroundContent = backgroundContent,
+        floatingToolbar = floatingToolbar,
     ) { scope ->
         Box(Modifier.fillMaxSize()) {
             // 列表从窗口顶部开始录制，内容内边距随列表滚走，顶栏才有内容可以采样。

@@ -100,6 +100,6 @@ internal object CouiEndpoints {
         e("car_cmd", "/v1.0/app/cfmotoserverapp/dbpoint/send", "POST"),
         e("net_unlock", "/v1.0/app/cfmotoserverapp/vehicleSet/network/unlock", "POST"),
         e("vcu_lock_status", "/v1.0/app/cfmotoserverapp/vehicleSet/vcuLockStatus/{vin}"),
-    )
+    ) + CouiMallEndpoints.all
     val byId: Map<String, CouiEndpoint> = all.associateBy(CouiEndpoint::id)
 }

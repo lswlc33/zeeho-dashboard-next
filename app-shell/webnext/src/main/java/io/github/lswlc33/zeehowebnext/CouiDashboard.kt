@@ -192,6 +192,7 @@ fun CouiDashboard(
                 // 原版点「停车位置」打开的是全屏大地图（#/map），不是列表页；这里保持同一落点。
                 id == "big_map" -> CouiBigMapPage(state, repository, onBack = { popRoute() }, modifier = modifier)
                 id == "location" -> CouiLocationPage(state, onBack = { popRoute() }, modifier = modifier)
+                id == "mall" -> CouiMallPage(repository, { popRoute() }, modifier)
                 id == "audio_market" -> CouiAudioMarketPage(repository, { popRoute() }, modifier)
                 id == "audio" -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier,
                     onOpenMarket = { openRoute("audio_market") }, onOpenInstrument = { openRoute("ota_push") },
@@ -650,7 +651,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                             rowStats.forEach { cell ->
                                 Column(
                                     Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !readOnly) { socialKind = cell.kind }
+                                        .clickable(enabled = !readOnly) { if (cell.kind == "integral") onOpen("mall") else socialKind = cell.kind }
                                         .padding(vertical = 2.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
