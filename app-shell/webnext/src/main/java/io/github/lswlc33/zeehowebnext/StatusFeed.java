@@ -26,7 +26,11 @@ final class StatusFeed {
     private static final String[] BATTERY_FIELDS = {
         "rangeMile", "batteryTemp", "soh", "chargeCount", "chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh", "batteryRangeInputs"
     };
-    private static final String[] MESSAGE_FIELDS = { "noRead", "msgTitle", "msgId", "msgTime", "integral" };
+    private static final String[] MESSAGE_FIELDS = { "noRead", "msgTitle", "msgId", "msgTime" };
+    // 积分是账号级慢变量，由 Poller 单独请求后塞进包里（Poller 的 integralTotal）。它以前挂在
+    // MESSAGE_FIELDS 下，就跟着消息域的时钟走：用户没有未读消息时 msgAt 恒为 0，整个消息域
+    // 不成立，积分被一起丢掉，小组件里永远是「—」。让它自成一域，不跟任何别的时钟。
+    private static final String[] SCORE_FIELDS = { "integral" };
 
     private StatusFeed() { }
 
@@ -50,7 +54,7 @@ final class StatusFeed {
                 NativeStore.Status old = NativeStore.statusFor(c, ticket);
                 Merge m = merge(j, old, true, false);
                 boolean tire = acceptMonitorTire(c, ticket, j.optJSONObject("tireSample"), m.json);
-                if (!m.vehicle && !m.battery && !tire) return;
+                if (!m.vehicle && !m.battery && !tire && !m.score) return;
                 JSONObject sample = j.optJSONObject("sample");
                 int charge = sampleCharge(sample, m);
                 if (m.battery && sample != null) m.json.put("charging", charge >= 0 ? charge : JSONObject.NULL);
@@ -107,7 +111,7 @@ final class StatusFeed {
             try {
                 NativeStore.Status old = NativeStore.statusFor(c, ticket);
                 Merge m = merge(j, old, false, true);
-                if (!m.message) return;
+                if (!m.message && !m.score) return;
                 NativeStore.Status s = old.copy(); s.apply(m.json); setClocks(s, old, m);
                 NativeStore.saveStatusFor(c, ticket, s);
                 MonitorSink sink = monitorSink;
@@ -213,7 +217,7 @@ final class StatusFeed {
 
     private static final class Merge {
         final JSONObject json = new JSONObject();
-        boolean vehicle, battery, message;
+        boolean vehicle, battery, message, score;
         long vehicleAt, batteryAt, msgAt, vehicleRequestAt, batteryRequestAt, msgRequestAt;
     }
 
@@ -269,6 +273,10 @@ final class StatusFeed {
         }
         if (m.battery) fields(m.json, j, BATTERY_FIELDS);
         if (m.message) fields(m.json, j, MESSAGE_FIELDS);
+        // 积分不受 vehicle/battery/msg 任何一个时钟约束：迟到响应的新鲜度已经由 Poller 在
+        // TimedResult.object() 里按自己的 scoreFetchedAt 丢弃过，这里只认「这一包带了积分」。
+        m.score = any(j, SCORE_FIELDS);
+        if (m.score) fields(m.json, j, SCORE_FIELDS);
         if (m.vehicle) m.json.put("at", m.vehicleAt).put("vehicleAt", m.vehicleAt)
             .put("vehicleRequestAt", m.vehicleRequestAt);
         if (m.battery) m.json.put("batteryAt", m.batteryAt).put("batteryRequestAt", m.batteryRequestAt);
@@ -336,7 +344,7 @@ final class StatusFeed {
         try {
             NativeStore.Status old = NativeStore.status(c);
             Merge m = merge(j, old, vehicle, account);
-            if (!m.vehicle && !m.battery && !m.message) return;
+            if (!m.vehicle && !m.battery && !m.message && !m.score) return;
             JSONObject sample = j.optJSONObject("sample");
             int acceptedCharge = sampleCharge(sample, m);
             if (m.battery && sample != null) {
@@ -348,7 +356,9 @@ final class StatusFeed {
             if (vehicle) { s.vin = session.vin; s.vehicleName = session.name; }
             // 时钟也是落盘数据：只节流 RemoteViews，不能节流时钟导致进程重启接受旧包。
             NativeStore.saveStatus(c, session, s);
-            if (m.vehicle || m.battery) {
+            // 积分只在这一包到达时才有，和车况/电池一样要能单独把车辆快照刷出去，
+            // 否则小组件读的车辆 scope 永远拿不到积分。
+            if (m.vehicle || m.battery || m.score) {
                 NativeStore.Status vehicleStatus = s.copy();
                 vehicleStatus.noRead = -1;
                 vehicleStatus.msgTitle = ""; vehicleStatus.msgId = ""; vehicleStatus.msgTime = "";

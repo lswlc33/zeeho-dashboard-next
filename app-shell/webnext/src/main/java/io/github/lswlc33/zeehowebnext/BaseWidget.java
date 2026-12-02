@@ -292,10 +292,12 @@ abstract class BaseWidget extends AppWidgetProvider {
         // 电压的三种去处（2026-10-29 用户要求统一成"小尾巴"思路）：
         //  · 1×1 / 2×2：跟在百分比后面做小尾巴，只显示数字（不带"电压"前缀，横向空间宝贵）；
         //  · 4×2：并进电量列的状态行（「未充电 · 74.3 V」），这里不再单独占位；
-        //  · 4×4：整列空间够，电压单独一行跟在进度条后面。
+        //  · 4×4：2026-12-02 起同样并进状态行（「充电中 · 电压 74.1 V」）。原先电压单独占一行，
+        //    与状态行并排时两段字号/字重不同、基线对不齐（用户实机反馈），
+        //    合成一个 TextView 后天然同基线，还省掉一行高度。
         String voltage = voltage(c, s);
         if (has(size, R.id.w_voltage)) {
-            boolean inline = size == WidgetTheme.Size.W4x2;
+            boolean inline = size == WidgetTheme.Size.W4x2 || size == WidgetTheme.Size.W4x4;
             boolean tail = size == WidgetTheme.Size.S1 || size == WidgetTheme.Size.S2;
             String shown = tail
                 ? voltage.replace(c.getString(R.string.widget_voltage_prefix), "").trim()
@@ -313,6 +315,11 @@ abstract class BaseWidget extends AppWidgetProvider {
                 // 4×2 电量栏只有三分之一宽：电压并进状态行（「未充电 · 74.3 V」），不另占一行。
                 if (size == WidgetTheme.Size.W4x2 && !voltage.isEmpty()) {
                     st = st + " · " + voltage.replace(c.getString(R.string.widget_voltage_prefix), "");
+                }
+                // 4×4 保留「电压」前缀（整列宽度够，只有 4×2 才省那两个字）；
+                // 电压缺失时不拼尾巴，避免留下孤立的「·」。
+                if (size == WidgetTheme.Size.W4x4 && !voltage.isEmpty()) {
+                    st = st + " · " + voltage;
                 }
                 text(rv, size, R.id.w_charge, st, stateColor(t, s, hasData));
             }

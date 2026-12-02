@@ -132,12 +132,22 @@
                 android:textSize="10sp" />
         </LinearLayout>
 
+        <!-- 弹性留白 ①（2026-12-02）：宿主把 4×4 分到 370dp 左右时，
+             比设计基准 280dp 多出约 90dp。**不能只让某一处吃下它**——
+             只给 hero 会"上大下小"，只给底部会"底下空一大块"（两次实测截图）。
+             于是把余量拆成四段透明占位（这里 / hero 之后 / 两行统计之间 / 车控行之前），
+             每段 weight=1，多余空间按等份摊开，视觉上是均匀的间距而不是空洞。
+             占位必须用 FrameLayout：RemoteViews 的白名单里没有 Space 与 View。 -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
         <!-- 主视觉 86dp：电量 40% + 车模 60%（旧版 32/68，车被压在窄框里两侧发空）。 -->
         <LinearLayout
             android:id="@+id/w_hero"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:minHeight="88dp"
             android:baselineAligned="false"
@@ -182,19 +192,44 @@
                         android:textSize="12sp" />
                 </LinearLayout>
 
-                <TextView
-                    android:id="@+id/w_charge"
+                <!-- 充电状态与电压同一行（2026-12-02 用户要求）：
+                     电压原来单独占一行，40sp 的数字 + 两行小字 + 进度条在 88dp 高的
+                     hero 里放不下，最后一行（电压）的下半截被裁掉。并到「充电中」右边
+                     既不裁切，也和 2x2 的「电压当小尾巴」一致。 -->
+                <LinearLayout
+                    android:id="@+id/w_charge_row"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="1dp"
-                    android:ellipsize="end"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:singleLine="true"
-                    android:text="@string/widget_no_data"
-                    android:textColor="@color/widget_accent"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/w_charge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:text="@string/widget_no_data"
+                        android:textColor="@color/widget_accent"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/w_voltage"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:ellipsize="end"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:text="@string/widget_soc_unknown"
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
 
                 <ProgressBar
                     android:id="@+id/w_progress"
@@ -212,19 +247,6 @@
                     android:padding="0dp"
                     android:progressBackgroundTint="@color/widget_line"
                     android:progressTint="@color/widget_accent" />
-
-                <TextView
-                    android:id="@+id/w_voltage"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
-                    android:ellipsize="end"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:singleLine="true"
-                    android:text="@string/widget_soc_unknown"
-                    android:textColor="@color/widget_text_secondary"
-                    android:textSize="10sp" />
             </LinearLayout>
 
             <FrameLayout
@@ -243,6 +265,12 @@
                     android:scaleType="fitCenter" />
             </FrameLayout>
         </LinearLayout>
+
+        <!-- 弹性留白 ②：hero 与统计区之间。 -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
 
         <!-- 统计区：三列 × 两行。
 
@@ -269,19 +297,20 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:orientation="vertical">
+
                 <TextView
                     android:id="@+id/w_stat0_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:includeFontPadding="false"
+                    android:lineHeight="14dp"
+                    android:maxLines="1"
                     android:minHeight="14dp"
                     android:padding="0dp"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
                     android:singleLine="true"
                     android:text=""
                     android:textColor="@color/widget_text_secondary"
                     android:textSize="10sp" />
-
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -291,13 +320,14 @@
 
                     <TextView
                         android:id="@+id/w_stat0"
-                        android:minHeight="0dp"
-                        android:padding="0dp"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="19dp"
                         android:fontFamily="sans-serif-medium"
                         android:includeFontPadding="false"
+                        android:lineHeight="19dp"
                         android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:singleLine="true"
                         android:text="--"
                         android:textColor="@color/widget_text_primary"
@@ -305,64 +335,16 @@
 
                     <TextView
                         android:id="@+id/w_stat0_unit"
-                        android:minHeight="0dp"
-                        android:padding="0dp"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="2dp"
+                        android:layout_height="14dp"
                         android:layout_marginBottom="1dp"
+                        android:layout_marginStart="2dp"
                         android:includeFontPadding="false"
+                        android:lineHeight="14dp"
                         android:maxLines="1"
-                        android:text=""
-                        android:textColor="@color/widget_text_secondary"
-                        android:textSize="10sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/w_stat3_label"
-                    android:minHeight="14dp"
-                    android:padding="0dp"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:singleLine="true"
-                    android:text=""
-                    android:textColor="@color/widget_text_secondary"
-                    android:textSize="10sp" />
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:baselineAligned="false"
-                    android:gravity="bottom"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/w_stat3"
                         android:minHeight="0dp"
                         android:padding="0dp"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
                         android:singleLine="true"
-                        android:text="--"
-                        android:textColor="@color/widget_text_primary"
-                        android:textSize="15sp" />
-
-                    <TextView
-                        android:id="@+id/w_stat3_unit"
-                        android:minHeight="0dp"
-                        android:padding="0dp"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="2dp"
-                        android:layout_marginBottom="1dp"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
                         android:text=""
                         android:textColor="@color/widget_text_secondary"
                         android:textSize="10sp" />
@@ -372,22 +354,22 @@
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
+
                 <TextView
                     android:id="@+id/w_stat1_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:includeFontPadding="false"
+                    android:lineHeight="14dp"
+                    android:maxLines="1"
                     android:minHeight="14dp"
                     android:padding="0dp"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
                     android:singleLine="true"
                     android:text=""
                     android:textColor="@color/widget_text_secondary"
                     android:textSize="10sp" />
-
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -397,13 +379,14 @@
 
                     <TextView
                         android:id="@+id/w_stat1"
-                        android:minHeight="0dp"
-                        android:padding="0dp"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="19dp"
                         android:fontFamily="sans-serif-medium"
                         android:includeFontPadding="false"
+                        android:lineHeight="19dp"
                         android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:singleLine="true"
                         android:text="--"
                         android:textColor="@color/widget_text_primary"
@@ -411,64 +394,16 @@
 
                     <TextView
                         android:id="@+id/w_stat1_unit"
-                        android:minHeight="0dp"
-                        android:padding="0dp"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="2dp"
+                        android:layout_height="14dp"
                         android:layout_marginBottom="1dp"
+                        android:layout_marginStart="2dp"
                         android:includeFontPadding="false"
+                        android:lineHeight="14dp"
                         android:maxLines="1"
-                        android:text=""
-                        android:textColor="@color/widget_text_secondary"
-                        android:textSize="10sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/w_stat4_label"
-                    android:minHeight="14dp"
-                    android:padding="0dp"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:singleLine="true"
-                    android:text=""
-                    android:textColor="@color/widget_text_secondary"
-                    android:textSize="10sp" />
-
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:baselineAligned="false"
-                    android:gravity="bottom"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/w_stat4"
                         android:minHeight="0dp"
                         android:padding="0dp"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="sans-serif-medium"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
                         android:singleLine="true"
-                        android:text="--"
-                        android:textColor="@color/widget_text_primary"
-                        android:textSize="15sp" />
-
-                    <TextView
-                        android:id="@+id/w_stat4_unit"
-                        android:minHeight="0dp"
-                        android:padding="0dp"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="2dp"
-                        android:layout_marginBottom="1dp"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
                         android:text=""
                         android:textColor="@color/widget_text_secondary"
                         android:textSize="10sp" />
@@ -478,22 +413,22 @@
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
+
                 <TextView
                     android:id="@+id/w_stat2_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:includeFontPadding="false"
+                    android:lineHeight="14dp"
+                    android:maxLines="1"
                     android:minHeight="14dp"
                     android:padding="0dp"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
                     android:singleLine="true"
                     android:text=""
                     android:textColor="@color/widget_text_secondary"
                     android:textSize="10sp" />
-
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -503,13 +438,14 @@
 
                     <TextView
                         android:id="@+id/w_stat2"
-                        android:minHeight="0dp"
-                        android:padding="0dp"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="19dp"
                         android:fontFamily="sans-serif-medium"
                         android:includeFontPadding="false"
+                        android:lineHeight="19dp"
                         android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:singleLine="true"
                         android:text="--"
                         android:textColor="@color/widget_text_primary"
@@ -517,33 +453,175 @@
 
                     <TextView
                         android:id="@+id/w_stat2_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="14dp"
+                        android:layout_marginBottom="1dp"
+                        android:layout_marginStart="2dp"
+                        android:includeFontPadding="false"
+                        android:lineHeight="14dp"
+                        android:maxLines="1"
                         android:minHeight="0dp"
                         android:padding="0dp"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="2dp"
-                        android:layout_marginBottom="1dp"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text=""
                         android:textColor="@color/widget_text_secondary"
                         android:textSize="10sp" />
                 </LinearLayout>
+            </LinearLayout>
+
+        </LinearLayout>
+
+        <!-- 弹性留白 ③：两行统计之间。与 ①②④ 等权，余量四段摊平，
+             用户要求"两行数据的间隔"与"数据到按钮的间隔"一致。 -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:id="@+id/w_stats_row2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
 
                 <TextView
-                    android:id="@+id/w_stat5_label"
+                    android:id="@+id/w_stat3_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:includeFontPadding="false"
+                    android:lineHeight="14dp"
+                    android:maxLines="1"
                     android:minHeight="14dp"
                     android:padding="0dp"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
                     android:singleLine="true"
                     android:text=""
                     android:textColor="@color/widget_text_secondary"
                     android:textSize="10sp" />
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:gravity="bottom"
+                    android:orientation="horizontal">
 
+                    <TextView
+                        android:id="@+id/w_stat3"
+                        android:layout_width="wrap_content"
+                        android:layout_height="19dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:lineHeight="19dp"
+                        android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:singleLine="true"
+                        android:text="--"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/w_stat3_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="14dp"
+                        android:layout_marginBottom="1dp"
+                        android:layout_marginStart="2dp"
+                        android:includeFontPadding="false"
+                        android:lineHeight="14dp"
+                        android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:singleLine="true"
+                        android:text=""
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/w_stat4_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:includeFontPadding="false"
+                    android:lineHeight="14dp"
+                    android:maxLines="1"
+                    android:minHeight="14dp"
+                    android:padding="0dp"
+                    android:singleLine="true"
+                    android:text=""
+                    android:textColor="@color/widget_text_secondary"
+                    android:textSize="10sp" />
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:gravity="bottom"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/w_stat4"
+                        android:layout_width="wrap_content"
+                        android:layout_height="19dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:lineHeight="19dp"
+                        android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:singleLine="true"
+                        android:text="--"
+                        android:textColor="@color/widget_text_primary"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/w_stat4_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="14dp"
+                        android:layout_marginBottom="1dp"
+                        android:layout_marginStart="2dp"
+                        android:includeFontPadding="false"
+                        android:lineHeight="14dp"
+                        android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:singleLine="true"
+                        android:text=""
+                        android:textColor="@color/widget_text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/w_stat5_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:includeFontPadding="false"
+                    android:lineHeight="14dp"
+                    android:maxLines="1"
+                    android:minHeight="14dp"
+                    android:padding="0dp"
+                    android:singleLine="true"
+                    android:text=""
+                    android:textColor="@color/widget_text_secondary"
+                    android:textSize="10sp" />
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -553,13 +631,14 @@
 
                     <TextView
                         android:id="@+id/w_stat5"
-                        android:minHeight="0dp"
-                        android:padding="0dp"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="19dp"
                         android:fontFamily="sans-serif-medium"
                         android:includeFontPadding="false"
+                        android:lineHeight="19dp"
                         android:maxLines="1"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
                         android:singleLine="true"
                         android:text="--"
                         android:textColor="@color/widget_text_primary"
@@ -567,20 +646,29 @@
 
                     <TextView
                         android:id="@+id/w_stat5_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="14dp"
+                        android:layout_marginBottom="1dp"
+                        android:layout_marginStart="2dp"
+                        android:includeFontPadding="false"
+                        android:lineHeight="14dp"
+                        android:maxLines="1"
                         android:minHeight="0dp"
                         android:padding="0dp"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="2dp"
-                        android:layout_marginBottom="1dp"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
+                        android:singleLine="true"
                         android:text=""
                         android:textColor="@color/widget_text_secondary"
                         android:textSize="10sp" />
                 </LinearLayout>
             </LinearLayout>
+
         </LinearLayout>
+
+        <!-- 弹性留白 ④：第二行统计与车控行之间。用户要求它和 ③ 一样宽。 -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
 
         <!-- 车控：解锁用主按钮底，其余用柔和底。 -->
         <LinearLayout

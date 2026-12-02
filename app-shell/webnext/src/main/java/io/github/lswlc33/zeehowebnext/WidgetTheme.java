@@ -359,10 +359,12 @@ final class WidgetTheme {
             margin(rv, size, unit, RemoteViews.MARGIN_START, 2, 1f);
             margin(rv, size, unit, RemoteViews.MARGIN_BOTTOM, 1, 1f);
         }
-        // 4×4 三列里第二行（胎压/积分）与前一行之间留一点间距。
-        // 三列里的第二行（槽位 3/4/5）与前一行之间留 4dp。
+        // 4×4 的两行统计现在是两个独立的行容器（w_stats / w_stats_row2），
+        // 行间间距由布局里的等权弹性占位负责（2026-12-02：用户要求"两行数据的间隔"
+        // 与"数据到按钮的间隔"一样宽，固定 4dp 做不到，改由 weight 摊平）。
+        // 这里显式清零，避免旧值叠加在弹性间距之上。
         for (int slot = 3; slot < WidgetStats.SLOTS; slot++) {
-            margin(rv, size, BaseWidget.statLabelIds()[slot], RemoteViews.MARGIN_TOP, 4, 1f);
+            margin(rv, size, BaseWidget.statLabelIds()[slot], RemoteViews.MARGIN_TOP, 0, 1f);
         }
     }
 
