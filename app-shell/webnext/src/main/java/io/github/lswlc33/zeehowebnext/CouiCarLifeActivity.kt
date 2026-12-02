@@ -102,7 +102,7 @@ class CouiCarLifeActivity : ComponentActivity() {
                     title = stringResource(if (settingsOpen) R.string.cl_keys_settings else R.string.cl_title),
                     onBack = { if (settingsOpen) settingsOpen = false else finish() },
                     actions = {
-                        if (!settingsOpen) IconButton(onClick = { settingsOpen = true }) {
+                        if (!settingsOpen && state.highRateSupported) IconButton(onClick = { settingsOpen = true }) {
                             Icon(CouiMaterialSymbols.Settings, stringResource(R.string.cl_keys_settings),
                                 Modifier.size(20.dp), tint = COUITheme.colorScheme.labelPrimary)
                         }

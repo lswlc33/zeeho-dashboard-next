@@ -212,13 +212,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             navigationItem.leftBarButtonItem = UIBarButtonItem(customView: navAudioRoutePicker)
             navigationItem.leftBarButtonItem?.accessibilityLabel = "切换音频输出"
         }
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            image: UIImage(systemName: "gearshape"),
-            style: .plain,
-            target: self,
-            action: #selector(toggleSettings)
-        )
-        navigationItem.rightBarButtonItem?.accessibilityLabel = "设置"
         audioRouteManager.startMonitoring()
         locationManager.delegate = self
 
@@ -1121,10 +1114,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         return highRateNetwork.address == localCarPlayAddress && highRateNetwork.ssid == boundWiFiName
     }
 
+    private lazy var projectionSettingsItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "gearshape"), style: .plain,
+                                   target: self, action: #selector(toggleSettings))
+        item.accessibilityLabel = "设置"
+        return item
+    }()
+
     private func refreshHighRateOption() {
+        let enabled = highRateAvailable
+        navigationItem.rightBarButtonItem = enabled ? projectionSettingsItem : nil
         let options = ReceiverConfiguration.zeehoFPSOptions
         guard let highRateIndex = options.firstIndex(of: 60) else { return }
-        let enabled = highRateAvailable
         frameRateControl.setEnabled(enabled, forSegmentAt: highRateIndex)
         if !enabled, frameRateControl.selectedSegmentIndex == highRateIndex {
             frameRateControl.selectedSegmentIndex = options.firstIndex(of: ZeehoOutput.defaultFPS) ?? 0

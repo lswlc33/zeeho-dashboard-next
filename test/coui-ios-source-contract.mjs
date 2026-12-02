@@ -177,7 +177,7 @@ assert.match(zeehoConnection, /uint32LE\(4\) == 60 && request\.payload\.uint32LE
 assert.match(zeehoOutput, /onHighRate\?\(negotiated\.enhancedVideo\)/);
 assert.match(zeehoOutput, /requestedFPS == 60 && !negotiated\.enhancedVideo \? ZeehoOutput\.defaultFPS : requestedFPS/);
 assert.match(zeehoOutput, /fps == 60 \? 6_291_456/);
-assert.match(carPlaySource('ReceiverViewController'), /frameRateControl\.setEnabled\(enabled, forSegmentAt: highRateIndex\)/);
+assert.match(carPlaySource('ReceiverViewController'), /let enabled = highRateAvailable\s+navigationItem\.rightBarButtonItem = enabled \? projectionSettingsItem : nil[\s\S]*?frameRateControl\.setEnabled\(enabled, forSegmentAt: highRateIndex\)/);
 assert.match(zeehoOutput, /H264Encoder\(width: outputSize\.width, height: outputSize\.height/);
 const privacy=plist(read(ios+'ZeehoCouiApp/PrivacyInfo.xcprivacy'));
 assert.equal(privacy.NSPrivacyTracking,false); assert.deepEqual(privacy.NSPrivacyTrackingDomains,[]);
