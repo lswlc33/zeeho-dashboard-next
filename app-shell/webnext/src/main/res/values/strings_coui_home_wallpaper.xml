@@ -2,6 +2,8 @@
 <resources>
     <string name="app_custom_wallpaper_title">APP 自定义壁纸</string>
     <string name="app_custom_wallpaper_summary">爱车、车辆设置和我的</string>
+    <string name="home_wallpaper_enabled">启用自定义壁纸</string>
+    <string name="home_wallpaper_enabled_summary">关闭后恢复默认外观，保留图片和外观设置</string>
     <string name="home_wallpaper_choose">选择图片</string>
     <string name="home_wallpaper_no_image">尚未选择图片</string>
     <string name="home_wallpaper_alpha">控件背景不透明度</string>
@@ -10,5 +12,5 @@
     <string name="home_wallpaper_image_content_description">APP 本地壁纸</string>
     <string name="home_wallpaper_import_error">图片无法读取，请选择有效且不超过 24 MB 的图片</string>
     <string name="home_wallpaper_remove">移除壁纸</string>
-    <string name="home_wallpaper_remove_summary">恢复默认背景，保留控件外观设置</string>
+    <string name="home_wallpaper_remove_summary">恢复默认背景和控件外观</string>
 </resources>

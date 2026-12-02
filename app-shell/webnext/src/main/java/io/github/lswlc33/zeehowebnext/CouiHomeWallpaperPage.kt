@@ -43,12 +43,6 @@ import java.io.File
 /** Stable route name for the independent local home wallpaper page. */
 const val HOME_WALLPAPER_ROUTE = "home_wallpaper"
 
-private const val HOME_WALLPAPER_FILENAME = "home_wallpaper_image"
-internal const val HOME_WALLPAPER_FILENAME_KEY = "home_wallpaper_filename"
-private const val HOME_WALLPAPER_REVISION_KEY = "home_wallpaper_revision"
-internal const val HOME_SURFACE_ALPHA_KEY = "home_surface_alpha"
-internal const val HOME_SURFACE_BLUR_KEY = "home_surface_blur"
-private const val DEFAULT_HOME_SURFACE_ALPHA = 1f
 private const val MAX_HOME_WALLPAPER_BYTES = 24L * 1024L * 1024L
 
 internal val LocalHomeWallpaperSurface = staticCompositionLocalOf { CouiHomeWallpaperSurfaceConfig() }
@@ -59,20 +53,29 @@ internal val LocalRootWallpaper = staticCompositionLocalOf { false }
 @Composable
 internal fun CouiRootWallpaperHost(
     surfaces: CouiHomeWallpaperSurfaceConfig,
+    image: androidx.compose.ui.graphics.ImageBitmap?,
     backdrop: LayerBackdrop?,
     content: @Composable () -> Unit,
 ) {
+    val active = surfaces.enabled && image != null
     CompositionLocalProvider(
-        LocalRootWallpaper provides true,
-        LocalHomeWallpaperSurface provides surfaces,
-        LocalHomeWallpaperBackdrop provides backdrop,
+        LocalRootWallpaper provides active,
+        LocalHomeWallpaperSurface provides if (active) surfaces else CouiHomeWallpaperSurfaceConfig(),
+        LocalHomeWallpaperBackdrop provides if (active) backdrop else null,
     ) {
         Box(Modifier.fillMaxSize()) {
-            // Keep wallpaper stationary during pager motion and record only this layer for blur.
-            Box(Modifier.matchParentSize()
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                .background(COUITheme.colorScheme.background)) {
-                CouiHomeWallpaperBackground()
+            if (active) {
+                // Record only the stationary sibling image, never the controls sampling it.
+                Box(Modifier.matchParentSize()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .background(COUITheme.colorScheme.background)) {
+                    Image(
+                        bitmap = requireNotNull(image),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
             content()
         }
@@ -80,29 +83,24 @@ internal fun CouiRootWallpaperHost(
 }
 
 @Composable
-private fun CouiHomeWallpaperBackground(modifier: Modifier = Modifier) {
+internal fun rememberHomeWallpaperBitmap(enabled: Boolean): androidx.compose.ui.graphics.ImageBitmap? {
     val context = LocalContext.current
     val revision = rememberUiPrefsRevision()
-    val file = remember(context, revision) {
-        val name = context.getSharedPreferences("coui_ui", Context.MODE_PRIVATE)
-            .getString(HOME_WALLPAPER_FILENAME_KEY, null)
-        name?.takeIf { it == HOME_WALLPAPER_FILENAME }?.let { File(context.filesDir, it) }?.takeIf(File::isFile)
+    val file = remember(context, revision, enabled) {
+        if (enabled) CouiHomeWallpaperStore.imageFile(context) else null
     }
     val imageRevision = remember(context, revision) {
         context.getSharedPreferences("coui_ui", Context.MODE_PRIVATE).getLong(HOME_WALLPAPER_REVISION_KEY, 0L)
     }
-    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file?.absolutePath, imageRevision) {
-        value = withContext(Dispatchers.IO) {
-            file?.let { runCatching { decodeHomeWallpaper(it)?.asImageBitmap() }.getOrNull() }
+    // produceState retains its last value across key changes. Reset its holder with the image
+    // identity so removal, disabling or a failed replacement cannot expose a stale bitmap.
+    return androidx.compose.runtime.key(file?.absolutePath, imageRevision) {
+        val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file?.absolutePath, imageRevision) {
+            value = withContext(Dispatchers.IO) {
+                file?.let { runCatching { decodeHomeWallpaper(it)?.asImageBitmap() }.getOrNull() }
+            }
         }
-    }
-    bitmap?.let { image ->
-        Image(
-            bitmap = image,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.fillMaxSize(),
-        )
+        if (enabled && file != null) bitmap else null
     }
 }
 
@@ -114,28 +112,6 @@ private fun decodeHomeWallpaper(file: File): android.graphics.Bitmap? {
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth.toLong() * bounds.outHeight > MAX_HOME_WALLPAPER_PIXELS) return null
     val sample = Integer.highestOneBit(kotlin.math.ceil(kotlin.math.sqrt((bounds.outWidth.toDouble() * bounds.outHeight) / 4_000_000.0)).toInt().coerceAtLeast(1))
     return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888 })
-}
-
-internal data class CouiHomeWallpaperSurfaceConfig(
-    val alpha: Float = DEFAULT_HOME_SURFACE_ALPHA,
-    val blur: Boolean = false,
-)
-
-internal object CouiHomeWallpaperStore {
-    fun load(context: Context): CouiHomeWallpaperSurfaceConfig {
-        val prefs = context.getSharedPreferences("coui_ui", Context.MODE_PRIVATE)
-        return CouiHomeWallpaperSurfaceConfig(
-            alpha = prefs.getFloat(HOME_SURFACE_ALPHA_KEY, DEFAULT_HOME_SURFACE_ALPHA).coerceIn(0f, 1f),
-            blur = prefs.getBoolean(HOME_SURFACE_BLUR_KEY, false),
-        )
-    }
-
-    fun save(context: Context, config: CouiHomeWallpaperSurfaceConfig) {
-        context.getSharedPreferences("coui_ui", Context.MODE_PRIVATE).edit()
-            .putFloat(HOME_SURFACE_ALPHA_KEY, config.alpha.coerceIn(0f, 1f))
-            .putBoolean(HOME_SURFACE_BLUR_KEY, config.blur)
-            .apply()
-    }
 }
 
 /**
@@ -156,8 +132,10 @@ fun CouiHomeWallpaperPage(
         mutableStateOf(preferences.getString(HOME_WALLPAPER_FILENAME_KEY, null))
     }
     var copyRevision by remember { mutableIntStateOf(0) }
-    var surfaceAlpha by remember { mutableFloatStateOf(CouiHomeWallpaperStore.load(context).alpha) }
-    var surfaceBlur by remember { mutableStateOf(CouiHomeWallpaperStore.load(context).blur) }
+    val initialConfig = remember(context) { CouiHomeWallpaperStore.load(context) }
+    var wallpaperEnabled by remember { mutableStateOf(initialConfig.enabled) }
+    var surfaceAlpha by remember { mutableFloatStateOf(initialConfig.alpha) }
+    var surfaceBlur by remember { mutableStateOf(initialConfig.blur) }
 
     val imageFile = remember(filename, copyRevision) {
         filename?.takeIf { it == HOME_WALLPAPER_FILENAME }
@@ -167,21 +145,24 @@ fun CouiHomeWallpaperPage(
 
     var importError by remember { mutableStateOf(false) }
     var importRevision by remember { mutableIntStateOf(0) }
+    var pickerRevision by remember { mutableStateOf<Int?>(null) }
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val requestRevision = ++importRevision
+        val requestRevision = pickerRevision
+        pickerRevision = null
+        if (uri == null || !wallpaperEnabled || requestRevision != importRevision) return@rememberLauncherForActivityResult
         scope.launch {
-            val copied = withContext(Dispatchers.IO) {
-                runCatching {
-                    val destination = File(context.filesDir, HOME_WALLPAPER_FILENAME)
-                    val temporary = File.createTempFile("home-wallpaper-", ".tmp", context.filesDir)
-                    try {
+            var temporary: File? = null
+            try {
+                val copied = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val staged = File.createTempFile("home-wallpaper-", ".tmp", context.filesDir)
+                        temporary = staged
                         val input = context.contentResolver.openInputStream(uri)
                             ?: error("HOME_WALLPAPER_SOURCE_UNAVAILABLE")
                         input.use { source ->
-                            temporary.outputStream().use { output ->
+                            staged.outputStream().use { output ->
                                 var total = 0L
                                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                                 while (true) {
@@ -193,32 +174,36 @@ fun CouiHomeWallpaperPage(
                                 }
                             }
                         }
-                        val validationBitmap = decodeHomeWallpaper(temporary)
+                        val validationBitmap = decodeHomeWallpaper(staged)
                             ?: error("HOME_WALLPAPER_INVALID_IMAGE")
                         validationBitmap.recycle()
-                        java.nio.file.Files.move(
-                            temporary.toPath(), destination.toPath(),
-                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        )
-                        destination
-                    } finally {
-                        temporary.delete()
-                    }
-                }.getOrNull()
-            }
-            // A removal made while copying must win over the late import result.
-            if (requestRevision != importRevision) return@launch
-            if (copied != null) {
-                preferences.edit()
-                    .putString(HOME_WALLPAPER_FILENAME_KEY, copied.name)
-                    .putLong(HOME_WALLPAPER_REVISION_KEY, System.currentTimeMillis())
-                    .apply()
-                filename = copied.name
-                copyRevision++
-                importError = false
-            } else {
-                importError = true
+                        staged
+                    }.getOrNull()
+                }
+                // Check on the UI thread before the atomic rename and preference publication.
+                // Off, removal, a newer selection or scope cancellation must win over late IO.
+                if (!wallpaperEnabled || requestRevision != importRevision) return@launch
+                val destination = File(context.filesDir, HOME_WALLPAPER_FILENAME)
+                val published = copied != null && runCatching {
+                    java.nio.file.Files.move(
+                        copied.toPath(), destination.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }.isSuccess
+                if (published) {
+                    preferences.edit()
+                        .putString(HOME_WALLPAPER_FILENAME_KEY, destination.name)
+                        .putLong(HOME_WALLPAPER_REVISION_KEY, System.currentTimeMillis())
+                        .apply()
+                    filename = destination.name
+                    copyRevision++
+                    importError = false
+                } else {
+                    importError = true
+                }
+            } finally {
+                temporary?.delete()
             }
         }
     }
@@ -234,26 +219,47 @@ fun CouiHomeWallpaperPage(
                 ) {
                     CardListGroup {
                         item {
+                            SwitchPreference(
+                                title = stringResource(R.string.home_wallpaper_enabled),
+                                summary = stringResource(R.string.home_wallpaper_enabled_summary),
+                                checked = wallpaperEnabled,
+                                onCheckedChange = { enabled ->
+                                    wallpaperEnabled = enabled
+                                    importRevision++
+                                    importError = false
+                                    CouiHomeWallpaperStore.save(
+                                        context,
+                                        CouiHomeWallpaperSurfaceConfig(surfaceAlpha, surfaceBlur, enabled),
+                                    )
+                                },
+                            )
+                        }
+                        item {
                             ArrowPreference(
                                 title = stringResource(R.string.home_wallpaper_choose),
+                                enabled = wallpaperEnabled,
                                 summary = when {
                                     importError -> stringResource(R.string.home_wallpaper_import_error)
                                     imageFile != null -> imageFile.name
                                     else -> stringResource(R.string.home_wallpaper_no_image)
                                 },
-                                onClick = { picker.launch(arrayOf("image/*")) },
+                                onClick = {
+                                    if (wallpaperEnabled) {
+                                        pickerRevision = ++importRevision
+                                        picker.launch(arrayOf("image/*"))
+                                    }
+                                },
                             )
                         }
                         if (filename == HOME_WALLPAPER_FILENAME) item {
                             ArrowPreference(
                                 title = stringResource(R.string.home_wallpaper_remove),
+                                enabled = wallpaperEnabled,
                                 summary = stringResource(R.string.home_wallpaper_remove_summary),
                                 onClick = {
+                                    if (!wallpaperEnabled) return@ArrowPreference
                                     importRevision++
-                                    preferences.edit()
-                                        .remove(HOME_WALLPAPER_FILENAME_KEY)
-                                        .putLong(HOME_WALLPAPER_REVISION_KEY, System.currentTimeMillis())
-                                        .apply()
+                                    CouiHomeWallpaperStore.removeImage(context, wallpaperEnabled)
                                     filename = null
                                     copyRevision++
                                     importError = false
@@ -264,11 +270,13 @@ fun CouiHomeWallpaperPage(
                             SliderPreference(
                                 title = stringResource(R.string.home_wallpaper_alpha),
                                 value = surfaceAlpha,
+                                enabled = wallpaperEnabled,
                                 onValueChange = { value ->
+                                    if (!wallpaperEnabled) return@SliderPreference
                                     surfaceAlpha = value.coerceIn(0f, 1f)
                                     CouiHomeWallpaperStore.save(
                                         context,
-                                        CouiHomeWallpaperSurfaceConfig(surfaceAlpha, surfaceBlur),
+                                        CouiHomeWallpaperSurfaceConfig(surfaceAlpha, surfaceBlur, wallpaperEnabled),
                                     )
                                 },
                                 valueRange = 0f..1f,
@@ -279,11 +287,13 @@ fun CouiHomeWallpaperPage(
                                 title = stringResource(R.string.home_wallpaper_blur),
                                 summary = stringResource(R.string.home_wallpaper_blur_summary),
                                 checked = surfaceBlur,
+                                enabled = wallpaperEnabled,
                                 onCheckedChange = { enabled ->
+                                    if (!wallpaperEnabled) return@SwitchPreference
                                     surfaceBlur = enabled
                                     CouiHomeWallpaperStore.save(
                                         context,
-                                        CouiHomeWallpaperSurfaceConfig(surfaceAlpha, surfaceBlur),
+                                        CouiHomeWallpaperSurfaceConfig(surfaceAlpha, surfaceBlur, wallpaperEnabled),
                                     )
                                 },
                             )

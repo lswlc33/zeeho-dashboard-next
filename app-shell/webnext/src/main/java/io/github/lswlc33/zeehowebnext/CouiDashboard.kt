@@ -154,8 +154,10 @@ fun CouiDashboard(
         val isDark = COUITheme.colorScheme.isDark
         val wallpaperRevision = rememberUiPrefsRevision()
         val wallpaperSurfaces = remember(context, wallpaperRevision) { CouiHomeWallpaperStore.load(context) }
-        // Top bars and overlays also need the wallpaper, independently of card blur settings.
-        val wallpaperBackdrop = rememberPageBackdrop()
+        val wallpaperBitmap = rememberHomeWallpaperBitmap(wallpaperSurfaces.enabled)
+        val wallpaperActive = wallpaperSurfaces.enabled && wallpaperBitmap != null
+        // Top bars and overlays need the wallpaper independently of card blur settings.
+        val wallpaperBackdrop = if (wallpaperActive) rememberPageBackdrop() else null
         DisposableEffect(isDark) { onDarkChanged(isDark); onDispose {} }
         // 沉浸式底栏：底栏不再作为 Scaffold 的 bottomBar（那会给内容留一条实心占位），
         // 改成叠在内容之上的悬浮胶囊，页面列表滚到它下面透出内容（与原网页 .tabbar 一致）。
@@ -301,7 +303,7 @@ fun CouiDashboard(
                                 if (target == null && !scrolling && settled != tab) tab = settled
                             }
                     }
-                    CouiRootWallpaperHost(wallpaperSurfaces, wallpaperBackdrop) {
+                    CouiRootWallpaperHost(wallpaperSurfaces, wallpaperBitmap, wallpaperBackdrop) {
                     HorizontalPager(
                         state = pagerState,
                         userScrollEnabled = !heroPagerTouchLocked,
@@ -373,8 +375,9 @@ fun CouiDashboard(
                         FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(R.string.coui_me), colors = itemColors)
                     }
                     val navModifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
-                    if (wallpaperSurfaces.alpha < 1f || wallpaperSurfaces.blur) {
+                    if (wallpaperActive && (wallpaperSurfaces.alpha < 1f || wallpaperSurfaces.blur)) {
                         CompositionLocalProvider(
+                            LocalRootWallpaper provides wallpaperActive,
                             LocalHomeWallpaperSurface provides wallpaperSurfaces,
                             LocalHomeWallpaperBackdrop provides wallpaperBackdrop,
                         ) {

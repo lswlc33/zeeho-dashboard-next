@@ -2,6 +2,8 @@
 <resources>
     <string name="app_custom_wallpaper_title">APP Custom Wallpaper</string>
     <string name="app_custom_wallpaper_summary">Vehicle, Vehicle Settings, and Me</string>
+    <string name="home_wallpaper_enabled">Enable custom wallpaper</string>
+    <string name="home_wallpaper_enabled_summary">Turn off to restore the default appearance. Your image and settings are kept.</string>
     <string name="home_wallpaper_choose">Choose image</string>
     <string name="home_wallpaper_no_image">No image selected</string>
     <string name="home_wallpaper_alpha">Control background opacity</string>
@@ -10,5 +12,5 @@
     <string name="home_wallpaper_image_content_description">Local app wallpaper</string>
     <string name="home_wallpaper_import_error">Image could not be read. Choose a valid image up to 24 MB.</string>
     <string name="home_wallpaper_remove">Remove wallpaper</string>
-    <string name="home_wallpaper_remove_summary">Restore the default background and keep control appearance settings</string>
+    <string name="home_wallpaper_remove_summary">Restore the default background and control appearance</string>
 </resources>
