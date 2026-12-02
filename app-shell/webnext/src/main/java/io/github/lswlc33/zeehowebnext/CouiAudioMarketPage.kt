@@ -101,11 +101,11 @@ fun CouiAudioMarketPage(
     var page by remember { mutableStateOf(1) }
     var playing by remember { mutableStateOf("") }
     // 「使用」：先下载音频再走上传播；写操作必须经确认，且同一文件只提交一次。
-    var useAction by remember { mutableStateOf<MarketUse?>(null) }
-    var useBusy by remember { mutableStateOf(false) }
+    var useAction by remember(requestScope) { mutableStateOf<MarketUse?>(null) }
+    var useBusy by remember(requestScope) { mutableStateOf(false) }
     // 正在下载/提交的那条音频 id：只有那一行显示加载态。
-    var useTargetId by remember { mutableStateOf("") }
-    var useErrors by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var useTargetId by remember(requestScope) { mutableStateOf("") }
+    var useErrors by remember(requestScope) { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var loadBusy by remember { mutableStateOf(true) }
     // 市场不可用时的重试令牌（空态点一下重新拉目录与下架名单）。
     var retryToken by remember { mutableIntStateOf(0) }
@@ -214,20 +214,28 @@ fun CouiAudioMarketPage(
                                 requestScope.checkCurrent()
                                 val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
                                 requestScope.checkCurrent()
-                                if (!captured.vehicleReady()) { snackbar.showSnackbar(context.getString(R.string.am_use_need_vehicle)); return@launch }
-                                // 同一 VIN + 同一文件 + 同一名称只提交一次；结果未知时不允许重发。
-                                if (!CouiAudioUpload.claimAttempt(context, captured.vin, target.picked, target.name)) {
+                                val current = {
+                                    requestScope.isActive && couiWidgetIdentityMatches(repository.state.value, captured) &&
+                                        NativeStore.sameVehicle(context, captured)
+                                }
+                                if (!current() || !captured.vehicleReady() || captured.vehicleToken.isBlank()) {
+                                    snackbar.showSnackbar(context.getString(R.string.am_use_need_vehicle)); return@launch
+                                }
+                                // Validate the captured account and vehicle owner before recording the attempt.
+                                val claimed = withContext(Dispatchers.IO) {
+                                    current() && CouiAudioUpload.claimAttempt(context, captured.vin, target.picked, target.name)
+                                }
+                                if (!current()) return@launch
+                                if (!claimed) {
                                     snackbar.showSnackbar(context.getString(R.string.am_use_blocked)); return@launch
                                 }
-                                // NativeStore.Session 没有 owner 字段；音效上传要的是车辆属主凭据，
-                                // 与壁纸上传同口径：从当前已选车辆的属主账号取 token。
-                                val token = withContext(Dispatchers.IO) {
-                                    NativeStore.vehicleTokenFor(context, captured.vin)
+                                val outcome = withContext(Dispatchers.IO) {
+                                    CouiAudioUpload.upload(
+                                        captured.vin, captured.vehicleToken, target.name, target.picked,
+                                        requestScope = requestScope, isCurrent = current,
+                                    )
                                 }
-                                if (token.isBlank()) { snackbar.showSnackbar(context.getString(R.string.am_use_need_vehicle)); return@launch }
-                                requestScope.checkCurrent()
-                                val outcome = withContext(Dispatchers.IO) { CouiAudioUpload.upload(captured.vin, token, target.name, target.picked) }
-                                requestScope.checkCurrent()
+                                if (!current()) return@launch
                                 snackbar.showSnackbar(context.getString(
                                     when {
                                         outcome.accepted -> R.string.am_use_ok
@@ -236,7 +244,9 @@ fun CouiAudioMarketPage(
                                     },
                                 ))
                             } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { snackbar.showSnackbar(context.getString(R.string.am_use_unknown)) }
+                            catch (_: Exception) {
+                                if (requestScope.isActive) snackbar.showSnackbar(context.getString(R.string.am_use_unknown))
+                            }
                             finally { useBusy = false; useTargetId = "" }
                         }
                     },

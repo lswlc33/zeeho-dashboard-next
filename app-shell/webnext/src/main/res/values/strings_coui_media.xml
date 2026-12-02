@@ -100,7 +100,9 @@
     <string name="cm_upload_requires_contract">暂不支持从此处上传。</string>
     <string name="cm_quality_auto">自动（推荐）</string><string name="cm_step_wifi">连接车机 Wi-Fi</string><string name="cm_step_projection">允许录屏</string><string name="cm_step_display">车机显示画面</string><string name="cm_diagnostics">诊断信息</string><string name="cm_forget">忘掉这个车机</string>
     <string name="cm_profile_forgotten">已清除本页保存的配对信息</string><string name="cm_diag_shown">诊断信息已刷新</string>
-    <string name="cm_upload_hint">选择音频文件（不超过 200KB），命名后上传到车机</string><string name="cm_upload_send">上传音效</string><string name="cm_upload_once_hint">同一文件同一名称只提交一次；结果未知时请刷新列表确认，不会自动重发</string><string name="cm_upload_stale">账号或车辆已变化，已丢弃本次上传</string><string name="cm_upload_failed">服务器未接受这次上传</string><string name="cm_upload_unknown">上传结果未知，请刷新列表确认后再决定是否重试</string><string name="cm_upload_verified">上传成功，列表已出现这个音效</string><string name="cm_upload_unconfirmed">已提交，列表暂未显示此音效。请稍后刷新。</string>
+    <string name="cm_upload_confirm_title">确认上传音效</string>
+    <string name="cm_upload_confirm_body">将「%1$s」上传到当前车辆的云端音效列表？每个文件和名称只提交一次；上传不代表车机已应用。</string>
+    <string name="cm_upload_hint">选择音频文件（不超过 200KB），命名后上传到车辆云端音效列表</string><string name="cm_upload_send">上传音效</string><string name="cm_upload_once_hint">同一文件同一名称只提交一次；结果未知时请刷新列表确认，不会自动重发</string><string name="cm_upload_stale">当前账号或车辆不可用，本次未发送上传</string><string name="cm_upload_failed">服务器未接受这次上传</string><string name="cm_upload_unknown">上传结果未知，请刷新列表确认后再决定是否重试</string><string name="cm_upload_verified">上传成功，列表已出现这个音效</string><string name="cm_upload_unconfirmed">云端已接受上传，列表回读尚未确认。请稍后刷新。</string>
     <string name="cm_clip_start">片段起点</string><string name="cm_clip_end">片段终点</string><string name="cm_clip_apply">按区间重新编码</string><string name="cm_clip_hint">只能取 %1$d 秒以内，编码后超过 200KB 会如实报失败</string><string name="cm_clip_range">%1$s – %2$s</string><string name="cm_clip_failed">这个区间编码失败（可能超 200KB 或编码器不支持该音频），未替换当前文件</string>
     <string name="am_use_downloading">正在下载…</string>
     <string name="am_retry_hint">点击重试</string>

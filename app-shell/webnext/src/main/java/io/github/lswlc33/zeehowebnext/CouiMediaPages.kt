@@ -69,6 +69,16 @@ import io.github.suqi8.coui.kmp.icon.extended.Settings
 
 private data class MediaAudio(val id: String, val name: String, val url: String)
 
+private data class PendingAudioUpload(
+    val picked: CouiAudioUpload.Picked,
+    val name: String,
+    val identity: List<String>,
+    val accountEpoch: Long,
+    val vehicleEpoch: Long,
+    val sourceGeneration: Long,
+    val sourceUri: Uri,
+)
+
 /** 原生媒体页；只显示 API 和设备的实际结果，写入之后重新读取。 */
 @Composable
 fun CouiMediaFeaturePage(
@@ -97,7 +107,10 @@ fun CouiMediaFeaturePage(
     val context = LocalContext.current
     val state by repository.state.collectAsState()
     val identity = mediaIdentity(repository)
+    val uploadRequests = rememberCouiFeatureRequestScope(repository, state.accountEpoch, state.vehicleEpoch)
     val scope = rememberCoroutineScope()
+    var uploadConfirmation by remember(identity, uploadRequests) { mutableStateOf<PendingAudioUpload?>(null) }
+    var audioUploadBusy by remember(identity, uploadRequests) { mutableStateOf(false) }
     var selectedUri by remember(identity) { mutableStateOf<Uri?>(null) }
     var selectedFile by remember(identity) { mutableStateOf<CouiMediaTransfer.SelectedAudio?>(null) }
     var audioName by remember(identity) { mutableStateOf("") }
@@ -114,6 +127,8 @@ fun CouiMediaFeaturePage(
     // 上传用：已校验的音频（与只做展示的 selectedFile 分开，后者只给时长/体积看板用）。
     var audioPick by remember(identity) { mutableStateOf<CouiAudioUpload.Picked?>(null) }
     var audioUploadError by remember(identity) { mutableStateOf("") }
+    var audioSourceGeneration by remember(identity) { mutableStateOf(0L) }
+    var audioSourceLoading by remember(identity) { mutableStateOf(false) }
     // 波形裁剪（原版「拖动选段」）：解一次 PCM 拿包络，拖两端定区间，再按区间重编码。
     var clipPcm by remember(identity) { mutableStateOf<CouiAudioClip.Pcm?>(null) }
     var clipPeaks by remember(identity) { mutableStateOf<List<Float>>(emptyList()) }
@@ -128,7 +143,19 @@ fun CouiMediaFeaturePage(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val requested = pickerIdentity
         pickerIdentity = null
-        if (requested == identity && mediaIdentity(repository) == identity && uri != null) selectedUri = uri
+        if (requested == identity && mediaIdentity(repository) == identity && uri != null) {
+            // Invalidate bytes synchronously before the next source load can suspend.
+            audioSourceGeneration++
+            audioSourceLoading = true
+            audioPick = null
+            selectedFile = null
+            uploadConfirmation = null
+            clipPcm = null
+            clipPeaks = emptyList()
+            clipError = 0
+            clipBusy = false
+            selectedUri = uri
+        }
     }
     DisposableEffect(player) { onDispose { player.stop() } }
     LaunchedEffect(identity, refresh) {
@@ -169,34 +196,49 @@ fun CouiMediaFeaturePage(
         catch (_: Exception) { feedback = context.getString(R.string.cm_load_failed) }
         finally { busy = false }
     }
-    LaunchedEffect(selectedUri, identity) {
+    LaunchedEffect(selectedUri, identity, audioSourceGeneration) {
         val uri = selectedUri ?: return@LaunchedEffect
-        val read = CouiMediaTransfer.inspect(context, uri)
-        if (mediaIdentity(repository) != identity) return@LaunchedEffect
-        selectedFile = read
-        audioUploadError = ""
-        // 源文件允许 10MiB 以便裁剪，实际上传仍单独限制为 200KB。
-        val pickedSource = withContext(Dispatchers.IO) { CouiAudioUpload.pick(context, uri, 10 * 1024 * 1024).getOrNull() }
-        if (mediaIdentity(repository) != identity) return@LaunchedEffect
-        audioPick = pickedSource
-        if (audioName.isBlank()) audioName = read.fileName.substringBeforeLast('.', read.fileName).take(30)
-        // 波形：解一次 PCM 拿包络（原版 AUDIO_CODEC.peaks 96 段同口径），失败就只当作没有波形，
-        // 不影响上传（有些容器的音频 MediaCodec 解不了，但服务端自己能收）。
-        clipError = 0
-        clipPcm = null
-        clipPeaks = emptyList()
-        val picked = audioPick
-        if (picked != null) {
-            val pcm = withContext(Dispatchers.IO) { CouiAudioClip.decode(context, picked) }
-            if (mediaIdentity(repository) != identity) return@LaunchedEffect
-            clipPcm = pcm
-            if (pcm != null) {
-                clipPeaks = CouiAudioClip.peaks(pcm)
-                clipStart = 0f
-                clipEnd = 1f
+        val generation = audioSourceGeneration
+        fun sourceCurrent() = mediaIdentity(repository) == identity &&
+            generation == audioSourceGeneration && selectedUri == uri
+        audioSourceLoading = true
+        audioPick = null
+        selectedFile = null
+        uploadConfirmation = null
+        try {
+            val read = CouiMediaTransfer.inspect(context, uri)
+            if (!sourceCurrent()) return@LaunchedEffect
+            // Source can be 10MiB for clipping; the upload cap stays 200KB.
+            val pickedSource = withContext(Dispatchers.IO) { CouiAudioUpload.pick(context, uri, 10 * 1024 * 1024).getOrNull() }
+            if (!sourceCurrent()) return@LaunchedEffect
+            selectedFile = read
+            audioPick = pickedSource
+            audioUploadError = ""
+            if (audioName.isBlank()) audioName = read.fileName.substringBeforeLast('.', read.fileName).take(30)
+            clipError = 0
+            clipPcm = null
+            clipPeaks = emptyList()
+            if (pickedSource != null) {
+                val pcm = withContext(Dispatchers.IO) { CouiAudioClip.decode(context, pickedSource) }
+                if (!sourceCurrent()) return@LaunchedEffect
+                clipPcm = pcm
+                if (pcm != null) {
+                    clipPeaks = CouiAudioClip.peaks(pcm)
+                    clipStart = 0f
+                    clipEnd = 1f
+                }
             }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (sourceCurrent()) {
+                audioPick = null
+                selectedFile = null
+            }
+        } finally {
+            if (sourceCurrent()) audioSourceLoading = false
         }
     }
+    // End local audio source load.
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(busy) { refresh++ }
     CouiPage(
         title = stringResource(R.string.cm_audio_title),
@@ -249,6 +291,84 @@ fun CouiMediaFeaturePage(
                             } catch (cancelled: CancellationException) { throw cancelled }
                             catch (_: Exception) { feedback = context.getString(R.string.cm_delete_unconfirmed) }
                             finally { busy = false }
+                        }
+                    },
+                )
+            }
+            val pendingUpload = uploadConfirmation
+            CouiOverlayDialog(
+                show = pendingUpload != null,
+                title = stringResource(R.string.cm_upload_confirm_title),
+                summary = pendingUpload?.let { context.getString(R.string.cm_upload_confirm_body, it.name) },
+                onDismissRequest = { if (!audioUploadBusy) uploadConfirmation = null },
+            ) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(R.string.cm_cancel), enabled = !audioUploadBusy) { uploadConfirmation = null },
+                    positive = DialogButtonBarAction(stringResource(R.string.coui_confirm), enabled = !audioUploadBusy && pendingUpload != null, recommended = true) {
+                        val request = uploadConfirmation ?: return@DialogButtonBarAction
+                        uploadConfirmation = null
+                        audioUploadBusy = true
+                        scope.launch {
+                            try {
+                                uploadRequests.checkCurrent()
+                                val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
+                                val current = {
+                                    uploadRequests.isActive && !audioSourceLoading &&
+                                        request.sourceGeneration == audioSourceGeneration && request.sourceUri == selectedUri &&
+                                        audioPick === request.picked &&
+                                        repository.state.value.accountEpoch == request.accountEpoch &&
+                                        repository.state.value.vehicleEpoch == request.vehicleEpoch &&
+                                        request.identity == mediaIdentity(repository) &&
+                                        couiWidgetIdentityMatches(repository.state.value, captured) &&
+                                        NativeStore.sameVehicle(context, captured)
+                                }
+                                if (!captured.vehicleReady() || captured.vehicleToken.isBlank() || !current()) {
+                                    feedback = context.getString(R.string.cm_upload_stale)
+                                    return@launch
+                                }
+                                feedback = ""
+                                audioUploadError = ""
+                                // Capture both identities before claiming; uncertain uploads are never retried.
+                                val claimed = withContext(Dispatchers.IO) {
+                                    current() && CouiAudioUpload.claimAttempt(context, captured.vin, request.picked, request.name)
+                                }
+                                if (!current()) return@launch
+                                if (!claimed) {
+                                    feedback = context.getString(R.string.cm_upload_unknown)
+                                    return@launch
+                                }
+                                val result = withContext(Dispatchers.IO) {
+                                    CouiAudioUpload.upload(
+                                        captured.vin, captured.vehicleToken, request.name, request.picked,
+                                        requestScope = uploadRequests, isCurrent = current,
+                                    )
+                                }
+                                if (!current()) return@launch
+                                if (!result.accepted) {
+                                    feedback = context.getString(if (result.unknown) R.string.cm_upload_unknown else R.string.cm_upload_failed)
+                                    return@launch
+                                }
+                                val list = repository.call(
+                                    "custom_audio_list",
+                                    mapOf("settingFlag" to (capability?.optString("settingFlag")?.takeIf { it.isNotBlank() } ?: "1")),
+                                    isCurrent = current,
+                                )
+                                if (!current()) return@launch
+                                audioPick = null; audioName = ""
+                                val rows = (list.data as? JSONObject)?.let { mediaAudioRows(context, it) }.orEmpty()
+                                feedback = context.getString(
+                                    if (list.ok && rows.any { it.id == result.receiptId }) R.string.cm_upload_verified
+                                    else R.string.cm_upload_unconfirmed,
+                                )
+                                refresh++
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) {
+                                if (uploadRequests.isActive && mediaIdentity(repository) == request.identity &&
+                                    repository.state.value.accountEpoch == request.accountEpoch &&
+                                    repository.state.value.vehicleEpoch == request.vehicleEpoch) {
+                                    feedback = context.getString(R.string.cm_upload_unknown)
+                                }
+                            } finally { audioUploadBusy = false }
                         }
                     },
                 )
@@ -351,14 +471,16 @@ fun CouiMediaFeaturePage(
                                     val pcm = clipPcm ?: return@BasicComponent
                                     val startMs = (clipStart * pcm.durationMs).toLong()
                                     val endMs = (clipEnd * pcm.durationMs).toLong()
+                                    val sourceGeneration = audioSourceGeneration
+                                    val sourceUri = selectedUri
                                     scope.launch {
                                         clipBusy = true
                                         clipError = 0
                                         val clipped = withContext(Dispatchers.IO) {
                                             CouiAudioClip.clip(context, picked, startMs, endMs)
                                         }
+                                        if (mediaIdentity(repository) != identity || sourceGeneration != audioSourceGeneration || selectedUri != sourceUri) return@launch
                                         clipBusy = false
-                                        if (mediaIdentity(repository) != identity) return@launch
                                         if (clipped == null) {
                                             clipError = R.string.cm_clip_failed
                                         } else {
@@ -378,49 +500,19 @@ fun CouiMediaFeaturePage(
                 LoadingButton(
                     text = stringResource(R.string.cm_upload_send),
                     loadingText = stringResource(R.string.cm_loading),
-                    isLoading = busy,
-                    enabled = !busy && !clipBusy && audioPick != null && (audioPick?.bytes?.size ?: Int.MAX_VALUE) <= CouiAudioUpload.MAX_BYTES && audioName.isNotBlank() && selectedFile?.valid == true,
+                    isLoading = audioUploadBusy,
+                    enabled = !busy && !audioUploadBusy && !audioSourceLoading && !clipBusy && audioPick != null && (audioPick?.bytes?.size ?: Int.MAX_VALUE) <= CouiAudioUpload.MAX_BYTES && audioName.isNotBlank() && selectedFile?.valid == true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
                     onClick = {
+                        if (audioSourceLoading) return@LoadingButton
                         val picked = audioPick ?: return@LoadingButton
+                        val sourceUri = selectedUri ?: return@LoadingButton
                         val name = audioName.trim()
-                        scope.launch {
-                            busy = true
-                            try {
-                                val captured = withContext(Dispatchers.IO) { NativeStore.snapshot(context) }
-                                if (!captured.vehicleReady() || captured.vin != state.selectedVin ||
-                                    captured.vehicleAccountId != state.vehicle?.ownerAccountId) {
-                                    feedback = context.getString(R.string.cm_upload_stale); return@launch
-                                }
-                                // 同一 VIN + 文件 + 名称只提交一次；结果未知不得重发（上传无幂等键）。
-                                val claimed = withContext(Dispatchers.IO) {
-                                    CouiAudioUpload.claimAttempt(context, captured.vin, picked, name)
-                                }
-                                if (!claimed) { feedback = context.getString(R.string.cm_upload_unknown); return@launch }
-                                val result = withContext(Dispatchers.IO) {
-                                    CouiAudioUpload.upload(captured.vin, captured.vehicleToken, name, picked)
-                                }
-                                if (!result.accepted) {
-                                    feedback = context.getString(if (result.unknown) R.string.cm_upload_unknown else R.string.cm_upload_failed)
-                                    if (result.message.isNotBlank()) audioUploadError = result.message
-                                    return@launch
-                                }
-                                audioPick = null; audioName = ""
-                                // 写后回读：列表里真的出现同名条目才算成功，不拿 HTTP 200 当成功。
-                                val list = repository.call("custom_audio_list", mapOf("settingFlag" to
-                                    (capability?.optString("settingFlag")?.takeIf { it.isNotBlank() } ?: "1")))
-                                val names = (list.data as? JSONObject)?.optJSONArray("audioList")?.let { array ->
-                                    (0 until array.length()).mapNotNull(array::optJSONObject).map { it.optString("showName") }
-                                }.orEmpty()
-                                feedback = context.getString(
-                                    if (list.ok && names.any { it == name }) R.string.cm_upload_verified
-                                    else R.string.cm_upload_unconfirmed,
-                                )
-                                refresh++
-                            } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { feedback = context.getString(R.string.cm_upload_unknown) }
-                            finally { busy = false }
-                        }
+                        if (!uploadRequests.isActive || name.isBlank()) {
+                            feedback = context.getString(R.string.cm_upload_stale)
+                        } else uploadConfirmation = PendingAudioUpload(
+                            picked, name, identity, state.accountEpoch, state.vehicleEpoch, audioSourceGeneration, sourceUri,
+                        )
                     },
                 )
             }

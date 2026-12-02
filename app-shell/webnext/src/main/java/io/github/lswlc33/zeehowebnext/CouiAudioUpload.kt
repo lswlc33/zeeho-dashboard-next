@@ -1,12 +1,6 @@
-// 音效上传（custom_audio_add）：multipart 契约按原版 web 实现取证。
-//
-// 字段来源：dashboard/public/js/app/audio.js 的 upload() ——
-//   form.append('file', file, file.name)      → 文件 part 名 file
-//   form.append('vinNo', view.scope.vin)      → 表单字段 vinNo
-//   form.append('name', name)                 → 表单字段 name
-// 原版注释写明文件 part 名是「暂按 file，取得真实上传抓包后校准」，
-// 因此这里保持同一口径，并在失败时不谎报成功：结果未知一律要求刷新列表确认，
-// 绝不自动重试（上传无幂等键，重发可能产生重复音效）。
+// 音效上传契约已按原生客户端抓包校准：无 query、无 cfmoto 签名，
+// multipart 顺序固定为 file → vinNo → name；只接受完整、匹配的对象回执。
+// 上传无幂等键：结果未知必须回读确认，绝不自动重试。
 package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
@@ -35,6 +29,8 @@ internal object CouiAudioUpload {
         val unknown: Boolean,
         /** 只有服务端明确接受了才为 true。 */
         val accepted: Boolean,
+        /** 用于列表回读核对，不能只用同名条目冒充本次上传。 */
+        val receiptId: String = "",
     )
 
     /** 读取并校验用户选中的音频（大小/类型），失败返回原因。 */
@@ -76,21 +72,30 @@ internal object CouiAudioUpload {
      * 避免结果未知时重复提交产生重复音效。
      */
     @WorkerThread
-    fun upload(vin: String, token: String, name: String, picked: Picked, isCurrent: (() -> Boolean)? = null): Outcome {
-        require(name.length in 1..30) { "名称长度必须在 1–30 字" }
+    fun upload(
+        vin: String,
+        token: String,
+        name: String,
+        picked: Picked,
+        requestScope: CouiFeatureRequestScope? = null,
+        isCurrent: (() -> Boolean)? = null,
+    ): Outcome {
+        require(vin.isNotBlank() && token.isNotBlank())
+        require(name.isNotBlank() && name.length in 1..30) { "名称长度必须在 1–30 字" }
         require(picked.bytes.size in 1..MAX_BYTES) { "上传文件必须在 200KB 以内" }
-        val query = linkedMapOf("vinNo" to vin)
-        val encodedQuery = query.entries.sortedBy { it.key }
-            .joinToString("&") { "${Uri.encode(it.key)}=${Uri.encode(it.value)}" }
         val boundary = "----CouiAudio${UUID.randomUUID().toString().replace("-", "")}"
         val body = multipart(boundary, vin, name, picked)
         require(body.size <= MAX_BYTES + 64 * 1024)
-        // 签名口径与其它接口一致：query 原样不编码参与 sha1，URL 上才编码。
-        val signed = CouiCredentials.signApp(query, "")
         var connection: HttpURLConnection? = null
+        // 获取输出流也可能已经发出请求头；此后取消不能声称撤回服务端副作用。
+        var mayHaveSent = false
+        fun current() = !Thread.currentThread().isInterrupted && requestScope?.isActive != false && isCurrent?.invoke() != false
+        fun cancelled() = Outcome(0, "CANCELLED", "", unknown = mayHaveSent, accepted = false)
         return try {
-            if (isCurrent?.invoke() == false) return Outcome(0, "CANCELLED", "", unknown = false, accepted = false)
-            connection = NetworkHttp.open(URL("https://tapi.zeehoev.com$UPLOAD_PATH?$encodedQuery"), "audio_upload").apply {
+            if (!current()) return cancelled()
+            connection = NetworkHttp.open(URL("https://tapi.zeehoev.com$UPLOAD_PATH"), "audio_upload")
+            requestScope?.attach(connection)
+            connection.apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
                 readTimeout = 30_000
@@ -101,24 +106,23 @@ internal object CouiAudioUpload {
             }
             connection.setRequestProperty("User-Agent", "okhttp/4.9.2")
             connection.setRequestProperty("Accept-Language", "zh-CN")
-            connection.setRequestProperty("interfaceversion", "2")
-            connection.setRequestProperty("cfmoto-x-param", signed.param)
-            connection.setRequestProperty("cfmoto-x-sign", signed.sign)
-            connection.setRequestProperty("cfmoto-x-sign-type", "0")
             connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             connection.setFixedLengthStreamingMode(body.size)
-            if (isCurrent?.invoke() == false) return Outcome(0, "CANCELLED", "", unknown = false, accepted = false)
+            if (!current()) return cancelled()
+            mayHaveSent = true
             connection.outputStream.use { output ->
-                if (isCurrent?.invoke() == false) return Outcome(0, "CANCELLED", "", unknown = true, accepted = false)
+                if (!current()) return cancelled()
                 output.write(body)
             }
+            if (!current()) return cancelled()
             val http = connection.responseCode
             val stream = if (http >= 400) connection.errorStream else connection.inputStream
             val text = stream?.use { input ->
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
+                    if (!current()) return cancelled()
                     val n = input.read(buffer)
                     if (n < 0) break
                     require(out.size() + n <= MAX_RESPONSE_BYTES) { "RESPONSE_TOO_LARGE" }
@@ -126,33 +130,51 @@ internal object CouiAudioUpload {
                 }
                 out.toString(Charsets.UTF_8.name())
             }.orEmpty()
+            if (!current()) return cancelled()
             val json = runCatching { org.json.JSONObject(text) }.getOrNull()
-                ?: return Outcome(http, "", "上传结果未知，请刷新列表确认后再决定是否重试", unknown = true, accepted = false)
+                ?: return Outcome(http, "", "", unknown = true, accepted = false)
             val code = json.opt("code")?.toString().orEmpty()
             if (http !in 200..299) return Outcome(http, code, "", unknown = true, accepted = false)
-            if (code != "10000") {
-                return Outcome(http, code, json.optString("message", "服务器未接受上传"), unknown = false, accepted = false)
-            }
-            // data 可能是 true / 对象；只要 code=10000 且 data !== false 就算接受。
-            val data = json.opt("data")
-            val rejected = data == false || data == org.json.JSONObject.NULL
-            Outcome(http, code, if (rejected) "服务端返回未接受" else "", unknown = rejected, accepted = !rejected)
-        } catch (failure: Exception) {
-            Outcome(0, "NETWORK", failure.message.orEmpty(), unknown = true, accepted = false)
+            if (code.isBlank() || code == "null") return Outcome(http, code, "", unknown = true, accepted = false)
+            if (code != "10000") return Outcome(http, code, "", unknown = false, accepted = false)
+            val receiptId = receiptId(json.optJSONObject("data"), name, picked)
+            Outcome(http, code, "", unknown = receiptId == null, accepted = receiptId != null, receiptId = receiptId.orEmpty())
+        } catch (_: java.util.concurrent.CancellationException) {
+            cancelled()
+        } catch (_: Exception) {
+            // 异常可能含 URL 或请求上下文，不把它回显到界面或日志。
+            Outcome(0, "NETWORK", "", unknown = mayHaveSent, accepted = false)
         } finally {
-            connection?.disconnect()
+            connection?.let { if (requestScope != null) requestScope.release(it) else it.disconnect() }
         }
+    }
+
+    private fun receiptId(data: org.json.JSONObject?, name: String, picked: Picked): String? {
+        data ?: return null
+        val fields = listOf("id", "showName", "audioMd5", "audioUrl", "audioType", "audioNo", "createDate", "source")
+            .associateWith { key -> (data.opt(key) as? String)?.takeIf { it.isNotBlank() && !it.equals("null", true) } }
+        if (fields.values.any { it == null } || fields["showName"] != name) return null
+        val md5 = java.security.MessageDigest.getInstance("MD5").digest(picked.bytes).joinToString("") { "%02x".format(it) }
+        if (!md5.equals(fields["audioMd5"], true)) return null
+        val url = runCatching { java.net.URI(fields.getValue("audioUrl")!!) }.getOrNull() ?: return null
+        if (!url.scheme.equals("https", true) || url.host.isNullOrBlank() || url.rawUserInfo != null || url.rawFragment != null) return null
+        return fields.getValue("id")
     }
 
     private fun multipart(boundary: String, vin: String, name: String, picked: Picked): ByteArray {
         val out = ByteArrayOutputStream()
         fun field(key: String, value: String) {
-            out.write("--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n\r\n$value\r\n".toByteArray(Charsets.UTF_8))
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            val header = "--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n" +
+                "Content-Transfer-Encoding: binary\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+                "Content-Length: ${bytes.size}\r\n\r\n"
+            out.write(header.toByteArray(Charsets.UTF_8))
+            out.write(bytes)
+            out.write("\r\n".toByteArray(Charsets.UTF_8))
         }
-        // 字段顺序与 web 端 FormData 的 append 顺序一致：file → vinNo → name。
-        val safeName = picked.fileName.replace("\"", "")
-        val header = "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n" +
-            "Content-Type: ${picked.mime}\r\n\r\n"
+        // 文件名/part 类型是原生接口的固定约定，不采用文档提供者返回的头字段。
+        val header = "--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"soundEffect.mp3\"\r\n" +
+            "Content-Type: multipart/form-data\r\nContent-Length: ${picked.bytes.size}\r\n\r\n"
         out.write(header.toByteArray(Charsets.UTF_8))
         out.write(picked.bytes)
         out.write("\r\n".toByteArray(Charsets.UTF_8))
