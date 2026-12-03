@@ -30,9 +30,7 @@ struct StopCarPlayIntent: AppIntent {
 @available(iOS 17.0, *)
 struct CouiCarPlayShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        [
-            AppShortcut(intent: StartCarPlayIntent(), phrases: ["用 \(.applicationName) 启动 CarPlay"]),
-            AppShortcut(intent: StopCarPlayIntent(), phrases: ["用 \(.applicationName) 停止 CarPlay"]),
-        ]
+        AppShortcut(intent: StartCarPlayIntent(), phrases: ["用 \(.applicationName) 启动 CarPlay"])
+        AppShortcut(intent: StopCarPlayIntent(), phrases: ["用 \(.applicationName) 停止 CarPlay"])
     }
 }
