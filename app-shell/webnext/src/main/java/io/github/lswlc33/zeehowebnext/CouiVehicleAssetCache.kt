@@ -10,7 +10,9 @@ import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.FutureTask
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
@@ -28,20 +30,22 @@ internal object CouiVehicleAssetCache {
 
     private val stores = ConcurrentHashMap<String, VehicleAssetDiskCache>()
 
-    private val downloads = ThreadPoolExecutor(0, 4, 30L, TimeUnit.SECONDS, SynchronousQueue<Runnable>(),
+    private val downloads = ThreadPoolExecutor(4, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(32),
         { work -> Thread(work, "vehicle-asset-download").apply { isDaemon = true } })
+        .apply { allowCoreThreadTimeOut(true) }
 
     fun file(context: Context, rawUrl: String, kind: Kind, timeoutMillis: Long = 120_000L): File? =
         withDeadline(timeoutMillis) { store(context).file(rawUrl, VehicleAssetKind.valueOf(kind.name)) }
 
-    /** Includes DNS, headers, flight wait and body. At most four stalled public fetches can exist. */
+    /** Includes queue time, DNS, headers and body. At most four fetches run at once. */
     internal fun withDeadline(timeoutMillis: Long, work: () -> File?): File? {
         if (timeoutMillis <= 0 || Thread.currentThread().isInterrupted) return null
-        val future = try { downloads.submit<File?> { work() } } catch (_: Exception) { return null }
+        val future = FutureTask<File?> { work() }
+        try { downloads.execute(future) } catch (_: RejectedExecutionException) { return null }
         return try { future.get(timeoutMillis, TimeUnit.MILLISECONDS) }
         catch (_: InterruptedException) { Thread.currentThread().interrupt(); null }
         catch (_: Exception) { null }
-        finally { if (!future.isDone) future.cancel(true) }
+        finally { if (!future.isDone && future.cancel(true)) downloads.remove(future) }
     }
 
     /** Disk only; does not resolve DNS or download. Invalid entries are removed. */

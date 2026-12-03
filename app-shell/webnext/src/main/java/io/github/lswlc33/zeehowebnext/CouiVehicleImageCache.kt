@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -127,8 +128,9 @@ internal object HomeVehicleImageCache {
         // file() checks disk before downloading. No global image lock spans this synchronous IO.
         repeat(2) {
             currentCoroutineContext().ensureActive()
-            val file = CouiVehicleAssetCache.file(context, raw, CouiVehicleAssetCache.Kind.Image)
-                ?: return null
+            val file = runInterruptible(Dispatchers.IO) {
+                CouiVehicleAssetCache.file(context, raw, CouiVehicleAssetCache.Kind.Image)
+            } ?: return null
             currentCoroutineContext().ensureActive()
             decodeFile(file, MAX_IMAGE_BYTES)?.let { return it }
             currentCoroutineContext().ensureActive()

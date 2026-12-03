@@ -94,6 +94,33 @@ fun main(args: Array<String>) {
 
         val pool=Executors.newFixedThreadPool(8)
         try {
+            val busy = CountDownLatch(4)
+            val free = CountDownLatch(1)
+            val active = (1..4).map {
+                pool.submit<File?> {
+                    CouiVehicleAssetCache.withDeadline(5_000) {
+                        busy.countDown()
+                        check(free.await(4, TimeUnit.SECONDS))
+                        File("active")
+                    }
+                }
+            }
+            try {
+                check(busy.await(3, TimeUnit.SECONDS))
+                val timedOut = AtomicInteger()
+                check(CouiVehicleAssetCache.withDeadline(40) { timedOut.incrementAndGet(); File("expired") } == null)
+                val queued = pool.submit<File?> { CouiVehicleAssetCache.withDeadline(3_000) { File("queued") } }
+                try {
+                    queued.get(100, TimeUnit.MILLISECONDS)
+                    error("The fifth request must wait for a slot")
+                } catch (_: java.util.concurrent.TimeoutException) { /* Still waiting on the saturated pool. */ }
+                free.countDown()
+                check(queued.get(2, TimeUnit.SECONDS)?.name == "queued")
+                check(active.all { it.get(2, TimeUnit.SECONDS)?.name == "active" })
+                check(timedOut.get() == 0)
+            } finally { free.countDown() }
+            println("Saturated downloads queue and discard expired work: OK")
+
             val location=folder(); val entered=CountDownLatch(1); val release=CountDownLatch(1); val fetched=AtomicInteger()
             val slow=VehicleAssetDiskCache(location,{
                 fetched.incrementAndGet(); entered.countDown(); check(release.await(5,TimeUnit.SECONDS)); response()

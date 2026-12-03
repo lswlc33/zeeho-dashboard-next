@@ -991,6 +991,7 @@ private class MarketUi {
     var loadingMore by mutableStateOf(false)
     var error by mutableStateOf("")
     var reload by mutableIntStateOf(0)
+    var handledReload = 0
 
     var selected by mutableStateOf<MarketItem?>(null)
     var detail by mutableStateOf<MarketItem?>(null)
@@ -1466,15 +1467,18 @@ internal fun CouiWallpaperMarketTab(
 
     // ---- 取数 ----
     // 列表：身份 / 筛选变化时重取；翻页由 loadMoreItems 追加。
-    LaunchedEffect(identity, vehicleIdentity, pageRequests, ui.filter, ui.reload) {
+    val listReload = ui.reload
+    LaunchedEffect(identity, vehicleIdentity, pageRequests, ui.filter, listReload) {
         val filter = ui.filter
         if (identity.isEmpty()) {
             ui.items = emptyList(); ui.next = null; ui.loaded = false; ui.loading = false
             return@LaunchedEffect
         }
         ui.loading = true; ui.error = ""; ui.loaded = ui.items.isNotEmpty()
+        val refresh = listReload != ui.handledReload
+        ui.handledReload = listReload
         try {
-            val page = withContext(Dispatchers.IO) { api.list(api.base(), token, filter, null, refresh = ui.reload > 0) }
+            val page = withContext(Dispatchers.IO) { api.list(api.base(), token, filter, null, refresh = refresh) }
             ui.items = page.items
             ui.next = page.next
             ui.loaded = true

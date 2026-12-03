@@ -34,7 +34,7 @@ for (const file of ['CouiCommonTopBar.kt', 'CouiSocialSheet.kt', 'CouiVehicleSha
   assert.doesNotMatch(readFileSync(path.join(source, file), 'utf8'), /HomeVehicleImageCache\.load\([^,()]+\)/, file + ' must pass context');
 }
 const widget = readFileSync(path.join(source, 'CouiWidgetCarProjection.kt'), 'utf8');
-assert.match(widget, /if \(style\.localPicFile != null\) image\.recycle\(\)/, 'Widget recycles independent local decode');
+assert.match(widget, /if \(!style\.use3d && style\.localPicFile != null\) image\.recycle\(\)/, 'Widget recycles independent local decode');
 assert.match(widget, /else HomeVehicleImageCache\.load\(app, style\.picUrl\)/, 'Remote bitmap remains cache-owned');
 
 const stubs = {

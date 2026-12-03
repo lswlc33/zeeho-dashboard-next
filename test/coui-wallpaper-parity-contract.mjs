@@ -81,7 +81,8 @@ try {
  assert.ok(page.includes('guard = { publishingJob.ensureActive(); requestScope.checkCurrent(); check(wallCurrent('),'发布取消、页面租约与身份 guard 必须接入');
  assert.ok(editor.includes('withTimeout(30_000)') && upload.includes('continuation.invokeOnCancellation') && upload.includes('input.getAndSet(null)?.close()'),'裁剪超时取消关闭输入');
  assert.ok(activity.includes('prepareImages(handoff)') && activity.includes('confirmedGeneration') && activity.includes('CouiWallpaperReceipt.verified('),'本地打包、确认代次、成功回执已接线');
- console.log('Wallpaper UI/lifetime wiring: 7 passed');
+ assert.match(market, /val refresh = listReload != ui\.handledReload\s+ui\.handledReload = listReload[\s\S]*?api\.list\(api\.base\(\), token, filter, null, refresh = refresh\)/, '仅本次刷新绕过列表缓存');
+ console.log('Wallpaper UI/lifetime wiring: 8 passed');
  const transfer=readFileSync(path.join(src,'WallpaperTransferJobs.java'),'utf8');
  const publisher=readFileSync(path.join(src,'CouiWallpaperPublish.kt'),'utf8');
  const lanSink=transfer.slice(transfer.indexOf('    private void log('),transfer.indexOf('    private String snapshot('));
