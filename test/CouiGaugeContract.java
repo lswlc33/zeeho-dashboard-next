@@ -47,7 +47,7 @@ public final class CouiGaugeContract {
             sample(state,(String)item[0],item[1],now); metric(state,(String)item[0],now,null,"invalid sensor range");
         }
         sample(state,"tireKpaA",220.5,now); metric(state,"tireKpaA",now,220.5,"fresh ordered tire A");
-        metric(state,"tireKpaA",now+5001,null,"tire A expires independently");
+        metric(state,"tireKpaA",now+15001,null,"tire A expires independently");
         sample(state,"tireKpaB",99,now); metric(state,"tireKpaB",now,null,"tire rejects malformed range");
         state.put("telemetryRunning",false); metric(state,"tireKpaA",now,null,"tire requires subscription");
         state.put("telemetryRunning",true);

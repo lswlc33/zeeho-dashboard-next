@@ -135,11 +135,7 @@ final class InductiveKeyTelemetry {
                 floating(values, field, telemetry, meta, "tempC", MIN_TEMP_C, MAX_TEMP_C);
                 break;
             case 9:
-                // FD field9 不在 proto 声明里，实测是 {"mac1":207.24,14,"mac2":178.98,15} 这种
-                // 把第二个数值裸插在键值对之间的「伪 JSON」，JSON.parse 必失败 → 只能按数字顺次取。
-                // 1013 抓包结论：数值疑似 kPa（207.24 ≈ 2.07 bar），但「MAC 顺序 = 前后」被明确否定，
-                // 所以这里只按出现顺序输出两个读数，绝不标 front/rear。
-                // 第二段（14 / 15）疑似温度但完全没有交叉验证，本轮不输出。
+                // FD field9 是两条胎压/胎温记录组成的伪 JSON，完整校验后按前轮、后轮输出。
                 tirePressure(values, telemetry, meta);
                 break;
             default:
@@ -198,6 +194,14 @@ final class InductiveKeyTelemetry {
         return false;
     }
 
+    private static boolean expectedBytes(Map<Integer, InductiveKeyCodec.Value> values,
+            int field, JSONObject meta) {
+        InductiveKeyCodec.Value value = values.get(field);
+        if (value.wire == 2 && value.value instanceof byte[]) return true;
+        put(meta, "reason", "wrong_wire");
+        return false;
+    }
+
     private static void unsigned(Map<Integer, InductiveKeyCodec.Value> values, int field,
             JSONObject telemetry, JSONObject meta, String key, long max) {
         if (!expected(values, field, 0, meta)) return;
@@ -221,34 +225,43 @@ final class InductiveKeyTelemetry {
     }
 
     /**
-     * FD field9 → 两个胎压读数（按出现顺序，不标前后）。
-     *
-     * 实测原文形如 {@code {"mac1":207.24,14,"mac2":178.98,15}}：把温度裸插在键值对之间，
-     * 不是合法 JSON，所以这里只按「数字出现顺序」取，前两个落在合理 kPa 区间(100~400)的当胎压。
-     * 1013 抓包结论：单位疑似 kPa（207.24 ≈ 2.07 bar），但换算只在这里做一次并显式标注未闭环；
-     * 「MAC 顺序 = 前后」已被明确否定，因此输出 ordered pair（上/下 = 出现顺序），绝不标 front/rear。
-     * 第二段（14/15）疑似温度但无任何交叉验证，本轮不输出温度。
+     * FD field9 的受限伪 JSON：每个槽位都是「不透明传感器标识、胎压、胎温」。
+     * 原始字段不是合法 JSON（温度没有键），但必须完整匹配两条记录：不能扫描所有数字，
+     * 否则标识或高温会被误当成第二个胎压，也不能把缺失的后轮压缩到前轮位置。
+     * 用户已确认两条记录按出现顺序为前轮、后轮；胎压单位仍保留未校准状态。
      */
+    private static final String TIRE_NUMBER = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
+    private static final java.util.regex.Pattern TIRE_RECORD = java.util.regex.Pattern.compile(
+            "\\A\\s*\\{\\s*\"([A-Za-z0-9:._-]+)\"\\s*:\\s*(" + TIRE_NUMBER
+                    + ")\\s*,\\s*(" + TIRE_NUMBER + ")\\s*,\\s*\"([A-Za-z0-9:._-]+)\""
+                    + "\\s*:\\s*(" + TIRE_NUMBER + ")\\s*,\\s*(" + TIRE_NUMBER + ")\\s*}\\s*\\z");
+
     private static void tirePressure(Map<Integer, InductiveKeyCodec.Value> values,
             JSONObject telemetry, JSONObject meta) {
-        if (!expected(values, 9, 2, meta)) return;
+        if (!expectedBytes(values, 9, meta)) return;
         byte[] raw = InductiveKeyCodec.bytes(values, 9);
         if (raw == null || raw.length == 0 || raw.length > 512) { put(meta, "reason", "unverified_shape"); return; }
         String text = new String(raw, java.nio.charset.StandardCharsets.US_ASCII);
-        // 只认 ASCII 数字/-/./+ 与分隔符，其它字节说明形态变了，宁可不读也不猜。
-        if (!text.matches("[0-9eE+.,:\\-\"A-Za-z{}_ ]*")) { put(meta, "reason", "unverified_shape"); return; }
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?").matcher(text);
-        java.util.List<Double> pressures = new java.util.ArrayList<>(2);
-        while (m.find() && pressures.size() < 2) {
-            double value;
-            try { value = Double.parseDouble(m.group()); } catch (NumberFormatException e) { continue; }
-            // 合理 kPa 区间：1.0~4.0 bar。MAC 地址里的整段数字都远大于这个范围，天然被排除。
-            if (value >= 100 && value <= 400) pressures.add(value);
+        java.util.regex.Matcher match = TIRE_RECORD.matcher(text);
+        if (!match.matches() || match.group(1).equalsIgnoreCase(match.group(4))) {
+            put(meta, "reason", "unverified_shape"); return;
         }
-        if (pressures.size() != 2) { put(meta, "reason", "unverified_shape"); return; }
-        put(telemetry, "tireKpaA", pressures.get(0));
-        put(telemetry, "tireKpaB", pressures.get(1));
+        double[] readings = new double[4];
+        int[] groups = {2, 3, 5, 6};
+        for (int i = 0; i < readings.length; i++) {
+            try { readings[i] = Double.parseDouble(match.group(groups[i])); }
+            catch (NumberFormatException invalid) { put(meta, "reason", "unverified_shape"); return; }
+            if (!Double.isFinite(readings[i])) { put(meta, "reason", "unverified_shape"); return; }
+        }
+        if (readings[0] < 100 || readings[0] > 400 || readings[2] < 100 || readings[2] > 400
+                || readings[1] < -50 || readings[1] > 150 || readings[3] < -50 || readings[3] > 150) {
+            put(meta, "reason", "out_of_range");
+            return;
+        }
+        put(telemetry, "tireKpaA", readings[0]);
+        put(telemetry, "tireTempCA", readings[1]);
+        put(telemetry, "tireKpaB", readings[2]);
+        put(telemetry, "tireTempCB", readings[3]);
         put(meta, "reason", "kpa_unit_unverified");
     }
 

@@ -88,8 +88,9 @@
     <string name="cg_raw_value">Raw value</string>
     <string name="cg_speed_gps">GPS speed</string>
     <string name="cg_speed_vehicle">Vehicle speed</string>
-    <string name="cg_tire_a">Tire A</string>
-    <string name="cg_tire_b">Tire B</string>
+    <string name="cg_tire_front">Front wheel</string>
+    <string name="cg_tire_rear">Rear wheel</string>
+    <string name="cg_tire_reading">%1$s · %2$s</string>
     <string name="cg_charge_state">Charge state</string>
     <string name="cg_charge_charging">Charging</string>
     <string name="cg_charge_discharging">Discharging</string>

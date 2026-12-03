@@ -5,6 +5,7 @@ import org.json.JSONObject;
 /** 展示策略只接收已解码的真实样本；连接/回执/样本是三个不同事实。 */
 final class CouiGaugePolicy {
     static final long FRESH_MS = 5_000L;
+    private static final long TIRE_FRESH_MS = 15_000L;
     private CouiGaugePolicy() { }
 
     /** 完整 BLE1 模式码；显示序号仅用于本地文案，绝不回写车辆。 */
@@ -59,14 +60,16 @@ final class CouiGaugePolicy {
         if (!(sample instanceof Number) || !(timestamp instanceof Number)) return null;
         double number = ((Number) sample).doubleValue();
         long at = ((Number) timestamp).longValue();
-        if (!Double.isFinite(number) || at <= 0 || now < at || now - at > FRESH_MS) return null;
+        long freshness = key.startsWith("tire") ? TIRE_FRESH_MS : FRESH_MS;
+        if (!Double.isFinite(number) || at <= 0 || now < at || now - at > freshness) return null;
         switch (key) {
             case "speedKph": return number >= 0 && number <= 300 ? number : null;
             case "socPercent": return number >= 0 && number <= 100 ? number : null;
             case "voltageV": return number >= 0 && number <= 200 ? number : null;
             case "tempC": return number >= -50 && number <= 150 ? number : null;
-            // Ordered pair only; wheel positions and units require hardware verification.
+            // Field9 的两条记录已按出现顺序确认是前轮/后轮；单位仍是原始 kPa 值。
             case "tireKpaA": case "tireKpaB": return number >= 100 && number <= 400 ? number : null;
+            case "tireTempCA": case "tireTempCB": return number >= -50 && number <= 150 ? number : null;
             // 保留偏移原数；显示层按用户设置公式换算，不在协议层宣称已校准单位。
             case "powerDeltaRaw": return number >= -1500 && number <= 98500 ? number : null;
             case "lightRaw": case "modeRaw": case "odometerRaw": return number >= 0 && number <= 0xffffffffL && number == Math.rint(number) ? number : null;

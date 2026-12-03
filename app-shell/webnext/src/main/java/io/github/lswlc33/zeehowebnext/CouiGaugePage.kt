@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.geometry.Offset
@@ -247,6 +248,10 @@ fun CouiGaugePage(
     )
     val tireA = metric("tireKpaA")
     val tireB = metric("tireKpaB")
+    val tireTempA = metric("tireTempCA")
+    val tireTempB = metric("tireTempCB")
+    val frontTireText = stringResource(R.string.cg_tire_reading, withUnit(tireA, "kPa"), withUnit(tireTempA, "°C"))
+    val rearTireText = stringResource(R.string.cg_tire_reading, withUnit(tireB, "kPa"), withUnit(tireTempB, "°C"))
     val externalDevice = externalDevices.telemetryDevice
     // Separate panel: never relabel a vehicle BLE value as an external-device reading.
     val externalSnapshot = DashboardTelemetryPolicy.aggregate(
@@ -298,11 +303,11 @@ fun CouiGaugePage(
                 GaugeTileGrid(vehicleTiles)
             }
         }
-        if (tireA != null || tireB != null) item(key = "tires") {
+        item(key = "tires") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp)) {
-                    GaugeMetricTile(GaugeTile(stringResource(R.string.cg_tire_a), withUnit(tireA, "kPa")), Modifier.weight(1f))
-                    GaugeMetricTile(GaugeTile(stringResource(R.string.cg_tire_b), withUnit(tireB, "kPa")), Modifier.weight(1f))
+                    GaugeTireTile(stringResource(R.string.cg_tire_front), frontTireText, Modifier.weight(1f))
+                    GaugeTireTile(stringResource(R.string.cg_tire_rear), rearTireText, Modifier.weight(1f))
                 }
             }
         }
@@ -356,6 +361,18 @@ private fun GaugeMetricTile(tile: GaugeTile, modifier: Modifier = Modifier) {
             color = COUITheme.colorScheme.labelPrimary, textAlign = TextAlign.Center)
         Text(if (rawHeld) stringResource(R.string.cg_raw_value) else tile.label,
             modifier = Modifier.padding(top = 4.dp), style = COUITheme.textStyles.bodyS,
+            color = COUITheme.colorScheme.labelSecondary, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun GaugeTireTile(label: String, reading: String, modifier: Modifier = Modifier) {
+    Column(modifier.heightIn(min = 88.dp).padding(horizontal = 4.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text(reading, modifier = Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyM,
+            color = COUITheme.colorScheme.labelPrimary, textAlign = TextAlign.Center,
+            autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 20.sp), maxLines = 1)
+        Text(label, modifier = Modifier.padding(top = 4.dp), style = COUITheme.textStyles.bodyS,
             color = COUITheme.colorScheme.labelSecondary, textAlign = TextAlign.Center)
     }
 }

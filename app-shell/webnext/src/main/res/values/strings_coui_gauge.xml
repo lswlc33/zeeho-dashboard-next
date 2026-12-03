@@ -88,8 +88,9 @@
     <string name="cg_raw_value">原始值</string>
     <string name="cg_speed_gps">GPS 速度</string>
     <string name="cg_speed_vehicle">车辆速度</string>
-    <string name="cg_tire_a">胎压 A</string>
-    <string name="cg_tire_b">胎压 B</string>
+    <string name="cg_tire_front">前轮</string>
+    <string name="cg_tire_rear">后轮</string>
+    <string name="cg_tire_reading">%1$s · %2$s</string>
     <string name="cg_charge_state">充放电</string>
     <string name="cg_charge_charging">充电</string>
     <string name="cg_charge_discharging">放电</string>
