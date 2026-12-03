@@ -38,34 +38,38 @@ Android 应用使用独立包名 `io.github.lswlc33.zeehocoui`，可与旧版面
 
 ## 开源依赖
 
-下表列出 Gradle 中直接声明的主要开源构建工具、应用/共享模块依赖，以及随 APK 内置的浏览器运行时。传递依赖、测试专用依赖和 Android SDK 未逐项展开。分发时须保留相应许可证、NOTICE 和版权声明；完整证据另随安装包提供。
+下表列出 Gradle 中直接声明的主要开源构建工具、应用/共享模块依赖，以及随 APK 内置的浏览器运行时。传递依赖、测试专用依赖和 Android SDK 未逐项展开。
 
-| 项目 | 用途 | 声明版本 | 范围 | 许可证 |
-|---|---|---:|---|---|
-| [Gradle](https://github.com/gradle/gradle) | 构建自动化与依赖解析 | 9.6.1 | 构建时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| [Android Gradle Plugin](https://developer.android.com/build) | Android 打包、资源处理与构建任务 | 9.3.1 | 构建时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| [COUI](https://github.com/suqi8/coui) | 原生界面、偏好控件、图标、模糊效果及共享导航 | 2.1.0 | 运行时 | [Apache-2.0](https://github.com/suqi8/coui/blob/550c1c51a18ca97eec7b706cdafb2a8fb6da4ff0/LICENSE) |
-| [Kotlin](https://github.com/JetBrains/kotlin) | Kotlin 编译器与序列化插件 | 2.4.20 | 构建时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) | Compose UI 构建插件与资源库 | 1.11.1 | 构建时 / 运行时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| [AndroidX](https://github.com/androidx/androidx) | Activity Compose 与 Navigation 3 | 1.13.0 / 1.1.4 | 运行时 | [Apache-2.0](https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt) |
-| CarWithin / CarNine / KCP | 安卓 CarLife 会话、极核仪表传输和触控 | CarWithin `856a1a5`，CarNine `f97b930`，KCP 随 Ninebot Pro `0cf3a6e` 移植 | Android 运行时 | [AGPL-3.0-only、Apache-2.0、MIT](app-shell/webnext/src/main/assets/licenses/carlife/THIRD_PARTY_NOTICES.md) |
-| ZYNPG_JH / TDSCarKit / OpenXPlay / BigInt | iOS CarPlay 会话、极核仪表输出与协议依赖 | 取自旧面板 CarPlay 同步基线 `c3f6ea8c` | iOS 运行时 | [AGPL-3.0-only、GPL-3.0-or-later、MIT](ios-shell/CarPlay/THIRD_PARTY_NOTICES.txt) |
-| [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务与并发；coroutines-test 仅合成测试 | 1.11.0 | 运行时 / 测试时 | [Apache-2.0](https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt) |
-| [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | 共享数据的 JSON 编解码 | 1.12.0 | 运行时 | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| [Ktor](https://github.com/ktorio/ktor) | 共享 HTTP、JVM OkHttp 与 iOS Darwin 引擎；Mock 仅测试 | 3.6.1 | 运行时 / 测试时 | [Apache-2.0](https://github.com/ktorio/ktor/blob/3.6.1/LICENSE) |
-| [model-viewer](https://github.com/google/model-viewer/tree/v4.0.0) | 首页车辆 3D 完整 UMD，含上游打包依赖 | 4.0.0 | 运行时（APK 浏览器资源） | Apache-2.0；内嵌依赖另含 MIT、BSD-3-Clause |
-| [Draco](https://github.com/google/draco/tree/1.5.6) | 几何解码器（JS fallback / WASM） | 1.5.6 | 运行时（按模型需要加载） | Apache-2.0（完整上游声明随包保留） |
-| [Basis Universal](https://github.com/BinomialLLC/basis_universal/tree/ba1c3e4) | KTX2 纹理转码器（JS / WASM） | 2021-04-15-ba1c3e4 | 运行时（按模型需要加载） | Apache-2.0 |
-| [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/v0.18) | 可选 Meshopt 几何解码器（classic script） | 0.18.1 | 运行时（宿主显式配置） | MIT |
+| 项目 | 用途 | 声明版本 | 范围 |
+|---|---|---:|---|
+| [Gradle](https://github.com/gradle/gradle) | 构建自动化与依赖解析 | 9.6.1 | 构建时 |
+| [Android Gradle Plugin](https://developer.android.com/build) | Android 打包、资源处理与构建任务 | 9.3.1 | 构建时 |
+| [COUI](https://github.com/suqi8/coui) | 原生界面、偏好控件、图标、模糊效果及共享导航 | 2.1.0 | 运行时 |
+| [Kotlin](https://github.com/JetBrains/kotlin) | Kotlin 编译器与序列化插件 | 2.4.20 | 构建时 |
+| [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) | Compose UI 构建插件与资源库 | 1.11.1 | 构建时 / 运行时 |
+| [AndroidX](https://github.com/androidx/androidx) | Activity Compose 与 Navigation 3 | 1.13.0 / 1.1.4 | 运行时 |
+| CarWithin / CarNine / KCP | 安卓 CarLife 会话、极核仪表传输和触控 | CarWithin `856a1a5`，CarNine `f97b930`，KCP 随 Ninebot Pro `0cf3a6e` 移植 | Android 运行时 |
+| ZYNPG_JH / TDSCarKit / OpenXPlay / BigInt | iOS CarPlay 会话、极核仪表输出与协议依赖 | 取自旧面板 CarPlay 同步基线 `c3f6ea8c` | iOS 运行时 |
+| [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步任务与并发；coroutines-test 仅合成测试 | 1.11.0 | 运行时 / 测试时 |
+| [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | 共享数据的 JSON 编解码 | 1.12.0 | 运行时 |
+| [Ktor](https://github.com/ktorio/ktor) | 共享 HTTP、JVM OkHttp 与 iOS Darwin 引擎；Mock 仅测试 | 3.6.1 | 运行时 / 测试时 |
+| [model-viewer](https://github.com/google/model-viewer/tree/v4.0.0) | 首页车辆 3D 完整 UMD，含上游打包依赖 | 4.0.0 | 运行时（APK 浏览器资源） |
+| [Draco](https://github.com/google/draco/tree/1.5.6) | 几何解码器（JS fallback / WASM） | 1.5.6 | 运行时（按模型需要加载） |
+| [Basis Universal](https://github.com/BinomialLLC/basis_universal/tree/ba1c3e4) | KTX2 纹理转码器（JS / WASM） | 2021-04-15-ba1c3e4 | 运行时（按模型需要加载） |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/v0.18) | 可选 Meshopt 几何解码器（classic script） | 0.18.1 | 运行时（宿主显式配置） |
 
-外设家族识别及部分只读协议移植自麻衣 BMS（maibms / ant_bms_open，Copyright © 2026 lswlc33），采用 MIT 许可证；属于适配源码，不是新增 Gradle 依赖。完整许可随 APK 的 `assets/third-party-notices/maibms-MIT.txt` 分发。
+外设家族识别及部分只读协议移植自麻衣 BMS（maibms / ant_bms_open，Copyright © 2026 lswlc33）；属于适配源码，不是新增 Gradle 依赖。
 
-`native-shared` 是本项目维护的共享业务模块，不是第三方库。发布安装包时还应检查最终 APK 的完整依赖及许可证声明；上表不是传递依赖的完整 SBOM。
+`native-shared` 是本项目维护的共享业务模块，不是第三方库。发布安装包时还应检查最终 APK 的完整依赖；上表不是传递依赖的完整 SBOM。
 
-APK 的 `assets/third-party-notices/` 附带按实际 `releaseRuntimeClasspath` 核对的运行时依赖清单、许可证、NOTICE 和版权材料；独立的 [浏览器资源清单](app-shell/webnext/src/main/assets/third-party-notices/vehicle-viewer-assets.json) 记录本地 3D 运行时、内嵌依赖、原文来源和 SHA-256，不计入 Maven 组件数量。宿主静态属性、固定资源路径和版本取证见 [3D 运行时维护说明](docs/架构与维护/首页3D运行时.md)。维护者可用 [Gradle 导出脚本](tools/coui-third-party-notices.init.gradle) 导出当前依赖，再执行 `node tools/coui-third-party-notices.mjs check --runtime <导出文件> --apk <安装包>` 核对清单与实际包内容；`node tools/vehicle-viewer-assets.mjs` 可离线检查浏览器资源哈希、格式及解码器初始化。变更依赖后需重新取证和复核，不能沿用旧清单。
+[浏览器资源清单](app-shell/webnext/src/main/assets/third-party-notices/vehicle-viewer-assets.json) 记录本地 3D 运行时、内嵌依赖、来源和 SHA-256，不计入 Maven 组件数量。宿主静态属性、固定资源路径和版本取证见 [3D 运行时维护说明](docs/架构与维护/首页3D运行时.md)。`node tools/vehicle-viewer-assets.mjs` 可离线检查浏览器资源哈希、格式及解码器初始化。变更依赖后需重新取证和复核，不能沿用旧清单。
 
-## 项目与许可
+## 文档与构建
+
+- [技术文档](docs/README.md)：按主题查阅构建、验证与维护说明。
+- [构建与配置](docs/构建与配置.md)：本地环境文件、仓库 Secrets，以及独立上传 prerelease 的 Android APK / iOS unsigned IPA 工作流。
+- [Android 工程](app-shell/README.md) · [iOS 工程](ios-shell/README.md)。
+
+## 项目说明
 
 本项目源自旧 Web 面板的独立 Android 原生迁移工程，并复用部分 Java 业务能力；iOS 使用新增的 Compose Multiplatform 共享界面与原生平台接口，不加载旧 Web 面板。新安装默认空账号待登录。普通构建不包含演示数据与测试入口；迁移验证材料只由显式启用的隔离测试构建加载。
-
-当前仓库没有发布本项目源码的开源许可证。上游依赖采用开源许可证，不代表本项目源码也已获准自由使用或再分发。

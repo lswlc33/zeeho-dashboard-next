@@ -51,7 +51,7 @@
 | [CouiGaugePage.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiGaugePage.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
 | [CouiHistoryPage.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiHistoryPage.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
 | [CouiHomePage.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiHomePage.kt) | 只读建议发external-card；电量/胎压/徽标及状态标签由owner修复。照片渐变黑色为内容遮罩例外。 |
-| [CouiInstrumentFirmwareInfo.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiInstrumentFirmwareInfo.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
+| `CouiInstrumentFirmwareInfo.kt`（历史文件，当前仓库未收录） | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |
 | [CouiMapTiles.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiMapTiles.kt) | 只读；地图离屏bitmap底色是渲染内容例外。 |
 | [CouiMarketChallenge.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiMarketChallenge.kt) | 验证码WebView透明底是内容合成，保留。 |
 | [CouiMediaPages.kt](../../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiMediaPages.kt) | 未发现固定饱和UI色；已有COUI默认组件/semantic角色，继续随根层明暗色板。 |

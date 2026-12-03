@@ -6,7 +6,7 @@
 node tools/vehicle-copy-review/build.mjs
 ```
 
-生成的 [交互页面](../../artifacts/vehicle-copy-review/index.html) 是单文件离线页面，可直接用 Edge / Chrome 打开；无需启动服务。页面内附完整中英原文、出现条件、源码位置和共享引用。生成器只读生产源码，不会自动修改资源。可用 `--output <目录>` 指定其它输出位置；库存回归可设置 `COPY_REVIEW_OUTPUT=<同一目录>` 读取该目录。
+生成的 交互页面 `artifacts/vehicle-copy-review/index.html`（本地生成，不随仓库收录） 是单文件离线页面，可直接用 Edge / Chrome 打开；无需启动服务。页面内附完整中英原文、出现条件、源码位置和共享引用。生成器只读生产源码，不会自动修改资源。可用 `--output <目录>` 指定其它输出位置；库存回归可设置 `COPY_REVIEW_OUTPUT=<同一目录>` 读取该目录。
 
 ## 使用
 

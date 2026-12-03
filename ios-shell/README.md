@@ -6,7 +6,6 @@
 
 - 打开 [ZeehoCouiApp.xcodeproj](ZeehoCouiApp.xcodeproj/project.pbxproj)，选择共享 scheme [ZeehoCouiApp](ZeehoCouiApp.xcodeproj/xcshareddata/xcschemes/ZeehoCouiApp.xcscheme)。
 - Bundle ID：`io.github.lswlc33.zeehocoui.ios`；iOS 15.0+，arm64 真机与 arm64 模拟器。当前未配置 Intel/x86_64 模拟器。
-- 初始本地宿主版本为 `0.9.0 (36)`，仅对齐当前源码快照，不表示已发布；未修改 Android 版本源。
 - [ComposeView.swift](ZeehoCouiApp/ComposeView.swift) 将原生 `IosSystemSurfaces` delegate 传给 Kotlin `MainViewController`。COUI 页面和业务仍由共享 Kotlin 实现；Swift 负责 WidgetKit、ActivityKit、App Group 与系统扩展接口。
 - scheme 同时构建宿主、`ZeehoCouiWidgets.appex` 和静态 `ZeehoSystemShared.framework`。桌面组件最低 iOS 15.4，实时活动最低 iOS 16.1，交互式 AppIntent 按钮最低 iOS 17；低系统按源码 availability 分支降级。
 - Kotlin 2.4.20、Compose Multiplatform 1.11.1、COUI 2.1.0、AGP 9.3.1；Android 使用新 `com.android.kotlin.multiplatform.library` 插件的 `kotlin { android { ... } }` DSL，不使用旧 `androidTarget()`。
@@ -64,7 +63,7 @@ Compose Gradle plugin 1.11.1 的 `IosResourcesKt` 自动将 iOS 资源同步挂�
 - 账号、车辆属主和 VIN 分别校验。异步结果按账号与车辆独立 epoch 丢弃；本地历史按账号/属主/VIN 隔离。位置默认隐藏，仅显式开启后显示服务端已有地址；没有地图渲染或逆地理请求。
 - 部分云控仅开放已核对协议的鸣笛、座桶和警报声音；先生成短期一次性票据，再由用户确认发送并回读车况。云端受理不代表实车执行，发送后的取消/异常保留结果未知。
 - 账号快照采用 Keychain 小型密钥/代际清单与受保护 AES-CBC/HMAC-SHA256 文件。先落盘并同步，再切换 Keychain 清单；失败不能发布空账号或覆盖旧代，解锁后可重试读取。
-- iOS 16+ 的「设置 → 仪表设置 → CarPlay」接入极核仪表的连接、投屏设置与触控，颜色取自 COUI。iOS 15 保留原设置页。自动连接仪表热点与读取 Wi-Fi 信息取决于设备的签名权限；原生编译、签名及实车仍待验。随宿主打包的许可见 [CarPlay 第三方声明](CarPlay/THIRD_PARTY_NOTICES.txt)。
+- iOS 16+ 的「设置 → 仪表设置 → CarPlay」接入极核仪表的连接、投屏设置与触控，颜色取自 COUI。iOS 15 保留原设置页。自动连接仪表热点与读取 Wi-Fi 信息取决于设备的签名权限；原生编译、签名及实车仍待验。
 - 尚未接入手机号/短信、完整 ZIP/旧历史迁移、容量 Ah 反解、周期/OCV/充电会话重建、BLE 靠近解锁、GPS 骑行、通用 Wi-Fi/TCP 镜像和锁车/解锁挑战。这些在界面中明确说明，不返回模拟成功或猜测数值。Android root、悬浮窗、开机广播、精确闹钟和 APK 更新不作为 iOS 功能。
 
 ## 小组件与实时活动
@@ -85,38 +84,22 @@ Compose Gradle plugin 1.11.1 的 `IosResourcesKt` 自动将 iOS 资源同步挂�
 
 隐私清单不替代 App Store Connect 的隐私披露、服务端行为审计或加密出口合规评估。未进行 App Store 提交或厂商/实车验收。
 
-## 本轮验证记录（2026-11-30）
+## CI 与验证
 
-- `:composeApp:assemble :composeApp:jvmTest --no-daemon`：通过共享 Android AAR / JVM 编译与 **70 项测试**（数据与实际 Ktor Mock 44、位置隐私 3、小组件生命周期/授权/采样 20、统计槽位 3），JUnit XML 为 0 failures / 0 errors / 0 skipped。
-- `native-shared jvmTest`：**27 项通过**，其中新增挑战解密合成测试 10 项；Apple CCCrypt 改为按真实输出长度取值，不重复去 PKCS7 填充。
-- 原 Android `:webnext:assembleDebug :webnext:assembleRelease`：通过。Release 未作为正式签名发布包移交。
-- Android 迁移契约 **35 项**、电池算法回归 **29 项**：通过。没有真实账号、车辆或硬件测试。
-- iOS 源码契约：103 个 Xcode 对象及 151 对双语资源检查通过。原生迁移契约另有 **205 项离线断言**，覆盖设置完整回读、共享组隔离、凭据原子撤销、同账号重新授权代际及最终时间线交付；其中并发交错为合成模型，未执行 Swift/Keychain/WidgetKit。
-- Xcode 对象引用/共享 scheme、Bash 语法与非 Mac 明确失败路径：通过；属于静态检查，不能替代 Apple 编译。
-- Apple 关键 interop 名称另按本机已有 Kotlin/Native 2.1.0 Apple klib metadata 核对；这不等于本项目 Kotlin 2.4.20 的编译证据。
+[构建与配置](../docs/构建与配置.md) 统一说明私有环境与工作流。[iOS unsigned IPA 工作流](../.github/workflows/build-ios.yml) 在 macOS 手动构建 Release arm64 真机架构，并将独立 unsigned IPA 上传本仓库 prerelease；它不使用 Apple 证书，不上传 App Store，也不更改正式分发通道。未签名产物需要有效证书、描述文件和正确的共享组授权重签，不能直接安装。
 
-**仍未验证：**Swift 编译、Kotlin/Native Apple 编译链接、设备/模拟器 Debug/Release、最终 app 资源加载、签名/安装、Keychain/文件选择器实际行为，以及真实账号/车辆。没有生成或宣称可用的 iOS 安装包。
+本地打包入口：
 
-## 检查
+```bash
+bash tools/ci-build-ios.sh
+```
 
-Windows 可用 Node 内置库运行 [iOS 源码契约](../test/coui-ios-source-contract.mjs)，并用 Bash 做语法与失败路径检查；这些不等于 Xcode 编译：
+非 Apple 主机可执行以下源码检查：
 
 ```bash
 node test/coui-ios-source-contract.mjs
 node ios-shell/Tests/native-port-contract.mjs
-bash -n ios-shell/scripts/build-ios.sh ios-shell/scripts/embed-framework.sh
-bash ios-shell/scripts/build-ios.sh --help
-# 非 Mac 必须报 macOS/Xcode 错误并返回非零
-bash ios-shell/scripts/build-ios.sh
+bash -n ios-shell/scripts/build-ios.sh ios-shell/scripts/embed-framework.sh tools/ci-build-ios.sh
 ```
 
-在 Mac 上补充：
-
-```bash
-plutil -lint ios-shell/ZeehoCouiApp/Info.plist ios-shell/ZeehoCouiApp/PrivacyInfo.xcprivacy ios-shell/ZeehoCouiApp.xcodeproj/project.pbxproj
-xcodebuild -list -project ios-shell/ZeehoCouiApp.xcodeproj
-bash ios-shell/scripts/build-ios.sh --configuration Debug --sdk iphonesimulator
-bash ios-shell/scripts/build-ios.sh --configuration Release --sdk iphoneos
-```
-
-Debug/Release 真机运行、模拟器启动、Kotlin/Native link、最终 .app 资源加载仍必须在有 Xcode 的 Mac 上验证；当前 Windows 静态检查不能替代这些结果。
+这些只检查源码、资源引用与合成并发模型，不能证明 Kotlin/Native 或 Swift 编译成功。在 Mac 上实际运行构建脚本，才能验证 framework 链接、Mach-O、扩展 metadata 与 Compose 资源；签名、安装、Keychain、WidgetKit 和真实账号/车辆仍需分别验证。

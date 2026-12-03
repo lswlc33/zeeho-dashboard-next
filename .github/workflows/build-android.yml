@@ -1,0 +1,56 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
+      AMAP_APP_IDENTITY: ${{ secrets.AMAP_APP_IDENTITY }}
+      AMAP_PACKAGE_NAME: ${{ vars.AMAP_PACKAGE_NAME }}
+      ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Prepare SDK and signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          for name in AMAP_API_KEY AMAP_APP_IDENTITY AMAP_PACKAGE_NAME ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then echo "Missing build setting: $name" >&2; exit 1; fi
+          done
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' > /dev/null
+      - name: Build signed Release APK
+        run: bash app-shell/gradlew -p app-shell :webnext:assembleRelease --console=plain --no-configuration-cache --no-build-cache -x :webnext:lintVitalRelease
+      - name: Verify and upload prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=app-shell/webnext/build/outputs/apk/release/webnext-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
+          tag="android-apk-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" "$apk#Android APK" --target "$GITHUB_SHA" --title "Android APK · ${GITHUB_SHA:0:7}" --notes "Signed Release APK from this commit." --prerelease --latest=false
+      - name: Remove temporary signing file
+        if: always()
+        run: rm -f -- "$ANDROID_KEYSTORE_FILE"

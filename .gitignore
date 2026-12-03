@@ -45,3 +45,10 @@ release/
 
 # AgentTeams 的本地协作状态（成员档案与会话归档），只属于本机会话，不入库。
 /.agent-teams/
+
+# 本机配置、归档与 Agent 指令不覆盖仓库版本。
+/.local/
+/.env.build.local
+/AGENTS.md
+/Agent.md
+*.ipa

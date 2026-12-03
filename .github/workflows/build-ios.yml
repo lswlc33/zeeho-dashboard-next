@@ -1,0 +1,67 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Release iphoneos (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # AGP 9.3.1 requires JDK >=17; Gradle 9.6.1 supports JDK 21.
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache Gradle and Kotlin Native downloads
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.konan
+            !~/.konan/**/cache
+          key: ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app-shell/**/*.gradle.kts', 'app-shell/gradle.properties', 'app-shell/gradle/wrapper/gradle-wrapper.properties', 'native-shared/**/*.gradle.kts', 'native-shared/gradle.properties', 'ios-shell/Configuration/*.xcconfig') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ios-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app-shell/**/*.gradle.kts', 'app-shell/gradle.properties', 'app-shell/gradle/wrapper/gradle-wrapper.properties', 'native-shared/**/*.gradle.kts', 'native-shared/gradle.properties', 'ios-shell/Configuration/*.xcconfig') }}-
+            ios-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build and package unsigned IPA
+        id: build
+        run: bash tools/ci-build-ios.sh
+
+      - name: Publish isolated source-repository prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPA_PATH: ${{ steps.build.outputs.ipa_path }}
+        run: |
+          set -euo pipefail
+          tag="ios-unsigned-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          notes="$RUNNER_TEMP/ios-unsigned-notes.txt"
+          printf '%s\n' \
+            "Unsigned Release/iphoneos build of ${GITHUB_SHA}." \
+            'No Apple signing certificate or provisioning profile is included.' \
+            'This IPA must be signed separately before installation; device behavior is unverified.' \
+            "Workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            > "$notes"
+          gh release create "$tag" "$IPA_PATH" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "iOS unsigned ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --notes-file "$notes" \
+            --prerelease \
+            --latest=false

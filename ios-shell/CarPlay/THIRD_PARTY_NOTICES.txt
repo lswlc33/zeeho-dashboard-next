@@ -4,7 +4,7 @@ https://github.com/youcci/playport
 https://github.com/shihabal3amri/DiPlay
 https://github.com/shilapi/xcertplay
 Those projects are licensed GPL-3.0. The adapted GPL-3.0-or-later
-components retain their original terms; see LICENSES/GPL-3.0.txt.
+components retain their original terms; see LICENSES-GPL-3.0.txt.
 
 No JVM server, browser viewer or Android code is part of this native app target.
 
@@ -15,7 +15,7 @@ builds. No claim of Apple certification or credential redistribution rights is m
 BigInt v5.4.0, commit 88071df9f27361b52d92f9acea85e8b658af8183
 https://github.com/attaswift/BigInt
 Unmodified Swift sources vendored under Sources/TDSCarKitCore/Vendor/BigInt.
-MIT license preserved in ThirdParty/BigInt-LICENSE.md.
+MIT license preserved in BigInt-LICENSE.md.
 PairSetup.swift adapts PlayPort PairSetup.kt and Srp6a.kt under GPL-3.0-or-later.
 
 ScreenStream.swift, CarPlayMediaSession.swift, CarPlayInfo.swift and MediaTiming

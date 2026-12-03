@@ -1,10 +1,11 @@
 // Optional real HTTP probe, public synthetic tile only; never prints credentials or request URLs.
-import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-const code=new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/',import.meta.url);
-const identity=readFileSync(new URL('AmapIdentity.java',code),'utf8');
-const decode=name=>Buffer.from(identity.match(new RegExp(name+' = \"([^\"]+)\"'))[1],'base64').toString();
-const key=decode('KEY_BASE64'), who=decode('IDENTITY_BASE64');
+// Explicit environment opt-in: never recover a key from application source or build output.
+const key=process.env.AMAP_API_KEY, who=process.env.AMAP_APP_IDENTITY;
+if(!key || !who){
+  console.log('Skipped: set AMAP_API_KEY and AMAP_APP_IDENTITY to run this optional HTTP probe.');
+  process.exit(0);
+}
 const z=15, x=27446,y=13401; // Public synthetic map tile; unrelated to any vehicle/user.
 const n=2**z, lon=(x+.5)/n*360-180, lat=Math.atan(Math.sinh(Math.PI*(1-2*(y+.5)/n)))*180/Math.PI;
 const form=v=>encodeURIComponent(v).replace(/%20/g,'+').replace(/[!'()~]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());

@@ -1,6 +1,6 @@
 # 投屏 · 原生发送端（Wi-Fi Direct + MediaProjection）
 
-手机整屏投到具备投屏能力的极核车机，原生实现已接入壳，不依赖第三方投屏 App。**2026-10-30 核对基线**为壳 1.5.79(95)、compileSdk 37 / minSdk 26 / targetSdk 35 / Java 17；构建与签名命令统一见 [壳 README](../../../../../../../../../README.md)。协议依据见 [dashboard/docs/CAST.md](../../../../../../../../../../docs/CAST.md)，这里区分实现契约和未完成的实机验收。
+手机整屏投到具备投屏能力的极核车机，原生实现已接入壳，不依赖第三方投屏 App。**2026-10-30 核对基线**为壳 1.5.79(95)、compileSdk 37 / minSdk 26 / targetSdk 35 / Java 17；构建与签名命令统一见 [壳 README](../../../../../../../../../README.md)。协议依据见 dashboard/docs/CAST.md（未随本仓库收录），这里区分实现契约和未完成的实机验收。
 
 > 当前正常入口是 `public/js/app/cast.js` 的内置「车机投屏」页，不再跳旧 `vehicle-info.html`。共享二维码/帧/档位逻辑在 `public/js/cast.js`。没有 `window.ZeehoCast` 的浏览器仅解析二维码/看本地诊断，不能组网或录屏。
 

@@ -1,5 +1,6 @@
 import org.gradle.api.tasks.compile.JavaCompile
 import java.io.File
+import java.util.Properties
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.CacheableTask
@@ -22,18 +23,41 @@ plugins {
     id("org.jetbrains.compose")
 }
 
-// 版本单源；仅正式发布时递增。签名配置只从本机显式文件读取，不写进源码仓库。
+// 版本单源；构建配置优先读取环境变量，再读取仓库根的私有配置。
 val appVersionCode = providers.gradleProperty("webnext.versionCode").get().toInt()
 val appVersionName = providers.gradleProperty("webnext.versionName").get()
+val localBuildFile = rootProject.file("../.env.build.local")
+val localBuildValues = Properties().apply {
+    if (localBuildFile.isFile) localBuildFile.reader(Charsets.UTF_8).use { load(it) }
+}
+fun buildValue(name: String): String = providers.environmentVariable(name).orNull
+    ?: localBuildValues.getProperty(name).orEmpty()
+fun javaString(value: String): String = "\"" + value
+    .replace("\\", "\\\\").replace("\"", "\\\"")
+    .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+
+// 兼容既有正式发布工具的显式签名文件；新配置无需生成 keystore.properties。
 val signingFile = providers.environmentVariable("RELEASE_KEYSTORE_PROPERTIES").orNull?.let { file(it) }
     ?: rootProject.file("keystore.properties")
-val signingValues = if (signingFile.isFile) signingFile.readLines().mapNotNull { line ->
-    val text = line.trim()
-    val split = text.indexOf('=')
-    if (split <= 0 || text.startsWith("#") || text.startsWith("!")) null
-    else text.substring(0, split).trim() to text.substring(split + 1).trim()
-}.toMap() else emptyMap()
-val hasSigning = listOf("storeFile", "storePassword", "keyAlias", "keyPassword").all { !signingValues[it].isNullOrBlank() }
+val legacySigning = Properties().apply {
+    if (signingFile.isFile) signingFile.reader(Charsets.UTF_8).use { load(it) }
+}
+val signingNames = mapOf(
+    "storeFile" to "ANDROID_KEYSTORE_FILE", "storePassword" to "ANDROID_KEYSTORE_PASSWORD",
+    "keyAlias" to "ANDROID_KEY_ALIAS", "keyPassword" to "ANDROID_KEY_PASSWORD"
+)
+val useBuildSigning = signingNames.values.any { buildValue(it).isNotBlank() }
+val signingValues = signingNames.mapValues { (legacy, name) ->
+    if (useBuildSigning) buildValue(name) else legacySigning.getProperty(legacy).orEmpty()
+}
+val hasSigning = signingValues.values.all { it.isNotBlank() }
+require(!useBuildSigning || hasSigning) { "Incomplete ANDROID_KEYSTORE_* / ANDROID_KEY_* build configuration" }
+val signingBase = if (useBuildSigning) localBuildFile.parentFile else signingFile.parentFile
+val amapKey = buildValue("AMAP_API_KEY")
+val amapIdentity = buildValue("AMAP_APP_IDENTITY")
+val amapPackage = buildValue("AMAP_PACKAGE_NAME")
+require(listOf(amapKey, amapIdentity, amapPackage).all { it.isBlank() } ||
+    listOf(amapKey, amapIdentity, amapPackage).all { it.isNotBlank() }) { "Incomplete AMAP_* build configuration" }
 
 android {
     namespace = "io.github.lswlc33.zeehowebnext"
@@ -44,13 +68,16 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("String", "AMAP_API_KEY", javaString(amapKey))
+        buildConfigField("String", "AMAP_APP_IDENTITY", javaString(amapIdentity))
+        buildConfigField("String", "AMAP_PACKAGE_NAME", javaString(amapPackage))
     }
     buildFeatures { compose = true; buildConfig = true }
     signingConfigs {
         create("release") {
             if (hasSigning) {
                 val keyFile = File(signingValues.getValue("storeFile"))
-                storeFile = if (keyFile.isAbsolute) keyFile else signingFile.parentFile.resolve(keyFile.path)
+                storeFile = if (keyFile.isAbsolute) keyFile else signingBase.resolve(keyFile.path)
                 storePassword = signingValues["storePassword"]
                 keyAlias = signingValues["keyAlias"]
                 keyPassword = signingValues["keyPassword"]
