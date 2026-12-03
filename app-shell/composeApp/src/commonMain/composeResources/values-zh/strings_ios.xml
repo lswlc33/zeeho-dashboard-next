@@ -88,7 +88,10 @@
     <string name="ios_error_generic">操作失败，不会以空结果覆盖已有数据。</string>
     <string name="ios_error_auth">账号验证失败或会话过期，请核对 Token 后重试。</string>
     <string name="ios_error_import">账号文件无效、不兼容、重复或超过大小限制，未导入数据。</string>
-    <string name="ios_error_storage">私有存储不可用，请解锁设备后重试；未保存空快照。</string>
+    <string name="ios_error_storage">私有存储读取失败，请重试；原有数据已保留。</string>
+    <string name="ios_error_storage_locked">受保护存储暂不可访问；如设备锁定，请先解锁再重试。原有数据已保留。</string>
+    <string name="ios_error_storage_signing">当前应用签名无法访问钥匙串，请检查签名及钥匙串权限；原有数据已保留。</string>
+    <string name="ios_storage_diagnostic">存储诊断：%1$s</string>
     <string name="ios_error_stale">账号或车辆已切换，请核对当前选择后重新操作。</string>
     <string name="ios_error_network">请求失败或超时，请核对网络后重试。</string>
     <string name="ios_error_unsupported">此操作尚未在 iOS 接入。</string>

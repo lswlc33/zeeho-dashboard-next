@@ -88,7 +88,10 @@
     <string name="ios_error_generic">The operation failed. Existing saved data was not replaced with an empty result.</string>
     <string name="ios_error_auth">Account verification failed or the session expired. Verify the token and retry.</string>
     <string name="ios_error_import">This account file is invalid, incompatible, duplicated or too large. Nothing was imported.</string>
-    <string name="ios_error_storage">Private storage is unavailable. Unlock the device and retry; no empty snapshot was saved.</string>
+    <string name="ios_error_storage">Private storage is unavailable. Retry; the original data has been kept.</string>
+    <string name="ios_error_storage_locked">Protected storage is temporarily inaccessible. If the device is locked, unlock it and retry; the original data has been kept.</string>
+    <string name="ios_error_storage_signing">Keychain access is unavailable for this app signature. Check the signing and Keychain permissions; the original data has been kept.</string>
+    <string name="ios_storage_diagnostic">Storage diagnostic: %1$s</string>
     <string name="ios_error_stale">The account or vehicle changed. Review the new selection and try again.</string>
     <string name="ios_error_network">The request failed or timed out. Check the connection before retrying.</string>
     <string name="ios_error_unsupported">This operation is not connected on iOS.</string>

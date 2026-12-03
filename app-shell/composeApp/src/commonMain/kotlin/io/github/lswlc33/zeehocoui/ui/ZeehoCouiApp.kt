@@ -132,7 +132,7 @@ internal fun HomePage(
         if (!state.accountsLoaded) {
             item {
                 EmptyState(
-                    title = stringResource(if (busy) Res.string.ios_working else Res.string.ios_error_storage),
+                    title = stringResource(if (busy) Res.string.ios_working else errorResource(state.error)),
                     actionText = stringResource(Res.string.ios_retry),
                     onActionClick = { initialTask.run { repository.load() } },
                     modifier = Modifier.fillMaxWidth().height(260.dp),

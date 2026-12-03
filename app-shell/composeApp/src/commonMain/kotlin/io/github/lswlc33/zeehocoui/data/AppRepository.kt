@@ -35,9 +35,9 @@ public class AppRepository(
                 mutableState.value = restored.copy(accountEpoch=1,vehicleEpoch=1)
                 storageBroken = false; initialized = true
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (failure: Exception) {
                 storageBroken = true; initialized = false
-                mutableState.value = mutableState.value.copy(error="STORAGE_READ",accountsLoaded=false)
+                mutableState.value = mutableState.value.copy(error=storageReadFailureCode(failure),accountsLoaded=false)
             }
         }
     }

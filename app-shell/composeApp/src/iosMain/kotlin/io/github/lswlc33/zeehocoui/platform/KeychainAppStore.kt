@@ -8,11 +8,7 @@ import kotlinx.cinterop.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import platform.CoreCrypto.*
-import platform.CoreFoundation.CFDictionaryRef
-import platform.CoreFoundation.CFStringGetCString
-import platform.CoreFoundation.CFStringRef
-import platform.CoreFoundation.CFTypeRefVar
-import platform.CoreFoundation.kCFStringEncodingUTF8
+import platform.CoreFoundation.*
 import platform.Foundation.*
 import platform.Security.*
 import platform.posix.size_tVar
@@ -133,12 +129,12 @@ class KeychainAppStore : SecureAppStore {
     private fun readManifest(): Manifest? = memScoped {
         val result = alloc<CFTypeRefVar>()
         result.value = null
-        val status = withDictionary(keychainQuery() + mapOf(
-            sec(kSecReturnData) to true, sec(kSecMatchLimit) to sec(kSecMatchLimitOne)
-        )) { SecItemCopyMatching(it, result.ptr) }
+        val status = withSecurityDictionary(keychainQuery() + mapOf(
+            sec(kSecMatchLimit) to sec(kSecMatchLimitOne)
+        ), returnData = true) { SecItemCopyMatching(it, result.ptr) }
         val objectValue = result.value?.let { CFBridgingRelease(it) }
         if (status == errSecItemNotFound) return@memScoped null
-        if (status != errSecSuccess) throw AppFailure("SECURE_STORE_KEYCHAIN_READ")
+        if (status != errSecSuccess) throw AppFailure("SECURE_STORE_KEYCHAIN_READ_$status")
         val bytes = (objectValue as? NSData)?.iosBytes(MANIFEST_BYTES) ?: throw AppFailure("SECURE_STORE_MANIFEST")
         try {
             if (bytes.size != MANIFEST_BYTES || !bytes.copyOfRange(0, 4).contentEquals(manifestMagic)) {
@@ -151,18 +147,17 @@ class KeychainAppStore : SecureAppStore {
     private fun commitManifest(bytes: ByteArray, replacing: Boolean) {
         val values = mapOf(sec(kSecValueData) to bytes.iosData(),
             sec(kSecAttrAccessible) to sec(kSecAttrAccessibleWhenUnlockedThisDeviceOnly))
-        val status = if (replacing) withDictionary(keychainQuery()) { query ->
-            withDictionary(values) { SecItemUpdate(query, it) }
-        } else withDictionary(keychainQuery() + values) { SecItemAdd(it, null) }
+        val status = if (replacing) withSecurityDictionary(keychainQuery()) { query ->
+            withSecurityDictionary(values, query = false) { SecItemUpdate(query, it) }
+        } else withSecurityDictionary(keychainQuery() + values) { SecItemAdd(it, null) }
         // Duplicate/add or missing/update is a race/error, never an unconditional overwrite.
-        if (status != errSecSuccess) throw AppFailure("SECURE_STORE_KEYCHAIN_WRITE")
+        if (status != errSecSuccess) throw AppFailure("SECURE_STORE_KEYCHAIN_WRITE_$status")
     }
 
     private fun keychainQuery(): Map<String, Any> = mapOf(
         sec(kSecClass) to sec(kSecClassGenericPassword),
         sec(kSecAttrService) to "io.github.lswlc33.zeehocoui.snapshot.v1",
         sec(kSecAttrAccount) to "active-generation",
-        sec(kSecAttrSynchronizable) to false,
         sec(kSecUseAuthenticationUI) to sec(kSecUseAuthenticationUIFail)
     )
 
@@ -229,7 +224,7 @@ class KeychainAppStore : SecureAppStore {
 private fun ByteArray.hex(): String = joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
 
 // Security constants are CFString pointers, NOT Objective-C dictionary keys until converted.
-private fun sec(value: CFStringRef?): String {
+internal fun sec(value: CFStringRef?): String {
     if (value == null) throw AppFailure("SECURE_STORE_BRIDGE")
     val bytes = ByteArray(256)
     return bytes.usePinned {
@@ -240,7 +235,19 @@ private fun sec(value: CFStringRef?): String {
     }
 }
 
-private inline fun <T> withDictionary(values: Map<String, Any>, block: (CFDictionaryRef?) -> T): T {
+/** Security validates CFBoolean's type ID, not NSNumber.boolValue. Kotlin Boolean in a bridged
+ * Map is KotlinBoolean/NSNumber, so insert the constant after bridging and never rebox it. */
+internal inline fun <T> withSecurityDictionary(
+    values: Map<String, Any>, returnData: Boolean = false, query: Boolean = true, block: (CFDictionaryRef) -> T,
+): T {
     val retained = CFBridgingRetain(values) ?: throw AppFailure("SECURE_STORE_BRIDGE")
-    try { return block(retained.reinterpret()) } finally { CFBridgingRelease(retained) }
+    try {
+        val dictionary = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, retained.reinterpret())
+            ?: throw AppFailure("SECURE_STORE_BRIDGE")
+        try {
+            if (query) CFDictionarySetValue(dictionary, kSecAttrSynchronizable, kCFBooleanFalse)
+            if (returnData) CFDictionarySetValue(dictionary, kSecReturnData, kCFBooleanTrue)
+            return block(dictionary)
+        } finally { CFRelease(dictionary) }
+    } finally { CFRelease(retained) }
 }
