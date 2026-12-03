@@ -42,6 +42,7 @@ command -v java >/dev/null || fail "A JDK is required by Gradle (JDK 21 recommen
 
 script_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ios_root="$(cd "$script_directory/.." && pwd)"
+python3 -S "$ios_root/../tools/ios-app-icons.py"
 if [[ -z "$destination" ]]; then
     if [[ "$sdk" == iphoneos ]]; then destination='generic/platform=iOS'; else destination='generic/platform=iOS Simulator'; fi
 fi

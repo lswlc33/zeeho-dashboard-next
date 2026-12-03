@@ -50,13 +50,20 @@ public fun ZeehoCouiApp(
     fun back() { if (stack.size > 1) stack.removeLastOrNull() }
     fun open(route: AppRoute) { if (stack.lastOrNull() != route) stack.add(route) }
     LaunchedEffect(repository) { initialTask.run { repository.load() } }
-    LaunchedEffect(surfaceTicket?.id) { if (surfaceTicket != null) open(AppRoute.Home) }
+    LaunchedEffect(surfaceTicket?.id) {
+        if (surfaceTicket != null) {
+            // Return to the existing dashboard. Pushing Home again duplicates its NavEntry key.
+            while (stack.size > 1) stack.removeLastOrNull()
+        }
+    }
 
     COUITheme(controller = theme) {
         Scaffold(modifier = modifier.fillMaxSize()) {
             NavDisplay(backStack = stack, onBack = ::back, modifier = Modifier.fillMaxSize()) {
                 appEntry(AppRoute.Home) {
-                    HomePage(repository, state, initialTask, pendingControl = surfaceTicket, surfaceError = surfaceError, onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open)
+                    DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
+                        onDismissPending = { surfaces?.dismissPendingControl() },
+                        onOpen = ::open, openCarPlay = openCarPlay, widgetsAvailable = surfaces != null)
                 }
                 appEntry(AppRoute.Accounts) {
                     AccountsPage(repository, state, files, onBack = ::back, onAdd = { open(AppRoute.AddToken) })
@@ -79,7 +86,7 @@ public fun ZeehoCouiApp(
 }
 
 @Composable
-private fun HomePage(
+internal fun HomePage(
     repository: AppRepository,
     state: AppState,
     initialTask: UiTask,
@@ -87,6 +94,7 @@ private fun HomePage(
     surfaceError: String = "",
     onDismissPending: () -> Unit = {},
     modifier: Modifier = Modifier,
+    bottomBar: @Composable () -> Unit = {},
     onOpen: (AppRoute) -> Unit,
 ) {
     val task = rememberUiTask()
@@ -98,6 +106,7 @@ private fun HomePage(
     CouiPage(
         title = stringResource(Res.string.ios_home),
         modifier = modifier,
+        bottomBar = bottomBar,
         refreshing = pulling,
         onRefresh = pull,
         overlays = {
@@ -203,12 +212,6 @@ private fun HomePage(
                         }
                     }
                 }
-            }
-        }
-        item {
-            RowsCard {
-                item { BasicComponent(title = stringResource(Res.string.ios_settings), onClick = { onOpen(AppRoute.Settings) }) }
-                item { BasicComponent(title = stringResource(Res.string.ios_capabilities), onClick = { onOpen(AppRoute.Capabilities) }) }
             }
         }
     }

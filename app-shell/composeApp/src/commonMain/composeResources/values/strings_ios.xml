@@ -99,4 +99,6 @@
     <string name="ios_pull_done">Refreshed</string>
     <string name="ios_instrument_settings">Instrument settings</string>
     <string name="ios_carplay">CarPlay</string>
+    <string name="ios_vehicle_settings">Vehicle settings</string>
+    <string name="ios_profile">Me</string>
 </resources>

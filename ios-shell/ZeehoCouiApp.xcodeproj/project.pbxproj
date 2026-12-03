@@ -81,6 +81,7 @@
         F20000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (E20000000000000000000001, E20000000000000000000002); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         F20000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (E20000000000000000000003, E20000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* Begin PBXBuildFile section */
+        C10000000000000000000004 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000009 /* Assets.xcassets */; };
         C10000000000000000000001 /* ZeehoCouiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* ZeehoCouiApp.swift */; };
         C10000000000000000000002 /* ComposeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* ComposeView.swift */; };
         C10000000000000000000003 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* PrivacyInfo.xcprivacy */; };
@@ -177,6 +178,7 @@
         CC000000000000000000005E /* THIRD_PARTY_NOTICES.txt in Resources */ = {isa = PBXBuildFile; fileRef = BC000000000000000000005E /* THIRD_PARTY_NOTICES.txt */; };
 /* End PBXBuildFile section */
 /* Begin PBXFileReference section */
+        B10000000000000000000009 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
         B10000000000000000000001 /* ZeehoCouiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZeehoCouiApp.swift; sourceTree = "<group>"; };
         B10000000000000000000002 /* ComposeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeView.swift; sourceTree = "<group>"; };
         B10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -285,7 +287,7 @@
 /* End PBXFrameworksBuildPhase section */
 /* Begin PBXGroup section */
         A10000000000000000000001 = {isa = PBXGroup; children = (A10000000000000000000002 /* ZeehoCouiApp */, A10000000000000000000003 /* Configuration */, A10000000000000000000004 /* Products */, A20000000000000000000001, A20000000000000000000002, AC0000000000000000000000 /* CarPlay */); sourceTree = "<group>"; };
-        A10000000000000000000002 /* ZeehoCouiApp */ = {isa = PBXGroup; children = (B10000000000000000000001, B10000000000000000000002, B10000000000000000000003, B10000000000000000000004, B20000000000000000000001); path = ZeehoCouiApp; sourceTree = "<group>"; };
+        A10000000000000000000002 /* ZeehoCouiApp */ = {isa = PBXGroup; children = (B10000000000000000000001, B10000000000000000000002, B10000000000000000000003, B10000000000000000000004, B10000000000000000000009, B20000000000000000000001); path = ZeehoCouiApp; sourceTree = "<group>"; };
         A10000000000000000000003 /* Configuration */ = {isa = PBXGroup; children = (B10000000000000000000007, B10000000000000000000005, B10000000000000000000006, B2000000000000000000000A, B2000000000000000000000B, B2000000000000000000000C, B2000000000000000000000D); path = Configuration; sourceTree = "<group>"; };
         A10000000000000000000004 /* Products */ = {isa = PBXGroup; children = (B10000000000000000000008, B20000000000000000000002, B20000000000000000000003); name = Products; sourceTree = "<group>"; };
         AC0000000000000000000000 /* CarPlay */ = {isa = PBXGroup; children = (
@@ -415,7 +417,7 @@
         };
 /* End PBXProject section */
 /* Begin PBXResourcesBuildPhase section */
-        D10000000000000000000006 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000003 /* PrivacyInfo.xcprivacy in Resources */,
+        D10000000000000000000006 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000004 /* Assets.xcassets in Resources */, C10000000000000000000003 /* PrivacyInfo.xcprivacy in Resources */,
             CC000000000000000000001B /* logo_boot_sharp.mp4 in Resources */,
             CC0000000000000000000032 /* BigInt-LICENSE.md in Resources */,
             CC0000000000000000000035 /* LICENSE in Resources */,

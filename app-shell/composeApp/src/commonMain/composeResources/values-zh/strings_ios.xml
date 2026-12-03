@@ -99,4 +99,6 @@
     <string name="ios_pull_done">刷新完成</string>
     <string name="ios_instrument_settings">仪表设置</string>
     <string name="ios_carplay">CarPlay</string>
+    <string name="ios_vehicle_settings">车辆设置</string>
+    <string name="ios_profile">我的</string>
 </resources>

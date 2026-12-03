@@ -220,6 +220,7 @@ fun CouiPage(
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable () -> Unit = {},
     snackbarHostState: SnackbarHostState? = null,
+    bottomBar: @Composable () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
@@ -236,6 +237,7 @@ fun CouiPage(
         actions = actions,
         topBarBottomContent = topBarBottomContent,
         snackbarHostState = snackbarHostState,
+        bottomBar = bottomBar,
     ) { scope ->
         Box(Modifier.fillMaxSize()) {
             val listContent: @Composable () -> Unit = {

@@ -86,12 +86,20 @@ internal fun HistoryPage(state: AppState, onBack: () -> Unit) {
 }
 
 @Composable
-internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: () -> Unit, onCapabilities: () -> Unit, onWidgets: (() -> Unit)? = null,
+internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: (() -> Unit)?, onCapabilities: () -> Unit, onWidgets: (() -> Unit)? = null,
     openCarPlay: ((Boolean, Map<String, String>) -> Unit)? = null,
+    bottomBar: @Composable () -> Unit = {},
+    onVehicles: (() -> Unit)? = null,
 ) {
     val task = rememberUiTask()
     val colors = COUITheme.colorScheme
-    CouiPage(title = stringResource(Res.string.ios_settings), onBack = onBack) {
+    CouiPage(title = stringResource(if (onVehicles != null) Res.string.ios_vehicle_settings else Res.string.ios_settings), onBack = onBack, bottomBar = bottomBar) {
+        if (onVehicles != null) item {
+            RowsCard {
+                item { BasicComponent(title = stringResource(Res.string.ios_vehicles),
+                    summary = state.vehicle?.name?.ifBlank { null } ?: stringResource(Res.string.ios_no_vehicle), onClick = onVehicles) }
+            }
+        }
         item { OperationNotice(task.error.ifBlank { state.error }) }
         item {
             RowsCard {
