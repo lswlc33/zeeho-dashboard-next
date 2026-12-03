@@ -30,6 +30,46 @@ class AppRepositoryTest {
         assertEquals("",repo.state.value.error);assertEquals(2,store.reads);assertEquals(0,store.writes)
         assertEquals(original,store.value);assertTrue(wire.requests.isEmpty())
     }
+    @Test fun nativeStorageFailureKeepsSafeStageAndStatusAndCanRetry() = runTest {
+        val platform = SyntheticPlatform()
+        val original = AppSnapshotCodec.encode(syntheticState(false))
+        var broken = true
+        var writes = 0
+        val store = object : SecureAppStore {
+            override suspend fun read(): String? {
+                if (broken) throw AppFailure("SECURE_STORE_KEYCHAIN_READ_-50")
+                return original
+            }
+            override suspend fun write(value: String) { writes++ }
+        }
+        val wire = SyntheticTransport(platform)
+        val repo = AppRepository(store, platform, wire)
+        repo.load()
+        assertEquals("STORAGE_READ:SECURE_STORE_KEYCHAIN_READ_-50", repo.state.value.error)
+        assertFalse(repo.state.value.accountsLoaded)
+        assertEquals("STORAGE_UNAVAILABLE", assertFailsWith<AppFailure> { repo.addToken(SYNTHETIC_TOKEN_A) }.code)
+        broken = false
+        repo.load()
+        assertTrue(repo.state.value.accountsLoaded)
+        assertEquals(syntheticA.id, repo.state.value.account?.id)
+        assertEquals("", repo.state.value.error)
+        assertEquals(0, writes)
+        assertTrue(wire.requests.isEmpty())
+    }
+
+    @Test fun storageFailureNeverExposesArbitraryExceptionOrFailureText() = runTest {
+        for (failure in listOf(IllegalStateException("synthetic private path"), AppFailure("SECURE_STORE_synthetic_private"))) {
+            val store = object : SecureAppStore {
+                override suspend fun read(): String? = throw failure
+                override suspend fun write(value: String) = error("must not write")
+            }
+            val p = SyntheticPlatform()
+            val repo = AppRepository(store, p, SyntheticTransport(p))
+            repo.load()
+            assertEquals("STORAGE_READ", repo.state.value.error)
+        }
+    }
+
     @Test fun strictImportPreflightRequiresExplicitOneUseConfirmation() = runTest {
         val p=SyntheticPlatform();val store=SyntheticStore();val wire=SyntheticTransport(p);val repo=AppRepository(store,p,wire)
         val preview=repo.importAccounts(syntheticBackup(syntheticA,syntheticA))

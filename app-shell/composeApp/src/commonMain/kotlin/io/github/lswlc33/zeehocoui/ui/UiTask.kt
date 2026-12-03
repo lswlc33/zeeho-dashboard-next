@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.runtime.*
 import io.github.lswlc33.zeehocoui.data.AppFailure
+import io.github.lswlc33.zeehocoui.data.safeStorageDiagnostic
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
@@ -60,6 +61,9 @@ internal fun rememberUiTask(): UiTask {
 }
 
 internal fun errorResource(code: String): StringResource = when {
+    safeStorageDiagnostic(code)?.endsWith("_-25308") == true -> Res.string.ios_error_storage_locked
+    safeStorageDiagnostic(code)?.endsWith("_-34018") == true -> Res.string.ios_error_storage_signing
+    code.startsWith("STORAGE_READ") -> Res.string.ios_error_storage
     code.contains("AUTH") || code.contains("TOKEN") || code.contains("LOGIN") -> Res.string.ios_error_auth
     code.contains("STALE") || code.contains("EXPIRED") || code.contains("IDENTITY") -> Res.string.ios_error_stale
     code.contains("IMPORT") || code.contains("JSON") || code.contains("DUPLICATE") || code.contains("LIMIT") -> Res.string.ios_error_import
@@ -74,7 +78,9 @@ internal fun errorResource(code: String): StringResource = when {
 internal fun OperationNotice(error: String, modifier: Modifier = Modifier) {
     if (error.isNotEmpty()) {
         Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            CardListGroup { item { BasicComponent(title = stringResource(errorResource(error))) } }
+            val diagnostic = safeStorageDiagnostic(error)
+            CardListGroup { item { BasicComponent(title = stringResource(errorResource(error)),
+                summary = diagnostic?.let { stringResource(Res.string.ios_storage_diagnostic, it) }) } }
         }
     }
 }

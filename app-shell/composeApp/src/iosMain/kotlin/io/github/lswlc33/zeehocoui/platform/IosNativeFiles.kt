@@ -66,7 +66,7 @@ internal fun iosProtectedDirectory(parent: NSURL, name: String): NSURL {
             ofItemAtPath = url.path ?: throw AppFailure("FILE_PATH"), error = null)) {
         throw AppFailure("FILE_PROTECTION")
     }
-    if (!url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)) {
+    if (!url.setResourceValue(NSNumber.numberWithBool(true), forKey = NSURLIsExcludedFromBackupKey, error = null)) {
         throw AppFailure("FILE_BACKUP_POLICY")
     }
     return url
@@ -77,7 +77,7 @@ internal fun iosWriteProtected(url: NSURL, bytes: ByteArray) {
             options = NSDataWritingAtomic or NSDataWritingFileProtectionComplete, error = null)) {
         throw AppFailure("FILE_WRITE")
     }
-    if (!url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)) {
+    if (!url.setResourceValue(NSNumber.numberWithBool(true), forKey = NSURLIsExcludedFromBackupKey, error = null)) {
         throw AppFailure("FILE_BACKUP_POLICY")
     }
 }

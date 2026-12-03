@@ -59,7 +59,7 @@ Compose Gradle plugin 1.11.1 的 `IosResourcesKt` 自动将 iOS 资源同步挂�
 ## 当前接入范围
 
 - 主界面使用「爱车 / 车辆设置 / 我的」三个 COUI 悬浮导航入口，切换标签及打开子页后返回会保留标签和列表位置；账号管理位于「我的」。已接入账号、车辆、车况、设置与本地采样页面，使用中英资源；首次仅读取本地快照，不自动登录或联网。导航结构对齐 Android，现有 Android 业务页面仍在独立模块中，尚未实现全部页面及功能共用。
-- [AppIcon](ZeehoCouiApp/Assets.xcassets/AppIcon.appiconset/Contents.json) 使用生产 Android 图标素材生成，覆盖 iPhone、iPad 与 1024px 营销图标。主应用 Resources 和 Debug/Release 均指定该目录；[图标工具](../tools/ios-app-icons.py) 默认只检查，`--self-test` 检查六类负例，`--generate` 使用 Pillow 重新生成。Mac 构建脚本在 Xcode 构建前执行检查。
+- [AppIcon](ZeehoCouiApp/Assets.xcassets/AppIcon.appiconset/Contents.json) 使用生产 Android 图标素材生成，覆盖 iPhone、iPad 与 1024px 营销图标。iOS 会裁去 Android adaptive foreground 的透明留白，再将标识宽度放大至画布的 68% 并居中（高约 38%，保留圆角遮罩安全边距）；不改 Android 素材。主应用 Resources 和 Debug/Release 均指定该目录；[图标工具](../tools/ios-app-icons.py) 默认只检查，`--self-test` 检查六类负例，`--generate` 使用 Pillow 重新生成。Mac 构建脚本在 Xcode 构建前执行检查。
 - 支持显式 Token 验证、旧版纯账号 JSON 的预检/确认/原子导入及需确认的明文账号导出。系统文件选择器以 1 MiB 为上限，通过安全作用域与 NSFileCoordinator 读取外部文件；取消不视为成功。
 - 账号、车辆属主和 VIN 分别校验。异步结果按账号与车辆独立 epoch 丢弃；本地历史按账号/属主/VIN 隔离。位置默认隐藏，仅显式开启后显示服务端已有地址；没有地图渲染或逆地理请求。
 - 部分云控仅开放已核对协议的鸣笛、座桶和警报声音；先生成短期一次性票据，再由用户确认发送并回读车况。云端受理不代表实车执行，发送后的取消/异常保留结果未知。
@@ -103,4 +103,13 @@ node ios-shell/Tests/native-port-contract.mjs
 bash -n ios-shell/scripts/build-ios.sh ios-shell/scripts/embed-framework.sh tools/ci-build-ios.sh
 ```
 
-这些只检查源码、资源引用与合成并发模型，不能证明 Kotlin/Native 或 Swift 编译成功。在 Mac 上实际运行构建脚本，才能验证 framework 链接、Mach-O、扩展 metadata 与 Compose 资源；签名、安装、Keychain、WidgetKit 和真实账号/车辆仍需分别验证。
+Apple 原生存储回归位于 [NativeStorageInteropTest](../app-shell/composeApp/src/iosTest/kotlin/io/github/lswlc33/zeehocoui/platform/NativeStorageInteropTest.kt)，在 Apple Silicon Mac 和已安装的 arm64 iOS 模拟器执行：
+
+```bash
+cd app-shell
+./gradlew :composeApp:iosSimulatorArm64Test --console=plain
+```
+
+测试检查 Keychain 查询字典的真实 CFBoolean 类型、独立合成 service/account 下的新增→读取→更新→读取，以及受保护目录和文件读写。测试会清理自己的 Keychain 条目，不查询正式账号快照；实际文件 protection/backup 属性仍需真机核验。模拟器不覆盖真机锁屏、重签后的 Keychain 权限或旧账号数据；安装验证时应保留原应用数据，不通过删除快照绕过错误。存储失败界面只显示固定阶段与数字 OSStatus，不展示文件路径、账号、凭据或原始异常文本。
+
+这些源码检查只检查源码、资源引用与合成并发模型，不能证明 Kotlin/Native 或 Swift 编译成功。在 Mac 上实际运行构建脚本，才能验证 framework 链接、Mach-O、扩展 metadata 与 Compose 资源；签名、安装、Keychain、WidgetKit 和真实账号/车辆仍需分别验证。

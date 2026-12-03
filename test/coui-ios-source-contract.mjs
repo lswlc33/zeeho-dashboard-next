@@ -256,7 +256,10 @@ assert.match(picker,/forOpeningContentTypes/); assert.match(picker,/forExporting
 assert.match(picker,/coordinateReadingItemAtURL/); assert.match(picker,/startAccessingSecurityScopedResource/); assert.match(picker,/stopAccessingSecurityScopedResource/);
 assert.match(picker,/invokeOnCancellation/); assert.match(picker,/dismissViewControllerAnimated/);
 const secureStore=read(source+'iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/KeychainAppStore.kt');
-assert.match(secureStore,/kSecAttrAccessibleWhenUnlockedThisDeviceOnly/); assert.match(secureStore,/kSecAttrSynchronizable\) to false/);
+assert.match(secureStore,/kSecAttrAccessibleWhenUnlockedThisDeviceOnly/);
+// This is a source guard only; iosTest verifies the real CFBoolean type IDs on Apple.
+assert.match(secureStore,/CFDictionarySetValue\(dictionary, kSecAttrSynchronizable, kCFBooleanFalse\)/);
+assert.doesNotMatch(secureStore,/sec\(kSec(?:ReturnData|AttrSynchronizable)\) to (?:true|false)/);
 assert.ok(secureStore.indexOf('iosSync(dir)') < secureStore.indexOf('commitManifest(manifestBytes'), 'Files must sync before the Keychain commit');
 assert.ok(secureStore.indexOf('fileExistsAtPath(candidate.path') < secureStore.indexOf('newUrl = candidate'), 'Rollback must not delete pre-existing generations');
 assert.doesNotMatch([...commonFiles,...appleFiles].map(read).join('\n'),/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/,'Unexpected source control characters');

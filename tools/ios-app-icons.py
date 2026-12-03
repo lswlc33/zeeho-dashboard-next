@@ -239,8 +239,18 @@ def generate(root):
                 raise AssertionError(f"Unsupported vector command: {command}")
             points.append((round(x * 1024 / width), round(y * 1024 / height)))
         draw.polygon(points, fill=shape.attrib[ns + "fillColor"])
-    foreground = Image.open(root / FOREGROUND).convert("RGBA").resize((1024, 1024), Image.Resampling.LANCZOS)
-    image.paste(foreground, (0, 0), foreground)
+    foreground = Image.open(root / FOREGROUND).convert("RGBA")
+    # Android's adaptive layer already includes transparent mask/motion padding.
+    # Fit the visible brand artwork once: 68% width leaves 16% on each side,
+    # with its short height well clear of the iOS system-rounded corners.
+    artwork_bounds = foreground.getchannel("A").getbbox()
+    assert artwork_bounds is not None, "Android foreground has no visible artwork"
+    foreground = foreground.crop(artwork_bounds)
+    artwork_width = round(1024 * 0.68)
+    artwork_height = round(artwork_width * foreground.height / foreground.width)
+    foreground = foreground.resize((artwork_width, artwork_height), Image.Resampling.LANCZOS)
+    offset = ((1024 - artwork_width) // 2, (1024 - artwork_height) // 2)
+    image.paste(foreground, offset, foreground)
     catalog = root / CATALOG
     appicon = catalog / "AppIcon.appiconset"
     appicon.mkdir(parents=True, exist_ok=True)
