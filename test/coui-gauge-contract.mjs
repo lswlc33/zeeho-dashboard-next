@@ -166,7 +166,8 @@ for (const locale of ['values','values-en']) {
 }
 assert.equal(new Set(cn).size,cn.length,'No duplicate strings');
 assert.deepEqual([...cn].sort(),[...en].sort(),'Bilingual resources are complete');
-for(const [,key] of ui.matchAll(/R[.]string[.](cg_\w+)/g)) assert.ok(cn.includes(key),'Missing gauge string '+key);
+const lampUi = readFileSync(path.join(source,'CouiGaugeLightTips.kt'),'utf8');
+for(const [,key] of (ui + lampUi).matchAll(/R[.]string[.](cg_\w+)/g)) assert.ok(cn.includes(key),'Missing gauge string '+key);
 const temp=mkdtempSync(path.join(tmpdir(),'coui-gauge-contract-'));
 const classes=path.join(temp,'classes');mkdirSync(classes);
 try {

@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -186,15 +187,18 @@ fun CouiGaugePage(
     val status = if (!resumed) R.string.cg_disconnected else if (preparing) R.string.cg_verifying else gaugeStatus(projection, now)
     val terminalFailure = projection?.optString("state") in listOf("error", "stale_session", "disconnected")
     val failureReason = projection?.optString("reason").orEmpty()
+    val lightMessage = gaugeLightMessage(CouiGaugePolicy.metric(projection, "lightRaw", now))
+    val showLightTip = permission && bluetooth && !terminalFailure && !preparing && !busy && status == R.string.cg_live
     val topTipVisible = resumed && !settingsOpen && (!permission || !bluetooth || busy || terminalFailure ||
-        (linked && status != R.string.cg_live))
+        (linked && (status != R.string.cg_live || lightMessage != null)))
     val topTipMessage = when {
         !permission -> stringResource(R.string.cg_permission_note)
         !bluetooth -> stringResource(R.string.cg_bluetooth_note)
         terminalFailure && (failureReason.contains("timeout", ignoreCase = true) || failureReason.contains("timed_out", ignoreCase = true)) -> stringResource(R.string.cg_timeout_note)
         terminalFailure -> stringResource(gaugeFailure(failureReason))
         preparing -> stringResource(R.string.cg_verifying)
-        else -> stringResource(status)
+        busy || status != R.string.cg_live -> stringResource(status)
+        else -> lightMessage?.text ?: stringResource(status)
     }
     val topTipAction = when {
         !permission -> stringResource(if (permissionDenied) R.string.cg_open_settings else R.string.cg_permission)
@@ -265,8 +269,13 @@ fun CouiGaugePage(
         }, topBarContainer = { topBar ->
             Column {
                 topBar()
-                TopTips(text = topTipMessage, visible = topTipVisible, actionText = topTipAction, onAction = topTipClick,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                if (showLightTip) {
+                    GaugeLightTopTips(text = lightMessage ?: AnnotatedString(topTipMessage), visible = topTipVisible,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                } else {
+                    TopTips(text = topTipMessage, visible = topTipVisible, actionText = topTipAction, onAction = topTipClick,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                }
             }
         }) {
         item(key = "speed") {

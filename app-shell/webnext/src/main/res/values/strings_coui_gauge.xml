@@ -10,6 +10,13 @@
     <string name="cg_connecting">正在连接并认证车辆蓝牙…</string>
     <string name="cg_subscribing">已认证 · 正在请求仪表数据…</string>
     <string name="cg_live">已收到实时仪表数据</string>
+    <string name="cg_light_left">左转</string>
+    <string name="cg_light_right">右转</string>
+    <string name="cg_light_hazard">双闪</string>
+    <string name="cg_light_high">远光</string>
+    <string name="cg_light_low">近光</string>
+    <string name="cg_light_separator">、</string>
+    <string name="cg_light_on">%1$s已开启</string>
     <string name="cg_expired">仪表数据已过期 · 读数未知</string>
     <string name="cg_waiting_sample">车辆已确认请求 · 等待仪表数据</string>
     <string name="cg_unconfirmed">已请求仪表数据 · 车辆尚未确认</string>

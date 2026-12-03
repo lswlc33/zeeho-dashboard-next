@@ -59,13 +59,16 @@ final class InductiveKeyTelemetry {
             else if (command == PERIOD_RESULT) metric(entry.getKey(), values, telemetry, meta);
         }
         // proto3 默认字段省略只在完整、无歧义的已知 DashResult 布局成立；不能把任何 F3 缺项都猜成 0。
-        if (dash && !values.containsKey(1) && completeDashLayout(values)) {
-            JSONObject meta = new JSONObject();
-            put(meta, "present", false);
-            put(meta, "reason", "proto3_default");
-            // 不是 wire 上显式的 numeric=0：保留来源区别，单位/精度仍由顶层 unverified 声明约束。
-            put(fields, "field1", meta);
-            put(telemetry, "speedKph", 0L);
+        if (dash && completeDashLayout(values)) {
+            for (int field : new int[]{1, 6}) {
+                if (values.containsKey(field)) continue;
+                JSONObject meta = new JSONObject();
+                put(meta, "present", false);
+                put(meta, "reason", "proto3_default");
+                // 保留默认值来源；灯光回零必须覆盖上一帧的开启状态。
+                put(fields, "field" + field, meta);
+                put(telemetry, field == 1 ? "speedKph" : "lightRaw", 0L);
+            }
         }
         return result;
     }
@@ -171,7 +174,7 @@ final class InductiveKeyTelemetry {
     }
 
     private static boolean completeDashLayout(Map<Integer, InductiveKeyCodec.Value> values) {
-        // 字段 2/3/4/5 是已证停稳 shape 的识别锚点，缺任意一项就是部分包，不应用速度默认。
+        // 字段 2/3/4/5 是已证完整 shape 的识别锚点，缺任意一项就是部分包，不应用速度/灯光默认。
         for (int field = 2; field <= 5; field++) if (!values.containsKey(field)) return false;
         for (Map.Entry<Integer, InductiveKeyCodec.Value> entry : values.entrySet()) {
             int field = entry.getKey();

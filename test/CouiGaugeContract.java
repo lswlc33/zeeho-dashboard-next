@@ -61,6 +61,40 @@ public final class CouiGaugeContract {
         state.put("authorizationFresh",false);check(CouiGaugePolicy.status(state,now).equals("disconnected"),"expired auth masks all readings");
         check(CouiGaugePolicy.status(json("state","stale_session"),now).equals("stale_session"),"identity replacement explicit");
     }
+    static void lights() {
+        long now=100_000;
+        JSONObject state=connected();
+        metric(state,"lightRaw",now,null,"missing lamp state cannot become off");
+        // All combinations are synthetic here; not every mask was observed on the vehicle.
+        int[][] expected = {{},{1},{2},{3},{4},{1,4},{2,4},{3,4},{8},{1,8},{2,8},{3,8},{8,4},{1,8,4},{2,8,4},{3,8,4}};
+        for (int light = 0; light <= 15; light++) {
+            check(Arrays.equals(CouiGaugePolicy.lightIndicators((double)light), expected[light]), "ordered/grouped lamps " + light);
+            sample(state,"lightRaw",light,now);
+            metric(state,"lightRaw",now,(double)light,"confirmed lamp raw "+light);
+            metric(state,"lightRaw",now+5000,(double)light,"lamp freshness boundary "+light);
+            metric(state,"lightRaw",now+5001,null,"expired lamp must disappear "+light);
+            metric(state,"lightRaw",now-1,null,"future lamp cannot appear "+light);
+        }
+        sample(state,"lightRaw",8,now);
+        for(String gate:List.of("connected","authenticated","authorizationFresh","dashRunning")) {
+            state.put(gate,false); metric(state,"lightRaw",now,null,"lamp requires "+gate);
+            check(CouiGaugePolicy.lightIndicators(CouiGaugePolicy.metric(state,"lightRaw",now)).length == 0,"invalid session hides lamp labels");
+            state.put(gate,true);
+        }
+        check(CouiGaugePolicy.lightIndicators(CouiGaugePolicy.metric(state,"lightRaw",now+5001)).length == 0,"expired lamp has no labels");
+        for(Object raw:new Object[]{0,16,17,31,255,4294967295L,-1,3.5,"8",JSONObject.NULL,Double.NaN,Double.POSITIVE_INFINITY})
+            check(CouiGaugePolicy.lightIndicators(raw).length == 0,"off, unknown bits or malformed lamp has no labels: " + raw);
+        check(CouiGaugePolicy.lightIndicators(null).length == 0,"missing lamp has no labels");
+        state.put("telemetryRunning",false);
+        metric(state,"lightRaw",now,8.0,"lamps remain available in dash-only recovery");
+        sample(state,"lightRaw",0,now+1);
+        metric(state,"lightRaw",now+1,0.0,"off sample replaces the prior on state");
+        sample(state,"lightRaw",8,now);sample(state,"socPercent",95,now+5001);
+        metric(state,"lightRaw",now+5001,null,"new battery data cannot revive old lamps");
+        for(Object raw:new Object[]{-1,3.5,"8",JSONObject.NULL,4294967296L}) {
+            sample(state,"lightRaw",raw,now);metric(state,"lightRaw",now,null,"malformed lamp rejected");
+        }
+    }
     static void gps() {
         long now = 100_000;
         check(Objects.equals(CouiGaugePolicy.gpsSpeed(true,45.0,12.5,now,now),45.0),"45 inclusive threshold converts GPS m/s to km/h");
@@ -267,5 +301,5 @@ public final class CouiGaugeContract {
         f.session.close("manual_disconnect");Handler.drain();Handler.advance(60_000);
         check(Handler.pending()==0 && InductiveKeyManager.creates==2,"manual stop cancels retry and stability timers");
     }
-    public static void main(String[] args) {policy();modes();gps();session();recovery();renewalAndDiagnostics();stableRecoveryBudget();System.out.println("CouiGaugeContract PASS: "+checks+" checks (synthetic policy/actor only; real BLE/Android UI unverified)");}
+    public static void main(String[] args) {policy();modes();lights();gps();session();recovery();renewalAndDiagnostics();stableRecoveryBudget();System.out.println("CouiGaugeContract PASS: "+checks+" checks (synthetic policy/actor only; real BLE/Android UI unverified)");}
 }

@@ -20,6 +20,20 @@ final class CouiGaugePolicy {
         return -1;
     }
 
+    /** 灯光位按转向、近光、远光排序；左右同时亮合并为双闪，未知位不作开启声明。 */
+    static int[] lightIndicators(Object raw) {
+        if (!(raw instanceof Number)) return new int[0];
+        double number = ((Number) raw).doubleValue();
+        if (!Double.isFinite(number) || number != Math.rint(number) || number < 1 || number > 15) return new int[0];
+        int mask = (int) number, turn = mask & 3;
+        int[] lights = new int[(turn != 0 ? 1 : 0) + ((mask & 8) != 0 ? 1 : 0) + ((mask & 4) != 0 ? 1 : 0)];
+        int index = 0;
+        if (turn != 0) lights[index++] = turn;
+        if ((mask & 8) != 0) lights[index++] = 8;
+        if ((mask & 4) != 0) lights[index] = 4;
+        return lights;
+    }
+
     /** GPS 仅替换达到阈值的有效车辆车速；无效或过期定位立即回退车辆读数。 */
     static Double gpsSpeed(boolean enabled, Double vehicleKph, Double gpsMps, long sampleElapsedMs, long nowElapsedMs) {
         if (!enabled || vehicleKph == null || !Double.isFinite(vehicleKph) || vehicleKph < 45 || vehicleKph > 300
@@ -37,7 +51,7 @@ final class CouiGaugePolicy {
     static Double metric(JSONObject value, String key, long now) {
         if (!linked(value)) return null;
         boolean dash = key.equals("speedKph") || key.equals("powerDeltaRaw")
-            || key.equals("modeRaw") || key.equals("odometerRaw");
+            || key.equals("modeRaw") || key.equals("odometerRaw") || key.equals("lightRaw");
         if (!value.optBoolean(dash ? "dashRunning" : "telemetryRunning")) return null;
         JSONObject values = value.optJSONObject("telemetry"), times = value.optJSONObject("telemetryTimes");
         if (values == null || times == null) return null;
@@ -55,7 +69,7 @@ final class CouiGaugePolicy {
             case "tireKpaA": case "tireKpaB": return number >= 100 && number <= 400 ? number : null;
             // 保留偏移原数；显示层按用户设置公式换算，不在协议层宣称已校准单位。
             case "powerDeltaRaw": return number >= -1500 && number <= 98500 ? number : null;
-            case "modeRaw": case "odometerRaw": return number >= 0 && number <= 0xffffffffL && number == Math.rint(number) ? number : null;
+            case "lightRaw": case "modeRaw": case "odometerRaw": return number >= 0 && number <= 0xffffffffL && number == Math.rint(number) ? number : null;
             default: return null;
         }
     }

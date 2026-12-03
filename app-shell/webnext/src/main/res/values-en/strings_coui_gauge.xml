@@ -10,6 +10,13 @@
     <string name="cg_connecting">Connecting and authenticating vehicle Bluetooth…</string>
     <string name="cg_subscribing">Authenticated · requesting gauge data…</string>
     <string name="cg_live">Live gauge data received</string>
+    <string name="cg_light_left">Left turn</string>
+    <string name="cg_light_right">Right turn</string>
+    <string name="cg_light_hazard">Hazards</string>
+    <string name="cg_light_high">High beam</string>
+    <string name="cg_light_low">Low beam</string>
+    <string name="cg_light_separator">,\u0020</string>
+    <string name="cg_light_on">%1$s on</string>
     <string name="cg_expired">Gauge data expired · readings unknown</string>
     <string name="cg_waiting_sample">Vehicle acknowledged · waiting for gauge data</string>
     <string name="cg_unconfirmed">Gauge data requested · vehicle has not confirmed</string>
