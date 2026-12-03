@@ -5,6 +5,8 @@ package io.github.lswlc33.zeehowebnext
  * 可用性、身份、确认和写后回读仍由既有策略与操作层决定。
  */
 internal object CouiVehicleSettingCatalog {
+    const val meterBatteryId = "local-meter-battery"
+
     /** 原页面的 60 个构造按原始声明顺序保留；生产 [settings] 从最终目录投影。 */
     private val protocolSettings = listOf(
         // ---- 骑行偏好 ----
@@ -135,7 +137,7 @@ internal object CouiVehicleSettingCatalog {
             "action-firmware",
         )),
         "Battery" to Order(listOf(
-            "precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder",
+            "precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder", meterBatteryId,
         )),
         "Shortcut" to Order(listOf(
             "ckMode", "customButtonSingle", "customButtonLeft", "customButtonRight",
@@ -165,6 +167,8 @@ internal object CouiVehicleSettingCatalog {
     val orderedGroups: List<VehicleGroup> = groups.primary.map(VehicleGroup::valueOf)
 
     private val additionalEntries = listOf(
+        VehicleEntryDefinition(meterBatteryId, VehicleGroup.Battery, R.string.ae5i_battery_title,
+            kind = VehicleEntryKind.LocalSetting, slot = VehicleEntrySlot.Append),
         VehicleEntryDefinition("inductive-unlock", VehicleGroup.Key, R.string.cf_inductive,
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Prepend, destination = "inductive"),
         VehicleEntryDefinition("local-seat-visibility", VehicleGroup.Key, R.string.cvs_seat_title,

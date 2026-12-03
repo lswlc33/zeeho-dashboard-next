@@ -11,6 +11,7 @@ internal data class VehicleSettingsSnapshot(
     val inductiveGeneration: Int = 0,
     val speedReadValid: Boolean = false,
     val tireSettingsLoaded: Boolean = false,
+    val meterBatteryConfirmed: Boolean = false,
 )
 
 /** 页面会话的展示上下文；凭据和写入授权仍由 Guard/Repository 校验。 */
@@ -273,6 +274,9 @@ internal object CouiVehicleSettingResolver {
         // 加载/写入只是临时禁用，不应让原本可用的行在操作期间消失。
         val availabilityContext = context.copy(loading = false, writing = false, seatSaving = false)
         fun visibleEntry(definition: VehicleEntryDefinition): ResolvedVehicleEntry? {
+            if (definition.visibilityRule == VehicleVisibilityRule.MeterBattery &&
+                (!snapshot.meterBatteryConfirmed || context.demo || context.shared ||
+                    !context.model.trim().equals("AE5I", ignoreCase = true))) return null
             val row = entry(definition)
             val available = if (availabilityContext == context) row else entry(definition, availabilityContext)
             // 用户规则（2026-12-03）：车型/能力表的「支持不支持」只能让行灰显，永远不许直接删行；

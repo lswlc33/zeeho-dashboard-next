@@ -16,4 +16,16 @@
     <string name="ae5i_audio_confirm">将音效写入当前仪表的槽位 000%1$d？</string>
     <string name="ae5i_audio_queued">仪表已接收音效文件，请在车上确认播放结果。</string>
     <string name="ae5i_audio_rejected">仪表未将音效加入处理队列。</string>
+
+    <string name="ae5i_battery_title">自定义电池续航</string>
+    <string name="ae5i_battery_nominal">标称电压</string>
+    <string name="ae5i_battery_select_voltage">请选择</string>
+    <string name="ae5i_battery_capacity">实际容量（Ah）</string>
+    <string name="ae5i_battery_capacity_hint">1–999 Ah</string>
+    <string name="ae5i_battery_value">%1$d V · %2$d Ah</string>
+    <string name="ae5i_battery_oem">原厂估算</string>
+    <string name="ae5i_battery_save">保存到仪表</string>
+    <string name="ae5i_battery_reset">恢复原厂估算</string>
+    <string name="ae5i_battery_changed">仪表设置已变化，请重新打开。</string>
+    <string name="ae5i_battery_saved">仪表已保存电池续航设置。</string>
 </resources>

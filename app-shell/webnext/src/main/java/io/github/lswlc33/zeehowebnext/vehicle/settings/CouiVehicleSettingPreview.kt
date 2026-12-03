@@ -9,7 +9,9 @@ internal object CouiVehicleSettingPreview {
         accountsLoaded && (preview || noVehicleConfirmed)
 
     fun resolve(text: (Int, List<Any>) -> String = { _, _ -> "" }): VehicleSettingsPageModel {
-        val entries = CouiVehicleSettingCatalog.visibleEntries.map { definition ->
+        val entries = CouiVehicleSettingCatalog.visibleEntries.filterNot {
+            it.visibilityRule == VehicleVisibilityRule.MeterBattery
+        }.map { definition ->
             val setting = definition.setting?.let { original ->
                 val spec = CouiVehicleSettingResolver.options(original, VehicleSettingsSnapshot(), text)
                 ResolvedVehicleSetting(

@@ -94,7 +94,9 @@ internal fun observeMeterHotspot(context: Context, enabled: Boolean): Network? {
     return hotspot
 }
 
-internal fun openMeterSocket(context: Context, owner: String, groupInterface: String, port: Int = 10086): Socket {
+internal fun openMeterSocket(
+    context: Context, owner: String, groupInterface: String, port: Int = 10086, expectedHotspot: Network? = null,
+): Socket {
     val address = InetAddress.getByName(METER_HOST)
     val socket = if (owner.isNotEmpty()) {
         if (owner != METER_HOST || groupInterface.isEmpty()) throw IOException("Unexpected group")
@@ -104,6 +106,7 @@ internal fun openMeterSocket(context: Context, owner: String, groupInterface: St
         Socket().apply { bind(InetSocketAddress(local.address, 0)) }
     } else {
         val network = meterHotspot(context) ?: throw IOException("No matching instrument hotspot")
+        if (expectedHotspot != null && network != expectedHotspot) throw IOException("Instrument hotspot changed")
         network.socketFactory.createSocket()
     }
     try { socket.connect(InetSocketAddress(address, port), 3000) }

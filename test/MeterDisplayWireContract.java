@@ -37,8 +37,8 @@ public final class MeterDisplayWireContract {
         return value.getBytes(StandardCharsets.ISO_8859_1);
     }
 
-    private static byte[] audioRequest(String slot, byte[] body) {
-        byte[] headers = bytes("POST /zeehomb-display/audio/" + slot + " HTTP/1.1\r\n"
+    private static byte[] httpRequest(String path, byte[] body) {
+        byte[] headers = bytes("POST /zeehomb-display/" + path + " HTTP/1.1\r\n"
             + "Host: 192.168.0.1:10086\r\nOrigin: https://lswlc33.github.io\r\nX-Zeehomb-Meter: 1\r\n"
             + "Connection: close\r\nContent-Length: " + body.length + "\r\n\r\n");
         byte[] request = Arrays.copyOf(headers, headers.length + body.length);
@@ -57,16 +57,16 @@ public final class MeterDisplayWireContract {
             s -> MeterDisplayWire.exchangeCard(s, "WS.2.02", new MeterDisplayWire.CardRequest('O', 45))).opacity() == 45, "Speed card opacity");
         String http = "HTTP/1.1 200 OK\r\n\r\n";
         String audio = "AE5I WS.2.02 AUDIO ";
-        check(exchange(audioRequest("read", new byte[0]), http + audio + "READY\n", s -> MeterDisplayWire.audioReady(s, "WS.2.02")), "Audio capability");
-        check(!exchange(audioRequest("read", new byte[0]), http + "AE5I WS.2.01 AUDIO READY\n", s -> MeterDisplayWire.audioReady(s, "WS.2.02")), "Ignore old version for audio");
+        check(exchange(httpRequest("audio/read", new byte[0]), http + audio + "READY\n", s -> MeterDisplayWire.audioReady(s, "WS.2.02")), "Audio capability");
+        check(!exchange(httpRequest("audio/read", new byte[0]), http + "AE5I WS.2.01 AUDIO READY\n", s -> MeterDisplayWire.audioReady(s, "WS.2.02")), "Ignore old version for audio");
         byte[] mp3 = bytes("ID3\u0004");
-        check(exchange(audioRequest("3", mp3), http + audio + "QUEUED 3\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3)), "Matching audio slot");
-        check(!exchange(audioRequest("3", mp3), http + audio + "REJECTED\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3)), "Queue rejection");
+        check(exchange(httpRequest("audio/3", mp3), http + audio + "QUEUED 3\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3)), "Matching audio slot");
+        check(!exchange(httpRequest("audio/3", mp3), http + audio + "REJECTED\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3)), "Queue rejection");
         try {
-            exchange(audioRequest("3", mp3), http + audio + "QUEUED 4\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3));
+            exchange(httpRequest("audio/3", mp3), http + audio + "QUEUED 4\n", s -> MeterDisplayWire.sendAudio(s, "WS.2.02", 3, mp3));
             throw new AssertionError("Mismatched audio slot accepted");
         } catch (IOException expected) { }
-        check(exchange(audioRequest("read", new byte[0]), http + "AE5I WS.2.03 AUDIO READY\n",
+        check(exchange(httpRequest("audio/read", new byte[0]), http + "AE5I WS.2.03 AUDIO READY\n",
             s -> MeterDisplayWire.audioReady(s, "WS.2.03")), "Audio retained on gesture firmware");
         var keys = new MeterDisplayWire.KeySettings(true, 1, 2, 3, 350, 800);
         check(exchange(bytes("\u00ac\u00edZHKEY1?\n"), "AE5I WS.2.03 KEY 112303500800\n",
@@ -91,6 +91,29 @@ public final class MeterDisplayWireContract {
             exchange(bytes("\u00ac\u00edZHKEY1?\n"), "AE5I WS.2.03 KEY 144403500800\n",
                 s -> MeterDisplayWire.exchangeKey(s, "WS.2.03", null));
             throw new AssertionError("Speed gesture accepted on WS.2.03");
+        } catch (IOException expected) { }
+        String battery = "AE5I WS.2.08 BATTERY ";
+        byte[] readBattery = httpRequest("battery/read", new byte[0]);
+        String setting = MeterDisplayWire.batterySetting(72, 120);
+        check(setting.equals("72120") && MeterDisplayWire.batterySetting(48, 1).equals("48001")
+            && MeterDisplayWire.batterySetting(60, 999).equals("60999"), "Encode nominal voltage and capacity");
+        check(exchange(readBattery, http + battery + "00000\n", s -> MeterDisplayWire.exchangeBattery(s, null)).oem(), "Battery capability and OEM read");
+        var savedBattery = exchange(httpRequest("battery/" + setting, new byte[0]), http + battery + "72120\n",
+            s -> MeterDisplayWire.exchangeBattery(s, setting));
+        check(savedBattery.version().equals("WS.2.08") && savedBattery.volts() == 72 && savedBattery.ampHours() == 120,
+            "Matching 72 V / 120 Ah report");
+        check(exchange(httpRequest("battery/00000", new byte[0]), http + battery + "00000\n",
+            s -> MeterDisplayWire.exchangeBattery(s, MeterDisplayWire.OEM_BATTERY)).oem(), "Restore factory estimate");
+        for (String bad : new String[] {"AE5I WS.2.07 0\n", battery + "84001\n", battery + "72000\n", battery + "72120"}) {
+            try {
+                exchange(readBattery, http + bad, s -> MeterDisplayWire.exchangeBattery(s, null));
+                throw new AssertionError("Unsupported or invalid battery report accepted");
+            } catch (IOException expected) { }
+        }
+        try {
+            exchange(httpRequest("battery/72120", new byte[0]), http + battery + "72119\n",
+                s -> MeterDisplayWire.exchangeBattery(s, setting));
+            throw new AssertionError("Mismatched capacity accepted");
         } catch (IOException expected) { }
         System.out.println("AE5i instrument wire checks passed");
     }

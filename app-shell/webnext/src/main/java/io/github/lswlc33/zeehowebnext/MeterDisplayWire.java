@@ -6,6 +6,8 @@ import java.io.InputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 final class MeterDisplayWire {
     static boolean supportsCards(String version) {
@@ -138,9 +140,43 @@ final class MeterDisplayWire {
         throw new IOException("Unrecognized audio reply");
     }
 
+    static final String OEM_BATTERY = "00000";
+    private static final Pattern BATTERY_REPLY = Pattern.compile("AE5I (WS\\.[0-9]+\\.[0-9]+) BATTERY ([0-9]{5})\n");
+
+    record Battery(String version, String encoded) {
+        boolean oem() { return encoded.equals(OEM_BATTERY); }
+        int volts() { return Integer.parseInt(encoded.substring(0, 2)); }
+        int ampHours() { return Integer.parseInt(encoded.substring(2)); }
+    }
+
+    static String batterySetting(int volts, int ampHours) {
+        if ((volts != 48 && volts != 60 && volts != 72) || ampHours < 1 || ampHours > 999) {
+            throw new IllegalArgumentException("Invalid battery voltage or capacity");
+        }
+        return String.format(Locale.ROOT, "%02d%03d", volts, ampHours);
+    }
+
+    private static boolean validBattery(String encoded) {
+        return OEM_BATTERY.equals(encoded) || encoded.matches("(48|60|72)[0-9]{3}") && !encoded.endsWith("000");
+    }
+
+    static Battery exchangeBattery(Socket socket, String requested) throws IOException {
+        if (requested != null && !validBattery(requested)) throw new IllegalArgumentException("Invalid battery setting");
+        String operation = requested == null ? "read" : requested;
+        var match = BATTERY_REPLY.matcher(http(socket, "battery/" + operation, new byte[0], 1800, true));
+        if (!match.matches() || !validBattery(match.group(2)) || requested != null && !requested.equals(match.group(2))) {
+            throw new IOException("Unrecognized battery reply");
+        }
+        return new Battery(match.group(1), match.group(2));
+    }
+
     private static String audio(Socket socket, String operation, byte[] body) throws IOException {
-        socket.setSoTimeout(12_000);
-        byte[] headers = ("POST /zeehomb-display/audio/" + operation + " HTTP/1.1\r\n"
+        return http(socket, "audio/" + operation, body, 12_000, false);
+    }
+
+    private static String http(Socket socket, String path, byte[] body, int timeoutMs, boolean limitTotalRead) throws IOException {
+        socket.setSoTimeout(timeoutMs);
+        byte[] headers = ("POST /zeehomb-display/" + path + " HTTP/1.1\r\n"
             + "Host: 192.168.0.1:10086\r\nOrigin: https://lswlc33.github.io\r\n"
             + "X-Zeehomb-Meter: 1\r\nConnection: close\r\nContent-Length: " + body.length + "\r\n\r\n")
             .getBytes(StandardCharsets.US_ASCII);
@@ -149,14 +185,21 @@ final class MeterDisplayWire {
         InputStream input = socket.getInputStream();
         ByteArrayOutputStream reply = new ByteArrayOutputStream();
         byte[] buffer = new byte[256];
-        int read;
-        while ((read = input.read(buffer)) != -1) {
-            if (reply.size() + read > 512) throw new IOException("Audio reply too large");
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (true) {
+            if (limitTotalRead) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) throw new IOException("Instrument reply timed out");
+                socket.setSoTimeout((int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
+            }
+            int read = input.read(buffer);
+            if (read == -1) break;
+            if (reply.size() + read > 512) throw new IOException("Instrument reply too large");
             reply.write(buffer, 0, read);
         }
         String value = new String(reply.toByteArray(), StandardCharsets.US_ASCII);
         int end = value.indexOf("\r\n\r\n");
-        if (end < 0 || !value.startsWith("HTTP/1.1 200 OK\r\n")) throw new IOException("Invalid audio reply");
+        if (end < 0 || !value.startsWith("HTTP/1.1 200 OK\r\n")) throw new IOException("Invalid instrument HTTP reply");
         return value.substring(end + 4);
     }
 }

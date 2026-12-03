@@ -41,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -169,6 +170,65 @@ fun CouiVehicleSettingsPage(
         if (status.isNotBlank() && !writing) snackbar.showSnackbar(status)
     }
     var reload by remember(vehicleIdentity) { mutableStateOf(0) }
+    val batteryHotspot = observeMeterHotspot(context, ae5iMeterVehicle(state))
+    val batteryLease = rememberCouiFeatureRequestScope(vehicleIdentity, batteryHotspot)
+    var meterBattery by remember(batteryLease) { mutableStateOf<MeterDisplayWire.Battery?>(null) }
+    var meterBatteryEdit by remember(batteryLease) { mutableStateOf<MeterDisplayWire.Battery?>(null) }
+    var savingMeterBattery by remember(batteryLease) { mutableStateOf(false) }
+    fun checkBatterySession() {
+        batteryLease.checkCurrent()
+        val current = repository.state.value
+        if (current.accountEpoch != state.accountEpoch || current.vehicleEpoch != state.vehicleEpoch ||
+            current.currentAccountId != accountId || current.selectedVin != vin ||
+            current.vehicle?.ownerAccountId != state.vehicle?.ownerAccountId || !ae5iMeterVehicle(current) ||
+            batteryHotspot == null || meterHotspot(context) != batteryHotspot) {
+            throw IOException("Instrument context changed")
+        }
+    }
+    fun exchangeBattery(setting: String? = null): MeterDisplayWire.Battery {
+        checkBatterySession()
+        return openMeterSocket(context, "", "", expectedHotspot = batteryHotspot).use {
+            checkBatterySession()
+            MeterDisplayWire.exchangeBattery(it, setting)
+        }.also { checkBatterySession() }
+    }
+    if (batteryHotspot != null) CouiPagePolling(15_000, identity = batteryLease) {
+        if (meterBattery == null && !savingMeterBattery) {
+            try {
+                meterBattery = withContext(Dispatchers.IO) { exchangeBattery() }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: IOException) { }
+        }
+    }
+    fun saveMeterBattery(setting: String) {
+        val expected = meterBatteryEdit ?: return
+        if (savingMeterBattery || expected != meterBattery) return
+        meterBatteryEdit = null
+        savingMeterBattery = true
+        status = ""
+        scope.launch {
+            try {
+                val (reply, message) = withContext(Dispatchers.IO) {
+                    val actual = exchangeBattery()
+                    if (actual != expected) actual to R.string.ae5i_battery_changed
+                    else {
+                        val saved = exchangeBattery(setting)
+                        if (saved.version() != actual.version()) throw IOException("Instrument version changed")
+                        saved to R.string.ae5i_battery_saved
+                    }
+                }
+                if (!batteryLease.isActive) return@launch
+                meterBattery = reply
+                status = context.getString(message)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: IOException) {
+                if (batteryLease.isActive) {
+                    meterBattery = null
+                    status = context.getString(R.string.ae5i_unconfirmed)
+                }
+            } finally { savingMeterBattery = false }
+        }
+    }
     // 折叠分组默认全收起：与原网页 viewSettings 一致（展开态只在内存，重进页面回到收起）。
     // 用 rememberSaveable 存展开的分组名：从「车机壁纸」等子页返回时（根 entry 会离开组合），
     // 展开状态仍能恢复，不再「一返回就全收起重来一遍」（用户反馈的返回体验差）。
@@ -277,7 +337,8 @@ fun CouiVehicleSettingsPage(
     var ckModeCombo by remember(context, localIdentity) { mutableStateOf(CkModeStore.isCombo(context, vin)) }
     var ckModeSaving by remember(localIdentity) { mutableStateOf(false) }
     fun settingSnapshot() = VehicleSettingsSnapshot(values, battery, capabilities, chargeOptions,
-        inductiveGeneration, speedReadValid, tireSettingsLoaded = tireSettings?.identity == localIdentity)
+        inductiveGeneration, speedReadValid, tireSettingsLoaded = tireSettings?.identity == localIdentity,
+        meterBatteryConfirmed = meterBattery != null && batteryLease.isActive)
     val lithiumReadings = CouiVehicleSettingResolver.hasLithiumReadings(settingSnapshot())
     val batterySummary = stringResource(R.string.cbt_live_summary,
         couiBatteryNativeNumber(battery, "voltage")?.let { couiHistoryNumber(it, 1) } ?: "—",
@@ -365,6 +426,11 @@ fun CouiVehicleSettingsPage(
         refreshing = pullRefreshing,
         onRefresh = onPullRefresh,
         overlays = {
+            CouiMeterBatteryEditor(
+                current = meterBatteryEdit,
+                onDismiss = { meterBatteryEdit = null },
+                onSave = ::saveMeterBattery,
+            )
             val seatEdit = seatDraft
             CouiSeatVisibilitySheet(
                 edit = seatEdit?.takeIf { it.identity == localIdentity },
@@ -609,6 +675,13 @@ fun CouiVehicleSettingsPage(
                                     val resolved = row.setting
                                     if (resolved == null) {
                                         when (definition.id) {
+                                            CouiVehicleSettingCatalog.meterBatteryId -> meterBattery?.let { current ->
+                                                ArrowPreference(title = stringResource(definition.title),
+                                                    summary = if (current.oem()) stringResource(R.string.ae5i_battery_oem)
+                                                        else stringResource(R.string.ae5i_battery_value, current.volts(), current.ampHours()),
+                                                    enabled = row.canOpen && !savingMeterBattery,
+                                                    onClick = { meterBatteryEdit = current })
+                                            }
                                             "local-seat-visibility" -> {
                                                 val mode = seatVisibility
                                                 ArrowPreference(title = stringResource(definition.title),
