@@ -108,7 +108,7 @@ import io.github.suqi8.coui.kmp.basic.ChipTabRow
 /*
  * 壁纸市场：原版 dashboard/public/js/app/media.js 的 openMarket / openMarketDetail 的 COUI 原生复刻。
  *
- * 市场是独立服务，默认 base = https://zeeho.wintsa123.top（与 MarketRoute.HOST 同一个域名），
+ * 市场是独立服务，默认地址由 MarketRoute.HOST 提供，
  * 可用 coui_ui 的 zeeho.wallmarket.url 覆盖（原版读 Store 的同名键）。只接受公网 HTTPS。
  *
  * 端点全部对照服务端实现 dashboard/services/wallpaper-market/worker.mjs + auth.mjs 核实：

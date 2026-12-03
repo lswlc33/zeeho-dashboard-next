@@ -643,7 +643,7 @@ private fun fetchAudioHidden(requestScope: CouiFeatureRequestScope): Set<String>
     requestScope.checkCurrent()
     var connection: HttpURLConnection? = null
     return try {
-        val base = "https://zeeho.wintsa123.top"
+        val base = "https://${MarketRoute.HOST}"
         connection = NetworkHttp.open(URL("$base/audio/hidden"), "audio_market_hidden")
         requestScope.attach(connection)
         connection.apply {

@@ -46,7 +46,7 @@ import javax.net.ssl.SSLSocketFactory;
 
 /** 纯 TCP 后台优选；只接管市场读取、无请求体的会话验证及预检，不改系统 DNS。 */
 final class MarketRoute implements AutoCloseable {
-    static final String HOST = "zeeho.wintsa123.top";
+    static final String HOST = "wallmarket-eo.wintsa123.top";
     private static final long TTL_MS = 30 * 60_000L, RETRY_MS = 60_000L;
     private static final int TIMEOUT_MS = 2500, MAX_IPS = 4;
     private static final Set<String> REQUEST_HEADERS = new HashSet<>(Arrays.asList(
@@ -92,7 +92,7 @@ final class MarketRoute implements AutoCloseable {
             synchronized (MarketRoute.this) {
                 if (closed) return;
                 try {
-                    prefs = context.getSharedPreferences("market_routes", Context.MODE_PRIVATE);
+                    prefs = context.getSharedPreferences("market_routes_" + HOST, Context.MODE_PRIVATE);
                     try { preference = prefs.getString("preference", "auto"); }
                     catch (ClassCastException invalidCache) { preference = "auto"; }
                     if (!"auto".equals(preference) && !"system".equals(preference) && publicAddress(preference) == null) preference = "auto";

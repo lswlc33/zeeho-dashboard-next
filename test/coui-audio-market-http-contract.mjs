@@ -27,6 +27,9 @@ const compiler = [jar('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.4.2
 const sourcePath = process.env.COUI_AUDIO_MARKET_SOURCE || path.join(root,
   'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiAudioMarketPage.kt');
 const source = readFileSync(sourcePath,'utf8');
+const marketRoute = readFileSync(path.join(path.dirname(sourcePath), 'MarketRoute.java'), 'utf8');
+const marketHost = marketRoute.match(/static final String HOST = "([a-z0-9.-]+)";/)?.[1];
+assert.ok(marketHost, 'Production market host missing');
 const start = source.indexOf('private object MarketAudioDownloader {');
 const end = source.indexOf('/** 时长格式化',start);
 assert.ok(start >= 0 && end > start,'Production audio network helper boundaries changed; inspect and update this harness.');
@@ -60,6 +63,7 @@ try {
     'import java.net.URI',
     'import java.net.URL',
     'import java.util.concurrent.CancellationException',
+    `internal object MarketRoute { const val HOST = "${marketHost}" }`,
     'internal object CouiAudioUpload { const val MAX_BYTES=200*1024; data class Picked(val bytes:ByteArray,val fileName:String,val mime:String,val sha256:String) }',
     'internal object CouiAudioTranscode { fun transcode(c:Context,p:CouiAudioUpload.Picked,max:Int):CouiAudioUpload.Picked? = p.copy(bytes=p.bytes.copyOf(max)) }',
     'internal fun ByteArray.sha256Hex():String = java.security.MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }',
