@@ -1,21 +1,7 @@
 name: iOS IPA · CI prerelease
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ios-shell/**
-      - app-shell/composeApp/**
-      - native-shared/**
-      - app-shell/build.gradle.kts
-      - app-shell/settings.gradle.kts
-      - app-shell/gradle.properties
-      - app-shell/gradle/**
-      - app-shell/gradlew*
-      - app-shell/webnext/build.gradle.kts
-      - app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/ApiClient.java
-      - tools/ci-build-ios.sh
-      - .github/workflows/build-ios.yml
+  workflow_dispatch:
   workflow_call:
     inputs:
       publish_release:
