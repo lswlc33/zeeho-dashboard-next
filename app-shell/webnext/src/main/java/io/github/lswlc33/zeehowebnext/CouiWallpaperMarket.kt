@@ -96,6 +96,7 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.max
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -232,10 +233,9 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
     }
     private val app = context.applicationContext
     private val responseCache = File(app.cacheDir, "wallpaper-market-api")
-    private val sessions = LinkedHashMap<String, String>()
-    private val expiries = HashMap<String, Long>()
-    /** 每个 (base, token) 对应的超管资格；由 /session 的 admin 字段决定。 */
-    private val admins = HashMap<String, Boolean>()
+    private data class Session(val ticket: String, val expiresAt: Long, val admin: Boolean)
+    private val sessions = LinkedHashMap<String, Session>()
+    private val sessionRefresh = ReentrantLock()
 
     /** 市场地址：内置默认值，可用 coui_ui 的 zeeho.wallmarket.url 覆盖。 */
     fun base(): String {
@@ -377,7 +377,7 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
     /** 当前 (base, token) 是否为超管（决定要不要画删除入口）。 */
     fun isAdmin(base: String, token: String): Boolean {
         val key = base + "\n" + token
-        return synchronized(sessions) { admins[key] == true }
+        return synchronized(sessions) { sessions[key]?.let { it.expiresAt > System.currentTimeMillis() && it.admin } == true }
     }
 
     private fun checkId(id: String): String = id.takeIf { it.matches(Regex(MARKET_ID)) } ?: throw MarketHalt(R.string.mk_err_request)
@@ -395,14 +395,15 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
             if (cached != null) { checkMutation(); return cached }
         }
         val ticket = session(base, token)
-        var reply = send(base, path, method, body, limit, ticket, null)
+        val reply = send(base, path, method, body, limit, ticket, null)
         // 401 = 服务端作废票据；只读请求重新核验一次，写操作绝不重放。
         var answered = reply
         if (reply.status == 401 && method == "GET") {
             checkMutation()
-            forget(base, token)
-            answered = send(base, path, method, body, limit, session(base, token), null)
-            if (answered.status == 401) forget(base, token)
+            forget(base, token, ticket)
+            val renewed = session(base, token)
+            answered = send(base, path, method, body, limit, renewed, null)
+            if (answered.status == 401) forget(base, token, renewed)
         }
         if (answered.status !in 200..299) throw MarketError(answered.status, marketServerError(answered.body))
         val json = runCatching { JSONObject(marketText(answered.body)) }.getOrElse { throw MarketError(answered.status) }
@@ -426,38 +427,45 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
         return json
     }
 
-    /** 会话票据：同一 (base, token) 缓存到 expiresAt，不足 30 秒余量就重新核验。 */
+    /** 会话票据不足 30 秒时重新核验，同一市场页面的并发请求共享核验结果。 */
     private fun session(base: String, token: String): String {
-        checkMutation()
         val key = base + "\n" + token
-        synchronized(sessions) {
-            val hit = sessions[key]
-            if (hit != null && (expiries[key] ?: 0L) > System.currentTimeMillis() + 30_000L) return hit
+        try {
+            sessionRefresh.lockInterruptibly()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CancellationException("STALE_WALLPAPER_MARKET")
         }
-        val reply = send(base, "/session", "POST", null, 64 * 1024, null, token)
-        if (reply.status !in 200..299) throw MarketError(reply.status, marketServerError(reply.body))
-        val json = runCatching { JSONObject(marketText(reply.body)) }.getOrNull()
-            ?: throw MarketError(reply.status)
-        val ticket = json.optString("token")
-        if (ticket.length !in 20..1024 || ticket.any { it.code < 33 || it.code > 126 }) throw MarketError(reply.status)
-        val expires = json.optLong("expiresAt", 0L).takeIf { it > System.currentTimeMillis() + 30_000L }
-            ?: (System.currentTimeMillis() + MARKET_SESSION_TTL_MS)
-        checkMutation()
-        synchronized(sessions) {
+        try {
             checkMutation()
-            if (sessions.size >= 8) {
-                val oldest = sessions.keys.firstOrNull()
-                if (oldest != null) { sessions.remove(oldest); expiries.remove(oldest) }
+            synchronized(sessions) {
+                val hit = sessions[key]
+                if (hit != null && hit.expiresAt > System.currentTimeMillis() + 30_000L) return hit.ticket
             }
-            sessions[key] = ticket
-            admins[key] = json.optBoolean("admin", false)
-            expiries[key] = expires
+            val reply = send(base, "/session", "POST", null, 64 * 1024, null, token)
+            if (reply.status !in 200..299) throw MarketError(reply.status, marketServerError(reply.body))
+            val json = runCatching { JSONObject(marketText(reply.body)) }.getOrNull()
+                ?: throw MarketError(reply.status)
+            val ticket = json.optString("token")
+            if (ticket.length !in 20..1024 || ticket.any { it.code < 33 || it.code > 126 }) throw MarketError(reply.status)
+            val expires = json.optLong("expiresAt", 0L).takeIf { it > System.currentTimeMillis() + 30_000L }
+                ?: (System.currentTimeMillis() + MARKET_SESSION_TTL_MS)
+            synchronized(sessions) {
+                checkMutation()
+                if (sessions.size >= 8) sessions.remove(sessions.keys.first())
+                sessions[key] = Session(ticket, expires, json.optBoolean("admin", false))
+            }
+            return ticket
+        } finally {
+            sessionRefresh.unlock()
         }
-        return ticket
     }
 
-    private fun forget(base: String, token: String) {
-        synchronized(sessions) { expiries.remove(base + "\n" + token); sessions.remove(base + "\n" + token) }
+    private fun forget(base: String, token: String, rejected: String) {
+        val key = base + "\n" + token
+        synchronized(sessions) {
+            if (sessions[key]?.ticket == rejected) sessions.remove(key)
+        }
     }
 
     private class Reply(val status: Int, val body: ByteArray)
@@ -537,7 +545,7 @@ private class MarketApi(context: Context, private val requestScope: CouiFeatureR
                     output.write(buffer, 0, count)
                 }
             }
-            if (status == 401) forget(base, token)
+            if (status == 401) forget(base, token, ticket)
             checkMutation()
             return Reply(status, output.toByteArray())
         } catch (failure: MarketError) {
@@ -1116,6 +1124,13 @@ internal fun CouiWallpaperMarketTab(
     val account = state.account
     val token = account?.token.orEmpty()
     val identity = if (state.demo) "" else account?.let { "${it.id}|${it.userid}|${it.token}" }.orEmpty()
+    val marketHost = runCatching { URL(api.base()).host }.getOrNull()
+    val thumbnailAccount = remember(identity) {
+        identity.takeIf(String::isNotBlank)?.let {
+            MessageDigest.getInstance("SHA-256").digest(it.toByteArray(StandardCharsets.UTF_8))
+                .joinToString("") { byte -> "%02x".format(Locale.ROOT, byte) }
+        }
+    }
 
     var nativePending by remember { mutableStateOf<MarketTransfer?>(null) }
     val localSlot = remember(vehicleIdentity) { (java.security.SecureRandom().nextInt(10) + 1).toString() }
@@ -1838,6 +1853,7 @@ internal fun CouiWallpaperMarketTab(
                         MarketCard(
                             requestScope = pageRequests,
                             item = entry,
+                            thumbnailKey = marketThumbnailKey(entry.thumbnail, marketHost, thumbnailAccount),
                             downloads = marketCountText(context, entry.downloads),
                             favorites = marketCountText(context, entry.favorites),
                             dislikes = marketCountText(context, entry.dislikes),
@@ -1885,6 +1901,7 @@ private fun MarketMenuButton(text: String, enabled: Boolean = true, onClick: () 
 @Composable
 private fun MarketCard(
     item: MarketItem,
+    thumbnailKey: String,
     requestScope: CouiFeatureRequestScope,
     downloads: String,
     favorites: String,
@@ -1911,7 +1928,7 @@ private fun MarketCard(
                 .clip(RoundedCornerShape(10.dp))
                 .background(COUITheme.colorScheme.backgroundWithCard),
             contentAlignment = Alignment.Center,
-        ) { MarketThumb(url = item.thumbnail, requestScope = requestScope, modifier = Modifier.fillMaxSize()) }
+        ) { MarketThumb(url = item.thumbnail, requestScope = requestScope, modifier = Modifier.fillMaxSize(), cacheKey = thumbnailKey) }
         Text(item.name, style = COUITheme.textStyles.bodyS, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MarketStat(COUIIcons.Download, downloads)
@@ -1954,6 +1971,17 @@ private fun MarketInstrumentPreview(item: MarketItem, requestScope: CouiFeatureR
         speed = { slot -> MarketThumb(speedUrl, slot, description = stringResource(R.string.cw_speed_area), requestScope = requestScope) })
 }
 
+private val marketThumbnailPath = Regex("/wallpapers/[a-f0-9]{64}/thumb\\.webp")
+private val marketThumbnailQuery = Regex("ticket=[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}&v=([a-f0-9]{64})")
+
+private fun marketThumbnailKey(url: String, host: String?, account: String?): String {
+    if (host == null || account == null) return url
+    val source = VehicleAssetUrls.parse(url) ?: return url
+    if (!source.host.equals(host, ignoreCase = true) || !marketThumbnailPath.matches(source.rawPath)) return url
+    val version = marketThumbnailQuery.matchEntire(source.rawQuery.orEmpty())?.groupValues?.get(1) ?: return url
+    return "wallpaper-thumb\n$account\n${host.lowercase(Locale.ROOT)}\n${source.rawPath}\n$version"
+}
+
 /** 缩略图与预览共用应用级图片缓存。 */
 @Composable
 private fun MarketThumb(
@@ -1961,17 +1989,18 @@ private fun MarketThumb(
     modifier: Modifier = Modifier,
     description: String? = null,
     requestScope: CouiFeatureRequestScope,
+    cacheKey: String = url,
 ) {
     val context = LocalContext.current
-    var bitmap by remember(url) { mutableStateOf(HomeVehicleImageCache.peek(url)) }
-    var failed by remember(url) { mutableStateOf(false) }
-    LaunchedEffect(url, requestScope) {
+    var bitmap by remember(cacheKey) { mutableStateOf(HomeVehicleImageCache.peek(url, cacheKey)) }
+    var failed by remember(url, cacheKey) { mutableStateOf(false) }
+    LaunchedEffect(url, cacheKey, requestScope) {
         if (url.isBlank()) { failed = true; return@LaunchedEffect }
         if (bitmap == null) {
             val loaded = try {
                 withContext(Dispatchers.IO) {
                     requestScope.checkCurrent()
-                    HomeVehicleImageCache.load(context, url).also { requestScope.checkCurrent() }
+                    HomeVehicleImageCache.load(context, url, cacheKey).also { requestScope.checkCurrent() }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { requestScope.checkCurrent(); null }

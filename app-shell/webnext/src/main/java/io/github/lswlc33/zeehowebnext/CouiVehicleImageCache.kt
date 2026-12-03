@@ -39,17 +39,18 @@ internal object HomeVehicleImageCache {
     private val failureLock = Any()
     private val failures = LinkedHashMap<String, Long>(16, 0.75f, true)
 
-    fun peek(url: String): Bitmap? = remembered(RemoteKey(url))
+    fun peek(url: String, identity: String = url): Bitmap? = remembered(RemoteKey(identity))
 
     fun peekAvatar(url: String): Bitmap? = remembered(RemoteKey(url, avatar = true), AVATAR_MAX_AGE_MS)
 
-    suspend fun loadAvatar(context: Context, raw: String): Bitmap? = loadRemoteImage(context, raw, avatar = true)
+    suspend fun loadAvatar(context: Context, raw: String): Bitmap? = loadRemoteImage(context, raw, raw, avatar = true)
 
-    suspend fun load(context: Context, raw: String): Bitmap? = loadRemoteImage(context, raw, avatar = false)
+    suspend fun load(context: Context, raw: String, identity: String = raw): Bitmap? =
+        loadRemoteImage(context, raw, identity, avatar = false)
 
-    private suspend fun loadRemoteImage(context: Context, raw: String, avatar: Boolean): Bitmap? {
+    private suspend fun loadRemoteImage(context: Context, raw: String, identity: String, avatar: Boolean): Bitmap? {
         if (raw.isBlank()) return null
-        val key = RemoteKey(raw, avatar)
+        val key = RemoteKey(identity, avatar)
         val maxAge = if (avatar) AVATAR_MAX_AGE_MS else Long.MAX_VALUE
         remembered(key, maxAge)?.let { return it }
         return withContext(Dispatchers.IO) {
@@ -63,7 +64,7 @@ internal object HomeVehicleImageCache {
                             context.applicationContext, raw, CouiVehicleAssetCache.Kind.Image, null,
                         )) return@withKey null
                     currentCoroutineContext().ensureActive()
-                    val bitmap = loadRemote(context.applicationContext, raw)
+                    val bitmap = loadRemote(context.applicationContext, raw, identity)
                     currentCoroutineContext().ensureActive()
                     if (bitmap != null) {
                         remember(key, bitmap)
@@ -124,19 +125,19 @@ internal object HomeVehicleImageCache {
         }
     }
 
-    private suspend fun loadRemote(context: Context, raw: String): Bitmap? {
+    private suspend fun loadRemote(context: Context, raw: String, identity: String): Bitmap? {
         // file() checks disk before downloading. No global image lock spans this synchronous IO.
         repeat(2) {
             currentCoroutineContext().ensureActive()
             val file = runInterruptible(Dispatchers.IO) {
-                CouiVehicleAssetCache.file(context, raw, CouiVehicleAssetCache.Kind.Image)
+                CouiVehicleAssetCache.file(context, raw, CouiVehicleAssetCache.Kind.Image, identity = identity)
             } ?: return null
             currentCoroutineContext().ensureActive()
             decodeFile(file, MAX_IMAGE_BYTES)?.let { return it }
             currentCoroutineContext().ensureActive()
             // Only the owning file cache may unlink a managed generation. Retry once after a
             // complete file is rejected by Android's decoder; never spin on a broken endpoint.
-            if (!CouiVehicleAssetCache.invalidate(context, raw, CouiVehicleAssetCache.Kind.Image, file)) return null
+            if (!CouiVehicleAssetCache.invalidate(context, raw, CouiVehicleAssetCache.Kind.Image, file, identity)) return null
         }
         return null
     }

@@ -148,12 +148,12 @@ internal object CouiVehicleAssetCache {
     val requests = ConcurrentHashMap<String, AtomicInteger>()
     val invalidations = ConcurrentHashMap<String, AtomicInteger>()
     @Volatile var provider: (String) -> File? = { null }
-    fun file(context: Context, url: String, kind: Kind): File? {
+    fun file(context: Context, url: String, kind: Kind, identity: String = url): File? {
         check(kind == Kind.Image)
         requests.computeIfAbsent(url) { AtomicInteger() }.incrementAndGet()
         return provider(url)?.also { it.setLastModified(System.currentTimeMillis()) } // 真实磁盘缓存每次命中会刷新 LRU。
     }
-    fun invalidate(context: Context, url: String, kind: Kind, expectedFile: File?): Boolean {
+    fun invalidate(context: Context, url: String, kind: Kind, expectedFile: File?, identity: String = url): Boolean {
         invalidations.computeIfAbsent(url) { AtomicInteger() }.incrementAndGet()
         return true
     }

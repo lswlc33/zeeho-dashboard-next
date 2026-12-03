@@ -34,8 +34,8 @@ internal object CouiVehicleAssetCache {
         { work -> Thread(work, "vehicle-asset-download").apply { isDaemon = true } })
         .apply { allowCoreThreadTimeOut(true) }
 
-    fun file(context: Context, rawUrl: String, kind: Kind, timeoutMillis: Long = 120_000L): File? =
-        withDeadline(timeoutMillis) { store(context).file(rawUrl, VehicleAssetKind.valueOf(kind.name)) }
+    fun file(context: Context, rawUrl: String, kind: Kind, timeoutMillis: Long = 120_000L, identity: String = rawUrl): File? =
+        withDeadline(timeoutMillis) { store(context).file(rawUrl, VehicleAssetKind.valueOf(kind.name), identity) }
 
     /** Includes queue time, DNS, headers and body. At most four fetches run at once. */
     internal fun withDeadline(timeoutMillis: Long, work: () -> File?): File? {
@@ -54,8 +54,8 @@ internal object CouiVehicleAssetCache {
     }
 
     /** Managed decoder rejection. Does not delete an in-flight generation. */
-    fun invalidate(context: Context, rawUrl: String, kind: Kind, expectedFile: File? = null): Boolean = try {
-        store(context).invalidate(rawUrl, VehicleAssetKind.valueOf(kind.name), expectedFile)
+    fun invalidate(context: Context, rawUrl: String, kind: Kind, expectedFile: File? = null, identity: String = rawUrl): Boolean = try {
+        store(context).invalidate(rawUrl, VehicleAssetKind.valueOf(kind.name), expectedFile, identity)
     } catch (_: Exception) { false }
 
     private fun store(context: Context): VehicleAssetDiskCache {

@@ -148,12 +148,12 @@ internal object CouiVehicleAssetCache {
     val requests = ConcurrentHashMap<String, AtomicInteger>()
     val invalidations = ConcurrentHashMap<String, AtomicInteger>()
     @Volatile var provider: (String) -> File? = { null }
-    fun file(context: Context, url: String, kind: Kind): File? {
+    fun file(context: Context, url: String, kind: Kind, identity: String = url): File? {
         check(kind == Kind.Image)
         requests.computeIfAbsent(url) { AtomicInteger() }.incrementAndGet()
         return provider(url)
     }
-    fun invalidate(context: Context, url: String, kind: Kind, expectedFile: File?): Boolean {
+    fun invalidate(context: Context, url: String, kind: Kind, expectedFile: File?, identity: String = url): Boolean {
         invalidations.computeIfAbsent(url) { AtomicInteger() }.incrementAndGet()
         return true
     }
@@ -198,8 +198,18 @@ fun main() = runBlocking {
         verify(shared != null, "shared decode succeeds")
         verify(siblings.awaitAll().all { it === shared }, "same URL returns one decoded identity")
         verify(CouiVehicleAssetCache.calls(same) == 1, "same URL fetch/decode is merged")
+
         verify(HomeVehicleImageCache.peek(same) === shared, "memory peek")
         verify(GraphicsFixture.pixels[good.path]?.get() == 1, "same URL pixel decode occurs once")
+        val alias = "market-thumbnail-account-version"
+        val firstTicket = same + "?ticket=one"
+        val renewedTicket = same + "?ticket=two"
+        val marketBitmap = HomeVehicleImageCache.load(context, firstTicket, alias)
+        verify(marketBitmap != null && HomeVehicleImageCache.load(context, renewedTicket, alias) === marketBitmap
+            && CouiVehicleAssetCache.calls(firstTicket) == 1 && CouiVehicleAssetCache.calls(renewedTicket) == 0,
+            "thumbnail decode reused after ticket renewal")
+        verify(HomeVehicleImageCache.peek(renewedTicket, alias + "-other-account") == null,
+            "thumbnail memory cache scoped by caller identity")
 
         val both = CountDownLatch(2)
         val parallelRelease = CountDownLatch(1)

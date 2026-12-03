@@ -41,13 +41,13 @@ internal class VehicleAssetDiskCache(
     private val root = directory.canonicalFile
     private val state = states.getOrPut(root.path) { State() }
 
-    fun file(rawUrl: String, kind: VehicleAssetKind): File? = access(rawUrl, kind, true)
-    fun cached(rawUrl: String, kind: VehicleAssetKind): File? = access(rawUrl, kind, false)
+    fun file(rawUrl: String, kind: VehicleAssetKind, identity: String = rawUrl): File? = access(rawUrl, kind, true, identity)
+    fun cached(rawUrl: String, kind: VehicleAssetKind): File? = access(rawUrl, kind, false, rawUrl)
 
     /** Explicit decoder rejection; never delete a newer in-flight generation or an unrelated path. */
-    fun invalidate(rawUrl: String, kind: VehicleAssetKind, expectedFile: File?): Boolean {
+    fun invalidate(rawUrl: String, kind: VehicleAssetKind, expectedFile: File?, identity: String = rawUrl): Boolean {
         if (VehicleAssetUrls.parse(rawUrl) == null) return false
-        val key = sha256(rawUrl.toByteArray())
+        val key = sha256(identity.toByteArray(Charsets.UTF_8))
         val target = File(root, "$key.asset")
         if (expectedFile != null && expectedFile.canonicalFile != target) return false
         val flight = Flight(true)
@@ -69,9 +69,9 @@ internal class VehicleAssetDiskCache(
         }
     }
 
-    private fun access(raw: String, kind: VehicleAssetKind, download: Boolean): File? {
+    private fun access(raw: String, kind: VehicleAssetKind, download: Boolean, identity: String): File? {
         if (VehicleAssetUrls.parse(raw) == null) return null
-        val key = sha256(raw.toByteArray(Charsets.UTF_8))
+        val key = sha256(identity.toByteArray(Charsets.UTF_8))
         val mine = Flight(false)
         val previous = synchronized(state) {
             state.flights[key] ?: run { state.flights[key] = mine; null }
@@ -79,7 +79,7 @@ internal class VehicleAssetDiskCache(
         if (previous != null) {
             if (!download) return null
             return try {
-                if (previous.done.get(120, TimeUnit.SECONDS) || previous.maintenance) access(raw, kind, download) else null
+                if (previous.done.get(120, TimeUnit.SECONDS) || previous.maintenance) access(raw, kind, download, identity) else null
             } catch (_: InterruptedException) { Thread.currentThread().interrupt(); null }
             catch (_: Exception) { null }
         }

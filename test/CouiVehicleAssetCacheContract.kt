@@ -51,6 +51,16 @@ fun main(args: Array<String>) {
         check(!core.invalidate(imageUrl,VehicleAssetKind.Image,File(root,"unrelated")))
         check(core.invalidate(imageUrl,VehicleAssetKind.Image,first) && !first.exists())
         check(core.file(imageUrl,VehicleAssetKind.Image) != null && calls.get() == 2)
+        val thumbnailRoot = folder()
+        val signed = "https://images.example.com/thumb.webp?ticket=first"
+        val renewed = signed.replace("first", "renewed")
+        val fetched = mutableListOf<String>()
+        val thumbnails = VehicleAssetDiskCache(thumbnailRoot, { fetched.add(it); response() })
+        val thumbnail = checkNotNull(thumbnails.file(signed, VehicleAssetKind.Image, "account1/version1"))
+        check(thumbnails.file(renewed, VehicleAssetKind.Image, "account1/version1") == thumbnail)
+        check(thumbnails.file(renewed, VehicleAssetKind.Image, "account2/version1") != thumbnail)
+        check(fetched == listOf(signed, renewed))
+        check(thumbnails.invalidate(renewed, VehicleAssetKind.Image, thumbnail, "account1/version1") && !thumbnail.exists())
         // Same-size local corruption must fail SHA-256, then one fresh request repairs it.
         first.writeBytes(png.clone().also { it[35] = (it[35].toInt() xor 1).toByte() })
         check(core.cached(imageUrl,VehicleAssetKind.Image) == null && !first.exists())
