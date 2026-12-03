@@ -1,0 +1,14 @@
+name: Android APK · Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    uses: ./.github/workflows/build-android.yml
+    with:
+      publish_release: true
+    secrets: inherit

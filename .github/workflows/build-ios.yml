@@ -1,16 +1,41 @@
-name: Build unsigned iOS IPA
+name: iOS IPA · CI prerelease
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ios-shell/**
+      - app-shell/composeApp/**
+      - native-shared/**
+      - app-shell/build.gradle.kts
+      - app-shell/settings.gradle.kts
+      - app-shell/gradle.properties
+      - app-shell/gradle/**
+      - app-shell/gradlew*
+      - app-shell/webnext/build.gradle.kts
+      - app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/ApiClient.java
+      - tools/ci-build-ios.sh
+      - .github/workflows/build-ios.yml
+  workflow_call:
+    inputs:
+      publish_release:
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+
+concurrency:
+  group: ios-unsigned-${{ inputs.publish_release && 'release' || 'prerelease' }}-${{ github.ref }}
+  cancel-in-progress: ${{ !inputs.publish_release }}
 
 jobs:
   build-ios:
     name: Release iphoneos (unsigned)
     runs-on: macos-15
     timeout-minutes: 90
+    env:
+      RELEASE_CHANNEL: ${{ inputs.publish_release && 'release' || 'prerelease' }}
     defaults:
       run:
         shell: bash
@@ -44,16 +69,18 @@ jobs:
         id: build
         run: bash tools/ci-build-ios.sh
 
-      - name: Publish isolated source-repository prerelease
+      - name: Publish source-repository ${{ env.RELEASE_CHANNEL }}
         env:
           GH_TOKEN: ${{ github.token }}
           IPA_PATH: ${{ steps.build.outputs.ipa_path }}
         run: |
           set -euo pipefail
-          tag="ios-unsigned-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          tag="ios-unsigned-${RELEASE_CHANNEL}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          flags=(--latest=false)
+          if [[ "$RELEASE_CHANNEL" == prerelease ]]; then flags+=(--prerelease); fi
           notes="$RUNNER_TEMP/ios-unsigned-notes.txt"
           printf '%s\n' \
-            "Unsigned Release/iphoneos build of ${GITHUB_SHA}." \
+            "Unsigned iOS ${RELEASE_CHANNEL} · Release/iphoneos build of ${GITHUB_SHA}." \
             'No Apple signing certificate or provisioning profile is included.' \
             'This IPA must be signed separately before installation; device behavior is unverified.' \
             "Workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
@@ -61,7 +88,6 @@ jobs:
           gh release create "$tag" "$IPA_PATH" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "iOS unsigned ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --title "iOS unsigned · ${RELEASE_CHANNEL} · ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --notes-file "$notes" \
-            --prerelease \
-            --latest=false
+            "${flags[@]}"

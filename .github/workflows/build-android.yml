@@ -1,24 +1,34 @@
-name: Android APK
+name: Android APK · CI prerelease
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - app-shell/**
+      - native-shared/**
+      - .github/workflows/build-android.yml
+  workflow_call:
+    inputs:
+      publish_release:
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-apk-${{ github.ref }}
-  cancel-in-progress: true
+  group: android-apk-${{ inputs.publish_release && 'release' || 'prerelease' }}-${{ github.ref }}
+  cancel-in-progress: ${{ !inputs.publish_release }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      RELEASE_CHANNEL: ${{ inputs.publish_release && 'release' || 'prerelease' }}
       AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
       AMAP_APP_IDENTITY: ${{ secrets.AMAP_APP_IDENTITY }}
       AMAP_PACKAGE_NAME: ${{ vars.AMAP_PACKAGE_NAME }}
-      ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -34,6 +44,8 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          printf 'ANDROID_KEYSTORE_FILE=%s\n' "$ANDROID_KEYSTORE_FILE" >> "$GITHUB_ENV"
           for name in AMAP_API_KEY AMAP_APP_IDENTITY AMAP_PACKAGE_NAME ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [[ -z "${!name}" ]]; then echo "Missing build setting: $name" >&2; exit 1; fi
           done
@@ -42,15 +54,17 @@ jobs:
           sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' > /dev/null
       - name: Build signed Release APK
         run: bash app-shell/gradlew -p app-shell :webnext:assembleRelease --console=plain --no-configuration-cache --no-build-cache -x :webnext:lintVitalRelease
-      - name: Verify and upload prerelease
+      - name: Verify and upload release asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           apk=app-shell/webnext/build/outputs/apk/release/webnext-release.apk
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
-          tag="android-apk-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" "$apk#Android APK" --target "$GITHUB_SHA" --title "Android APK · ${GITHUB_SHA:0:7}" --notes "Signed Release APK from this commit." --prerelease --latest=false
+          tag="android-apk-${RELEASE_CHANNEL}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          flags=(--latest=false)
+          if [[ "$RELEASE_CHANNEL" == prerelease ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" "$apk#Android APK" --target "$GITHUB_SHA" --title "Android APK · ${RELEASE_CHANNEL} · ${GITHUB_SHA:0:7}" --notes "Signed Release APK from this commit." "${flags[@]}"
       - name: Remove temporary signing file
         if: always()
-        run: rm -f -- "$ANDROID_KEYSTORE_FILE"
+        run: if [[ -n "${ANDROID_KEYSTORE_FILE:-}" ]]; then rm -f -- "$ANDROID_KEYSTORE_FILE"; fi

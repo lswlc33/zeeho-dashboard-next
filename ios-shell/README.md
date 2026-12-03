@@ -86,7 +86,7 @@ Compose Gradle plugin 1.11.1 的 `IosResourcesKt` 自动将 iOS 资源同步挂�
 
 ## CI 与验证
 
-[构建与配置](../docs/构建与配置.md) 统一说明私有环境与工作流。[iOS unsigned IPA 工作流](../.github/workflows/build-ios.yml) 在 macOS 手动构建 Release arm64 真机架构，并将独立 unsigned IPA 上传本仓库 prerelease；它不使用 Apple 证书，不上传 App Store，也不更改正式分发通道。未签名产物需要有效证书、描述文件和正确的共享组授权重签，不能直接安装。
+[构建与配置](../docs/构建与配置.md) 统一说明私有环境与四个工作流。[iOS 自动预发布](../.github/workflows/build-ios.yml) 在相关源码推送到 `main` 时构建，[iOS 手动发布](../.github/workflows/release-ios.yml) 由 Actions 的 Run workflow 启动。两者复用一次 macOS Release arm64 构建，分别上传本仓库 prerelease 或普通 Release；都不使用 Apple 证书、不上传 App Store、不更改旧正式分发通道。unsigned IPA 需要有效证书、描述文件和正确的共享组授权重签，不能直接安装。
 
 本地打包入口：
 

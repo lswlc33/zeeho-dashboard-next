@@ -27,6 +27,6 @@ Run checks relevant to changed behavior, using the matching scripts in `test/` a
 
 ## Delivery
 
-The version source is `app-shell/gradle.properties`. Ordinary source or documentation work does not increase it. The two manual GitHub workflows create independent prereleases in this repository; they do not update the stable distribution channel. Stable Android publication uses the existing version reservation and release tools and needs explicit authorization. Do not change other applications' release assets.
+The version source is `app-shell/gradle.properties`. Ordinary source or documentation work does not increase it. Four GitHub workflows provide Android/iOS automatic CI prereleases on relevant main-branch pushes and manual regular releases. Each platform shares one build implementation. All assets stay in this repository; these workflows do not update the separate stable distribution channel. Stable Android publication uses the existing version reservation and release tools and needs explicit authorization. Do not change other applications' release assets.
 
 Before finishing, inspect the diff, verify no secret or unintended generated output is staged, and summarize validation limits. Commit, push, and publication follow the current user's authorization.
