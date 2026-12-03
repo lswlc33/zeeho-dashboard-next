@@ -137,10 +137,12 @@ assert.equal(nativePhase.shellScript,'/bin/bash "$SRCROOT/scripts/embed-framewor
 const embedExtensions=target.buildPhases.map(id=>objects[id]).filter(item=>item.isa==='PBXCopyFilesBuildPhase');
 assert.equal(embedExtensions.length,1); assert.equal(embedExtensions[0].dstSubfolderSpec,'13');
 assert.deepEqual(embedExtensions[0].files.map(id=>objects[objects[id].fileRef].path),['ZeehoCouiWidgets.appex'],'Embed only the real Widget extension, never static frameworks');
-function groupFiles(id,parent) { const group=objects[id], directory=path.join(parent,group.path??''); for(const childId of group.children??[]) { const child=objects[childId]; if(child.isa==='PBXGroup') groupFiles(childId,directory); else if(child.sourceTree!=='BUILT_PRODUCTS_DIR') assert.ok(statSync(path.join(directory,child.path)).isFile(),'Missing Xcode source '+child.path); } }
+function groupFiles(id,parent) { const group=objects[id], directory=path.join(parent,group.path??''); for(const childId of group.children??[]) { const child=objects[childId]; if(child.isa==='PBXGroup') groupFiles(childId,directory); else if(child.sourceTree!=='BUILT_PRODUCTS_DIR') { const file=statSync(path.join(directory,child.path)); assert.ok(child.lastKnownFileType==='folder.assetcatalog' ? file.isDirectory() : file.isFile(),'Missing Xcode source '+child.path); } } }
 groupFiles(projectObject.mainGroup,path.join(root,ios));
 const bundled=target.buildPhases.filter(id=>objects[id].isa==='PBXResourcesBuildPhase').flatMap(id=>objects[id].files).map(id=>objects[objects[id].fileRef].path);
 assert.ok(bundled.includes('PrivacyInfo.xcprivacy'));
+const icons=spawnSync('python3',['-S','tools/ios-app-icons.py','--self-test'],{cwd:root,encoding:'utf8'});
+assert.ifError(icons.error); assert.equal(icons.status,0,icons.stderr || icons.stdout);
 const schemeDir=path.join(root,ios,'ZeehoCouiApp.xcodeproj/xcshareddata/xcschemes');
 assert.deepEqual(readdirSync(schemeDir).filter(name=>name.endsWith('.xcscheme')),['ZeehoCouiApp.xcscheme']);
 const scheme=xml(read(ios+'ZeehoCouiApp.xcodeproj/xcshareddata/xcschemes/ZeehoCouiApp.xcscheme'));
