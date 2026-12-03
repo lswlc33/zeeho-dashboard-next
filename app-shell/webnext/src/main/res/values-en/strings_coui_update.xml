@@ -24,7 +24,7 @@
     <string name="cuu_title">Check for updates</string>
     <string name="cuu_current">Installed version</string>
     <string name="cuu_check">Check now</string>
-    <string name="cuu_checking">Checking…</string>
+    <string name="cuu_checking">Checking</string>
     <string name="cuu_latest">You are up to date</string>
     <string name="cuu_available">Version %1$s is available</string>
     <string name="cuu_failed">Could not check. Try again later.</string>
