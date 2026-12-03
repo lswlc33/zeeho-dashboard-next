@@ -5,7 +5,8 @@ internal data class CouiMallNavigation(val entries: List<CouiMallDestination> = 
     init { require(entries.isNotEmpty() && entries.first().screen == CouiMallScreen.Browse) }
     val current: CouiMallDestination get() = entries.last()
     fun push(screen: CouiMallScreen, productId: String = ""): CouiMallNavigation {
-        require(screen != CouiMallScreen.Detail || productId.matches(Regex("[A-Za-z0-9_-]{1,128}")))
+        // Both detail screens address a row by its service id, so neither may be opened without one.
+        require(screen !in setOf(CouiMallScreen.Detail, CouiMallScreen.OrderDetail) || productId.matches(Regex("[A-Za-z0-9_-]{1,128}")))
         val next = CouiMallDestination(screen, productId)
         return if (next == current) this else copy(entries = entries + next)
     }

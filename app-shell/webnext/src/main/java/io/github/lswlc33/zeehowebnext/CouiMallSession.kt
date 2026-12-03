@@ -174,6 +174,24 @@ internal class CouiMallSession(private val repository: CouiRepository, val ident
             "mall_cart_quantity", body = body)
         readCart()
     }
+    /** Cart rows are re-specified in a bottom sheet, so the SKU list of one product is read on demand. */
+    var cartEdit by mutableStateOf<CouiMallDetail?>(null); private set
+    fun editCartLine(row: CouiMallCartLine) = run { cartEdit = null; cartEdit = readDetail(row.product.id) }
+    /** Quantity and SKU move together: the captured cart write carries uuid + skuId + quantity. */
+    fun cartLine(row: CouiMallCartLine, skuId: String, value: Int) = run {
+        requireWritable()
+        val before = CouiMallContract.cart(request("mall_cart").data)
+        val current = before.singleOrNull { it.id == row.id && it.skuId == row.skuId && it.product.id == row.product.id }
+            ?: throw CouiMallFailure("STALE")
+        val fresh = readDetail(current.product.id)
+        val sku = fresh.skus.singleOrNull { it.id == skuId } ?: throw CouiMallFailure("STOCK")
+        if (fresh.saleFlag != "1" || fresh.maximum(sku)?.let { value <= it } != true) throw CouiMallFailure("STOCK")
+        val body = CouiMallContract.quantity(current, skuId, value)
+        if (current.skuId != skuId || current.quantity != value) mutate("cart",
+            "cart:" + cartFingerprint(before.map { if (it.id == current.id) it.copy(skuId = skuId, quantity = value) else it }),
+            "mall_cart_quantity", body = body)
+        readCart()
+    }
     fun removeCart(rows: List<CouiMallCartLine>) = run {
         requireWritable()
         val before = CouiMallContract.cart(request("mall_cart").data)
@@ -291,5 +309,30 @@ internal class CouiMallSession(private val repository: CouiRepository, val ident
             throw CouiMallFailure("MALFORMED")
         ledger = rows
         ledgerPage = 1; ledgerMore = false
+    }
+    // Order browsing is read-only: no journal entry, no write uncertainty, and a stale tab simply reloads.
+    var orderList by mutableStateOf<List<CouiMallOrder>?>(null); private set
+    var orderFilter by mutableStateOf(0); private set
+    var orderPage by mutableStateOf(0); private set
+    var orderMore by mutableStateOf(false); private set
+    var orderDetail by mutableStateOf<CouiMallOrderDetail?>(null); private set
+    fun orders(status: Int = 0, more: Boolean = false) = run {
+        require(status in 0..5)
+        if (!more || status != orderFilter) { orderList = null; orderPage = 0; orderMore = false }
+        orderFilter = status
+        val nextPage = orderPage + 1
+        val reply = request("mall_orders", mapOf("page" to nextPage.toString(), "status" to status.toString()))
+        val rows = CouiMallContract.orders(reply.data)
+        // The capture never returns more than one page worth; a shorter page ends the list.
+        require(rows.size <= 10)
+        val known = if (more) orderList.orEmpty() else emptyList()
+        orderList = (known + rows.filterNot { row -> known.any { it.id == row.id } }).distinctBy { it.id }
+        orderPage = nextPage
+        orderMore = rows.size >= 10
+    }
+    fun order(id: String) = run {
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+        orderDetail = null
+        orderDetail = CouiMallContract.orderDetail(id, request("mall_order_detail", mapOf("orderId" to id)).data)
     }
 }

@@ -23,6 +23,9 @@ internal object CouiMallEndpoints {
         e("mall_order_discount", "/app/coupon/calculateOrderDiscount", "POST"),
         e("mall_order_check", "/order/check", "POST"),
         e("mall_order_create", "/order/one", "POST"),
+        // Captured order browsing: the list is paged by the status tab, the detail sheet is keyed by order id.
+        e("mall_orders", "/orders", query = mapOf("page" to "{page}", "pageSize" to "10", "status" to "{status}")),
+        e("mall_order_detail", "/mallProduct/order/{orderId}"),
     )
     val writes = setOf("mall_cart_add", "mall_cart_quantity", "mall_cart_remove", "mall_address_save", "mall_address_default", "mall_address_delete", "mall_order_create")
 }

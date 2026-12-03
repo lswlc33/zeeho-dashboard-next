@@ -6,7 +6,7 @@
     <string name="cmall_cart">购物车</string>
     <string name="cmall_addresses">收货地址</string>
     <string name="cmall_checkout">确认订单</string>
-    <string name="cmall_ledger">积分账本</string>
+    <string name="cmall_ledger">积分明细</string>
     <string name="cmall_order">订单</string>
     <string name="cmall_cancel">取消</string>
     <string name="cmall_confirm">确认</string>
@@ -39,6 +39,7 @@
     <string name="cmall_quoted_price">服务端最新报价：%1$s</string>
     <string name="cmall_add_address">新增收货地址</string>
     <string name="cmall_address_empty">尚未添加收货地址</string>
+    <string name="cmall_address_empty_hint">点下方的 + 添加一个收货地址</string>
     <string name="cmall_default">默认地址</string>
     <string name="cmall_edit_address">编辑收货地址</string>
     <string name="cmall_make_default">设为默认地址</string>
@@ -86,4 +87,26 @@
     <string name="cmall_write_unknown">商城未返回可确认的结果，请先刷新核实，避免重复操作。</string>
     <string name="cmall_request_failed">请求失败或商城返回了无法识别的数据。请刷新重试。</string>
     <string name="cmall_reconcile">刷新并核实修改</string>
+    <string name="cmall_toolbar_add">添加</string>
+    <string name="cmall_toolbar_edit">编辑</string>
+    <string name="cmall_toolbar_remove">删除</string>
+    <string name="cmall_save">保存</string>
+    <string name="cmall_specification">规格</string>
+    <string name="cmall_my_orders">我的订单</string>
+    <string name="cmall_order_detail">订单详情</string>
+    <string name="cmall_order_no">订单号</string>
+    <string name="cmall_order_empty">暂无订单</string>
+    <string name="cmall_order_logistics">物流信息</string>
+    <string name="cmall_order_create_time">下单时间</string>
+    <string name="cmall_order_pay_time">付款时间</string>
+    <string name="cmall_order_delivery_time">发货时间</string>
+    <string name="cmall_order_receipt_time">收货时间</string>
+    <string name="cmall_order_tab_all">全部</string>
+    <string name="cmall_order_tab_unpaid">待付款</string>
+    <string name="cmall_order_tab_unshipped">待发货</string>
+    <string name="cmall_order_tab_shipped">待收货</string>
+    <string name="cmall_order_tab_uncommented">待评价</string>
+    <string name="cmall_order_tab_done">已完成</string>
+    <string name="cmall_region_select">请选择</string>
+    <string name="cmall_region_unsupported">当前地址的地区不在内置列表中，请重新选择省、市和区县。</string>
 </resources>

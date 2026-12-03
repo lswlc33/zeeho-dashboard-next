@@ -6,7 +6,7 @@
     <string name="cmall_cart">Cart</string>
     <string name="cmall_addresses">Shipping addresses</string>
     <string name="cmall_checkout">Checkout</string>
-    <string name="cmall_ledger">Points ledger</string>
+    <string name="cmall_ledger">Points history</string>
     <string name="cmall_order">Order</string>
     <string name="cmall_cancel">Cancel</string>
     <string name="cmall_confirm">Confirm</string>
@@ -39,6 +39,7 @@
     <string name="cmall_quoted_price">Latest server price: %1$s</string>
     <string name="cmall_add_address">Add an address</string>
     <string name="cmall_address_empty">No shipping addresses yet</string>
+    <string name="cmall_address_empty_hint">Use the + button in the toolbar below to add one</string>
     <string name="cmall_default">Default address</string>
     <string name="cmall_edit_address">Edit address</string>
     <string name="cmall_make_default">Set as default</string>
@@ -86,4 +87,26 @@
     <string name="cmall_write_unknown">The mall did not return a confirmed result. Refresh to reconcile before repeating the operation.</string>
     <string name="cmall_request_failed">The request failed or the mall returned unrecognized data. Refresh to retry.</string>
     <string name="cmall_reconcile">Refresh and reconcile changes</string>
+    <string name="cmall_toolbar_add">Add</string>
+    <string name="cmall_toolbar_edit">Edit</string>
+    <string name="cmall_toolbar_remove">Delete</string>
+    <string name="cmall_save">Save</string>
+    <string name="cmall_specification">Specification</string>
+    <string name="cmall_my_orders">My orders</string>
+    <string name="cmall_order_detail">Order details</string>
+    <string name="cmall_order_no">Order</string>
+    <string name="cmall_order_empty">No orders yet</string>
+    <string name="cmall_order_logistics">Delivery</string>
+    <string name="cmall_order_create_time">Ordered</string>
+    <string name="cmall_order_pay_time">Paid</string>
+    <string name="cmall_order_delivery_time">Shipped</string>
+    <string name="cmall_order_receipt_time">Received</string>
+    <string name="cmall_order_tab_all">All</string>
+    <string name="cmall_order_tab_unpaid">Unpaid</string>
+    <string name="cmall_order_tab_unshipped">To ship</string>
+    <string name="cmall_order_tab_shipped">In transit</string>
+    <string name="cmall_order_tab_uncommented">To review</string>
+    <string name="cmall_order_tab_done">Completed</string>
+    <string name="cmall_region_select">Select</string>
+    <string name="cmall_region_unsupported">This address region is not in the bundled list; pick a province, city and district again.</string>
 </resources>

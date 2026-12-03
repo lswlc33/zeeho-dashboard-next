@@ -13,7 +13,7 @@ internal data class CouiMallProductPage(val products: List<CouiMallProduct>, val
 internal data class CouiMallSku(val id: String, val first: String, val second: String, val image: String, val price: CouiMallPrice, val stock: Int?) {
     val description: String get() = listOf(first, second).filter(String::isNotBlank).joinToString(" · ")
 }
-internal data class CouiMallDetail(val product: CouiMallProduct, val description: String, val detailImage: String,
+internal data class CouiMallDetail(val product: CouiMallProduct, val images: List<String>,
     val skus: List<CouiMallSku>, val saleFlag: String, val limitType: Int?, val limit: Int?, val remaining: Int?) {
     fun maximum(sku: CouiMallSku): Int? = CouiMallContract.maximum(sku.stock, limitType, limit, remaining)
 }
@@ -23,12 +23,25 @@ internal data class CouiMallCartLine(val id: String, val product: CouiMallProduc
     fun orderLine() = CouiMallOrderLine(product.id, product.name, skuId, quantity)
 }
 internal data class CouiMallAddress(val id: String, val name: String, val phone: String, val province: String,
-    val city: String, val region: String, val detail: String, val default: Boolean) {
-    val formatted: String get() = listOf(province, city, region, detail).filter(String::isNotBlank).joinToString(" ")
+    val city: String, val region: String, val detail: String, val default: Boolean, val regionName: String = "") {
+    /** The captured service returns provinces/cities/districts as 6-digit codes, so the readable
+     *  name comes from its own cityAddressName field; codes stay untouched for the write payload. */
+    val formatted: String get() = listOf(regionName.ifBlank { listOf(province, city, region).filter(String::isNotBlank).joinToString("") }, detail)
+        .filter(String::isNotBlank).joinToString(" ")
     fun valid(): Boolean = name.trim().isNotEmpty() && phone.matches(Regex("[0-9+ -]{6,20}")) &&
         listOf(province, city, region, detail).all { it.trim().isNotEmpty() && it.length <= 200 && it.none { char -> char.code < 32 } }
 }
 internal data class CouiMallOrderLine(val productId: String, val name: String, val skuId: String, val quantity: Int)
+/** Fulfilment states are derived from the order's own timestamps when the detail sheet is loaded;
+ *  the list endpoint only carries orderStatus, which is mapped as captured (1..5). */
+internal enum class CouiMallOrderState { Unpaid, Unshipped, Shipped, Uncommented, Done, Unknown }
+internal data class CouiMallOrderItem(val productId: String, val name: String, val image: String, val spec: String, val quantity: Int)
+internal data class CouiMallOrder(val id: String, val state: CouiMallOrderState, val cashTotal: BigDecimal?,
+    val cash: BigDecimal?, val integral: BigDecimal?, val deliveryCompany: String, val deliveryNo: String,
+    val items: List<CouiMallOrderItem>)
+internal data class CouiMallOrderDetail(val order: CouiMallOrder, val receiveName: String, val receivePhone: String,
+    val region: String, val address: String, val payNo: String, val freight: BigDecimal?, val createDate: String,
+    val payTime: String, val deliveryTime: String, val receiptTime: String)
 internal data class CouiMallIdentity(val accountId: String, val accountEpoch: Long, val vehicleEpoch: Long, val vehicle: String,
     val accountToken: String = "", val accountUserId: String = "") {
     companion object {
@@ -37,7 +50,7 @@ internal data class CouiMallIdentity(val accountId: String, val accountEpoch: Lo
         }?.let { CouiMallIdentity(it.id, state.accountEpoch, state.vehicleEpoch, state.selectedVin, it.token, it.userid) }
     }
 }
-internal enum class CouiMallScreen { Browse, Detail, Cart, Addresses, Checkout, Ledger, Order }
+internal enum class CouiMallScreen { Browse, Detail, Cart, Addresses, Checkout, Ledger, Order, MyOrders, OrderDetail }
 internal data class CouiMallDestination(val screen: CouiMallScreen, val productId: String = "")
 
 internal data class CouiMallQuote(val cashTotal: BigDecimal, val integralTotal: BigDecimal, val cash: BigDecimal,
@@ -45,6 +58,9 @@ internal data class CouiMallQuote(val cashTotal: BigDecimal, val integralTotal: 
     val detail: List<CouiMallOrderLine>)
 
 internal object CouiMallContract {
+    /** A detail sheet is a long stack of pictures; keep the gallery bounded so one product cannot exhaust memory. */
+    private const val MAX_DETAIL_IMAGES = 20
+
     fun quote(data: Any?, expected: List<CouiMallOrderLine>): CouiMallQuote {
         val row = data as? JSONObject ?: throw CouiMallFailure("MALFORMED")
         fun required(key: String) = number(row, key) ?: throw CouiMallFailure("MALFORMED")
@@ -75,6 +91,83 @@ internal object CouiMallContract {
         ?: throw CouiMallFailure("ORDER_UNKNOWN")
 
     fun text(row: JSONObject, key: String): String = row.opt(key)?.takeUnless { it == JSONObject.NULL }?.toString()?.trim().orEmpty()
+
+    /**
+     * Announcement bodies are CMS rich text. The detail page shows a paragraph and one picture, so
+     * tags, entities and layout-only blank lines are folded into readable plain text here instead of
+     * rendering markup verbatim.
+     */
+    fun richText(html: String): String {
+        if (html.isBlank()) return ""
+        var body = html.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ")
+        body = body.replace(Regex("(?i)<br\\s*/?>|</p\\s*>|</div\\s*>|</li\\s*>|</tr\\s*>|</h[1-6]\\s*>"), "\n")
+        body = body.replace(Regex("(?s)<[^>]*>"), " ")
+        val decoded = StringBuilder(body.length)
+        var index = 0
+        while (index < body.length) {
+            val ch = body[index]
+            if (ch == '&') {
+                val end = body.indexOf(';', index + 1)
+                if (end in (index + 2)..(index + 10)) {
+                    val replacement = decodeEntity(body.substring(index + 1, end))
+                    if (replacement != null) {
+                        decoded.append(replacement)
+                        index = end + 1
+                        continue
+                    }
+                }
+            }
+            decoded.append(ch)
+            index++
+        }
+        return decoded.toString().lines()
+            .map { it.replace(Regex("[ \\t\\u00A0]+"), " ").trim() }
+            .filter(String::isNotEmpty)
+            .joinToString("\n")
+    }
+
+    /** First image embedded in the announcement; the fallback picture when no detail image is set. */
+    fun richImage(html: String): String = richImages(html).firstOrNull().orEmpty()
+
+    /** Announcement bodies stack several pictures into one long detail sheet, so every source is kept in order. */
+    fun richImages(html: String): List<String> =
+        Regex("(?is)<img[^>]*?src\\s*=\\s*['\"]([^'\"]+)['\"]").findAll(html)
+            .map { it.groupValues[1].trim() }.filter { it.startsWith("http", true) }.distinct().toList()
+
+    /**
+     * Product pictures arrive as a serialized media array (`[{"url":"https://…","type":"image"}]`)
+     * rather than a bare address, so the raw field has to be unwrapped before it can be fetched.
+     */
+    fun picture(raw: String): String = pictures(raw).firstOrNull().orEmpty()
+
+    /** The same media field can carry several pictures; the detail sheet keeps every one of them. */
+    fun pictures(raw: String): List<String> {
+        val value = raw.trim()
+        if (!value.startsWith("[")) return listOfNotNull(value.takeIf { it.startsWith("http", true) })
+        val array = runCatching { JSONArray(value) }.getOrNull() ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let { text(it, "url") }?.takeIf { it.startsWith("http", true) }
+        }.distinct()
+    }
+
+    private fun decodeEntity(entity: String): String? = when (entity.lowercase()) {
+        "nbsp" -> " "
+        "amp" -> "&"
+        "lt" -> "<"
+        "gt" -> ">"
+        "quot" -> "\""
+        "apos" -> "'"
+        "mdash" -> "\u2014"
+        "ndash" -> "\u2013"
+        "hellip" -> "\u2026"
+        else -> when {
+            entity.startsWith("#x", ignoreCase = true) -> entity.drop(2).toIntOrNull(16)?.let(::codePoint)
+            entity.startsWith("#") -> entity.drop(1).toIntOrNull()?.let(::codePoint)
+            else -> null
+        }
+    }
+
+    private fun codePoint(code: Int): String? = if (code in 1..0x10FFFF) String(Character.toChars(code)) else null
     fun id(row: JSONObject, key: String): String = row.opt(key)?.takeIf { it is String || it is Number }?.toString()?.trim()
         ?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) }
         ?: throw CouiMallFailure("MALFORMED")
@@ -87,7 +180,8 @@ internal object CouiMallContract {
     private fun objectData(data: Any?): JSONObject = data as? JSONObject ?: throw CouiMallFailure("MALFORMED")
     fun price(row: JSONObject) = CouiMallPrice(number(row, "salePriceCash"), number(row, "salePriceIntegral"), text(row, "saleType"))
     private fun product(row: JSONObject, identityKey: String = "productId") = CouiMallProduct(id(row, identityKey), text(row, "productName"),
-        text(row, "productDisPicUrl").ifBlank { text(row, "productUrl") }, price(row), text(row, "productLabel"))
+        picture(text(row, "productDisPicUrl")).ifBlank { picture(text(row, "productUrl")) }
+            .ifBlank { richImage(text(row, "announceContent")) }, price(row), text(row, "productLabel"))
     fun categories(data: Any?): List<CouiMallCategory> = objects(data).map { CouiMallCategory(id(it, "productCategoryId"), text(it, "categoryName")) }.distinctBy { it.id }
     fun products(data: Any?): CouiMallProductPage {
         val row = objectData(data)
@@ -100,10 +194,20 @@ internal object CouiMallContract {
         require(id(row, "uuid") == productId && id(check, "productId") == productId)
         val skus = objects(check.opt("voList")).map { sku ->
             CouiMallSku(id(sku, "uuid"), text(sku, "attributeValueName1"), text(sku, "attributeValueName2"),
-                text(sku, "productUrl"), price(sku), integer(sku, "stock"))
+                picture(text(sku, "productUrl")), price(sku), integer(sku, "stock"))
         }
         require(skus.map { it.id }.distinct().size == skus.size)
-        return CouiMallDetail(product(row, "uuid"), text(row, "announceContent"), text(row, "productDetPicUrl"), skus,
+        val announcement = text(row, "announceContent")
+        // The detailed sheet is image-only. The long description lives in productDetailH5, while the
+        // media fields hold several pictures each; the announcement is only the return-policy notice,
+        // so it stays a last-resort fallback.
+        val gallery = (richImages(text(row, "productDetailH5"))
+            + pictures(text(row, "productDetPicUrl"))
+            + pictures(text(row, "productDisPicUrl")))
+            .filter(String::isNotBlank).distinct()
+            .ifEmpty { richImages(announcement) }
+            .take(MAX_DETAIL_IMAGES)
+        return CouiMallDetail(product(row, "uuid"), gallery, skus,
             text(check, "saleFlag"), integer(check, "buyLimitType"), integer(check, "buyLimitNumber"), integer(check, "remainBuyNumber"))
     }
     fun cart(data: Any?): List<CouiMallCartLine> = objects(data).map { row ->
@@ -128,7 +232,55 @@ internal object CouiMallContract {
     }
     fun addresses(data: Any?): List<CouiMallAddress> = objects(data).map { row ->
         CouiMallAddress(id(row, "uuid"), text(row, "receiveName"), text(row, "receivePhone"), text(row, "province"),
-            text(row, "city"), text(row, "region"), text(row, "detailAddress"), text(row, "defaultFlag") == "1")
+            text(row, "city"), text(row, "region"), text(row, "detailAddress"), text(row, "defaultFlag") == "1",
+            text(row, "cityAddressName"))
+    }
+    fun orders(data: Any?): List<CouiMallOrder> = objects(data).map { row ->
+        order(row, text(row, "orderStatus"))
+    }
+    fun orderDetail(orderId: String, data: Any?): CouiMallOrderDetail {
+        val row = data as? JSONObject ?: throw CouiMallFailure("MALFORMED")
+        val id = id(row, "uuid")
+        if (id.isNotBlank() && id != orderId) throw CouiMallFailure("MALFORMED")
+        val payTime = text(row, "payTime"); val deliveryTime = text(row, "deliveryTime")
+        val receiptTime = text(row, "receiptTime"); val commentTime = text(row, "commentTime")
+        return CouiMallOrderDetail(
+            order(row, text(row, "orderStatus"), payTime, deliveryTime, receiptTime, commentTime),
+            text(row, "receiveName"), text(row, "receivePhone"), text(row, "cityAddressName"),
+            text(row, "detailAddress"), text(row, "payNo"), number(row, "freightPrice"), text(row, "createDate"),
+            payTime, deliveryTime, receiptTime,
+        )
+    }
+    private fun order(row: JSONObject, status: String, payTime: String = "", deliveryTime: String = "",
+        receiptTime: String = "", commentTime: String = ""): CouiMallOrder {
+        val items = objects(row.opt("orderDetail") ?: row.opt("orderDetailList") ?: JSONArray()).map { line ->
+            CouiMallOrderItem(id(line, "productId"), text(line, "productName"), pictures(text(line, "productPictureUrl")).firstOrNull().orEmpty(),
+                listOf(text(line, "attributeValue1"), text(line, "attributeValue2")).filter(String::isNotBlank).joinToString(" · "),
+                integer(line, "buyNumber")?.takeIf { it > 0 } ?: throw CouiMallFailure("MALFORMED"))
+        }
+        // List rows carry orderId, the detail sheet carries uuid; either one has to be a usable id.
+        val orderId = text(row, "orderId").ifBlank { text(row, "uuid") }.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) }
+            ?: throw CouiMallFailure("MALFORMED")
+        return CouiMallOrder(orderId, orderState(status, payTime, deliveryTime, receiptTime, commentTime),
+            number(row, "cashTotalAmount"), number(row, "cashAmount"), number(row, "integralAmount"),
+            text(row, "deliveryCompany"), text(row, "deliveryNo"), items)
+    }
+    /** Timestamps are the only trustworthy signal once the detail sheet is loaded; the bare status
+     *  code is used for list rows, where the capture returned 3 for a fully received order. */
+    fun orderState(status: String, payTime: String = "", deliveryTime: String = "", receiptTime: String = "",
+        commentTime: String = ""): CouiMallOrderState {
+        if (commentTime.isNotBlank()) return CouiMallOrderState.Done
+        if (receiptTime.isNotBlank()) return CouiMallOrderState.Uncommented
+        if (deliveryTime.isNotBlank()) return CouiMallOrderState.Shipped
+        if (payTime.isNotBlank()) return CouiMallOrderState.Unshipped
+        return when (status.trim()) {
+            "1" -> CouiMallOrderState.Unpaid
+            "2" -> CouiMallOrderState.Unshipped
+            "3" -> CouiMallOrderState.Shipped
+            "4" -> CouiMallOrderState.Uncommented
+            "5" -> CouiMallOrderState.Done
+            else -> CouiMallOrderState.Unknown
+        }
     }
     fun maximum(stock: Int?, limitType: Int?, limit: Int?, remaining: Int?): Int? {
         if (stock == null) return null
@@ -143,7 +295,13 @@ internal object CouiMallContract {
     }
     fun quantity(row: CouiMallCartLine, value: Int): JSONObject {
         require(value > 0 && row.maximum?.let { value <= it } == true)
-        return addCart(row.orderLine().copy(quantity = value)).put("uuid", row.id)
+        return quantity(row, row.skuId, value)
+    }
+    /** The same write also swaps the SKU: the captured body carries uuid + skuId + quantity together. */
+    fun quantity(row: CouiMallCartLine, skuId: String, value: Int): JSONObject {
+        require(value > 0 && skuId.matches(Regex("[A-Za-z0-9_-]{1,128}")))
+        return JSONObject().put("productId", row.product.id).put("skuId", skuId)
+            .put("productQuantity", value).put("uuid", row.id)
     }
     fun removeCart(rows: List<CouiMallCartLine>): JSONObject {
         require(rows.isNotEmpty())

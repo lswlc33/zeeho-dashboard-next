@@ -108,6 +108,15 @@ private fun modelContracts() {
         equal(CouiMallContract.maximum(9, 1, 7, 6), 6)
         equal(CouiMallContract.maximum(0, 0, null, null), 0)
     }
+    test("media arrays unwrap to a fetchable address") {
+        equal(CouiMallContract.picture("https://cdn.example/a.jpg"), "https://cdn.example/a.jpg")
+        equal(CouiMallContract.picture("""[{"url":"https://cdn.example/a.jpg","type":"image","status":"success"}]"""), "https://cdn.example/a.jpg")
+        equal(CouiMallContract.picture("""[{"url":""},{"url":"https://cdn.example/b.jpg"}]"""), "https://cdn.example/b.jpg")
+        equal(CouiMallContract.picture("""[{"url":"synthetic-inline","type":"image"}]"""), "")
+        equal(CouiMallContract.picture("[]"), "")
+        equal(CouiMallContract.picture("synthetic-image-1"), "")
+        equal(CouiMallContract.picture(""), "")
+    }
     test("captured product/detail envelopes reject legacy or mismatched identities") {
         val page = CouiMallContract.products(obj("productCount" to 1, "productList" to array(productRow())))
         equal(page.total, 1); equal(page.products.single().id, first.productId)
@@ -118,6 +127,29 @@ private fun modelContracts() {
         rejects("mismatched detail") { CouiMallContract.detail("OTHER_PRODUCT", detailRow(), skusRow()) }
         rejects("mismatched SKU product") { CouiMallContract.detail(first.productId, detailRow(), skusRow("OTHER_PRODUCT")) }
         rejects("duplicate SKU") { CouiMallContract.detail(first.productId, detailRow(), skusRow().put("voList", array(skuRow(), skuRow()))) }
+    }
+    test("cart write carries the swapped sku together with the new quantity") {
+        val line = cartLines().first()
+        schema(CouiMallContract.quantity(line, second.skuId, 4),
+            """{"productId":"${line.product.id}","skuId":"${second.skuId}","productQuantity":4,"uuid":"${line.id}"}""")
+        rejects("zero quantity sku swap") { CouiMallContract.quantity(line, second.skuId, 0) }
+        rejects("malformed sku swap") { CouiMallContract.quantity(line, "bad sku", 2) }
+    }
+    test("detail gallery reads the whole product detail sheet, not just one cover") {
+        // Captured envelopes: the long sheet lives in productDetailH5, the media fields hold several
+        // pictures each, and announceContent is only the return-policy notice.
+        val media = """[{"url":"https://example.com/a.jpg","type":"image"},{"url":"https://example.com/b.jpg","type":"image"}]"""
+        val full = detailRow()
+            .put("productDetailH5", """<p><img src="https://example.com/h5-1.jpg" style="width: 100%;"><img src="https://example.com/h5-2.jpg"></p>""")
+            .put("productDetPicUrl", media)
+            .put("productDisPicUrl", """[{"url":"https://example.com/cover.jpg","type":"image"}]""")
+            .put("announceContent", """<p><img src="https://example.com/notice.jpg"></p>""")
+        equal(CouiMallContract.detail(first.productId, full, skusRow()).images,
+            listOf("https://example.com/h5-1.jpg", "https://example.com/h5-2.jpg", "https://example.com/a.jpg",
+                "https://example.com/b.jpg", "https://example.com/cover.jpg"), "detail gallery")
+        val noticeOnly = detailRow().put("announceContent", """<p><img src="https://example.com/notice.jpg"></p>""")
+        equal(CouiMallContract.detail(first.productId, noticeOnly, skusRow()).images,
+            listOf("https://example.com/notice.jpg"), "announcement fallback")
     }
     test("cart quantities reject missing fractional negative and Boolean data") {
         listOf<Any?>(null, 0, -1, "1.5", "2147483648", true, false, obj()).forEach { quantity ->
@@ -254,6 +286,59 @@ private class Fixture : java.io.Closeable {
         equal(session.failure, "", "quote"); expect(session.quote != null && !session.busy, "quote ready synchronously")
     }
     override fun close() { sessions.forEach { it.close() } }
+}
+
+private fun orderContracts() {
+    test("addresses render the service region name while the write keeps the raw codes") {
+        val row = addressRow().put("province", "320000").put("city", "320400").put("region", "320404")
+            .put("cityAddressName", "Synthetic province Synthetic city Synthetic district")
+        val parsed = CouiMallContract.addresses(array(row)).single()
+        equal(parsed.regionName, "Synthetic province Synthetic city Synthetic district", "region name")
+        equal(parsed.formatted, "Synthetic province Synthetic city Synthetic district Synthetic street 12", "formatted address")
+        equal(CouiMallContract.addressBody(parsed).optString("province"), "320000", "write keeps the raw province code")
+        val codesOnly = CouiMallContract.addresses(array(addressRow().put("province", "320000").put("city", "320400").put("region", "320404"))).single()
+        equal(codesOnly.formatted, "320000320400320404 Synthetic street 12", "codes are only the fallback")
+    }
+    test("order list maps status codes and unwraps the item pictures") {
+        val item = obj("productId" to "7101", "productName" to "Synthetic helmet",
+            "productPictureUrl" to array(obj("url" to "https://synthetic.example/1.jpg", "type" to "image")).toString(),
+            "attributeValue1" to "Synthetic size", "buyNumber" to 2)
+        val row = obj("orderId" to "SYN-1", "orderStatus" to "3", "cashTotalAmount" to "69.00", "cashAmount" to "43.00",
+            "integralAmount" to 2600, "deliveryCompany" to "Synthetic express", "deliveryNo" to "SYN-NO",
+            "orderDetailList" to array(item))
+        val parsed = CouiMallContract.orders(array(row)).single()
+        equal(parsed.id, "SYN-1", "order id")
+        equal(parsed.state, CouiMallOrderState.Shipped, "captured status 3")
+        expect(parsed.cash?.compareTo(decimal("43.00")) == 0, "cash amount")
+        expect(parsed.integral?.compareTo(decimal("2600")) == 0, "integral amount")
+        equal(parsed.items.single().image, "https://synthetic.example/1.jpg", "item picture")
+        equal(parsed.items.single().quantity, 2, "item quantity")
+        equal(CouiMallContract.orders(array(obj("orderId" to "SYN-2", "orderStatus" to "9"))).single().state,
+            CouiMallOrderState.Unknown, "unmapped status stays unknown")
+        rejects("order item without a quantity") {
+            CouiMallContract.orders(array(obj("orderId" to "SYN-3", "orderStatus" to "1",
+                "orderDetailList" to array(obj("productId" to "7101")))))
+        }
+    }
+    test("order detail prefers its timestamps and refuses another order id") {
+        val row = obj("uuid" to "SYN-1", "orderStatus" to "3", "cashTotalAmount" to "69.00", "cashAmount" to "43.00",
+            "integralAmount" to 2600, "receiveName" to "Synthetic recipient", "receivePhone" to "+1234567890",
+            "cityAddressName" to "Synthetic province Synthetic city Synthetic district", "detailAddress" to "Synthetic street 12",
+            "payTime" to "2026-03-16 20:27:25", "deliveryTime" to "2026-03-17 09:00:00",
+            "receiptTime" to "2026-03-18 09:00:00", "commentTime" to "2026-03-19 09:00:00",
+            "createDate" to "2026-03-16 20:26:30",
+            "orderDetail" to array(obj("productId" to "7101", "productName" to "Synthetic helmet",
+                "attributeValue1" to "Synthetic size", "buyNumber" to 1)))
+        val parsed = CouiMallContract.orderDetail("SYN-1", row)
+        equal(parsed.order.state, CouiMallOrderState.Done, "comment time wins over the bare status")
+        equal(parsed.region, "Synthetic province Synthetic city Synthetic district", "readable region")
+        equal(parsed.address, "Synthetic street 12", "street")
+        equal(parsed.payTime, "2026-03-16 20:27:25", "pay time")
+        equal(CouiMallContract.orderState("3", payTime = "2026-03-16 20:27:25"), CouiMallOrderState.Unshipped, "paid but not shipped")
+        equal(CouiMallContract.orderState("1"), CouiMallOrderState.Unpaid, "unpaid code")
+        rejects("detail for another id") { CouiMallContract.orderDetail("SYN-2", row) }
+        rejects("detail without an envelope") { CouiMallContract.orderDetail("SYN-1", array()) }
+    }
 }
 
 private fun sessionContracts() {
@@ -580,6 +665,7 @@ private fun sessionContracts() {
 
 fun main() {
     modelContracts()
+    orderContracts()
     sessionContracts()
     expect(failures.isEmpty(), failures.joinToString("\n", "Mall contract failures:\n"))
     println("PASS " + cases + " offline mall model/session contract cases (synthetic data; no network/build/device)")
