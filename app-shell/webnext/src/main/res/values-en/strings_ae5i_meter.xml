@@ -25,7 +25,8 @@
     <string name="ae5i_battery_value">%1$d V · %2$d Ah</string>
     <string name="ae5i_battery_oem">Factory estimate</string>
     <string name="ae5i_battery_save">Save to instrument</string>
-    <string name="ae5i_battery_reset">Restore factory estimate</string>
+    <string name="ae5i_battery_reset">Restore defaults</string>
     <string name="ae5i_battery_changed">Instrument settings changed. Reopen to edit.</string>
     <string name="ae5i_battery_saved">The instrument saved the battery range settings.</string>
+    <string name="ae5i_battery_restored">Default range settings restored.</string>
 </resources>

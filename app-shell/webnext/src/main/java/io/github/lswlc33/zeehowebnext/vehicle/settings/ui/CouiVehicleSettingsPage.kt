@@ -214,7 +214,7 @@ fun CouiVehicleSettingsPage(
                     else {
                         val saved = exchangeBattery(setting)
                         if (saved.version() != actual.version()) throw IOException("Instrument version changed")
-                        saved to R.string.ae5i_battery_saved
+                        saved to if (saved.oem()) R.string.ae5i_battery_restored else R.string.ae5i_battery_saved
                     }
                 }
                 if (!batteryLease.isActive) return@launch

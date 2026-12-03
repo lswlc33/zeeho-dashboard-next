@@ -25,7 +25,8 @@
     <string name="ae5i_battery_value">%1$d V · %2$d Ah</string>
     <string name="ae5i_battery_oem">原厂估算</string>
     <string name="ae5i_battery_save">保存到仪表</string>
-    <string name="ae5i_battery_reset">恢复原厂估算</string>
+    <string name="ae5i_battery_reset">恢复默认</string>
     <string name="ae5i_battery_changed">仪表设置已变化，请重新打开。</string>
     <string name="ae5i_battery_saved">仪表已保存电池续航设置。</string>
+    <string name="ae5i_battery_restored">已恢复默认续航设置。</string>
 </resources>
