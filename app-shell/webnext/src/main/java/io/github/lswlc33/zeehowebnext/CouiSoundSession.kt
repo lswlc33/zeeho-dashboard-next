@@ -45,6 +45,7 @@ internal class CouiSoundSession(
         /** 音效设置页用的服务；与控制器通道（B354）不同，写特征同为 B356。 */
         val SERVICE: UUID = UUID.fromString("0000b555-d6d8-c7ec-bdf0-eab1bfc6bcbc")
         val WRITE: UUID = UUID.fromString("0000b356-d6d8-c7ec-bdf0-eab1bfc6bcbc")
+        val NOTIFY: UUID = UUID.fromString("0000b357-d6d8-c7ec-bdf0-eab1bfc6bcbc")
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         /** 抓包里车辆协商到的 MTU；小于这个值时 200 字节分包会被拆成短写。 */
         const val MTU: Int = 517
@@ -77,6 +78,10 @@ internal class CouiSoundSession(
     private val sendPending = AtomicBoolean()
     private val authority = Any()
     private val devices = LinkedHashMap<String, Device>()
+    private val rejectedK2 = HashSet<String>()
+    private var scanResults = 0
+    private var scanUnsupported = 0
+    private var scanK2 = 0
 
     private var adapter: BluetoothAdapter? = null
     private var scanner: android.bluetooth.le.BluetoothLeScanner? = null
@@ -180,7 +185,8 @@ internal class CouiSoundSession(
         if (!identity()) return
         if (busy() || state == "scanning") { publish(); return }
         if (!stopScan()) { fail("scan_stop_failed"); return }
-        disconnect(); devices.clear()
+        disconnect(); devices.clear(); rejectedK2.clear()
+        scanResults = 0; scanUnsupported = 0; scanK2 = 0
         if (!environment(true) || !reserve()) return
         try {
             scanner = adapter?.bluetoothLeScanner
@@ -193,7 +199,12 @@ internal class CouiSoundSession(
                     for (result in results) actor.post { scanResult(this, result) }
                 }
                 override fun onScanFailed(errorCode: Int) {
-                    actor.post { if (scanCallback === this && !closed.get()) fail("scan_failed") }
+                    actor.post {
+                        if (scanCallback === this && !closed.get()) {
+                            log("scan", "phase", "failed", "reason", "scan_failed", "status", errorCode)
+                            fail("scan_failed")
+                        }
+                    }
                 }
             }
             scanCallback = callback
@@ -208,6 +219,7 @@ internal class CouiSoundSession(
     private fun scanResult(source: ScanCallback, result: ScanResult) {
         if (closed.get() || source !== scanCallback || state != "scanning") return
         if (!active(true)) return
+        scanResults++
         try {
             val device = result.device ?: return
             val cached = device.name
@@ -215,9 +227,20 @@ internal class CouiSoundSession(
             val mac = CouiControllerProtocol.address(device.address)
             if (mac.isEmpty()) return
             val kind = CouiControllerProtocol.deviceKind(broadcast, cached)
-            if (kind == CouiControllerProtocol.DeviceKind.K2 ||
-                kind == CouiControllerProtocol.DeviceKind.UNSUPPORTED) return
-            val label = if (CouiControllerProtocol.nameKind(broadcast) == kind) broadcast else cached
+            if (kind == CouiControllerProtocol.DeviceKind.K2 || mac in rejectedK2) {
+                scanK2++; rejectedK2.add(mac)
+                if (devices.remove(mac) != null) publish()
+                return
+            }
+            // A sound service advertisement is a discovery hint, never model/ownership proof.
+            // Generic names remain UNSUPPORTED; the confirmed send still checks the exact GATT profile.
+            val advertisesSound = result.scanRecord?.serviceUuids?.any { it.uuid == SERVICE } == true
+            if (kind == CouiControllerProtocol.DeviceKind.UNSUPPORTED && !advertisesSound) {
+                scanUnsupported++; return
+            }
+            val label = if (kind == CouiControllerProtocol.DeviceKind.UNSUPPORTED)
+                broadcast?.takeIf { it.isNotBlank() } ?: cached
+            else if (CouiControllerProtocol.nameKind(broadcast) == kind) broadcast else cached
             devices[mac] = Device(label.orEmpty(), mac, result.rssi, kind)
             if (devices.size > MAX_DEVICES) {
                 val ranked = ranked()
@@ -233,6 +256,9 @@ internal class CouiSoundSession(
         if (busy()) { sendPending.set(false); reason = "operation_busy"; publish(); return }
         val mac = CouiControllerProtocol.address(raw)
         if (mac.isEmpty()) { sendPending.set(false); reason = "invalid_address"; publish(); return }
+        if (devices[mac] == null || mac in rejectedK2) {
+            sendPending.set(false); reason = "selection_unavailable"; publish(); return
+        }
         if (soundNo !in 1..CouiSoundFrame.MAX_AUDIO_NO) { sendPending.set(false); reason = "invalid_audio_no"; publish(); return }
         if (payload.isEmpty() || payload.size > CouiSoundFrame.MAX_PAYLOAD) {
             sendPending.set(false); reason = "invalid_payload"; publish(); return
@@ -245,6 +271,9 @@ internal class CouiSoundSession(
         try {
             val device = adapter!!.getRemoteDevice(mac)
             val cached = device.name
+            if (CouiControllerProtocol.nameKind(cached) == CouiControllerProtocol.DeviceKind.K2) {
+                devices.remove(mac); rejectedK2.add(mac); fail("unsupported_device"); return
+            }
             name = devices[mac]?.name?.takeIf { it.isNotBlank() } ?: cached.orEmpty()
             phase("connecting", "", CONNECT_MS)
             if (!active(false)) { sendPending.set(false); return }
@@ -313,16 +342,10 @@ internal class CouiSoundSession(
                 fail("write_unavailable"); return
             }
             write = candidate
-            // 抓包只记录了 B555 下的 B356 写入与一帧 8 字节回执，没记录通知特征的 UUID：
-            // 因此必须在 B555 里动态找带 NOTIFY/INDICATE 的特征，不能凭空写死一个。
-            var notification: BluetoothGattCharacteristic? = null
-            var matches = 0
-            for (characteristic in service.characteristics) {
-                val properties = characteristic.properties
-                if (properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or
-                        BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) { notification = characteristic; matches++ }
-            }
-            if (matches != 1) { fail(if (matches == 0) "notify_unavailable" else "notify_ambiguous"); return }
+            // The sound profile uses B357 for ACKs. Other notifiable characteristics are unrelated.
+            val notification = service.getCharacteristic(NOTIFY)
+            if (notification == null || notification.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or
+                    BluetoothGattCharacteristic.PROPERTY_INDICATE) == 0) { fail("notify_unavailable"); return }
             notify = notification
             log("services", "phase", "observed", "serviceCount", value.services.size,
                 "characteristicCount", service.characteristics.size)
@@ -460,18 +483,26 @@ internal class CouiSoundSession(
 
     private fun expire() {
         when (state) {
-            "scanning" -> { stopScan(); phase("idle", "scan_complete", 0) }
+            "scanning" -> {
+                if (!stopScan("scan_complete")) { fail("scan_stop_failed"); return }
+                release(); phase("idle", "scan_complete", 0)
+            }
             "sending" -> fail("write_timeout")
             "ack" -> fail("ack_timeout")
             else -> fail(state + "_timeout")
         }
     }
 
-    private fun stopScan(): Boolean {
+    private fun stopScan(why: String = "cancelled"): Boolean {
         val held = scanner; val callback = scanCallback
         scanner = null; scanCallback = null
         if (held == null || callback == null) return true
-        return try { held.stopScan(callback); true } catch (_: RuntimeException) { false }
+        val stopped = try { held.stopScan(callback); true } catch (_: RuntimeException) { false }
+        // Existing metadata allowlist: count=callbacks, expected=candidates, suppressedCount=unknown, result=K2.
+        log("scan", "operation", "refresh", "phase", if (why == "scan_complete" && stopped) "completed" else "cancelled",
+            "reason", if (stopped) why else "scan_stop_failed", "count", scanResults, "expected", devices.size,
+            "suppressedCount", scanUnsupported, "result", scanK2)
+        return stopped
     }
 
     private fun disconnect() {
@@ -488,19 +519,22 @@ internal class CouiSoundSession(
 
     private fun fail(why: String) {
         if (closed.get()) return
-        stopScan(); disconnect(); release(); sendPending.set(false)
-        state = "error"; reason = why; publish()
+        stopScan(why); disconnect(); release(); sendPending.set(false)
+        phase("error", why, 0)
     }
 
     private fun retire(why: String) {
         if (closed.get()) return
-        state = "error"; reason = why; publish(); close()
+        phase("error", why, 0); close()
     }
 
     override fun close() {
         synchronized(authority) { if (!closed.compareAndSet(false, true)) return }
         actor.post {
-            try { actor.removeCallbacks(watch); stopScan(); disconnect() }
+            try {
+                log("close", "state", state, "reason", "session_closed")
+                actor.removeCallbacks(watch); stopScan("session_closed"); disconnect()
+            }
             finally {
                 release(); write = null; notify = null; target = ByteArray(0); chunks = emptyList()
                 sendPending.set(false); thread.quitSafely()

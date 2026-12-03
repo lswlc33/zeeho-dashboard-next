@@ -101,22 +101,25 @@ internal class CouiWallpaperTransfer(
     val ssid get() = profile?.profile?.ssid.orEmpty()
     val password get() = profile?.profile?.password.orEmpty()
 
-    private suspend fun target(): JSONObject = homeLock.withLock {
-        check(host.current())
-        home?.let { return@withLock it }
-        loadingTarget = true
-        try {
-            val captured = readHome()
-            check(host.current() && captured.optString("vinNo") == frame.vin)
-            val spec = JSONObject().put("wallpaperNum", "1").put("displayWallpaperSet", "1")
-                .put("wifiAddress", captured.get("wifiAddress") as String)
-            if (captured.has("mmiWifiIp") && !captured.isNull("mmiWifiIp")) spec.put("carIp", captured.get("mmiWifiIp"))
-            profile = WallpaperActivity.Spec.parse(spec.toString()).also { check(it.profile != null) }
-            captured.also { home = it }
-        } finally {
-            loadingTarget = false
+    private suspend fun target(): JSONObject = withTimeoutOrNull(25_000) {
+        // 同时约束自动预读和显式操作的排锁等待；底层 HTTP 的超时不覆盖仓库排队。
+        homeLock.withLock {
+            check(host.current())
+            home?.let { return@withLock it }
+            loadingTarget = true
+            try {
+                val captured = readHome()
+                check(host.current() && captured.optString("vinNo") == frame.vin)
+                val spec = JSONObject().put("wallpaperNum", "1").put("displayWallpaperSet", "1")
+                    .put("wifiAddress", captured.get("wifiAddress") as String)
+                if (captured.has("mmiWifiIp") && !captured.isNull("mmiWifiIp")) spec.put("carIp", captured.get("mmiWifiIp"))
+                profile = WallpaperActivity.Spec.parse(spec.toString()).also { check(it.profile != null) }
+                captured.also { home = it }
+            } finally {
+                loadingTarget = false
+            }
         }
-    }
+    } ?: error("wallpaper target unavailable")
 
     suspend fun loadTarget() {
         try { target() }

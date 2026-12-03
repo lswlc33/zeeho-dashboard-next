@@ -18,5 +18,6 @@ assert.match(session,/progress\?\.acknowledge/);
 assert.ok(!session.includes("candidate = characteristic"), "write characteristic must never fall back");
 assert.match(session,/ENABLE_INDICATION_VALUE/);
 assert.match(repository,/if \(command in setOf\("45", "55", "72"\)\) "" else "v2"\), frame, isMessageCurrent = isCurrent/);
-assert.match(upload,/connection.outputStream.use \{ output ->\s+if \(isCurrent\?\.invoke\(\) == false\)/);
+assert.match(upload,/fun current\(\) = !Thread.currentThread\(\).isInterrupted && requestScope\?\.isActive != false && isCurrent\?\.invoke\(\) != false/);
+assert.match(upload,/connection.outputStream.use \{ output ->\s+if \(!current\(\)\) return cancelled\(\)/);
 console.log('PASS sound safety integration wiring (static checks; no Android or network)');

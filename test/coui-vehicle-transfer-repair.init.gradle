@@ -1,0 +1,19 @@
+// Opt-in vehicle transfer verification package; no production identity or test fixtures.
+// app-shell: ./gradlew -I ../test/coui-vehicle-transfer-repair.init.gradle :webnext:assembleDebug
+beforeProject { project ->
+    if (project.path == ':webnext') {
+        project.layout.buildDirectory.set(new File(project.rootDir, 'build/vehicle-transfer-repair/webnext'))
+        project.pluginManager.withPlugin('com.android.application') {
+            def components = project.extensions.getByName('androidComponents')
+            components.finalizeDsl { dsl ->
+                dsl.buildTypes.debug.applicationIdSuffix = '.transferrepair'
+                dsl.sourceSets.debug.setRoot('src/isolated-debug-disabled')
+            }
+            components.onVariants(components.selector().withBuildType('debug')) { variant ->
+                if (variant.applicationId.get() != 'io.github.lswlc33.zeehocoui.transferrepair') {
+                    throw new GradleException('Use coui-vehicle-transfer-repair.init.gradle alone; expected .transferrepair')
+                }
+            }
+        }
+    }
+}
