@@ -32,6 +32,10 @@ interface CouiRequestObservation {
     fun rejected() {}
     fun adopted() {}
     fun discarded() {}
+    /** 详细模式开启时补充头与正文；默认忽略，模型与假传输不需要关心日志。 */
+    fun detail(headers: Map<String, String>, body: String?) {}
+    /** 详细模式下的响应摘要；默认忽略。 */
+    fun detailResponse(body: String?) {}
 }
 
 data class CouiReply(

@@ -40,6 +40,9 @@ const rowEnd = readerSource.indexOf('internal data class CouiStorageSize(');
 const readerStart = readerSource.indexOf('internal object CouiLogReader {');
 const readerEnd = readerSource.indexOf('internal object CouiUtilityStorage {');
 assert.ok(0 < rowStart && rowStart < rowEnd && rowEnd < readerStart && readerStart < readerEnd);
+const queryPath = path.join(path.dirname(source), 'CouiLogQuery.kt');
+const query = path.join(temp, 'CouiLogQuery.kt');
+writeFileSync(query, readFileSync(queryPath, 'utf8'));
 const reader = path.join(temp, 'CouiLogReader.kt');
 writeFileSync(reader, readerSource.slice(0, rowStart) + readerSource.slice(rowStart, rowEnd) + readerSource.slice(readerStart, readerEnd));
 const context = path.join(temp, 'Context.kt');
@@ -68,7 +71,7 @@ for (const [name, text] of Object.entries(jsonStubs)) {
 const contract = path.join(root,'test/CouiLogSearchContract.kt');
 const commands = [
   { command:javac, args:['-encoding','UTF-8','-cp',gson,'-d',classes,...json] },
-  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[classes,std,annotations,coroutines,coroutineTest,gson].join(path.delimiter),'-d',classes,source,reader,context,bridge,contract] },
+  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[classes,std,annotations,coroutines,coroutineTest,gson].join(path.delimiter),'-d',classes,source,reader,query,context,bridge,contract] },
   { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,std,coroutines,coroutineTest,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiLogSearchContractKt'] },
 ];
 if (process.argv[2] === '--prepare') {

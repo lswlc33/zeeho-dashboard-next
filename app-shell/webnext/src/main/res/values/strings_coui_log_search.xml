@@ -5,4 +5,10 @@
     <string name="clog_search_limit">已达到本机 %1$d 条扫描上限；更早的记录不在本次结果中。</string>
     <string name="clog_search_failed">搜索中断，当前仅为部分结果；请刷新重试。</string>
     <string name="clog_search_changed">日志已变更，请刷新后重新搜索。</string>
+    <string name="clog_window">近 %1$d 分钟 · 请求 %2$d · 警告 %3$d · 错误 %4$d</string>
+    <string name="clog_repeat">共 %1$d 次</string>
+    <string name="clog_detail_title">详细网络日志（24 小时）</string>
+    <string name="clog_detail_on">已开启：新请求会记录请求头、请求体和返回摘要，只保存在本机日志，24 小时后自动关闭。</string>
+    <string name="clog_detail_off">默认关闭：只记接口、状态码和耗时。开启后从下一条请求开始补记录。</string>
+    <string name="clog_search_syntax">搜索支持空格多词、-排除、method:/api:/status:&gt;=400、dur:&gt;800 这类字段过滤。</string>
 </resources>

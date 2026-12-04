@@ -128,7 +128,7 @@ final class RemoteSources {
             : "panel artifact".equals(api) || "panel manifest".equals(api) ? "web_cache"
             : "notices manifest".equals(api) ? "notices" : "remote_source";
         try {
-            AppLog.Request request = AppLog.startMetadataRequest(scope, alias, method);
+            AppLog.Request request = AppLog.startMetadataRequest(scope, alias, method, url);
             request.executing();
             return request;
         }

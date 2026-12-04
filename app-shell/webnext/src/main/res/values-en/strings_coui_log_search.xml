@@ -5,4 +5,10 @@
     <string name="clog_search_limit">Reached the local scan limit of %1$d entries. Older entries are outside these results.</string>
     <string name="clog_search_failed">Search interrupted. Results are incomplete; refresh to retry.</string>
     <string name="clog_search_changed">The log changed. Refresh and search again.</string>
+    <string name="clog_window">Last %1$d min · %2$d requests · %3$d warnings · %4$d errors</string>
+    <string name="clog_repeat">%1$d occurrences</string>
+    <string name="clog_detail_title">Detailed network log (24 hours)</string>
+    <string name="clog_detail_on">On: new requests record headers, request body and a response excerpt. Stored only in the local log and turns off after 24 hours.</string>
+    <string name="clog_detail_off">Off by default: only endpoint, status and duration. Turning it on affects new requests from that point.</string>
+    <string name="clog_search_syntax">Search accepts space-separated words, -exclusions, and field filters such as method:/api:/status:&gt;=400 or dur:&gt;800.</string>
 </resources>

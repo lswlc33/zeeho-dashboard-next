@@ -71,6 +71,17 @@ public final class AppLog {
     private static final int MAX_INPUT = 128 * 1024;
     private static final int NATIVE_BODY_BYTES = 4096;
     private static final int STRUCTURED_RESPONSE_BYTES = 16 * 1024;
+    /**
+     * 显式详细模式：默认关，开启后最多 24 小时自动失效，只影响之后的新请求。
+     * 只收少量头/正文，且仍走既有脱敏；不是把完整抓包写进账本。
+     */
+    static final String DETAIL_KEY = "zeeho.app-log.detail.v1";
+    private static final long DETAIL_TTL_MS = 24 * 60 * 60_000L;
+    private static final int DETAIL_HEADER_BYTES = 4096;
+    private static final int DETAIL_BODY_BYTES = 8192;
+    private static final int DETAIL_RESPONSE_BYTES = 32 * 1024;
+    /** clip() 的截断标记；详细模式据此给页面一个「未显示完全」的明确提示。 */
+    private static final String CLIP_MARKER = "[超出单条上限";
     private static final Set<String> PRIVATE_RESPONSE_FIELDS = Set.of("pwd", "sign", "otp", "smscode", "verificationcode");
     private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
     private static final String HIDDEN = "[token 已隐藏]";
@@ -142,6 +153,28 @@ public final class AppLog {
         return new Scope(get(context), id, id, source, "");
     }
 
+    /** 详细模式是否仍然有效；过期即关，不需要用户回来手动关。 */
+    public static boolean detailEnabled(Context context) {
+        try {
+            // 0 == Context.MODE_PRIVATE；契约测试的 Android 桩没有该常量。
+            return context.getSharedPreferences("coui-log-detail", 0)
+                .getLong(DETAIL_KEY, 0L) > System.currentTimeMillis();
+        } catch (Throwable ignored) { return false; }
+    }
+
+    public static long detailUntil(Context context) {
+        try {
+            return context.getSharedPreferences("coui-log-detail", 0).getLong(DETAIL_KEY, 0L);
+        } catch (Throwable ignored) { return 0L; }
+    }
+
+    public static void setDetailEnabled(Context context, boolean enabled) {
+        try {
+            context.getSharedPreferences("coui-log-detail", 0).edit()
+                .putLong(DETAIL_KEY, enabled ? System.currentTimeMillis() + DETAIL_TTL_MS : 0L).apply();
+        } catch (Throwable ignored) { }
+    }
+
     public static Scope account(Context context, String id, String label, String source) {
         return new Scope(get(context), label, id, source, "");
     }
@@ -175,7 +208,13 @@ public final class AppLog {
 
     /** Metadata-only network API. Raw URLs, payloads, headers and exception/server text never enter this boundary. */
     private static final Set<String> NETWORK_ALIASES = Set.of("vehicle_list", "integral_total", "user_info", "signin_info", "account_uid_like", "account_uid_favorite", "account_uid_activity", "auth_captcha", "auth_sms", "auth_login", "integral_tasks", "signin_count", "adjust_by_share", "post_mine", "post_square", "post_publish", "post_like", "post_share", "post_delete", "integral_detail", "mine_like", "mine_article", "mine_article_more", "post_detail", "mine_fans", "mine_follows", "msg_list", "msg_unread", "msg_read_all", "msg_del_all", "vehicle_home", "battery_info", "tire_monitor", "tire_sensor_setting", "set_tire_sensor_setting", "tire_stats_24h", "tire_stats_7d", "vehicle_set_items", "vehicle_set_info", "ride_home", "ride_month", "ride_track", "analyse", "service_recharge", "ota_records", "nav_addresses", "wallpaper_page", "wallpaper_count", "wallpaper_detail", "wallpaper_vehicle", "wallpaper_use", "wallpaper_progress", "wallpaper_delete", "wallpaper_save", "theme_list", "ota_check_version", "ota_info", "ota_content", "ota_status", "ota_list", "ota_redpoint", "ota_upstatus", "car_share_list", "car_share_save", "car_share_cancel", "nfc_list", "nfc_rename", "nfc_write_status", "wallpaper_bt_report", "set_motoPlay", "set_property", "set_property2", "set_sound_size", "custom_audio_list", "custom_audio_add", "custom_audio_delete", "set_lowpower", "set_low_power_phone_remind", "charge_power_options", "set_charge_power", "car_horn", "car_ctrl_v2", "car_cmd", "net_unlock", "vcu_lock_status", "unknown", "api_legacy", "map_regeo", "map_regeo_httpdns", "map_tiles", "audio_market", "audio_market_hidden", "audio_upload", "vehicle_art", "vehicle_art_probe", "vehicle_catalog", "captcha_image", "wallpaper_market", "wallpaper_image", "wallpaper_upload", "wallpaper_original", "inductive_capabilities", "web_bridge", "remote_source", "market_doh", "market_route", "app_update", "web_cache", "notices", "widget_image", "wallpaper_publish", "firmware_check");
-    private static String networkAlias(String value) { return value != null && NETWORK_ALIASES.contains(value) ? value : "unknown"; }
+    /** 由接口路径派生的动态别名；只接受小写字母、数字、下划线，长度受限。 */
+    private static final java.util.regex.Pattern LEGACY_ALIAS = java.util.regex.Pattern.compile("legacy_[a-z0-9_]{1,40}");
+    private static String networkAlias(String value) {
+        if (value == null) return "unknown";
+        if (NETWORK_ALIASES.contains(value)) return value;
+        return LEGACY_ALIAS.matcher(value).matches() ? value : "unknown";
+    }
     public static String networkAccountAlias(String session, String id) {
         if (id == null || id.isEmpty()) return "";
         try {
@@ -193,7 +232,12 @@ public final class AppLog {
     }
 
     public static NetworkRequest startNetwork(Scope scope, String endpointAlias, String method) {
-        return new NetworkRequest(networkScope(scope), networkAlias(endpointAlias), method);
+        return startNetwork(scope, endpointAlias, method, "");
+    }
+
+    /** path 只用于日志定位：去 host/query，长标识段遮蔽，不改变真实请求。 */
+    public static NetworkRequest startNetwork(Scope scope, String endpointAlias, String method, String path) {
+        return new NetworkRequest(networkScope(scope), networkAlias(endpointAlias), method, safePath(path));
     }
     /** Explicit actions are events, never synthetic HTTP requests or successful responses. */
     public static void networkAction(Scope scope, String action, String stage) {
@@ -213,16 +257,40 @@ public final class AppLog {
     }
     public static final class NetworkRequest {
         private final Scope scope;
-        private final String id = "n-" + UUID.randomUUID(), api;
+        private final String id = "n-" + UUID.randomUUID(), api, path;
         private String method;
         private final long at = System.currentTimeMillis(), elapsed = System.nanoTime();
         private long responseAt, durMs;
         private int http;
         private boolean finished, ioStarted;
+        /** 详细模式只对新请求生效；过期后新请求自动退回元数据。 */
+        private final boolean detail;
+        private String headerText = "", requestText = "", responseText = "";
         private String phase = "queued", business = "pending", disposition = "pending", code = "", reason = "";
-        private NetworkRequest(Scope scope, String api, String method) {
-            this.scope = scope; this.api = api;
+        private NetworkRequest(Scope scope, String api, String method, String path) {
+            this.scope = scope; this.api = api; this.path = path == null ? "" : path;
             this.method = method != null && Set.of("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS").contains(method) ? method : "GET";
+            this.detail = scope.owner != null && detailEnabled(scope.owner.context);
+            publish();
+        }
+
+        /** 详细模式下的请求头/请求体；未开启时忽略调用，不改变元数据行。 */
+        public synchronized void detailHeaders(java.util.Map<String, String> headers) {
+            if (!detail || finished || headers == null || headers.isEmpty()) return;
+            String text = headerLines(headers.entrySet().iterator(), 24);
+            headerText = clean(text, DETAIL_HEADER_BYTES);
+            publish();
+        }
+
+        public synchronized void detailBody(Object body) {
+            if (!detail || body == null) return;
+            requestText = bodyText(body, DETAIL_BODY_BYTES);
+            publish();
+        }
+
+        public synchronized void detailResponse(Object response) {
+            if (!detail || response == null) return;
+            responseText = bodyText(response, DETAIL_RESPONSE_BYTES);
             publish();
         }
         public String id() { return id; }
@@ -259,12 +327,17 @@ public final class AppLog {
             try {
                 if (scope.owner == null) return;
                 String level = "failed".equals(phase) || "failed".equals(business) ? "err" : Set.of("cancelled", "timeout", "rejected").contains(phase) || "discarded".equals(disposition) || "unknown".equals(business) ? "warn" : "ok".equals(business) ? "ok" : "info";
-                String title = "ota_check_version".equals(api) ? "检查固件更新" : requestTitle(api, "");
+                String title = "ota_check_version".equals(api) ? "检查固件更新" : requestTitle(api, path);
                 JSONObject meta = new JSONObject().put("metadataOnly", true).put("ioStarted", ioStarted)
                     .put("terminal", finished).put("reason", reason);
                 JSONObject row = common(scope, id, at, responseAt, "request", "network", title, phase, level)
-                    .put("api", api).put("method", method).put("url", "").put("reqBody", "").put("reqHeaders", "")
-                    .put("respBody", meta.toString()).put("status", http == 0 ? JSONObject.NULL : http)
+                    .put("api", api).put("method", method).put("url", path)
+                    .put("reqBody", detail ? requestText : "").put("reqHeaders", detail ? headerText : "")
+                    // 详细模式按实际正文写入（空就是空，由页面解释）；未开启时才写元数据标记。
+                    .put("respBody", detail ? responseText : meta.toString())
+                    .put("respTruncated", detail && responseText.contains(CLIP_MARKER))
+                    .put("reqTruncated", detail && requestText.contains(CLIP_MARKER))
+                    .put("detail", detail).put("status", http == 0 ? JSONObject.NULL : http)
                     .put("httpOk", http >= 200 && http < 300).put("code", code).put("message", reason)
                     .put("ok", "ok".equals(business)).put("already", false)
                     .put("transport", http != 0 ? "http" : !ioStarted ? "not_sent" : finished ? "failed" : "pending")
@@ -275,7 +348,17 @@ public final class AppLog {
     }
 
     public static Request startMetadataRequest(Scope scope, String alias, String method) {
-        return new Request(scope, alias, method, "", null, true);
+        return startMetadataRequest(scope, alias, method, "");
+    }
+
+    /** 仅元数据；path 只用于让同类请求可区分，去 host/query 后入账。 */
+    public static Request startMetadataRequest(Scope scope, String alias, String method, String path) {
+        return new Request(scope, alias, method, path, null, true);
+    }
+
+    /** 带请求体的元数据请求：详细模式下正文才入账，否则和 4 参版本等价。 */
+    public static Request startMetadataRequest(Scope scope, String alias, String method, String path, Object body) {
+        return new Request(scope, alias, method, "", path, body, true);
     }
 
     public static Request startRequest(Scope scope, String api, String method, String url, Object body) {
@@ -287,7 +370,7 @@ public final class AppLog {
         private final Scope scope;
         private final String id = "n-" + UUID.randomUUID();
         private final long at = System.currentTimeMillis(), elapsed = System.nanoTime();
-        private final String api, method, url, reqBody;
+        private final String api, method, url, reqBody, path;
         private final NetworkRequest metadata;
         private int http;
         private long responseAt, durMs;
@@ -299,15 +382,24 @@ public final class AppLog {
             this(s, api, method, url, body, false);
         }
         private Request(Scope s, String api, String method, String url, Object body, boolean metadataOnly) {
-            scope = s; this.api = clean(api, 256);
+            this(s, api, method, url, "", body, metadataOnly);
+        }
+        private Request(Scope s, String api, String method, String url, String path, Object body, boolean metadataOnly) {
+            scope = s; this.api = clean(api, 256); this.path = path == null ? "" : safePath(path);
             this.method = clean(method == null || method.isEmpty() ? "GET" : method.toUpperCase(Locale.ROOT), 24);
-            metadata = metadataOnly ? startNetwork(s, api, this.method) : null;
-            this.url = metadataOnly ? "" : safeUrl(url); reqBody = metadataOnly ? "" : bodyText(body, NATIVE_BODY_BYTES);
+            metadata = metadataOnly ? startNetwork(s, api, this.method, this.path) : null;
+            this.url = metadataOnly ? this.path : safeUrl(url); reqBody = metadataOnly ? "" : bodyText(body, NATIVE_BODY_BYTES);
             publish();
+            if (metadata != null && body != null) metadata.detailBody(body);
         }
 
         public void executing() { if (metadata != null) metadata.executing(); }
         public void sent() { if (metadata != null) metadata.sent(); }
+
+        /** 详细模式下补充头与正文；未开启时是空操作，调用方不必先判断开关。 */
+        public void detail(java.util.Map<String, String> headers, Object body) {
+            if (metadata != null) { metadata.detailHeaders(headers); metadata.detailBody(body); }
+        }
 
         /** getResponseCode 后立刻记头；随后读流失败仍保留真实 status/httpOk。 */
         public synchronized void headers(int status) {
@@ -326,14 +418,18 @@ public final class AppLog {
          */
         public synchronized void requestHeaders(java.util.Map<String, String> headers) {
             try {
-                if (metadata != null || finished || headers == null || headers.isEmpty()) return;
+                // 详细模式开启时，元数据请求也保留头快照（仍只隐藏 Authorization 一类 token）。
+                if (metadata != null) { metadata.detailHeaders(headers); return; }
+                if (finished || headers == null || headers.isEmpty()) return;
                 reqHeaders = headerLines(headers.entrySet().iterator(), 40);
                 publish();
             } catch (Throwable ignored) { }
         }
 
         public synchronized void finish(int status, String code, String message, boolean ok, boolean already, Object response) {
-            if (metadata != null) { metadata.headers(status); metadata.complete(code, ok || already, true); return; }
+            if (metadata != null) {
+                metadata.detailResponse(response); metadata.headers(status); metadata.complete(code, ok || already, true); return;
+            }
             finishResult(status, code, message, ok, already, () -> bodyText(response, NATIVE_BODY_BYTES));
         }
 
@@ -341,7 +437,10 @@ public final class AppLog {
                                             Object response, long bytes, boolean truncated, String credential) {
             try {
                 if (finished) return;
-                if (metadata != null) { metadata.headers(status); metadata.complete(code, ok || already, truncated || response == null); return; }
+                if (metadata != null) {
+                    metadata.detailResponse(response);
+                    metadata.headers(status); metadata.complete(code, ok || already, truncated || response == null); return;
+                }
                 finishResult(status, maskCredential(code, credential), maskCredential(message, credential), ok, already,
                     () -> nativeResponseText(response, bytes, truncated, credential));
             } catch (Throwable ignored) { }
@@ -434,12 +533,41 @@ public final class AppLog {
         return out.toString();
     }
 
+    /** 同一条事件 60 秒内重复出现时并成一行，带 repeat 计数；网络、动作、充电与告警永不合并。 */
+    private static final long REPEAT_WINDOW_MS = 60_000L;
+    private static final Map<String, Repeat> REPEATS = new java.util.HashMap<>();
+
+    private static final class Repeat {
+        final JSONObject row;
+        long lastAt;
+        int count;
+        Repeat(JSONObject row, long at) { this.row = row; this.lastAt = at; this.count = 1; }
+    }
+
+    private static boolean repeatable(String category, String level) {
+        return !"network".equals(category) && !"action".equals(category) && !"charge".equals(category)
+            && !"warn".equals(level) && !"err".equals(level);
+    }
+
     public static void event(Scope scope, String category, String title, String phase, String level, String detail) {
         try {
             if (scope == null || scope.owner == null) return;
             long now = System.currentTimeMillis();
-            JSONObject row = common(scope, "n-" + UUID.randomUUID(), now, now, "event", category, title, phase, level)
-                .put("detail", clean(detail, 4096));
+            String text = clean(detail, 4096);
+            String key = System.identityHashCode(scope.owner) + "|" + scope.sessionId + "|" + category + "|" + title + "|" + phase + "|" + text;
+            JSONObject row = common(scope, "n-" + UUID.randomUUID(), now, now, "event", category, title, phase, level).put("detail", text);
+            if (repeatable(category, level)) {
+                synchronized (REPEATS) {
+                    Repeat seen = REPEATS.get(key);
+                    if (seen != null && now - seen.lastAt <= REPEAT_WINDOW_MS) {
+                        seen.lastAt = now; seen.count++;
+                        row = new JSONObject(seen.row.toString()).put("repeat", seen.count).put("lastAt", now);
+                    } else {
+                        if (REPEATS.size() > 128) REPEATS.clear();
+                        REPEATS.put(key, new Repeat(row, now));
+                    }
+                }
+            }
             scope.owner.offerNative(normalize(row, "native", scope.sessionId, scope.generation, false));
         } catch (Throwable ignored) { }
     }
@@ -597,6 +725,61 @@ public final class AppLog {
         matcher.appendTail(out); return out.toString();
     }
 
+    /** 请求路径只用于日志定位：去 host / query / fragment，长标识段遮蔽，长度受限。 */
+    static String safePath(String value) {
+        if (value == null || value.isEmpty()) return "";
+        String text = value.trim();
+        try {
+            java.net.URI uri = java.net.URI.create(text);
+            if (uri.isAbsolute()) {
+                String raw = uri.getRawPath();
+                text = raw == null ? "" : raw;
+            }
+        } catch (Exception ignored) { /* 非法 URI 按原串处理，下面仍会去掉 query/fragment */ }
+        int end = text.length();
+        int query = text.indexOf('?'); if (query >= 0 && query < end) end = query;
+        int fragment = text.indexOf('#'); if (fragment >= 0 && fragment < end) end = fragment;
+        text = text.substring(0, end);
+        if (text.isEmpty()) return "";
+        if (!text.startsWith("/")) text = "/" + text;
+        String[] segments = text.split("/", -1);
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < segments.length && out.length() <= 256; i++) {
+            if (i > 0) out.append('/');
+            out.append(maskPathSegment(segments[i]));
+        }
+        String path = out.length() == 0 ? "/" : out.toString();
+        return path.length() <= 256 ? path : path.substring(0, 255) + "…";
+    }
+
+    /** 路径里的标识段（数字 id、长十六进制、17 位 VIN、超长编码串）不落日志。 */
+    private static String maskPathSegment(String segment) {
+        if (segment == null || segment.isEmpty()) return "";
+        if (segment.matches("[0-9]+")) return segment.length() >= 4 ? "{id}" : segment;
+        if (segment.matches("[0-9a-fA-F]{16,}")) return "{id}";
+        if (segment.matches("[A-Z0-9]{17}")) return "{vin}";
+        if (segment.length() > 64) return "{len=" + segment.length() + "}";
+        return segment;
+    }
+
+    /** 由真实 URL 派生可读的 legacy 别名，只留路径形状，用于区分统一入口下的不同接口。 */
+    static String legacyAlias(String url) {
+        String path = safePath(url).toLowerCase(Locale.ROOT);
+        if (path.isEmpty()) return "legacy_api";
+        StringBuilder name = new StringBuilder("legacy");
+        for (String raw : path.split("/")) {
+            String stem = raw;
+            int dot = stem.indexOf('.'); if (dot > 0) stem = stem.substring(0, dot);
+            if (stem.isEmpty() || stem.startsWith("{") || stem.matches("[0-9]+")) continue;
+            String token = stem.replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+            if (token.isEmpty() || token.startsWith("legacy")) continue;
+            if (name.length() + 1 + token.length() > 41) break;
+            name.append('_').append(token);
+        }
+        String alias = name.toString();
+        return alias.length() > 7 && LEGACY_ALIAS.matcher(alias).matches() ? alias : "legacy_api";
+    }
+
     private static String safeUrl(String value) {
         // URL 也不截断：长查询串照样完整保留（用户 2026-11-02）。
         try {
@@ -689,7 +872,8 @@ public final class AppLog {
     }
 
     private static String bodyFallback(String text, int cap) {
-        return clean(text, cap);
+        // 先留足余量脱敏，再交给 clip 打截断标记；直接 clean(text, cap) 会静默砍掉尾巴，页面无从判断。
+        return clip(clean(text, Math.max(cap * 4, 4096)), cap);
     }
 
     /**
@@ -763,8 +947,68 @@ public final class AppLog {
         return "[非结构化正文]";
     }
 
+    /** 固定端点别名 → 用户可读标题；未登记别名继续按路径关键词判断。 */
+    private static String aliasTitle(String api) {
+        switch (api == null ? "" : api) {
+            case "vehicle_home": return "读取车辆状态";
+            case "battery_info": return "读取电量状态";
+            case "vehicle_set_info": return "读取车辆设置";
+            case "vehicle_set_items": return "读取设置项";
+            case "tire_monitor": return "读取胎压";
+            case "ride_home": return "读取最近骑行";
+            case "ride_month": return "读取月度骑行";
+            case "ride_track": return "读取骑行轨迹";
+            case "msg_list": return "读取消息";
+            case "msg_unread": return "读取未读消息数";
+            case "msg_read_all": return "全部消息标为已读";
+            case "msg_del_all": return "清空消息";
+            case "service_recharge": return "读取智能服务";
+            case "integral_total": return "读取积分总数";
+            case "integral_tasks": return "读取积分任务";
+            case "integral_detail": return "读取积分明细";
+            case "user_info": return "读取账号信息";
+            case "vehicle_list": return "读取车辆列表";
+            case "analyse": return "读取用车分析";
+            case "signin_info": return "读取签到状态";
+            case "signin_count": return "读取签到次数";
+            case "adjust_by_share": return "领取分享积分";
+            case "post_mine": return "读取我的帖子";
+            case "post_square": return "读取广场帖子";
+            case "post_publish": return "发布帖子";
+            case "post_like": return "提交点赞";
+            case "post_share": return "分享帖子";
+            case "post_delete": return "删除帖子";
+            case "ota_check_version": return "检查固件更新";
+            case "ota_info": return "读取固件信息";
+            case "ota_status": return "读取升级状态";
+            case "car_cmd": return "车控指令";
+            case "car_horn": return "寻车指令";
+            case "car_ctrl_v2": return "车控指令";
+            case "net_unlock": return "云解锁指令";
+            case "vcu_lock_status": return "读取锁车状态";
+            case "wallpaper_page": return "读取壁纸列表";
+            case "wallpaper_use": return "应用壁纸";
+            case "map_regeo": return "逆地理编码";
+            case "map_tiles": return "下载地图瓦片";
+            case "notices": return "读取公告";
+            case "app_update": return "检查应用更新";
+            case "widget_image": return "下载小组件车图";
+            case "vehicle_art": return "读取车型素材";
+            case "vehicle_art_probe": return "探测车型素材";
+            case "vehicle_catalog": return "读取车型目录";
+            case "remote_source": return "下载远程资源";
+            case "firmware_check": return "检查固件更新";
+            case "inductive_capabilities": return "读取蓝牙钥匙能力";
+            case "web_bridge": return "网页桥接请求";
+            case "api_legacy": return "原生网络请求";
+            default: return null;
+        }
+    }
+
     private static String requestTitle(String api, String url) {
         String name = api == null ? "" : api;
+        String fixed = aliasTitle(name);
+        if (fixed != null) return fixed;
         String path = (name + " " + (url == null ? "" : url)).toLowerCase(Locale.ROOT);
         if (path.contains("vehiclehomepage") || "home".equals(path.trim())) return "读取车辆状态";
         if (path.contains("vehiclesetinfo")) return "读取车辆设置";
@@ -816,6 +1060,8 @@ public final class AppLog {
     private static final class Row {
         final String id, producer, json;
         final long at, generation, revision, updatedAt;
+        /** 淘汰优先级：0=告警/错误(最后淘汰)，1=普通请求，2=普通事件，3=心跳类噪声。 */
+        final int priority;
         /** 磁盘上这条记录的字节数（压缩后）。用于真实文件体积估算。 */
         final int bytes;
         /**
@@ -824,12 +1070,23 @@ public final class AppLog {
          * 用户看到的记录数远多于设计预期（内存也一起涨）。压缩只省磁盘，不该改保留语义。
          */
         final int logicalBytes;
+        /** 只有日志层自己用的淘汰权重：用户翻历史时最需要的是错误，最不需要的是心跳。 */
+        private static int rank(String level, String kind, String title) {
+            if ("warn".equals(level) || "err".equals(level)) return 0;
+            if ("request".equals(kind)) return 1;
+            String text = title == null ? "" : title;
+            return text.contains("monitor") || text.contains("小组件本地重绘")
+                || text.contains("电池样本") || text.contains("电池历史写入")
+                || text.contains("Inductive") ? 3 : 2;
+        }
         Row(JSONObject row) {
             this(row, -1);
         }
         Row(JSONObject row, int logical) {
             id = row.optString("id"); producer = row.optString("producer"); at = row.optLong("at");
             generation = row.optLong("generation"); revision = row.optLong("revision"); updatedAt = row.optLong("updatedAt", at);
+            priority = rank(row.optString("level"), row.optString("kind"), row.optString("title"));
+
             json = row.toString(); bytes = json.getBytes(StandardCharsets.UTF_8).length;
             if (logical >= 0) { logicalBytes = logical; return; }
             // compressText 会写 `plainBytes` = 被压掉的明文字节数，加回来就是干净的逻辑体积。
@@ -884,6 +1141,9 @@ public final class AppLog {
                 .put("api", clean(input.optString("api", ""), 256)).put("url", safeUrl(input.optString("url", "")))
                 .put("reqBody", bodyText(input.opt("reqBody"), MAX_ROW_BYTES)).put("respBody", bodyText(input.opt("respBody"), MAX_ROW_BYTES))
                 .put("reqHeaders", headerText(input.opt("reqHeaders")))
+                .put("detail", input.optBoolean("detail"))
+                .put("reqTruncated", input.optBoolean("reqTruncated"))
+                .put("respTruncated", input.optBoolean("respTruncated"))
                 .put("status", http == 0 ? JSONObject.NULL : http).put("httpOk", http >= 200 && http < 300)
                 .put("code", clean(input.optString("code", ""), 128)).put("message", clean(input.optString("message", ""), 1024))
                 .put("ok", ok).put("already", already)
@@ -898,6 +1158,8 @@ public final class AppLog {
                 if (input.has(field)) out.put(field, input.optBoolean(field));
         } else {
             out.put("detail", clean(input.optString("detail", ""), MAX_ROW_BYTES));
+            for (String field : new String[]{"repeat", "lastAt"})
+                if (input.has(field)) out.put(field, Math.max(0, input.optLong(field)));
             if (input.has("extra")) out.put("extra", bodyText(input.opt("extra"), MAX_ROW_BYTES));
             if ("lifecycle".equals(category) && (Boolean.TRUE.equals(input.opt("divider"))
                 || ("native".equals(producer) && ("APP 启动".equals(input.optString("title"))
@@ -1314,9 +1576,20 @@ public final class AppLog {
         void prune() {
             long cutoff = System.currentTimeMillis() - MAX_AGE_MS;
             while (!chronological.isEmpty() && chronological.first().at <= cutoff) { remove(chronological.first()); prunedAge++; }
-            while (rows.size() > MAX_ENTRIES) { remove(chronological.first()); prunedEntries++; }
+            // 容量淘汰先丢心跳/普通事件，告警与错误最后丢：翻历史时最需要的是错误。
+            while (rows.size() > MAX_ENTRIES) { Row victim = victim(); if (victim == null) break; remove(victim); prunedEntries++; }
             // 留 header/统计的固定余量，文件整体而非只正文不得超过 4MiB。
-            while (bytes + 4096 > MAX_BYTES && !chronological.isEmpty()) { remove(chronological.first()); prunedBytes++; }
+            while (bytes + 4096 > MAX_BYTES && rows.size() > 1) { Row victim = victim(); if (victim == null) break; remove(victim); prunedBytes++; }
+        }
+
+        private Row victim() {
+            Row best = null, fallback = null;
+            for (Row row : chronological) {
+                if (best == null || row.priority > best.priority || (row.priority == best.priority && row.at < best.at)) best = row;
+                if (row.priority > 0 && (fallback == null || fallback.priority < row.priority
+                    || (fallback.priority == row.priority && row.at < fallback.at))) fallback = row;
+            }
+            return fallback != null ? fallback : best;
         }
 
         void ensureAvailable() throws IOException { if (unavailable) throw new IOException("journal_unavailable"); }

@@ -34,6 +34,9 @@
     <string name="cu_log_response_info">返回信息</string>
     <string name="cu_log_request_body">请求体</string>
     <string name="cu_log_response_body">返回体</string>
+    <string name="cu_log_metadata_only">仅记录了元数据 · 详细模式未开启，或该请求早于开启时间</string>
+    <string name="cu_log_empty_body">服务端未返回正文</string>
+    <string name="cu_log_truncated">正文超过单条记录上限，已截断；上面是保留部分。</string>
     <string name="cu_log_result">结果</string>
     <string name="cu_log_headers">请求头</string>
     <string name="cu_log_status">HTTP 状态：%1$s</string>

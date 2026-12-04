@@ -34,6 +34,9 @@
     <string name="cu_log_response_info">Response info</string>
     <string name="cu_log_request_body">Request body</string>
     <string name="cu_log_response_body">Response body</string>
+    <string name="cu_log_metadata_only">Metadata only · detailed logging was off, or this request predates it</string>
+    <string name="cu_log_empty_body">The server returned no body</string>
+    <string name="cu_log_truncated">Body exceeded the per-record limit and was truncated; the part above is what was kept.</string>
     <string name="cu_log_result">Result</string>
     <string name="cu_log_headers">Headers</string>
     <string name="cu_log_status">HTTP status: %1$s</string>

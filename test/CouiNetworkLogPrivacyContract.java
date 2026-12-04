@@ -25,8 +25,18 @@ final class CouiNetworkLogPrivacyContract {
         check(found != null, "request is visible in journal");
         return found;
     }
-    public static void main(String[] args) throws Exception {
-        Context context = new Context(new File(args[0]));
+    private static JSONObject rowByApi(Context context, String api) throws Exception {
+        JSONArray rows = new JSONObject(AppLog.readJson(context, "", 200)).getJSONArray("entries");
+        JSONObject found = null;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject next = rows.getJSONObject(i);
+            if (!api.equals(next.optString("api"))) continue;
+            found = next;
+        }
+        check(found != null, "request alias is visible in journal: " + api);
+        return found;
+    }
+    public static void main(String[] args) throws Exception {        Context context = new Context(new File(args[0]));
         AppLog.Scope scope = AppLog.account(context, "synthetic-private-account-id", "synthetic-private-account-name", "native-api");
         AppLog.NetworkRequest observed = AppLog.startNetwork(scope, "ota_check_version", "GET");
         JSONObject queued = row(context, observed.id());
@@ -71,6 +81,45 @@ final class CouiNetworkLogPrivacyContract {
         legacy.requestHeaders(java.util.Map.of("Authorization", "synthetic-private-token", "Cookie", "synthetic-private-cookie"));
         legacy.finishApiResponse(200, "10000", "synthetic-private-server-message", true, false,
             new JSONObject().put("encryptInfo", "synthetic-private-key").put("wifiAddress", "synthetic-private-wifi"), 500, false, "synthetic-private-token");
+        AppLog.Request defaultOff = AppLog.startMetadataRequest(scope, "battery_info", "GET");
+        defaultOff.requestHeaders(java.util.Map.of("Authorization", "synthetic-private-token"));
+        check("".equals(rowByApi(context, "battery_info").optString("reqHeaders")), "detailed headers are off by default");
+        AppLog.setDetailEnabled(context, true);
+        check(AppLog.detailEnabled(context), "detailed mode switch is observable");
+        AppLog.Request detailed = AppLog.startMetadataRequest(scope, "ride_home", "POST",
+            "/v1.0/app/cfmoto/vehiclehomepage/query", new JSONObject().put("vin", "SYNTHETIC"));
+        detailed.executing();
+        detailed.requestHeaders(java.util.Map.of("Content-Type", "application/json", "cfmoto-x-sign", "synthetic-signature",
+            "Authorization", "synthetic-private-token"));
+        detailed.sent(); detailed.headers(200);
+        detailed.finishApiResponse(200, "10000", "", true, false, new JSONObject().put("soc", 72), 40, false, "");
+        JSONObject detail = rowByApi(context, "ride_home");
+        check(detail.optString("reqBody").contains("SYNTHETIC"), "detailed mode records a bounded request body");
+        check(detail.optString("reqHeaders").toLowerCase().contains("content-type"), "detailed mode records request headers");
+        check(detail.optString("reqHeaders").contains("synthetic-signature"), "signature headers stay reproducible in detailed mode");
+        check(!detail.optString("reqHeaders").contains("synthetic-private-token"), "Authorization value stays hidden in detailed mode");
+        check(detail.optString("url").contains("vehiclehomepage") && !detail.optString("url").contains("://"), "detailed rows keep the path without a host");
+        check(detail.optString("respBody").contains("soc"), "detailed mode records a bounded response excerpt");
+        AppLog.NetworkRequest coui = AppLog.startNetwork(scope, "vehicle_home", "GET", "/v1/vehiclehomepage");
+        coui.headers(200);
+        coui.detailResponse(new JSONObject().put("soc", 72).put("marker", "SYNTHETIC_RESPONSE"));
+        coui.complete("10000", true, false);
+        check(row(context, coui.id()).optString("respBody").contains("SYNTHETIC_RESPONSE"),
+            "COUI transport response body reaches the detailed journal row");
+        AppLog.NetworkRequest empty = AppLog.startNetwork(scope, "vehicle_list", "GET", "/v1/vehicle");
+        empty.headers(200); empty.complete("10000", true, false);
+        JSONObject emptyRow = row(context, empty.id());
+        check(emptyRow.optString("respBody").isEmpty() && !emptyRow.optBoolean("respTruncated"),
+            "an empty detailed response stays empty instead of a metadata marker");
+        StringBuilder large = new StringBuilder();
+        for (int i = 0; i < 40_000; i++) large.append('x');
+        AppLog.NetworkRequest capped = AppLog.startNetwork(scope, "msg_list", "GET", "/v1/message/list");
+        capped.detailResponse(large.toString()); capped.complete("10000", true, false);
+        JSONObject cappedRow = row(context, capped.id());
+        check(cappedRow.optBoolean("respTruncated") && cappedRow.optString("respBody").contains("超出单条上限"),
+            "a capped detailed response is flagged as truncated");
+        AppLog.setDetailEnabled(context, false);
+        check(!AppLog.detailEnabled(context), "detailed mode can be switched off");
         legacy.discard("synthetic-private-vin");
         for (String stage : new String[]{"start", "ready", "error", "stop"}) AppLog.networkPlatform(scope, "audio_preview", stage);
         JSONArray platformRows = new JSONObject(AppLog.readJson(context, "", 200)).getJSONArray("entries");

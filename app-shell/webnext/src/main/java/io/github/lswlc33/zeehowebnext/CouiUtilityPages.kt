@@ -130,6 +130,8 @@ fun CouiUtilityPage(
     var logKind by remember(id, identity) { mutableIntStateOf(0) }
     var logCategory by remember(id, identity) { mutableStateOf("") }
     var logCurrentSession by remember(id, identity) { mutableStateOf(false) }
+    // 详细模式是显式开关：读的是带 24 小时有效期的偏好，过期后这里也要显示为关。
+    var logDetail by remember(id, identity) { mutableStateOf(AppLog.detailEnabled(context)) }
     // 当前启动会话取自 AppLog 的内存桥（sessionJson），随每次刷新重读，clear 换代后也不会拿旧 id 去比。
     var logSession by remember(id, identity) { mutableStateOf("") }
     var detail by remember(id, identity) { mutableStateOf<CouiJournalRow?>(null) }
@@ -393,7 +395,10 @@ fun CouiUtilityPage(
                     val isRequest = json.optString("kind") == "request" ||
                         (json.optString("method").isNotBlank() && json.optString("url").isNotBlank())
                     val reqRaw = json.optString("reqBody")
-                    val respRaw = utilityResponseBody(json)
+                    // 请求行只认 respBody：detail/extra 是事件类字段，混进来会盖住「空返回」的事实。
+                    val respRaw = if (isRequest) json.optString("respBody") else utilityResponseBody(json)
+                    val metadataOnly = isRequest && respRaw.trimStart().startsWith("{\"metadataOnly\"")
+                    val responseTruncated = json.optBoolean("respTruncated")
                     val responseOmitted = remember(respRaw) {
                         respRaw.length in 1..512 && runCatching { JSONObject(respRaw).optBoolean("logBodyOmitted") }.getOrDefault(false)
                     }
@@ -421,9 +426,16 @@ fun CouiUtilityPage(
                     if (isRequest) {
                         if (requestInfo.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_request_info), requestInfo)
                         if (responseInfo.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_response_info), responseInfo)
-                        if (reqRaw.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_request_body), prettyReq ?: reqRaw, code = true)
-                        if (respRaw.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_response_body), prettyResp ?: respRaw, code = true,
-                            copyValue = respRaw, omittedByJournal = responseOmitted)
+                        if (reqRaw.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_request_body), prettyReq ?: reqRaw, code = true,
+                        copyValue = reqRaw, truncated = json.optBoolean("reqTruncated"))
+                        val shownResponse = when {
+                            metadataOnly -> stringResource(R.string.cu_log_metadata_only)
+                            respRaw.isBlank() -> stringResource(R.string.cu_log_empty_body)
+                            else -> prettyResp ?: respRaw
+                        }
+                        if (shownResponse.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_response_body), shownResponse, code = true,
+                            copyValue = respRaw.takeIf { !metadataOnly }, omittedByJournal = responseOmitted,
+                            truncated = responseTruncated)
                     } else {
                         val body = prettyResp ?: respRaw
                         if (body.isNotBlank()) LogDetailSection(stringResource(R.string.cu_log_result), body,
@@ -569,6 +581,7 @@ fun CouiUtilityPage(
                         item { OverlayDropdownPreference(items = accountLabels, selectedIndex = accountIds.indexOf(logAccount).coerceAtLeast(0),
                             title = stringResource(R.string.cu_account), onSelectedIndexChange = { accountIds.getOrNull(it)?.let { value -> logAccount = value } }) }
                         item { BasicComponent(summary = stringResource(R.string.cu_log_notice)) }
+                        item { BasicComponent(summary = stringResource(R.string.clog_search_syntax)) }
                     }
                     ChipTabRow(tabs = listOf(stringResource(R.string.cu_all_logs), stringResource(R.string.cu_requests), stringResource(R.string.cu_events), stringResource(R.string.cu_errors)),
                         selectedTabIndex = logKind, onTabSelected = { logKind = it }, modifier = Modifier.padding(bottom = 16.dp))
@@ -585,12 +598,21 @@ fun CouiUtilityPage(
                             title = stringResource(R.string.cu_log_current_session),
                             summary = if (logSession.isEmpty()) stringResource(R.string.cu_log_current_session_missing) else stringResource(R.string.cu_log_current_session_hint),
                             enabled = logSession.isNotEmpty()) }
+                        item { SwitchPreference(checked = logDetail, onCheckedChange = { on ->
+                            AppLog.setDetailEnabled(context, on); logDetail = AppLog.detailEnabled(context) },
+                            title = stringResource(R.string.clog_detail_title),
+                            summary = stringResource(if (logDetail) R.string.clog_detail_on else R.string.clog_detail_off)) }
                     }
                 }
                 item(key = "log_count") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
                         Text(if (search.isBlank()) stringResource(R.string.cu_log_count, rows.size, visibleLogs.size)
                             else stringResource(if (logSearching) R.string.clog_search_progress else R.string.clog_search_count, visibleLogs.size, logSearchScanned),
+                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        // 头部给时间窗口与请求/告警数量：6000 条被容量挤到不足一天时，用户要能看出来。
+                        val window = remember(visibleLogs) { utilityLogWindow(visibleLogs) }
+                        if (visibleLogs.isNotEmpty()) Text(
+                            stringResource(R.string.clog_window, window.minutes, window.requests, window.warnings, window.errors),
                             style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                         if (search.isNotBlank() && logSearchLimited) Text(stringResource(R.string.clog_search_limit, CouiLogSearch.MAX_ROWS),
                             style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
@@ -602,9 +624,20 @@ fun CouiUtilityPage(
                     UtilityCard {
                         item {
                             val requestTitle = CouiLogReader.requestSummary(row)
+                            val status = row.json.optInt("status", 0)
+                            val duration = row.json.optLong("durMs", 0)
+                            val repeat = row.json.optLong("repeat", 0)
+                            val repeatLabel = if (repeat > 0) stringResource(R.string.clog_repeat, repeat.toInt()) else null
+                            // 行尾直接给状态码、耗时、合并次数：不点详情也能判断成功/慢/重复。
+                            val tail = listOfNotNull(
+                                status.takeIf { row.kind == "request" && it > 0 }?.toString(),
+                                duration.takeIf { it > 0 }?.let { "$it ms" },
+                                repeatLabel,
+                            ).joinToString(" · ")
                             BasicComponent(title = requestTitle ?: row.title.ifBlank { row.category },
                                 summary = listOfNotNull(
                                     requestTitle?.let { row.title.takeIf { it.isNotBlank() } },
+                                    tail.takeIf { it.isNotEmpty() },
                                     utilityTime(row.at),
                                     stringResource(R.string.cu_level, row.level, row.category),
                                     row.account.ifBlank { stringResource(R.string.cu_application) },
@@ -836,6 +869,29 @@ private fun UtilityCard(content: CardListGroupScope.() -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) { CardListGroup(content = content) }
 }
 
+/** 当前这页日志覆盖的时间窗口和请求/告警数量；不足一天说明容量已经把更早的记录挤掉了。 */
+private data class LogWindow(val minutes: Int, val requests: Int, val warnings: Int, val errors: Int)
+
+private fun utilityLogWindow(rows: List<CouiJournalRow>): LogWindow {
+    if (rows.isEmpty()) return LogWindow(0, 0, 0, 0)
+    var newest = 0L
+    var oldest = Long.MAX_VALUE
+    var requests = 0
+    var warnings = 0
+    var errors = 0
+    for (row in rows) {
+        if (row.at > newest) newest = row.at
+        if (row.at in 1 until oldest) oldest = row.at
+        when (row.level) {
+            "err", "error" -> errors++
+            "warn" -> warnings++
+        }
+        if (row.kind == "request") requests++
+    }
+    val minutes = if (newest > oldest) ((newest - oldest) / 60_000L).toInt() else 0
+    return LogWindow(minutes, requests, warnings, errors)
+}
+
 private const val LOG_PREVIEW_CHARS = 64_000
 
 private fun utilityResponseBody(json: JSONObject): String = listOf("respBody", "detail", "extra")
@@ -863,13 +919,9 @@ private fun utilityFormatBody(raw: String, pretty: Boolean): String {
  * 正文若是 JSON（请求体 / 返回体）就做语法高亮，纯文本段保持单色。
  */
 @Composable
-private fun LogDetailSection(title: String, fullBody: String, code: Boolean = false, copyValue: String? = null, omittedByJournal: Boolean = false) {
-    val previewOnly = fullBody.length > LOG_PREVIEW_CHARS
-    val body = remember(fullBody) {
-        if (!previewOnly) fullBody else fullBody.take(LOG_PREVIEW_CHARS -
-            if (Character.isHighSurrogate(fullBody[LOG_PREVIEW_CHARS - 1])) 1 else 0)
-    }
-    val canCopy = copyValue != null && copyValue.length <= LOG_PREVIEW_CHARS
+private fun LogDetailSection(title: String, fullBody: String, code: Boolean = false, copyValue: String? = null, omittedByJournal: Boolean = false, truncated: Boolean = false) {
+    // 正文一次性全量展示：不截预览、不做卡片内翻页；长度由页面滚动承担。
+    val body = fullBody
     val trimmed = body.trimStart()
     val json = trimmed.startsWith("{") || trimmed.startsWith("[")
     val context = LocalContext.current
@@ -880,43 +932,11 @@ private fun LogDetailSection(title: String, fullBody: String, code: Boolean = fa
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(title, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    // 正文区给一块带底色的「代码块」：深色主题下正文和高亮色同为浅色，
-                    // 若与卡片背景同色会糊在一起（用户反馈看不清），所以垫一层 container8 + 圆角。
-                    // 代码类正文**不换行、横向滚动**（返回体很长时换行很乱）；过长时再加纵向滚动。
-                    val vScroll = rememberScrollState()
-                    val hScroll = rememberScrollState()
-                    Box(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                            .background(COUITheme.colorScheme.container8)
-                            .padding(10.dp)
-                            .then(if (body.length > 1200) Modifier.heightIn(max = 320.dp) else Modifier),
-                    ) {
-                        Box(
-                            Modifier.fillMaxWidth()
-                                .then(if (body.length > 1200) Modifier.verticalScroll(vScroll) else Modifier)
-                                .horizontalScroll(hScroll),
-                        ) {
-                            SelectionContainer {
-                                when {
-                                    json -> Text(utilityJsonHighlighted(body), style = utilityMonoStyle(), softWrap = false)
-                                    code -> Text(body, style = utilityMonoStyle(), softWrap = false)
-                                    else -> Text(body, style = utilityMonoStyle())
-                                }
-                            }
-                        }
-                    }
-                    if (previewOnly || (copyValue != null && !canCopy)) {
-                        Text(stringResource(if (canCopy) R.string.cld_preview_copy else R.string.cld_preview_export),
-                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    }
-                    if (omittedByJournal) {
-                        Text(stringResource(R.string.cld_response_omitted), style = COUITheme.textStyles.bodyS,
-                            color = COUITheme.colorScheme.labelSecondary)
-                    }
-                    // 复制的是脱敏后的账本原文，不是页面预览。超长正文走已有 TXT 导出。
-                    if (copyValue != null && canCopy) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    // 标题行右侧放复制：复制入口在顶部，正文全量展示、长就随页面滚。
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        if (copyValue != null) {
+                            // 复制的是脱敏后的账本原文，不是页面预览。
                             SmallSecondaryButton(text = stringResource(R.string.cu_copy_all)) {
                                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                 val clip = android.content.ClipData.newPlainText("log", copyValue)
@@ -927,6 +947,33 @@ private fun LogDetailSection(title: String, fullBody: String, code: Boolean = fa
                                 android.widget.Toast.makeText(context, R.string.cu_copied, android.widget.Toast.LENGTH_SHORT).show()
                             }
                         }
+                    }
+                    // 正文区给一块带底色的「代码块」：深色主题下正文和高亮色同为浅色，
+                    // 若与卡片背景同色会糊在一起（用户反馈看不清），所以垫一层 container8 + 圆角。
+                    // 全量展示、不换行，长行横向滚动；纵向不做卡片内翻页，交给整页滚动。
+                    val hScroll = rememberScrollState()
+                    Box(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(COUITheme.colorScheme.container8)
+                            .padding(10.dp),
+                    ) {
+                        Box(Modifier.fillMaxWidth().horizontalScroll(hScroll)) {
+                            SelectionContainer {
+                                when {
+                                    json -> Text(utilityJsonHighlighted(body), style = utilityMonoStyle(), softWrap = false)
+                                    code -> Text(body, style = utilityMonoStyle(), softWrap = false)
+                                    else -> Text(body, style = utilityMonoStyle(), softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                    if (omittedByJournal) {
+                        Text(stringResource(R.string.cld_response_omitted), style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary)
+                    }
+                    if (truncated) {
+                        Text(stringResource(R.string.cu_log_truncated), style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary)
                     }
                 }
             }
