@@ -240,7 +240,7 @@ internal fun CouiFirmwareCheckPage(
         catalogModel = catalogModel,
         onOpenCatalog = { model ->
             runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://zeeho.wintsa123.top/firmware?model=$model")))
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wintsa123.github.io/zeeho-3d-models/firmware/?model=$model")))
             }
         },
     )
