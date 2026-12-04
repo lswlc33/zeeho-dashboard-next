@@ -119,10 +119,16 @@ final class PanelStore {
 
     /** 只读已验证属主命名空间；不接纳歧义的旧 VIN-only 偏好。 */
     static int batteryDisplayScale(Context c, String statusVin) {
-        BatteryDisplay current = batteryDisplay;
         String key = c == null || !batteryVin(statusVin) ? null : CouiAccountRetention.vehicleKey(c, statusVin);
-        return key != null && current.context == c.getApplicationContext()
-            && current.dualVins.contains(key) ? 2 : 1;
+        return batteryDisplayScaleForScope(c, key);
+    }
+
+    /** Frozen source-scope lookup for callers that already hold MonitorIdentity.GATE. */
+    static int batteryDisplayScaleForScope(Context c, String vehicleKey) {
+        BatteryDisplay current = batteryDisplay;
+        boolean validScope = vehicleKey != null && vehicleKey.matches("scope:[a-f0-9]{64}");
+        return validScope && c != null && current.context == c.getApplicationContext()
+            && current.dualVins.contains(vehicleKey) ? 2 : 1;
     }
 
     private static void publishBatteryDisplay(Context c, JSONObject current) {

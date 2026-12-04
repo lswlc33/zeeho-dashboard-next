@@ -48,17 +48,19 @@ fun main() = runBlocking {
     val heldContext=firstGuard.javaClass.getDeclaredField("app").let{it.isAccessible=true;it.get(firstGuard)}
     verify(heldContext===app && heldContext!==activity,"静态任务guard无Activity引用")
 
+    // 用户要求「无论如何都要有图片显示」：取不到新图时保留上一张，不写空 dataUrl（07e8634 起）。
+    val beforeImageFailures=WidgetCar.writes
     HomeVehicleImageCache.fail=true
     syncCouiWidgetCar(activity,original){current}
-    verify(WidgetCar.writes==2 && WidgetCar.data.isEmpty(),"加载返回null会清理旧投影")
+    verify(WidgetCar.writes==beforeImageFailures && WidgetCar.data.isNotEmpty(),"加载返回null保留旧投影")
     HomeVehicleImageCache.fail=false
     HomeVehicleImageCache.error=IllegalArgumentException("bad image")
     syncCouiWidgetCar(activity,original){current}
-    verify(WidgetCar.writes==3 && WidgetCar.data.isEmpty(),"解码异常会清理旧投影")
+    verify(WidgetCar.writes==beforeImageFailures && WidgetCar.data.isNotEmpty(),"解码异常保留旧投影")
     HomeVehicleImageCache.error=null
     Bitmap.failCompress=true
     syncCouiWidgetCar(activity,original){current}
-    verify(WidgetCar.writes==4 && WidgetCar.data.isEmpty(),"编码失败会清理旧投影")
+    verify(WidgetCar.writes==beforeImageFailures && WidgetCar.data.isNotEmpty(),"编码失败保留旧投影")
     Bitmap.failCompress=false
 
     HomeVehicleImageCache.error=CancellationException("cancelled image load")

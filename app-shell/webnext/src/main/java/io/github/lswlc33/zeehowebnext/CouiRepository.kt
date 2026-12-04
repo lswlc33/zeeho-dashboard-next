@@ -501,11 +501,13 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             val args = if (id == "msg_unread" && frame.vehicle != null) mapOf("pageSize" to "20") else emptyMap()
             callCaptured(id, args, null, frame, run)
         } }.awaitAll() }
-        val nativeProjection = mutex.withLock {
-            if (run == refreshEpoch && currentLocked(frame, true)) {
-                // Bind response data to its session before IO dispatch; never rebind after an A-B-A switch.
-                mutableState.value to NativeStore.snapshot(app)
-            } else null
+        val nativeProjection = withContext(Dispatchers.IO) {
+            mutex.withLock {
+                if (run == refreshEpoch && currentLocked(frame, true)) {
+                    // Capture state + session together; snapshot may wait on native storage locks.
+                    mutableState.value to NativeStore.snapshot(app)
+                } else null
+            }
         }
         nativeProjection?.let { projection ->
             CouiNativeFeed.apply(app, projection.first, projection.second)

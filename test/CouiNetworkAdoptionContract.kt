@@ -64,8 +64,8 @@ private suspend fun hydrate(f: Fixture): Job = f.mutex.withLock {
     field("activeRefresh").set(f.repo, 1L)
     val frame = CouiRepository::class.java.getDeclaredMethod("captureLocked").apply { isAccessible = true }.invoke(f.repo)
     val verifiedClass = CouiRepository::class.java.declaredClasses.single { it.simpleName == "Verified" }
-    val verified = verifiedClass.declaredConstructors.single { it.parameterCount == 5 }.apply { isAccessible = true }
-        .newInstance(owner.token, owner.userid, JSONArray(), "", null)
+    val verified = verifiedClass.declaredConstructors.single { it.parameterCount == 6 }.apply { isAccessible = true }
+        .newInstance(owner.token, owner.userid, JSONArray(), "", null, 0L)
     val seedClass = CouiRepository::class.java.declaredClasses.single { it.simpleName == "AuthRefresh" }
     val seed = seedClass.declaredConstructors.single { it.parameterCount == 3 }.apply { isAccessible = true }
         .newInstance(frame, owner, verified)

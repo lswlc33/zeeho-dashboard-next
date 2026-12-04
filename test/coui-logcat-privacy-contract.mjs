@@ -8,7 +8,7 @@ import jsonStubs from './CouiMigrationJsonStubs.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const directory = 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/';
 const names = ['CaptureProxy.java','CaptureLog.java','AutoCaptureService.java','AutoTaskJobService.java','StatusFeed.java',
-  'MainActivity.java','CouiMarketChallenge.kt','CouiVehicleModelPageStage.kt','PanelStore.java','CouiAudioClip.kt','CouiAudioTranscode.kt'];
+  'MainActivity.java','CouiMarketChallenge.kt','CouiVehicleModelPageStage.kt','CouiVehicleViewerSession.kt','PanelStore.java','CouiAudioClip.kt','CouiAudioTranscode.kt'];
 const sources = Object.fromEntries(names.map(name => [name, readFileSync(path.join(root,directory,name),'utf8').replace(/\r\n/g,'\n')]));
 let assertions=0, logSites=0, captureSites=0;
 function check(condition,message) { assertions++; assert.ok(condition,message); }
@@ -62,9 +62,12 @@ check(sources['AutoCaptureService.java'].includes('NativeStore.setCaptureState(t
 check(/error\.errorCode\s*\+\s*" mainFrame="\s*\+\s*request\.isForMainFrame/.test(sources['CouiMarketChallenge.kt']),'Keep real error code/main-frame flag');
 check(sources['CouiMarketChallenge.kt'].includes('error.primaryError')&&sources['CouiMarketChallenge.kt'].includes('handler.cancel()'),'Keep SSL error code and cancel');
 check(sources['MainActivity.java'].includes('"console level=" + m.messageLevel() + " line=" + m.lineNumber()'),'Legacy console exposes only enum/line number');
-check(sources['CouiVehicleModelPageStage.kt'].includes('latest(parseModelEvent(value.orEmpty()))'),'Keep original model UI state/detail callback');
+check(sources['CouiVehicleModelPageStage.kt'].includes('session.obtainView(url, vin) { requests, report ->')
+  &&sources['CouiVehicleModelPageStage.kt'].includes('runCatching { report(parseModelEvent(value.orEmpty())) }'),
+  'Keep full parsed model UI state/detail through the session report callback');
 check(sources['PanelStore.java'].includes('throw failure;'),'Recovery remains a business failure');
 const stage=sources['CouiVehicleModelPageStage.kt'];
+const viewerSession=sources['CouiVehicleViewerSession.kt'];
 function block(start,end) { const first=stage.indexOf(start),last=stage.indexOf(end,first+start.length); assert.ok(first>=0&&last>first,'Model extraction boundary: '+start); return stage.slice(first,last).trim(); }
 const modelProduction=[block('internal enum class ModelFailure','\n\n/** 3D 展台状态'),block('internal sealed interface ModelStatus','\n\n/**'),
   block('internal fun parseModelEvent','\n\n/** Logcat'),block('internal fun modelEventDiagnostic','\n\n/** 拼进 JS')].join('\n\n');
@@ -73,10 +76,17 @@ const lifecycleStart=platformSource.indexOf('internal class CouiPlatformWebViewL
 const lifecycleEnd=platformSource.indexOf('\n\n/**\n * 渲染人机验证',lifecycleStart);
 check(lifecycleStart>=0&&lifecycleEnd>lifecycleStart,'Extract real instance lifecycle recorder');
 const lifecycleProduction=platformSource.slice(lifecycleStart,lifecycleEnd);
-check(platformSource.includes('CouiPlatformWebViewLog("market_challenge")')&&stage.includes('CouiPlatformWebViewLog("model_webview")'),'Only fixed platform aliases');
+check(platformSource.includes('CouiPlatformWebViewLog("market_challenge")')&&viewerSession.includes('CouiPlatformWebViewLog("model_webview")'),'Only fixed platform aliases');
 check(platformSource.includes('if (siteKey.isNotEmpty()) {\n            platformLog.start()'),'Local-only challenge does not start a remote session');
 check(platformSource.includes('if (request.isForMainFrame) platformLog.error()'),'Challenge resources are not journaled individually');
-check(stage.includes('onDispose { platformLog.stop();')&&platformSource.includes('platformLogRef[0]?.stop()'),'Each actual instance has disposal stop');
+// The retained model WebView belongs to its session; page detachment only releases the attachment.
+check(stage.includes('onDispose { latestGesture.reset(); session.detach(attachment) }')
+  &&stage.includes('onRelease = { session.detach(attachment) }'),'Model hosts detach their session attachment');
+check(viewerSession.includes('onDispose { lifecycle.removeObserver(observer); session.close() }'),
+  'Model owner disposal closes the retained session');
+check(/fun close\(\) \{[^}]*releaseContent\(\)/.test(viewerSession)
+  &&/private fun releaseContent\(\) \{[\s\S]*?platformLog\?\.stop\(\)/.test(viewerSession)
+  &&platformSource.includes('platformLogRef[0]?.stop()'),'Each actual instance has owner disposal stop');
 check(lifecycleProduction.includes('AppLog.networkPlatform(null, alias, stage)'),'Application scope only, no account/VIN binding');
 const pkg='io/github/lswlc33/zeehowebnext/';
 const generated={'PrivacyModel.kt':String.raw`package io.github.lswlc33.zeehowebnext
@@ -100,7 +110,8 @@ fun main() {
  check(AppLog.applicationScopeOnly)
  println("platform session boundary: deduplicated concurrent stages; unstarted/late callbacks silent")
  val cases=mapOf<String?,String>(null to "loading","" to "loading","webgl" to "loading","script" to "loading",
-  "progress:33" to "loading","progress:100" to "ready","ready" to "ready","nowebgl" to "failed:NoWebGl",
+  // Download completion stays loading until the renderer emits ready.
+  "progress:33" to "loading","progress:100" to "loading","ready" to "ready","nowebgl" to "failed:NoWebGl",
   "renderer" to "failed:Renderer","noscript" to "failed:Renderer","notupgraded" to "failed:Renderer",
   "error:timeout" to "failed:Timeout","error:" to "failed:Model")
  for((input,expected) in cases) check(modelEventDiagnostic(input)==expected)

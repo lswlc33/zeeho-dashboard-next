@@ -15,10 +15,13 @@ class NativeStore {
 }
 class MonitorIdentity {
  static class AccountTicket {String accountKey,credentialVersion="v1";AccountTicket(String k){accountKey=k;}}
- static class VehicleTicket {AccountTicket accountTicket;String vin,vehicleKey;}
+ static class VehicleTicket {AccountTicket accountTicket;String vin,vehicleKey,selectionVersion="synthetic-selection";}
  static final AccountTicket A=new AccountTicket("A"),B=new AccountTicket("B");
- static List<AccountTicket> accounts(Context c){return List.of(A,B);}static List<VehicleTicket> vehicles(Context c){return List.of();}
- static void refreshWidgets(Context c,List<NativeStore.Session>s){}static VehicleTicket widget(Context c,NativeStore.Session s){return null;}
+ static List<AccountTicket> accounts(Context c){return List.of(A,B);}static List<VehicleTicket> pollingVehicles(Context c){return List.of();}
+  static String physicalVehicleKey(String vin){return "vin:"+vin;}
+  static boolean currentVehicle(Context c,VehicleTicket t){return authorized(c,t,"sample");}
+  static boolean commitVehicle(Context c,VehicleTicket t,Runnable r){return commitIfAuthorized(c,t,r);}
+ static void refreshWidgets(Context c,List<NativeStore.Session>s,boolean manual){}static VehicleTicket widget(Context c,NativeStore.Session s){return null;}
  static NativeStore.Session session(AccountTicket t){return new NativeStore.Session(t.accountKey);}static NativeStore.Session session(VehicleTicket t){return session(t.accountTicket);}
  static boolean authorized(Context c,Object t,String phase){return NativeStore.background;}
  static boolean commitIfAuthorized(Context c,Object t,Runnable action){if(!NativeStore.background)return false;action.run();return true;}

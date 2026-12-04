@@ -78,9 +78,12 @@ final class BatteryHistory {static <T>T retentionLocked(Context c,java.util.conc
 final class ChargeLog {static void retentionDrain(Context c){}static <T>T migrationLocked(java.util.concurrent.Callable<T> work)throws Exception{return work.call();}}
 final class CouiAccount {String token;CouiAccount(String id,String token,String uid,String name,String label){this.token=token;}}
 final class MonitorIdentity {
- static class AccountTicket {String accountKey;} static class VehicleTicket {String vehicleKey;}
+ static class AccountTicket {String accountKey;} static class VehicleTicket {String vehicleKey,selectionVersion="",membershipVersion="",vin="",ownerId="";}
  static NativeStore.Session session(Object t){return null;}
  static boolean commitIfAuthorized(Context c,Object t,Runnable r){return false;}
+ static boolean commitVehicle(Context c,VehicleTicket t,Runnable r){return false;}
+ static void widgetConfigChanged(Context c,Runnable apply){apply.run();}
+ static java.util.List<VehicleTicket> pollingVehicles(Context c){return java.util.Collections.emptyList();}
  static java.util.List<AccountTicket> accounts(Context c){return java.util.Collections.emptyList();}
  static java.util.List<VehicleTicket> vehicles(Context c){return java.util.Collections.emptyList();}
  static void backgroundChanged(Context c,boolean on){}

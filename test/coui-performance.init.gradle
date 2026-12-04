@@ -1,0 +1,23 @@
+// Opt-in performance investigation. Never install the ordinary application ID.
+beforeProject { project ->
+    if (project.path == ':webnext') {
+        project.layout.buildDirectory.set(new File(project.rootDir, 'build/performance/webnext'))
+        project.pluginManager.withPlugin('com.android.application') {
+            def components = project.extensions.getByName('androidComponents')
+            components.finalizeDsl { dsl ->
+                dsl.buildTypes.debug.applicationIdSuffix = '.perfprobe.debug'
+                dsl.buildTypes.ship.applicationIdSuffix = '.perfprobe'
+                ['debug', 'ship'].each { name ->
+                    dsl.sourceSets.getByName(name).manifest.srcFile(new File(project.rootDir.parentFile,
+                        'test/coui-performance-AndroidManifest.xml'))
+                }
+            }
+            components.onVariants(components.selector().all()) { variant ->
+                if (variant.buildType in ['debug', 'ship'] &&
+                    !variant.applicationId.get().startsWith('io.github.lswlc33.zeehocoui.perfprobe')) {
+                    throw new GradleException('Performance build must use an isolated application ID')
+                }
+            }
+        }
+    }
+}

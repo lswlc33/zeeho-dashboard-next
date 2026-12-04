@@ -9,6 +9,7 @@ internal object CouiVehicleSettingCatalog {
     val entries = SharedCatalog.entries.map { it.android() }
     val visibleEntries = entries.filter { it.visibleInLayout }
     val settings = entries.mapNotNull { it.setting }
+    val independentEntries = SharedCatalog.independentEntries.map { it.android() }
     fun rows(group:VehicleGroup,joystick:Boolean,combo:Boolean,demo:Boolean) = SharedCatalog.rows(group.shared(),joystick,combo,demo).map { it.android() }
     fun <T> orderGroups(entries:List<T>,id:(T)->String):List<T> = SharedCatalog.orderGroups(entries,id)
     fun <T> orderRows(group:String,entries:List<T>,id:(T)->String):List<T> = SharedCatalog.orderRows(group,entries,id)

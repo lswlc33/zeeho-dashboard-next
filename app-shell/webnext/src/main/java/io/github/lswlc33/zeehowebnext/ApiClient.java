@@ -131,8 +131,8 @@ final class ApiClient {
     private AppLog.Request startObservation(String api, String method, String url, Object body) {
         AppLog.Request request = null;
         try {
-            String alias = "H5 signin info".equals(api) ? "signin_info" : "H5 signin".equals(api) ? "signin_count" : "api_legacy";
-            request = AppLog.startMetadataRequest(logScope, alias, method);
+            String alias = "H5 signin info".equals(api) ? "signin_info" : "H5 signin".equals(api) ? "signin_count" : AppLog.legacyAlias(url);
+            request = AppLog.startMetadataRequest(logScope, alias, method, url, body);
             request.executing();
         }
         catch (RuntimeException ignored) { }

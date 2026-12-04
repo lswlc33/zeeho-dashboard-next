@@ -1,0 +1,849 @@
+{
+  "method": "A1 B1 B2 A2, 3 process-cold runs per block; offline optimized packages; modern gfxinfo jank; valid Flags 0 positive completed timestamps",
+  "sourceRevision": "0891c952d346f96269857bdce0ab0a6612b076c3f922b8a19e48970f033d7304",
+  "records": 69,
+  "metrics": [
+    {
+      "block": "A1",
+      "scenario": "cold_launch_1",
+      "frames": 46,
+      "janky": 2,
+      "maxFrameMs": 364.268683,
+      "maxMainMs": 128.239136,
+      "validFrames": 45,
+      "launchMs": 647
+    },
+    {
+      "block": "A1",
+      "scenario": "first_settings_1",
+      "frames": 12,
+      "janky": 4,
+      "maxFrameMs": 275.516802,
+      "maxMainMs": 233.429605,
+      "validFrames": 11,
+      "launchMs": null
+    },
+    {
+      "block": "A1",
+      "scenario": "return_home_1",
+      "frames": 17,
+      "janky": 1,
+      "maxFrameMs": 72.804946,
+      "maxMainMs": 67.660664,
+      "validFrames": 16,
+      "launchMs": null
+    },
+    {
+      "block": "A1",
+      "scenario": "repeat_settings_1",
+      "frames": 12,
+      "janky": 2,
+      "maxFrameMs": 123.537979,
+      "maxMainMs": 110.846834,
+      "validFrames": 11,
+      "launchMs": null
+    },
+    {
+      "block": "A1",
+      "scenario": "cold_launch_2",
+      "frames": 38,
+      "janky": 2,
+      "maxFrameMs": 599.934657,
+      "maxMainMs": 223.028473,
+      "validFrames": 37,
+      "launchMs": 736
+    },
+    {
+      "block": "A1",
+      "scenario": "first_settings_2",
+      "frames": 13,
+      "janky": 2,
+      "maxFrameMs": 107.565501,
+      "maxMainMs": 90.189121,
+      "validFrames": 12,
+      "launchMs": null
+    },
+    {
+      "block": "A1",
+      "scenario": "return_home_2",
+      "frames": 17,
+      "janky": 1,
+      "maxFrameMs": 59.723852,
+      "maxMainMs": 55.795939,
+      "validFrames": 16,
+      "launchMs": null
+    },
+    {
+      "block": "A1",
+      "scenario": "repeat_settings_2",
+      "frames": 15,
+      "janky": 1,
+      "maxFrameMs": 59.722035,
+      "maxMainMs": 52.987424,
+      "validFrames": 14,
+      "launchMs": null
+    },
+    {
+      "block": "A1",
+      "scenario": "cold_launch_3",
+      "frames": 45,
+      "janky": 2,
+      "maxFrameMs": 375.239387,
+      "maxMainMs": 124.983478,
+      "validFrames": 44,
+      "launchMs": 504
+    },
+    {
+      "block": "A1",
+      "scenario": "first_settings_3",
+      "frames": 12,
+      "janky": 2,
+      "maxFrameMs": 96.596302,
+      "maxMainMs": 81.040712,
+      "validFrames": 11,
+      "launchMs": null
+    },
+    {
+      "block": "A1",
+      "scenario": "return_home_3",
+      "frames": 17,
+      "janky": 1,
+      "maxFrameMs": 56.537083,
+      "maxMainMs": 53.371227,
+      "validFrames": 16,
+      "launchMs": null
+    },
+    {
+      "block": "A1",
+      "scenario": "repeat_settings_3",
+      "frames": 13,
+      "janky": 1,
+      "maxFrameMs": 72.813376,
+      "maxMainMs": 67.886022,
+      "validFrames": 12,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "cold_launch_1",
+      "frames": 41,
+      "janky": 2,
+      "maxFrameMs": 511.610177,
+      "maxMainMs": 183.188687,
+      "validFrames": 40,
+      "launchMs": 719
+    },
+    {
+      "block": "B1",
+      "scenario": "first_settings_1",
+      "frames": 12,
+      "janky": 2,
+      "maxFrameMs": 118.938972,
+      "maxMainMs": 102.761883,
+      "validFrames": 11,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "return_home_1",
+      "frames": 18,
+      "janky": 1,
+      "maxFrameMs": 61.748844,
+      "maxMainMs": 57.891734,
+      "validFrames": 17,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "repeat_settings_1",
+      "frames": 14,
+      "janky": 1,
+      "maxFrameMs": 80.614555,
+      "maxMainMs": 75.298199,
+      "validFrames": 13,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "cold_launch_2",
+      "frames": 46,
+      "janky": 2,
+      "maxFrameMs": 327.494668,
+      "maxMainMs": 103.523871,
+      "validFrames": 45,
+      "launchMs": 537
+    },
+    {
+      "block": "B1",
+      "scenario": "first_settings_2",
+      "frames": 12,
+      "janky": 2,
+      "maxFrameMs": 96.958772,
+      "maxMainMs": 80.168082,
+      "validFrames": 11,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "return_home_2",
+      "frames": 17,
+      "janky": 1,
+      "maxFrameMs": 62.275802,
+      "maxMainMs": 57.314961,
+      "validFrames": 16,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "repeat_settings_2",
+      "frames": 13,
+      "janky": 1,
+      "maxFrameMs": 72.3697,
+      "maxMainMs": 66.391205,
+      "validFrames": 12,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "cold_launch_3",
+      "frames": 45,
+      "janky": 2,
+      "maxFrameMs": 354.302875,
+      "maxMainMs": 119.670906,
+      "validFrames": 44,
+      "launchMs": 492
+    },
+    {
+      "block": "B1",
+      "scenario": "first_settings_3",
+      "frames": 14,
+      "janky": 2,
+      "maxFrameMs": 88.097538,
+      "maxMainMs": 71.179195,
+      "validFrames": 13,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "return_home_3",
+      "frames": 17,
+      "janky": 1,
+      "maxFrameMs": 59.91164,
+      "maxMainMs": 56.164898,
+      "validFrames": 16,
+      "launchMs": null
+    },
+    {
+      "block": "B1",
+      "scenario": "repeat_settings_3",
+      "frames": 12,
+      "janky": 1,
+      "maxFrameMs": 75.550051,
+      "maxMainMs": 70.064257,
+      "validFrames": 11,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "cold_launch_1",
+      "frames": 45,
+      "janky": 2,
+      "maxFrameMs": 458.196858,
+      "maxMainMs": 133.518618,
+      "validFrames": 44,
+      "launchMs": 676
+    },
+    {
+      "block": "B2",
+      "scenario": "first_settings_1",
+      "frames": 15,
+      "janky": 2,
+      "maxFrameMs": 91.153359,
+      "maxMainMs": 77.276656,
+      "validFrames": 14,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "return_home_1",
+      "frames": 17,
+      "janky": 1,
+      "maxFrameMs": 51.514816,
+      "maxMainMs": 45.586027,
+      "validFrames": 16,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "repeat_settings_1",
+      "frames": 15,
+      "janky": 1,
+      "maxFrameMs": 55.999546,
+      "maxMainMs": 49.464404,
+      "validFrames": 14,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "cold_launch_2",
+      "frames": 43,
+      "janky": 2,
+      "maxFrameMs": 362.048888,
+      "maxMainMs": 118.774945,
+      "validFrames": 42,
+      "launchMs": 472
+    },
+    {
+      "block": "B2",
+      "scenario": "first_settings_2",
+      "frames": 14,
+      "janky": 2,
+      "maxFrameMs": 88.491387,
+      "maxMainMs": 72.500449,
+      "validFrames": 13,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "return_home_2",
+      "frames": 16,
+      "janky": 1,
+      "maxFrameMs": 63.994889,
+      "maxMainMs": 59.786453,
+      "validFrames": 15,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "repeat_settings_2",
+      "frames": 13,
+      "janky": 1,
+      "maxFrameMs": 75.088931,
+      "maxMainMs": 69.210407,
+      "validFrames": 12,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "cold_launch_3",
+      "frames": 45,
+      "janky": 3,
+      "maxFrameMs": 227.986515,
+      "maxMainMs": 114.934201,
+      "validFrames": 44,
+      "launchMs": 435
+    },
+    {
+      "block": "B2",
+      "scenario": "first_settings_3",
+      "frames": 13,
+      "janky": 2,
+      "maxFrameMs": 102.560874,
+      "maxMainMs": 83.782262,
+      "validFrames": 12,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "return_home_3",
+      "frames": 17,
+      "janky": 1,
+      "maxFrameMs": 52.170169,
+      "maxMainMs": 47.646249,
+      "validFrames": 16,
+      "launchMs": null
+    },
+    {
+      "block": "B2",
+      "scenario": "repeat_settings_3",
+      "frames": 14,
+      "janky": 1,
+      "maxFrameMs": 58.253266,
+      "maxMainMs": 53.274399,
+      "validFrames": 14,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "cold_launch_1",
+      "frames": 43,
+      "janky": 2,
+      "maxFrameMs": 498.99474,
+      "maxMainMs": 154.099062,
+      "validFrames": 42,
+      "launchMs": 737
+    },
+    {
+      "block": "A2",
+      "scenario": "first_settings_1",
+      "frames": 12,
+      "janky": 2,
+      "maxFrameMs": 143.390168,
+      "maxMainMs": 123.455176,
+      "validFrames": 11,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "return_home_1",
+      "frames": 16,
+      "janky": 1,
+      "maxFrameMs": 85.11629,
+      "maxMainMs": 78.332545,
+      "validFrames": 15,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "repeat_settings_1",
+      "frames": 13,
+      "janky": 1,
+      "maxFrameMs": 93.654735,
+      "maxMainMs": 86.681548,
+      "validFrames": 12,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "cold_launch_2",
+      "frames": 42,
+      "janky": 3,
+      "maxFrameMs": 667.022593,
+      "maxMainMs": 213.903028,
+      "validFrames": 41,
+      "launchMs": 862
+    },
+    {
+      "block": "A2",
+      "scenario": "first_settings_2",
+      "frames": 16,
+      "janky": 7,
+      "maxFrameMs": 248.550044,
+      "maxMainMs": 189.156955,
+      "validFrames": 15,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "return_home_2",
+      "frames": 14,
+      "janky": 4,
+      "maxFrameMs": 229.966884,
+      "maxMainMs": 177.396167,
+      "validFrames": 13,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "repeat_settings_2",
+      "frames": 15,
+      "janky": 3,
+      "maxFrameMs": 213.086361,
+      "maxMainMs": 159.347457,
+      "validFrames": 14,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "cold_launch_3",
+      "frames": 30,
+      "janky": 3,
+      "maxFrameMs": 937.243382,
+      "maxMainMs": 404.746061,
+      "validFrames": 29,
+      "launchMs": 1016
+    },
+    {
+      "block": "A2",
+      "scenario": "first_settings_3",
+      "frames": 12,
+      "janky": 4,
+      "maxFrameMs": 288.650517,
+      "maxMainMs": 240.253473,
+      "validFrames": 11,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "return_home_3",
+      "frames": 90,
+      "janky": 5,
+      "maxFrameMs": 66.597814,
+      "maxMainMs": 33.159819,
+      "validFrames": 89,
+      "launchMs": null
+    },
+    {
+      "block": "A2",
+      "scenario": "repeat_settings_3",
+      "frames": 12,
+      "janky": 1,
+      "maxFrameMs": 152.922793,
+      "maxMainMs": 142.363956,
+      "validFrames": 11,
+      "launchMs": null
+    }
+  ],
+  "summary": [
+    {
+      "group": "A1",
+      "kind": "cold_launch",
+      "runs": 3,
+      "frames": 129,
+      "janky": 6,
+      "jankPercent": 4.651162790697675,
+      "maxFrameMedianMs": 375.239387,
+      "maxFrameRangeMs": [
+        364.268683,
+        599.934657
+      ],
+      "mainMaxMedianMs": 128.239136,
+      "launchMedianMs": 647
+    },
+    {
+      "group": "A1",
+      "kind": "first_settings",
+      "runs": 3,
+      "frames": 37,
+      "janky": 8,
+      "jankPercent": 21.62162162162162,
+      "maxFrameMedianMs": 107.565501,
+      "maxFrameRangeMs": [
+        96.596302,
+        275.516802
+      ],
+      "mainMaxMedianMs": 90.189121,
+      "launchMedianMs": null
+    },
+    {
+      "group": "A1",
+      "kind": "repeat_settings",
+      "runs": 3,
+      "frames": 40,
+      "janky": 4,
+      "jankPercent": 10,
+      "maxFrameMedianMs": 72.813376,
+      "maxFrameRangeMs": [
+        59.722035,
+        123.537979
+      ],
+      "mainMaxMedianMs": 67.886022,
+      "launchMedianMs": null
+    },
+    {
+      "group": "A1",
+      "kind": "return_home",
+      "runs": 3,
+      "frames": 51,
+      "janky": 3,
+      "jankPercent": 5.882352941176471,
+      "maxFrameMedianMs": 59.723852,
+      "maxFrameRangeMs": [
+        56.537083,
+        72.804946
+      ],
+      "mainMaxMedianMs": 55.795939,
+      "launchMedianMs": null
+    },
+    {
+      "group": "B1",
+      "kind": "cold_launch",
+      "runs": 3,
+      "frames": 132,
+      "janky": 6,
+      "jankPercent": 4.545454545454546,
+      "maxFrameMedianMs": 354.302875,
+      "maxFrameRangeMs": [
+        327.494668,
+        511.610177
+      ],
+      "mainMaxMedianMs": 119.670906,
+      "launchMedianMs": 537
+    },
+    {
+      "group": "B1",
+      "kind": "first_settings",
+      "runs": 3,
+      "frames": 38,
+      "janky": 6,
+      "jankPercent": 15.789473684210526,
+      "maxFrameMedianMs": 96.958772,
+      "maxFrameRangeMs": [
+        88.097538,
+        118.938972
+      ],
+      "mainMaxMedianMs": 80.168082,
+      "launchMedianMs": null
+    },
+    {
+      "group": "B1",
+      "kind": "repeat_settings",
+      "runs": 3,
+      "frames": 39,
+      "janky": 3,
+      "jankPercent": 7.6923076923076925,
+      "maxFrameMedianMs": 75.550051,
+      "maxFrameRangeMs": [
+        72.3697,
+        80.614555
+      ],
+      "mainMaxMedianMs": 70.064257,
+      "launchMedianMs": null
+    },
+    {
+      "group": "B1",
+      "kind": "return_home",
+      "runs": 3,
+      "frames": 52,
+      "janky": 3,
+      "jankPercent": 5.769230769230769,
+      "maxFrameMedianMs": 61.748844,
+      "maxFrameRangeMs": [
+        59.91164,
+        62.275802
+      ],
+      "mainMaxMedianMs": 57.314961,
+      "launchMedianMs": null
+    },
+    {
+      "group": "B2",
+      "kind": "cold_launch",
+      "runs": 3,
+      "frames": 133,
+      "janky": 7,
+      "jankPercent": 5.2631578947368425,
+      "maxFrameMedianMs": 362.048888,
+      "maxFrameRangeMs": [
+        227.986515,
+        458.196858
+      ],
+      "mainMaxMedianMs": 118.774945,
+      "launchMedianMs": 472
+    },
+    {
+      "group": "B2",
+      "kind": "first_settings",
+      "runs": 3,
+      "frames": 42,
+      "janky": 6,
+      "jankPercent": 14.285714285714286,
+      "maxFrameMedianMs": 91.153359,
+      "maxFrameRangeMs": [
+        88.491387,
+        102.560874
+      ],
+      "mainMaxMedianMs": 77.276656,
+      "launchMedianMs": null
+    },
+    {
+      "group": "B2",
+      "kind": "repeat_settings",
+      "runs": 3,
+      "frames": 42,
+      "janky": 3,
+      "jankPercent": 7.142857142857143,
+      "maxFrameMedianMs": 58.253266,
+      "maxFrameRangeMs": [
+        55.999546,
+        75.088931
+      ],
+      "mainMaxMedianMs": 53.274399,
+      "launchMedianMs": null
+    },
+    {
+      "group": "B2",
+      "kind": "return_home",
+      "runs": 3,
+      "frames": 50,
+      "janky": 3,
+      "jankPercent": 6,
+      "maxFrameMedianMs": 52.170169,
+      "maxFrameRangeMs": [
+        51.514816,
+        63.994889
+      ],
+      "mainMaxMedianMs": 47.646249,
+      "launchMedianMs": null
+    },
+    {
+      "group": "A2",
+      "kind": "cold_launch",
+      "runs": 3,
+      "frames": 115,
+      "janky": 8,
+      "jankPercent": 6.956521739130435,
+      "maxFrameMedianMs": 667.022593,
+      "maxFrameRangeMs": [
+        498.99474,
+        937.243382
+      ],
+      "mainMaxMedianMs": 213.903028,
+      "launchMedianMs": 862
+    },
+    {
+      "group": "A2",
+      "kind": "first_settings",
+      "runs": 3,
+      "frames": 40,
+      "janky": 13,
+      "jankPercent": 32.5,
+      "maxFrameMedianMs": 248.550044,
+      "maxFrameRangeMs": [
+        143.390168,
+        288.650517
+      ],
+      "mainMaxMedianMs": 189.156955,
+      "launchMedianMs": null
+    },
+    {
+      "group": "A2",
+      "kind": "repeat_settings",
+      "runs": 3,
+      "frames": 40,
+      "janky": 5,
+      "jankPercent": 12.5,
+      "maxFrameMedianMs": 152.922793,
+      "maxFrameRangeMs": [
+        93.654735,
+        213.086361
+      ],
+      "mainMaxMedianMs": 142.363956,
+      "launchMedianMs": null
+    },
+    {
+      "group": "A2",
+      "kind": "return_home",
+      "runs": 3,
+      "frames": 120,
+      "janky": 10,
+      "jankPercent": 8.333333333333334,
+      "maxFrameMedianMs": 85.11629,
+      "maxFrameRangeMs": [
+        66.597814,
+        229.966884
+      ],
+      "mainMaxMedianMs": 78.332545,
+      "launchMedianMs": null
+    },
+    {
+      "group": "baseline",
+      "kind": "cold_launch",
+      "runs": 6,
+      "frames": 244,
+      "janky": 14,
+      "jankPercent": 5.737704918032787,
+      "maxFrameMedianMs": 549.4646984999999,
+      "maxFrameRangeMs": [
+        364.268683,
+        937.243382
+      ],
+      "mainMaxMedianMs": 184.001045,
+      "launchMedianMs": 736.5
+    },
+    {
+      "group": "baseline",
+      "kind": "first_settings",
+      "runs": 6,
+      "frames": 77,
+      "janky": 21,
+      "jankPercent": 27.272727272727273,
+      "maxFrameMedianMs": 195.970106,
+      "maxFrameRangeMs": [
+        96.596302,
+        288.650517
+      ],
+      "mainMaxMedianMs": 156.3060655,
+      "launchMedianMs": null
+    },
+    {
+      "group": "baseline",
+      "kind": "repeat_settings",
+      "runs": 6,
+      "frames": 80,
+      "janky": 9,
+      "jankPercent": 11.25,
+      "maxFrameMedianMs": 108.59635700000001,
+      "maxFrameRangeMs": [
+        59.722035,
+        213.086361
+      ],
+      "mainMaxMedianMs": 98.76419100000001,
+      "launchMedianMs": null
+    },
+    {
+      "group": "baseline",
+      "kind": "return_home",
+      "runs": 6,
+      "frames": 171,
+      "janky": 13,
+      "jankPercent": 7.60233918128655,
+      "maxFrameMedianMs": 69.70138,
+      "maxFrameRangeMs": [
+        56.537083,
+        229.966884
+      ],
+      "mainMaxMedianMs": 61.7283015,
+      "launchMedianMs": null
+    },
+    {
+      "group": "optimized",
+      "kind": "cold_launch",
+      "runs": 6,
+      "frames": 265,
+      "janky": 13,
+      "jankPercent": 4.90566037735849,
+      "maxFrameMedianMs": 358.17588149999995,
+      "maxFrameRangeMs": [
+        227.986515,
+        511.610177
+      ],
+      "mainMaxMedianMs": 119.2229255,
+      "launchMedianMs": 514.5
+    },
+    {
+      "group": "optimized",
+      "kind": "first_settings",
+      "runs": 6,
+      "frames": 80,
+      "janky": 12,
+      "jankPercent": 15,
+      "maxFrameMedianMs": 94.05606549999999,
+      "maxFrameRangeMs": [
+        88.097538,
+        118.938972
+      ],
+      "mainMaxMedianMs": 78.722369,
+      "launchMedianMs": null
+    },
+    {
+      "group": "optimized",
+      "kind": "repeat_settings",
+      "runs": 6,
+      "frames": 81,
+      "janky": 6,
+      "jankPercent": 7.407407407407407,
+      "maxFrameMedianMs": 73.7293155,
+      "maxFrameRangeMs": [
+        55.999546,
+        80.614555
+      ],
+      "mainMaxMedianMs": 67.800806,
+      "launchMedianMs": null
+    },
+    {
+      "group": "optimized",
+      "kind": "return_home",
+      "runs": 6,
+      "frames": 102,
+      "janky": 6,
+      "jankPercent": 5.882352941176471,
+      "maxFrameMedianMs": 60.830242,
+      "maxFrameRangeMs": [
+        51.514816,
+        63.994889
+      ],
+      "mainMaxMedianMs": 56.7399295,
+      "launchMedianMs": null
+    }
+  ]
+}

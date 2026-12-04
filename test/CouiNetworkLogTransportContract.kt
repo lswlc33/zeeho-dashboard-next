@@ -19,6 +19,8 @@ private class Trace : CouiRequestObservation {
     val headersSeen = CompletableDeferred<Unit>()
     val terminals = AtomicInteger()
     var terminal = ""
+    var response: String? = null
+    override fun detailResponse(body: String?) { response = body }
     override fun executing() { events += "executing" }
     override fun sent() { events += "sent" }
     override fun headers(status: Int) { statuses += status; events += "headers"; headersSeen.complete(Unit) }
@@ -71,6 +73,7 @@ fun main() = runBlocking {
         CouiApi.Request(endpoint,endpoint.path,emptyMap(),"synthetic-private-token",observation=trace))
     val ok=Trace(); check(request(ok).ok); check(ok.terminal=="ok" && ok.terminals.get()==1)
     check(ok.events.toList()==listOf("executing","sent","headers") && ok.statuses.single()==200)
+    check(ok.response?.contains("10000")==true) { "transport reports the response excerpt to its observer" }
     mode.set(1); val malformed=Trace(); check(!request(malformed).ok && malformed.terminal=="unknown")
     mode.set(2); val stream=Trace(); check(!request(stream).ok && stream.statuses.single()==503 && stream.terminals.get()==1)
     mode.set(3); val timeout=Trace(); check(request(timeout,100).code=="NETWORK")
@@ -112,6 +115,13 @@ fun main() = runBlocking {
             check(!journal.contains(secret) && !exported.contains(secret)) { "private data escaped metadata boundary" }
         }
         check(journal.contains("ota_check_version") && journal.contains("discarded"))
+        AppLog.setDetailEnabled(context,true)
+        val detailedScope=AppLog.account(context,"synthetic-account-private-id","synthetic-account-private-name","native")
+        val detailedObserved=CouiNetworkLog.request(detailedScope,endpoint.copy(method="POST"))
+        CouiApi().execute(CouiApi.Request(endpoint.copy(method="POST"),endpoint.path,emptyMap(),"synthetic-private-token",observation=detailedObserved))
+        val detailed=AppLog.readJson(context,"",200)
+        check(detailed.contains("\\\"code\\\":10000") || detailed.contains("\"code\":10000")) { "detailed mode keeps a searchable response excerpt" }
+        AppLog.setDetailEnabled(context,false)
     } finally { context.filesDir.deleteRecursively() }
     // Live authorization must be checked by the actual HTTP worker, not just its caller.
     val authorized = java.util.concurrent.atomic.AtomicBoolean(true)

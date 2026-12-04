@@ -82,6 +82,7 @@ internal object CouiLogReader {
         current: () -> Boolean,
         publish: suspend (CouiLogSearch.Progress<CouiJournalRow>) -> Unit,
     ) = withContext(Dispatchers.Default) {
+        val parsed = CouiLogQuery.parse(query)
         CouiLogSearch.scan(query,
             read = { after, limit ->
                 val page = read(context, after, secrets, limit)
@@ -90,6 +91,7 @@ internal object CouiLogReader {
             id = CouiJournalRow::id, text = { searchText(it.json) },
             current = current,
             publish = { progress -> withContext(Dispatchers.Main.immediate) { if (current()) publish(progress) } },
+            accept = { _, row -> CouiLogQuery.matches(parsed, row, searchText(row.json)) },
         )
     }
 

@@ -5,7 +5,7 @@ class AppLog {static class Scope {String accountId="synthetic",sessionId="test";
 class NativeStore {
  static final Object LOCK=new Object();
  static class Status implements Cloneable {
-  int lock=0,totalMile=-1,chargedMin=-1,noRead=-1,charge,soc=-1; boolean chargeKnown;
+  int lock=0,totalMile=-1,chargedMin=-1,noRead=-1,charge,soc=-1,integral=-1; boolean chargeKnown;
   long updatedAt,vehicleRequestAt,batteryAt,batteryRequestAt,msgAt,msgRequestAt;
   String vin="",vehicleName="",msgTitle="",msgId="",msgTime="";
   Status copy(){try{return (Status)clone();}catch(CloneNotSupportedException e){throw new AssertionError(e);}}
@@ -22,11 +22,15 @@ class NativeStore {
  static int receiptState(Session s){return s==selected?1:-1;}
  static void withVehicle(Context c,Session s,Runnable r){synchronized(LOCK){if(sameVehicle(c,s))r.run();}}
  static volatile Status shown=new Status();static volatile int writes;
+ static int accountIntegral(Context c){return -1;}
  static Status status(Context c){return shown;}
+ static Status localStatus(Context c){return shown;}
+ static Status statusForSource(Context c,Session s){return s==selected?shown:null;}
  static Status statusFor(Context c,MonitorIdentity.VehicleTicket t){return t.scoped;}
  static Status statusFor(Context c,Object t){return new Status();}
  static void saveStatusFor(Context c,MonitorIdentity.VehicleTicket t,Status s){t.scoped=s;}
  static void saveStatusFor(Object... a){}
+ static void updateStatusFor(Context c,Session s,String vin,java.util.function.UnaryOperator<Status> update){if(sameVehicle(c,s))update.apply(statusForSource(c,s));}
  static void saveStatus(Context c,Session s,Status next){if(s==selected){shown=next;writes++;}}
  static android.content.SharedPreferences scopeSp(Context c,String key){throw new AssertionError("unexpected tire sample");}
  static String vehicleName(Context c,String vin){return vin;}
@@ -66,6 +70,7 @@ class MonitorIdentity {
  static NativeStore.Session session(VehicleTicket t){return t.session;}
  static boolean authorized(Context c,VehicleTicket t,String phase){return enabled&&t.version==generation&&t.lease&&t.member;}
  static boolean historyAuthorized(Context c,VehicleTicket t){return t.member;}
+ static boolean commitVehicle(Context c,VehicleTicket t,Runnable r){return commitIfAuthorized(c,t,r);}
  static boolean commitIfAuthorized(Context c,VehicleTicket t,Runnable r){synchronized(GATE){if(!authorized(c,t,"commit"))return false;r.run();return true;}}
  static boolean commitHistory(Context c,VehicleTicket t,Runnable r){synchronized(GATE){if(!historyAuthorized(c,t))return false;r.run();return true;}}
 }

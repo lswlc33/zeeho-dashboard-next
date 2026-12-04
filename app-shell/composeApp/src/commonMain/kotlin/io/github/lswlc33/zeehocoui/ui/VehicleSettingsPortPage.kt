@@ -28,7 +28,9 @@ fun VehicleSettingsPage(
     val identity = state.identity
     // Resource templates are resolved in composition so locale changes also update resolver labels.
     val templates = vehicleSettingsResourceKeys.associateWith { stringResource(vehicleSettingsResource(it)) }
-    val text: (Int, List<Any>) -> String = { key, args -> vehicleSettingsFormat(templates[key].orEmpty(), args) }
+    val text: (Int, List<Any>) -> String = remember(templates) {
+        { key, args -> vehicleSettingsFormat(templates[key].orEmpty(), args) }
+    }
     val latestText by rememberUpdatedState(text)
     fun string(key: Int, vararg args: Any) = text(key, args.toList())
     val scope = rememberCoroutineScope()
@@ -58,7 +60,8 @@ fun VehicleSettingsPage(
         showUnavailable = showUnavailable)
     val latestSnapshot by rememberUpdatedState(liveSnapshot)
     val latestContext by rememberUpdatedState(settingsContext)
-    val pageModel = if (preview) CouiVehicleSettingPreview.resolve(text)
+    // Only static preview labels are cached; live evidence is resolved on every publication.
+    val pageModel = if (preview) remember(templates) { CouiVehicleSettingPreview.resolve(text) }
         else CouiVehicleSettingResolver.resolvePage(settingsContext, liveSnapshot, text)
 
     LaunchedEffect(status, writingKey) {

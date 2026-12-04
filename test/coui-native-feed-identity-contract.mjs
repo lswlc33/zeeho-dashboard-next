@@ -52,9 +52,9 @@ try {
   if (run.error || run.status !== 0) throw Error(run.error?.message || run.stderr || 'Feed contract failed: '+run.status);
   if (!legacy) {
     const repository = readFileSync(path.join(source,'CouiRepository.kt'),'utf8');
-    assert.match(repository, /val nativeProjection = mutex\.withLock\s*\{[\s\S]*?currentLocked\(frame, true\)[\s\S]*?mutableState\.value to NativeStore\.snapshot\(app\)/);
+    assert.match(repository, /val nativeProjection = withContext\(Dispatchers\.IO\)\s*\{\s*mutex\.withLock\s*\{[\s\S]*?currentLocked\(frame, true\)[\s\S]*?mutableState\.value to NativeStore\.snapshot\(app\)/);
     assert.match(repository, /CouiNativeFeed\.apply\(app, projection\.first, projection\.second\)/);
-    console.log('PASS repository feed wiring: capture state + native session under current frame gate before IO dispatch');
+    console.log('PASS repository feed wiring: IO capture of state + native session under the same current frame mutex gate');
   }
 } finally {
   const resolved = path.resolve(temp);

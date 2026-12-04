@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package io.github.lswlc33.zeehocoui.theme
 
 import androidx.compose.runtime.Composable

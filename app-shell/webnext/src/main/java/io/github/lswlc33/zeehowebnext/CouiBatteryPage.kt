@@ -23,7 +23,12 @@ import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import io.github.lswlc33.zeehocoui.battery.BatteryHistoryIdentity
@@ -42,9 +47,25 @@ fun CouiBatteryPage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
     var range by remember(identity) { mutableStateOf("24h") }
     var refresh by remember(identity) { mutableIntStateOf(0) }
     val (data, loading) = rememberCouiBatteryData(repository, state, range, refresh)
+    // Reset the holder during composition, before a replacement effect can start: a new account,
+    // owner, VIN, epoch, range or result must never render the previous projection for one frame.
+    var analysis by remember(identity, range, data) { mutableStateOf<BatteryAnalysis?>(null) }
+    var projectionError by remember(identity, range, data) { mutableStateOf(false) }
+    val emptyAnalysis = remember { BatteryAnalysis() }
+    LaunchedEffect(identity, range, data) {
+        try {
+            val next = withContext(Dispatchers.Default) { data.sharedBatteryAnalysis() }
+            currentCoroutineContext().ensureActive()
+            if (couiBatteryIdentity(repository.state.value) == identity) analysis = next
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (couiBatteryIdentity(repository.state.value) == identity) projectionError = true
+        }
+    }
+    val pageLoading = loading || analysis == null && !projectionError
     var selected by remember(identity) { mutableStateOf<String?>(null) }
     var settings by remember(identity) { mutableStateOf(false) }
-    val (pulling, pull) = rememberCouiPullRefresh(loading) { refresh++ }
+    val (pulling, pull) = rememberCouiPullRefresh(pageLoading) { refresh++ }
     CouiPage(title = stringResource(R.string.cb_title), subtitle = state.vehicle?.name.orEmpty(), modifier = modifier,
         onBack = onBack, refreshing = pulling, onRefresh = pull,
         actions = { SmallSecondaryButton(stringResource(R.string.cb_settings)) { settings = true } },
@@ -54,13 +75,12 @@ fun CouiBatteryPage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
             CouiBatterySettingsSheet(settings, repository, state, data.nominal, data.scale == 2, data.ledger, { settings = false }) { refresh++ }
         }) {
         item("battery_shared_sections") {
-            val analysis = remember(data) { data.sharedBatteryAnalysis() }
             BatteryHistorySections(
                 state = BatteryHistoryState(
                     identity = BatteryHistoryIdentity(state.currentAccountId.orEmpty(), state.vehicle?.ownerAccountId.orEmpty(),
                         state.selectedVin.orEmpty(), state.accountEpoch.toLong(), state.vehicleEpoch.toLong()),
-                    vehicleName = state.vehicle?.name.orEmpty(), range = range, loading = loading,
-                    error = data.error, analysis = analysis, readOnly = state.demo,
+                    vehicleName = state.vehicle?.name.orEmpty(), range = range, loading = pageLoading,
+                    error = data.error || projectionError, analysis = analysis ?: emptyAnalysis, readOnly = state.demo,
                 ),
                 onRangeChange = { range = it }, onOpenChargeSession = { selected = it },
                 formatTime = { couiHistoryTime(it, short = true) },

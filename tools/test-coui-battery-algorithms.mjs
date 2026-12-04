@@ -165,8 +165,8 @@ check('实际包源码加载：导出纯计算入口，WebView 使用同一嵌�
   assert.equal(typeof B?.healthEstimate, 'function');
   for (const name of ['estimate', 'prepare', 'classify']) assert.equal(typeof OCV?.[name], 'function', name);
   assert.match(bridge, /batteryEvaluate\(couiBatteryAlgorithmSource\s*\+/);
-  assert.match(bridge, /batteryEvaluate\(task\)/);
-  assert.match(bridge, /batteryEvaluate\(source\)/);
+  assert.match(bridge, /batteryEvaluate\(preparedTask\)/);
+  assert.match(bridge, /batteryEvaluate\(preparedSource\)/);
   assert.equal(typeof sandbox.fetch, 'undefined');
   assert.equal(typeof sandbox.Store, 'undefined');
 });

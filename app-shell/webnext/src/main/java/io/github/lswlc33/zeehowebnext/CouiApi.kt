@@ -47,6 +47,9 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
             override fun cancelled() { if (terminal.compareAndSet(false,true)) runCatching { delegate.cancelled() } }
             override fun timeout() { if (terminal.compareAndSet(false,true)) runCatching { delegate.timeout() } }
             override fun rejected() { if (terminal.compareAndSet(false,true)) runCatching { delegate.rejected() } }
+            // 透传详细模式的请求头/正文与响应摘要；漏掉这里会让详细开关看起来「开着但什么都没记」。
+            override fun detail(headers: Map<String, String>, body: String?) { if (!terminal.get()) runCatching { delegate.detail(headers, body) } }
+            override fun detailResponse(body: String?) { if (!terminal.get()) runCatching { delegate.detailResponse(body) } }
         } }
         val captured = request.copy(observation = observation)
         val reply = withTimeoutOrNull(deadlineMs) { executeOnce(captured) }
@@ -163,6 +166,16 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
             connection.setRequestProperty("User-Agent", "okhttp/4.12.0")
             connection.setRequestProperty("x-app-info", "MOBILE|Android|17|ZEEHO_APP|3.0.5|Dalvik/2.1.0 (Linux; U; Android 17; 2510DRK44C Build/CP2A.260605.016)|1156*2510|1|100|5G|xiaomi")
         }
+        // 详细模式才入账；Authorization 的值由日志侧统一隐藏成 token 占位。
+        request.observation?.detail(linkedMapOf(
+            "Content-Type" to "application/json;charset=UTF-8",
+            "Accept-Language" to "zh-CN",
+            "interfaceversion" to "2",
+            "cfmoto-x-param" to signed.param,
+            "cfmoto-x-sign" to signed.sign,
+            "cfmoto-x-sign-type" to "0",
+            "Authorization" to if (request.basicAuth) "Basic" else if (request.token.isNotEmpty()) "Bearer" else "",
+        ), bodyText)
         checkActive()
         if (bodyText != null) {
             connection.doOutput = true
@@ -207,6 +220,7 @@ internal class CouiApi(private val deadlineMs: Long = 20_000) : CouiTransport {
         }
         val ok = !truncated && http in 200..299 && code == "10000"
         val auth = http == 401 || (!ok && isAuthFailure(code, message))
+        request.observation?.detailResponse(if (text.isEmpty()) null else text)
         request.observation?.complete(code, ok && !(request.sideEffect && data == false), truncated || json == null)
         return CouiReply(ok = ok, code = code, message = message, data = data, http = http, auth = auth,
             requestAt = requestedAt, receivedAt = System.currentTimeMillis())

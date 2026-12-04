@@ -2,8 +2,9 @@ package io.github.lswlc33.zeehowebnext
 import android.content.Context
 import java.security.MessageDigest
 internal data class CouiAccount(val id:String,val token:String,val userid:String)
-internal object CouiAccountStorage { data class Snapshot(val activeId:String,val accounts:List<CouiAccount>,val proofs:List<CouiAccountRetention.Proof>,val vehicles:List<Car>) }
-internal data class Car(val ownerAccountId:String,val vin:String,val name:String)
+internal object CouiAccountStorage { data class Snapshot(val activeId:String,val accounts:List<CouiAccount>,val proofs:List<CouiAccountRetention.Proof>,val vehicles:List<Car>?) }
+internal data class Car(val ownerAccountId:String,val vin:String,val name:String,val shared:Boolean=false)
+internal fun Car.isSharedVehicle()=shared
 internal object CouiAccountRetention {
  data class Proof(val id:String,val credentialDigest:String,val vins:List<String>)
  var latest:CouiAccountStorage.Snapshot?=null
@@ -21,17 +22,20 @@ internal object CouiAccountRetention {
 }
 internal object NativeStore {
  val LOCK=Any()
+ val widgets=linkedMapOf<Int,Session>()
+ fun widgetIds(c:Context)=widgets.keys.toIntArray()
+ fun widgetEffectiveVin(c:Context,id:Int)=widgets[id]?.vin.orEmpty()
  fun snapshot(c:Context)=receipt ?: error("no synthetic receipt")
  fun vehicleSession(c:Context,vin:String):Session? {
   val snapshot=CouiAccountRetention.latest ?: return null
-  val owner=snapshot.vehicles.firstOrNull{it.vin==vin}?.ownerAccountId ?: return null
+  val owner=snapshot.vehicles?.firstOrNull{it.vin==vin}?.ownerAccountId ?: return null
   val account=snapshot.accounts.firstOrNull{it.id==owner} ?: return null
   if(!CouiAccountRetention.vehicleAllowed(c,owner,account.token,account.userid,vin)) return null
   return Session(snapshot.activeId,"synthetic-token", "synthetic-uid",vin,"synthetic",owner,account.token,account.userid,1,1)
  }
  var enabled=true
  fun backgroundEnabled(c:Context)=enabled
- class Session(val accountId:String,val token:String,val uid:String,val vin:String,val name:String,val vehicleAccountId:String,val vehicleToken:String,val vehicleUid:String,val epoch:Long,val vehicleEpoch:Long)
+ class Session(val accountId:String,val token:String,val uid:String,val vin:String,val name:String,val vehicleAccountId:String,val vehicleToken:String,val vehicleUid:String,val epoch:Long,val vehicleEpoch:Long) { fun vehicleReady()=vin.isNotEmpty() && vehicleToken.isNotEmpty() }
  var receipt:Session?=null
  fun receiptSnapshot()=receipt
 }

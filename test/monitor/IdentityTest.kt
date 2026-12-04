@@ -33,8 +33,10 @@ object IdentityTest {
   publish(1);clock.addAndGet(5_000);publish(3)
   check(MonitorIdentity.accounts(c).first{it.accountId==accounts[0].id}.expiresAt==clock.get()+3_600_000)
   val d=accounts[3];val route=NativeStore.Session(d.id,d.token,d.userid,sameVin,"Synthetic",d.id,d.token,d.userid,1,1)
+  NativeStore.widgets[1]=route
   MonitorIdentity.refreshWidgets(c,listOf(route));val widget=MonitorIdentity.widget(c,route)!!
   check(MonitorIdentity.authorized(c,widget,"widget"));check(!MonitorIdentity.authorized(c,widget.accountTicket,"messages"));check(keys().none{it==d.id})
+  NativeStore.widgets.clear()
   MonitorIdentity.refreshWidgets(c,emptyList());check(!MonitorIdentity.authorized(c,widget,"widget_removed"))
   val old=vehicle(3);accounts=accounts.mapIndexed{i,x->if(i==2)x.copy(token="synthetic-replacement")else x};publish(3)
   check(!MonitorIdentity.authorized(c,old,"old_credential"));check(!MonitorIdentity.historyAuthorized(c,old));check(MonitorIdentity.authorized(c,vehicle(3),"new_credential"))

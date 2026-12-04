@@ -19,6 +19,8 @@ internal object CouiLogSearch {
         text: (T) -> String,
         current: () -> Boolean,
         publish: suspend (Progress<T>) -> Unit,
+        // 默认整串包含；字段语法由调用方传入，保持 scan 对行类型无感。
+        accept: ((String, T) -> Boolean)? = null,
     ) {
         val needle = query.trim()
         if (needle.isEmpty()) return
@@ -27,7 +29,7 @@ internal object CouiLogSearch {
         var scanned = 0
         val cursors = hashSetOf<String>()
         val matchedIds = hashSetOf<String>()
-        val matches = arrayListOf<T>()
+        val found = arrayListOf<T>()
         while (scanned < MAX_ROWS) {
             currentCoroutineContext().ensureActive()
             if (!current()) return
@@ -43,12 +45,13 @@ internal object CouiLogSearch {
             for (row in page.rows) {
                 currentCoroutineContext().ensureActive()
                 if (!current()) return
-                if (text(row).contains(needle, ignoreCase = true) && matchedIds.add(id(row))) matches += row
+                val hit = accept?.invoke(needle, row) ?: text(row).contains(needle, ignoreCase = true)
+                if (hit && matchedIds.add(id(row))) found += row
             }
             scanned += page.scanned
             val complete = page.next.isEmpty() || scanned == MAX_ROWS
             if (!current()) return
-            publish(Progress(matches.toList(), scanned, page.generation, complete, scanned == MAX_ROWS && page.next.isNotEmpty()))
+            publish(Progress(found.toList(), scanned, page.generation, complete, scanned == MAX_ROWS && page.next.isNotEmpty()))
             if (complete) return
             after = page.next
             // 每页让出执行权，使新查询/离页能取消，也让 Compose 先显示当前匹配。

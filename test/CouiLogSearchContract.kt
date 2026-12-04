@@ -162,6 +162,38 @@ fun main() = runBlocking {
         equal(matches(common), emptyList(), "搜索不得命中已知凭据原值")
         equal(matches("synthetic-unlisted-value"), emptyList(), "搜索不得命中已遮蔽字段的原值")
     } finally { Dispatchers.resetMain() }
+    fun journal(vararg pairs: Pair<String, Any>): CouiJournalRow {
+        val json = JSONObject()
+        for ((key, value) in pairs) json.put(key, value)
+        return CouiJournalRow(json.optString("id"), json.optString("accountId"), json.optString("account"),
+            json.optString("title"), json.optLong("at"), json.optString("kind"), json.optString("level"),
+            json.optString("category"), json)
+    }
+    fun CouiJournalRow.matches(raw: String) = CouiLogQuery.matches(CouiLogQuery.parse(raw), this, this.json.toString())
+    val expired = journal("id" to "q1", "title" to "令牌 过期", "method" to "POST", "level" to "warn", "category" to "action",
+        "kind" to "request", "api" to "oauth_token", "status" to 401, "durMs" to 96L, "accountId" to "acct-1", "account" to "主账号",
+        "url" to "/v1.0/app/token/refresh")
+    val slow = journal("id" to "q2", "title" to "车辆状态慢", "method" to "GET", "level" to "err", "category" to "network",
+        "kind" to "request", "api" to "vehicle_home", "status" to 503, "durMs" to 1200L, "accountId" to "acct-2", "account" to "备用账号",
+        "url" to "/v1.0/app/vehicle/status", "source" to "widget")
+    expect(expired.matches("令牌") && !slow.matches("令牌"), "裸词只命中包含它的行")
+    expect(expired.matches("令牌 过期") && !slow.matches("令牌 过期"), "空格多词必须同时满足")
+    expect(expired.matches("令牌 -过期") == false && slow.matches("令牌 -过期") == false, "排除项用于收窄噪声")
+    expect(slow.matches("-慢") == false && expired.matches("-慢"), "单独排除词也能过滤")
+    expect(expired.matches("method:post") && !expired.matches("method:get"), "method 字段大小写无关")
+    expect(expired.matches("status:>=400") && !slow.matches("status:<500"), "status 支持比较运算符")
+    expect(slow.matches("dur:>500") && !expired.matches("dur:>500"), "dur 按毫秒比较")
+    expect(expired.matches("level:warn") && slow.matches("level:err"), "level 精确匹配")
+    expect(expired.matches("category:action") && slow.matches("category:network"), "category 精确匹配")
+    expect(expired.matches("api:oauth") && slow.matches("api:vehicle"), "api 子串匹配")
+    expect(slow.matches("url:vehicle/status") && !expired.matches("url:vehicle"), "url 子串匹配")
+    expect(slow.matches("source:widget") && !expired.matches("source:widget"), "source 只在写入时匹配")
+    expect(expired.matches("account:主账号") && slow.matches("account:acct-2"), "account 同时匹配标签与哈希")
+    expect(expired.matches("kind:request") && slow.matches("title:状态"), "kind/title 字段可用")
+    expect(expired.matches("-status:>=500") && !slow.matches("-status:>=500"), "字段排除生效")
+    expect(expired.matches("title:\"令牌 过期\"") && !slow.matches("title:\"令牌 过期\""), "引号内的空格不切分")
+    expect(!expired.matches("status:abc"), "无法解析的数字不放行")
+    expect(CouiLogQuery.parse("  ").isEmpty && !CouiLogQuery.parse("令牌").isEmpty, "空白查询视为无条件")
     println("PASS 生产日志行的嵌套搜索与脱敏")
     println("$assertions assertions passed; production coroutine scanner executed offline")
 }

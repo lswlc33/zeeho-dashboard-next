@@ -12,12 +12,15 @@ final class MonitorQueue {
         Result(boolean success, boolean auth, long interval) { this.success=success; this.auth=auth; this.interval=interval; }
     }
     static final class Task {
-        final String key, account, version; final Work work; final BooleanSupplier consumer;
+        final String key, account, version, generation; final Work work; final BooleanSupplier consumer;
         Task(String key, String account, String version, Callable<Result> work) {
             this(key, account, version, () -> true, shared -> work.call());
         }
         Task(String key, String account, String version, BooleanSupplier consumer, Work work) {
-            this.key=key; this.account=account; this.version=version; this.consumer=consumer; this.work=work;
+            this(key, account, version, version, consumer, work);
+        }
+        Task(String key, String account, String version, String generation, BooleanSupplier consumer, Work work) {
+            this.key=key; this.account=account; this.version=version; this.generation=generation; this.consumer=consumer; this.work=work;
         }
     }
     interface Work { Result call(BooleanSupplier consumers) throws Exception; }
@@ -33,10 +36,10 @@ final class MonitorQueue {
         Cycle(Task task) { this.task=task; consumers.add(task.consumer); }
     }
     private static final class Entry {
-        String account, version;
+        String account, version, generation;
         long next, order; int failures;
         Cycle running, pending;
-        Entry(Task task, long order) { account=task.account; version=task.version; this.order=order; }
+        Entry(Task task, long order) { account=task.account; version=task.version; generation=task.generation; this.order=order; }
     }
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     private final Map<String, Long> authUntil = new HashMap<>();
@@ -52,19 +55,24 @@ final class MonitorQueue {
             for (Task t:tasks) {
                 live.add(t.key);
                 Entry e=entries.computeIfAbsent(t.key, ignored -> new Entry(t,order++));
-                // An in-flight cycle owns its captured canonical ticket. A different credential
-                // cannot join it. A closed cycle stays on budget until its worker settles.
+                // A physical VIN keeps one slot through source handoff. The old worker stays
+                // on budget until it settles; its successor never inherits old results/backoff.
                 Cycle join = e.pending != null ? e.pending : e.running;
-                if (join != null && join.accepting && join.task.version.equals(t.version)) {
+                if (join != null && join.accepting && sameSource(join.task, t)) {
                     join.consumers.add(t.consumer);
                     result.add(join.completion);
                     continue;
                 }
-                if (e.pending != null || e.running != null && join.accepting) continue;
-                if (!e.version.equals(t.version)) {
-                    e.version=t.version; e.next=0; e.failures=0;
+                if (e.pending != null) {
+                    Cycle replaced=e.pending; replaced.accepting=false; replaced.consumers.clear(); e.pending=null;
+                    actions.add(() -> replaced.completion.complete(CANCELLED));
                 }
-                if ((force && e.failures==0 || e.next<=now) && authUntil.getOrDefault(authKey(e),0L)<=now) {
+                if (e.running != null && !sameSource(e.running.task, t)) {
+                    e.running.accepting=false; e.running.consumers.clear();
+                }
+                boolean changed = !e.account.equals(t.account) || !e.version.equals(t.version) || !e.generation.equals(t.generation);
+                if ((changed || force && e.failures==0 || e.next<=now)
+                    && authUntil.getOrDefault(authKey(t),0L)<=now) {
                     e.pending = new Cycle(t);
                     result.add(e.pending.completion);
                 }
@@ -108,6 +116,10 @@ final class MonitorQueue {
             }
         }
     }
+    private static boolean sameSource(Task a, Task b) {
+        return a.account.equals(b.account) && a.version.equals(b.version) && a.generation.equals(b.generation);
+    }
+    private static String authKey(Task t) { return t.account+"|"+t.version; }
     private static String authKey(Entry e) { return e.account+"|"+e.version; }
     private void pumpLocked(List<Runnable> actions) {
         while (running<2) {
@@ -115,8 +127,8 @@ final class MonitorQueue {
             Entry selected=null;
             for (Entry e:entries.values()) {
                 Cycle pending=e.pending;
-                if (e.running!=null || pending==null || busyAccounts.contains(e.account)) continue;
-                if (authUntil.getOrDefault(authKey(e),0L)>now) {
+                if (e.running!=null || pending==null || busyAccounts.contains(pending.task.account)) continue;
+                if (authUntil.getOrDefault(authKey(pending.task),0L)>now) {
                     e.pending=null;
                     actions.add(() -> pending.completion.complete(AUTH_BLOCKED));
                     continue;
@@ -126,8 +138,13 @@ final class MonitorQueue {
             if (selected==null) return;
             Entry e=selected;
             Cycle cycle=e.pending;
+            Task t=cycle.task;
+            if (!e.account.equals(t.account) || !e.version.equals(t.version) || !e.generation.equals(t.generation)) {
+                e.next=0; e.failures=0;
+            }
+            e.account=t.account; e.version=t.version; e.generation=t.generation;
             e.pending=null; e.running=cycle;
-            running++; busyAccounts.add(e.account);
+            running++; busyAccounts.add(t.account);
             actions.add(() -> dispatch(e,cycle));
         }
     }
@@ -149,7 +166,7 @@ final class MonitorQueue {
         Result result;
         synchronized (this) {
             e.running=null;
-            running--; busyAccounts.remove(e.account);
+            running--; busyAccounts.remove(cycle.task.account);
             result = cycle.accepting ? value : CANCELLED;
             cycle.accepting=false; cycle.consumers.clear();
             if (result != CANCELLED) {

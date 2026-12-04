@@ -182,26 +182,34 @@ private object CouiBatteryCalculator {
                 }
                 view.batteryEvaluate(couiBatteryAlgorithmSource + ";window.__batterySummaries={};true")
                 for (session in ledger.sessions) {
-                    val raw = JSONObject().put("id", session.id).put("ended", session.ended).put("truncated", session.truncated).put("pts", JSONArray(session.points))
-                    val literal = raw.toString()
-                    // 每场单独传输，避免把整月多万采样塞进一次 WebView IPC。
-                    val task = "(function(s){let r=CHG.summarize(s.pts,s.pts.at(-1)?.t);if(!r)return true;" +
-                        "r.id=s.id;r.ended=s.ended;if(!s.ended||s.truncated)r.health=null;" +
-                        "let en=CHG.energyOf({...r,pts:s.pts});r.energy=en;" +
-                        "delete r.curveRepair;__batterySummaries[s.id]=r;return true;})($literal)"
-                    view.batteryEvaluate(task)
+                    val preparedTask = withContext(Dispatchers.Default) {
+                        val raw = JSONObject().put("id", session.id).put("ended", session.ended).put("truncated", session.truncated).put("pts", JSONArray(session.points))
+                        val literal = raw.toString()
+                        // 每场单独构造/传输，避免整月脚本同时驻留或占用主线程做 JSON。
+                        val task = "(function(s){let r=CHG.summarize(s.pts,s.pts.at(-1)?.t);if(!r)return true;" +
+                            "r.id=s.id;r.ended=s.ended;if(!s.ended||s.truncated)r.health=null;" +
+                            "let en=CHG.energyOf({...r,pts:s.pts});r.energy=en;" +
+                            "delete r.curveRepair;__batterySummaries[s.id]=r;return true;})($literal)"
+                        task
+                    }
+                    view.batteryEvaluate(preparedTask)
                 }
-                val samples = ocv.optJSONArray("samples") ?: JSONArray()
-                val opts = JSONObject().put("truncated", ocv.optBoolean("truncated")).put("degraded", ocv.optString("degraded").isNotBlank())
-                val source = "(function(){const all=Object.values(__batterySummaries), ended=all.filter(s=>s.ended);" +
-                    "const capacity=CHG.projectDisplay(CHG.aggregateHealth(ended),$scale);" +
-                    "const displaySummaries=Object.fromEntries(Object.entries(__batterySummaries).map(([id,s])=>[id,CHG.projectDisplay(s,$scale)]));" +
-                    "const nominal=${nominal};const points=${samples}.map(p=>({t:p[0],soc:p[1],v:p[2],a:p[3],state:p[4],pwr:p[5]}));" +
-                    "return JSON.stringify({summaries:__batterySummaries,displaySummaries,capacity,health:CAPBOOK.healthEstimate(capacity,nominal)," +
-                    "ocv:OCV.estimate(points,nominal.series||null,${opts})});})()"
-                val encoded = view.batteryEvaluate(source)
-                val decoded = JSONArray("[$encoded]").optString(0, "{}")
-                JSONObject(decoded)
+                val preparedSource = withContext(Dispatchers.Default) {
+                    val samples = ocv.optJSONArray("samples") ?: JSONArray()
+                    val opts = JSONObject().put("truncated", ocv.optBoolean("truncated")).put("degraded", ocv.optString("degraded").isNotBlank())
+                    val source = "(function(){const all=Object.values(__batterySummaries), ended=all.filter(s=>s.ended);" +
+                        "const capacity=CHG.projectDisplay(CHG.aggregateHealth(ended),$scale);" +
+                        "const displaySummaries=Object.fromEntries(Object.entries(__batterySummaries).map(([id,s])=>[id,CHG.projectDisplay(s,$scale)]));" +
+                        "const nominal=${nominal};const points=${samples}.map(p=>({t:p[0],soc:p[1],v:p[2],a:p[3],state:p[4],pwr:p[5]}));" +
+                        "return JSON.stringify({summaries:__batterySummaries,displaySummaries,capacity,health:CAPBOOK.healthEstimate(capacity,nominal)," +
+                        "ocv:OCV.estimate(points,nominal.series||null,${opts})});})()"
+                    source
+                }
+                val encoded = view.batteryEvaluate(preparedSource)
+                withContext(Dispatchers.Default) {
+                    val decoded = JSONArray("[$encoded]").optString(0, "{}")
+                    JSONObject(decoded)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

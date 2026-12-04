@@ -179,7 +179,7 @@ final class WidgetCar {
         final AppLog.Scope scope = ApiClient.accountScope(c, session, "widget-image",
             java.util.UUID.randomUUID().toString(), true);
         AppLog.Request observation = null;
-        try { if (scope != null) { observation = AppLog.startMetadataRequest(scope, "vehicle_art", "GET"); observation.executing(); } }
+        try { if (scope != null) { observation = AppLog.startMetadataRequest(scope, "vehicle_art", "GET", u); observation.executing(); } }
         catch (RuntimeException ignored) { }
         ensureObserved(c, session, vin, u, guard, f, uf, scope, observation);
     }

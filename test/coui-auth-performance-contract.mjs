@@ -117,18 +117,19 @@ internal object PanelStore {
 // Production journal lifecycle/redaction is tested separately with real AppLog.java.
 internal object AppLog {
  data class Scope(val accountId:String,val source:String)
- class NetworkRequest(val scope:Scope,val api:String,val method:String) {
+ class NetworkRequest(val scope:Scope,val api:String,val method:String,val path:String="") {
   val events=java.util.concurrent.CopyOnWriteArrayList<String>()
   @Volatile var disposition="pending"
   fun executing(){events+="executing"};fun sent(){events+="io_started"};fun headers(status:Int){events+="http:"+status}
   fun complete(code:String,ok:Boolean,unknown:Boolean){events+="complete:"+code+":"+ok+":"+unknown}
   fun failed(reason:String){events+="failed:"+reason};fun cancelled(){events+="cancelled"};fun timeout(){events+="timeout"};fun rejected(){events+="rejected"}
   fun adopted(){disposition="adopted";events+="adopted"};fun discarded(){disposition="discarded";events+="discarded"}
+  fun detailHeaders(headers:Map<String,String>){if(headers.isNotEmpty())events+="headers:"+headers.size};fun detailBody(body:Any?){if(body!=null)events+="body"};fun detailResponse(body:Any?){if(body!=null)events+="response"}
  }
  val network=java.util.concurrent.CopyOnWriteArrayList<NetworkRequest>()
  fun account(c:Context,id:String,label:String,source:String)=Scope(id,source)
  fun application(c:Context?,source:String)=Scope("",source)
- fun startNetwork(scope:Scope,api:String,method:String)=NetworkRequest(scope,api,method).also{network+=it}
+ fun startNetwork(scope:Scope,api:String,method:String,path:String="")=NetworkRequest(scope,api,method,path).also{network+=it}
  fun event(c:Context,a:String,b:String,d:String,e:String,f:String){}
 }
 // Background monitoring is outside this foreground repository/transport fixture.
