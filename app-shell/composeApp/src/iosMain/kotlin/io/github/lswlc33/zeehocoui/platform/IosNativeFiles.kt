@@ -16,6 +16,10 @@ import platform.posix.open
 
 internal const val IOS_JSON_MAX_BYTES: Int = 1_048_576
 
+/** A re-sign/uninstall can leave the Keychain manifest while deleting its private snapshot file. */
+internal fun iosCanRecoverOrphanedManifest(blobExists: Boolean, directoryEntries: Int): Boolean =
+    !blobExists && directoryEntries == 0
+
 internal fun ByteArray.iosData(): NSData = if (isEmpty()) NSData() else usePinned {
     NSData.dataWithBytes(it.addressOf(0), size.convert())
 }

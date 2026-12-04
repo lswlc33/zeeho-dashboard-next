@@ -19,7 +19,7 @@ const appInfo=read('ZeehoCouiApp/Info.plist');has(appInfo,'ZeehoLegacyPrivateKey
 const widgetInfo=read('Widgets/Info.plist');not(widgetInfo,'ZeehoPrivateKeychainAccessGroup');not(widgetInfo,'ZeehoLegacyPrivateKeychainAccessGroup');
 const keychainStore=read('../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/KeychainAppStore.kt');
 const activeKeychainQuery=keychainStore.split('private fun keychainQuery()')[1].split('private fun legacyWidgetKeychainQuery()')[0];
-not(activeKeychainQuery,'kSecAttrAccessGroup');has(keychainStore,'legacyPrivateKeychainQueryOrNull');has(keychainStore,'SECURE_STORE_KEYCHAIN_READ_-34018');has(keychainStore,'contentEquals(bytes)');
+not(activeKeychainQuery,'kSecAttrAccessGroup');has(keychainStore,'legacyPrivateKeychainQueryOrNull');has(keychainStore,'SECURE_STORE_KEYCHAIN_READ_-34018');has(keychainStore,'contentEquals(bytes)');has(keychainStore,'iosCanRecoverOrphanedManifest');has(keychainStore,'deleteManifest(keychainQuery())');
 for(const m of ['mobileprovision','ALTAppGroups','group.io.github.lswlc33.dashboard'])not(group,m);
 // Extract actual Swift schema declarations, not a duplicate hardcoded allowlist.
 const settingsModel=read('Shared/SystemWidgetSettings.swift');

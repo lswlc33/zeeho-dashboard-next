@@ -25,7 +25,8 @@ private const val MAX_ENCRYPTED_BYTES = IOS_JSON_MAX_BYTES + 4 + 16 + 16 + 32
  * The Keychain holds only an 84-byte generation/key manifest, WhenUnlockedThisDeviceOnly.
  * A protected, authenticated immutable file is written and synchronized before that single-item
  * Keychain update commits it. Precommit failures leave the previous manifest/file intact; cleanup
- * never throws after commit. Reads fail closed on locked/missing/corrupt state, never as no accounts.
+ * never throws after commit. Reads fail closed on locked/corrupt state, while an orphaned
+ * Keychain manifest with no remaining snapshot file is cleared as an empty local store.
  */
 class KeychainAppStore : SecureAppStore {
     override suspend fun read(): String? {
@@ -57,7 +58,18 @@ class KeychainAppStore : SecureAppStore {
             return null
         }
         try {
-            val blob = iosReadBounded(blobUrl(dir, manifest.generation), MAX_ENCRYPTED_BYTES)
+            val blobUrl = blobUrl(dir, manifest.generation)
+            val blobPath = blobUrl.path ?: throw AppFailure("SECURE_STORE_PATH")
+            if (!NSFileManager.defaultManager.fileExistsAtPath(blobPath) &&
+                iosCanRecoverOrphanedManifest(blobExists = false, directoryEntries = files(dir).size)
+            ) {
+                // Re-signing or uninstalling can delete Application Support while Keychain survives.
+                // Clear only the active manifest after proving that no snapshot file remains; a
+                // present sibling file or an unreadable expected file remains fail-closed.
+                deleteManifest(keychainQuery())
+                return null
+            }
+            val blob = iosReadBounded(blobUrl, MAX_ENCRYPTED_BYTES)
             try {
                 val plaintext = decryptBlob(blob, manifest)
                 try {
