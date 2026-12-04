@@ -47,7 +47,6 @@ import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.text.DateFormat
 import java.util.Date
-import java.util.Locale
 
 private object ExternalDevicesUiDefaults {
     val Margin = 16.dp
@@ -318,7 +317,7 @@ private fun ExternalTelemetrySurface(
         R.string.cext_voltage to externalNumber(reading.voltage, 2, unknown),
         R.string.cext_current to externalNumber(reading.current, 2, unknown),
         R.string.cext_power to externalNumber(reading.power, 0, unknown),
-        R.string.cext_delta to externalNumber(reading.deltaVoltage?.times(1000.0), 0, unknown),
+        R.string.cext_delta to externalNumber(externalDeltaMillivolts(reading.deltaVoltage), 0, unknown),
         R.string.cext_temperature to externalNumber(reading.temperature, 1, unknown),
         R.string.cext_charge_state to when (reading.chargeState) {
             ExternalChargeState.CHARGING -> stringResource(R.string.cext_charging)
@@ -376,9 +375,6 @@ private fun ExternalPreferenceCard(content: io.github.suqi8.coui.kmp.basic.CardL
         CardListGroup(content = content)
     }
 }
-
-private fun externalNumber(value: Double?, decimals: Int, unknown: String): String =
-    value?.takeIf { it.isFinite() }?.let { String.format(Locale.getDefault(), "%." + decimals + "f", it) } ?: unknown
 
 private fun externalSecretValid(value: String): Boolean =
     value.matches(Regex("[0-9]{6}")) || value.matches(Regex("[0-9a-fA-F]{12}"))
