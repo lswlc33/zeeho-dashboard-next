@@ -224,9 +224,12 @@ internal object CouiVehicleSettingCatalog {
     /** 对外的协议清单使用目录展示顺序，不再保留另一份独立的生产排序。 */
     val settings: List<VehicleSetting> = entries.mapNotNull(VehicleEntryDefinition::setting)
 
+    private val entriesByGroup = visibleEntries.filter { it.group != null }.groupBy { it.group }
+    val independentEntries: List<VehicleEntryDefinition> = visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }
+
     /** 只应用原有自定义按键显隐；其余不受支持/未加载行仍由 Resolver 置灰。 */
     fun rows(group: VehicleGroup, joystick: Boolean, combo: Boolean, demo: Boolean): List<VehicleEntryDefinition> =
-        visibleEntries.filter { it.group == group && CouiVehicleSettingPolicy.customKeyRowVisible(it.id, joystick, combo, demo) }
+        entriesByGroup[group].orEmpty().filter { CouiVehicleSettingPolicy.customKeyRowVisible(it.id, joystick, combo, demo) }
 
     /** 兼容旧展示策略调用方；未登记项保留原相对顺序，排在 trailing 项之前。 */
     fun <T> orderGroups(entries: List<T>, id: (T) -> String): List<T> = ordered(entries, groups, id)

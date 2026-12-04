@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -37,8 +39,13 @@ internal fun CouiReadOnlyVehicleSettings(
         if (!set.add(group.name)) set.remove(group.name)
         expandedCsv = set.joinToString(",")
     }
-    val pageModel = CouiVehicleSettingPreview.resolve { id, args -> context.getString(id, *args.toTypedArray()) }
-    val groupTitles = CouiVehicleSettingCatalog.orderedGroups.associateWith { context.getString(it.title) }
+    val configuration = LocalConfiguration.current
+    val pageModel = remember(context, configuration) {
+        CouiVehicleSettingPreview.resolve { id, args -> context.getString(id, *args.toTypedArray()) }
+    }
+    val groupTitles = remember(context, configuration) {
+        CouiVehicleSettingCatalog.orderedGroups.associateWith { context.getString(it.title) }
+    }
     CouiPage(title = stringResource(R.string.cv_title), modifier = modifier, onBack = onBack,
         transparentBackground = onBack == null && LocalRootWallpaper.current,
         actions = { if (state.previewMode == CouiPreviewMode.FirstRun) CouiPreviewAccountAction(onAddAccount) }) {

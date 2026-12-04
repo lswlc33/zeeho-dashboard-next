@@ -256,7 +256,10 @@ internal object CouiVehicleSettingResolver {
     fun resolvePage(context: VehicleSettingsContext, snapshot: VehicleSettingsSnapshot,
         text: (Int, List<Any>) -> String): VehicleSettingsPageModel {
         if (!context.hasVehicle) return VehicleSettingsPageModel(emptyMap(), emptyList())
-        fun entry(definition: VehicleEntryDefinition, rowContext: VehicleSettingsContext = context): ResolvedVehicleEntry {
+        // Evidence and option labels do not depend on transient request activity.
+        val availabilityContext = context.copy(loading = false, writing = false, seatSaving = false)
+        fun entry(definition: VehicleEntryDefinition): ResolvedVehicleEntry {
+            val rowContext = availabilityContext
             val setting = definition.setting?.let { resolve(it, rowContext, snapshot, text) }
             val enabled = setting?.supported ?: when (definition.id) {
                 "inductive-unlock" -> !rowContext.demo
@@ -273,15 +276,22 @@ internal object CouiVehicleSettingResolver {
                 setting?.canEdit ?: (definition.kind == VehicleEntryKind.LocalSetting && open))
         }
         // 加载/写入只是临时禁用，不应让原本可用的行在操作期间消失。
-        val availabilityContext = context.copy(loading = false, writing = false, seatSaving = false)
         fun visibleEntry(definition: VehicleEntryDefinition): ResolvedVehicleEntry? {
             if (definition.visibilityRule == VehicleVisibilityRule.MeterBattery &&
                 (!snapshot.meterBatteryConfirmed || context.demo || context.shared ||
                     !context.model.filterNot(Char::isWhitespace).uppercase(Locale.ROOT).let {
                         it in setOf("AE5I", "AE3", "AE3PRO", "AE3I", "AE3IPRO")
                     })) return null
-            val row = entry(definition)
-            val available = if (availabilityContext == context) row else entry(definition, availabilityContext)
+            val available = entry(definition)
+            val row = when {
+                available.setting != null && (context.loading || context.writing) -> available.copy(
+                    setting = available.setting.copy(canOpen = false, canEdit = false),
+                    canOpen = false, canEdit = false,
+                )
+                definition.id == "local-seat-visibility" && context.seatSaving ->
+                    available.copy(enabled = false, canOpen = false, canEdit = false)
+                else -> available
+            }
             // 用户规则（2026-12-03）：车型/能力表的「支持不支持」只能让行灰显，永远不许直接删行；
             // 列表里是否出现灰显行只由眼睛开关控制（默认关闭 = 隐藏灰显行）。
             // visible 本身就是支持性结论（车型匹配、AE5 可见项、组合键形态），所以它只参与灰显判定。
@@ -295,7 +305,7 @@ internal object CouiVehicleSettingResolver {
         val groups = CouiVehicleSettingCatalog.orderedGroups.associateWith { group ->
             orderForDisplay(CouiVehicleSettingCatalog.rows(group, CouiVehicleSettingPolicy.isJoystick(context.model), context.combo, context.demo).mapNotNull(::visibleEntry))
         }.filterValues { it.isNotEmpty() }
-        val independent = CouiVehicleSettingCatalog.visibleEntries.filter { it.slot == VehicleEntrySlot.Independent }.mapNotNull(::visibleEntry)
+        val independent = CouiVehicleSettingCatalog.independentEntries.mapNotNull(::visibleEntry)
         return VehicleSettingsPageModel(groups, independent)
     }
 

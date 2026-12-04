@@ -98,6 +98,21 @@ check('actual WebView bridge keeps raw summaries and compares projected Ah to un
     assert.equal(two.displaySummaries[id].durMin, one.displaySummaries[id].durMin);
   }
 });
+check('actual WebView bridge leaves empty and SOC-only capacity unknown in single and dual modes', () => {
+  for (const scale of [1, 2]) for (const onlySoc of [false, true]) {
+    sandbox.__batterySummaries = {};
+    if (onlySoc) {
+      const raw = { id: 'soc-only', ended: true, truncated: false,
+        pts: points().map(({ t, soc }) => ({ t, soc, state: 1 })) };
+      vm.runInContext(bridgeScript('task', { literal: JSON.stringify(raw) }), sandbox);
+    }
+    const result = JSON.parse(vm.runInContext(bridgeScript('source', {
+      scale, nominal: JSON.stringify({ v: 72, ah: 60, kwh: 4.32, src: 'manual', series: 20 }), samples: '[]', opts: '{}',
+    }), sandbox));
+    assert.equal(result.capacity, null); assert.equal(result.health.percent, null);
+    assert.equal(result.health.reason, 'no-data');
+  }
+});
 check('UI consumes display copies once; raw chart projection and VIN/cache guards remain connected', () => {
   assert.ok(page.includes('data.displaySummaries[session.id]'));
   assert.ok(!page.includes('it * data.scale'));

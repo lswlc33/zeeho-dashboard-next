@@ -588,6 +588,63 @@ private fun resolverContract() {
     eq(resolve("current", VehicleSettingsContext(model = "AE5"), lithium).raw, "3.5", "nested current is real data, independent of model")
 }
 
+private fun activityProjectionContract() {
+    val values = json("mileageUnit" to 1, "chargingPower" to 350, "current" to 3.5,
+        "customButtonSingle" to 7, "customButtonLeft" to 7, "customButtonRight" to 11,
+        "ecoMaxSpeed" to 49, "streetMaxSpeed" to 59, "sportMaxSpeed" to 69)
+    val powers = CouiVehicleSettingResolver.parseChargePowerOptions(JSONArray()
+        .put(json("key" to "350", "value" to "9")).put(json("key" to "1900", "value" to "0")))
+    val evidence = VehicleSettingsSnapshot(values = values, powers = powers, inductiveGeneration = 3,
+        speedReadValid = true, tireSettingsLoaded = true, meterBatteryConfirmed = true,
+        capabilities = listOf(capability("CUSTOMIZE_MAX_SPEED")),
+        battery = json("batteryInfoList" to JSONArray().put(json("batteryTemp" to 24, "current" to 3.5))))
+    for (model in listOf("AE7", "AE4 MY25", "AE5i Pro", "AE3"))
+        for (demo in listOf(false, true)) for (shared in listOf(false, true))
+            for (show in listOf(false, true)) for (combo in listOf(false, true)) {
+                val idle = VehicleSettingsContext(model = model, demo = demo, shared = shared,
+                    showUnavailable = show, combo = combo, seatLoaded = true, seatEditable = true)
+                var idleLabels = 0
+                val idlePage = CouiVehicleSettingResolver.resolvePage(idle, evidence) { id, args ->
+                    idleLabels++; text(id, args)
+                }
+                for (loading in listOf(false, true)) for (writing in listOf(false, true))
+                    for (seatSaving in listOf(false, true)) {
+                        val busy = idle.copy(loading = loading, writing = writing, seatSaving = seatSaving)
+                        var actualLabels = 0
+                        val actual = CouiVehicleSettingResolver.resolvePage(busy, evidence) { id, args ->
+                            actualLabels++; text(id, args)
+                        }
+                        fun expected(row: ResolvedVehicleEntry): ResolvedVehicleEntry {
+                            val setting = row.definition.setting?.let {
+                                CouiVehicleSettingResolver.resolve(it, busy, evidence, text)
+                            }
+                            val result = when {
+                                setting != null -> row.copy(setting = setting, enabled = setting.supported,
+                                    canOpen = setting.canOpen, canEdit = setting.canEdit)
+                                row.definition.id == "local-seat-visibility" -> row.copy(
+                                    enabled = !seatSaving, canOpen = !seatSaving, canEdit = !seatSaving)
+                                else -> row
+                            }
+                            return if (setting?.visible != false) result
+                                else result.copy(enabled = false, canOpen = false, canEdit = false)
+                        }
+                        val expectedGroups = idlePage.groups.mapValues { (_, rows) -> rows.map(::expected)
+                            .sortedBy { row -> CouiVehicleSettingCatalog.visibleEntries.indexOf(row.definition) }
+                            .sortedBy { row -> when { directlySelectable(row) -> 0; requiresSecondaryPage(row) -> 2; else -> 1 } } }
+                        eq(actual.groups, expectedGroups, "single-pass projection preserves all fields/order: $busy")
+                        eq(actual.independent, idlePage.independent.map(::expected), "independent activity contract: $busy")
+                        eq(actualLabels, idleLabels, "activity does not decode option labels twice: $busy")
+                    }
+            }
+    // Shared JSON is mutable: real pages must continue observing updates, not cache by object identity.
+    val context = VehicleSettingsContext(model = "AE7", showUnavailable = true)
+    fun mileage() = CouiVehicleSettingResolver.resolvePage(context, evidence, text).groups.values.flatten()
+        .single { it.definition.id == "mileageUnit" }.setting!!.raw
+    eq(mileage(), "1", "live JSON initial read")
+    values.put("mileageUnit", 2)
+    eq(mileage(), "2", "same JSON reference is re-read after mutation")
+}
+
 private fun actionContract() {
     val vin = "SYNTHETIC-VIN-ARCHITECTURE"
     val before = json("withdrawalStartTime" to "08:12:00", "withdrawalEndTime" to "20:45:00")
@@ -927,6 +984,6 @@ private fun exportCatalog() {
 }
 fun main(args: Array<String>) = runBlocking {
     if (args.toList() == listOf("--catalog-json")) { exportCatalog(); return@runBlocking }
-    catalogContract(); previewContract(); resolverContract(); actionContract(); guardContract(); serviceContract(); loaderContract()
+    catalogContract(); previewContract(); resolverContract(); activityProjectionContract(); actionContract(); guardContract(); serviceContract(); loaderContract()
     println("PASS vehicle settings architecture: " + checks + " assertions; 60 production settings / 71 retained entries / 69 in layout / 10 active groups / 2 hidden; synthetic identities and offline boundary only")
 }
