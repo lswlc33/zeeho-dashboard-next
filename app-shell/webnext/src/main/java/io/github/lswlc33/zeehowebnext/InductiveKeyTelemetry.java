@@ -234,7 +234,7 @@ final class InductiveKeyTelemetry {
     private static final java.util.regex.Pattern TIRE_RECORD = java.util.regex.Pattern.compile(
             "\\A\\s*\\{\\s*\"([A-Za-z0-9:._-]+)\"\\s*:\\s*(" + TIRE_NUMBER
                     + ")\\s*,\\s*(" + TIRE_NUMBER + ")\\s*,\\s*\"([A-Za-z0-9:._-]+)\""
-                    + "\\s*:\\s*(" + TIRE_NUMBER + ")\\s*,\\s*(" + TIRE_NUMBER + ")\\s*}\\s*\\z");
+                    + "\\s*:\\s*(" + TIRE_NUMBER + ")\\s*,\\s*(" + TIRE_NUMBER + ")\\s*\\}\\s*\\z");
 
     private static void tirePressure(Map<Integer, InductiveKeyCodec.Value> values,
             JSONObject telemetry, JSONObject meta) {

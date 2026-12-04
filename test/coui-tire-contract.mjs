@@ -8,6 +8,11 @@ import {spawnSync} from 'node:child_process';
 import jsonStubs from './CouiMigrationJsonStubs.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
+const telemetrySource=readFileSync(path.join(source,'InductiveKeyTelemetry.java'),'utf8');
+const tirePatternLine=telemetrySource.split('\n').find(line=>line.includes('TIRE_NUMBER + ")')&&line.includes('\\z'));
+assert.ok(tirePatternLine,'tire regex source line exists');
+assert.ok(tirePatternLine.includes('\\\\}')&&!tirePatternLine.includes('\\\\s*}'),
+ 'Android ICU-safe tire regex escapes the literal object closing brace');
 const cache=path.join(process.env.GRADLE_USER_HOME||path.join(homedir(),'.gradle'),'caches/modules-2/files-2.1');
 function cachedJar(group,name) {
  const folder=path.join(cache,group,name);
