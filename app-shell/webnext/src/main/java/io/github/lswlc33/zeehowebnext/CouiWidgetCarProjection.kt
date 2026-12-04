@@ -72,7 +72,10 @@ internal suspend fun syncCouiWidgetCar(
             // 因此读取同一 Style 的官方静态回退图。自定义 2D 仍只读 picture 通道。
             // 用户要求「无论如何都要有图片显示」：取图失败时**保留上一张投影**，不再写空 dataUrl
             // 把已有图删掉（旧实现会把唯一那张图清掉，桌面就只剩空白）。
-            val shouldProject = style.use3d || style.source in setOf(CouiVehicleStyle.Source.Custom, CouiVehicleStyle.Source.Repo)
+            // 官方 2D 也由前台同步；不能只依赖后台 Poller，否则缺缓存时会一直显示包内占位图。
+            val shouldProject = style.use3d || style.source in setOf(
+                CouiVehicleStyle.Source.Official, CouiVehicleStyle.Source.Custom, CouiVehicleStyle.Source.Repo,
+            )
             if (shouldProject) {
                 val image = if (!style.use3d && style.localPicFile != null) withContext(Dispatchers.IO) {
                     val file = style.localPicFile
