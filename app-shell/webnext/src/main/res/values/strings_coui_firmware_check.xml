@@ -9,4 +9,16 @@
     <string name="fwc_unknown">接口未返回明确结果，请稍后重试。</string>
     <string name="fwc_failed">检查未成功，请稍后重试。</string>
     <string name="fwc_advanced">OTA 推送设置</string>
+    <string name="fwc_catalog">打开车型固件列表</string>
+    <string name="fwc_cloud_info">云端固件信息</string>
+    <string name="fwc_info_failed">仪表 OTA 信息读取失败</string>
+    <string name="fwc_info_missing">服务端未返回仪表 OTA 任务</string>
+    <string name="fwc_cloud_version">云端记录版本：%1$s</string>
+    <string name="fwc_target_version">服务端目标版本：%1$s</string>
+    <string name="fwc_upgrade_status">服务端升级状态：%1$s</string>
+    <string name="fwc_instrument_package">仪表 OTA 包：%1$s%2$s</string>
+    <string name="fwc_official_package">官方 OTA 内容包：%1$s%2$s</string>
+    <string name="fwc_no_official_packages">官方 OTA 内容未返回安装包信息，未返回包不代表已是最新</string>
+    <string name="fwc_content_failed">官方 OTA 内容读取失败</string>
+    <string name="fwc_package_scope">官方内容包可能涉及其他部件，需另外核对适用范围</string>
 </resources>

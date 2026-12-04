@@ -34,6 +34,7 @@ assert.match(widgetPage, /item\("widget_target"\)[\s\S]+item\("widget_pin"\)/);
 assert.doesNotMatch(widgetPage, /(?:animate)?[sS]crollToItem\(/, 'Loading must not override the user scroll');
 // 默认入口只检查更新，OTA 推送保留在右上角设置后的独立路由。
 const meterOta = kotlin('CouiMeterOtaPage.kt');
+const meterControls = kotlin('CouiAe5iMeterControls.kt');
 const verify = kotlin('MeterPackVerify.java');
 const pusher = kotlin('MeterPackPusher.java');
 const phoneOtaWire = kotlin('MeterOtaWire.java');
@@ -42,9 +43,16 @@ assert.match(dashboard, /id == "ota" -> CouiFirmwareCheckPage\(repository, onBac
 assert.match(dashboard, /id == "ota_push" -> CouiMeterOtaPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
 const firmwareCheck = kotlin('CouiFirmwareCheckPage.kt');
 assert.match(firmwareCheck, /onOpen\("ota_push"\)/);
-assert.match(firmwareCheck, /repository\.call\("ota_check_version", isCurrent/);
-assert.match(firmwareCheck, /firmwareCheckIdentity\(repository\.state\.value\) != identity/);
-assert.doesNotMatch(firmwareCheck, /ota_info|ota_records|ota_upstatus|MeterPackPusher|MeterCarP2p/);
+assert.match(firmwareCheck, /repository\.call\("ota_info"|readFirmwareEndpoint\(repository, "ota_info"/);
+assert.match(firmwareCheck, /readFirmwareEndpoint\(repository, "ota_content"/);
+assert.match(firmwareCheck, /repository\.call\("ota_check_version",\s*mapOf\("targetVersion" to info\.softwareVersion\)/);
+assert.match(firmwareCheck, /showAdvanced = !ae3MeterModel\(state\) \|\| ae3MeterVehicle\(state\)/);
+assert.match(firmwareCheck, /"AE3", "AE3PRO", "AE3I", "AE3IPRO" -> "ae3"/);
+assert.match(firmwareCheck, /"AE5", "AE5I", "AE5IPRO" -> "ae5"/);
+assert.match(firmwareCheck, /Icon\(COUIIcons\.Link, stringResource\(R\.string\.fwc_catalog\)\)/);
+assert.match(firmwareCheck, /Intent\(Intent\.ACTION_VIEW, Uri\.parse\("https:\/\/zeeho\.wintsa123\.top\/firmware\?model=\$model"\)\)/);
+assert.match(firmwareCheck, /if \(!isCurrent\(\)\)/);
+assert.doesNotMatch(firmwareCheck, /ota_records|ota_upstatus|MeterPackPusher|MeterCarP2p|fileUrl|downloadUrl/);
 assert.match(dashboard, /id == "ota_settings" -> CouiMeterOtaSettingsPage\(onBack = \{ popRoute\(\) \}, modifier = modifier\)/);
 assert.match(vehicleSettingsCatalog, /VehicleEntryDefinition\("action-firmware", VehicleGroup\.Meter, R\.string\.cv_tool_firmware,\s*kind = VehicleEntryKind\.Navigation, slot = VehicleEntrySlot\.Append, destination = "ota"\)/);
 assert.match(settingsPage, /onClick = \{ definition\.destination\?\.let\(onOpen\) \}/);
@@ -87,7 +95,8 @@ assert.doesNotMatch(trailingValue, /maxLines|Ellipsis|softWrap\s*=\s*false/);
 const strings = locale => readFileSync(path.join(main, 'res', locale, 'strings_coui_meter_ota.xml'), 'utf8');
 const keys = source => [...source.matchAll(/(?:name="|R\.string\.)(cmota_\w+)/g)].map(match => match[1]).sort();
 assert.deepEqual(keys(strings('values')), keys(strings('values-en')));
-assert.deepEqual(keys(strings('values')), [...new Set(keys(meterOta))].sort());
+assert.ok(keys(strings('values')).includes('cmota_ae3_audio_detect'));
+assert.deepEqual(keys(strings('values')), [...new Set(keys(meterOta + meterControls))].sort());
 
 function extract(source, start, end) {
   const from = source.indexOf(start);

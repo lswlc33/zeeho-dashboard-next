@@ -56,4 +56,9 @@
     <string name="cmota_phone_vehicle_changed">Vehicle or model changed. Confirm the connection again.</string>
     <string name="cmota_phone_confirmed">Instrument verification passed and installation was requested. Keep power on and check the version after restart.</string>
     <string name="cmota_phone_pending">Update requested, outcome unknown. Keep power on and check the instrument.</string>
+    <string name="cmota_ae3_title">AE3 series local OTA</string>
+    <string name="cmota_ae3_hint">Select the original instrument DASH.zip to check its format and integrity. This screen validates packages locally.</string>
+    <string name="cmota_ae3_verified">Format and integrity check passed. Package version %1$s · %2$d bytes</string>
+    <string name="cmota_ae3_failed">Package check failed. Check the T507 image, module manifest and checksums.</string>
+    <string name="cmota_ae3_audio_detect">Detect audio and custom-key support</string>
 </resources>

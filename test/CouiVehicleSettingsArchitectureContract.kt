@@ -88,13 +88,16 @@ private fun catalogContract() {
     val batteryEntry = catalog.visibleEntries.single { it.id == "local-meter-battery" }
     eq(batteryEntry.group, VehicleGroup.Battery, "custom meter range is in Battery")
     for (showUnavailable in listOf(false, true)) {
-        val owner = VehicleSettingsContext(model = "AE5I", showUnavailable = showUnavailable)
         fun rows(context: VehicleSettingsContext, confirmed: Boolean) = CouiVehicleSettingResolver.resolvePage(
             context, VehicleSettingsSnapshot(meterBatteryConfirmed = confirmed), text).groups.values.flatten()
-        expect(rows(owner, false).none { it.definition == batteryEntry }, "battery entry requires firmware reply with either eye mode")
-        expect(rows(owner, true).single { it.definition == batteryEntry }.canEdit, "confirmed AE5i owner can edit battery range")
-        for (unavailable in listOf(owner.copy(model = "AE5"), owner.copy(shared = true), owner.copy(demo = true))) {
-            expect(rows(unavailable, true).none { it.definition == batteryEntry }, "reply does not enable another vehicle context")
+        for (model in listOf("AE5I", "AE3", "AE3PRO", "AE3 Pro", "AE3I", "AE3IPRO")) {
+            val owner = VehicleSettingsContext(model = model, showUnavailable = showUnavailable)
+            expect(rows(owner, false).none { it.definition == batteryEntry }, "battery entry requires matching firmware reply")
+            expect(rows(owner, true).single { it.definition == batteryEntry }.canEdit,
+                "confirmed $model owner can edit battery range")
+            for (unavailable in listOf(owner.copy(model = "AE5"), owner.copy(shared = true), owner.copy(demo = true))) {
+                expect(rows(unavailable, true).none { it.definition == batteryEntry }, "reply does not enable another vehicle context")
+            }
         }
     }
     val fullPage = CouiVehicleSettingResolver.resolvePage(VehicleSettingsContext(model = "AE7", demo = true, showUnavailable = true), VehicleSettingsSnapshot(), text)

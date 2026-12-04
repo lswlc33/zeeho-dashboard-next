@@ -38,8 +38,12 @@ public final class MeterDisplayWireContract {
     }
 
     private static byte[] httpRequest(String path, byte[] body) {
+        return httpRequest(path, body, "192.168.0.1");
+    }
+
+    private static byte[] httpRequest(String path, byte[] body, String host) {
         byte[] headers = bytes("POST /zeehomb-display/" + path + " HTTP/1.1\r\n"
-            + "Host: 192.168.0.1:10086\r\nOrigin: https://lswlc33.github.io\r\nX-Zeehomb-Meter: 1\r\n"
+            + "Host: " + host + ":10086\r\nOrigin: https://lswlc33.github.io\r\nX-Zeehomb-Meter: 1\r\n"
             + "Connection: close\r\nContent-Length: " + body.length + "\r\n\r\n");
         byte[] request = Arrays.copyOf(headers, headers.length + body.length);
         System.arraycopy(body, 0, request, headers.length, body.length);
@@ -53,6 +57,8 @@ public final class MeterDisplayWireContract {
     public static void main(String[] args) throws Exception {
         check(exchange(bytes("\u00ac\u00edZHSPD1?\n"), "AE5I WS.1.99 0\n", s -> MeterDisplayWire.exchange(s, null)).version().equals("WS.1.99"), "Legacy display");
         check(exchange(bytes("\u00ac\u00edZHSPD11\n"), "AE5I WS.2.02 1\n", s -> MeterDisplayWire.exchange(s, true)).actual(), "Actual speed acknowledgement");
+        check(exchange(bytes("\u00ac\u00edZHSPD1?\n"), "AE3PRO WS.2.03 0\n",
+            s -> MeterDisplayWire.exchange(s, "AE3PRO", null)).version().equals("WS.2.03"), "AE3 Pro display identity");
         check(exchange(bytes("\u00ac\u00edZHCAR1O045\n"), "AE5I WS.2.02 CARD 045 1\n",
             s -> MeterDisplayWire.exchangeCard(s, "WS.2.02", new MeterDisplayWire.CardRequest('O', 45))).opacity() == 45, "Speed card opacity");
         String http = "HTTP/1.1 200 OK\r\n\r\n";
@@ -68,7 +74,27 @@ public final class MeterDisplayWireContract {
         } catch (IOException expected) { }
         check(exchange(httpRequest("audio/read", new byte[0]), http + "AE5I WS.2.03 AUDIO READY\n",
             s -> MeterDisplayWire.audioReady(s, "WS.2.03")), "Audio retained on gesture firmware");
+        for (String model : new String[]{"AE3", "AE3PRO", "AE3I", "AE3IPRO"})
+            check(MeterDisplayWire.audioHost(model).equals("192.168.49.1"), "AE3 audio host " + model);
+        check(MeterDisplayWire.audioHost("AE5I").equals("192.168.0.1"), "AE5i audio host");
+        byte[] probe = httpRequest("audio/read", new byte[0], "192.168.49.1");
+        String ae3 = "AE3PRO WS.1.00 AUDIO ";
+        check(exchange(probe, http + ae3 + "READY\n", s -> MeterDisplayWire.probeAudio(s, "AE3PRO"))
+            .equals("WS.1.00"), "AE3 Pro audio capability");
+        check(exchange(httpRequest("audio/3", mp3, "192.168.49.1"), http + ae3 + "QUEUED 3\n",
+            s -> MeterDisplayWire.sendAudio(s, "AE3PRO", "WS.1.00", 3, mp3)), "AE3 Pro matching audio slot");
+        try {
+            exchange(probe, http + ae3 + "READY\n", s -> MeterDisplayWire.probeAudio(s, "AE3I"));
+            throw new AssertionError("Wrong model accepted");
+        } catch (IOException expected) { }
         var keys = new MeterDisplayWire.KeySettings(true, 1, 2, 3, 350, 800);
+        check(exchange(bytes("\u00ac\u00edZHKEY1?\n"), "AE3I WS.2.03 KEY 112303500800\n",
+            s -> MeterDisplayWire.exchangeKey(s, "AE3I", "WS.2.03", null)).equals(keys), "AE3i custom key detection");
+        try {
+            exchange(bytes("\u00ac\u00edZHKEY1?\n"), "AE3I WS.2.03 KEY 112303500800\n",
+                s -> MeterDisplayWire.exchangeKey(s, "AE3PRO", "WS.2.03", null));
+            throw new AssertionError("Wrong key model accepted");
+        } catch (IOException expected) { }
         check(exchange(bytes("\u00ac\u00edZHKEY1?\n"), "AE5I WS.2.03 KEY 112303500800\n",
             s -> MeterDisplayWire.exchangeKey(s, "WS.2.03", null)).equals(keys), "Custom key detection");
         check(exchange(bytes("\u00ac\u00edZHKEY1112303500800\n"), "AE5I WS.2.03 KEY 112303500800\n",
@@ -98,6 +124,14 @@ public final class MeterDisplayWireContract {
         check(setting.equals("72120") && MeterDisplayWire.batterySetting(48, 1).equals("48001")
             && MeterDisplayWire.batterySetting(60, 999).equals("60999"), "Encode nominal voltage and capacity");
         check(exchange(readBattery, http + battery + "00000\n", s -> MeterDisplayWire.exchangeBattery(s, null)).oem(), "Battery capability and OEM read");
+        String ae3Battery = "AE3PRO WS.1.00 BATTERY ";
+        check(exchange(httpRequest("battery/read", new byte[0], "192.168.49.1"), http + ae3Battery + "00000\n",
+            s -> MeterDisplayWire.exchangeBattery(s, "AE3PRO", null)).oem(), "AE3 Pro battery read and address");
+        try {
+            exchange(httpRequest("battery/read", new byte[0], "192.168.49.1"), http + ae3Battery + "00000\n",
+                s -> MeterDisplayWire.exchangeBattery(s, "AE3I", null));
+            throw new AssertionError("Wrong battery model accepted");
+        } catch (IOException expected) { }
         var savedBattery = exchange(httpRequest("battery/" + setting, new byte[0]), http + battery + "72120\n",
             s -> MeterDisplayWire.exchangeBattery(s, setting));
         check(savedBattery.version().equals("WS.2.08") && savedBattery.volts() == 72 && savedBattery.ampHours() == 120,

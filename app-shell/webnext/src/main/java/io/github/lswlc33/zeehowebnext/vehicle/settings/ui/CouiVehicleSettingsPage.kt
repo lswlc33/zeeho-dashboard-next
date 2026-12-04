@@ -170,8 +170,11 @@ fun CouiVehicleSettingsPage(
         if (status.isNotBlank() && !writing) snackbar.showSnackbar(status)
     }
     var reload by remember(vehicleIdentity) { mutableStateOf(0) }
-    val batteryHotspot = observeMeterHotspot(context, ae5iMeterVehicle(state))
-    val batteryLease = rememberCouiFeatureRequestScope(vehicleIdentity, batteryHotspot)
+    val batteryModel = meterVehicleModel(state)
+    val batteryHost = MeterDisplayWire.audioHost(batteryModel)
+    val batteryHotspot = observeMeterHotspot(context,
+        ae5iMeterVehicle(state) || ae3MeterVehicle(state), batteryHost)
+    val batteryLease = rememberCouiFeatureRequestScope(vehicleIdentity, batteryHotspot, batteryModel)
     var meterBattery by remember(batteryLease) { mutableStateOf<MeterDisplayWire.Battery?>(null) }
     var meterBatteryEdit by remember(batteryLease) { mutableStateOf<MeterDisplayWire.Battery?>(null) }
     var savingMeterBattery by remember(batteryLease) { mutableStateOf(false) }
@@ -180,16 +183,17 @@ fun CouiVehicleSettingsPage(
         val current = repository.state.value
         if (current.accountEpoch != state.accountEpoch || current.vehicleEpoch != state.vehicleEpoch ||
             current.currentAccountId != accountId || current.selectedVin != vin ||
-            current.vehicle?.ownerAccountId != state.vehicle?.ownerAccountId || !ae5iMeterVehicle(current) ||
-            batteryHotspot == null || meterHotspot(context) != batteryHotspot) {
+            current.vehicle?.ownerAccountId != state.vehicle?.ownerAccountId || meterVehicleModel(current) != batteryModel ||
+            !(ae5iMeterVehicle(current) || ae3MeterVehicle(current)) || batteryHotspot == null ||
+            meterHotspot(context, batteryHost) != batteryHotspot) {
             throw IOException("Instrument context changed")
         }
     }
     fun exchangeBattery(setting: String? = null): MeterDisplayWire.Battery {
         checkBatterySession()
-        return openMeterSocket(context, "", "", expectedHotspot = batteryHotspot).use {
+        return openMeterSocket(context, "", "", expectedHotspot = batteryHotspot, host = batteryHost).use {
             checkBatterySession()
-            MeterDisplayWire.exchangeBattery(it, setting)
+            MeterDisplayWire.exchangeBattery(it, batteryModel, setting)
         }.also { checkBatterySession() }
     }
     if (batteryHotspot != null) CouiPagePolling(15_000, identity = batteryLease) {

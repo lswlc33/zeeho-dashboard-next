@@ -69,6 +69,7 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
 
     val unexpectedFixtureRequests = CopyOnWriteArrayList<String>()
     val fixtureRequests = CopyOnWriteArrayList<String>()
+    val firmwareTargets = CopyOnWriteArrayList<String>()
     @Volatile var actualDark = false
         private set
     @Volatile var lastDestination = ""
@@ -200,7 +201,7 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
         val repository = CouiRepository(this, CouiTransport { request ->
             val id = request.endpoint.id
             fixtureRequests += id
-            if (request.endpoint.method != "GET" || id !in setOf("ride_month", "analyse", "ride_track", "ota_check_version", "tire_stats_24h", "tire_stats_7d", "tire_monitor")) {
+            if (request.endpoint.method != "GET" || id !in setOf("ride_month", "analyse", "ride_track", "ota_info", "ota_content", "ota_check_version", "tire_stats_24h", "tire_stats_7d", "tire_monitor")) {
                 unexpectedFixtureRequests += id
                 error("Rejected unexpected fixture request: " + id)
             }
@@ -208,11 +209,18 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
                 "ride_month" -> monthReply(request.query.getValue("month"))
                 "analyse" -> CouiReply(ok = true, data = JSONObject()) // Real per-day fallback, not guessed totals.
                 "ride_track" -> trackReply()
+                "ota_info" -> CouiReply(ok = true, data = JSONObject()
+                    .put("softwareVersion", "SW.1.03.91")
+                    .put("fileInfo", JSONObject().put("fileName", "fixture-meter.bin")
+                        .put("fileSize", 1024).put("fileUrl", "https://example.test/meter.bin?sign=fixture-secret")))
+                "ota_content" -> CouiReply(ok = true, data = JSONObject().put("fileInfoList", JSONArray()
+                    .put(JSONObject().put("fileName", "fixture-official.bin").put("fileSize", 2048)
+                        .put("fileUrl", "https://example.test/official.bin?sign=fixture-secret"))))
                 "ota_check_version" -> CouiReply(ok = true, data = when (intent.getStringExtra("page")) {
                     "firmware-current" -> false
                     "firmware-unknown" -> "false" // A string is not the API boolean false.
                     else -> true
-                })
+                }).also { firmwareTargets += request.query["targetVersion"].orEmpty() }
                 "tire_stats_24h", "tire_stats_7d" -> tireReply()
                 "tire_monitor" -> CouiReply(ok = true, data = JSONObject().put("realTimeData", JSONArray()))
                 else -> error("No fixture: " + id)
