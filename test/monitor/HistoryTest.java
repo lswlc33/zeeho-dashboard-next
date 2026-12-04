@@ -62,7 +62,7 @@ public class HistoryTest {
   drain(writer);
   check(ledger(c,unseen).optJSONObject("current")!=null,"new home-source request records after global clear");
  }
- static void project(Context c,String label,Runnable revoke,boolean allowed)throws Exception{
+ static void project(Context c,String label,Runnable revoke)throws Exception{
   MonitorIdentity.background(true);
   var ticket=new MonitorIdentity.VehicleTicket("synthetic-projection","vehicle");
   NativeStore.selected=ticket.session;NativeStore.shown=new NativeStore.Status();NativeStore.writes=0;
@@ -79,19 +79,19 @@ public class HistoryTest {
    check(reached.await(4,TimeUnit.SECONDS),label+": reaches after scoped save");
    check(ticket.scoped.soc==62&&NativeStore.writes==0,label+": scoped-only write before release");
    revoke.run();release.countDown();run.get(4,TimeUnit.SECONDS);
-   check(NativeStore.writes==(allowed?1:0),label+": expected main snapshot writes");
-   check(NativeStore.shown.soc==(allowed?62:-1)&&NativeStore.shown.noRead==7
-    &&NativeStore.shown.msgTitle.equals("synthetic-unread"),label+": preserves message domain");
+   check(NativeStore.writes==0,label+": background sample never persists display projection");
+   check(NativeStore.shown.soc==-1&&NativeStore.shown.noRead==7
+    &&NativeStore.shown.msgTitle.equals("synthetic-unread"),label+": source sample leaves page and account fields untouched");
   }finally{release.countDown();CouiBatteryTelemetryStore.duringRecord=null;}
  }
  static void projection(Context c)throws Exception{
-  project(c,"background off",()->MonitorIdentity.background(false),false);
-  project(c,"background off/on",()->{MonitorIdentity.background(false);MonitorIdentity.background(true);},false);
+  project(c,"background off",()->MonitorIdentity.background(false));
+  project(c,"background off/on",()->{MonitorIdentity.background(false);MonitorIdentity.background(true);});
   project(c,"UI ABA",()->{var old=NativeStore.selected;synchronized(NativeStore.LOCK){
    NativeStore.selected=new NativeStore.Session("synthetic-away","other-uid","other-vin");
    NativeStore.selected=new NativeStore.Session(old.accountId,old.uid,old.vin);
-  }},false);
-  project(c,"canonical and UI still current",()->{},true);
+  }});
+  project(c,"canonical and UI still current",()->{});
  }
  public static void main(String[] a)throws Exception{
  Context c=new Context(a[0]);HistoryClear.prepareCharge(c);ExecutorService bw=writer(BatteryHistory.class,"WRITER"),cw=writer(ChargeLog.class,"HISTORY_WRITER");long at=System.currentTimeMillis()-600000;
@@ -151,6 +151,6 @@ public class HistoryTest {
  lateAdmission.join(2000);check(!lateAdmission.isAlive(),"late admission completes");drain(bw);
  check(BatteryHistory.recentLocked(racing.vehicleKey).isEmpty()&&rows(c,racing).isEmpty(),"clear racing admission cannot resurrect memory recent or file");
  chargeClears(c,cw);projection(c);
- System.out.println("PASS full production BatteryHistory/ChargeLog/MonitorFiles/StatusFeed: "+checks+" assertions; owner FIFO, 18 scopes, durable clear, source clocks and revoke-before-projection; synthetic Android/identity boundaries");
+ System.out.println("PASS full production BatteryHistory/ChargeLog/MonitorFiles/StatusFeed: "+checks+" assertions; owner FIFO, 18 scopes, durable clear, source clocks and no display writeback; synthetic Android/identity boundaries");
  }
 }

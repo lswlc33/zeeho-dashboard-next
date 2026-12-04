@@ -87,15 +87,22 @@ internal object NativeStore {
  var active: Session? = null
  var stored: Status? = null
  var vehicleStored: Status? = null
+ var projection: Status? = null
+ var beforeSourceUpdate: (() -> Unit)? = null
  fun snapshot(c:Context)=checkNotNull(active)
  fun sameVehicle(c:Context,s:Session)=s==active
  fun withVehicle(c:Context,s:Session,write:Runnable):Boolean {if(!sameVehicle(c,s))return false;write.run();return true}
  data class Status(val vin:String="",val updatedAt:Long=0,val batteryAt:Long=0,var remaining:Double=Double.NaN,
   val homeRangeInputs:String="",val batteryRangeInputs:String="") {fun apply(j:JSONObject){remaining=j.optDouble("remaining",Double.NaN)}}
- fun status(c:Context)=stored
- fun statusFor(c:Context,vin:String)=vehicleStored
+ fun status(c:Context)=projection?:stored
+ fun localStatus(c:Context)=stored
+ fun statusFor(c:Context,vin:String)=projection?:vehicleStored
+ fun updateStatusFor(c:Context,s:Session,vin:String,update:java.util.function.UnaryOperator<Status?>){beforeSourceUpdate?.let{beforeSourceUpdate=null;it()};update.apply(vehicleStored)?.let{vehicleStored=it}}
  fun saveStatus(c:Context,s:Session,status:Status){stored=status}
  fun saveStatusFor(c:Context,s:Session,vin:String,status:Status){vehicleStored=status}
+}
+internal object CouiAccountRetention {
+ fun vehicleKey(c:Context,vin:String):String? {val s=NativeStore.snapshot(c);return if(s.vin!=vin)null else "scope:"+java.security.MessageDigest.getInstance("SHA-256").digest((s.vehicleAccountId+"|"+s.vehicleUid+"|"+vin).toByteArray()).joinToString(""){"%02x".format(it)}}
 }
 internal object WidgetProviders {fun updateAll(c:Context){}}
 // 原生显示通知为 Android 边界；此处仅补齐生产规格读写片段的依赖。

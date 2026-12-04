@@ -45,6 +45,29 @@ final class PendingEvents {
     private static String version(MonitorIdentity.VehicleTicket t) {
         return t.accountTicket.credentialVersion + ":" + t.accountTicket.grantVersion + ":" + t.membershipVersion;
     }
+    private static boolean chargeKind(String kind) { return START.equals(kind) || STOP.equals(kind) || FULL.equals(kind); }
+    private static SharedPreferences chargePrefs(Context c, MonitorIdentity.VehicleTicket t) {
+        return c.getSharedPreferences("monitor_charge_" + Notify.digest(t.vin), Context.MODE_PRIVATE);
+    }
+    /** Presentation phase belongs to one continuous set of authorised monitor sources. */
+    static int chargePhase(Context c, MonitorIdentity.VehicleTicket t, int charge, long at, int fallback) {
+        String authority = MonitorIdentity.notificationVersion(c, t);
+        if (authority.isEmpty() || at <= 0) return Integer.MIN_VALUE;
+        SharedPreferences p = chargePrefs(c, t);
+        boolean continuing = authority.equals(p.getString("authority", ""));
+        if (continuing && at < p.getLong("at", 0)) return Integer.MIN_VALUE;
+        int before = continuing ? (int) p.getLong("charge", fallback) : fallback;
+        String event = continuing ? p.getString("event", "") : "";
+        if (event.isEmpty() || before != charge) event = java.util.UUID.randomUUID().toString();
+        p.edit().putString("authority", authority).putString("event", event)
+            .putLong("charge", charge).putLong("at", at).apply();
+        return before;
+    }
+    private static String chargeVersion(Context c, MonitorIdentity.VehicleTicket t) {
+        SharedPreferences p = chargePrefs(c, t);
+        String authority = MonitorIdentity.notificationVersion(c, t);
+        return !authority.isEmpty() && authority.equals(p.getString("authority", "")) ? p.getString("event", "") : "";
+    }
     private static String monitorKey(String kind) { return "mn_event_" + kind; }
     private static SharedPreferences groupPrefs(Context c) {
         return c.getSharedPreferences("monitor_notification_groups", Context.MODE_PRIVATE);
@@ -63,12 +86,16 @@ final class PendingEvents {
             if (!"monitor".equals(t.accountTicket.origin)) return;
             SharedPreferences p = NativeStore.scopeSp(c, t.vehicleKey);
             String key = monitorKey(kind);
-            if (read(p, key) != null) return; // retries never renew TTL, including expired/suppressed tombstones
+            String chargeVersion = chargeKind(kind) ? chargeVersion(c, t) : "";
+            JSONObject previous = read(p, key);
+            // A new physical transition can return to an account whose old event is tombstoned.
+            // Re-observing the same transition must keep the original TTL and disposition.
+            if (previous != null && (!chargeKind(kind) || chargeVersion.equals(previous.optString("chargeVersion")))) return;
             try {
                 long ttl = START.equals(kind) ? 120_000L : STOP.equals(kind) ? 6 * 60 * 60_000L : DAY_MS;
                 JSONObject row = new JSONObject().put("kind", kind).put("version", version(t))
                     .put("at", at).put("until", Math.min(at, System.currentTimeMillis()) + ttl)
-                    .put("groupVersion", monitorGroupVersion(c, monitorGroup(kind)))
+                    .put("groupVersion", monitorGroupVersion(c, monitorGroup(kind))).put("chargeVersion", chargeVersion)
                     .put("state", NativeStore.notifyOn(c, monitorGroup(kind))
                         && !MonitorIdentity.isForegroundVehicle(t) ? "pending" : "suppressed")
                     .put("data", data);
@@ -90,7 +117,8 @@ final class PendingEvents {
             if (row == null || !"pending".equals(row.optString("state"))) return;
             try {
                 long now = System.currentTimeMillis();
-                String state = !version(t).equals(row.optString("version")) ? "revoked"
+                String state = !version(t).equals(row.optString("version"))
+                    || chargeKind(kind) && !chargeVersion(c, t).equals(row.optString("chargeVersion")) ? "revoked"
                     : now >= row.optLong("until", 0) || now < row.optLong("at", 0) ? "expired"
                     : !NativeStore.notifyOn(c, monitorGroup(kind)) || MonitorIdentity.isForegroundVehicle(t)
                         || row.optLong("groupVersion", -1) != monitorGroupVersion(c, monitorGroup(kind)) ? "suppressed" : "pending";

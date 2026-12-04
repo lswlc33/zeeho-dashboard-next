@@ -681,17 +681,8 @@ final class NativeStore {
         } catch (Throwable ignored) { return "已选择车辆"; }
     }
 
-    // ---------------- 每台车各存一份摘要（2026-10-20，多小组件支持） ----------------
-    //
-    // 原来只有一份扁平的状态键（K_SOC/K_LOCK/…），代表「当前这台车」。桌面上的多个小组件
-    // 因此只能显示同一辆车 —— 想让 A 显示车 1、B 显示车 2 就做不到。
-    //
-    // 现在：主键那套**保持不变**（页面、通知、充电记录都还在用它，动它风险太大），
-    // 另外给每台车存一份独立快照在 prefs 文件 `vin_<hash>` 里。小组件要显示哪辆车，
-    // 就让轮询把那份快照写进去，小组件按自己的 VIN 去读。
-    //
-    // 用单独文件而不是加前缀塞进同一个文件：主文件里的键名一个都不用动，
-    // 老的读写路径完全不受影响，读不到新快照时还能回退到主键那份。
+    // 物理样本仍按真实来源账号 + UID + VIN 存储；展示在读取时解析当前合法源。
+    // 不把共享车辆的源快照复制到查看者 scope，历史和账号消息继续各自独立。
     private static SharedPreferences vinSp(Context c, String vin) {
         Session route = vehicleSession(c, vin);
         String key = route == null ? "unavailable" : CouiAccountRetention.INSTANCE.scopeKey(route.vehicleAccountId, route.vehicleUid, vin);
@@ -704,29 +695,42 @@ final class NativeStore {
     }
 
     static Status statusFor(Context c, MonitorIdentity.VehicleTicket ticket) {
-        SharedPreferences prefs = scopeSp(c, ticket.vehicleKey);
-        return monitorStatusMatches(prefs, MonitorIdentity.session(ticket)) ? readStatus(prefs) : new Status();
+        final Status[] accepted = {new Status()};
+        MonitorIdentity.commitVehicle(c, ticket, () -> {
+            SharedPreferences prefs = scopeSp(c, ticket.vehicleKey);
+            if (monitorStatusMatches(prefs, MonitorIdentity.session(ticket))
+                && ticket.selectionVersion.equals(prefs.getString("monitor_selection", ""))
+                && ticket.membershipVersion.equals(prefs.getString("monitor_membership", ""))) accepted[0] = readStatus(prefs);
+        });
+        return accepted[0];
     }
     static Status statusFor(Context c, MonitorIdentity.AccountTicket ticket) {
-        SharedPreferences prefs = scopeSp(c, ticket.accountKey);
-        return monitorStatusMatches(prefs, MonitorIdentity.session(ticket)) ? readStatus(prefs) : new Status();
+        final Status[] accepted = {new Status()};
+        MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+            SharedPreferences prefs = scopeSp(c, ticket.accountKey);
+            if (monitorStatusMatches(prefs, MonitorIdentity.session(ticket))) accepted[0] = readStatus(prefs);
+        });
+        return accepted[0];
     }
     static void saveStatusFor(Context c, MonitorIdentity.VehicleTicket ticket, Status status) {
-        MonitorIdentity.commitIfAuthorized(c, ticket, () -> writeMonitorIdentity(writeStatus(scopeSp(c, ticket.vehicleKey).edit(), status), MonitorIdentity.session(ticket)).apply());
+        MonitorIdentity.commitVehicle(c, ticket, () -> writeMonitorIdentity(writeStatus(scopeSp(c, ticket.vehicleKey).edit(), status), MonitorIdentity.session(ticket))
+            .putString("monitor_selection", ticket.selectionVersion).putString("monitor_membership", ticket.membershipVersion).apply());
     }
     static void saveStatusFor(Context c, MonitorIdentity.AccountTicket ticket, Status status) {
         MonitorIdentity.commitIfAuthorized(c, ticket, () -> writeMonitorIdentity(writeStatus(scopeSp(c, ticket.accountKey).edit(), status), MonitorIdentity.session(ticket)).apply());
     }
 
     private static SharedPreferences.Editor writeMonitorIdentity(SharedPreferences.Editor e, Session s) {
-        return e.putString("monitor_owner", s.vehicleAccountId).putString("monitor_uid", CouiAccountRetention.INSTANCE.uidDigest(s.vehicleUid))
+        return e.remove(K_STATUS_EPOCH).remove(K_STATUS_VEHICLE_EPOCH).remove(K_STATUS_ACCOUNT_ID).remove(K_STATUS_OWNER_ID)
+            .putString("monitor_owner", s.vehicleAccountId).putString("monitor_uid", CouiAccountRetention.INSTANCE.uidDigest(s.vehicleUid))
             .putString("monitor_credential", credentialProof(s.vehicleAccountId, s.vehicleToken, s.vehicleUid)).putString(K_STATUS_VIN, s.vin);
     }
     private static String credentialProof(String id, String token, String uid) {
         return CouiAccountRetention.INSTANCE.verified(new CouiAccount(id, token, uid, "", ""), java.util.Collections.emptyList()).getCredentialDigest();
     }
     private static boolean monitorStatusMatches(SharedPreferences p, Session s) {
-        return s != null && s.vehicleAccountId.equals(p.getString("monitor_owner", ""))
+        return s != null && s.vin.equals(p.getString(K_STATUS_VIN, ""))
+            && s.vehicleAccountId.equals(p.getString("monitor_owner", ""))
             && CouiAccountRetention.INSTANCE.uidDigest(s.vehicleUid).equals(p.getString("monitor_uid", ""))
             && credentialProof(s.vehicleAccountId, s.vehicleToken, s.vehicleUid).equals(p.getString("monitor_credential", ""));
     }
@@ -751,26 +755,62 @@ final class NativeStore {
      * 长期停在 -1，小组件那一格永远显示「—」。这里按账号 scope 兜底。
      */
     static int accountIntegral(Context c) {
-        Session s = snapshot(c);
-        if (s == null) return -1;
         synchronized (LOCK) {
-            String key = CouiAccountRetention.INSTANCE.scopeKey(s.vehicleAccountId, s.vehicleUid, "");
-            return scopeSp(c, key).getInt(K_INTEGRAL, -1);
+            Session viewer = snapshot(c);
+            return viewer.accountReady() ? accountStatus(c, viewer).integral : -1;
         }
+    }
+
+    /** Pure credential-bound account read; called under LOCK, never from a monitor commit callback. */
+    private static Status accountStatus(Context c, Session viewer) {
+        Status account = localStatus(c);
+        String key = CouiAccountRetention.INSTANCE.scopeKey(viewer.accountId, viewer.uid, "");
+        Session identity = new Session(viewer.accountId, viewer.token, viewer.uid, "", "",
+            viewer.accountId, viewer.token, viewer.uid, viewer.epoch, viewer.vehicleEpoch);
+        SharedPreferences p = scopeSp(c, key);
+        if (monitorStatusMatches(p, identity)) {
+            Status monitor = readStatus(p);
+            if (monitor.msgAt > account.msgAt && monitor.msgRequestAt >= account.msgRequestAt) copyMessages(account, monitor);
+            if (monitor.integral >= 0) account.integral = monitor.integral;
+        }
+        return account;
+    }
+
+    private static void copyMessages(Status to, Status from) {
+        to.noRead = from.noRead; to.msgTitle = from.msgTitle; to.msgId = from.msgId; to.msgTime = from.msgTime;
+        to.msgAt = from.msgAt; to.msgRequestAt = from.msgRequestAt;
     }
 
     /** 按 VIN 存一份摘要（小组件用）。 */
     static void saveStatusFor(Context c, Session session, String vin, Status s) {
+        updateStatusFor(c, session, vin, old -> s);
+    }
+
+    /** LOCK -> GATE keeps source read/merge/write atomic with monitor commits.
+     * The updater is pure: it must not acquire LOCK, perform IO or publish side effects. */
+    static void updateStatusFor(Context c, Session session, String vin, java.util.function.UnaryOperator<Status> update) {
         synchronized (LOCK) {
             if (safe(vin).isEmpty() || !sameVehicle(c, session)) return;
             Session route = vehicleSession(c, vin);
             if (route == null) return;
-            writeIdentity(writeStatus(vinSp(c, vin).edit(), s), route).apply();
+            MonitorIdentity.VehicleTicket source = sourceForRoute(c, route);
+            if (source != null) {
+                MonitorIdentity.commitVehicle(c, source, () -> {
+                    if (!viewerAllowed(c, route)) return;
+                    Status next = update.apply(statusFor(c, source));
+                    if (next != null) saveStatusFor(c, source, next);
+                });
+            } else {
+                Status next = update.apply(statusForSource(c, route));
+                if (next != null) writeIdentity(writeStatus(vinSp(c, vin).edit(), next), route).apply();
+            }
         }
     }
 
     private static SharedPreferences.Editor writeIdentity(SharedPreferences.Editor e, Session session) {
-        return e.putString(K_STATUS_VIN, session.vin).putLong(K_STATUS_EPOCH, session.epoch)
+        return e.remove("monitor_owner").remove("monitor_uid").remove("monitor_credential")
+            .remove("monitor_selection").remove("monitor_membership")
+            .putString(K_STATUS_VIN, session.vin).putLong(K_STATUS_EPOCH, session.epoch)
             .putLong(K_STATUS_VEHICLE_EPOCH, session.vehicleEpoch).putString(K_STATUS_ACCOUNT_ID, session.accountId)
             .putString(K_STATUS_OWNER_ID, session.vehicleAccountId).remove(K_STATUS_OWNER_TOKEN).remove(K_STATUS_OWNER_UID)
             .putString("status_owner_uid_digest", CouiAccountRetention.INSTANCE.uidDigest(session.vehicleUid))
@@ -789,15 +829,72 @@ final class NativeStore {
 
     private static boolean spLegacyV2(SharedPreferences p) { return p.getBoolean(K_SESSION_V2, false); }
 
-    /** 摘要必须同时属于 VIN、当前账号与真实车主，凭据变化不能继续展示旧路由结果。 */
+    /** Current UI route convenience; fixed widgets pass their captured viewer route explicitly. */
     static Status statusFor(Context c, String vin) {
         synchronized (LOCK) {
-            if (safe(vin).isEmpty()) return null;
-            SharedPreferences p = vinSp(c, vin);
-            Session route = vehicleSession(c, vin);
-            if (route == null || !CouiAccountRetention.vehicleAllowed(c, route.vehicleAccountId, route.vehicleToken, route.vehicleUid, vin)) return null;
-            if (!monitorStatusMatches(p, route) && !statusMatches(p, route)) return null;
-            return readStatus(p);
+            return safe(vin).isEmpty() ? null : statusFor(c, vehicleSession(c, vin));
+        }
+    }
+
+    private static boolean viewerAllowed(Context c, Session viewer) {
+        return viewer != null && viewer.signinReady() && viewer.vehicleReady()
+            && CouiAccountRetention.accountAllowed(c, viewer.accountId, viewer.token, viewer.uid)
+            && CouiAccountRetention.vehicleAllowed(c, viewer.vehicleAccountId, viewer.vehicleToken, viewer.vehicleUid, viewer.vin);
+    }
+
+    /** Data-only presentation. LOCK protects viewer epochs; GATE protects the selected source.
+     * The gated callback does not call any NativeStore method that acquires LOCK. */
+    static Status statusFor(Context c, Session viewer) {
+        synchronized (LOCK) {
+            if (!viewerAllowed(c, viewer) || !sameAccount(c, viewer)
+                || viewer.vehicleEpoch != snapshot(c).vehicleEpoch) return null;
+            Status account = viewer.accountReady() ? accountStatus(c, viewer) : new Status();
+            Status own = statusForSource(c, viewer);
+            final Status[] physical = {own};
+            for (MonitorIdentity.VehicleTicket source : MonitorIdentity.pollingVehicles(c)) {
+                if (!source.vin.equals(viewer.vin)) continue;
+                physical[0] = null;
+                MonitorIdentity.commitVehicle(c, source, () -> {
+                    if (!viewerAllowed(c, viewer)) return;
+                    physical[0] = statusFor(c, source);
+                });
+                break;
+            }
+            if (physical[0] == null || !viewerAllowed(c, viewer)) return null;
+            Status shown = physical[0].copy();
+            shown.vin = viewer.vin; shown.vehicleName = viewer.name;
+            copyMessages(shown, account); shown.integral = account.integral;
+            return shown;
+        }
+    }
+
+    private static MonitorIdentity.VehicleTicket sourceForRoute(Context c, Session route) {
+        String key = CouiAccountRetention.INSTANCE.scopeKey(route.vehicleAccountId, route.vehicleUid, route.vin);
+        for (MonitorIdentity.VehicleTicket source : MonitorIdentity.pollingVehicles(c)) {
+            if (key.equals(source.vehicleKey)) return source;
+        }
+        return null;
+    }
+
+    /** Raw owner storage for merge/write paths; never use display projection as persisted input. */
+    static Status statusForSource(Context c, Session route) {
+        synchronized (LOCK) {
+            if (!viewerAllowed(c, route)) return null;
+            MonitorIdentity.VehicleTicket source = sourceForRoute(c, route);
+            if (source != null) {
+                final Status[] accepted = {null};
+                MonitorIdentity.commitVehicle(c, source, () -> {
+                    if (viewerAllowed(c, route)) accepted[0] = statusFor(c, source);
+                });
+                return accepted[0];
+            }
+            String key = CouiAccountRetention.INSTANCE.scopeKey(route.vehicleAccountId, route.vehicleUid, route.vin);
+            SharedPreferences p = scopeSp(c, key);
+            if (statusMatches(p, route)) return readStatus(p);
+            Session current = snapshot(c);
+            if (!route.vin.equals(current.vin) || !sameVehicle(c, route)) return null;
+            Status local = localStatus(c);
+            return local.updatedAt > 0 || local.batteryAt > 0 ? local : null;
         }
     }
 
@@ -1252,10 +1349,21 @@ final class NativeStore {
 
     static Status status(Context c) {
         synchronized (LOCK) {
+            Session viewer = snapshot(c);
+            if (!viewer.signinReady()) return new Status();
+            Status shown = statusFor(c, viewer);
+            if (shown != null) return shown;
+            Status account = viewer.accountReady() ? accountStatus(c, viewer) : new Status(), empty = new Status();
+            copyMessages(empty, account); empty.integral = account.integral;
+            return empty;
+        }
+    }
+
+    /** Current page state only. Kept separate so projected source fields never enter another owner history. */
+    static Status localStatus(Context c) {
+        synchronized (LOCK) {
             SharedPreferences p = sp(c);
-            Session session = snapshot(c);
-            if (!statusMatches(p, session)) return new Status();
-            return readStatus(p);
+            return statusMatches(p, snapshot(c)) ? readStatus(p) : new Status();
         }
     }
 
@@ -1674,7 +1782,8 @@ final class NativeStore {
             if (next instanceof String) e.putString(key, (String) next);
             else if (next instanceof Boolean) e.putBoolean(key, (Boolean) next);
             else e.putInt(key, (Integer) next);
-            e.apply();
+            if ("vin".equals(field) && !before.equals(next)) MonitorIdentity.widgetConfigChanged(c, e::apply);
+            else e.apply();
             if (!before.equals(next)) accepted(scope, "小组件设置", "widgetId=" + id + "；field=" + field
                 + "；value=" + ("vin".equals(field) ? journalVehicle((String) next) : next));
         }
@@ -1738,7 +1847,7 @@ final class NativeStore {
             // 否则用户改了 4×2 再点恢复默认，回到编辑页仍是自定义的那两格。
             changed |= p.contains(K_W_STATS + suffix) || p.contains(K_W_STATS_4X2 + suffix);
             e.remove(K_W_STATS + suffix).remove(K_W_STATS_4X2 + suffix);
-            e.apply();
+            MonitorIdentity.widgetConfigChanged(c, e::apply);
             if (changed) accepted(scope, "小组件恢复默认", "widgetId=" + id + "；仅移除本地配置覆盖");
         }
     }

@@ -73,6 +73,7 @@ final class Notify {
 
     static final String MONITOR_OPEN = "io.github.lswlc33.zeehocoui.OPEN_MONITOR_NOTIFICATION";
     private static final String MONITOR_TAG = "mon|";
+    private static final String EXTRA_MONITOR_SCOPE = "coui.monitor.scope";
     // MonitorIdentity gate -> CARD_LOCK. Group settings can also take CARD_LOCK, never the gate.
     static final Object CARD_LOCK = new Object();
     private static final java.util.concurrent.ThreadPoolExecutor MONITOR_LOG = new java.util.concurrent.ThreadPoolExecutor(
@@ -86,13 +87,15 @@ final class Notify {
         // Retire the singleton PUBLIC card left by older versions; tag=null cannot touch monitor/ride cards.
         cancelLegacyChargeProgress(c);
         // Surviving progress is reconstructed only from a fresh authorised sample.
-        cancelMonitorMatching(c, (tag, id) -> id == ID_CHARGE || !NativeStore.notifyOn(c, monitorGroupFor(id))
+        cancelMonitorMatching(c, (tag, id) -> id == ID_CHARGE
+            || id != MSG_ID && !tag.startsWith(MONITOR_TAG + "vin:")
+            || !NativeStore.notifyOn(c, monitorGroupFor(id))
             || !NativeStore.backgroundEnabled(c));
         MonitorIdentity.addReasonedRevocationListener(Notify::monitorRevoked);
         StatusFeed.setMonitorSink(new StatusFeed.MonitorSink() {
             public void vehicle(Context c, MonitorIdentity.VehicleTicket ticket, NativeStore.Status status,
                                 NativeStore.Status old, JSONObject accepted, AppLog.Scope scope) {
-                MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+                MonitorIdentity.commitVehicle(c, ticket, () -> {
                     if (!"monitor".equals(ticket.accountTicket.origin)) return;
                     synchronized (CARD_LOCK) { monitorVehicle(c, ticket, status, old, accepted, scope); }
                 });
@@ -156,7 +159,9 @@ final class Notify {
                                                         String scope, String item, String credential, int title) {
         Notification publicVersion = new Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(c.getString(R.string.app_name)).setShowWhen(false).build();
-        return new Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_notify)
+        android.os.Bundle extras = new android.os.Bundle();
+        extras.putString(EXTRA_MONITOR_SCOPE, scope);
+        return new Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_notify).addExtras(extras)
             .setContentTitle(c.getString(title)).setContentIntent(openMonitor(c, type, scope, item, credential))
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion);
     }
@@ -274,11 +279,17 @@ final class Notify {
                 revokeRoute(c, key, reason);
                 Progress.forget(notificationKey(monitorVehicleTag(key, "charge_progress"), ID_CHARGE));
             });
-            cancelMonitorMatching(c, (tag, id) -> {
-                String scope = tag.substring(MONITOR_TAG.length(), tag.lastIndexOf('|'));
-                MonitorIdentity.RevocationReason reason = id == MSG_ID ? event.accountReasons.get(scope) : event.vehicleReasons.get(scope);
-                return shouldCancelMonitorCard(reason, id);
-            });
+            try {
+                NotificationManager nm = c.getSystemService(NotificationManager.class);
+                if (nm != null) for (android.service.notification.StatusBarNotification n : nm.getActiveNotifications()) {
+                    String tag = n.getTag();
+                    if (!isMonitorTag(tag)) continue;
+                    String scope = n.getNotification().extras.getString(EXTRA_MONITOR_SCOPE,
+                        tag.substring(MONITOR_TAG.length(), tag.lastIndexOf('|')));
+                    MonitorIdentity.RevocationReason reason = n.getId() == MSG_ID ? event.accountReasons.get(scope) : event.vehicleReasons.get(scope);
+                    if (shouldCancelMonitorCard(reason, n.getId())) cancelMonitor(c, tag, n.getId());
+                }
+            } catch (RuntimeException ignored) { }
         }
     }
 
@@ -295,19 +306,23 @@ final class Notify {
                                        NativeStore.Status old, JSONObject accepted, AppLog.Scope scope) {
         long at = Math.max(s.updatedAt, s.batteryAt);
         if (accepted.has("charging") && !accepted.isNull("charging") && s.chargeKnown) {
-            int before = old.chargeKnown ? old.charge : -1;
-            if (s.charge != 0) PendingEvents.forget(c, t, PendingEvents.STOP);
-            if (s.charge != 1) PendingEvents.forget(c, t, PendingEvents.START);
-            if (s.charge != 2) PendingEvents.forget(c, t, PendingEvents.FULL);
-            if (s.charge == 1 && before != 1) {
-                cancelMonitor(c, monitorVehicleTag(t.vehicleKey, PendingEvents.STOP), ID_STOP);
-                cancelMonitor(c, monitorVehicleTag(t.vehicleKey, PendingEvents.FULL), ID_FULL);
-                Alerts.raiseMonitor(c, t, PendingEvents.START, at, s.soc, -1);
-            } else if (s.charge == 2) {
-                cancelMonitor(c, monitorVehicleTag(t.vehicleKey, PendingEvents.STOP), ID_STOP);
-                Alerts.raiseMonitor(c, t, PendingEvents.FULL, at, s.soc, -1);
-            } else if (s.charge == 0 && before == 1) {
-                Alerts.raiseMonitor(c, t, PendingEvents.STOP, at, s.soc, -1);
+            // Source handoff shares only the continuously authorised presentation phase.
+            // Each pending event and its receipt still belong to the account that observed it.
+            int before = PendingEvents.chargePhase(c, t, s.charge, at, old.chargeKnown ? old.charge : -1);
+            if (before != Integer.MIN_VALUE) {
+                if (s.charge != 0) PendingEvents.forget(c, t, PendingEvents.STOP);
+                if (s.charge != 1) PendingEvents.forget(c, t, PendingEvents.START);
+                if (s.charge != 2) PendingEvents.forget(c, t, PendingEvents.FULL);
+                if (s.charge == 1 && before != 1) {
+                    cancelMonitor(c, monitorVehicleTag(MonitorIdentity.physicalVehicleKey(t.vin), PendingEvents.STOP), ID_STOP);
+                    cancelMonitor(c, monitorVehicleTag(MonitorIdentity.physicalVehicleKey(t.vin), PendingEvents.FULL), ID_FULL);
+                    Alerts.raiseMonitor(c, t, PendingEvents.START, at, s.soc, -1);
+                } else if (s.charge == 2 && before != 2) {
+                    cancelMonitor(c, monitorVehicleTag(MonitorIdentity.physicalVehicleKey(t.vin), PendingEvents.STOP), ID_STOP);
+                    Alerts.raiseMonitor(c, t, PendingEvents.FULL, at, s.soc, -1);
+                } else if (s.charge == 0 && before == 1) {
+                    Alerts.raiseMonitor(c, t, PendingEvents.STOP, at, s.soc, -1);
+                }
             }
         }
         monitorProgress(c, t, s, scope);
@@ -325,7 +340,7 @@ final class Notify {
         boolean fresh = at > 0 && at <= now + 60_000L && now - at <= 30 * 60_000L;
         if (MonitorIdentity.isForegroundVehicle(t) || !fresh || !t.vin.equals(s.vin)
             || !s.chargeKnown || s.charge != 1 || !NativeStore.notifyOn(c, NativeStore.N_CHARGE_PROGRESS)) {
-            cancelMonitor(c, monitorVehicleTag(t.vehicleKey, "charge_progress"), ID_CHARGE);
+            cancelMonitor(c, monitorVehicleTag(MonitorIdentity.physicalVehicleKey(t.vin), "charge_progress"), ID_CHARGE);
         } else postMonitorVehicle(c, t, scope, "charge_progress", s.soc, -1, s);
     }
 
@@ -369,9 +384,9 @@ final class Notify {
             .setSubText(owner + " · " + vehicle).setContentText(content).setShowWhen(false)
             .setAutoCancel(id != ID_CHARGE).setOngoing(id == ID_CHARGE).setOnlyAlertOnce(id == ID_CHARGE);
         String signature = null;
-        String tag = monitorVehicleTag(t.vehicleKey, kind), key = notificationKey(tag, id);
+        String tag = monitorVehicleTag(MonitorIdentity.physicalVehicleKey(t.vin), kind), key = notificationKey(tag, id);
         if (id == ID_CHARGE) {
-            String power = powerText((long) current.power * PanelStore.batteryDisplayScale(c, t.vin));
+            String power = powerText((long) current.power * PanelStore.batteryDisplayScaleForScope(c, t.vehicleKey));
             String time = timeText(c, current);
             content = power.isEmpty() ? time : time.isEmpty() ? power : power + " · " + time;
             if (content.isEmpty()) content = c.getString(R.string.notify_charge_unknown);
@@ -379,7 +394,7 @@ final class Notify {
             if (soc >= 0) b.setContentTitle(c.getString(R.string.notify_charge_title, soc));
             b.setProgress(100, Math.max(0, soc), soc < 0);
             boolean promoted = LiveUpdate.promote(c, b, current);
-            signature = soc + " | " + content + " | " + owner + " | " + vehicle + " | promoted=" + promoted;
+            signature = t.vehicleKey + ":" + t.selectionVersion + " | " + soc + " | " + content + " | " + owner + " | " + vehicle + " | promoted=" + promoted;
             if (Progress.seen(key, signature)) return true;
         } else b.setStyle(new Notification.BigTextStyle().bigText(content));
         boolean submitted = submitMonitor(c, scope, tag, id, b.build(), kind, c.getString(title));
@@ -921,10 +936,10 @@ final class Notify {
     static void refreshBatteryDisplay(Context c) {
         cancelLegacyChargeProgress(c);
         // Enumerate outside GATE: canonical initialisation may read account storage.
-        for (MonitorIdentity.VehicleTicket ticket : MonitorIdentity.vehicles(c)) {
+        for (MonitorIdentity.VehicleTicket ticket : MonitorIdentity.monitoredVehicles(c)) {
             if (!"monitor".equals(ticket.accountTicket.origin)) continue;
             AppLog.Scope scope = NativeStore.ownerScope(c, MonitorIdentity.session(ticket), "notification-display");
-            MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+            MonitorIdentity.commitVehicle(c, ticket, () -> {
                 synchronized (CARD_LOCK) {
                     monitorProgress(c, ticket, NativeStore.statusFor(c, ticket), scope);
                 }

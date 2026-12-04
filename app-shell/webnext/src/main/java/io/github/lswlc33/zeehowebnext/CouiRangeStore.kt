@@ -126,25 +126,25 @@ internal object CouiRangeStore {
     fun syncSaved(context: Context, state: CouiState, captured: NativeStore.Session) {
         if (!matches(context, state, captured)) return
         val data = load(context, state, captured, readChargeLedger(context, captured))
+        val metrics = JSONObject()
+        attach(metrics, data)
         NativeStore.withVehicle(context, captured) {
-            val old = NativeStore.status(context)
+            val old = NativeStore.localStatus(context)
             val homeAt = state.responses["vehicle_home"]?.receivedAt ?: 0L
             val batteryAt = state.responses["battery_info"]?.receivedAt ?: 0L
+            var changed = false
             if (old != null && old.vin == captured.vin && old.updatedAt == homeAt && old.batteryAt == batteryAt) {
-                val metrics = JSONObject()
-                attach(metrics, data)
                 val next = old.copy()
                 next.apply(metrics)
                 NativeStore.saveStatus(context, captured, next)
-                // 小组件优先读取每 VIN 摘要，必须同步更新，不能只改主状态。
-                val vehicle = NativeStore.statusFor(context, captured.vin)
-                if (vehicle != null && vehicle.updatedAt == homeAt && vehicle.batteryAt == batteryAt) {
-                    val vehicleNext = vehicle.copy()
-                    vehicleNext.apply(metrics)
-                    NativeStore.saveStatusFor(context, captured, captured.vin, vehicleNext)
-                }
-                WidgetProviders.updateAll(context)
+                changed = true
             }
+            // Read only the captured owner's raw source inside its commit, never a shared display copy.
+            NativeStore.updateStatusFor(context, captured, captured.vin) { vehicle ->
+                vehicle?.takeIf { it.vin == captured.vin && it.updatedAt == homeAt && it.batteryAt == batteryAt }
+                    ?.copy()?.also { it.apply(metrics); changed = true }
+            }
+            if (changed) WidgetProviders.updateAll(context)
         }
     }
 }

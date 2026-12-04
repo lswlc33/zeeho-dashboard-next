@@ -18,7 +18,7 @@ internal data class MonitorSummary(
     companion object {
         fun read(context: Context): MonitorSummary {
             val accounts = MonitorIdentity.accounts(context)
-            val vehicles = MonitorIdentity.vehicles(context)
+            val vehicles = MonitorIdentity.monitoredVehicles(context)
             val retained = accounts.filter { it.expiresAt != Long.MAX_VALUE }
             val queue = MonitorPolling.snapshot()
             val now = System.currentTimeMillis()

@@ -279,7 +279,7 @@ public final class CouiNotificationIdentityContract {
         });
         scenario("UI and canonical vehicle paths share sole publisher and precise cancellation",()->{
             installSink();var a=new MonitorIdentity.AccountTicket("vehicle-A");var b=new MonitorIdentity.AccountTicket("vehicle-B");
-            var va=new MonitorIdentity.VehicleTicket(a,"vehicle-A-same-vin");var vb=new MonitorIdentity.VehicleTicket(b,"vehicle-B-same-vin");
+            var va=new MonitorIdentity.VehicleTicket(a,"vehicle-A-same-vin");var vb=new MonitorIdentity.VehicleTicket(b,"vehicle-B-different-vin","different-synthetic-vin");
             NativeStore.Session captured=NativeStore.expected;
             ExecutorService pool=Executors.newFixedThreadPool(2);
             try {
@@ -288,8 +288,8 @@ public final class CouiNotificationIdentityContract {
                 ui.get(5,TimeUnit.SECONDS);monitor.get(5,TimeUnit.SECONDS);
             } finally {pool.shutdownNow();}
             StatusFeed.apply(C,vehiclePacket(1),vb,new AppLog.Scope());
-            String pa=Notify.monitorVehicleTag(va.vehicleKey,"charge_progress"),pb=Notify.monitorVehicleTag(vb.vehicleKey,"charge_progress");
-            String sa=Notify.monitorVehicleTag(va.vehicleKey,PendingEvents.START),sb=Notify.monitorVehicleTag(vb.vehicleKey,PendingEvents.START);
+            String pa=Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(va.vin),"charge_progress"),pb=Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(vb.vin),"charge_progress");
+            String sa=Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(va.vin),PendingEvents.START),sb=Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(vb.vin),PendingEvents.START);
             check(Integer.valueOf(1).equals(Notify.vehiclePosts.get(pa)) && Integer.valueOf(1).equals(Notify.vehiclePosts.get(pb)) && Integer.valueOf(1).equals(Notify.vehiclePosts.get(sa))
                 && Integer.valueOf(1).equals(Notify.vehiclePosts.get(sb)) && Notify.legacyEffects==0,"parallel UI path duplicated vehicle card or legacy effects: "+Notify.vehiclePosts);
             uiFeed(captured,vehiclePacket(2));StatusFeed.reconcileBackground(C);
@@ -301,6 +301,37 @@ public final class CouiNotificationIdentityContract {
             int count=Notify.vehiclePosts.size();va.allowed=false;StatusFeed.apply(C,vehiclePacket(2),va,new AppLog.Scope());
             check(Notify.vehiclePosts.size()==count,"revoked vehicle submitted a card");
         });
+        scenario("physical charge cycles survive A/B/A receipt tombstones",()->{
+            var a=new MonitorIdentity.VehicleTicket(new MonitorIdentity.AccountTicket("cycle-A"),"cycle-scope-A","synthetic-cycle-vin");
+            var b=new MonitorIdentity.VehicleTicket(new MonitorIdentity.AccountTicket("cycle-B"),"cycle-scope-B",a.vin);
+            long at=System.currentTimeMillis()-5_000;
+            chargeSample(a,1,-1,at);chargeSample(b,0,-1,at+1);chargeSample(a,1,1,at+2);
+            String start=Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(a.vin),PendingEvents.START);
+            check(Notify.vehiclePosts.getOrDefault(start,0)==2,"second physical START was lost to the returning account tombstone");
+            chargeSample(a,1,1,at+3);
+            check(Notify.vehiclePosts.getOrDefault(start,0)==2,"unchanged phase replayed a submitted event");
+            chargeSample(b,2,0,at+4);chargeSample(a,0,1,at+5);chargeSample(b,1,2,at+6);chargeSample(b,2,1,at+7);
+            String full=Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(a.vin),PendingEvents.FULL);
+            check(Notify.vehiclePosts.getOrDefault(full,0)==2,"second physical FULL was lost to the returning account tombstone");
+        });
+        scenario("removed owner cannot lend charge phase to a later different UID",()->{
+            var a=new MonitorIdentity.VehicleTicket(new MonitorIdentity.AccountTicket("retired-A"),"retired-scope-A","synthetic-rebound-vin");
+            long at=System.currentTimeMillis()-5_000;chargeSample(a,1,-1,at);a.allowed=false;
+            var b=new MonitorIdentity.VehicleTicket(new MonitorIdentity.AccountTicket("new-UID-B"),"new-scope-B",a.vin);b.notificationVersion="new-authority";
+            chargeSample(b,0,-1,at+1);
+            String stop=Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(b.vin),PendingEvents.STOP);
+            check(Notify.vehiclePosts.getOrDefault(stop,0)==0,"new owner inherited the retired owner charging phase");
+            chargeSample(b,1,0,at+2);
+            String start=Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(b.vin),PendingEvents.START);
+            check(Notify.vehiclePosts.getOrDefault(start,0)==2,"new owner first charging transition was suppressed by retired phase");
+        });
+    }
+    static void chargeSample(MonitorIdentity.VehicleTicket t,int charge,int previous,long at){
+        NativeStore.Status s=new NativeStore.Status();s.vin=t.vin;s.chargeKnown=true;s.charge=charge;s.soc=53;s.updatedAt=s.batteryAt=at;
+        NativeStore.Status old=new NativeStore.Status();old.chargeKnown=previous>=0;old.charge=previous;
+        synchronized(MonitorIdentity.GATE){synchronized(Notify.CARD_LOCK){
+            Notify.monitorVehicle(C,t,s,old,new JSONObject().put("charging",charge),new AppLog.Scope());
+        }}
     }
     static void uiIdentityScenarios() throws Exception {
         scenario("retired UI entry cannot fetch or report submission",()->{
@@ -393,21 +424,24 @@ final class NativeStore {
     static void setLastPageSync(Object... a){} static String vehicleName(Object... a){return "synthetic";}
     static final Map<String,Status> scopedStatus=new HashMap<>();
     static Status status(Object... a){return status;} static Status statusFor(Object... a){return status;}
+    static Status localStatus(Context c){return status;} static Status statusForSource(Context c,Session s){return status;}
     static Status statusFor(Context c,MonitorIdentity.AccountTicket t){return scopedStatus.computeIfAbsent(t.accountKey,k->new Status());}
     static Status statusFor(Context c,MonitorIdentity.VehicleTicket t){return scopedStatus.computeIfAbsent(t.vehicleKey,k->new Status());}
     static void saveStatusFor(Context c,MonitorIdentity.AccountTicket t,Status s){scopedStatus.put(t.accountKey,s);}
     static void saveStatusFor(Context c,MonitorIdentity.VehicleTicket t,Status s){scopedStatus.put(t.vehicleKey,s);}
     static void saveStatus(Context c,Session s,Status value){status=value;}
     static void saveStatusFor(Object... a){}
+    static void updateStatusFor(Context c,Session s,String vin,java.util.function.UnaryOperator<Status> update){if(sameVehicle(c,s))update.apply(statusForSource(c,s));}
     static boolean backgroundEnabled(Object... a){return true;}static boolean messagesEnabled(Object... a){return true;}
     static boolean chargingEnabled(Object... a){return false;}static boolean fullNotified(Object... a){return false;}static boolean stopNotified(Object... a){return false;}
     static void setFullNotified(Object... a){} static void setStopNotified(Object... a){}
+    static int accountIntegral(Context c){return -1;}
     static int seenNoRead(Context c){return seen;}static String notifiedMsgId(Context c){return "";}
     static void setSeen(Context c,int count,String id){seenWrites++;if(!Thread.holdsLock(LOCK))unlockedSeen++;if(!equalAccount(expected,current))staleSeen++;seen=count;}
     static final class Status {
         long updatedAt,vehicleRequestAt,batteryAt,batteryRequestAt,msgAt,msgRequestAt;
         String vin="",vehicleName="",msgTitle="",msgId="",msgTime="",power="",eta=""; int fullMin;
-        int noRead=-1,charge,soc=-1,online=-1; boolean chargeKnown;
+        int noRead=-1,charge,soc=-1,online=-1,integral=-1; boolean chargeKnown;
         Status copy(){Status s=new Status();s.updatedAt=updatedAt;s.vehicleRequestAt=vehicleRequestAt;s.batteryAt=batteryAt;s.batteryRequestAt=batteryRequestAt;s.msgAt=msgAt;s.msgRequestAt=msgRequestAt;s.noRead=noRead;s.msgId=msgId;s.charge=charge;s.chargeKnown=chargeKnown;s.soc=soc;s.online=online;s.vin=vin;s.power=power;s.eta=eta;s.fullMin=fullMin;return s;}
         void apply(JSONObject j){if(j.has("noRead"))noRead=j.optInt("noRead",-1);if(j.has("msgId"))msgId=j.optString("msgId");if(j.has("charging")){chargeKnown=!j.isNull("charging");charge=j.optInt("charging",-1);}if(j.has("soc"))soc=j.optInt("soc",-1);if(j.has("online"))online=j.optInt("online",-1);}
         boolean sameData(Status other){return false;}
@@ -453,7 +487,7 @@ final class Notify {
     /* PRODUCTION_MONITOR_PROGRESS */
     static boolean postMonitorVehicle(Context c,MonitorIdentity.VehicleTicket t,AppLog.Scope scope,String kind,int soc,double pressure,NativeStore.Status current){
         CouiNotificationIdentityContract.check(Thread.holdsLock(MonitorIdentity.GATE) && Thread.holdsLock(CARD_LOCK),"vehicle commit outside shared gate/card lock");
-        String tag=monitorVehicleTag(t.vehicleKey,kind); String key=notificationKey(tag,ID_CHARGE); String signature=current==null?"event":current.soc+"|"+current.power+"|"+current.eta; if("charge_progress".equals(kind)&&Progress.seen(key,signature))return true;vehiclePosts.merge(tag,1,Integer::sum);delivered.put(tag,1L);if("charge_progress".equals(kind))Progress.remember(key,signature);return true;
+        String tag=monitorVehicleTag(MonitorIdentity.physicalVehicleKey(t.vin),kind); String key=notificationKey(tag,ID_CHARGE); String signature=current==null?"event":current.soc+"|"+current.power+"|"+current.eta; if("charge_progress".equals(kind)&&Progress.seen(key,signature))return true;vehiclePosts.merge(tag,1,Integer::sum);delivered.put(tag,1L);if("charge_progress".equals(kind))Progress.remember(key,signature);return true;
     }
     static void cancelMonitor(Context c,String tag,int id){delivered.remove(tag);Progress.forget(notificationKey(tag,id));}
     /* PRODUCTION_NOTIFICATION_IDENTITY */
@@ -529,10 +563,15 @@ final class MonitorIdentity {
     }
     static final class VehicleTicket {
         final AccountTicket accountTicket;
-        final String vehicleKey,membershipVersion="mock-member",vin="shared-synthetic-vin",name="Synthetic";
+        final String vehicleKey,membershipVersion="mock-member",name="Synthetic",vin;
         boolean allowed=true,foreground;
-        VehicleTicket(AccountTicket account,String key){accountTicket=account;vehicleKey=key;}
+        String notificationVersion="continuous-authority";
+        VehicleTicket(AccountTicket account,String key){this(account,key,"shared-synthetic-vin");}
+        VehicleTicket(AccountTicket account,String key,String vin){accountTicket=account;vehicleKey=key;this.vin=vin;}
     }
+    static String notificationVersion(Context c,VehicleTicket t){return authorized(c,t,"")?t.notificationVersion:"";}
+    static String physicalVehicleKey(String vin){return "vin:"+Notify.digest(vin);}
+    static boolean commitVehicle(Context c,VehicleTicket t,Runnable r){return commitIfAuthorized(c,t,r);}
     static boolean authorized(Context c,VehicleTicket t,String phase){return t.allowed && t.accountTicket.allowed;}
     static boolean commitIfAuthorized(Context c,VehicleTicket t,Runnable r){synchronized(GATE){if(!authorized(c,t,""))return false;r.run();return true;}}
     static boolean commitIfAuthorized(Context c,AccountTicket t,Runnable r){synchronized(GATE){if(!t.allowed)return false;r.run();return true;}}

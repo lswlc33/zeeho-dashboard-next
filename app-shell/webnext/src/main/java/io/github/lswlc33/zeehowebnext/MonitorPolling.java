@@ -28,7 +28,6 @@ final class MonitorPolling {
         };
         NativeStore.cleanLegacySnapshots(c);
         List<MonitorQueue.Task> tasks = new ArrayList<>();
-        List<MonitorIdentity.VehicleTicket> vehicles = new ArrayList<>(MonitorIdentity.vehicles(c));
         List<NativeStore.Session> widgets = new ArrayList<>();
         for (int id : NativeStore.widgetIds(c)) {
             NativeStore.Session route = NativeStore.vehicleSession(c, NativeStore.widgetEffectiveVin(c, id));
@@ -38,11 +37,8 @@ final class MonitorPolling {
             NativeStore.Session current = NativeStore.snapshot(c);
             if (current.vehicleReady()) widgets.add(current);
         }
-        MonitorIdentity.refreshWidgets(c, widgets);
-        if (manual || NativeStore.backgroundEnabled(c)) for (NativeStore.Session route : widgets) {
-            MonitorIdentity.VehicleTicket ticket = MonitorIdentity.widget(c, route);
-            if (ticket != null && vehicles.stream().noneMatch(t -> t.vehicleKey.equals(ticket.vehicleKey))) vehicles.add(ticket);
-        }
+        MonitorIdentity.refreshWidgets(c, manual || NativeStore.backgroundEnabled(c) ? widgets : Collections.emptyList(), manual);
+        List<MonitorIdentity.VehicleTicket> vehicles = MonitorIdentity.pollingVehicles(c);
         for (MonitorIdentity.AccountTicket ticket : MonitorIdentity.accounts(c)) {
             NativeStore.Session s = MonitorIdentity.session(ticket);
             AppLog.Scope scope = ApiClient.accountScope(c, s, source, UUID.randomUUID().toString(), false);
@@ -52,8 +48,8 @@ final class MonitorPolling {
         for (MonitorIdentity.VehicleTicket ticket : vehicles) {
             NativeStore.Session s = MonitorIdentity.session(ticket);
             AppLog.Scope scope = ApiClient.accountScope(c, s, source, UUID.randomUUID().toString(), true);
-            tasks.add(new MonitorQueue.Task("vehicle|" + ticket.vehicleKey, ticket.accountTicket.accountKey,
-                ticket.accountTicket.credentialVersion, subscriber, shared -> vehicle(c, ticket, shared, scope)));
+            tasks.add(new MonitorQueue.Task("vehicle|" + MonitorIdentity.physicalVehicleKey(ticket.vin), ticket.accountTicket.accountKey,
+                ticket.accountTicket.credentialVersion, ticket.selectionVersion, subscriber, shared -> vehicle(c, ticket, shared, scope)));
         }
         List<CompletableFuture<MonitorQueue.Result>> requests = QUEUE.submit(tasks, manual);
         // Service is a continuing subscriber: its next tick must replenish due objects even while
@@ -77,7 +73,7 @@ final class MonitorPolling {
         return new Poller.TimedResult(result, before, after);
     }
     private static MonitorQueue.Result vehicle(Context c, MonitorIdentity.VehicleTicket ticket, BooleanSupplier caller, AppLog.Scope scope) throws Exception {
-        BooleanSupplier guard = () -> caller.getAsBoolean() && MonitorIdentity.authorized(c, ticket, "request_or_response");
+        BooleanSupplier guard = () -> caller.getAsBoolean() && MonitorIdentity.currentVehicle(c, ticket);
         if (!active(guard)) return new MonitorQueue.Result(true, false, 0);
         NativeStore.Session s = MonitorIdentity.session(ticket);
         ApiClient api = new ApiClient(s.vehicleToken, scope);
@@ -95,7 +91,7 @@ final class MonitorPolling {
             Poller.TimedResult r = request(guard, () -> api.rideHome(ticket.vin));
             if (r.auth()) return new MonitorQueue.Result(false, true, 1_800_000);
             ride = r.object(0);
-            if (ride != null) MonitorIdentity.commitIfAuthorized(c, ticket, () -> prefs.edit().putLong("rideFetchedAt", r.receivedAt).apply());
+            if (ride != null) MonitorIdentity.commitVehicle(c, ticket, () -> prefs.edit().putLong("rideFetchedAt", r.receivedAt).apply());
         }
         if (home.ok() && now - prefs.getLong("tireFetchedAt", 0) >= Poller.TIRE_INTERVAL_MS) {
             Poller.TimedResult items = request(guard, () -> api.vehicleSetItems(ticket.vin));
@@ -109,7 +105,7 @@ final class MonitorPolling {
                     Poller.putTireFields(sample, tire);
                     if (sample.length() > 0) {
                         json.put("tireSample", sample.put("at", r.receivedAt).put("requestAt", r.requestAt));
-                        MonitorIdentity.commitIfAuthorized(c, ticket, () -> prefs.edit().putLong("tireFetchedAt", r.receivedAt).apply());
+                        MonitorIdentity.commitVehicle(c, ticket, () -> prefs.edit().putLong("tireFetchedAt", r.receivedAt).apply());
                     }
                 }
             }

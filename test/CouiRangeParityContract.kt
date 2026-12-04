@@ -169,6 +169,20 @@ fun main(args: Array<String>) {
     CouiRangeStore.syncSaved(context, state, session)
     eq(NativeStore.stored?.remaining, 66.0, "迟到设置投影不覆盖新样本")
     eq(NativeStore.vehicleStored?.remaining, 66.0, "迟到设置投影不覆盖每VIN新样本")
+    NativeStore.projection = NativeStore.Status("VIN-A", now, now, 123.0)
+    NativeStore.stored = null
+    NativeStore.vehicleStored = null
+    CouiRangeStore.syncSaved(context, state, session)
+    eq(NativeStore.stored, null, "只读共享投影不能回存为本账号页面样本")
+    eq(NativeStore.vehicleStored, null, "只读共享投影不能写入本账号车辆scope")
+    NativeStore.projection = null
+    NativeStore.stored = NativeStore.Status("VIN-A", now, now)
+    NativeStore.vehicleStored = NativeStore.Status("VIN-A", now, now)
+    NativeStore.beforeSourceUpdate = { NativeStore.vehicleStored = NativeStore.Status("VIN-A", now + 1, now + 1, 66.0) }
+    CouiRangeStore.syncSaved(context, state, session)
+    eq(NativeStore.vehicleStored?.remaining, 66.0, "设置派生提交重验并保留并发后台新样本")
+    eq(NativeStore.vehicleStored?.batteryAt, now + 1, "设置派生提交不回退并发源时钟")
+    NativeStore.beforeSourceUpdate = null
     val ledger = ChargeLedger(listOf(ChargeSession("last", true, latest), ChargeSession("old", true, older)))
     val snapshot = CouiRangeStore.snapshot(state, ledger, software, 40.0, now)
     val inputs = JSONObject()

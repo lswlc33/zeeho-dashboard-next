@@ -63,6 +63,7 @@ abstract class BaseWidget extends AppWidgetProvider {
             "移除小组件", "deleted", "info", "widgetIds=" + Arrays.toString(ids));
         // 小组件被删掉：把它的独立配置也清掉，否则这些键会一直留着（id 不复用，纯泄漏）。
         if (ids != null) {
+            MonitorIdentity.widgetsDeleted(c, ids);
             for (int id : ids) NativeStore.clearWidgetConfig(c, id);
         }
         super.onDeleted(c, ids);

@@ -47,9 +47,8 @@ final class StatusFeed {
 
     static void apply(Context c, JSONObject j, MonitorIdentity.VehicleTicket ticket, AppLog.Scope scope) {
         HistoryClear.prepareCharge(c);
-        NativeStore.Session ui = NativeStore.snapshot(c);
-        final NativeStore.Status[] projection = {null};
-        MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
+        final boolean[] changed = {false};
+        MonitorIdentity.commitVehicle(c, ticket, () -> {
             try {
                 NativeStore.Status old = NativeStore.statusFor(c, ticket);
                 Merge m = merge(j, old, true, false);
@@ -67,7 +66,6 @@ final class StatusFeed {
                     if (!m.vehicle || "battery".equals(point.optString("chargeSource", ""))) point.put("vehicleAt", 0);
                 }
                 accepted.put("sample", point);
-                if (s.integral < 0) s.integral = NativeStore.accountIntegral(c);
                 NativeStore.saveStatusFor(c, ticket, s);
                 if (m.battery) {
                     if (validSample(point, m.batteryAt)) BatteryHistory.record(c, ticket, s, accepted, scope);
@@ -79,31 +77,15 @@ final class StatusFeed {
                 }
                 MonitorSink sink = monitorSink;
                 if (sink != null) sink.vehicle(c, ticket, s, old, accepted, scope);
-                projection[0] = s;
+                changed[0] = true;
             } catch (Exception failure) { Log.w(TAG, "monitor vehicle merge failed: " + failure.getClass().getSimpleName()); }
         });
-        // UI projection has its own strict route/epoch gate, outside the background commit gate.
-        if (projection[0] != null) {
+        if (changed[0]) {
+            // Presentation resolves the current elected source on read; never persist it under a viewer.
             // PanelStore serialization/fsync stays outside both identity locks; final rename revalidates ticket.
             CouiBatteryTelemetryStore.record(c, ticket, j);
-            NativeStore.Session owner = MonitorIdentity.session(ticket);
-            if (ui.vin.equals(ticket.vin) && ui.vehicleAccountId.equals(owner.vehicleAccountId)
-                && ui.vehicleToken.equals(owner.vehicleToken) && ui.vehicleUid.equals(owner.vehicleUid)) {
-                synchronized (NativeStore.LOCK) {
-                    if (NativeStore.receiptState(ui) == 1 && NativeStore.sameVehicle(c, ui)) {
-                        MonitorIdentity.commitIfAuthorized(c, ticket, () -> {
-                            NativeStore.Status shown = NativeStore.status(c);
-                            NativeStore.Status next = projection[0].copy();
-                            next.noRead = shown.noRead; next.msgTitle = shown.msgTitle; next.msgId = shown.msgId;
-                            next.msgTime = shown.msgTime; next.msgAt = shown.msgAt; next.msgRequestAt = shown.msgRequestAt;
-                            if (next.updatedAt >= shown.updatedAt && next.batteryAt >= shown.batteryAt) {
-                                NativeStore.saveStatus(c, ui, next);
-                            }
-                        });
-                    }
-                }
-            }
             WidgetProviders.updateAll(c);
+            MonitorService.refreshServiceReadingNow();
         }
     }
 
@@ -159,17 +141,21 @@ final class StatusFeed {
         NativeStore.withVehicle(c, session, () -> {
             if (vin == null || vin.isEmpty() || !vin.equals(session.vin)) return;
             try {
-                NativeStore.Status old = NativeStore.statusFor(c, vin);
-                if (old == null) old = new NativeStore.Status();
-                Merge merge = merge(j, old, true, false);
-                if (!merge.vehicle && !merge.battery) return;
-                NativeStore.Status s = old.copy();
-                s.apply(merge.json);
-                setClocks(s, old, merge);
-                s.vin = vin;
-                s.vehicleName = j.optString("vehicleName", NativeStore.vehicleName(c, vin));
-                NativeStore.saveStatusFor(c, session, vin, s);
-                WidgetProviders.updateAll(c);
+                String name = j.optString("vehicleName", NativeStore.vehicleName(c, vin));
+                final boolean[] changed = {false};
+                NativeStore.updateStatusFor(c, session, vin, previous -> {
+                    try {
+                        NativeStore.Status old = previous == null ? new NativeStore.Status() : previous;
+                        Merge merge = merge(j, old, true, false);
+                        if (!merge.vehicle && !merge.battery) return null;
+                        NativeStore.Status s = old.copy();
+                        s.apply(merge.json); setClocks(s, old, merge);
+                        s.vin = vin; s.vehicleName = name;
+                        changed[0] = true;
+                        return s;
+                    } catch (Exception failure) { throw new IllegalStateException(failure); }
+                });
+                if (changed[0]) WidgetProviders.updateAll(c);
             } catch (Exception e) {
                 Log.w(TAG, "applyFor failed: " + e.getClass().getSimpleName());
             }
@@ -276,7 +262,7 @@ final class StatusFeed {
         if (m.message) fields(m.json, j, MESSAGE_FIELDS);
         // 积分不受 vehicle/battery/msg 任何一个时钟约束：迟到响应的新鲜度已经由 Poller 在
         // TimedResult.object() 里按自己的 scoreFetchedAt 丢弃过，这里只认「这一包带了积分」。
-        m.score = any(j, SCORE_FIELDS);
+        m.score = account && any(j, SCORE_FIELDS);
         if (m.score) fields(m.json, j, SCORE_FIELDS);
         if (m.vehicle) m.json.put("at", m.vehicleAt).put("vehicleAt", m.vehicleAt)
             .put("vehicleRequestAt", m.vehicleRequestAt);
@@ -336,6 +322,39 @@ final class StatusFeed {
         return "battery".equals(sample.optString("chargeSource", "")) ? m.batteryRequestAt : m.vehicleRequestAt;
     }
 
+    private static final class PageUpdate {
+        final NativeStore.Status old, status;
+        final Merge merge;
+        PageUpdate(NativeStore.Status old, NativeStore.Status status, Merge merge) {
+            this.old = old; this.status = status; this.merge = merge;
+        }
+    }
+
+    /** Pure merge; called inside the source commit gate before any page/history side effects. */
+    private static PageUpdate pageUpdate(JSONObject j, NativeStore.Session session, NativeStore.Status page,
+                                         NativeStore.Status own, boolean vehicle, boolean account) throws Exception {
+        NativeStore.Status old = own == null ? page.copy() : own.copy();
+        old.noRead = page.noRead; old.msgTitle = page.msgTitle; old.msgId = page.msgId; old.msgTime = page.msgTime;
+        old.msgAt = page.msgAt; old.msgRequestAt = page.msgRequestAt; old.integral = page.integral;
+        Merge m = merge(j, old, vehicle, account);
+        if (!m.vehicle && !m.battery && !m.message && !m.score) return null;
+        JSONObject sample = j.optJSONObject("sample");
+        if (m.battery && sample != null) {
+            int charge = sampleCharge(sample, m);
+            m.json.put("charging", charge >= 0 ? charge : JSONObject.NULL);
+        }
+        NativeStore.Status s = old.copy(); s.apply(m.json); setClocks(s, old, m);
+        if (vehicle) { s.vin = session.vin; s.vehicleName = session.name; }
+        return new PageUpdate(old, s, m);
+    }
+
+    private static NativeStore.Status physicalStatus(NativeStore.Status status) {
+        NativeStore.Status s = status.copy();
+        s.noRead = -1; s.msgTitle = ""; s.msgId = ""; s.msgTime = "";
+        s.msgAt = 0; s.msgRequestAt = 0; s.integral = -1;
+        return s;
+    }
+
     private static void applyLocked(Context c, JSONObject j, NativeStore.Session session,
                                     boolean foreground, boolean manual, AppLog.Scope vehicleScope, AppLog.Scope accountScope) {
         if (j == null || session == null) return;
@@ -343,30 +362,32 @@ final class StatusFeed {
         boolean account = PendingEvents.current(c, session, false);
         if (!vehicle && !account) return;
         try {
-            NativeStore.Status old = NativeStore.status(c);
-            Merge m = merge(j, old, vehicle, account);
-            if (!m.vehicle && !m.battery && !m.message && !m.score) return;
+            NativeStore.Status page = NativeStore.localStatus(c);
+            final PageUpdate[] pageAccepted = {null};
+            if (vehicle) {
+                NativeStore.updateStatusFor(c, session, session.vin, own -> {
+                    try {
+                        PageUpdate update = pageUpdate(j, session, page, own, true, account);
+                        pageAccepted[0] = update;
+                        return update != null && (update.merge.vehicle || update.merge.battery)
+                            ? physicalStatus(update.status) : null;
+                    } catch (Exception failure) { throw new IllegalStateException(failure); }
+                });
+            }
+            // A physical election may change before its callback is admitted; account domains
+            // retain their own current-viewer gate and never inherit rejected physical fields.
+            if (pageAccepted[0] == null && account && PendingEvents.current(c, session, false)) {
+                pageAccepted[0] = pageUpdate(j, session, page, null, false, true);
+            }
+            PageUpdate update = pageAccepted[0];
+            if (update == null) return;
+            NativeStore.Status old = update.old, s = update.status;
+            Merge m = update.merge;
             JSONObject sample = j.optJSONObject("sample");
             int acceptedCharge = sampleCharge(sample, m);
-            if (m.battery && sample != null) {
-                m.json.put("charging", acceptedCharge >= 0 ? acceptedCharge : JSONObject.NULL);
-            }
-            NativeStore.Status s = old.copy();
-            s.apply(m.json);
-            setClocks(s, old, m);
-            if (vehicle) { s.vin = session.vin; s.vehicleName = session.name; }
-            // 时钟也是落盘数据：只节流 RemoteViews，不能节流时钟导致进程重启接受旧包。
+            // Local page persistence and history stay outside the source gate.
             NativeStore.saveStatus(c, session, s);
-            // 积分只在这一包到达时才有，和车况/电池一样要能单独把车辆快照刷出去，
-            // 否则小组件读的车辆 scope 永远拿不到积分。
-            if (m.vehicle || m.battery || m.score) {
-                NativeStore.Status vehicleStatus = s.copy();
-                vehicleStatus.noRead = -1;
-                vehicleStatus.msgTitle = ""; vehicleStatus.msgId = ""; vehicleStatus.msgTime = "";
-                vehicleStatus.msgAt = 0; vehicleStatus.msgRequestAt = 0;
-                // 积分随账号走，这一包没带时用账号快照里的值补齐，否则车辆快照永远是 -1。
-                if (vehicleStatus.integral < 0) vehicleStatus.integral = NativeStore.accountIntegral(c);
-                NativeStore.saveStatusFor(c, session, session.vin, vehicleStatus);
+            if (m.vehicle || m.battery) {
                 long now = System.currentTimeMillis();
                 if (!s.sameData(old) || now - lastWidgetAt > WIDGET_IDLE_REFRESH_MS || manual) {
                     WidgetProviders.updateAll(c);
