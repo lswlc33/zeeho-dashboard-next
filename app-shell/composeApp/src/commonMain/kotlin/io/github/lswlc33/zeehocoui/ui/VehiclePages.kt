@@ -16,35 +16,14 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun VehiclesPage(repository: AppRepository, state: AppState, onBack: () -> Unit) {
     val task = rememberUiTask()
-    val (pulling, pull) = rememberCouiPullRefresh(task.busy || state.busy) { task.run { repository.refresh() } }
+    val busy = task.busy || state.busy
+    val (pulling, pull) = rememberCouiPullRefresh(busy) { task.run { repository.refresh() } }
     CouiPage(title = stringResource(Res.string.ios_vehicles), onBack = onBack, refreshing = pulling, onRefresh = pull) {
-        item { OperationNotice(task.error.ifBlank { state.error }) }
+        item { OperationNotice(task.error.ifBlank { state.error }, replies = state.responses) }
         item {
-            LoadingButton(
-                text = stringResource(Res.string.ios_refresh), isLoading = task.busy || state.vehicleListRefreshing,
-                loadingText = stringResource(Res.string.ios_working), enabled = state.account != null,
-                onClick = { task.run { repository.refresh() } },
-                modifier = Modifier.fillMaxWidth().padding(16.dp), colors = ButtonDefaults.textButtonColorsPrimary(),
-            )
-        }
-        if (state.vehicles.isEmpty()) item {
-            EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint), modifier = Modifier.fillMaxWidth().height(240.dp))
-        }
-        state.vehicles.forEach { vehicle ->
-            item(key = vehicle.ownerAccountId + ":" + vehicle.vin) {
-                val selected = vehicle.ownerAccountId == state.selectedVehicleAccountId && vehicle.vin == state.selectedVin
-                RowsCard {
-                    item {
-                        BasicComponent(
-                            title = vehicle.name.ifBlank { stringResource(Res.string.ios_vehicle_fallback) },
-                            summary = stringResource(Res.string.ios_owner, accountLabel(state.accounts, vehicle.ownerAccountId)),
-                            enabled = !task.busy,
-                            onClick = { task.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin); onBack() } },
-                        )
-                    }
-                    item { BasicComponent(title = stringResource(Res.string.ios_vehicle_id, vehicle.vin.takeLast(4)), summary = if (selected) stringResource(Res.string.ios_selected) else "") }
-                }
-            }
+            VehiclePickerContent(state, busy,
+                onSelect = { vehicle -> task.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin); onBack() } },
+                onRefresh = { task.run { repository.refresh() } })
         }
     }
 }
@@ -100,7 +79,7 @@ internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: ((
                     summary = state.vehicle?.name?.ifBlank { null } ?: stringResource(Res.string.ios_no_vehicle), onClick = onVehicles) }
             }
         }
-        item { OperationNotice(task.error.ifBlank { state.error }) }
+        item { OperationNotice(task.error.ifBlank { state.error }, replies = state.responses) }
         item {
             RowsCard {
                 item {

@@ -125,18 +125,14 @@ final class ZeehoConnection: @unchecked Sendable {
                 "Soft_Tool 现在是 Soft_Motor 投屏模式（回的是 16 个 0）。请勾选左侧「极核投屏模拟器（ZYNPG_JH）」后重新点「启动模拟终端」；"
                 + "若已经勾了，说明 10930 还被另一个旧的 soft_tool.exe 占着，请把它们全部关掉再启动")
         }
-        // 实车回 {"status":true}；PC 模拟器（Soft_Tool）也回同样的 JSON。
-        // 这里对格式宽容一点，并把原始载荷打进日志，便于定位模拟器侧差异。
-        if let object = try? ZeehoProtocol.object(reply.payload) {
-            if let status = object["status"] as? Bool, !status {
-                throw ZeehoError.protocolFailure("仪表未接受 iOS 投屏请求")
-            }
-        } else if reply.payload.isEmpty {
-            log("仪表探针应答无载荷，按已接受继续协商")
-        } else {
-            let hex = reply.payload.prefix(48).map { String(format: "%02X", $0) }.joined(separator: " ")
-            let text = String(data: reply.payload, encoding: .utf8) ?? "<非 UTF-8>"
-            log("仪表探针应答不是 JSON（\(reply.payload.count) 字节）：\(text.prefix(80)) [\(hex)]，按已接受继续协商")
+        // 实车与极核模拟器都必须回可解析的 {"status":true}；空载荷、非 JSON、
+        // 缺少布尔 status 或明确拒绝都属于未验证握手，必须失败闭环。
+        guard let object = try? ZeehoProtocol.object(reply.payload),
+              let status = object["status"] as? Bool else {
+            throw ZeehoError.protocolFailure("仪表探针应答缺少可验证的 status=true")
+        }
+        guard status else {
+            throw ZeehoError.protocolFailure("仪表未接受 iOS 投屏请求")
         }
         let deadline = Date().addingTimeInterval(20)
         condition.lock()

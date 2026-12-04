@@ -11,6 +11,7 @@ require_sdk = {'iphoneos': 'IOS', 'iphonesimulator': 'IOSSIMULATOR'}[sdk]
 app, products = Path(app), Path(products)
 group = 'group.io.github.lswlc33.zeehocoui.ios'
 keychain_suffix = 'io.github.lswlc33.zeehocoui.widgets'
+legacy_private_keychain_suffix = 'io.github.lswlc33.zeehocoui.private'
 
 def require(condition, message):
     if not condition:
@@ -77,13 +78,23 @@ require((shared / 'Modules' / 'ZeehoSystemShared.swiftmodule' / (triple + '.swif
 require(not (app / 'Frameworks' / 'ZeehoSystemShared.framework').exists(), 'Static shared framework must not be embedded')
 require(not (extension / 'Frameworks' / 'ZeehoSystemShared.framework').exists(), 'Static shared framework must not be embedded in extension')
 for bundle in [app, extension]:
-    access = plist(bundle / 'Info.plist').get('ZeehoWidgetKeychainAccessGroup', '')
+    info = plist(bundle / 'Info.plist')
+    access = info.get('ZeehoWidgetKeychainAccessGroup', '')
     require(access.endswith(keychain_suffix) and '$(' not in access, 'Keychain access group was not expanded by Xcode')
+    legacy_private_access = info.get('ZeehoLegacyPrivateKeychainAccessGroup', '')
+    if bundle == app:
+        require(legacy_private_access.endswith(legacy_private_keychain_suffix) and '$(' not in legacy_private_access, 'Host legacy private Keychain group was not expanded by Xcode')
+        require('ZeehoPrivateKeychainAccessGroup' not in info, 'Host must not use the obsolete active private Keychain key')
+    else:
+        require('ZeehoLegacyPrivateKeychainAccessGroup' not in info, 'Widget must not receive host legacy private Keychain group')
+        require('ZeehoPrivateKeychainAccessGroup' not in info, 'Widget must not receive host private Keychain group')
     if signing == 'configured':
         subprocess.run(['codesign', '--verify', '--strict', str(bundle)], check=True)
         result = subprocess.run(['codesign', '--display', '--entitlements', ':-', str(bundle)], check=True, stdout=subprocess.PIPE)
         entitlement = plistlib.loads(result.stdout)
         require(entitlement.get('com.apple.security.application-groups') == [group], 'Signed App Group mismatch')
-        require(access in entitlement.get('keychain-access-groups', []), 'Signed Keychain group mismatch')
-print('Verified real arm64 Host/Widget binaries, extension plist/privacy, native AppIntents metadata, static Swift module and signing settings.')
+        groups = entitlement.get('keychain-access-groups', [])
+        require(access in groups, 'Signed Widget Keychain group mismatch')
+        require(all(not item.endswith(legacy_private_keychain_suffix) for item in groups), 'Signed products must not grant the obsolete active private Keychain group')
+print('Verified real arm64 Host/Widget binaries, extension plist/privacy, native AppIntents metadata, static Swift module and signing settings; the host manifest uses its implicit default Keychain group and legacy custom groups are migration-only.')
 print('Signatures verified.' if signing == 'configured' else 'Unsigned build: provisioning, signed entitlements and installation remain unverified.')

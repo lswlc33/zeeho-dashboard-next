@@ -2,8 +2,6 @@ package io.github.lswlc33.zeehocoui.surfaces
 
 import io.github.lswlc33.zeehocoui.data.*
 import kotlinx.serialization.json.*
-import kotlin.math.abs
-import kotlin.math.round
 
 /** Scalar allowlist only. A newer unrelated reply cannot renew an older measurement. */
 internal object SurfaceSnapshotSanitizer {
@@ -46,12 +44,9 @@ internal object SurfaceSnapshotSanitizer {
         val voltage=bounded(cell,0.0,200.0,"voltage","batteryVoltage")
         val reportedCurrent=bounded(cell,-500.0,500.0,"current")
         val reportedPower=bounded(cell,-30000.0,30000.0,"power")
-        val current=if (reportedPower!=null && abs(reportedPower)>0 && voltage!=null && voltage>0 &&
-            (reportedCurrent==null || abs(voltage*reportedCurrent-reportedPower)>abs(reportedPower)*0.05))
-            round(reportedPower/voltage*10)/10 else reportedCurrent
-        val power=reportedPower ?: if (voltage!=null && current!=null) voltage*current else null
         scalar("voltage",voltage,cell,0.0,200.0)
-        scalar("current",current,cell,-500.0,500.0);scalar("power",power,cell,-30000.0,30000.0)
+        scalar("current",reportedCurrent,cell,-500.0,500.0)
+        scalar("power",reportedPower,cell,-30000.0,30000.0)
         state("lockState",home,"lockState","lockStatus")
         val seatSource=if (number(home,"seatLockState","seatState","seatStatus")!=null) home else settings
         state("seatState",seatSource,"seatLockState","seatState","seatStatus")

@@ -163,13 +163,8 @@ public enum WidgetVehicleClient {
         var out = WidgetFetchedVehicle(sampledAt: homeAt)
         // ---- 车况（vehicleHomePageV2）----
         out.socPercent = percent(number(home["bmssoc"]))
-        // 充电判据与网页 model.js / system-surfaces.js 同口径：**只有 "1" 是充电中**，
-        // 空/缺失才是未知，其它值（"0"/"2"/"3"/"-1"）一律按未充电。
-        if let code = text(home["chargeState"]), !code.isEmpty {
-            out.charging = code == "1"
-        } else {
-            out.charging = nil
-        }
+        // 只接受服务端明确的充电枚举；未知值保持 nil，不能把“未识别”显示成未充电。
+        out.charging = chargeState(home["chargeState"])
         // vehicleType 才是 Android 小组件显示的车名（不是 vehicleName）。
         // 长度/字符必须在源头就按 `SystemVehicleSnapshot.validated()` 的判据裁掉：
         // 车名超 40 字符或含控制字符会让**整份快照**校验失败，用户看到的是
@@ -181,26 +176,17 @@ public enum WidgetVehicleClient {
         out.online = state(home["onlineStatus"])
         out.totalMileKm = nonNegative(number(home["totalRideMile"]))
         out.rangeKm = nonNegative(number(home["hmiRidableMile"]))
-        // 充电进度：只有「已充时长」与「预计充满」都是正整数才按比例算，与 model.js 的
-        // chargeState().progress 完全一致；两个数不同步时宁可 null 也不猜。
-        if out.charging == true,
-           let charged = minutes(text(home["chargeTimeString"])),
-           let expect = integer(home["expectFullTimeDescribe"]), expect > 0, charged > 0 {
-            out.chargeProgressPercent = min(100, Double((charged * 100 + expect / 2) / expect))
-        }
+        // 充电进度需要厂商确认的会话时间语义；iOS 只做零散采样，未知时保持 nil。
         // ---- 电池（batteryInfo）----
         if let battery = battery {
-            let voltage = number(battery["voltage"]) ?? number(battery["bmsVoltage"])
-            if let voltage = voltage, voltage > 0, voltage <= 200 { out.voltage = voltage }
-            // 电流优先自报；自报缺失或与「电压×电流≈功率」差太远时用功率反推，
-            // 与 model.js 的 currentAmp 同一判据（差 5% 以上认为自报不准）。
-            let reportedCurrent = number(battery["current"])
-            let reportedPower = number(battery["power"])
-            out.current = correctedCurrent(voltage: out.voltage, current: reportedCurrent, power: reportedPower)
-            out.power = correctedPower(voltage: out.voltage, current: out.current, power: reportedPower)
+            // 只接受接口直接回报的瞬时值；iOS 零散采样不能用 P/V 或 V×I 补造另一项。
+            out.voltage = measurement(battery["voltage"], range: 0...200)
+                ?? measurement(battery["bmsVoltage"], range: 0...200)
+            out.current = measurement(battery["current"], range: -500...500)
+            out.power = measurement(battery["power"], range: -30_000...30_000)
             // 电池接口的 bmssoc / chargeState 比车况更新，有就覆盖（网页侧同样优先）。
             if let soc = percent(number(battery["bmssoc"])) { out.socPercent = soc }
-            if let code = text(battery["chargeState"]), !code.isEmpty { out.charging = code == "1" }
+            if battery["chargeState"] != nil { out.charging = chargeState(battery["chargeState"]) }
         }
         // ---- 骑行（homeRideInfo）----
         if let ride = ride {
@@ -387,22 +373,6 @@ public enum WidgetVehicleClient {
         return nil
     }
 
-    /// 整数（`expectFullTimeDescribe` 实测多数是空串，偶尔是纯数字字符串）。
-    /// 与 model.js 的 `n(expect)` 同口径：只有能解析成有限数才当「预计分钟」。
-    private static func integer(_ value: Any?) -> Int? {
-        let parsed: Double?
-        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-            parsed = number.doubleValue
-        } else if let text = value as? String {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            parsed = trimmed.isEmpty ? nil : Double(trimmed)
-        } else {
-            parsed = nil
-        }
-        guard let value = parsed, value.isFinite, value > 0, value <= 100_000 else { return nil }
-        return Int(value)
-    }
-
     /// 三态状态位：只认 "1" / "0"（也接受 true/false），其余（含 "ONLINE"）走 online 专用解析。
     private static func state(_ value: Any?) -> Int? {
         if let text = value as? String {
@@ -437,40 +407,29 @@ public enum WidgetVehicleClient {
         return value
     }
 
-    /// "1h54min" → 114。与 model.js 的 `^(\d+h)?\s*(\d+)\s*min$` 同一口径。
-    private static func minutes(_ text: String?) -> Int? {
-        guard let text = text else { return nil }
-        let pattern = "^(?:(\\d+)\\s*h)?\\s*(\\d+)\\s*min$"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range) else { return nil }
-        func group(_ index: Int) -> Int? {
-            let groupRange = match.range(at: index)
-            guard groupRange.location != NSNotFound, let swiftRange = Range(groupRange, in: text) else { return nil }
-            return Int(text[swiftRange])
+    /// 直接测量白名单：越界、非有限或缺失都保持未知。
+    private static func measurement(_ value: Any?, range: ClosedRange<Double>) -> Double? {
+        guard let value = number(value), range.contains(value) else { return nil }
+        return value
+    }
+
+    /// 充电态严格三态解析：只有明确的 1/true 或 0/false 才能覆盖已有值。
+    private static func chargeState(_ value: Any?) -> Bool? {
+        if let bool = value as? Bool { return bool }
+        if let text = value as? String {
+            switch text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "1", "true": return true
+            case "0", "false": return false
+            default: return nil
+            }
         }
-        let hours = group(1) ?? 0
-        guard let mins = group(2), hours >= 0, hours <= 100_000, mins >= 0, mins <= 100_000 else { return nil }
-        return hours * 60 + mins
-    }
-
-    /// 与 model.js 的 currentAmp 同一判据：自报功率与「电压×电流」差 5% 以上就用功率反推。
-    private static func correctedCurrent(voltage: Double?, current: Double?, power: Double?) -> Double? {
-        guard let power = power, abs(power) > 0 else { return current }
-        guard let voltage = voltage, voltage > 0 else { return current }
-        guard let current = current else { return round1(power / voltage) }
-        if abs(voltage * current - power) > abs(power) * 0.05 { return round1(power / voltage) }
-        return current
-    }
-
-    private static func correctedPower(voltage: Double?, current: Double?, power: Double?) -> Double? {
-        if let power = power, abs(power) <= 30_000, power.isFinite { return power }
-        guard let voltage = voltage, let current = current else { return nil }
-        let value = voltage * current
-        return abs(value) <= 30_000 ? value : nil
-    }
-
-    private static func round1(_ value: Double) -> Double {
-        (value * 10).rounded() / 10
+        if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            switch number.stringValue {
+            case "1": return true
+            case "0": return false
+            default: return nil
+            }
+        }
+        return nil
     }
 }

@@ -85,7 +85,10 @@
     <string name="ios_cap_android_body">Root、Android 悬浮窗、APK 更新、开机广播与精确闹钟不适用于 iOS。</string>
     <string name="ios_cap_verification">验证状态</string>
     <string name="ios_cap_verification_body">当前正在适配 iOS 源码。本环境尚未验证 Apple 编译、签名、安装、真实账号及实车行为。</string>
-    <string name="ios_error_generic">操作失败，不会以空结果覆盖已有数据。</string>
+    <string name="ios_error_generic">操作未完成，请重试。</string>
+    <string name="ios_refresh_partial_failure">部分信息刷新失败，已成功返回的读数仍可查看。</string>
+    <string name="ios_refresh_failure">数据刷新失败，请重试；失败响应不会作为有效读数。</string>
+    <string name="ios_request_diagnostic">请求诊断：%1$s</string>
     <string name="ios_error_auth">账号验证失败或会话过期，请核对 Token 后重试。</string>
     <string name="ios_error_import">账号文件无效、不兼容、重复或超过大小限制，未导入数据。</string>
     <string name="ios_error_storage">私有存储读取失败，请重试；原有数据已保留。</string>
@@ -104,4 +107,25 @@
     <string name="ios_carplay">CarPlay</string>
     <string name="ios_vehicle_settings">车辆设置</string>
     <string name="ios_profile">我的</string>
+    <string name="ios_diagnostics">iOS 诊断</string>
+    <string name="ios_diagnostics_hint">只读 iOS 状态；请从首页顶栏仅 iOS 显示的信息按钮进入。</string>
+    <string name="ios_diagnostic_launch">启动入口</string>
+    <string name="ios_diagnostic_launch_value">Home / 与 Android 对齐的 COUI 主界面</string>
+    <string name="ios_diagnostic_scope">诊断范围</string>
+    <string name="ios_diagnostic_accounts_loaded">已加载账号：%1$d 个</string>
+    <string name="ios_diagnostic_accounts_pending">账号尚未加载。</string>
+    <string name="ios_diagnostic_vehicle">选中车辆</string>
+    <string name="ios_diagnostic_vehicle_value">已选择真实车辆；只有收到账号响应后才显示数据。</string>
+    <string name="ios_diagnostic_vehicle_missing">未选择车辆；不会创建虚拟车辆。</string>
+    <string name="ios_diagnostic_storage">存储</string>
+    <string name="ios_diagnostic_requests">请求</string>
+    <string name="ios_diagnostic_request_value">安全摘要：%1$s</string>
+    <string name="ios_diagnostic_safe_code">安全错误码：%1$s</string>
+    <string name="ios_diagnostic_no_error">当前没有记录错误</string>
+    <string name="ios_diagnostic_error_hidden">存在错误，但未列入白名单的细节已隐藏。</string>
+    <string name="ios_preview_vehicle">预览车辆</string>
+    <string name="ios_preview_title">首次使用预览</string>
+    <string name="ios_preview_hint">这是与 Android 首页布局一致的只读示例。添加账号后即可查看真实车辆。</string>
+    <string name="ios_preview_add_account">添加账号</string>
+    <string name="ios_preview_settings">车辆设置</string>
 </resources>

@@ -270,9 +270,11 @@ public class AppRepository(
                         val s=state.value
                         val battery=details["battery_info"]?.takeIf { it.ok }?.obj()
                         val home=details["vehicle_home"]?.takeIf { it.ok }?.obj()
-                        val at=details.values.maxOfOrNull { it.receivedAt }?.takeIf { it>0 } ?: platform.nowMillis()
+                        val homeAt=details["vehicle_home"]?.takeIf { it.ok }?.receivedAt?.takeIf { it>0 }
+                        val batteryAt=details["battery_info"]?.takeIf { it.ok }?.receivedAt?.takeIf { it>0 }
+                        val at=listOfNotNull(homeAt,batteryAt).maxOrNull() ?: platform.nowMillis()
                         val status=if (battery==null && home==null) null else status(home,battery,at)
-                        val history=appendHistory(s,nextFrame,battery,at)
+                        val history=appendHistory(s,nextFrame,home,battery,homeAt,batteryAt)
                         val error=s.error.ifEmpty { details.values.firstOrNull { !it.ok }?.let { if (it.auth) "AUTH_EXPIRED" else it.code.ifEmpty { "READ_FAILED" } }.orEmpty() }
                         commitLocked(s.copy(responses=details,status=status,history=history,updatedAt=at,busy=false,error=error))
                     }
@@ -391,24 +393,40 @@ public class AppRepository(
             if (!seen.add(vin)) null else AppVehicle(vin,row.text("vehicleName"),owner,row)
         }
     }
+    // Match the production Android dashboard fields; never derive capacity or fill missing readings.
     private fun status(home: JsonObject?, battery: JsonObject?, at: Long): AppVehicleStatus = AppVehicleStatus(at,
-        soc=battery?.let { batteryNumber(it,"soc") }?.takeIf { it in 0.0..100.0 },voltage=battery?.let { batteryNumber(it,"voltage") }?.takeIf { it in 0.0..300.0 },
-        temperatureC=battery?.let { batteryNumber(it,"batteryTemp") }?.takeIf { it in -50.0..150.0 },mileageKm=home?.number("totalMileage","mileage")?.takeIf { it>=0 },
+        soc=listOfNotNull(home?.number("bmssoc"), battery?.let { batteryNumber(it,"soc") }).firstOrNull { it in 0.0..100.0 },
+        voltage=listOfNotNull(battery?.number("voltage","bmsVoltage"),
+            home?.number("voltage","bmsVoltage"), battery?.let { batteryNumber(it,"voltage") }).firstOrNull { it > 0.0 && it <= 300.0 },
+        temperatureC=listOfNotNull(battery?.let { batteryNumber(it,"batteryTemp") }, battery?.number("temp"),
+            home?.number("batteryTemp","temp")).firstOrNull { it != 0.0 && it in -50.0..150.0 },
+        mileageKm=home?.number("totalRideMile","totalMileage","mileage")?.takeIf { it>=0 },
         raw=home ?: JsonObject(emptyMap()))
     private fun batteryNumber(battery: JsonObject, key: String): Double? = battery.number(key)
         ?: ((battery["batteryInfoList"] as? JsonArray)?.firstOrNull() as? JsonObject)?.number(key)
-    private fun appendHistory(s: AppState, f: Frame, battery: JsonObject?, at: Long): List<AppHistorySample> {
+    private fun appendHistory(
+        s: AppState, f: Frame, home: JsonObject?, battery: JsonObject?, homeAt: Long?, batteryAt: Long?,
+    ): List<AppHistorySample> {
         val now=platform.nowMillis()
         val retained=s.history.filter { it.timeMs>=now-AppSnapshotCodec.RETENTION_MS && it.timeMs<=now+60_000 }
-        if (battery==null || at<=0 || at>now+60_000 || at<now-AppSnapshotCodec.RETENTION_MS) return retained
         val account=f.account ?: return retained; val vehicle=f.vehicle ?: return retained; val owner=f.owner ?: return retained
-        val status=status(null,battery,at)
-        if (status.voltage==null && status.temperatureC==null && status.soc==null) return retained
-        val sample=AppHistorySample(account.id,owner.id,vehicle.vin,at,status.voltage,status.temperatureC,status.soc)
-        val prior=retained.lastOrNull { it.accountId==account.id && it.ownerAccountId==owner.id && it.vin==vehicle.vin }
-        if (prior!=null && prior.timeMs>=at) return retained
-        val filtered=if (prior!=null && at-prior.timeMs<60_000) retained.filterNot { it===prior } else retained
-        return (filtered+sample).sortedBy { it.timeMs }.takeLast(AppSnapshotCodec.MAX_HISTORY)
+        val observations=linkedMapOf<Long,AppVehicleStatus>()
+        fun observe(at: Long?, homeSource: JsonObject?, batterySource: JsonObject?) {
+            if (at==null || at<=0 || at>now+60_000 || at<now-AppSnapshotCodec.RETENTION_MS) return
+            observations[at]=status(homeSource,batterySource,at)
+        }
+        if (homeAt!=null && homeAt==batteryAt) observe(homeAt,home,battery)
+        else { observe(homeAt,home,null); observe(batteryAt,null,battery) }
+        val samples=observations.mapNotNull { (at,value) ->
+            if (value.voltage==null && value.temperatureC==null && value.soc==null) null
+            else AppHistorySample(account.id,owner.id,vehicle.vin,at,value.voltage,value.temperatureC,value.soc)
+        }
+        if (samples.isEmpty()) return retained
+        val merged=(retained+samples).groupBy { listOf(it.accountId,it.ownerAccountId,it.vin,it.timeMs.toString()) }.values.map { rows ->
+            val latest=rows.last()
+            latest.copy(voltage=rows.mapNotNull { it.voltage }.lastOrNull(),temperatureC=rows.mapNotNull { it.temperatureC }.lastOrNull(),soc=rows.mapNotNull { it.soc }.lastOrNull())
+        }
+        return merged.sortedBy { it.timeMs }.takeLast(AppSnapshotCodec.MAX_HISTORY)
     }
     private fun newId(): String {
         val id=platform.randomId().replace("-","")

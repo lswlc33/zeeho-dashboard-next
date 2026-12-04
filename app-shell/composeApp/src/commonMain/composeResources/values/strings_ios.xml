@@ -85,7 +85,10 @@
     <string name="ios_cap_android_body">Root access, Android floating windows, APK updates, boot receivers and exact alarms do not apply to iOS.</string>
     <string name="ios_cap_verification">Verification status</string>
     <string name="ios_cap_verification_body">The iOS source is being adapted. Apple compilation, signing, installation, real accounts and real vehicles have not been verified in this environment.</string>
-    <string name="ios_error_generic">The operation failed. Existing saved data was not replaced with an empty result.</string>
+    <string name="ios_error_generic">The operation did not complete. Please retry.</string>
+    <string name="ios_refresh_partial_failure">Some information could not be refreshed. Successfully returned readings are still available.</string>
+    <string name="ios_refresh_failure">Data could not be refreshed. Retry; failed responses are not treated as valid readings.</string>
+    <string name="ios_request_diagnostic">Request diagnostic: %1$s</string>
     <string name="ios_error_auth">Account verification failed or the session expired. Verify the token and retry.</string>
     <string name="ios_error_import">This account file is invalid, incompatible, duplicated or too large. Nothing was imported.</string>
     <string name="ios_error_storage">Private storage is unavailable. Retry; the original data has been kept.</string>
@@ -104,4 +107,25 @@
     <string name="ios_carplay">CarPlay</string>
     <string name="ios_vehicle_settings">Vehicle settings</string>
     <string name="ios_profile">Me</string>
+    <string name="ios_diagnostics">iOS diagnostics</string>
+    <string name="ios_diagnostics_hint">Read-only iOS status; open from the iOS-only info button in the Home top bar.</string>
+    <string name="ios_diagnostic_launch">Launch route</string>
+    <string name="ios_diagnostic_launch_value">Home / Android-aligned COUI dashboard</string>
+    <string name="ios_diagnostic_scope">Diagnostic scope</string>
+    <string name="ios_diagnostic_accounts_loaded">Loaded accounts: %1$d</string>
+    <string name="ios_diagnostic_accounts_pending">Accounts have not been loaded yet.</string>
+    <string name="ios_diagnostic_vehicle">Selected vehicle</string>
+    <string name="ios_diagnostic_vehicle_value">A real vehicle is selected; data is shown only after an account response.</string>
+    <string name="ios_diagnostic_vehicle_missing">No vehicle selected; no virtual vehicle is created.</string>
+    <string name="ios_diagnostic_storage">Storage</string>
+    <string name="ios_diagnostic_requests">Requests</string>
+    <string name="ios_diagnostic_request_value">Safe summary: %1$s</string>
+    <string name="ios_diagnostic_safe_code">Safe code: %1$s</string>
+    <string name="ios_diagnostic_no_error">No recorded error</string>
+    <string name="ios_diagnostic_error_hidden">An error is present; details are hidden unless allow-listed.</string>
+    <string name="ios_preview_vehicle">Preview vehicle</string>
+    <string name="ios_preview_title">First-run preview</string>
+    <string name="ios_preview_hint">Read-only sample values matching the Android home layout. Add an account to view your vehicle.</string>
+    <string name="ios_preview_add_account">Add account</string>
+    <string name="ios_preview_settings">Vehicle settings</string>
 </resources>

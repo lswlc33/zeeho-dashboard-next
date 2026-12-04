@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Info
+import io.github.suqi8.coui.kmp.icon.extended.Settings
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
@@ -31,6 +35,7 @@ internal sealed interface AppRoute : NavKey {
     @Serializable data object Settings : AppRoute
     @Serializable data object SystemSurfaces : AppRoute
     @Serializable data object Capabilities : AppRoute
+    @Serializable data object IosDiagnostics : AppRoute
 }
 
 @Composable
@@ -40,6 +45,8 @@ public fun ZeehoCouiApp(
     modifier: Modifier = Modifier,
     surfaces: SystemSurfacesController? = null,
     openCarPlay: ((Boolean, Map<String, String>) -> Unit)? = null,
+    /** Only the iOS host enables this route; Home remains the default on every platform. */
+    iosDiagnosticsEnabled: Boolean = false,
 ) {
     val state by repository.state.collectAsState()
     val surfaceTicket = if (surfaces != null) surfaces.pendingControl.collectAsState().value else null
@@ -63,7 +70,8 @@ public fun ZeehoCouiApp(
                 appEntry(AppRoute.Home) {
                     DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
                         onDismissPending = { surfaces?.dismissPendingControl() },
-                        onOpen = ::open, openCarPlay = openCarPlay, widgetsAvailable = surfaces != null)
+                        onOpen = ::open, openCarPlay = openCarPlay, widgetsAvailable = surfaces != null,
+                        iosDiagnosticsEnabled = iosDiagnosticsEnabled)
                 }
                 appEntry(AppRoute.Accounts) {
                     AccountsPage(repository, state, files, onBack = ::back, onAdd = { open(AppRoute.AddToken) })
@@ -80,6 +88,10 @@ public fun ZeehoCouiApp(
                     else CapabilitiesPage(onBack = ::back)
                 }
                 appEntry(AppRoute.Capabilities) { CapabilitiesPage(onBack = ::back) }
+                appEntry(AppRoute.IosDiagnostics) {
+                    if (iosDiagnosticsEnabled) IosDiagnosticsPage(state, onBack = ::back)
+                    else HomePage(repository, state, initialTask, onOpen = ::open)
+                }
             }
         }
     }
@@ -96,20 +108,63 @@ internal fun HomePage(
     modifier: Modifier = Modifier,
     bottomBar: @Composable () -> Unit = {},
     onOpen: (AppRoute) -> Unit,
+    iosDiagnosticsEnabled: Boolean = false,
 ) {
     val task = rememberUiTask()
+    val previewMode = couiPreviewMode(state.accountsLoaded, state.accounts.size)
+    val readOnlyPreview = previewMode == CouiPreviewMode.FirstRun
+    val display = if (readOnlyPreview) firstRunPreviewDisplay() else homeVehicleDisplay(state)
     var control by remember { mutableStateOf<AppControlTicket?>(null) }
-    LaunchedEffect(state.accountEpoch, state.vehicleEpoch) { control = null }
+    var vehiclePicker by remember { mutableStateOf(false) }
+    LaunchedEffect(state.accountEpoch, state.vehicleEpoch) { control = null; vehiclePicker = false }
     val busy = task.busy || state.busy || initialTask.busy
-    val currentTicket = control ?: pendingControl
-    val (pulling, pull) = rememberCouiPullRefresh(busy) { task.run { repository.refresh() } }
+    val currentTicket = if (readOnlyPreview) null else control ?: pendingControl
+    val (pulling, pull) = rememberCouiPullRefresh(busy) {
+        if (!readOnlyPreview) task.run { repository.refresh() }
+    }
     CouiPage(
-        title = stringResource(Res.string.ios_home),
+        title = "",
         modifier = modifier,
+        topBarStyle = CouiTopBarStyle.Small,
+        topBarContainer = { topBar ->
+            Box {
+                topBar()
+                HomeVehicleSelector(
+                    name = if (readOnlyPreview) stringResource(Res.string.ios_preview_vehicle)
+                    else state.vehicle?.name?.ifBlank { null } ?: stringResource(Res.string.ios_no_vehicle),
+                    enabled = state.account != null && !busy && !readOnlyPreview,
+                    onClick = { vehiclePicker = true },
+                    modifier = Modifier.statusBarsPadding().height(56.dp).fillMaxWidth()
+                        .padding(start = 20.dp, end = if (iosDiagnosticsEnabled) 120.dp else 72.dp)
+                        .align(Alignment.TopStart),
+                )
+            }
+        },
+        actions = {
+            if (iosDiagnosticsEnabled) {
+                IconButton(onClick = { onOpen(AppRoute.IosDiagnostics) }) {
+                    Icon(COUIIcons.Info, stringResource(Res.string.ios_diagnostics))
+                }
+            }
+            IconButton(onClick = { onOpen(if (readOnlyPreview) AppRoute.Accounts else AppRoute.Settings) }) {
+                Icon(COUIIcons.Settings, stringResource(Res.string.ios_settings))
+            }
+        },
         bottomBar = bottomBar,
-        refreshing = pulling,
-        onRefresh = pull,
+        refreshing = pulling && !readOnlyPreview,
+        onRefresh = pull.takeUnless { readOnlyPreview },
         overlays = {
+            CouiBottomSheet(show = vehiclePicker && !readOnlyPreview, title = stringResource(Res.string.ios_vehicles), onDismiss = { vehiclePicker = false }) {
+                VehiclePickerContent(state, busy,
+                    onSelect = { vehicle ->
+                        vehiclePicker = false
+                        control = null
+                        if (vehicle.ownerAccountId != state.selectedVehicleAccountId || vehicle.vin != state.selectedVin) {
+                            task.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin) }
+                        }
+                    },
+                    onRefresh = { task.run { repository.refresh() } })
+            }
             CouiOverlayDialog(
                 show = currentTicket != null,
                 title = stringResource(Res.string.ios_control_review),
@@ -128,7 +183,7 @@ internal fun HomePage(
             }
         },
     ) {
-        item { OperationNotice(task.error.ifBlank { initialTask.error.ifBlank { state.error.ifBlank { surfaceError } } }) }
+        item { OperationNotice(task.error.ifBlank { initialTask.error.ifBlank { state.error.ifBlank { surfaceError } } }, replies = state.responses) }
         if (!state.accountsLoaded) {
             item {
                 EmptyState(
@@ -137,6 +192,19 @@ internal fun HomePage(
                     onActionClick = { initialTask.run { repository.load() } },
                     modifier = Modifier.fillMaxWidth().height(260.dp),
                 )
+            }
+        } else if (readOnlyPreview) {
+            item(key = "preview_notice") {
+                RowsCard {
+                    item { BasicComponent(title = stringResource(Res.string.ios_preview_title), summary = stringResource(Res.string.ios_preview_hint)) }
+                }
+            }
+            item(key = "preview_vehicle_hero") { HomeVehicleHero(firstRunPreviewDisplay()) }
+            item(key = "preview_add_account") {
+                RowsCard {
+                    item { BasicComponent(title = stringResource(Res.string.ios_preview_add_account), onClick = { onOpen(AppRoute.Accounts) }) }
+                    item { BasicComponent(title = stringResource(Res.string.ios_preview_settings), onClick = { onOpen(AppRoute.Settings) }) }
+                }
             }
         } else if (state.account == null) {
             item {
@@ -149,67 +217,50 @@ internal fun HomePage(
                 )
             }
         } else {
-            item {
-                RowsCard {
-                    item { BasicComponent(title = stringResource(Res.string.ios_account_manage), summary = accountLabel(state.accounts, state.currentAccountId), onClick = { onOpen(AppRoute.Accounts) }) }
-                    item { BasicComponent(title = stringResource(Res.string.ios_vehicles), summary = state.vehicle?.name?.ifBlank { null } ?: stringResource(Res.string.ios_no_vehicle), onClick = { onOpen(AppRoute.Vehicles) }) }
-                }
-            }
-            item {
-                LoadingButton(
-                    text = stringResource(Res.string.ios_refresh),
-                    isLoading = busy,
-                    loadingText = stringResource(Res.string.ios_working),
-                    enabled = true,
-                    onClick = { task.run { repository.refresh() } },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
             if (state.vehicle == null) {
                 item {
-                    EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint), modifier = Modifier.fillMaxWidth().height(180.dp))
+                    EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),
+                        actionText = stringResource(Res.string.ios_refresh), onActionClick = { task.run { repository.refresh() } },
+                        modifier = Modifier.fillMaxWidth().height(220.dp).padding(horizontal = 16.dp))
                 }
             } else {
-                item {
-                    RowsCard {
-                        item { BasicComponent(title = stringResource(Res.string.ios_vehicle_status), summary = state.vehicle?.name.orEmpty()) }
-                        item { BasicComponent(title = stringResource(Res.string.ios_soc), summary = reading(state.status?.soc, "%")) }
-                        item { BasicComponent(title = stringResource(Res.string.ios_voltage), summary = reading(state.status?.voltage, " V")) }
-                        item { BasicComponent(title = stringResource(Res.string.ios_temperature), summary = reading(state.status?.temperatureC, " °C")) }
-                        item { BasicComponent(title = stringResource(Res.string.ios_mileage), summary = reading(state.status?.mileageKm, " km")) }
-                        item { BasicComponent(title = stringResource(Res.string.ios_refresh_hint)) }
-                        item {
-                            BasicComponent(
-                                title = stringResource(Res.string.ios_location),
-                                summary = if (!state.mapVisible) stringResource(Res.string.ios_location_hidden)
-                                else serverAddressForDisplay(true, state.status) ?: stringResource(Res.string.ios_location_unavailable),
-                            )
-                        }
-                        item { BasicComponent(title = stringResource(Res.string.ios_history), onClick = { onOpen(AppRoute.History) }) }
+                item(key = "vehicle_hero") { HomeVehicleHero(display) }
+                item(key = "vehicle_controls") {
+                    Column {
+                        HomeVehicleControls(enabled = !busy, onRequest = { action -> task.run { control = repository.prepareControl(action) } })
+                        Text(stringResource(Res.string.parity_horn_long_press), Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp),
+                            style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
                     }
                 }
-                item {
+                item(key = "vehicle_control_result") {
+                    state.control?.takeIf { it.phase in setOf("ACKNOWLEDGED", "FAILED", "OUTCOME_UNKNOWN") }?.let { result ->
+                        RowsCard {
+                            item { BasicComponent(title = stringResource(when {
+                                result.phase == "OUTCOME_UNKNOWN" -> Res.string.ios_control_unknown
+                                result.accepted -> Res.string.ios_control_accepted
+                                else -> Res.string.ios_control_failed
+                            })) }
+                        }
+                    }
+                }
+                item(key = "location_observations") {
+                    HomeObservationCards(state, enabled = !busy,
+                        onToggleLocation = { task.run { repository.setMapVisible(!state.mapVisible) } },
+                        onHistory = { onOpen(AppRoute.History) })
+                }
+                item(key = "ride_statistics") {
                     RowsCard {
-                        item { BasicComponent(title = stringResource(Res.string.ios_cloud_controls)) }
-                        listOf("horn", "seat", "loud").forEach { action ->
-                            item {
-                                BasicComponent(
-                                    title = stringResource(controlResource(action)),
-                                    enabled = !busy,
-                                    onClick = { task.run { control = repository.prepareControl(action) } },
-                                )
-                            }
-                        }
-                        state.control?.takeIf { it.phase in setOf("ACKNOWLEDGED", "FAILED", "OUTCOME_UNKNOWN") }?.let { result ->
-                            item {
-                                BasicComponent(title = stringResource(when {
-                                    result.phase == "OUTCOME_UNKNOWN" -> Res.string.ios_control_unknown
-                                    result.accepted -> Res.string.ios_control_accepted
-                                    else -> Res.string.ios_control_failed
-                                }))
-                            }
-                        }
+                        item { BasicComponent(title = stringResource(Res.string.parity_ride), summary = stringResource(Res.string.parity_ride_unknown)) }
+                    }
+                }
+                item(key = "home_refresh") {
+                    Column {
+                        Text(stringResource(Res.string.ios_refresh_hint), Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
+                            style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                        LoadingButton(text = stringResource(Res.string.ios_refresh), isLoading = busy,
+                            loadingText = stringResource(Res.string.ios_working), enabled = !busy,
+                            onClick = { task.run { repository.refresh() } }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                            colors = ButtonDefaults.textButtonColorsPrimary())
                     }
                 }
             }

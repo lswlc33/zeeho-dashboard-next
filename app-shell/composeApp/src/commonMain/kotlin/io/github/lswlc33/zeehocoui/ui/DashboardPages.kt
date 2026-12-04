@@ -29,6 +29,7 @@ internal fun DashboardPage(
     onOpen: (AppRoute) -> Unit,
     openCarPlay: ((Boolean, Map<String, String>) -> Unit)?,
     widgetsAvailable: Boolean,
+    iosDiagnosticsEnabled: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val pages = rememberSaveableStateHolder()
@@ -46,7 +47,7 @@ internal fun DashboardPage(
         pages.SaveableStateProvider(tab) {
             when (tab) {
                 0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
-                    bottomBar = navigation, onOpen = onOpen)
+                    bottomBar = navigation, onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled)
                 1 -> SettingsPage(repository, state, onBack = null,
                     onCapabilities = { onOpen(AppRoute.Capabilities) }, openCarPlay = openCarPlay,
                     bottomBar = navigation, onVehicles = { onOpen(AppRoute.Vehicles) })
@@ -64,7 +65,7 @@ private fun ProfilePage(
     widgetsAvailable: Boolean,
 ) {
     CouiPage(title = stringResource(Res.string.ios_profile), bottomBar = navigation) {
-        item { OperationNotice(state.error) }
+        item { OperationNotice(state.error, replies = state.responses) }
         item {
             RowsCard {
                 item { BasicComponent(title = stringResource(Res.string.ios_account_manage),

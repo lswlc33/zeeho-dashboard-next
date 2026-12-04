@@ -50,7 +50,7 @@ class KeychainAppStore : SecureAppStore {
 
     private fun readLocked(): String? {
         val dir = directory()
-        val manifest = readManifest()
+        val manifest = readManifestOrMigrate()
         if (manifest == null) {
             // A surviving encrypted file with a lost Keychain item is not an empty first launch.
             if (files(dir).isNotEmpty()) throw AppFailure("SECURE_STORE_MANIFEST_MISSING")
@@ -80,7 +80,7 @@ class KeychainAppStore : SecureAppStore {
         var committed = false
         try {
             val dir = directory()
-            old = readManifest()
+            old = readManifestOrMigrate()
             if (old == null && files(dir).isNotEmpty()) throw AppFailure("SECURE_STORE_MANIFEST_MISSING")
             // A missing/corrupt active generation must not be silently overwritten either.
             if (old != null) {
@@ -126,10 +126,12 @@ class KeychainAppStore : SecureAppStore {
         fun clear() { generation.fill(0); encryptionKey.fill(0); authenticationKey.fill(0) }
     }
 
-    private fun readManifest(): Manifest? = memScoped {
+    private fun readManifest(): Manifest? = readManifest(keychainQuery())
+
+    private fun readManifest(query: Map<String, Any>): Manifest? = memScoped {
         val result = alloc<CFTypeRefVar>()
         result.value = null
-        val status = withSecurityDictionary(keychainQuery() + mapOf(
+        val status = withSecurityDictionary(query + mapOf(
             sec(kSecMatchLimit) to sec(kSecMatchLimitOne)
         ), returnData = true) { SecItemCopyMatching(it, result.ptr) }
         val objectValue = result.value?.let { CFBridgingRelease(it) }
@@ -144,20 +146,106 @@ class KeychainAppStore : SecureAppStore {
         } finally { bytes.fill(0) }
     }
 
-    private fun commitManifest(bytes: ByteArray, replacing: Boolean) {
+    /**
+     * Keep the active manifest in the app's implicit default Keychain group. That group is
+     * owned by this bundle and does not need an extra keychain-access-groups entitlement;
+     * requiring a custom group here made a valid re-signed app fail with errSecMissingEntitlement.
+     * Older builds used either the temporary private group or the widgets group. They are read
+     * only as migration sources, then copied and verified in the default group before deletion.
+     */
+    private fun readManifestOrMigrate(): Manifest? {
+        readManifest()?.let { return it }
+        migrateLegacyManifest(legacyPrivateKeychainQueryOrNull())?.let { return it }
+        return migrateLegacyManifest(legacyWidgetKeychainQuery())
+    }
+
+    private fun migrateLegacyManifest(query: Map<String, Any>?): Manifest? {
+        if (query == null) return null
+        val legacy = try {
+            readManifest(query)
+        } catch (failure: AppFailure) {
+            // A previous private-group item may be present while the current signing profile
+            // does not grant that obsolete group. It cannot be read or migrated in this build;
+            // continue with the default group instead of blocking the first screen with -34018.
+            if (failure.code == "SECURE_STORE_KEYCHAIN_READ_-34018") return null
+            throw failure
+        } ?: return null
+        val bytes = legacy.encode()
+        var targetItemAdded = false
+        var verified = false
+        try {
+            commitManifest(bytes, replacing = false, query = keychainQuery())
+            targetItemAdded = true
+            val migrated = readManifest(keychainQuery())
+            if (migrated == null || !migrated.encode().contentEquals(bytes)) {
+                throw AppFailure("SECURE_STORE_MIGRATION_VERIFY")
+            }
+            verified = true
+            deleteManifest(query)
+            return migrated
+        } finally {
+            // Only remove an item this migration successfully added. A duplicate/add
+            // failure may refer to another writer's item and must never be deleted.
+            if (targetItemAdded && !verified) deleteManifestBestEffort(keychainQuery())
+            bytes.fill(0)
+            legacy.clear()
+        }
+    }
+
+    private fun commitManifest(bytes: ByteArray, replacing: Boolean, query: Map<String, Any> = keychainQuery()) {
         val values = mapOf(sec(kSecValueData) to bytes.iosData(),
             sec(kSecAttrAccessible) to sec(kSecAttrAccessibleWhenUnlockedThisDeviceOnly))
-        val status = if (replacing) withSecurityDictionary(keychainQuery()) { query ->
-            withSecurityDictionary(values, query = false) { SecItemUpdate(query, it) }
-        } else withSecurityDictionary(keychainQuery() + values) { SecItemAdd(it, null) }
+        val status = if (replacing) withSecurityDictionary(query) { matching ->
+            withSecurityDictionary(values, query = false) { SecItemUpdate(matching, it) }
+        } else withSecurityDictionary(query + values) { SecItemAdd(it, null) }
         // Duplicate/add or missing/update is a race/error, never an unconditional overwrite.
         if (status != errSecSuccess) throw AppFailure("SECURE_STORE_KEYCHAIN_WRITE_$status")
     }
+
+    private fun deleteManifest(query: Map<String, Any>) {
+        val status = withSecurityDictionary(query) { SecItemDelete(it) }
+        if (status != errSecSuccess && status != errSecItemNotFound) {
+            throw AppFailure("SECURE_STORE_KEYCHAIN_MIGRATION_$status")
+        }
+    }
+
+    private fun deleteManifestBestEffort(query: Map<String, Any>) {
+        try { deleteManifest(query) } catch (_: Exception) { }
+    }
+
+    private fun infoKeychainAccessGroup(key: String, suffix: String, error: String): String {
+        val value = NSBundle.mainBundle.objectForInfoDictionaryKey(key) as? String
+        if (value.isNullOrBlank() || value.indexOf('$') >= 0 || !value.endsWith(suffix)) {
+            throw AppFailure(error)
+        }
+        return value
+    }
+
+    private fun infoKeychainAccessGroupOrNull(key: String, suffix: String): String? {
+        val value = NSBundle.mainBundle.objectForInfoDictionaryKey(key) as? String
+        return value?.takeIf { it.isNotBlank() && it.indexOf('$') < 0 && it.endsWith(suffix) }
+    }
+
+    private fun legacyPrivateKeychainQueryOrNull(): Map<String, Any>? =
+        infoKeychainAccessGroupOrNull("ZeehoLegacyPrivateKeychainAccessGroup", "io.github.lswlc33.zeehocoui.private")
+            ?.let(::legacyKeychainQuery)
 
     private fun keychainQuery(): Map<String, Any> = mapOf(
         sec(kSecClass) to sec(kSecClassGenericPassword),
         sec(kSecAttrService) to "io.github.lswlc33.zeehocoui.snapshot.v1",
         sec(kSecAttrAccount) to "active-generation",
+        sec(kSecUseAuthenticationUI) to sec(kSecUseAuthenticationUIFail)
+    )
+
+    private fun legacyWidgetKeychainQuery(): Map<String, Any> = legacyKeychainQuery(infoKeychainAccessGroup(
+        "ZeehoWidgetKeychainAccessGroup", "io.github.lswlc33.zeehocoui.widgets", "SECURE_STORE_LEGACY_GROUP"))
+
+    /** Build a query for a legacy explicit access group only. Never use this for active data. */
+    private fun legacyKeychainQuery(accessGroup: String): Map<String, Any> = mapOf(
+        sec(kSecClass) to sec(kSecClassGenericPassword),
+        sec(kSecAttrService) to "io.github.lswlc33.zeehocoui.snapshot.v1",
+        sec(kSecAttrAccount) to "active-generation",
+        sec(kSecAttrAccessGroup) to accessGroup,
         sec(kSecUseAuthenticationUI) to sec(kSecUseAuthenticationUIFail)
     )
 

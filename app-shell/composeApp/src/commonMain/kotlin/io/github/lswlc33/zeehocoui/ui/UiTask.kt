@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.runtime.*
 import io.github.lswlc33.zeehocoui.data.AppFailure
+import io.github.lswlc33.zeehocoui.data.AppReply
 import io.github.lswlc33.zeehocoui.data.safeStorageDiagnostic
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.BasicComponent
@@ -75,12 +76,17 @@ internal fun errorResource(code: String): StringResource = when {
 }
 
 @Composable
-internal fun OperationNotice(error: String, modifier: Modifier = Modifier) {
+internal fun OperationNotice(error: String, modifier: Modifier = Modifier, replies: Map<String, AppReply> = emptyMap()) {
     if (error.isNotEmpty()) {
         Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            val diagnostic = safeStorageDiagnostic(error)
-            CardListGroup { item { BasicComponent(title = stringResource(errorResource(error)),
-                summary = diagnostic?.let { stringResource(Res.string.ios_storage_diagnostic, it) }) } }
+            val storageDiagnostic = safeStorageDiagnostic(error)
+            val refreshDiagnostic = safeRefreshDiagnostic(error, replies)
+            val title = if (refreshDiagnostic != null && errorResource(error) == Res.string.ios_error_generic) {
+                if (replies.values.any { it.ok }) Res.string.ios_refresh_partial_failure else Res.string.ios_refresh_failure
+            } else errorResource(error)
+            val summary = storageDiagnostic?.let { stringResource(Res.string.ios_storage_diagnostic, it) }
+                ?: refreshDiagnostic?.let { stringResource(Res.string.ios_request_diagnostic, it) }
+            CardListGroup { item { BasicComponent(title = stringResource(title), summary = summary) } }
         }
     }
 }

@@ -51,3 +51,37 @@ fun CouiOverlayDialog(
         )
     }
 }
+
+/** Keep composed in the page overlays slot until the native exit animation finishes. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun CouiBottomSheet(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    onDismissFinished: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
+    val scroll = rememberScrollState()
+    CouiOverlayLifetime {
+        io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet(
+            show = show,
+            modifier = modifier,
+            title = title,
+            onDismissRequest = onDismiss,
+            onDismissFinished = onDismissFinished,
+            showDragHandle = true,
+            dismissOnClickOutside = true,
+            draggable = true,
+            enablePullUp = true,
+            enableNestedScroll = true,
+            backgroundModifier = blur?.backgroundModifier ?: Modifier,
+            backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.BottomSheetDefaults.backgroundColor(),
+            materialStroke = blur != null,
+        ) {
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 36.dp)) { content() }
+        }
+    }
+}
