@@ -1,13 +1,19 @@
 # iOS 系统能力接线审计
 
-审计日期：2026-12-04。范围为 Shared、Widgets、宿主 SystemSurfacesBridge 与 common surfaces 的实际调用链，并补查相关 entitlement、Keychain 和后台能力。本轮同时完成了采样白名单、Keychain 私有组迁移、ActivityKit 结果记录、Widget 命令集和 CarPlay 握手的源码修正；所有变更仍未提交、推送或发布，工作区原有未提交修改保留。
+审计日期：2026-12-04。范围为 Shared、Widgets、宿主 SystemSurfacesBridge 与 common surfaces 的实际调用链，并补查相关 entitlement、Keychain 和后台能力。本轮排障将主 App 活动清单改回 bundle 默认 Keychain 组，以避免签名 profile 未授予自定义 private 组时触发 -34018；旧 private/widgets 显式组只作为迁移来源。采样白名单、ActivityKit 结果记录、Widget 命令集和 CarPlay 握手的既有修正也一并核对。当前工作区变更尚未提交、推送或发布。
 
-结论：目前是“前台宿主发布快照和 Live Activity + Widget 经单独授权独立拉取 + 命令邮箱回前台确认”的实现，不能解释为后台持续监控。当前已完成 ActivityKit 结果的私有记录、宿主私有 Keychain 组隔离与旧组迁移、Widget 直报测量/充电三态解析、可执行命令集收紧和 CarPlay 握手失败闭环；仍有限制：Kotlin 没有异步 ActivityKit 状态查询，Widget 刷新不会直接维护既有 Live Activity，服务端车辆测量时间尚未核实，仍需 Mac、签名设备和真实车辆验收。
+结论：目前是“前台宿主发布快照和 Live Activity + Widget 经单独授权独立拉取 + 命令邮箱回前台确认”的实现，不能解释为后台持续监控。当前已完成 ActivityKit 结果记录、主 App 默认 Keychain 组读取与旧显式组迁移、Widget 直报测量/充电三态解析、可执行命令集收紧和 CarPlay 握手失败闭环；旧 custom private 组不再是活动清单的签名要求。仍有限制：Kotlin 没有异步 ActivityKit 状态查询，Widget 刷新不会直接维护既有 Live Activity，服务端车辆测量时间尚未核实，默认组与旧数据迁移仍需 Mac、签名设备和真实车辆验收。
 
 ## 审计边界与已运行检查
 
 - 已读仓库与文档入口、构建指南、相关源码和调用者；核对 Xcode target membership、配置、entitlement、privacy manifest 与静态契约。
-- `node test/coui-ios-source-contract.mjs` 成功，退出码 0：291 个 Xcode objects、shared scheme、plist/privacy、bridge、189 个双语 key、source imports、direct composite routes 与 fail-closed Mac scripts。
+- `node test/coui-ios-source-contract.mjs` 成功，退出码 0：291 个 Xcode objects、shared scheme、plist/privacy、bridge、210 个双语 key、Home 首次预览路由及副作用门禁、source imports、direct composite routes 与 fail-closed Mac scripts。
+
+## iOS 首屏与诊断入口
+
+[ZeehoCouiApp.kt](../../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ZeehoCouiApp.kt) 的 `rememberAppBackStack()` 以 `AppRoute.Home` 创建初始栈，iOS [MainViewController.kt](../../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/MainViewController.kt) 只为宿主传入 `iosDiagnosticsEnabled = true`。因此 iOS 启动进入共享 COUI Home，诊断页不会成为默认入口。账号尚未加载时 Home 只显示加载/错误重试状态；当 `accountsLoaded && accounts.isEmpty()` 时，Home 显示与 Android FirstRun 布局对齐的 UI-only 只读车辆预览，并保留添加账号与 Settings 入口。预览固定值只存在于当前 UI，不写入 AppState 或 Keychain，不发车辆网络请求、不触发刷新、不允许控制，也不展示位置、历史或真实车辆选择器。添加账号进入 Accounts，真实账号仍可从车辆选择、车辆设置和 Profile 进入既有 Accounts、AddToken、Vehicles、Settings 等页面；真实账号但没有真实车辆时仍显示空状态，不创建持久化或网络上的演示车辆。
+
+Home 顶栏保留设置按钮；仅 iOS 在同一顶栏增加 Info 按钮，进入 `AppRoute.IosDiagnostics`。诊断页是只读页面，只展示账号/车辆是否加载和 `safeStorageDiagnostic`、`safeRefreshDiagnostic` 的白名单摘要，不展示 Token、VIN、原始响应或异常文本。Android/其他调用方使用默认 `false`，不会显示该入口。以上是源码路由保证，仍需 Mac、签名安装和 iPhone 验收实际页面与钥匙串行为。
 - 这只是 Linux 静态检查。没有 Xcode/Swift/Kotlin Native 编译、签名后的 entitlement 检查、安装包 metadata 检查、真实 Apple 账号、iPhone、车辆或服务端验证。文中“已接线”只表示读到真实代码路径，不等于平台/厂商验收通过。
 - 不把注释中的 BackgroundRunner、30 天续期、App Group 动态推导当作已实现能力：本次未找到对应调度/续期调用，当前 App Group 是固定常量。
 
@@ -26,11 +32,11 @@ common snapshot 目前只产生 vehicle 数据：[SystemSurfacesController.kt:22
 
 ## 必须先修的缺口
 
-### 已修复：宿主私有 Keychain 清单显式隔离
+### 已修复：主 App 默认 Keychain 组与旧组迁移
 
-宿主现在在 [App.entitlements:8](../../ios-shell/Entitlements/App.entitlements#L8) 显式声明 widgets 共享组和 private 组；[KeychainAppStore.kt:207](../../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/KeychainAppStore.kt#L207) 的主查询设置 `kSecAttrAccessGroup`，并从 `ZeehoPrivateKeychainAccessGroup` 读取已由 Xcode 展开的组值。宿主私有清单不再依赖默认组，Widget 仍只得到其专用共享组；这段源码结论还不能替代签名产物核验。
+主 App 的活动清单查询 [KeychainAppStore.kt:233](../../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/KeychainAppStore.kt#L233) 不再设置 `kSecAttrAccessGroup`，因此使用 bundle 自带的默认 Keychain 组，不要求 profile 额外授予自定义 private 组。App entitlement 仍保留 Widget 使用的显式共享组；主 App 的 `ZeehoLegacyPrivateKeychainAccessGroup` 只保存旧版本组的可选迁移信息，旧 `ZeehoPrivateKeychainAccessGroup` 活动键已移除。这个源码配置仍不能替代签名产物核验。
 
-[KeychainAppStore.kt:154](../../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/KeychainAppStore.kt#L154) 迁移时先读取旧 widgets 组，写入 private 组并逐字节读回验证，验证成功后才删除旧条目；`SecItemAdd` 失败时不会清理并发写入者的条目。缺失或损坏清单仍 fail closed，不当作空首装。仍需在已签名设备上核验 entitlement、Keychain 归属、旧版本迁移及扩展不可枚举 private 组；不要改坏现有签名身份，也不要删除 Widget credential 使用的共享组。
+[KeychainAppStore.kt:156](../../app-shell/composeApp/src/iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/KeychainAppStore.kt#L156) 先读默认组，再尝试旧 private/widgets 组；迁移时写入默认组、逐字节读回验证，验证成功后才删除源条目。若旧 private 组因当前 profile 不可读而返回 -34018，会跳过该过时来源继续检查 Widget 组；`SecItemAdd` 失败时不会清理并发写入者的条目。缺失或损坏清单仍 fail closed，不当作空首装。仍需在已签名设备上核验默认组归属、旧版本迁移和 Widget 扩展不可读主 App 清单；不要删除 Widget credential 使用的共享组。
 
 官方依据：[Sharing access to keychain items among a collection of apps](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps.md)。
 
@@ -113,7 +119,7 @@ Apple 官方 [Displaying live data with Live Activities](https://developer.apple
 
 ## 下一批最小实施顺序与验收
 
-1. **本轮源码修正已完成，等待平台验收**：宿主私有 Keychain 组隔离及迁移、Swift 充电未知枚举和直报白名单已落地；仍需验收旧数据迁移失败不丢账号、撤权/同车换 token/晚到请求、签名后扩展不可读 private 组和过期云样本的显示语义。
+1. **本轮源码修正已完成，等待平台验收**：主 App 默认 Keychain 组读取、旧 private/widgets 来源迁移、Swift 充电未知枚举和直报白名单已落地；仍需验收旧数据迁移失败不丢账号、-34018 不再阻断首屏、撤权/同车换 token/晚到请求、签名后扩展不可读主 App 清单和过期云样本的显示语义。
 2. **补齐跨层 ActivityKit 查询并验收**：私有状态记录已区分排队、失败、启动、更新和结束；仍需把真实结果以安全方式呈现给 Kotlin，验证前台 refresh、charging=false、未知/过期、切车/账号/关闭能力、多活动、并发代次、4 KB 内容限额与 iOS 16.1/16.2 差异。
 3. **验证命令与快捷指令接线**：动作集已只保留真实实现并与 common 对齐；仍需核验 host/extension source membership、全页可见确认、车辆 AppShortcutsProvider、真实 metadata 构建和中英文 Shortcuts 发现。验收重复/过期/错 owner 不发送，确认后最多一次，发送后超时显示未知。
 4. **再评估系统允许的后台更新**：只在真实执行机会更新/结束已有活动；若要远端 APNs，另行定义服务端与授权方案。Widget cadence 和自动启动均不承诺常驻；禁止新加虚假定位/静音音频。同步清理既有静音保活依赖，真实 CarPlay 音频功能另验。

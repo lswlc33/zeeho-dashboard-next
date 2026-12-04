@@ -25,33 +25,32 @@ import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import org.jetbrains.compose.resources.stringResource
 
-/** Same card rhythm and readout hierarchy as Android Home; no synthetic vehicle data. */
+/** Same card rhythm and readout hierarchy as Android Home; input may be real or UI-only preview data. */
 @Composable
-internal fun HomeVehicleHero(state: AppState, modifier: Modifier = Modifier) {
+internal fun HomeVehicleHero(display: HomeVehicleDisplay, modifier: Modifier = Modifier) {
     val colors = COUITheme.colorScheme
     // Failed replies must not reappear as a successful online / lock / charge state.
-    val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
-    val online = when (home?.text("onlineStatus")?.lowercase()) {
+    val online = when (display.onlineStatus?.lowercase()) {
         "1", "true", "online" -> Res.string.parity_online
         "0", "false", "offline" -> Res.string.parity_offline
         else -> Res.string.parity_online_unknown
     }
-    val charge = when (home?.text("chargeState")) {
+    val charge = when (display.chargeState) {
         "1" -> Res.string.parity_charging
         "0", "2" -> Res.string.parity_not_charging
         else -> Res.string.parity_charge_unknown
     }
-    val lock = when (home?.text("headLock", "headLockState")?.lowercase()) {
+    val lock = when (display.headLock?.lowercase()) {
         "1", "true" -> Res.string.parity_lock_on
         "0", "false" -> Res.string.parity_lock_off
         else -> Res.string.parity_lock_unknown
     }
-    val seat = when (home?.text("seatLockState", "seatLock")?.lowercase()) {
+    val seat = when (display.seatLock?.lowercase()) {
         "1", "true" -> Res.string.parity_seat_locked
         "0", "false" -> Res.string.parity_seat_open
         else -> Res.string.parity_seat_unknown
     }
-    val soc = state.status?.soc?.takeIf { it.isFinite() && it in 0.0..100.0 }
+    val soc = display.soc?.takeIf { it.isFinite() && it in 0.0..100.0 }
     Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -66,13 +65,13 @@ internal fun HomeVehicleHero(state: AppState, modifier: Modifier = Modifier) {
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 HomeReading(stringResource(Res.string.ios_soc), reading(soc, "%"), Modifier.weight(1f), prominent = true)
-                HomeReading(stringResource(Res.string.ios_voltage), reading(state.status?.voltage, " V"), Modifier.weight(1f))
+                HomeReading(stringResource(Res.string.ios_voltage), reading(display.voltage, " V"), Modifier.weight(1f))
             }
             // Missing SOC is not a zero-valued progress bar.
             if (soc != null) LinearProgressIndicator(progress = (soc / 100.0).toFloat(), modifier = Modifier.fillMaxWidth(), height = 6.dp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                HomeReading(stringResource(Res.string.parity_total_mileage), reading(state.status?.mileageKm, " km"), Modifier.weight(1f))
-                HomeReading(stringResource(Res.string.ios_temperature), reading(state.status?.temperatureC, " °C"), Modifier.weight(1f))
+                HomeReading(stringResource(Res.string.parity_total_mileage), reading(display.mileageKm, " km"), Modifier.weight(1f))
+                HomeReading(stringResource(Res.string.ios_temperature), reading(display.temperatureC, " °C"), Modifier.weight(1f))
             }
             Text(stringResource(Res.string.parity_image_unavailable), style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary)
         }

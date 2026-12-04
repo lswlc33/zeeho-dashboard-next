@@ -147,30 +147,46 @@ class KeychainAppStore : SecureAppStore {
     }
 
     /**
-     * Migrate only the old default-group item. The old item is deleted after the new
-     * private-group item has been added and read back byte-for-byte. Any failure keeps
-     * the legacy item and fails closed; it can never look like a new empty install.
+     * Keep the active manifest in the app's implicit default Keychain group. That group is
+     * owned by this bundle and does not need an extra keychain-access-groups entitlement;
+     * requiring a custom group here made a valid re-signed app fail with errSecMissingEntitlement.
+     * Older builds used either the temporary private group or the widgets group. They are read
+     * only as migration sources, then copied and verified in the default group before deletion.
      */
     private fun readManifestOrMigrate(): Manifest? {
         readManifest()?.let { return it }
-        val legacy = readManifest(legacyKeychainQuery()) ?: return null
+        migrateLegacyManifest(legacyPrivateKeychainQueryOrNull())?.let { return it }
+        return migrateLegacyManifest(legacyWidgetKeychainQuery())
+    }
+
+    private fun migrateLegacyManifest(query: Map<String, Any>?): Manifest? {
+        if (query == null) return null
+        val legacy = try {
+            readManifest(query)
+        } catch (failure: AppFailure) {
+            // A previous private-group item may be present while the current signing profile
+            // does not grant that obsolete group. It cannot be read or migrated in this build;
+            // continue with the default group instead of blocking the first screen with -34018.
+            if (failure.code == "SECURE_STORE_KEYCHAIN_READ_-34018") return null
+            throw failure
+        } ?: return null
         val bytes = legacy.encode()
-        var privateItemAdded = false
+        var targetItemAdded = false
         var verified = false
         try {
             commitManifest(bytes, replacing = false, query = keychainQuery())
-            privateItemAdded = true
+            targetItemAdded = true
             val migrated = readManifest(keychainQuery())
             if (migrated == null || !migrated.encode().contentEquals(bytes)) {
                 throw AppFailure("SECURE_STORE_MIGRATION_VERIFY")
             }
             verified = true
-            deleteManifest(legacyKeychainQuery())
+            deleteManifest(query)
             return migrated
         } finally {
             // Only remove an item this migration successfully added. A duplicate/add
             // failure may refer to another writer's item and must never be deleted.
-            if (privateItemAdded && !verified) deleteManifestBestEffort(keychainQuery())
+            if (targetItemAdded && !verified) deleteManifestBestEffort(keychainQuery())
             bytes.fill(0)
             legacy.clear()
         }
@@ -205,24 +221,31 @@ class KeychainAppStore : SecureAppStore {
         return value
     }
 
-    private fun privateKeychainAccessGroup(): String = infoKeychainAccessGroup(
-        "ZeehoPrivateKeychainAccessGroup", "io.github.lswlc33.zeehocoui.private", "SECURE_STORE_KEYCHAIN_GROUP")
+    private fun infoKeychainAccessGroupOrNull(key: String, suffix: String): String? {
+        val value = NSBundle.mainBundle.objectForInfoDictionaryKey(key) as? String
+        return value?.takeIf { it.isNotBlank() && it.indexOf('$') < 0 && it.endsWith(suffix) }
+    }
+
+    private fun legacyPrivateKeychainQueryOrNull(): Map<String, Any>? =
+        infoKeychainAccessGroupOrNull("ZeehoLegacyPrivateKeychainAccessGroup", "io.github.lswlc33.zeehocoui.private")
+            ?.let(::legacyKeychainQuery)
 
     private fun keychainQuery(): Map<String, Any> = mapOf(
         sec(kSecClass) to sec(kSecClassGenericPassword),
         sec(kSecAttrService) to "io.github.lswlc33.zeehocoui.snapshot.v1",
         sec(kSecAttrAccount) to "active-generation",
-        sec(kSecAttrAccessGroup) to privateKeychainAccessGroup(),
         sec(kSecUseAuthenticationUI) to sec(kSecUseAuthenticationUIFail)
     )
 
-    /** The pre-isolation item was in the old widgets default group. */
-    private fun legacyKeychainQuery(): Map<String, Any> = mapOf(
+    private fun legacyWidgetKeychainQuery(): Map<String, Any> = legacyKeychainQuery(infoKeychainAccessGroup(
+        "ZeehoWidgetKeychainAccessGroup", "io.github.lswlc33.zeehocoui.widgets", "SECURE_STORE_LEGACY_GROUP"))
+
+    /** Build a query for a legacy explicit access group only. Never use this for active data. */
+    private fun legacyKeychainQuery(accessGroup: String): Map<String, Any> = mapOf(
         sec(kSecClass) to sec(kSecClassGenericPassword),
         sec(kSecAttrService) to "io.github.lswlc33.zeehocoui.snapshot.v1",
         sec(kSecAttrAccount) to "active-generation",
-        sec(kSecAttrAccessGroup) to infoKeychainAccessGroup(
-            "ZeehoWidgetKeychainAccessGroup", "io.github.lswlc33.zeehocoui.widgets", "SECURE_STORE_LEGACY_GROUP"),
+        sec(kSecAttrAccessGroup) to accessGroup,
         sec(kSecUseAuthenticationUI) to sec(kSecUseAuthenticationUIFail)
     )
 

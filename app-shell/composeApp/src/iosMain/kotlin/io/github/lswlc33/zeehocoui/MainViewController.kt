@@ -50,7 +50,8 @@ private fun createMainViewController(
             surfaces?.start(scope)
             onDispose { surfaces?.stop(); transport.close(); client.close() }
         }
-        ZeehoCouiApp(repository, files, surfaces = surfaces, openCarPlay = carPlay?.let { it::openCarPlay })
+        ZeehoCouiApp(repository, files, surfaces = surfaces, openCarPlay = carPlay?.let { it::openCarPlay },
+            iosDiagnosticsEnabled = true)
     }
     controller = compose
     return compose
