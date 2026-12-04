@@ -2,6 +2,13 @@ name: Android APK · Release
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner to use (Ubuntu is the manual fallback)
+        type: choice
+        required: true
+        default: windows
+        options: [windows, ubuntu]
 
 permissions:
   contents: write
@@ -11,4 +18,5 @@ jobs:
     uses: ./.github/workflows/build-android.yml
     with:
       publish_release: true
+      runner: ${{ inputs.runner }}
     secrets: inherit
