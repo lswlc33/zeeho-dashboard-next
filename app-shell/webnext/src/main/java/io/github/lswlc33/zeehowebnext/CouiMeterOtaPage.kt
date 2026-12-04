@@ -87,6 +87,13 @@ private val METER_WARN_DARK = MeterWarnPalette(Color(0xFF3F300E), Color(0xFF9E84
 @Composable
 internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier,
                               onOpen: (String) -> Unit = {}) {
+    val state by repository.state.collectAsState()
+    if (ae3MeterModel(state)) {
+        key(state.accountEpoch, state.vehicleEpoch) {
+            CouiAe3MeterPackagePage(repository, state, onBack, modifier)
+        }
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var zip by remember { mutableStateOf<File?>(null) }
@@ -113,7 +120,6 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
     var groupFormed by remember { mutableStateOf(false) }
     var groupOwner by remember { mutableStateOf("") }
     var groupInterface by remember { mutableStateOf("") }
-    val state by repository.state.collectAsState()
     val phoneOtaAvailable = ae5iMeterVehicle(state)
     val hotspot = observeMeterHotspot(context, phoneOtaAvailable && !groupFormed)
     var peerName by remember { mutableStateOf("") }
@@ -626,6 +632,62 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                 negative = DialogButtonBarAction(stringResource(R.string.cmota_stay), onClick = { leaveAsk = false }),
                 positive = DialogButtonBarAction(stringResource(R.string.cmota_leave_ok), recommended = true, onClick = { leaveAsk = false; onBack() }),
             )
+        }
+    }
+}
+
+@Composable
+private fun CouiAe3MeterPackagePage(repository: CouiRepository, state: CouiState, onBack: () -> Unit, modifier: Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val enabled = ae3MeterVehicle(state)
+    val hotspot = observeMeterHotspot(context, enabled, MeterDisplayWire.audioHost(meterVehicleModel(state)))
+    var busy by remember { mutableStateOf(false) }
+    var audioBusy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null || busy || audioBusy || !enabled) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = true
+            result = ""
+            try {
+                result = runInterruptible(Dispatchers.IO) {
+                    val copy = File.createTempFile("ae3-meter-ota-", ".zip", context.cacheDir)
+                    try {
+                        copyCapped(uri, context.contentResolver, copy)
+                        val version = Ae3MeterPackage.verify(copy)
+                        context.getString(R.string.cmota_ae3_verified, version, copy.length())
+                    } finally {
+                        copy.delete()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                result = context.getString(R.string.cmota_ae3_failed)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    CouiPage(title = stringResource(R.string.cmota_ae3_title), onBack = onBack, modifier = modifier) {
+        item {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                CardListGroup {
+                    item { BasicComponent(summary = stringResource(R.string.cmota_ae3_hint)) }
+                    item { ArrowPreference(title = stringResource(R.string.cmota_pick),
+                        enabled = enabled && !busy && !audioBusy, onClick = { picker.launch("*/*") }) }
+                    if (busy || result.isNotEmpty()) item {
+                        BasicComponent(summary = if (busy) stringResource(R.string.cmota_phase_verify) else result)
+                    }
+                }
+            }
+        }
+        if (enabled) item(key = "ae3_audio") {
+            key(hotspot) {
+                CouiAe5iMeterControls(repository, state, "", "", hotspot,
+                    enabled = !busy && hotspot != null, autoRead = false, onBusy = { audioBusy = it }, audioOnly = true)
+            }
         }
     }
 }

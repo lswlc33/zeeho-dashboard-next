@@ -9,4 +9,16 @@
     <string name="fwc_unknown">The service returned no definite result. Try again later.</string>
     <string name="fwc_failed">Could not check for updates. Try again later.</string>
     <string name="fwc_advanced">OTA push settings</string>
+    <string name="fwc_catalog">Open vehicle firmware list</string>
+    <string name="fwc_cloud_info">Cloud firmware information</string>
+    <string name="fwc_info_failed">Could not read instrument OTA information.</string>
+    <string name="fwc_info_missing">The service returned no instrument OTA task.</string>
+    <string name="fwc_cloud_version">Cloud-recorded version: %1$s</string>
+    <string name="fwc_target_version">Server target version: %1$s</string>
+    <string name="fwc_upgrade_status">Server upgrade status: %1$s</string>
+    <string name="fwc_instrument_package">Instrument OTA package: %1$s%2$s</string>
+    <string name="fwc_official_package">Official OTA content package: %1$s%2$s</string>
+    <string name="fwc_no_official_packages">Official OTA content returned no package details. This does not mean the vehicle is up to date.</string>
+    <string name="fwc_content_failed">Could not read official OTA content.</string>
+    <string name="fwc_package_scope">Official content may cover other components. Verify applicability separately.</string>
 </resources>

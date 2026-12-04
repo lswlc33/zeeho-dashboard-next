@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehowebnext
 
 import org.json.JSONObject
+import java.util.Locale
 
 /** 只含设置读取证据；失败不会被补成 false、0 或伪造选项。 */
 internal data class VehicleSettingsSnapshot(
@@ -276,7 +277,9 @@ internal object CouiVehicleSettingResolver {
         fun visibleEntry(definition: VehicleEntryDefinition): ResolvedVehicleEntry? {
             if (definition.visibilityRule == VehicleVisibilityRule.MeterBattery &&
                 (!snapshot.meterBatteryConfirmed || context.demo || context.shared ||
-                    !context.model.trim().equals("AE5I", ignoreCase = true))) return null
+                    !context.model.filterNot(Char::isWhitespace).uppercase(Locale.ROOT).let {
+                        it in setOf("AE5I", "AE3", "AE3PRO", "AE3I", "AE3IPRO")
+                    })) return null
             val row = entry(definition)
             val available = if (availabilityContext == context) row else entry(definition, availabilityContext)
             // 用户规则（2026-12-03）：车型/能力表的「支持不支持」只能让行灰显，永远不许直接删行；

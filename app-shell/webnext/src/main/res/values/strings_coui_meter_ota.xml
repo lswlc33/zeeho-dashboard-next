@@ -56,4 +56,9 @@
     <string name="cmota_phone_vehicle_changed">仪表归属或车型已变化，请重新确认</string>
     <string name="cmota_phone_confirmed">仪表已通过校验，已发送安装确认。请保持供电，并在重启后核对版本。</string>
     <string name="cmota_phone_pending">升级请求已发出，结果未知。请保持供电并检查仪表状态。</string>
+    <string name="cmota_ae3_title">AE3 系列本地 OTA</string>
+    <string name="cmota_ae3_hint">选择仪表原厂 DASH.zip 校验格式与完整性。当前仅提供选包校验。</string>
+    <string name="cmota_ae3_verified">格式和完整性校验通过。包内版本 %1$s · %2$d 字节</string>
+    <string name="cmota_ae3_failed">校验失败。请检查 T507 镜像、模块清单和校验值。</string>
+    <string name="cmota_ae3_audio_detect">检测音效与自定义按键</string>
 </resources>

@@ -387,7 +387,7 @@ fun CouiMediaFeaturePage(
                             onClick = onOpenMarket,
                         )
                     }
-                    if (ae5iMeterVehicle(state)) item {
+                    if (ae5iMeterVehicle(state) || ae3MeterVehicle(state)) item {
                         ArrowPreference(
                             title = stringResource(R.string.ae5i_audio_send),
                             summary = stringResource(R.string.ae5i_connect),

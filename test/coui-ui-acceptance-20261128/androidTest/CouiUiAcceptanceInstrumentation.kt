@@ -196,11 +196,16 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
 
     private fun checkFirmware(activity: CouiUiAcceptanceActivity, expected: Int, name: String) {
         requireText(s(R.string.fwc_hint))
-        check(activity.fixtureRequests.none { it == "ota_check_version" }) { "Firmware read was automatic" }
+        val firmwareEndpoints = setOf("ota_info", "ota_content", "ota_check_version")
+        check(activity.fixtureRequests.none { it in firmwareEndpoints }) { "Firmware read was automatic" }
         capture(name + "-idle")
         click(s(R.string.fwc_check))
         requireText(s(expected))
-        check(activity.fixtureRequests.count { it == "ota_check_version" } == 1)
+        check(firmwareEndpoints.all { endpoint -> activity.fixtureRequests.count { it == endpoint } == 1 })
+        check(activity.firmwareTargets.single() == "SW.1.03.91")
+        requireText("fixture-meter.bin")
+        requireText("fixture-official.bin")
+        check(allTexts().none { it.contains("fixture-secret") }) { "Signed package URL was displayed" }
         capture(name + "-result")
     }
 
