@@ -229,12 +229,99 @@ final class InductiveKeyTelemetry {
      * 原始字段不是合法 JSON（温度没有键），但必须完整匹配两条记录：不能扫描所有数字，
      * 否则标识或高温会被误当成第二个胎压，也不能把缺失的后轮压缩到前轮位置。
      * 用户已确认两条记录按出现顺序为前轮、后轮；胎压单位仍保留未校准状态。
+     *
+     * 解析器手写，不使用 java.util.regex：这条含花括号的长模式在部分 Android libcore 上会在
+     * static 初始化时抛 PatternSyntaxException（桌面 JDK 反而接受），进而变成
+     * ExceptionInInitializerError；它不是 RuntimeException，会穿透 BLE 通知回调直接杀进程。
+     * 语法与原来那条模式等价：整体匹配、空白只认 ASCII 的 \s、数字只认 ASCII 数字。
      */
-    private static final String TIRE_NUMBER = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
-    private static final java.util.regex.Pattern TIRE_RECORD = java.util.regex.Pattern.compile(
-            "\\A\\s*\\{\\s*\"([A-Za-z0-9:._-]+)\"\\s*:\\s*(" + TIRE_NUMBER
-                    + ")\\s*,\\s*(" + TIRE_NUMBER + ")\\s*,\\s*\"([A-Za-z0-9:._-]+)\""
-                    + "\\s*:\\s*(" + TIRE_NUMBER + ")\\s*,\\s*(" + TIRE_NUMBER + ")\\s*}\\s*\\z");
+    private static final class TireCursor {
+        private final String text;
+        private int at;
+
+        TireCursor(String text) { this.text = text; }
+
+        /** java 默认 \s = [ \t\n\x0B\f\r]；不用 Character.isWhitespace，避免放宽输入。 */
+        private boolean space() {
+            if (at >= text.length()) return false;
+            char c = text.charAt(at);
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r') { at++; return true; }
+            return false;
+        }
+
+        private static boolean digit(char c) { return c >= '0' && c <= '9'; }
+
+        private static boolean identifier(char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || digit(c)
+                    || c == ':' || c == '.' || c == '_' || c == '-';
+        }
+
+        private void whitespace() { while (space()) { } }
+
+        boolean atEnd() { whitespace(); return at == text.length(); }
+
+        boolean symbol(char expected) {
+            whitespace();
+            if (at < text.length() && text.charAt(at) == expected) { at++; return true; }
+            return false;
+        }
+
+        String identifier() {
+            whitespace();
+            if (at >= text.length() || text.charAt(at) != '"') return null;
+            at++;
+            int start = at;
+            while (at < text.length() && identifier(text.charAt(at))) at++;
+            if (at == start || at >= text.length() || text.charAt(at) != '"') return null;
+            String value = text.substring(start, at);
+            at++;
+            return value;
+        }
+
+        /** [+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?；不匹配返回 null 且不消耗输入。 */
+        String number() {
+            whitespace();
+            int start = at;
+            if (at < text.length() && (text.charAt(at) == '+' || text.charAt(at) == '-')) at++;
+            int integer = 0, fraction = 0;
+            while (at < text.length() && digit(text.charAt(at))) { at++; integer++; }
+            if (at < text.length() && text.charAt(at) == '.') {
+                at++;
+                while (at < text.length() && digit(text.charAt(at))) { at++; fraction++; }
+            }
+            if (integer == 0 && fraction == 0) { at = start; return null; }
+            if (at < text.length() && (text.charAt(at) == 'e' || text.charAt(at) == 'E')) {
+                int mark = at;
+                at++;
+                if (at < text.length() && (text.charAt(at) == '+' || text.charAt(at) == '-')) at++;
+                int exponent = 0;
+                while (at < text.length() && digit(text.charAt(at))) { at++; exponent++; }
+                // 指数必须至少一位；否则退回，让后续分隔符判断把整条记录判为非形状。
+                if (exponent == 0) at = mark;
+            }
+            return text.substring(start, at);
+        }
+    }
+
+    /** 完整匹配「{ "id1": kpa1, temp1, "id2": kpa2, temp2 }」，返回 id1,kpa1,temp1,id2,kpa2,temp2。 */
+    private static String[] tireRecord(String text) {
+        TireCursor cursor = new TireCursor(text);
+        String[] record = new String[6];
+        if (!cursor.symbol('{')) return null;
+        if ((record[0] = cursor.identifier()) == null) return null;
+        if (!cursor.symbol(':')) return null;
+        if ((record[1] = cursor.number()) == null) return null;
+        if (!cursor.symbol(',')) return null;
+        if ((record[2] = cursor.number()) == null) return null;
+        if (!cursor.symbol(',')) return null;
+        if ((record[3] = cursor.identifier()) == null) return null;
+        if (!cursor.symbol(':')) return null;
+        if ((record[4] = cursor.number()) == null) return null;
+        if (!cursor.symbol(',')) return null;
+        if ((record[5] = cursor.number()) == null) return null;
+        if (!cursor.symbol('}')) return null;
+        return cursor.atEnd() ? record : null;
+    }
 
     private static void tirePressure(Map<Integer, InductiveKeyCodec.Value> values,
             JSONObject telemetry, JSONObject meta) {
@@ -242,14 +329,14 @@ final class InductiveKeyTelemetry {
         byte[] raw = InductiveKeyCodec.bytes(values, 9);
         if (raw == null || raw.length == 0 || raw.length > 512) { put(meta, "reason", "unverified_shape"); return; }
         String text = new String(raw, java.nio.charset.StandardCharsets.US_ASCII);
-        java.util.regex.Matcher match = TIRE_RECORD.matcher(text);
-        if (!match.matches() || match.group(1).equalsIgnoreCase(match.group(4))) {
+        String[] record = tireRecord(text);
+        if (record == null || record[0].equalsIgnoreCase(record[3])) {
             put(meta, "reason", "unverified_shape"); return;
         }
         double[] readings = new double[4];
-        int[] groups = {2, 3, 5, 6};
+        int[] groups = {1, 2, 4, 5};
         for (int i = 0; i < readings.length; i++) {
-            try { readings[i] = Double.parseDouble(match.group(groups[i])); }
+            try { readings[i] = Double.parseDouble(record[groups[i]]); }
             catch (NumberFormatException invalid) { put(meta, "reason", "unverified_shape"); return; }
             if (!Double.isFinite(readings[i])) { put(meta, "reason", "unverified_shape"); return; }
         }

@@ -103,6 +103,13 @@ data class ExternalReading(
     val chargeState: ExternalChargeState? = null,
 )
 
+/** 外接设备数值的唯一显示精度：正常外设页和孪生仪表共用，避免同源读数出现两种格式。 */
+internal fun externalNumber(value: Double?, decimals: Int, unknown: String): String =
+    value?.takeIf { it.isFinite() }?.let { String.format(Locale.getDefault(), "%." + decimals + "f", it) } ?: unknown
+
+/** 协议压差单位是 V；界面统一按 mV 展示，换算只在这里做一次。 */
+internal fun externalDeltaMillivolts(volts: Double?): Double? = volts?.times(1000.0)
+
 data class ExternalGattProfile(val serviceUuid: String, val writeUuid: String, val notifyUuid: String)
 
 /** 参考麻衣 BMS 的名称/通道事实；不包含设备地址、序列号或配对凭据。 */

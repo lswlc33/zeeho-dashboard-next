@@ -80,6 +80,12 @@ function assertGaugeIntegration(files) {
  const external = blockAfter(page, /if\s*\(externalDevice != null\) item\(key = "external-telemetry"\)\s*\{/, 'External telemetry panel');
  assert.match(external, /GaugeTileGrid\(listOf\(/);
  for (const metric of ['voltage_v', 'current_a', 'power_w', 'temperature_c', 'delta_voltage_v']) assert.ok(external.includes('external("' + metric + '")'), metric + ' comes from external telemetry');
+ assert.match(external, /GaugeTile\(stringResource\(R\.string\.cext_voltage\), externalNumber\(external\("voltage_v"\), 2, externalUnknown\)\)/, 'gauge voltage matches the normal external label and precision');
+ assert.match(external, /GaugeTile\(stringResource\(R\.string\.cext_current\), externalNumber\(external\("current_a"\), 2, externalUnknown\)\)/, 'gauge current matches the normal external label and precision');
+ assert.match(external, /GaugeTile\(stringResource\(R\.string\.cext_power\), externalNumber\(external\("power_w"\), 0, externalUnknown\)\)/, 'gauge power matches the normal external label and precision');
+ assert.match(external, /GaugeTile\(stringResource\(R\.string\.cext_temperature\), externalNumber\(external\("temperature_c"\), 1, externalUnknown\)\)/, 'gauge temperature matches the normal external label and precision');
+ assert.match(external, /GaugeTile\(stringResource\(R\.string\.cext_delta\), externalNumber\(externalDeltaMillivolts\(external\("delta_voltage_v"\)\), 0, externalUnknown\)\)/, 'gauge cell delta uses the normal mV label and integer precision');
+ assert.doesNotMatch(external, /withUnit\(external\("delta_voltage_v"\), "V"\)/, 'gauge cannot render the cell delta as raw volts');
  const topBar = blockAfter(page, /topBarContainer\s*=\s*\{\s*topBar\s*->/, 'Pinned gauge top bar');
  assert.match(topBar, /topBar\(\)[\s\S]*TopTips\(text = topTipMessage, visible = topTipVisible, actionText = topTipAction, onAction = topTipClick,/, 'Connection status and recovery actions are pinned TopTips');
  assert.match(page, /var requested by remember\(identity\) \{ mutableStateOf\(true\) \}/, 'Entry arms automatic connection for the current identity');
@@ -114,6 +120,7 @@ const mutations = [
  ['orphaned settings source', 'ui', 'CouiGaugeSettingsPage(onBack', 'RetiredSettingsPage(onBack'],
  ['missing formula input dialog', 'settings', 'OverlayInputDialog(', 'RetiredInputDialog('],
  ['lost external telemetry feed', 'ui', 'externalDevices.dashboardTelemetryReadings()', 'emptyMap()'],
+ ['external delta rendered as raw volts', 'ui', 'externalDeltaMillivolts(external("delta_voltage_v"))', 'external("delta_voltage_v")'],
  ['orphaned TopTips import', 'ui', 'TopTips(text = topTipMessage', 'RetiredTips(text = topTipMessage'],
  ['manual-only connection rollback', 'ui', 'var requested by remember(identity) { mutableStateOf(true) }', 'var requested by remember(identity) { mutableStateOf(false) }'],
  ['GPS threshold below policy', 'ui', /vehicleSpeed\s*>=\s*45(?:\.0)?(?![\d.])/, 'vehicleSpeed >= 44.9'],

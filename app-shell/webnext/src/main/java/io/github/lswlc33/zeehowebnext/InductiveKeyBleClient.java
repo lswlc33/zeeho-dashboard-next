@@ -597,6 +597,9 @@ final class InductiveKeyBleClient implements AutoCloseable {
                 receive(run, copy);
             } catch (SecurityException denied) { fail(run, "permission_denied"); }
             catch (RuntimeException failed) { fail(run, "gatt_error"); }
+            // 静态初始化失败抛的是 Error（ExceptionInInitializerError/LinkageError），
+            // 不是 RuntimeException；不接住就会杀死这条通知线程并让整个进程崩溃。
+            catch (LinkageError failed) { listenerError(run, "notification"); fail(run, "gatt_error"); }
             finally { Arrays.fill(copy, (byte) 0); }
         }, run, SystemClock.uptimeMillis());
         if (!accepted) {
@@ -624,6 +627,8 @@ final class InductiveKeyBleClient implements AutoCloseable {
                     listener.frame(frame);
                     frames.set(n, null); // 成功交付后 Frame 的所有权归 Manager。
                 } catch (RuntimeException failed) { listenerError(run, "frame"); }
+                // 同理：解码器类初始化失败属于 Error，只捕 RuntimeException 会漏掉。
+                catch (LinkageError failed) { listenerError(run, "frame"); }
             }
         } finally {
             for (InductiveKeyCodec.Frame frame : frames) if (frame != null) Arrays.fill(frame.payload, (byte) 0);

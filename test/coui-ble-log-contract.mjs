@@ -46,6 +46,10 @@ assert.ok(cloud.includes('if (pairRequestOnly)') && cloud.includes('else query(t
 assert.ok(manager.includes('if (command == InductiveKeyCodec.BIND) markPairRequestStarted(ticket)') && ble.includes('listener::pairingRequested'), 'Initiation evidence follows transport/platform acceptance');
 for (const stage of ['protocol_request','protocol_write','protocol_response','response_timeout']) assert.ok(manager.includes('event("' + stage + '"'), 'Handshake event: ' + stage);
 for (const field of ['"newState", newState', '"previous", previous', '"durationMs", elapsed(op.startedAt)']) assert.ok(ble.includes(field), 'BLE receipt metadata: ' + field);
+const notifyGuard = ble.slice(ble.indexOf('boolean accepted = actor.postAtTime('), ble.indexOf('private void receive(Run run, byte[] value)'));
+assert.ok(notifyGuard.includes('catch (LinkageError failed)'), 'BLE notification thread survives a decoder class-initialization failure instead of killing the process');
+const frameGuard = ble.slice(ble.indexOf('for (int n = 0; n < frames.size(); n++)'), ble.indexOf('private Pending begin('));
+assert.ok(frameGuard.includes('catch (LinkageError failed)'), 'Frame delivery catches LinkageError, not only RuntimeException');
 const temp = mkdtempSync(path.join(tmpdir(), 'coui-ble-log-contract-'));
 try {
  const classes = path.join(temp, 'classes'); mkdirSync(classes);

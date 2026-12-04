@@ -217,6 +217,7 @@ fun CouiGaugePage(
         else -> null
     }
     val unknown = stringResource(R.string.cg_unknown)
+    val externalUnknown = stringResource(R.string.cext_unknown_value)
     val format = remember { NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1; isGroupingUsed = false } }
     fun metric(key: String): Double? = CouiGaugePolicy.metric(projection, key, now)
     fun number(value: Double?): String = value?.let { format.format(it) } ?: unknown
@@ -250,8 +251,15 @@ fun CouiGaugePage(
     val tireB = metric("tireKpaB")
     val tireTempA = metric("tireTempCA")
     val tireTempB = metric("tireTempCB")
-    val frontTireText = stringResource(R.string.cg_tire_reading, withUnit(tireA, "kPa"), withUnit(tireTempA, "°C"))
-    val rearTireText = stringResource(R.string.cg_tire_reading, withUnit(tireB, "kPa"), withUnit(tireTempB, "°C"))
+    // 协议解码值是 kPa；界面和首页胎压气泡统一用 bar，固定两位小数。
+    val tireBarFormat = remember { NumberFormat.getNumberInstance().apply {
+        minimumFractionDigits = 2; maximumFractionDigits = 2; isGroupingUsed = false
+    } }
+    fun tireBar(value: Double?): String = value?.takeIf { it.isFinite() }
+        ?.let { "${tireBarFormat.format(it / 100.0)} bar" } ?: unknown
+    fun tireTemperature(value: Double?): String = value?.let { "${number(it)}°C" } ?: unknown
+    val frontTireLabel = stringResource(R.string.cg_tire_label, stringResource(R.string.cg_tire_front), tireTemperature(tireTempA))
+    val rearTireLabel = stringResource(R.string.cg_tire_label, stringResource(R.string.cg_tire_rear), tireTemperature(tireTempB))
     val externalDevice = externalDevices.telemetryDevice
     // Separate panel: never relabel a vehicle BLE value as an external-device reading.
     val externalSnapshot = DashboardTelemetryPolicy.aggregate(
@@ -306,8 +314,8 @@ fun CouiGaugePage(
         item(key = "tires") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp)) {
-                    GaugeTireTile(stringResource(R.string.cg_tire_front), frontTireText, Modifier.weight(1f))
-                    GaugeTireTile(stringResource(R.string.cg_tire_rear), rearTireText, Modifier.weight(1f))
+                    GaugeTireTile(frontTireLabel, tireBar(tireA), Modifier.weight(1f))
+                    GaugeTireTile(rearTireLabel, tireBar(tireB), Modifier.weight(1f))
                 }
             }
         }
@@ -316,11 +324,11 @@ fun CouiGaugePage(
                 Text(externalDevice.name, modifier = Modifier.padding(start = 16.dp, top = 14.dp),
                     style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                 GaugeTileGrid(listOf(
-                    GaugeTile(stringResource(R.string.cg_fused_voltage), withUnit(external("voltage_v"), "V")),
-                    GaugeTile(stringResource(R.string.cg_fused_current), withUnit(external("current_a"), "A")),
-                    GaugeTile(stringResource(R.string.cg_fused_power), power(external("power_w"))),
-                    GaugeTile(stringResource(R.string.cg_fused_temperature), withUnit(external("temperature_c"), "°C")),
-                    GaugeTile(stringResource(R.string.cg_fused_delta_voltage), withUnit(external("delta_voltage_v"), "V")),
+                    GaugeTile(stringResource(R.string.cext_voltage), externalNumber(external("voltage_v"), 2, externalUnknown)),
+                    GaugeTile(stringResource(R.string.cext_current), externalNumber(external("current_a"), 2, externalUnknown)),
+                    GaugeTile(stringResource(R.string.cext_power), externalNumber(external("power_w"), 0, externalUnknown)),
+                    GaugeTile(stringResource(R.string.cext_temperature), externalNumber(external("temperature_c"), 1, externalUnknown)),
+                    GaugeTile(stringResource(R.string.cext_delta), externalNumber(externalDeltaMillivolts(external("delta_voltage_v")), 0, externalUnknown)),
                     GaugeTile(stringResource(R.string.cg_charge_state), stringResource(when (externalCharge) {
                         ExternalChargeState.CHARGING -> R.string.cg_charge_charging
                         ExternalChargeState.DISCHARGING -> R.string.cg_charge_discharging
