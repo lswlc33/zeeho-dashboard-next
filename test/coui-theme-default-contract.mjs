@@ -7,11 +7,15 @@ const names = ['CouiTheme.kt', 'CouiDashboard.kt', 'CouiCastActivity.kt', 'CouiW
   'CouiAccentDropdown.kt', 'CouiHomePage.kt', 'vehicle/settings/ui/CouiVehicleSettingsPage.kt'];
 const texts = Object.fromEntries(await Promise.all(names.map(async name =>
   [name, await readFile(new URL(name, source), 'utf8')])));
-const theme = texts['CouiTheme.kt'];
+const androidTheme = texts['CouiTheme.kt'];
+const sharedTheme = new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/theme/', import.meta.url);
+const theme = (await Promise.all(['CouiTheme.kt', 'CouiThemePreferences.kt'].map(
+  file => readFile(new URL(file, sharedTheme), 'utf8'),
+))).join('\n');
 
 // These are source contracts for Android SharedPreferences/Compose integration, not device UI tests.
 test('first run and removed preferences share the cyan default in every theme entrypoint', () => {
-  assert.match(theme, /internal const val DEFAULT_COUI_ACCENT = "cyan"/);
+  assert.match(theme, /public const val DEFAULT_COUI_ACCENT: String = "cyan"/);
   for (const [name, expectedReads] of [['CouiDashboard.kt', 2], ['CouiCastActivity.kt', 2], ['CouiWelcome.kt', 1]]) {
     const reads = [...texts[name].matchAll(/getString\((?:"accent"|key), DEFAULT_COUI_ACCENT\)\.orEmpty\(\)/g)];
     assert.equal(reads.length, expectedReads, name + ': initial and listener reads must share the default');
@@ -21,7 +25,7 @@ test('first run and removed preferences share the cyan default in every theme en
     assert.match(texts[name], /accentKey: String = DEFAULT_COUI_ACCENT/, name);
   }
   assert.match(texts['CouiAccentDropdown.kt'], /it\.first == accentKey[\s\S]*?\?: DEFAULT_COUI_ACCENT/);
-  assert.match(theme, /else -> accentColor\(DEFAULT_COUI_ACCENT\)/);
+  assert.match(theme, /else -> couiAccentColor\(DEFAULT_COUI_ACCENT\)/);
 });
 
 test('saved preset colors including blue keep their identity and are never overwritten by the default', () => {
@@ -47,11 +51,11 @@ test('cyan uses the existing bilingual preset while light, dark and system palet
   assert.match(en, /<string name="home_accent_cyan">Cyan<\/string>/);
   const keys = text => [...text.matchAll(/name="(home_accent_[a-z]+)"/g)].map(([, key]) => key).sort();
   assert.deepEqual(keys(zh), keys(en));
-  assert.match(theme, /"light" -> ColorSchemeMode\.Light/);
-  assert.match(theme, /"dark" -> ColorSchemeMode\.Dark/);
-  assert.match(theme, /else -> ColorSchemeMode\.System/);
-  assert.match(theme, /if \(accentKey == "monet"\) rememberCouiSystemPalette\(\) else null/);
-  assert.match(theme, /if \(!monetEnabled\)/);
+  assert.match(theme, /CouiThemeMode\.Light -> ColorSchemeMode\.Light/);
+  assert.match(theme, /CouiThemeMode\.Dark -> ColorSchemeMode\.Dark/);
+  assert.match(theme, /CouiThemeMode\.System -> ColorSchemeMode\.System/);
+  assert.match(androidTheme, /if \(accentKey == "monet"\) rememberCouiSystemPalette\(\) else null/);
+  assert.match(theme, /if \(!preferences\.monetEnabled\)/);
   for (const name of ['CouiDashboard.kt', 'CouiCastActivity.kt', 'CouiWelcome.kt']) {
     assert.match(texts[name], /getString\("theme_mode", "system"\)/);
     assert.match(texts[name], /getBoolean\("monet_enabled", false\)/);

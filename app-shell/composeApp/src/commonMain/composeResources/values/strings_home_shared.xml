@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_shared_online">Online</string>
+    <string name="home_shared_offline">Offline</string>
+    <string name="home_shared_unknown">Unknown</string>
+    <string name="home_shared_charging">Charging</string>
+    <string name="home_shared_not_charging">Not charging</string>
+    <string name="home_shared_charge_unknown">Charge unknown</string>
+    <string name="home_shared_seat_locked">Seat locked</string>
+    <string name="home_shared_seat_open">Seat open</string>
+    <string name="home_shared_seat_unknown">Seat unknown</string>
+    <string name="home_shared_locked">Locked</string>
+    <string name="home_shared_unlocked">Unlocked</string>
+    <string name="home_shared_lock_unknown">Lock unknown</string>
+    <string name="home_shared_soc">Charge</string>
+    <string name="home_shared_total_mileage">Total mileage</string>
+    <string name="home_shared_signal">Signal</string>
+    <string name="home_shared_recent_ride">Recent ride</string>
+    <string name="home_shared_today">Today</string>
+    <string name="home_shared_this_month">Month</string>
+    <string name="home_shared_duration">Duration</string>
+    <string name="home_shared_average_speed">Avg speed</string>
+    <string name="home_shared_unit_km">km</string>
+    <string name="home_shared_unit_kmh">km/h</string>
+</resources>

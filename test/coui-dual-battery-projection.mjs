@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const root = new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/', import.meta.url);
-const algorithm = readFileSync(new URL('CouiBatteryAlgorithms.kt', root), 'utf8');
+const algorithm = readFileSync(new URL('../native-shared/src/commonMain/kotlin/io/github/lswlc33/zeehoshared/BatteryAnalysisAlgorithms.kt', import.meta.url), 'utf8');
 const store = readFileSync(new URL('CouiBatteryStore.kt', root), 'utf8');
 const page = readFileSync(new URL('CouiBatteryPage.kt', root), 'utf8');
 const pieces = [...algorithm.matchAll(/append\(\s*"""([\s\S]*?)"""\s*\)/g)].map(m => m[1]);

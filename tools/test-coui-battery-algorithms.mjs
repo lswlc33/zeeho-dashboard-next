@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const sourceDir = new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/', import.meta.url);
-const algorithmUrl = new URL('CouiBatteryAlgorithms.kt', sourceDir);
+const algorithmUrl = new URL('../native-shared/src/commonMain/kotlin/io/github/lswlc33/zeehoshared/BatteryAnalysisAlgorithms.kt', import.meta.url);
 const bridgeUrl = new URL('CouiBatteryStore.kt', sourceDir);
 const kotlin = readFileSync(algorithmUrl, 'utf8');
 const bridge = readFileSync(bridgeUrl, 'utf8');
@@ -35,7 +35,8 @@ function near(actual, expected, label = '', tolerance = 1e-8) {
 const plain = value => JSON.parse(JSON.stringify(value));
 
 // Kotlin raw string 不处理反斜杠；只还原源文件明确使用的字面量美元转义。
-assert.match(kotlin, /\bval\s+couiBatteryAlgorithmSource\s*:\s*String\b/);
+assert.match(kotlin, /\bval\s+batteryAnalysisAlgorithmSource\s*:\s*String\b/);
+assert.match(readFileSync(new URL('CouiBatteryAlgorithms.kt', sourceDir), 'utf8'), /get\(\)\s*=\s*batteryAnalysisAlgorithmSource/);
 const pieces = [...kotlin.matchAll(/\bappend\(\s*"""([\s\S]*?)"""\s*\)/g)].map(match => match[1]);
 assert.ok(pieces.length, '新包没有可提取的 append 三引号算法片段；不得回退执行旧目录算法');
 const dollarEscape = "${'$'}";

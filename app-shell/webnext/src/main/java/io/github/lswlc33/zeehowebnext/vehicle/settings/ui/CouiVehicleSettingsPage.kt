@@ -80,18 +80,6 @@ import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import androidx.compose.foundation.clickable
 
-/**
- * AE7 氛围灯官方选色页的 6×4 固定色板：顺序即色号 1..24，不可按名字重排。
- * 色值来自旧网页版 settings-model.js 的 LIGHT_COLOR_ROWS（车主提供的官方 App 选色页截图取色），
- * 车机只回色号，本地需要同一份色值才能画出对应色块。
- */
-private val LIGHT_PALETTE_HEX = listOf(
-    0xFFFFFFFF, 0xFFEA3323, 0xFFF7D246, 0xFF7EDF42, 0xFF52B5F9, 0xFF7616F6,
-    0xFFD09748, 0xFFF1DDA8, 0xFFFCF350, 0xFFD7F150, 0xFFE4782F, 0xFFDC7882,
-    0xFFEA3386, 0xFFEC5BF8, 0xFFD2F8E9, 0xFFC0E2E3, 0xFF75FBC8, 0xFFBDEBFB,
-    0xFF6BD6FA, 0xFF334BF3, 0xFF1A2167, 0xFFCEABA9, 0xFFAC9DF8, 0xFF6E79ED,
-)
-
 /** 快捷方式组首行的「独立/组合」显示口径（原版 local_ck_mode），按 VIN 存本机、不写车机。 */
 internal object CkModeStore {
     private const val PREFS = "coui_ck_mode"
@@ -233,10 +221,6 @@ fun CouiVehicleSettingsPage(
             } finally { savingMeterBattery = false }
         }
     }
-    // 折叠分组默认全收起：与原网页 viewSettings 一致（展开态只在内存，重进页面回到收起）。
-    // 用 rememberSaveable 存展开的分组名：从「车机壁纸」等子页返回时（根 entry 会离开组合），
-    // 展开状态仍能恢复，不再「一返回就全收起重来一遍」（用户反馈的返回体验差）。
-    var expandedCsv by rememberSaveable(vehicleIdentity) { mutableStateOf("") }
     var showUnavailable by rememberSaveable(vehicleIdentity) { mutableStateOf(false) }
     var unavailableToast by remember(vehicleIdentity) { mutableStateOf<Toast?>(null) }
     DisposableEffect(vehicleIdentity) {
@@ -245,8 +229,6 @@ fun CouiVehicleSettingsPage(
             unavailableToast = null
         }
     }
-    fun isGroupExpanded(name: String): Boolean = expandedCsv.split(',').any { it == name }
-
     val localIdentity = state.tireBandIdentity()
     val sharedVehicle = localIdentity.shared
     val tireService = remember(repository, vehicleIdentity) {
@@ -353,9 +335,8 @@ fun CouiVehicleSettingsPage(
         state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.editable(localIdentity), seatSaving,
         showUnavailable = showUnavailable)
     val settingText: (Int, List<Any>) -> String = { resource, args -> context.getString(resource, *args.toTypedArray()) }
-    val pageModel = CouiVehicleSettingResolver.resolvePage(settingsContext, settingSnapshot(), settingText)
-    val allByGroup = pageModel.groups
-    val orderedGroups = allByGroup.keys.toList()
+    val pageModel = io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingResolver.resolvePage(
+        settingsContext.shared(), settingSnapshot().shared(), settingsText(settingText))
     fun valueOf(spec: VehicleSetting) = CouiVehicleSettingResolver.valueOf(spec, settingSnapshot())
     fun supported(spec: VehicleSetting) = CouiVehicleSettingResolver.supported(spec, settingsContext, settingSnapshot())
     fun validIdentity(write: PendingVehicleWrite) = CouiVehicleWriteGuard.validIdentity(
@@ -408,6 +389,119 @@ fun CouiVehicleSettingsPage(
     // 下拉刷新令牌：isRefreshing 一定能翻转，不会把页面卡在 Refreshing。
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || writing) { reload++ }
 
+    io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage(
+        model = pageModel, stateKey = vehicleIdentity,
+        text = settingsText(settingText), loading = loading || values == null, writingKey = writingKey.takeIf { writing },
+        onOffer = { spec, value -> offer(spec.android(), value) },
+        onEdit = { spec -> editor = spec.android(); editorChoice = null; editorOpen = true }, onOpen = onOpen,
+        groupHeader = { group, title, count, expanded, toggle -> GroupHeaderRow(title, count, expanded, groupIcon(group.android()), toggle) },
+        platformRow = { sharedRow ->
+            if (sharedRow.setting == null || sharedRow.setting?.spec?.let { it.rowKey == "batteryInfo" && lithiumReadings || it.bodyKind in setOf("tire_band", "ck_mode") } == true) {
+                val row = sharedRow.android()
+                                    val definition = row.definition
+                                    val resolved = row.setting
+                                    if (resolved == null) {
+                                        when (definition.id) {
+                                            CouiVehicleSettingCatalog.meterBatteryId -> meterBattery?.let { current ->
+                                                ArrowPreference(title = stringResource(definition.title),
+                                                    summary = if (current.oem()) stringResource(R.string.ae5i_battery_oem)
+                                                        else stringResource(R.string.ae5i_battery_value, current.volts(), current.ampHours()),
+                                                    enabled = row.canOpen && !savingMeterBattery,
+                                                    onClick = { meterBatteryEdit = current })
+                                            }
+                                            "local-seat-visibility" -> {
+                                                val mode = seatVisibility
+                                                ArrowPreference(title = stringResource(definition.title),
+                                                    summary = mode?.let { stringResource(seatVisibilityLabel(it)) },
+                                                    enabled = row.canOpen,
+                                                    onClick = {
+                                                        val receipt = NativeStore.receiptSnapshot()
+                                                        if (mode == null || receipt == null ||
+                                                            repository.state.value.tireBandIdentity() != localIdentity ||
+                                                            !localIdentity.matchesSeatReceipt(receipt)) {
+                                                            status = context.getString(R.string.cv_stale)
+                                                        } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode)
+                                                    })
+                                            }
+                                            "local-controller" -> CouiControllerEntry(supported = row.enabled,
+                                                onOpen = { definition.destination?.let(onOpen) })
+                                            else -> if (definition.id in vehicleEntryBetaIds) {
+                                                VehicleBetaEntry(title = stringResource(definition.title),
+                                                    summary = vehicleEntryHint(definition.id)?.let { stringResource(it) },
+                                                    enabled = row.canOpen,
+                                                    onClick = { definition.destination?.let(onOpen) })
+                                            } else ArrowPreference(title = stringResource(definition.title),
+                                                summary = vehicleEntryHint(definition.id)?.let { stringResource(it) },
+                                                enabled = row.canOpen,
+                                                onClick = { definition.destination?.let(onOpen) })
+                                        }
+                                    } else {
+                                        val spec = resolved.spec
+                                        val raw = resolved.raw
+                                        val usable = resolved.supported
+                                        val issue = resolved.issue
+                                        val descriptor = when {
+                                            spec.bodyKind.startsWith("speed:") -> if (usable) settingValueLabel(spec, raw, context)
+                                                else context.getString(R.string.cvs_speed_not_applicable)
+                                            !resolved.modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)
+                                            else -> settingDescriptor(spec, raw, issue, resolved.explanation, context)
+                                        }
+                                    if (spec.rowKey == "batteryInfo" && lithiumReadings) {
+                                        ArrowPreference(title = stringResource(spec.title), summary = batterySummary,
+                                            enabled = resolved.canOpen, onClick = { batteryInfoSheet = true })
+                                    } else if (spec.bodyKind == "tire_band") {
+                                        // 逐轮配置来自云端传感器接口，不读取旧本地偏好。
+                                        ArrowPreference(
+                                            title = stringResource(spec.title),
+                                            summary = CouiSettingDisplayPolicy.summary(tireSettings?.takeIf { it.identity == localIdentity }?.let {
+                                                tireBandSummary(context, it.settings)
+                                            } ?: context.getString(R.string.ctsp_tire_read_failed),
+                                                issue?.let { context.getString(settingIssueTitle(it)) }, null, controlShowsValue = false),
+                                            enabled = resolved.canOpen,
+                                            onClick = {
+                                                val identity = repository.state.value.tireBandIdentity()
+                                                if (identity != localIdentity) status = context.getString(R.string.cv_stale)
+                                                else {
+                                                    tireBandEdit = null; tireBandError = null; tireBandSheet = true
+                                                    scope.launch { readTireSettings(identity, openEditor = true) }
+                                                }
+                                            },
+                                        )
+                                    } else if (spec.bodyKind == "ck_mode") {
+                                        // 原版 local_ck_mode：独立/组合只是本页显示口径（按 VIN 存本机），
+                                        // 切换不写车机；下面的左/右/组合键行随模式整组显隐。
+                                        OverlayDropdownPreference(
+                                            items = listOf(stringResource(R.string.cv_ck_mode_independent),
+                                                stringResource(R.string.cv_ck_mode_combo)),
+                                            selectedIndex = if (ckModeCombo) 1 else 0,
+                                            title = stringResource(spec.title),
+                                            summary = stringResource(R.string.cv_ck_mode_hint),
+                                            enabled = resolved.canEdit && !ckModeSaving,
+                                            onSelectedIndexChange = select@{ index ->
+                                                val combo = index == 1
+                                                val current = { repository.state.value.tireBandIdentity() == localIdentity }
+                                                if (index !in 0..1 || !resolved.canEdit || ckModeSaving || combo == ckModeCombo || !current()) return@select
+                                                ckModeSaving = true
+                                                scope.launch {
+                                                    try {
+                                                        val saved = CkModeStore.write(context, localIdentity.vin, combo, current)
+                                                        if (!current()) return@launch
+                                                        if (saved) ckModeCombo = combo
+                                                        else status = context.getString(R.string.cv_ck_mode_save_failed)
+                                                    } catch (cancelled: CancellationException) {
+                                                        throw cancelled
+                                                    } catch (_: Exception) {
+                                                        if (current()) status = context.getString(R.string.cv_ck_mode_save_failed)
+                                                    } finally { ckModeSaving = false }
+                                                }
+                                            },
+                                        )
+                                    }
+                                    }
+                true
+            } else false
+        },
+        pageHost = { sharedContent ->
     CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier,
         transparentBackground = onBack == null && LocalRootWallpaper.current,
         snackbarHostState = snackbar.takeIf { appFeedback == null },
@@ -638,254 +732,10 @@ fun CouiVehicleSettingsPage(
                 }
             }
         }
-        // 原网页 viewSettings 的分组是「默认全部收起、点开才展开」的 COUI 折叠组。
-        // 注意这段在 CouiPage 的 LazyListScope 里、不是 Composable 上下文，所以用 context.getString
-        // 取标题（不能用 stringResource），否则编译期就会报 @Composable invocation 错误。
-        val groupTitles = orderedGroups.associateWith { context.getString(it.title) }
-        if (state.vehicle != null) {
-            for (group in orderedGroups) {
-                // 行和分组均来自同一次解析，空分组随灰显行一同隐藏。
-                val list = allByGroup[group].orEmpty()
-                // 原版每组是一个独立圆角行：左边图标 + 标题，右边数字徽标 + 展开箭头。
-                // COUI 的 ExpandableGroupHeader 只有标题/箭头，所以这里用 BasicComponent 的
-                // startAction / endBadgeCount / endIcon 三个槽位自己拼出同样的结构。
-                val groupKey = "group-${group.name}"
-                // 用户要求：分组展开后「分组和设置要连在一起」，不能变成两块独立圆角卡。
-                // 原版 .group-card 就是一张卡：上半 .group-head、下半 .group-body，展开时整卡变高。
-                // 所以这里把头部与内容放进同一个 item、同一张 Card。
-                item(key = groupKey) {
-                    val isExpanded = isGroupExpanded(group.name)
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
-                        cornerRadius = 18.dp,
-                        insideMargin = PaddingValues(0.dp),
-                    ) {
-                        Column {
-                            GroupHeaderRow(
-                                title = groupTitles[group].orEmpty(),
-                                count = if (loading || values == null) null else list.size,
-                                expanded = isExpanded,
-                                icon = groupIcon(group),
-                                onClick = {
-                                    val set = expandedCsv.split(',').filter { it.isNotBlank() }.toMutableSet()
-                                    if (!set.add(group.name)) set.remove(group.name)
-                                    expandedCsv = set.joinToString(",")
-                                },
-                            )
-                            ExpandableGroupContent(expanded = isExpanded) {
-                                CardListGroup {
-                                list.forEach { row -> item(key = row.definition.id) {
-                                    val definition = row.definition
-                                    val resolved = row.setting
-                                    if (resolved == null) {
-                                        when (definition.id) {
-                                            CouiVehicleSettingCatalog.meterBatteryId -> meterBattery?.let { current ->
-                                                ArrowPreference(title = stringResource(definition.title),
-                                                    summary = if (current.oem()) stringResource(R.string.ae5i_battery_oem)
-                                                        else stringResource(R.string.ae5i_battery_value, current.volts(), current.ampHours()),
-                                                    enabled = row.canOpen && !savingMeterBattery,
-                                                    onClick = { meterBatteryEdit = current })
-                                            }
-                                            "local-seat-visibility" -> {
-                                                val mode = seatVisibility
-                                                ArrowPreference(title = stringResource(definition.title),
-                                                    summary = mode?.let { stringResource(seatVisibilityLabel(it)) },
-                                                    enabled = row.canOpen,
-                                                    onClick = {
-                                                        val receipt = NativeStore.receiptSnapshot()
-                                                        if (mode == null || receipt == null ||
-                                                            repository.state.value.tireBandIdentity() != localIdentity ||
-                                                            !localIdentity.matchesSeatReceipt(receipt)) {
-                                                            status = context.getString(R.string.cv_stale)
-                                                        } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode)
-                                                    })
-                                            }
-                                            "local-controller" -> CouiControllerEntry(supported = row.enabled,
-                                                onOpen = { definition.destination?.let(onOpen) })
-                                            else -> if (definition.id in vehicleEntryBetaIds) {
-                                                VehicleBetaEntry(title = stringResource(definition.title),
-                                                    summary = vehicleEntryHint(definition.id)?.let { stringResource(it) },
-                                                    enabled = row.canOpen,
-                                                    onClick = { definition.destination?.let(onOpen) })
-                                            } else ArrowPreference(title = stringResource(definition.title),
-                                                summary = vehicleEntryHint(definition.id)?.let { stringResource(it) },
-                                                enabled = row.canOpen,
-                                                onClick = { definition.destination?.let(onOpen) })
-                                        }
-                                    } else {
-                                        val spec = resolved.spec
-                                        val raw = resolved.raw
-                                        val usable = resolved.supported
-                                        val issue = resolved.issue
-                                        val descriptor = when {
-                                            spec.bodyKind.startsWith("speed:") -> if (usable) settingValueLabel(spec, raw, context)
-                                                else context.getString(R.string.cvs_speed_not_applicable)
-                                            !resolved.modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)
-                                            else -> settingDescriptor(spec, raw, issue, resolved.explanation, context)
-                                        }
-                                    if (spec.rowKey == "batteryInfo" && lithiumReadings) {
-                                        ArrowPreference(title = stringResource(spec.title), summary = batterySummary,
-                                            enabled = resolved.canOpen, onClick = { batteryInfoSheet = true })
-                                    } else if (spec.bodyKind == "tire_band") {
-                                        // 逐轮配置来自云端传感器接口，不读取旧本地偏好。
-                                        ArrowPreference(
-                                            title = stringResource(spec.title),
-                                            summary = CouiSettingDisplayPolicy.summary(tireSettings?.takeIf { it.identity == localIdentity }?.let {
-                                                tireBandSummary(context, it.settings)
-                                            } ?: context.getString(R.string.ctsp_tire_read_failed),
-                                                issue?.let { context.getString(settingIssueTitle(it)) }, null, controlShowsValue = false),
-                                            enabled = resolved.canOpen,
-                                            onClick = {
-                                                val identity = repository.state.value.tireBandIdentity()
-                                                if (identity != localIdentity) status = context.getString(R.string.cv_stale)
-                                                else {
-                                                    tireBandEdit = null; tireBandError = null; tireBandSheet = true
-                                                    scope.launch { readTireSettings(identity, openEditor = true) }
-                                                }
-                                            },
-                                        )
-                                    } else if (spec.bodyKind == "ck_mode") {
-                                        // 原版 local_ck_mode：独立/组合只是本页显示口径（按 VIN 存本机），
-                                        // 切换不写车机；下面的左/右/组合键行随模式整组显隐。
-                                        OverlayDropdownPreference(
-                                            items = listOf(stringResource(R.string.cv_ck_mode_independent),
-                                                stringResource(R.string.cv_ck_mode_combo)),
-                                            selectedIndex = if (ckModeCombo) 1 else 0,
-                                            title = stringResource(spec.title),
-                                            summary = stringResource(R.string.cv_ck_mode_hint),
-                                            enabled = resolved.canEdit && !ckModeSaving,
-                                            onSelectedIndexChange = select@{ index ->
-                                                val combo = index == 1
-                                                val current = { repository.state.value.tireBandIdentity() == localIdentity }
-                                                if (index !in 0..1 || !resolved.canEdit || ckModeSaving || combo == ckModeCombo || !current()) return@select
-                                                ckModeSaving = true
-                                                scope.launch {
-                                                    try {
-                                                        val saved = CkModeStore.write(context, localIdentity.vin, combo, current)
-                                                        if (!current()) return@launch
-                                                        if (saved) ckModeCombo = combo
-                                                        else status = context.getString(R.string.cv_ck_mode_save_failed)
-                                                    } catch (cancelled: CancellationException) {
-                                                        throw cancelled
-                                                    } catch (_: Exception) {
-                                                        if (current()) status = context.getString(R.string.cv_ck_mode_save_failed)
-                                                    } finally { ckModeSaving = false }
-                                                }
-                                            },
-                                        )
-                                    } else if (spec.bodyKind in setOf("share", "nfc")) {
-                                        // 导航由主代理接入对应管理面板，本行不再错误切换 NFC 属性。
-                                        ArrowPreference(
-                                            title = stringResource(spec.title),
-                                            summary = descriptor,
-                                            enabled = resolved.canOpen,
-                                            onClick = { definition.destination?.let(onOpen) },
-                                        )
-                                    } else if (spec.noState || spec.bodyKind == "button_test" || spec.bodyKind.startsWith("speed:")) {
-                                        ArrowPreference(
-                                            title = stringResource(spec.title),
-                                            summary = descriptor,
-                                            enabled = resolved.canOpen,
-                                            onClick = { editor = spec; editorChoice = null; editorOpen = true },
-                                        )
-                                    } else if (spec.noWrite) {
-                                        // 只读行：没有实测到的云端写入指令（或本来就没有写通道）。
-                                        // 只展示当前值 + 「只读」说明，不画一个点不动、也不弹确认框的假控件。
-                                        BasicComponent(
-                                            title = stringResource(spec.title),
-                                            summary = descriptor,
-                                            enabled = usable,
-                                        )
-                                    } else when (spec.control) {
-                                        VehicleControl.Switch -> SwitchLoadingPreference(
-                                            checked = raw == "1",
-                                            onCheckedChange = { checked -> offer(spec, if (checked) "1" else "0") },
-                                            title = stringResource(spec.title),
-                                            // 请求发出 → 回读完成之间显示 COUI 开关的加载态（用户要求）。
-                                            // 判据必须是「正在写的这一项」：writingKey 在 execute() 里被设成 rowKey。
-                                            isLoading = writing && writingKey == spec.rowKey,
-                                            summary = descriptor,
-                                            enabled = resolved.canEdit,
-                                        )
-                                        VehicleControl.Choice -> {
-                                            val knownIndex = spec.options.indexOfFirst { it.first == raw }
-                                            val offset = if (knownIndex < 0) 1 else 0
-                                            val options = (if (offset == 1) listOf(context.getString(R.string.cvp_choose_value)) else emptyList()) +
-                                                spec.options.map { (value, _) -> optionLabel(spec, value, context) }
-                                            OverlayDropdownPreference(items = options, selectedIndex = if (knownIndex < 0) 0 else knownIndex,
-                                                title = stringResource(spec.title), summary = descriptor,
-                                                enabled = resolved.canOpen,
-                                                onSelectedIndexChange = { index -> spec.options.getOrNull(index - offset)?.let { offer(spec, it.first) } })
-                                        }
-                                        VehicleControl.Palette -> {
-                                            // 官方取色版：行尾保留当前色号，点行进 6×4 色板；
-                                            // 写入仍走统一的确认 + 回读链路，选色本身不直接下发。
-                                            ArrowPreference(
-                                                title = stringResource(spec.title),
-                                                summary = descriptor,
-                                                startAction = {
-                                                    val id = raw.toIntOrNull()
-                                                    if (id != null && id in 1..LIGHT_PALETTE_HEX.size) {
-                                                        // 色板色值来自官方截图，是固定样本色，不是自绘 UI 配色。
-                                                        Box(Modifier.size(18.dp).background(
-                                                            Color(LIGHT_PALETTE_HEX[id - 1]), CircleShape))
-                                                    }
-                                                },
-                                                enabled = resolved.canOpen,
-                                                onClick = { editor = spec; editorChoice = null; editorOpen = true },
-                                            )
-                                        }
-                                        VehicleControl.Slider -> {
-                                            val power = spec.bodyKind == "chargePower"
-                                            val current = if (power) spec.options.indexOfFirst { it.first == raw }
-                                                .takeIf { it >= 0 }?.toFloat() else raw.toFloatOrNull()
-                                            var draft by remember(spec.rowKey, raw, spec.options) { mutableStateOf(current ?: spec.range.start) }
-                                            if (current == null || current !in spec.range) BasicComponent(title = stringResource(spec.title), summary = descriptor, enabled = false)
-                                            else SliderPreference(value = draft, onValueChange = { draft = it },
-                                                title = stringResource(spec.title), summary = descriptor,
-                                                valueText = if (power) spec.options.getOrNull(draft.roundToInt())?.first
-                                                    ?.let { settingValueLabel(spec, it, context) }.orEmpty() else "${draft.roundToInt()}%",
-                                                enabled = resolved.canOpen,
-                                                valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
-                                                    val value = if (power) CouiVehicleSettingPolicy.chargePowerWriteValue(
-                                                        draft.roundToInt(), spec.options.mapNotNull { it.first.toIntOrNull() },
-                                                    ) else {
-                                                        val increment = if (spec.key == "soundEffectSetting.soundSize") 10 else 5
-                                                        ((draft / increment).roundToInt() * increment).toString()
-                                                    }
-                                                    if (value != null && value != raw) offer(spec, value)
-                                                    draft = current
-                                                })
-                                        }
-                                        // 值型行（Value）永远只读：没有可点的控件，只把当前值摆在行尾。
-                                        VehicleControl.Value -> BasicComponent(
-                                            title = stringResource(spec.title),
-                                            summary = descriptor,
-                                            enabled = usable,
-                                        )
-                                    }
-                                    }
-                                } }
-                            }
-                                }
-                            }
-                        }
-                    }
-                }
-
-            // 原版 viewSettings 末尾的独立 widgetCard：桌面小组件入口不在「我的」页，
-            // 而是设置项列表之后单独一张卡（2026-10-20 用户要求它是独立卡，不混进云能力表）。
-            pageModel.independent.forEach { row ->
-                item(key = row.definition.id) {
-                    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp).padding(bottom = 16.dp)) {
-                        CardListGroup { item { ArrowPreference(title = stringResource(row.definition.title),
-                            summary = stringResource(R.string.cf_widgets_hint), enabled = row.canOpen,
-                            onClick = { row.definition.destination?.let(onOpen) }) } }
-                    }
-                }
-            }
-        }
+        sharedContent()
     }
+        },
+    )
 }
 
 /** 「测试」标签标记：CarLife / 投屏 / 壁纸 / 固件更新仍在验证阶段。 */
@@ -1024,100 +874,13 @@ internal fun GroupHeaderRow(
 
 @Composable
 private fun CouiVehicleSettingEditor(
-    show: Boolean,
-    spec: VehicleSetting?,
-    current: String,
-    busy: Boolean,
-    onDismiss: () -> Unit,
-    onSelect: (VehicleSetting, String) -> Unit,
-    onDismissFinished: () -> Unit,
+    show: Boolean, spec: VehicleSetting?, current: String, busy: Boolean, onDismiss: () -> Unit,
+    onSelect: (VehicleSetting,String) -> Unit, onDismissFinished: () -> Unit,
 ) {
     val context = LocalContext.current
-    val speed = spec?.bodyKind?.startsWith("speed:") == true
-    val palette = spec?.control == VehicleControl.Palette
-    // ColorSwatchPicker 要求色表跨重组保持同一实例，按 6×4 切成官方 App 的四行。
-    val paletteRows = remember(spec?.rowKey) { LIGHT_PALETTE_HEX.chunked(6).map { row -> row.map { Color(it) } } }
-    var tab by remember(spec?.rowKey, show) { mutableStateOf(0) }
-    var custom by remember(spec?.rowKey, show) { mutableStateOf(if (speed) current else "") }
-    val parsed = CouiVehicleSettingPolicy.customValue(custom, speed)
-    CouiBottomSheet(
-        show = show,
-        title = spec?.let { stringResource(it.title) },
-        subtitle = when {
-            palette -> stringResource(R.string.cvp_light_palette_hint)
-            spec?.noState == true -> stringResource(R.string.cvp_phone_unknown)
-            speed -> stringResource(R.string.cvp_speed_custom_hint)
-            else -> stringResource(R.string.cvp_button_test_warning)
-        },
-        onDismiss = onDismiss,
-        onDismissFinished = onDismissFinished,
-    ) {
-        if (spec != null) {
-            if (palette) {
-                val currentId = current.toIntOrNull()
-                val currentLabel = if (currentId != null && currentId in 1..LIGHT_PALETTE_HEX.size)
-                    stringResource(R.string.cv_color_id, currentId)
-                else stringResource(R.string.cv_not_available)
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.cvp_light_palette_current, currentLabel),
-                            style = COUITheme.textStyles.bodyM,
-                        )
-                        paletteRows.forEachIndexed { rowIndex, row ->
-                            ColorSwatchPicker(
-                                colors = row,
-                                selectedIndex = currentId?.minus(1)?.takeIf { it / 6 == rowIndex }?.rem(6) ?: -1,
-                                // 选色只落到待确认写入，确认与回读仍由调用方统一处理。
-                                onSwatchSelected = { index -> onSelect(spec, (rowIndex * 6 + index + 1).toString()) },
-                                enabled = !busy,
-                            )
-                        }
-                    }
-                }
-            } else {
-                if (speed) io.github.suqi8.coui.kmp.basic.ChipTabRow(
-                    tabs = listOf(stringResource(R.string.cvp_preset), stringResource(R.string.cvp_custom)),
-                    selectedTabIndex = tab,
-                    onTabSelected = { tab = it },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                    CardListGroup {
-                        if (spec.noState) {
-                            // 不把未知状态伪装成关；提供明确的开启和关闭动作。
-                            item { BasicComponent(title = stringResource(R.string.cv_switch_on), enabled = !busy,
-                                onClick = { onSelect(spec, "1") }) }
-                            item { BasicComponent(title = stringResource(R.string.cv_switch_off), enabled = !busy,
-                                onClick = { onSelect(spec, "0") }) }
-                        } else if (speed && tab == 0) {
-                            item {
-                                val labels = listOf(stringResource(R.string.cvp_choose_preset)) + spec.options.map { optionLabel(spec, it.first, context) }
-                                val selected = spec.options.indexOfFirst { it.first == current } + 1
-                                OverlayDropdownPreference(items = labels, selectedIndex = selected,
-                                    title = stringResource(R.string.cvp_preset),
-                                    summary = if (selected == 0 && current.isNotBlank()) stringResource(R.string.csd_speed_outside) else null,
-                                    enabled = !busy,
-                                    onSelectedIndexChange = { index -> spec.options.getOrNull(index - 1)?.let { onSelect(spec, it.first) } })
-                            }
-                        } else {
-                            item { InputPreference(value = custom, onValueChange = { custom = it },
-                                title = stringResource(if (speed) R.string.cvp_custom_speed else R.string.cvp_test_value),
-                                hint = stringResource(if (speed) R.string.cvp_speed_input_hint else R.string.cvp_button_input_hint),
-                                enabled = !busy, maxCount = if (speed) 3 else 4,
-                                errorMessage = if (custom.isNotBlank() && parsed == null) stringResource(if (speed) R.string.cvp_speed_invalid else R.string.cvp_button_invalid) else "") }
-                            item { BasicComponent(title = stringResource(R.string.cv_apply), enabled = !busy && parsed != null,
-                                onClick = { parsed?.let { onSelect(spec, it) } }) }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingEditor(show, spec?.shared(), current, busy, onDismiss,
+        onSelect = { setting, value -> onSelect(setting.android(),value) }, onDismissFinished = onDismissFinished,
+        text = { resource, args -> context.getString(vehicleSettingsAndroidResource(resource), *args.toTypedArray()) })
 }
 
 /**

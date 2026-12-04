@@ -26,6 +26,13 @@ import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.lswlc33.zeehocoui.battery.BatteryHistoryIdentity
+import io.github.lswlc33.zeehocoui.battery.BatteryHistoryState
+import io.github.lswlc33.zeehocoui.battery.BatteryHistorySections
+import io.github.lswlc33.zeehoshared.BatteryAnalysis
+import io.github.lswlc33.zeehoshared.BatteryChargeSession
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /** 电池详情：电池健康、电量历史、OCV、逐次充电，顺序与旧面板一致。 */
 @Composable
@@ -46,14 +53,30 @@ fun CouiBatteryPage(repository: CouiRepository, onBack: () -> Unit, modifier: Mo
                 data = data, onDismiss = { selected = null })
             CouiBatterySettingsSheet(settings, repository, state, data.nominal, data.scale == 2, data.ledger, { settings = false }) { refresh++ }
         }) {
-        if (loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
-        if (state.demo) item("demo") { BatteryNotice(stringResource(R.string.cb_demo)) }
-        if (data.error) item("error") { BatteryNotice(stringResource(R.string.cb_read_error)) }
-        item("health") { BatteryHealthCard(data) }
-        item("history") { BatteryHistoryCard(data.history, range, loading, data.scale) { range = it } }
-        item("ocv") { BatteryOcvCard(data.ocv, data.limited, data.nominal.optInt("series", 0)) }
-        item("records") { CouiChargeRecords(data, loading) { selected = it.id } }
+        item("battery_shared_sections") {
+            val analysis = remember(data) { data.sharedBatteryAnalysis() }
+            BatteryHistorySections(
+                state = BatteryHistoryState(
+                    identity = BatteryHistoryIdentity(state.currentAccountId.orEmpty(), state.vehicle?.ownerAccountId.orEmpty(),
+                        state.selectedVin.orEmpty(), state.accountEpoch.toLong(), state.vehicleEpoch.toLong()),
+                    vehicleName = state.vehicle?.name.orEmpty(), range = range, loading = loading,
+                    error = data.error, analysis = analysis, readOnly = state.demo,
+                ),
+                onRangeChange = { range = it }, onOpenChargeSession = { selected = it },
+                formatTime = { couiHistoryTime(it, short = true) },
+            )
+        }
     }
+}
+
+/** Bridge result adapter only. Storage/identity fences and the exact calculator remain in CouiBatteryStore. */
+internal fun CouiBatteryData.sharedBatteryAnalysis(): BatteryAnalysis {
+    fun JSONObject.sharedObject(): JsonObject = Json.parseToJsonElement(toString()) as JsonObject
+    return BatteryAnalysis(history = history.sharedObject(), summaries = summaries.mapValues { it.value.sharedObject() },
+        displaySummaries = displaySummaries.mapValues { it.value.sharedObject() }, capacity = capacity?.sharedObject(),
+        health = health?.sharedObject(), ocv = ocv?.sharedObject(), nominal = nominal.sharedObject(), scale = scale, limited = limited,
+        sessions = ledger.sessions.map { session -> BatteryChargeSession(session.id, session.fromMs, session.toMs, session.ended,
+            session.socStart?.toDouble(), session.socEnd?.toDouble(), session.minutes, session.hidden, session.truncated) })
 }
 
 /** “我的”摘要只在两项都有可靠结果时成对出现，不拿实时 SOC 当容量。 */

@@ -1,0 +1,20 @@
+<resources>
+    <string name="appearance_shared_title">Appearance</string>
+    <string name="appearance_shared_mode">Color mode</string>
+    <string name="appearance_shared_system">Follow system</string>
+    <string name="appearance_shared_light">Light</string>
+    <string name="appearance_shared_dark">Dark</string>
+    <string name="appearance_shared_accent">Accent color</string>
+    <string name="appearance_shared_monet">Tonal color palette</string>
+    <string name="appearance_shared_system_accent">System color</string>
+    <string name="appearance_shared_blue">Blue</string>
+    <string name="appearance_shared_cyan">Cyan</string>
+    <string name="appearance_shared_teal">Teal</string>
+    <string name="appearance_shared_green">Green</string>
+    <string name="appearance_shared_lime">Lime</string>
+    <string name="appearance_shared_yellow">Yellow</string>
+    <string name="appearance_shared_orange">Orange</string>
+    <string name="appearance_shared_red">Red</string>
+    <string name="appearance_shared_pink">Pink</string>
+    <string name="appearance_shared_purple">Purple</string>
+</resources>

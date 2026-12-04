@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.serialization.json.Json
 
 // Every identity and response in this contract is synthetic. No Android storage or network is used.
 private var checks = 0
@@ -853,7 +854,9 @@ private suspend fun serviceContract() {
         host.steps += Step("vehicle_set_info", CouiReply(ok = true, data = null))
         host.steps += Step("vehicle_set_info", CouiReply(ok = true, data = JSONArray()))
         host.execute(write)
-        eq(host.updates, listOf(before), "malformed verification attempts cannot replace the last valid snapshot")
+        // The Android/common bridge reconstructs JSON objects; retain exact update count, values and wire types.
+        eq(host.updates.map { Json.parseToJsonElement(it.toString()) }, listOf(Json.parseToJsonElement(before.toString())),
+            "malformed verification attempts cannot replace the last valid snapshot")
         eq(host.pauses, List(3) { 650L }, "malformed readback still uses bounded retries")
         eq(host.finalStatus(), "cv_toast_not_applied", "malformed readback never verifies") }
     run { val host = SyntheticHost(); val easyBefore = json("easyReadyGo" to 0, "kineticEnergyRecovery" to 0); host.read(easyBefore); host.write(); host.read(json("easyReadyGo" to 1, "kineticEnergyRecovery" to 1))

@@ -1,0 +1,246 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package io.github.lswlc33.zeehocoui.ui.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.resources.*
+import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.MapAlbum
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import org.jetbrains.compose.resources.stringResource
+import kotlin.math.round
+
+/** Status capsules preserve Android's left connection/charge and right seat/lock order. */
+@Composable
+fun HomeVehicleStatusRow(
+    model: HomePageModel,
+    modifier: Modifier = Modifier,
+    hideSeatStatus: Boolean = false,
+    anomalyLabel: String? = null,
+    onAnomalyClick: (() -> Unit)? = null,
+) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val online = model.onlineStatus?.lowercase()
+        if (anomalyLabel != null) HomeStatusCapsule(anomalyLabel, warning = true,
+            modifier = Modifier.clip(CircleShape).clickable(enabled = onAnomalyClick != null, role = Role.Button) { onAnomalyClick?.invoke() })
+        else HomeStatusCapsule(stringResource(when (online) {
+            "1", "true", "online" -> Res.string.home_shared_online
+            "0", "false", "offline" -> Res.string.home_shared_offline
+            else -> Res.string.home_shared_unknown
+        }), safe = online in listOf("1", "true", "online"), warning = online in listOf("0", "false", "offline"))
+        HomeStatusCapsule(stringResource(when (model.chargeState) {
+            "1" -> Res.string.home_shared_charging
+            "0", "2" -> Res.string.home_shared_not_charging
+            else -> Res.string.home_shared_charge_unknown
+        }), safe = model.charging)
+        Spacer(Modifier.weight(1f))
+        if (!hideSeatStatus) {
+            val seat = model.seatLock?.lowercase()
+            HomeStatusCapsule(stringResource(when (seat) {
+                "1", "true" -> Res.string.home_shared_seat_locked
+                "0", "false" -> Res.string.home_shared_seat_open
+                else -> Res.string.home_shared_seat_unknown
+            }), safe = seat in listOf("1", "true"), warning = seat in listOf("0", "false"))
+        }
+        val lock = model.headLock?.lowercase()
+        HomeStatusCapsule(stringResource(when (lock) {
+            "1", "true" -> Res.string.home_shared_locked
+            "0", "false" -> Res.string.home_shared_unlocked
+            else -> Res.string.home_shared_lock_unknown
+        }), safe = lock in listOf("1", "true"), warning = lock in listOf("0", "false"))
+    }
+}
+
+@Composable
+private fun HomeStatusCapsule(text: String, modifier: Modifier = Modifier, safe: Boolean = false, warning: Boolean = false) {
+    val colors = COUITheme.colorScheme
+    TagView(text = text, modifier = modifier, shape = CircleShape,
+        colors = TagViewDefaults.tagViewColors(
+            containerColor = if (safe) colors.containerThemeHalftone else colors.container8,
+            contentColor = if (warning) colors.error else if (safe) colors.labelPrimary else colors.labelSecondary),
+        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp))
+}
+
+/** The Android hero's split SOC and tap-to-cycle primary reading, above platform vehicle art. */
+@Composable
+fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onPrimaryMetricClick: (() -> Unit)? = null) {
+    val colors = COUITheme.colorScheme
+    val soc = model.validSoc
+    val batteryTint = when {
+        soc == null -> colors.labelTertiary
+        !model.charging && soc < 30.0 -> colors.error
+        else -> colors.primary
+    }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val width = (maxWidth / 2 - 4.dp).coerceAtLeast(0.dp)
+        Column(Modifier.align(Alignment.CenterStart).widthIn(max = width)) {
+            Text(stringResource(Res.string.home_shared_soc), style = COUITheme.textStyles.bodyXS,
+                color = colors.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.Bottom) {
+                if (soc != null) {
+                    val style = if (soc % 1.0 == 0.0) COUITheme.textStyles.displayM else COUITheme.textStyles.displayS
+                    if (soc % 1.0 == 0.0) RollingNumber(value = soc.toInt(), rollOnesDigit = true, style = style, color = batteryTint)
+                    else Text(homeSharedNumber(soc), style = style, color = batteryTint, maxLines = 1)
+                    Text("%", style = COUITheme.textStyles.bodyS, modifier = Modifier.padding(bottom = 4.dp), color = batteryTint)
+                } else Text("—", style = COUITheme.textStyles.displayM, color = colors.labelTertiary)
+            }
+        }
+        Column(Modifier.align(Alignment.CenterEnd).widthIn(max = width)
+            .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp).clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = model.canInteract && onPrimaryMetricClick != null, role = Role.Button) { onPrimaryMetricClick?.invoke() }
+            .padding(vertical = 4.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
+            if (model.primaryMetricHidden) Text("···", style = COUITheme.textStyles.headlineM, color = colors.labelTertiary)
+            else {
+                Text(model.primaryMetricTitle, style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(model.primaryMetricValue,
+                        style = if (model.primaryMetricValue.length > 5) COUITheme.textStyles.headlineS else COUITheme.textStyles.displayS,
+                        color = if (model.primaryMetricKnown) colors.labelPrimary else colors.labelTertiary, maxLines = 1)
+                    if (model.primaryMetricUnit.isNotEmpty()) Text(model.primaryMetricUnit, style = COUITheme.textStyles.bodyS,
+                        color = colors.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Shared hero composition; the host supplies its 3D/image/tire stage and surface material. */
+@Composable
+fun HomeVehicleHeroCard(
+    model: HomePageModel,
+    modifier: Modifier = Modifier,
+    hideSeatStatus: Boolean = false,
+    anomalyLabel: String? = null,
+    onAnomalyClick: (() -> Unit)? = null,
+    onPrimaryMetricClick: (() -> Unit)? = null,
+    stageHeight: Dp = 136.dp,
+    readoutHeight: Dp = 108.dp,
+    surface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content -> Card(m) { content() } },
+    platformMedia: @Composable BoxScope.() -> Unit = {},
+) {
+    surface(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            HomeVehicleStatusRow(model, hideSeatStatus = hideSeatStatus, anomalyLabel = anomalyLabel, onAnomalyClick = onAnomalyClick)
+            Box(Modifier.fillMaxWidth().height(stageHeight)) {
+                platformMedia()
+                HomeVehicleReadouts(model, Modifier.align(Alignment.TopCenter).height(readoutHeight), onPrimaryMetricClick)
+            }
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
+                model.validSoc?.let { soc ->
+                    val tint = if (!model.charging && soc < 30.0) COUITheme.colorScheme.error else COUITheme.colorScheme.primary
+                    LinearProgressIndicator(progress = (soc / 100.0).toFloat(), modifier = Modifier.fillMaxSize(), height = 6.dp,
+                        colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = tint))
+                }
+            }
+            HomeVehicleMeta(model)
+        }
+    }
+}
+
+@Composable
+fun HomeVehicleMeta(model: HomePageModel, modifier: Modifier = Modifier) {
+    val mileage = stringResource(Res.string.home_shared_total_mileage)
+    val signal = stringResource(Res.string.home_shared_signal)
+    val meta = listOfNotNull(mileage + " " + model.totalMileage, model.signal?.let { signal + " " + it }, model.syncedAt)
+    Text(meta.joinToString("  ·  "), modifier = modifier, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+}
+
+data class HomeControlAction(val title: String, val icon: ImageVector, val enabled: Boolean,
+    val onClick: () -> Unit, val onLongClick: (() -> Unit)? = null)
+
+/** All vehicle writes stay in the captured host callback; long horn remains a distinct action. */
+@Composable
+fun HomeControlEntryRow(actions: List<HomeControlAction>, modifier: Modifier = Modifier,
+    surface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content ->
+        Box(m.clip(RoundedCornerShape(18.dp)).background(COUITheme.colorScheme.cardBackground), contentAlignment = Alignment.Center) { content() }
+    }) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        actions.forEach { action ->
+            val colors = COUITheme.colorScheme
+            surface(Modifier.weight(1f).combinedClickable(enabled = action.enabled, onClick = action.onClick, onLongClick = action.onLongClick)) {
+                Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(action.icon, null, Modifier.size(24.dp), tint = if (action.enabled) colors.labelPrimary else colors.labelTertiary)
+                    Text(action.title, style = COUITheme.textStyles.bodyS, maxLines = 1, color = if (action.enabled) colors.labelPrimary else colors.labelTertiary)
+                }
+            }
+        }
+    }
+}
+
+/** Android recent-ride card body: 2x2 readings followed by a seven-day proportional trend. */
+@Composable
+fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
+    headingIcon: ImageVector = COUIIcons.MapAlbum,
+    surface: @Composable (Modifier, (() -> Unit)?, @Composable () -> Unit) -> Unit = { m, click, content ->
+        Box(m.clip(RoundedCornerShape(18.dp)).background(COUITheme.colorScheme.cardBackground)
+            .clickable(enabled = click != null, role = Role.Button) { click?.invoke() }.padding(14.dp)) { content() }
+    }) {
+    surface(modifier, onClick) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 24.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(headingIcon, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelSecondary)
+                Text(stringResource(Res.string.home_shared_recent_ride), modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeRideTile(stringResource(Res.string.home_shared_today), homeSharedNumber(model.todayMileageKm), Modifier.weight(1f), unit = stringResource(Res.string.home_shared_unit_km))
+                HomeRideTile(stringResource(Res.string.home_shared_this_month), homeSharedNumber(model.monthMileageKm), Modifier.weight(1f), unit = stringResource(Res.string.home_shared_unit_km))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeRideTile(stringResource(Res.string.home_shared_duration), homeSharedDuration(model.monthRideMinutes), Modifier.weight(1f), compact = true)
+                HomeRideTile(stringResource(Res.string.home_shared_average_speed), homeSharedNumber(model.averageSpeed), Modifier.weight(1f), unit = stringResource(Res.string.home_shared_unit_kmh))
+            }
+            val days = model.rideDays.filter { it.mileageKm.isFinite() && it.mileageKm >= 0 }.takeLast(7)
+            if (days.isNotEmpty()) {
+                val peak = days.maxOf { it.mileageKm }.coerceAtLeast(1.0)
+                Row(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+                    days.forEachIndexed { index, day ->
+                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                            Box(Modifier.fillMaxWidth().fillMaxHeight((day.mileageKm / peak).toFloat().coerceIn(0.08f, 1f))
+                                .clip(RoundedCornerShape(6.dp)).background(COUITheme.colorScheme.primary.copy(alpha = if (index == days.lastIndex) 1f else 0.45f)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeRideTile(label: String, value: String, modifier: Modifier = Modifier, compact: Boolean = false, unit: String? = null) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        // Keep units in the small label so half-width cards retain the full numeric reading.
+        Text(if (unit.isNullOrBlank()) label else if (unit.length >= 4) "$label\n$unit" else "$label · $unit",
+            style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+        Text(value, style = COUITheme.textStyles.headlineXS,
+            color = COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun homeSharedNumber(value: Double?): String {
+    if (value == null || !value.isFinite()) return "—"
+    val rounded = round(value * 10.0) / 10.0
+    return if (rounded % 1.0 == 0.0) rounded.toLong().toString() else rounded.toString()
+}
+
+private fun homeSharedDuration(minutes: Double?): String {
+    if (minutes == null || !minutes.isFinite() || minutes < 0) return "—"
+    val total = minutes.toInt()
+    return if (total < 60) total.toString() + "m" else (total / 60).toString() + "h" + (total % 60).takeIf { it != 0 }?.let { it.toString() + "m" }.orEmpty()
+}

@@ -1,5 +1,10 @@
 package io.github.lswlc33.zeehowebnext
 
+import io.github.lswlc33.zeehocoui.profile.ProfileModel
+import io.github.lswlc33.zeehocoui.profile.ProfileUserModel
+import io.github.lswlc33.zeehocoui.profile.ProfileRideModel
+import io.github.lswlc33.zeehocoui.profile.ProfileAccountsModel
+import io.github.lswlc33.zeehocoui.profile.SharedProfilePage
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.lifecycle.repeatOnLifecycle
@@ -485,252 +490,87 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     val user = preview?.user ?: CouiProfilePolicy.parse(state.responses["user_info"], account?.userid.orEmpty())
     // 顶栏右侧：用户要求只保留三颗（消息通知 / 主题 / APP 设置），消息仍然有未读才出现。
     val topBar = rememberCouiCommonTopBarState()
-    CouiPage(title = stringResource(R.string.coui_me), modifier = modifier,
-        transparentBackground = LocalRootWallpaper.current,
-        refreshing = profilePulling,
-        onRefresh = onProfileRefresh.takeUnless { readOnly },
-        actions = {
-            if (readOnly) CouiPreviewAccountAction { onOpen("accounts") }
-            else CouiCommonTopBarActions(state = state, bar = topBar)
-        },
-        overlays = {
-        if (!readOnly) {
-        CouiCommonTopBarSheets(
-            state = state,
-            repository = repository,
-            bar = topBar,
-            themeMode = themeMode,
-            accentKey = accentKey,
-            monetEnabled = monetEnabled,
-            onThemeModeChanged = onThemeModeChanged,
-            onAccentChanged = onAccentChanged,
-            onMonetChanged = onMonetChanged,
-            onOpen = onOpen,
-        )
-        // 统计格明细：在本页直接弹，不跳路由。
-        socialKind?.let { kind ->
-            CouiSocialSheet(
-                repository = repository,
-                kind = kind,
-                onDismiss = { socialKind = null },
-                modifier = Modifier.fillMaxSize(),
+    val service = state.obj("service_recharge")
+    val serviceVehicle = service.optJSONArray("serviceRechargeVehicleList")?.couiObjects()
+        ?.firstOrNull { it.optString("vinNo") == state.selectedVin }
+        ?: service.optJSONArray("serviceRechargeVehicleList")?.couiObjects()?.firstOrNull()
+    val endDate = if (readOnly) java.time.LocalDate.now().plusDays(180).toString()
+        else serviceVehicle?.couiText("rechargeEndDate", "rechargeEndTime", fallback = "")?.take(10).orEmpty()
+    val daysLeft = if (readOnly) 180 else historyNumber(serviceVehicle?.opt("lastUseDate"))?.toInt() ?: daysBetween(endDate)
+    val statReply = state.obj("account_uid_like")
+    fun ownStatProfile(key: String) = CouiProfilePolicy.parse(
+        state.responses["account_uid_like"]?.copy(data = statReply.optJSONObject(key)), account?.userid.orEmpty(),
+    )
+    val statProfile = ownStatProfile("ps0004_01_004_VO")
+    val social = user.takeIf { it.length() > 0 }
+        ?: ownStatProfile("ps0004_01_002_VO").takeIf { it.length() > 0 } ?: statProfile
+    fun socialValue(vararg keys: String): String = social.couiText(*keys, fallback = "—").let { value ->
+        if (value == "—") statProfile.couiText(*keys, fallback = "—") else value
+    }
+    fun extraRideValue(key: String): String? = historyNumber(analyse.opt(key))
+        ?.takeIf { it > 0 }?.let { couiHistoryNumber(it, 0) }
+    val rideMinutes = analyse.optDouble("ridingTimeUnitMinute", analyse.optDouble("ridingTime", 0.0))
+    val profileModel = ProfileModel(
+        user = if (account != null || readOnly) ProfileUserModel(
+            nickname = social.couiText("nickName", fallback = "").trim()
+                .ifBlank { statProfile.couiText("nickName", fallback = "").trim() }
+                .ifBlank { account?.let { it.name.ifBlank { it.userid } }.orEmpty() },
+            signature = social.couiText("signature", fallback = "").trim()
+                .ifBlank { statProfile.couiText("signature", fallback = "").trim() },
+            avatarUrl = social.couiText("avatar", fallback = "").ifBlank { statProfile.couiText("avatar", fallback = "") }
+                .takeUnless { readOnly }.orEmpty(),
+            serviceEndDate = endDate,
+            serviceDaysLeft = daysLeft,
+            points = social.couiText("score", fallback = "").ifBlank {
+                integral.couiText("integralTotal", "availableIntegralTotal", fallback = "—")
+            },
+            signDays = if (readOnly) "16" else state.obj("signin_count").couiText("signCount", "count", fallback = "—"),
+            green = home.couiText("greenContribution", "green", fallback = "—"),
+            posts = socialValue("postsNum", "postCount"),
+            follows = social.couiText("followCount", "followersNum", "attentionNum", fallback = "—").let { value ->
+                if (value == "—") statProfile.couiText("followersNum", "followCount", fallback = "—") else value
+            },
+            fans = social.couiText("fansCount", "fansNum", "fans", fallback = "—").let { value ->
+                if (value == "—") statProfile.couiText("fansNum", "fansCount", fallback = "—") else value
+            },
+        ) else null,
+        ride = ProfileRideModel(
+            month = analyse.couiText("month", fallback = "").ifBlank { java.time.YearMonth.now().toString() },
+            mileage = analyse.couiText("rideMileage", fallback = "—"),
+            duration = if (rideMinutes > 0) homeDuration(rideMinutes) else "—",
+            maxSpeed = analyse.couiText("maxSpeed", fallback = "—"),
+            acceleration = analyse.couiText("accelerationTimes", fallback = "—"),
+            brakes = extraRideValue("brakesTimes"),
+            overspeed = extraRideValue("extremeSpeedNumber"),
+        ),
+        accounts = ProfileAccountsModel(
+            count = state.accounts.size,
+            currentLabel = account?.let { homeAccountLabel(it, state, state.accounts.indexOfFirst { a -> a.id == it.id }) }.orEmpty(),
+            credentialSummary = account?.let { maskToken(it.token) }.orEmpty(),
+        ),
+        readOnly = readOnly,
+    )
+    SharedProfilePage(
+        model = profileModel,
+        onOpen = onOpen,
+        onStatClick = { socialKind = it },
+        onAppSettings = ::openAccountSettings,
+        modifier = modifier,
+        avatar = { avatarModifier ->
+            val avatarUrl = profileModel.user?.avatarUrl.orEmpty()
+            ProfileAvatar(
+                url = avatarUrl.takeUnless { readOnly }.orEmpty(),
+                identity = listOf(state.currentAccountId, state.accountEpoch, state.vehicleEpoch),
+                refreshSignal = listOf(profileRefreshToken, profileStatusRevision, state.responses["user_info"]?.receivedAt),
+                modifier = avatarModifier,
             )
-        }
-        }
-        // APP 本地设置在首次空账号状态也可打开，账号业务入口仍由面板自行约束。
-        CouiAppSettingsSheet(
-            show = showAppSettingsState.value,
-            state = state,
-            repository = repository,
-            onDismiss = { showAppSettingsState.value = false },
-            onOpen = onOpen,
-        )
-    }) {
-        if (readOnly) item("preview_notice") { CouiPreviewNotice(previewMode) }
-        if (state.demo) item(key = "me_demo") {
-            TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp))
-        }
-        // ---- 用户属性卡（按实际页面 1:1）----
-        // 结构：主题浅色「智能服务」胶囊 + 到期天数 / 头像 + SVIP 昵称 + 签名 + 「任务」按钮 /
-        //       3×2 统计格（积分·签到·碳贡献 / 发帖·关注·粉丝）/ 右下角皇冠水印。
-        if (account != null || readOnly) item("user_card") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // 官方浅主题容器，文字跟随明暗色板
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            modifier = Modifier.clip(RoundedCornerShape(50))
-                                .background(COUITheme.colorScheme.containerThemeHalftone).padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(COUIIcons.All, null, Modifier.size(14.dp), tint = COUITheme.colorScheme.labelPrimary)
-                            Text(stringResource(R.string.me_service), style = COUITheme.textStyles.bodyS,
-                                color = COUITheme.colorScheme.labelPrimary)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        // 到期天数与日期取 service_recharge 的真实字段；取不到就如实显示「—」，
-                        // 不再写死「剩 622 天 · 2028-08-04」这种样例值。
-                        val service = state.obj("service_recharge")
-                        // service_recharge 实测字段：serviceRechargeVehicleList[].rechargeEndDate
-                        // 与 lastUseDate（剩余天数，服务端已算好）。取不到就显示「状态未知」。
-                        val serviceVehicle = service.optJSONArray("serviceRechargeVehicleList")?.couiObjects()
-                            ?.firstOrNull { it.optString("vinNo") == state.selectedVin }
-                            ?: service.optJSONArray("serviceRechargeVehicleList")?.couiObjects()?.firstOrNull()
-                        val endDate = if (readOnly) java.time.LocalDate.now().plusDays(180).toString() else serviceVehicle?.couiText("rechargeEndDate", "rechargeEndTime", fallback = "")
-                            ?.take(10).orEmpty()
-                        val daysLeft = if (readOnly) 180 else historyNumber(serviceVehicle?.opt("lastUseDate"))?.toInt() ?: daysBetween(endDate)
-                        Text(
-                            text = if (endDate.isBlank()) stringResource(R.string.me_service_none)
-                            else stringResource(R.string.me_service_expiry, daysLeft, endDate),
-                            style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    }
-                    // 账号档案：user_info（setting/other，原版 M.user 的来源）是本人档案的主来源，
-                    // account_uid_like 的 ps0004_01_004_VO 只当兜底（头像/昵称/签名/发帖数都在前者）。
-                    val statReply = state.obj("account_uid_like")
-                    // optJSONObject 在 Kotlin 里是平台类型（可能为 null），显式补一个空对象兜底，
-                    // 避免「接口还没回来」时这里直接 NPE。
-                    fun ownStatProfile(key: String) = CouiProfilePolicy.parse(
-                        state.responses["account_uid_like"]?.copy(data = statReply.optJSONObject(key)),
-                        account?.userid.orEmpty(),
-                    )
-                    val statProfile = ownStatProfile("ps0004_01_004_VO")
-                    // 档案来源优先级：user_info（本人档案）→ 点赞接口里的资料 VO → 空对象。
-                    // 三者都按「本人」取，缺哪个用哪个，绝不拿别人的档案兜底。
-                    val social = user.takeIf { it.length() > 0 }
-                        ?: ownStatProfile("ps0004_01_002_VO").takeIf { it.length() > 0 }
-                        ?: statProfile
-                    // 头像 + 昵称 + 签名 + 任务按钮
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        // 用户反馈头像不展示：真实头像字段是 avatar（OSS 图）。之前只读 account_uid_like
-                        // 档案，而那个 VO 里可能没有 avatar —— 先读 user_info，再退回档案 VO。
-                        val avatarUrl = social.couiText("avatar", fallback = "").ifBlank {
-                            statProfile.couiText("avatar", fallback = "")
-                        }
-                        ProfileAvatar(
-                            url = avatarUrl.takeUnless { readOnly }.orEmpty(),
-                            identity = listOf(state.currentAccountId, state.accountEpoch, state.vehicleEpoch),
-                            refreshSignal = listOf(profileRefreshToken, profileStatusRevision, state.responses["user_info"]?.receivedAt),
-                        )
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            // 昵称 / 签名同样先 user_info 再档案 VO。
-                            val nick = social.couiText("nickName", fallback = "").trim()
-                                .ifBlank { statProfile.couiText("nickName", fallback = "").trim() }
-                                .ifBlank { state.account?.let { it.name.ifBlank { it.userid } } ?: stringResource(R.string.me_current_account) }
-                            Text(stringResource(R.string.me_svip_name, nick), style = COUITheme.textStyles.headlineS, maxLines = 1)
-                            val signature = social.couiText("signature", fallback = "").trim()
-                                .ifBlank { statProfile.couiText("signature", fallback = "").trim() }
-                            if (signature.isNotBlank()) Text(signature, style = COUITheme.textStyles.bodyS,
-                                color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
-                        }
-                        // 任务按钮用小号次要按钮（原版 .btn.tonal.small）：
-                        // 之前用默认 Button，尺寸跟整行一样高、把昵称挤成一列（用户反馈太长）。
-                        SmallSecondaryButton(
-                            text = stringResource(R.string.me_tasks),
-                            enabled = !readOnly,
-                            onClick = { onOpen("tasks") },
-                        )
-                    }
-                    // 统计格 3×2
-                    // 六格全部取真实响应：积分=integral_total.integralTotal，
-                    // 签到=signin_count，碳贡献=vehicle_home.green，发帖/关注/粉丝=user_info。
-                    // 缺字段显示「—」，不拿样例数冒充。
-                    val stats = listOf(
-                        ProfileStatCell(stringResource(R.string.coui_points),
-                            social.couiText("score", fallback = "").ifBlank {
-                                integral.couiText("integralTotal", "availableIntegralTotal", fallback = "—")
-                            }, "", "integral"),
-                        ProfileStatCell(stringResource(R.string.coui_sign_days),
-                            if (readOnly) "16" else state.obj("signin_count").couiText("signCount", "count", fallback = "—"),
-                            stringResource(R.string.coui_unit_day), "signin"),
-                        ProfileStatCell(stringResource(R.string.coui_green),
-                            home.couiText("greenContribution", "green", fallback = "—"),
-                            stringResource(R.string.coui_unit_kg), "green"),
-                        ProfileStatCell(stringResource(R.string.me_posts),
-                            // 发帖数在 user_info.postsNum；account_uid_like 的档案 VO 里没有这个字段，
-                            // 之前读 statProfile 所以「发帖」恒为「—」。
-                            social.couiText("postsNum", "postCount", fallback = "—").let { value ->
-                                if (value == "—") statProfile.couiText("postsNum", "postCount", fallback = "—") else value
-                            }, "", "posts"),
-                        ProfileStatCell(stringResource(R.string.me_follows),
-                            social.couiText("followCount", "followersNum", "attentionNum", fallback = "—").let { value ->
-                                if (value == "—") statProfile.couiText("followersNum", "followCount", fallback = "—") else value
-                            }, "", "follows"),
-                        ProfileStatCell(stringResource(R.string.me_fans),
-                            social.couiText("fansCount", "fansNum", "fans", fallback = "—").let { value ->
-                                if (value == "—") statProfile.couiText("fansNum", "fansCount", fallback = "—") else value
-                            }, "", "fans"),
-                    )
-                    // 原版统计格整格可点（`.stat-tap` → socialDetail）：点开就是该格的明细。
-                    // 明细组（kind）直接绑在每一格上、按输出顺序写死；绝不按显示文案反查——
-                    // 文案走 stringResource，英文 locale 下是 "Points / Sign-ins …"，
-                    // 用中文字面量匹配会让六格全部落到详情组（social_profile）。
-                    stats.chunked(3).forEach { rowStats ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            rowStats.forEach { cell ->
-                                Column(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !readOnly) { if (cell.kind == "integral") onOpen("mall") else socialKind = cell.kind }
-                                        .padding(vertical = 2.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(cell.label, style = COUITheme.textStyles.bodyS,
-                                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-                                    Row(verticalAlignment = Alignment.Bottom) {
-                                        Text(cell.value, style = COUITheme.textStyles.headlineM, maxLines = 1)
-                                        if (cell.unit.isNotBlank()) Text(cell.unit, style = COUITheme.textStyles.bodyS,
-                                            color = COUITheme.colorScheme.labelSecondary,
-                                            modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // ---- 骑行分析卡 ----
-        item("ride_analyse") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().clickable(enabled = !readOnly) { onOpen("ride") }.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.coui_ride_analyse), style = COUITheme.textStyles.headlineS)
-                            Text(analyse.couiText("month", fallback = "").ifBlank {
-                                java.time.YearMonth.now().toString()
-                            }, style = COUITheme.textStyles.bodyS,
-                                color = COUITheme.colorScheme.labelSecondary)
-                        }
-                        Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp),
-                            tint = COUITheme.colorScheme.labelTertiary)
-                    }
-                    // analyse 的真实字段：rideMileage / ridingTimeUnitMinute / maxSpeed / accelerationTimes。
-                    // 缺字段显示「—」，绝不拿样例数冒充真实数据。
-                    val rideMinutes = analyse.optDouble("ridingTimeUnitMinute", analyse.optDouble("ridingTime", 0.0))
-                    val baseCells = listOf(
-                            Triple(stringResource(R.string.coui_month_mileage), analyse.couiText("rideMileage", fallback = "—"), "km"),
-                            Triple(stringResource(R.string.coui_ride_minutes), if (rideMinutes > 0) homeDuration(rideMinutes) else "—", ""),
-                            Triple(stringResource(R.string.coui_max_speed), analyse.couiText("maxSpeed", fallback = "—"), "km/h"),
-                            Triple(stringResource(R.string.coui_accel), analyse.couiText("accelerationTimes", fallback = "—"), stringResource(R.string.coui_unit_times)),
-                        )
-                    // 用户要求：最后两个参数（急减速 / 超速）有值时展示 3×2，没有就保持 2×2。
-                    // 「有值」按真实读数判：缺字段、空串、0 次都算没有（0 次不是值得占一格的统计）。
-                    @Composable fun extraCell(key: String, title: Int): Triple<String, String, String>? {
-                        val raw = analyse.opt(key)
-                        val number = historyNumber(raw) ?: return null
-                        if (number <= 0) return null
-                        return Triple(stringResource(title), couiHistoryNumber(number, 0), stringResource(R.string.coui_unit_times))
-                    }
-                    val extraCells = listOfNotNull(
-                        extraCell("brakesTimes", R.string.coui_brakes),
-                        extraCell("extremeSpeedNumber", R.string.coui_overspeed),
-                    )
-                    val cells = baseCells + extraCells
-                    val columns = if (extraCells.isNotEmpty()) 3 else 2
-                    cells.chunked(columns).forEach { rowCells ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            rowCells.forEach { (label, value, unit) ->
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(label, style = COUITheme.textStyles.bodyS,
-                                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-                                    Row(verticalAlignment = Alignment.Bottom) {
-                                        Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                        if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
-                                            color = COUITheme.colorScheme.labelSecondary,
-                                            modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // ---- 电池信息卡 ----
-        item("battery_card") {
+        },
+        notices = {
+            if (readOnly) CouiPreviewNotice(previewMode)
+            if (state.demo) TagView(text = stringResource(R.string.coui_demo),
+                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp))
+        },
+        batteryContent = {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 Column(Modifier.fillMaxWidth().clickable(enabled = !readOnly) { onOpen("battery_history") }.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -748,11 +588,11 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                     } else CouiBatteryHealthPair(repository, state)
                 }
             }
-        }
-        (preview?.vehicle ?: state.vehicle)?.let { vehicle ->
-            item("vehicle_props") { CouiVehiclePropertiesCard(vehicle, home) }
-        }
-        item("background_card") {
+        },
+        vehicleContent = {
+            (preview?.vehicle ?: state.vehicle)?.let { vehicle -> CouiVehiclePropertiesCard(vehicle, home) }
+        },
+        backgroundContent = {
             CouiProfileBackgroundCard(
                 guard = if (readOnly) CouiProfileSummary.guard(CouiProfileSummary.GuardFacts(background = true, scheduled = true)) else backgroundSummary.guard,
                 tasks = if (readOnly) CouiProfileSummary.tasks(false) else backgroundSummary.tasks,
@@ -761,81 +601,57 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                 onOpen = onOpen,
                 interactive = !readOnly,
             )
-        }
-        // ---- 登录与账号卡（原版 devCard）----
-        item("login_card") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // 用户要求：大卡片标题不带图标（图标只留在子选项行）。
-                    // 不能加 weight：外层是纵向 Column，LazyColumn 无界高度下会被压成 0 高。
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.me_login_title), style = COUITheme.textStyles.headlineS)
-                        Text(
-                            text = stringResource(
-                                R.string.me_login_sub,
-                                state.accounts.size,
-                                // 显示名用用户名/昵称，不显示「测试账号」这类内部备注或账号 ID。
-                                state.account?.let { homeAccountLabel(it, state) }
-                                    ?: stringResource(R.string.home_settings_none),
-                            ),
-                            style = COUITheme.textStyles.bodyS,
-                            color = COUITheme.colorScheme.labelSecondary,
+        },
+        updateContent = { CouiUpdateCard(checkOnly = readOnly) },
+        cardSurface = { cardModifier, cardContent -> Card(modifier = cardModifier) { cardContent() } },
+        pageHost = { sharedContent ->
+            CouiPage(
+                title = stringResource(R.string.coui_me),
+                modifier = modifier,
+                transparentBackground = LocalRootWallpaper.current,
+                refreshing = profilePulling,
+                onRefresh = onProfileRefresh.takeUnless { readOnly },
+                actions = {
+                    if (readOnly) CouiPreviewAccountAction { onOpen("accounts") }
+                    else CouiCommonTopBarActions(state = state, bar = topBar)
+                },
+                overlays = {
+                    if (!readOnly) {
+                        CouiCommonTopBarSheets(
+                            state = state,
+                            repository = repository,
+                            bar = topBar,
+                            themeMode = themeMode,
+                            accentKey = accentKey,
+                            monetEnabled = monetEnabled,
+                            onThemeModeChanged = onThemeModeChanged,
+                            onAccentChanged = onAccentChanged,
+                            onMonetChanged = onMonetChanged,
+                            onOpen = onOpen,
                         )
+                        // 统计格明细：在本页直接弹，不跳路由。
+                        socialKind?.let { kind ->
+                            CouiSocialSheet(
+                                repository = repository,
+                                kind = kind,
+                                onDismiss = { socialKind = null },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
-                    // token / 账号 ID 两行（原版 U.kv）
-                    // 「登录与账号」整页已移除：这两行改为打开 APP 设置面板（账号列表/选中/详情都在那里）。
-                    BgEntryRow(
-                        icon = COUIIcons.Lock,
-                        title = stringResource(R.string.coui_login_credential),
-                        summary = state.account?.let { maskToken(it.token) } ?: stringResource(R.string.me_token_missing),
-                        chip = null,
-                        onClick = ::openAccountSettings,
+                    // APP 本地设置在首次空账号状态也可打开，账号业务入口仍由面板自行约束。
+                    CouiAppSettingsSheet(
+                        show = showAppSettingsState.value,
+                        state = state,
+                        repository = repository,
+                        onDismiss = { showAppSettingsState.value = false },
+                        onOpen = onOpen,
                     )
-                    // 用户要求不显示账号 ID：这一行改成账号名（用户名）。
-                    BgEntryRow(
-                        icon = COUIIcons.Contacts,
-                        title = stringResource(R.string.home_settings_account_name),
-                        summary = state.account?.let { homeAccountLabel(it, state, state.accounts.indexOfFirst { a -> a.id == it.id }) }
-                            ?: stringResource(R.string.home_settings_pending),
-                        chip = null,
-                        onClick = ::openAccountSettings,
-                    )
-                    Button(
-                        // 用户要求：APP 设置改成底部面板，不再跳整页。
-                        onClick = ::openAccountSettings,
-                        modifier = Modifier.fillMaxWidth(),
-                        minHeight = 44.dp,
-                        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
-                            color = COUITheme.colorScheme.secondaryButton,
-                            contentColor = COUITheme.colorScheme.labelPrimary,
-                        ),
-                    ) { Text(stringResource(R.string.me_open_settings), style = COUITheme.textStyles.bodyM) }
-                    Button(
-                        onClick = { onOpen("cache") },
-                        enabled = !readOnly,
-                        modifier = Modifier.fillMaxWidth(),
-                        minHeight = 44.dp,
-                        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
-                            color = COUITheme.colorScheme.secondaryButton,
-                            contentColor = COUITheme.colorScheme.labelPrimary,
-                        ),
-                    ) { Text(stringResource(R.string.me_cache_manager), style = COUITheme.textStyles.bodyM) }
-                    // 原版 devCard 的第三颗按钮是「应用日志」（rawlist）。
-                    Button(
-                        onClick = { onOpen("logs") },
-                        enabled = !readOnly,
-                        modifier = Modifier.fillMaxWidth(),
-                        minHeight = 44.dp,
-                        colors = io.github.suqi8.coui.kmp.basic.ButtonDefaults.buttonColors(
-                            color = COUITheme.colorScheme.secondaryButton,
-                            contentColor = COUITheme.colorScheme.labelPrimary,
-                        ),
-                    ) { Text(stringResource(R.string.me_app_logs), style = COUITheme.textStyles.bodyM) }
-                }
-            }
-        }
-        item("app_update") { CouiUpdateCard(checkOnly = readOnly) }
-    }
+                },
+                content = sharedContent,
+            )
+        },
+    )
 }
 
 /** 「我的」页底部的 APP 设置面板：账号勾选 + 添加 + 车辆显示/线路/地图 + 欢迎与恢复，全部底部面板。 */

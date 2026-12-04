@@ -57,21 +57,18 @@ internal object CouiVehicleWriteGuard {
         loading: Boolean,
         writing: Boolean,
     ): PreparedVehicleWrite? {
-        // 只读行既不能弹确认框，也不能生成可执行草稿。
-        if (spec.noWrite || !supported) return null
         val account = frozenState.account ?: return null
         val owner = frozenState.accounts.firstOrNull { it.id == frozenState.vehicle?.ownerAccountId } ?: return null
-        if (!CouiVehicleSettingPolicy.canEditValue(currentValue, spec.bodyKind, spec.noState) || frozenState.selectedVin != vin ||
-            frozenState.accountEpoch != accountEpoch || frozenState.vehicleEpoch != vehicleEpoch || loading || writing) return null
-        if ((spec.control == VehicleControl.Choice || spec.control == VehicleControl.Palette) &&
-            spec.bodyKind != "button_test" && !spec.bodyKind.startsWith("speed:") && spec.options.none { it.first == value }) return null
-        if (spec.bodyKind == "chargePower" && spec.options.none { it.first == value }) return null
-        if (spec.bodyKind == "button_test" && CouiVehicleSettingPolicy.customValue(value, speed = false) == null) return null
-        if (spec.bodyKind.startsWith("speed:") && CouiVehicleSettingPolicy.customValue(value, speed = true) == null) return null
-        return PreparedVehicleWrite(
-            spec, value, CouiVehicleSettingActions.comparisonValue(values, spec), account, owner, vin,
-            frozenState.accountEpoch, frozenState.vehicleEpoch,
-        )
+        if (frozenState.selectedVin != vin || frozenState.accountEpoch != accountEpoch || frozenState.vehicleEpoch != vehicleEpoch) return null
+        val identity = io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsIdentity(
+            account.id, owner.id, vin, accountEpoch, vehicleEpoch, account.toString(), owner.toString())
+        val frozen = io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsState(
+            identity = identity, shared = frozenState.vehicle?.isSharedVehicle() == true, demo = frozenState.demo,
+            preview = couiPreviewMode(frozenState.accountsLoaded, frozenState.accounts.size, frozenState.selectedVin) != CouiPreviewMode.None,
+            accountsLoaded = frozenState.accountsLoaded)
+        val prepared = io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleWriteGuard.prepare(
+            spec.shared(), value, values.settingsJson(), currentValue, supported, frozen, loading, writing) ?: return null
+        return PreparedVehicleWrite(spec, prepared.value, prepared.before, account, owner, vin, accountEpoch, vehicleEpoch)
     }
 }
 
@@ -112,88 +109,21 @@ internal class CouiVehicleSettingsService(
     }
 
     suspend fun execute(write: PendingVehicleWrite) {
-        if (!host.validIdentity(write)) {
-            host.status(host.text(R.string.cv_stale)); return
-        }
-        host.writing(write.setting.rowKey); host.status("")
-        try {
-            if (write.setting.bodyKind.startsWith("speed:")) host.speedReadValid(false)
-            val before = host.call("vehicle_set_info")
-            if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-            if (!before.ok || before.data !is JSONObject) {
-                host.status(before.message.ifBlank { host.text(R.string.cv_read_error) }); return
-            }
-            if (write.setting.bodyKind.startsWith("speed:")) { host.updateValues(before.obj()); host.speedReadValid(true) }
-            if (write.setting.bodyKind.startsWith("speed:") &&
-                CouiTireSpeedPolicy.currentSpeed(before.obj().opt(write.setting.key)) == null) {
-                host.updateValues(before.obj()); host.status(host.text(R.string.cvs_speed_not_applicable)); return
-            }
-            val currentSpecValue = CouiVehicleSettingActions.comparisonValue(before.obj(), write.setting)
-            if (currentSpecValue != write.before ||
-                CouiVehicleSettingResolver.withReadbackField(write.setting, before.obj()).key != write.setting.key) {
-                host.updateValues(before.obj()); host.status(host.text(R.string.cv_current_changed)); return
-            }
-            if (!host.validIdentity(write) || !host.supported(write.setting)) {
-                host.status(host.text(R.string.cv_stale)); return
-            }
-            val plan = CouiVehicleSettingActions.requests(write.setting, write.value, write.vin, before.obj())
-            if (plan.isEmpty()) { host.status(host.text(R.string.cv_unconfirmed)); return }
-            if (!host.beforeWrite(write)) return
-            var result: CouiReply? = null
-            for (step in plan) {
-                // 每一步都守住原捕获身份；首步等待期间同 VIN 换属主也必须取消第二步。
-                if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-                result = host.call(step.endpoint, body = step.body, isCurrent = { host.validIdentity(write) })
-                if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-                if (!CouiVehicleSettingPolicy.writeAccepted(result.ok, result.data)) break
-            }
-            val sent = result ?: return
-            if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-            if (!CouiVehicleSettingPolicy.writeAccepted(sent.ok, sent.data)) {
-                host.status(host.text(R.string.cv_toast_failed))
-                return
-            }
-            host.status(host.text(R.string.cv_accepted))
-            if (write.setting.noState) {
-                // 电话提醒只确认服务端应答；刷新资料以保留时段，绝不伪造开关回读成功。
-                pause(650)
-                if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-                val refreshed = host.call("vehicle_set_info")
-                if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-                if (refreshed.ok && refreshed.data is JSONObject) host.updateValues(refreshed.data)
-                host.status(host.text(R.string.cvp_phone_accepted))
-                return
-            }
-            var verified = false
-            // 最高车速限制核对开关位与限速值；关闭态只核对开关位。
-            val targets = CouiVehicleSettingActions.verifyTargets(write.setting, write.value)
-            val observed = CouiVehicleSettingActions.observedFields(write.setting)
-            var sideChanges = emptyList<String>()
-            for (attempt in 0 until 3) {
-                pause(650)
-                if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-                val read = host.call("vehicle_set_info")
-                if (!host.validIdentity(write)) { host.status(host.text(R.string.cv_stale)); return }
-                val snapshot = read.data
-                if (read.ok && snapshot is JSONObject) {
-                    host.updateValues(snapshot)
-                    verified = CouiVehicleSettingResolver.withReadbackField(write.setting, snapshot).key == write.setting.key &&
-                        targets.all { (key, want) ->
-                            val actual = if (write.setting.bodyKind.startsWith("speed:"))
-                                CouiTireSpeedPolicy.currentSpeed(snapshot.opt(key)) else snapshot.vehicleSettingValue(key)
-                            actual == want
-                        }
-                    sideChanges = observed.filter { before.obj().vehicleSettingValue(it) != snapshot.vehicleSettingValue(it) }
-                }
-                if (verified) break
-            }
-            host.status(host.text(if (verified) R.string.cv_verified else R.string.cv_toast_not_applied) +
-                if (sideChanges.isEmpty()) "" else "\n" + host.text(R.string.cv_side_changed,
-                    sideChanges.joinToString("、") { host.text(settingFieldTitle(it)) }))
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) {
-            host.status(host.text(R.string.cv_unconfirmed))
-        }
-        finally { host.writing(null) }
+        val receipt = object : io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsReceipt {}
+        val identity = io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsIdentity(write.account.id, write.owner.id, write.vin, write.accountEpoch, write.vehicleEpoch,
+            write.account.toString(), write.owner.toString())
+        val shared = io.github.lswlc33.zeehocoui.vehicle.settings.PendingVehicleWrite(write.setting.shared(), write.value, write.before, identity, receipt)
+        io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingsService(object : io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingsService.Host {
+            override fun validIdentity(ignored:io.github.lswlc33.zeehocoui.vehicle.settings.PendingVehicleWrite) = host.validIdentity(write)
+            override fun supported(spec:io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSetting) = host.supported(spec.android())
+            override suspend fun beforeWrite(ignored:io.github.lswlc33.zeehocoui.vehicle.settings.PendingVehicleWrite) = host.beforeWrite(write)
+            override suspend fun call(id:String,body:kotlinx.serialization.json.JsonObject?,isCurrent:(()->Boolean)?) =
+                host.call(id,body?.let { JSONObject(it.toString()) },isCurrent).settingsReply()
+            override fun updateValues(values:kotlinx.serialization.json.JsonObject) = host.updateValues(JSONObject(values.toString()))
+            override fun speedReadValid(valid:Boolean) = host.speedReadValid(valid)
+            override fun writing(key:String?) = host.writing(key)
+            override fun status(message:String) = host.status(message)
+            override fun text(resource:Int,vararg args:Any) = host.text(vehicleSettingsAndroidResource(resource),*args)
+        }, pause).execute(shared)
     }
 }

@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { sharedRouteSource, sharedRouteStubs } from './coui-shared-route-harness.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceDir = path.join(root, 'app-shell/webnext/src/main');
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
@@ -27,11 +28,14 @@ const compiler = [jar('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.4
   jar('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm')].join(path.delimiter);
 const temp = mkdtempSync(path.join(tmpdir(), 'coui-home-layout-nav-'));
 const classes = path.join(temp, 'classes'); mkdirSync(classes);
+const sharedDependencies = Object.entries(sharedRouteStubs).map(([name, text]) => {
+  const file = path.join(temp, name); writeFileSync(file, text); return file;
+});
 const source = path.join(sourceDir, 'java/io/github/lswlc33/zeehowebnext/CouiRoutePolicy.kt');
 const contract = path.join(root, 'test/CouiHomeLayoutNavigationContract.kt');
 const commands = [
   { command: java, args: ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', compiler,
-    'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-classpath', [std, annotations].join(path.delimiter), '-d', classes, source, path.join(sourceDir, 'java/io/github/lswlc33/zeehowebnext/CouiHomeLayoutPolicy.kt'), contract] },
+    'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-classpath', [std, annotations].join(path.delimiter), '-d', classes, sharedRouteSource, ...sharedDependencies, source, path.join(sourceDir, 'java/io/github/lswlc33/zeehowebnext/CouiHomeLayoutPolicy.kt'), contract] },
   { command: java, args: ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', [classes, std].join(path.delimiter),
     'io.github.lswlc33.zeehowebnext.CouiHomeLayoutNavigationContractKt'] },
 ];

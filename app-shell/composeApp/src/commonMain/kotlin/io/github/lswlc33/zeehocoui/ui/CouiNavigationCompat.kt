@@ -2,6 +2,7 @@
 
 package io.github.lswlc33.zeehocoui.ui
 
+import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver

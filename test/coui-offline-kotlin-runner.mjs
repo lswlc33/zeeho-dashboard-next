@@ -20,7 +20,7 @@ export function cachedJar(group, artifact, version) {
   throw Error('Missing cached jar: ' + artifact + (version ? ':' + version : ''));
 }
 
-export function compileKotlinOffline({ sources, generated = {}, javaSources = {}, mainClass, prefix = 'coui-kotlin-contract-' }) {
+export function compileKotlinOffline({ sources, generated = {}, javaSources = {}, extraClasspath = [], mainClass, prefix = 'coui-kotlin-contract-' }) {
   const javaHome = process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1';
   const executable = name => path.join(javaHome, 'bin', name + (process.platform === 'win32' ? '.exe' : ''));
   const java = executable('java');
@@ -33,7 +33,7 @@ export function compileKotlinOffline({ sources, generated = {}, javaSources = {}
     cachedJar('org.jetbrains.kotlin', 'kotlin-script-runtime', '2.4.20'), cachedJar('org.jetbrains.kotlin', 'kotlin-reflect'), coroutines].join(path.delimiter);
   const temp = mkdtempSync(path.join(tmpdir(), prefix));
   const classes = path.join(temp, 'classes'); mkdirSync(classes);
-  const classpath = [classes, std, annotations, coroutines, gson].join(path.delimiter);
+  const classpath = [classes, std, annotations, coroutines, gson, ...extraClasspath].join(path.delimiter);
   const invoke = (command, args, label) => {
     const result = spawnSync(command, args, { encoding: 'utf8', timeout: 90000, maxBuffer: 8 * 1024 * 1024 });
     if (result.error) throw result.error;

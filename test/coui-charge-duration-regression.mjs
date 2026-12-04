@@ -120,7 +120,7 @@ assert.equal(observation("fresh_missing_duration_after_previous_session").curren
 assert.equal(observation("fresh_missing_duration_after_previous_session").current.notification,"");
 assert.equal(observation("all_samples_60_to_70min_future").current,null);
 assert.equal(observation("ledger_boundary_vs_sample_span").current,10);
-const src=readFileSync(root+"CouiBatteryAlgorithms.kt","utf8");const algorithm=[...src.matchAll(/\bappend\(\s*"""([\s\S]*?)"""\s*\)/g)].map(m=>m[1].replaceAll("${'$'}","$")).join("");const sandbox={};sandbox.window=sandbox;sandbox.self=sandbox;vm.createContext(sandbox);vm.runInContext(algorithm,sandbox);
+const src=readFileSync(new URL("../native-shared/src/commonMain/kotlin/io/github/lswlc33/zeehoshared/BatteryAnalysisAlgorithms.kt",import.meta.url),"utf8");const algorithm=[...src.matchAll(/\bappend\(\s*"""([\s\S]*?)"""\s*\)/g)].map(m=>m[1].replaceAll("${'$'}","$")).join("");const sandbox={};sandbox.window=sandbox;sandbox.self=sandbox;vm.createContext(sandbox);vm.runInContext(algorithm,sandbox);
 const now=1795608000000,min=60000;
 const cf=observation("missing_cf_does_not_inherit_status").current;
 const pts=[0,5,10].map((n,i)=>({t:now-(10-n)*min,soc:60+i*5,v:72,a:6,w:432,cf:cf<0?null:cf}));

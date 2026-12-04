@@ -6,9 +6,12 @@ import { readFileSync } from 'node:fs';
 const read = path => readFileSync(new URL(`../app-shell/webnext/src/main/${path}`, import.meta.url), 'utf8');
 const settingsRoot = 'java/io/github/lswlc33/zeehowebnext/vehicle/settings/';
 const settings = read(settingsRoot + 'ui/CouiVehicleSettingsPage.kt');
-const resolver = read(settingsRoot + 'CouiVehicleSettingResolver.kt');
-const catalog = read(settingsRoot + 'CouiVehicleSettingCatalog.kt');
-const service = read(settingsRoot + 'CouiVehicleSettingsService.kt');
+const shared = name => readFileSync(new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/' + name, import.meta.url), 'utf8');
+const sharedSettings = shared('VehicleSettingsPage.kt');
+const resolver = shared('VehicleSettingsResolver.kt');
+const catalog = shared('VehicleSettingsCatalog.kt');
+const service = shared('VehicleSettingsService.kt');
+const androidResolver = read(settingsRoot + 'CouiVehicleSettingResolver.kt');
 const dashboard = read('java/io/github/lswlc33/zeehowebnext/CouiDashboard.kt');
 const store = read('java/io/github/lswlc33/zeehowebnext/CouiBatteryTelemetry.kt');
 const history = read('java/io/github/lswlc33/zeehowebnext/CouiBatteryTelemetryPage.kt');
@@ -21,16 +24,18 @@ function section(source, first, next) {
 }
 
 // 滑块：draft 是档位下标，取出的就是瓦数，直接交给 offer；不能再拿瓦数当下标查一次。
-const slider = section(settings, 'valueRange = spec.range, steps = spec.steps, onValueChangeFinished', 'VehicleControl.Value ->');
+const slider = section(sharedSettings, 'valueRange = spec.range, steps = spec.steps, onValueChangeFinished', 'draft = current');
 assert.match(slider, /CouiVehicleSettingPolicy\.chargePowerWriteValue\(\s*draft\.roundToInt\(\),/);
-assert.match(slider, /if \(value != null && value != raw\) offer\(spec, value\)/);
+assert.match(slider, /if \(value != null && value != raw\) onOffer\(spec,\s*value\)/);
+assert.match(settings, /io\.github\.lswlc33\.zeehocoui\.vehicle\.settings\.VehicleSettingsPage\(/, 'Android uses the shared control renderer');
+assert.match(androidResolver, /SharedResolver\./, 'Android resolver delegates production shared policy');
 assert.doesNotMatch(slider, /spec\.options\.getOrNull\(chosen\.toInt\(\)\)/);
 assert.match(service, /spec\.bodyKind == "chargePower" && spec\.options\.none \{ it\.first == value \}/);
 assert.match(resolver, /chargePowerSlideWatts \+ options\.map \{ it\.watts \}/);
 
 // 三条只读行已合并进电池信息与设置一行。
 assert.doesNotMatch(settings, /dedupeKey = "lithium(Voltage|Temp|Soh)"/);
-assert.match(catalog, /VehicleSetting\(VehicleGroup\.Battery, R\.string\.cv_battery_info[^\n]*dedupeKey = "batteryInfo"\)/);
+assert.match(catalog, /VehicleSetting\(VehicleGroup\.Battery, VehicleSettingsText\.cv_battery_info[^\n]*dedupeKey = "batteryInfo"\)/);
 assert.match(settings, /val batterySummary = stringResource\(R\.string\.cbt_live_summary/);
 assert.match(settings, /spec\.rowKey == "batteryInfo" && lithiumReadings[\s\S]*?summary = batterySummary,\s*enabled = resolved\.canOpen, onClick = \{ batteryInfoSheet = true \}/);
 

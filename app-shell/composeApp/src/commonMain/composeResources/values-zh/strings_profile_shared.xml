@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_shared_title">我的</string>
+    <string name="profile_shared_service">智能服务</string>
+    <string name="profile_shared_service_unknown">智能服务状态未知</string>
+    <string name="profile_shared_service_expiry">剩 %1$d 天 · %2$s</string>
+    <string name="profile_shared_svip_name">SVIP：%1$s</string>
+    <string name="profile_shared_current_account">当前登录账号</string>
+    <string name="profile_shared_tasks">任务</string>
+    <string name="profile_shared_points">积分</string>
+    <string name="profile_shared_sign_days">签到</string>
+    <string name="profile_shared_green">碳贡献</string>
+    <string name="profile_shared_posts">发帖</string>
+    <string name="profile_shared_follows">关注</string>
+    <string name="profile_shared_fans">粉丝</string>
+    <string name="profile_shared_day">天</string>
+    <string name="profile_shared_kg">kg</string>
+    <string name="profile_shared_times">次</string>
+    <string name="profile_shared_ride">骑行分析</string>
+    <string name="profile_shared_month_mileage">月里程</string>
+    <string name="profile_shared_duration">骑行时长</string>
+    <string name="profile_shared_max_speed">最高车速</string>
+    <string name="profile_shared_acceleration">急加速</string>
+    <string name="profile_shared_brakes">急刹车</string>
+    <string name="profile_shared_overspeed">超速</string>
+    <string name="profile_shared_accounts">登录与账号</string>
+    <string name="profile_shared_accounts_summary">%1$d 个账号 · 当前 %2$s</string>
+    <string name="profile_shared_no_account">无</string>
+    <string name="profile_shared_credential">登录凭证</string>
+    <string name="profile_shared_credential_missing">还没填</string>
+    <string name="profile_shared_account_name">账号名</string>
+    <string name="profile_shared_pending">待选择</string>
+    <string name="profile_shared_settings">APP 设置</string>
+    <string name="profile_shared_cache">缓存管理</string>
+    <string name="profile_shared_logs">应用日志</string>
+</resources>

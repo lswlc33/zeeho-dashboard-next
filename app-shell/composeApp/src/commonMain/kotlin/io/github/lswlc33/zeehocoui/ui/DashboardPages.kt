@@ -2,11 +2,16 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.profile.*
+import io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage
+import io.github.lswlc33.zeehocoui.battery.BatteryHealthSection
+import io.github.lswlc33.zeehoshared.BatteryAnalysis
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -33,6 +38,18 @@ internal fun DashboardPage(
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val pages = rememberSaveableStateHolder()
+    val settingsScope = rememberCoroutineScope()
+    val currentOpen by rememberUpdatedState(onOpen)
+    val settingsPort = remember(repository) { repository.vehicleSettingsPort(settingsScope) { path ->
+        currentOpen(when (path) {
+            "vehicles" -> AppRoute.Vehicles
+            "accounts" -> AppRoute.Accounts
+            "settings" -> AppRoute.Settings
+            "appearance" -> AppRoute.Appearance
+            "battery", "battery_history", "battery_telemetry_history" -> AppRoute.History
+            else -> AppRoute.Capabilities
+        })
+    } }
     // A system-surface action must show its vehicle confirmation even from another tab.
     LaunchedEffect(pendingControl?.id) { if (pendingControl != null) tab = 0 }
     val navigation: @Composable () -> Unit = {
@@ -48,9 +65,7 @@ internal fun DashboardPage(
             when (tab) {
                 0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
                     bottomBar = navigation, onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled)
-                1 -> SettingsPage(repository, state, onBack = null,
-                    onCapabilities = { onOpen(AppRoute.Capabilities) }, openCarPlay = openCarPlay,
-                    bottomBar = navigation, onVehicles = { onOpen(AppRoute.Vehicles) })
+                1 -> VehicleSettingsPage(settingsPort, bottomBar = navigation)
                 else -> ProfilePage(state, navigation, onOpen, widgetsAvailable)
             }
         }
@@ -64,19 +79,35 @@ private fun ProfilePage(
     onOpen: (AppRoute) -> Unit,
     widgetsAvailable: Boolean,
 ) {
-    CouiPage(title = stringResource(Res.string.ios_profile), bottomBar = navigation) {
-        item { OperationNotice(state.error, replies = state.responses) }
-        item {
+    val accountName = accountLabel(state.accounts, state.currentAccountId)
+    val profile = profileModelFromResponses(state, accountName)
+    fun open(path: String) = onOpen(when (path) {
+        "accounts", "login", "token", "manual_token" -> AppRoute.Accounts
+        "settings" -> AppRoute.Settings
+        "appearance", "theme" -> AppRoute.Appearance
+        "battery", "battery_history", "battery_telemetry_history" -> AppRoute.History
+        "vehicles" -> AppRoute.Vehicles
+        else -> AppRoute.Capabilities
+    })
+    SharedProfilePage(
+        model = profile, onOpen = ::open, onStatClick = { onOpen(AppRoute.Capabilities) },
+        onAppSettings = { onOpen(AppRoute.Settings) }, bottomBar = navigation,
+        actions = {
+            IconButton(onClick = { onOpen(AppRoute.Appearance) }) {
+                Icon(COUIIcons.Settings, stringResource(Res.string.appearance_shared_title))
+            }
+        },
+        notices = { OperationNotice(state.error, replies = state.responses) },
+        batteryContent = {
+            BatteryHealthSection(BatteryAnalysis(), localAnalysisAvailable = false)
+            RowsCard { item { BasicComponent(title = stringResource(Res.string.ios_history), onClick = { onOpen(AppRoute.History) }) } }
+        },
+        backgroundContent = {
             RowsCard {
-                item { BasicComponent(title = stringResource(Res.string.ios_account_manage),
-                    summary = if (state.account == null) stringResource(Res.string.ios_no_account)
-                        else accountLabel(state.accounts, state.currentAccountId),
-                    onClick = { onOpen(AppRoute.Accounts) }) }
-                item { BasicComponent(title = stringResource(Res.string.ios_settings), onClick = { onOpen(AppRoute.Settings) }) }
                 if (widgetsAvailable) item { BasicComponent(title = stringResource(Res.string.widget_title),
                     summary = stringResource(Res.string.widget_summary), onClick = { onOpen(AppRoute.SystemSurfaces) }) }
                 item { BasicComponent(title = stringResource(Res.string.ios_capabilities), onClick = { onOpen(AppRoute.Capabilities) }) }
             }
-        }
-    }
+        },
+    )
 }

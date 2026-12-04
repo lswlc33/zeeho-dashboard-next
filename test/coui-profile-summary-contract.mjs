@@ -9,7 +9,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceDir = path.join(root, 'app-shell/webnext/src/main');
 const dashboard = readFileSync(path.join(sourceDir, 'java/io/github/lswlc33/zeehowebnext/CouiDashboard.kt'), 'utf8');
 const reader = dashboard.slice(dashboard.indexOf('private fun readProfileBackgroundSnapshot'), dashboard.indexOf('private fun daysBetween'));
-assert.ok(dashboard.includes('item("background_card")') && dashboard.includes('CouiProfileBackgroundCard('), 'The Profile tab must render the background status card');
+const sharedProfile = readFileSync(path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfilePage.kt'), 'utf8');
+assert.ok(sharedProfile.includes('item("background_card") { backgroundContent() }') &&
+  dashboard.includes('SharedProfilePage(') && dashboard.includes('backgroundContent = {') &&
+  dashboard.includes('CouiProfileBackgroundCard('), 'The Profile tab must render the real Android background status card through the shared page');
 for (const source of ['NativeStore.autoTime(context)', 'NativeStore.autoTaskPool(context)', 'NativeStore.autoTaskSettings(context, it.id)',
   'NativeStore.notifyGroupIds()', 'NativeStore.notifyOn(context, group)', 'BackgroundProtection.snapshot(context)',
   'RootSupervisor.status(context)', 'root?.opt("rootGranted") as? Boolean', 'Notify.allowed(context)',

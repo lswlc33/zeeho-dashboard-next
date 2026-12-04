@@ -188,6 +188,7 @@ androidComponents.onVariants { variant ->
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {
+    implementation(project(":composeApp"))
     implementation("io.github.lswlc33:zeeho-native-shared:1.0.0")
     implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
     implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.1.0")

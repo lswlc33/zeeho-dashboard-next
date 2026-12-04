@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_shared_title">Me</string>
+    <string name="profile_shared_service">Smart service</string>
+    <string name="profile_shared_service_unknown">Service status unknown</string>
+    <string name="profile_shared_service_expiry">%1$d days left · %2$s</string>
+    <string name="profile_shared_svip_name">SVIP: %1$s</string>
+    <string name="profile_shared_current_account">Signed-in account</string>
+    <string name="profile_shared_tasks">Tasks</string>
+    <string name="profile_shared_points">Points</string>
+    <string name="profile_shared_sign_days">Sign-ins</string>
+    <string name="profile_shared_green">CO2 saved</string>
+    <string name="profile_shared_posts">Posts</string>
+    <string name="profile_shared_follows">Following</string>
+    <string name="profile_shared_fans">Followers</string>
+    <string name="profile_shared_day">d</string>
+    <string name="profile_shared_kg">kg</string>
+    <string name="profile_shared_times">x</string>
+    <string name="profile_shared_ride">Ride analysis</string>
+    <string name="profile_shared_month_mileage">Monthly km</string>
+    <string name="profile_shared_duration">Ride time</string>
+    <string name="profile_shared_max_speed">Top speed</string>
+    <string name="profile_shared_acceleration">Hard accel</string>
+    <string name="profile_shared_brakes">Hard brake</string>
+    <string name="profile_shared_overspeed">Overspeed</string>
+    <string name="profile_shared_accounts">Login and accounts</string>
+    <string name="profile_shared_accounts_summary">%1$d accounts · current %2$s</string>
+    <string name="profile_shared_no_account">None</string>
+    <string name="profile_shared_credential">Login credential</string>
+    <string name="profile_shared_credential_missing">Not set</string>
+    <string name="profile_shared_account_name">Account name</string>
+    <string name="profile_shared_pending">Not selected</string>
+    <string name="profile_shared_settings">App settings</string>
+    <string name="profile_shared_cache">Cache manager</string>
+    <string name="profile_shared_logs">App logs</string>
+</resources>

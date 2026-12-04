@@ -10,6 +10,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.ui.home.*
 import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesController
@@ -17,26 +18,13 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.nav.core.NavDisplay
-import io.github.suqi8.coui.kmp.nav.core.NavKey
+import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
+import io.github.lswlc33.zeehocoui.theme.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
-import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
-import io.github.suqi8.coui.kmp.theme.ThemeController
-import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-@Serializable
-internal sealed interface AppRoute : NavKey {
-    @Serializable data object Home : AppRoute
-    @Serializable data object Accounts : AppRoute
-    @Serializable data object AddToken : AppRoute
-    @Serializable data object Vehicles : AppRoute
-    @Serializable data object History : AppRoute
-    @Serializable data object Settings : AppRoute
-    @Serializable data object SystemSurfaces : AppRoute
-    @Serializable data object Capabilities : AppRoute
-    @Serializable data object IosDiagnostics : AppRoute
-}
+
 
 @Composable
 public fun ZeehoCouiApp(
@@ -53,7 +41,9 @@ public fun ZeehoCouiApp(
     val surfaceError = if (surfaces != null) surfaces.state.collectAsState().value.errorCode else ""
     val initialTask = rememberUiTask()
     val stack = rememberAppBackStack()
-    val theme = remember { ThemeController(ColorSchemeMode.System) }
+    val themeStore = rememberCouiThemePreferenceStore()
+    val preferences by themeStore.preferences.collectAsState()
+    val theme = rememberSharedCouiThemeController(preferences)
     fun back() { if (stack.size > 1) stack.removeLastOrNull() }
     fun open(route: AppRoute) { if (stack.lastOrNull() != route) stack.add(route) }
     LaunchedEffect(repository) { initialTask.run { repository.load() } }
@@ -78,10 +68,13 @@ public fun ZeehoCouiApp(
                 }
                 appEntry(AppRoute.AddToken) { AddTokenPage(repository, onBack = ::back) }
                 appEntry(AppRoute.Vehicles) { VehiclesPage(repository, state, onBack = ::back) }
-                appEntry(AppRoute.History) { HistoryPage(state, onBack = ::back) }
+                appEntry(AppRoute.History) { HistoryPage(repository, state, onBack = ::back) }
                 appEntry(AppRoute.Settings) {
                     SettingsPage(repository, state, onBack = ::back, onCapabilities = { open(AppRoute.Capabilities) }, onWidgets = surfaces?.let { { open(AppRoute.SystemSurfaces) } },
-                        openCarPlay = openCarPlay)
+                        openCarPlay = openCarPlay, onAppearance = { open(AppRoute.Appearance) })
+                }
+                appEntry(AppRoute.Appearance) {
+                    AppearancePage(preferences, themeStore::update, onBack = ::back)
                 }
                 appEntry(AppRoute.SystemSurfaces) {
                     if (surfaces != null) SystemSurfacesPage(surfaces, state, onBack = ::back)
@@ -122,7 +115,7 @@ internal fun HomePage(
     val (pulling, pull) = rememberCouiPullRefresh(busy) {
         if (!readOnlyPreview) task.run { repository.refresh() }
     }
-    CouiPage(
+    HomeSharedPage(
         title = "",
         modifier = modifier,
         topBarStyle = CouiTopBarStyle.Small,
@@ -249,9 +242,27 @@ internal fun HomePage(
                         onHistory = { onOpen(AppRoute.History) })
                 }
                 item(key = "ride_statistics") {
-                    RowsCard {
-                        item { BasicComponent(title = stringResource(Res.string.parity_ride), summary = stringResource(Res.string.parity_ride_unknown)) }
-                    }
+                    val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
+                    val ride = state.responses["ride_home"]?.takeIf { it.ok }?.obj()
+                    fun value(obj: kotlinx.serialization.json.JsonObject?, vararg keys: String) = obj?.number(*keys)
+                    HomeRideStatisticsCard(
+                        HomePageModel(
+                            identity = HomePageIdentity(state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin),
+                            accountEpoch = state.accountEpoch, vehicleEpoch = state.vehicleEpoch,
+                            todayMileageKm = value(ride, "rideMileageDay") ?: value(home, "rideMileageDay", "todayMile", "todayKm"),
+                            monthMileageKm = value(home, "rideMileageMonth", "monthMile", "monthKm"),
+                            monthRideMinutes = value(home, "ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes")
+                                ?: value(ride, "ridingTimeMonthUnitMinute"),
+                            averageSpeed = value(home, "avgVelocityMonth", "avgSpeed"),
+                            rideDays = ride?.get("mileages")?.let { raw ->
+                                (raw as? kotlinx.serialization.json.JsonArray)?.mapNotNull { item ->
+                                    val km = (item as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim()?.toDoubleOrNull()
+                                        ?.takeIf { it.isFinite() } ?: return@mapNotNull null
+                                    HomeRideDay("", km)
+                                }?.takeLast(7).orEmpty()
+                            }.orEmpty(),
+                        ),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp))
                 }
                 item(key = "home_refresh") {
                     Column {

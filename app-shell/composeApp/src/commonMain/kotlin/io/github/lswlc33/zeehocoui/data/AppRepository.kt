@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehocoui.data
 
+import io.github.lswlc33.zeehocoui.vehicle.settings.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -20,6 +21,14 @@ public class AppRepository(
     private val verifiedRoutes = mutableSetOf<String>()
     private val imports = mutableMapOf<String, PendingImport>()
     private val controls = mutableMapOf<String, Pair<AppControlTicket, Frame>>()
+    // Proof is in-memory only. A restored empty vehicle cache is not a successful live empty list.
+    private val settingsRouteState = MutableStateFlow<Set<String>>(emptySet())
+    private class SettingsReceipt(
+        val repository: AppRepository, val frame: Frame, val identity: VehicleSettingsIdentity,
+        val capturedAt: Long, val expiresAt: Long,
+    ) : VehicleSettingsReceipt {
+        override fun toString(): String = "VehicleSettingsReceipt(redacted)"
+    }
     private var controlPending = false
 
     private data class Frame(val accountEpoch: Long, val vehicleEpoch: Long, val account: AppAccount?, val vehicle: AppVehicle?, val owner: AppAccount?)
@@ -90,7 +99,7 @@ public class AppRepository(
     private fun advanced(s: AppState): AppState = s.copy(accountEpoch=state.value.accountEpoch+1,
         vehicleEpoch=state.value.vehicleEpoch+1,responses=emptyMap(),status=null,control=null,busy=false,
         vehicleListRefreshing=false,error="",failedAccountIds=emptySet())
-    private fun clearAccountWork() { verifiedRoutes.clear(); imports.clear(); controls.clear(); refreshSequence++ }
+    private fun clearAccountWork() { verifiedRoutes.clear(); settingsRouteState.value=emptySet(); imports.clear(); controls.clear(); refreshSequence++ }
     private fun choose(s: AppState): AppState {
         if (s.vehicle != null) return s
         val next=s.vehicles.firstOrNull { it.ownerAccountId==s.currentAccountId } ?: s.vehicles.firstOrNull()
@@ -218,6 +227,7 @@ public class AppRepository(
                 currentAccountId=old.currentAccountId.ifEmpty { accounts.firstOrNull()?.id.orEmpty() })))
             commitLocked(next); clearAccountWork()
             for (entry in entries) accounts.firstOrNull { it.userid==entry.uid }?.let { verifiedRoutes+=it.id }
+            settingsRouteState.value=verifiedRoutes.toSet()
         }
     }
 
@@ -227,6 +237,7 @@ public class AppRepository(
             val s=state.value
             if (s.accounts.isEmpty()) { mutableState.value=s.copy(busy=false,vehicleListRefreshing=false,error=""); return }
             val serial=++refreshSequence
+            settingsRouteState.value=emptySet()
             mutableState.value=s.copy(busy=true,vehicleListRefreshing=true,error="")
             Triple(frameLocked(),serial,s.accounts)
         }
@@ -254,6 +265,7 @@ public class AppRepository(
                             controls.clear(); imports.clear()
                         }
                         commitLocked(next)
+                        settingsRouteState.value=verifiedRoutes.toSet()
                         frameLocked()
                     }
                     val readIds=buildList {
@@ -362,25 +374,154 @@ public class AppRepository(
         } finally { withContext(NonCancellable) { mutex.withLock { controlPending=false } } }
     }
 
-    private suspend fun request(id: String, token: String, f: Frame, body: JsonObject? = null): AppReply {
+    private suspend fun request(
+        id: String, token: String, f: Frame, body: JsonObject? = null,
+        guard: () -> Unit = {},
+    ): AppReply {
         currentCoroutineContext().ensureActive()
         val endpoint=AppEndpoints.all[id] ?: fail("ENDPOINT_UNKNOWN")
-        mutex.withLock { requireCurrent(f) }
+        mutex.withLock { requireCurrent(f); guard(); currentCoroutineContext().ensureActive() }
         val path=endpoint.path.replace("{vin}",f.vehicle?.vin.orEmpty()).replace("{uid}",encodePath(f.account?.userid.orEmpty()))
-        val query=if (id in setOf("ride_home","ota_records")) mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE"))) else emptyMap()
+        val query=when (id) {
+            "ride_home", "ota_records" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            "vehicle_set_items" -> mapOf("homepageInvoke" to "1", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            "charge_power_options" -> mapOf("flag" to "0", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            else -> emptyMap()
+        }
+        currentCoroutineContext().ensureActive()
+        guard()
         val result=try { transport.execute(AppRequest(id,path,token,query,endpoint.method,body)) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { AppReply(code="NETWORK",receivedAt=platform.nowMillis()) }
         currentCoroutineContext().ensureActive()
         mutex.withLock {
-            requireCurrent(f)
+            requireCurrent(f); guard(); currentCoroutineContext().ensureActive()
             if (result.auth) {
                 val rejected=state.value.accounts.filter { it.token==token }.map { it.id }.toSet()
                 verifiedRoutes.removeAll(rejected)
+                settingsRouteState.value=settingsRouteState.value-rejected
                 controls.entries.removeAll { it.value.first.ownerAccountId in rejected }
             }
         }
         return result
+    }
+
+    /** Shared settings owns its page coroutine; creating a port only projects local state. */
+    public fun vehicleSettingsPort(scope: CoroutineScope, onOpen: (String) -> Unit): VehicleSettingsPort {
+        val repository=this
+        return object : VehicleSettingsPort {
+            override val state: StateFlow<VehicleSettingsState> = combine(repository.state, settingsRouteState) { current, routes ->
+                current to routes
+            }.map { (current, routes) -> settingsState(current, routes) }
+                .stateIn(scope, SharingStarted.Eagerly, settingsState(repository.state.value, settingsRouteState.value))
+
+            override suspend fun captureReceipt(identity: VehicleSettingsIdentity): VehicleSettingsReceipt? {
+                currentCoroutineContext().ensureActive()
+                return mutex.withLock {
+                    if (!settingsWritable(identity)) return@withLock null
+                    val now=platform.nowMillis()
+                    SettingsReceipt(repository, frameLocked(), identity, now, now+30_000)
+                }
+            }
+
+            override fun validReceipt(identity: VehicleSettingsIdentity, receipt: VehicleSettingsReceipt): Boolean =
+                validSettingsReceipt(identity, receipt)
+
+            override suspend fun call(
+                action: String, identity: VehicleSettingsIdentity, receipt: VehicleSettingsReceipt?,
+                values: Map<String, String>, body: JsonObject?, isCurrent: () -> Boolean,
+            ): VehicleSettingsReply {
+                currentCoroutineContext().ensureActive()
+                val endpoint=AppEndpoints.all[action] ?: fail("ENDPOINT_UNKNOWN")
+                val write=endpoint.method!="GET"
+                if (!endpoint.vehicle || (write && body==null)) fail("UNSUPPORTED_SETTING_ACTION")
+                if (!write && action !in setOf("vehicle_set_items", "vehicle_set_info", "vehicle_home", "charge_power_options"))
+                    fail("UNSUPPORTED_SETTING_ACTION")
+                val allowed=if (action=="charge_power_options") mapOf("flag" to "0") else emptyMap()
+                if (values.any { (key,value) -> allowed[key]!=value } || !write && body!=null) fail("SETTING_REQUEST_INVALID")
+                val captured=mutex.withLock {
+                    if (!isCurrent() || settingsIdentity(repository.state.value)!=identity) fail("STALE_RESULT")
+                    val f=frameLocked()
+                    if (!repository.state.value.accountsLoaded || f.account==null) fail("NO_ACCOUNT")
+                    if (f.vehicle==null) fail("NO_VEHICLE")
+                    if (f.owner==null) fail("VEHICLE_OWNER_MISSING")
+                    if (write && (receipt==null || !validSettingsReceipt(identity,receipt))) fail("CONFIRMATION_REQUIRED")
+                    f
+                }
+                val safeBody=if (write) mutex.withLock {
+                    requireCurrent(captured)
+                    AppVehicleSettingsBody.validate(action,body,captured.vehicle!!.vin,repository.state.value)
+                } else null
+                fun guard() {
+                    requireCurrent(captured)
+                    if (!isCurrent() || settingsIdentity(repository.state.value)!=identity) fail("STALE_RESULT")
+                    if (receipt!=null && !validSettingsReceipt(identity,receipt)) fail("CONFIRMATION_EXPIRED")
+                    if (write && !settingsWritable(identity)) fail("VEHICLE_VERIFICATION_REQUIRED")
+                }
+                val reply=request(action,captured.owner!!.token,captured,safeBody,::guard)
+                currentCoroutineContext().ensureActive()
+                mutex.withLock {
+                    requireCurrent(captured)
+                    if (!isCurrent() || settingsIdentity(repository.state.value)!=identity) fail("STALE_RESULT")
+                    if (!reply.auth) guard()
+                    // Publish only fresh reads. A write acknowledgement is never a fabricated readback.
+                    if (!write) mutableState.value=repository.state.value.copy(
+                        responses=repository.state.value.responses+(action to reply))
+                }
+                return VehicleSettingsReply(reply.ok,reply.data,reply.code,reply.auth)
+            }
+
+            override fun open(destination: String) {
+                val now=repository.state.value
+                if (!now.accountsLoaded || now.account==null || now.vehicle==null) return
+                val known=CouiVehicleSettingCatalog.entries.any { it.destination==destination } ||
+                    CouiVehicleSettingCatalog.entries.any { it.actionRef.destination==destination }
+                if (known) onOpen(destination)
+            }
+
+            override suspend fun setLocal(
+                key: String, value: String, identity: VehicleSettingsIdentity, receipt: VehicleSettingsReceipt,
+            ): Boolean {
+                currentCoroutineContext().ensureActive()
+                // SecureAppStore has no settings preference contract. Do not pretend a volatile value was saved.
+                if (!validSettingsReceipt(identity,receipt)) return false
+                return false
+            }
+        }
+    }
+
+    private fun settingsIdentity(s: AppState): VehicleSettingsIdentity {
+        val owner=s.accounts.firstOrNull { it.id==s.vehicle?.ownerAccountId }
+        // Revisions are opaque epoch labels, never token/userid hashes or credentials.
+        return VehicleSettingsIdentity(s.account?.id.orEmpty(),owner?.id.orEmpty(),s.vehicle?.vin.orEmpty(),
+            s.accountEpoch,s.vehicleEpoch,
+            if (s.account==null) "" else "account:"+s.accountEpoch,
+            if (owner==null) "" else "owner:"+s.accountEpoch+":"+s.vehicleEpoch)
+    }
+
+    private fun settingsState(s: AppState, routes: Set<String>): VehicleSettingsState {
+        val vehicle=s.vehicle
+        val verified=vehicle!=null && vehicle.ownerAccountId in routes
+        val preview=s.accountsLoaded && s.accounts.isEmpty()
+        return VehicleSettingsState(identity=settingsIdentity(s),
+            model=if (verified) appVehicleSettingsModel(s) else "",
+            shared=vehicle?.shared==true, accountsLoaded=s.accountsLoaded, preview=preview,
+            noVehicleConfirmed=preview,
+            battery=s.responses["battery_info"]?.takeIf { it.ok }?.data as? JsonObject,
+            local=mapOf("capability.localPreferences" to "unsupported"))
+    }
+
+    private fun settingsWritable(identity: VehicleSettingsIdentity): Boolean {
+        val s=state.value
+        return s.accountsLoaded && !s.vehicleListRefreshing && s.account!=null && s.vehicle!=null &&
+            s.vehicle!!.ownerAccountId in settingsRouteState.value && settingsIdentity(s)==identity
+    }
+
+    private fun validSettingsReceipt(identity: VehicleSettingsIdentity, receipt: VehicleSettingsReceipt): Boolean {
+        val captured=receipt as? SettingsReceipt ?: return false
+        val now=platform.nowMillis()
+        return captured.repository===this && captured.identity==identity && now>=captured.capturedAt &&
+            now<captured.expiresAt && currentLocked(captured.frame) && settingsWritable(identity)
     }
 
     private fun parseVehicles(array: JsonArray, owner: String): List<AppVehicle> {

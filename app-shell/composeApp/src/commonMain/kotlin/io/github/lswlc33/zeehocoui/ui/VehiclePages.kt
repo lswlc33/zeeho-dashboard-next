@@ -9,6 +9,11 @@ import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.battery.*
+import io.github.lswlc33.zeehoshared.BatteryAnalysis
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.*
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import org.jetbrains.compose.resources.stringResource
@@ -29,39 +34,41 @@ internal fun VehiclesPage(repository: AppRepository, state: AppState, onBack: ()
 }
 
 @Composable
-internal fun HistoryPage(state: AppState, onBack: () -> Unit) {
-    val selected = state.vehicle
-    val samples = remember(state.history, state.currentAccountId, selected) {
-        state.history.filter { sample ->
-            selected != null && sample.accountId == state.currentAccountId && sample.ownerAccountId == selected.ownerAccountId && sample.vin == selected.vin
-        }.sortedByDescending { it.timeMs }.take(100)
+internal fun HistoryPage(repository: AppRepository, state: AppState, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val selectedRangeState = remember { MutableStateFlow("24h") }
+    fun snapshot(app: AppState, selectedRange: String): BatteryHistoryState {
+        val vehicle = app.vehicle
+        val identity = BatteryHistoryIdentity(app.currentAccountId, app.selectedVehicleAccountId,
+            app.selectedVin, app.accountEpoch, app.vehicleEpoch)
+        val duration = when (selectedRange) { "3d" -> 3L; "7d" -> 7L; "30d" -> 30L; else -> 1L } * 86_400_000L
+        val end = app.updatedAt
+        val samples = app.history.filter { vehicle != null && it.accountId == app.currentAccountId &&
+            it.ownerAccountId == vehicle.ownerAccountId && it.vin == vehicle.vin && (end <= 0 || it.timeMs >= end - duration) }
+            .sortedBy { it.timeMs }
+        val report = buildJsonObject {
+            put("points", buildJsonArray { samples.forEach { sample -> add(buildJsonObject {
+                put("t", sample.timeMs)
+                sample.soc?.let { put("soc", it) }
+                sample.voltage?.let { put("v", it) }
+            }) } })
+        }
+        return BatteryHistoryState(identity, vehicle?.name.orEmpty(), selectedRange, app.busy,
+            app.error.isNotBlank(), BatteryAnalysis(history = report), canOpenSettings = false,
+            localAnalysisAvailable = false)
     }
-    CouiPage(title = stringResource(Res.string.ios_history), onBack = onBack) {
-        item {
-            RowsCard {
-                item { BasicComponent(title = stringResource(Res.string.ios_health_capacity), summary = stringResource(Res.string.ios_health_unknown)) }
-                item { BasicComponent(title = stringResource(Res.string.ios_cycle_history), summary = stringResource(Res.string.ios_cycle_unknown)) }
-                item { BasicComponent(title = stringResource(Res.string.ios_ocv), summary = stringResource(Res.string.ios_ocv_unknown)) }
-                item { BasicComponent(title = stringResource(Res.string.ios_charge_history), summary = stringResource(Res.string.ios_charge_unknown)) }
-            }
-        }
-        item { RowsCard { item { BasicComponent(title = stringResource(Res.string.ios_observations), summary = stringResource(Res.string.ios_observation_hint)) } } }
-        if (samples.isEmpty()) item {
-            EmptyState(title = stringResource(Res.string.ios_no_observations), modifier = Modifier.fillMaxWidth().height(160.dp))
-        }
-        samples.forEachIndexed { index, sample ->
-            item(key = "sample-" + sample.timeMs + "-" + index) {
-                RowsCard {
-                    item {
-                        BasicComponent(
-                            title = stringResource(Res.string.ios_sample_title, samples.size - index),
-                            summary = stringResource(Res.string.ios_sample_values, reading(sample.soc, "%"), reading(sample.voltage, ""), reading(sample.temperatureC, "")),
-                        )
-                    }
-                }
-            }
+    val port = remember(repository) {
+        object : BatteryHistoryPort {
+            override val state = combine(repository.state, selectedRangeState, ::snapshot)
+                .stateIn(scope, SharingStarted.WhileSubscribed(5_000), snapshot(repository.state.value, selectedRangeState.value))
+            override fun refresh() { scope.launch { repository.refresh() } }
+            override fun selectRange(range: String) { if (range in setOf("24h", "3d", "7d", "30d")) selectedRangeState.value = range }
+            override fun openSettings() = Unit
+            override fun openChargeSession(id: String) = Unit
+            override fun formatTime(timeMs: Long): String = formatBatteryObservationTime(timeMs)
         }
     }
+    BatteryHistoryPage(port, onBack)
 }
 
 @Composable
@@ -69,6 +76,7 @@ internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: ((
     openCarPlay: ((Boolean, Map<String, String>) -> Unit)? = null,
     bottomBar: @Composable () -> Unit = {},
     onVehicles: (() -> Unit)? = null,
+    onAppearance: (() -> Unit)? = null,
 ) {
     val task = rememberUiTask()
     val colors = COUITheme.colorScheme
@@ -89,6 +97,7 @@ internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: ((
                         endActions = { Switch(checked = state.mapVisible, onCheckedChange = { checked -> task.run { repository.setMapVisible(checked) } }, enabled = !task.busy && state.accountsLoaded) },
                     )
                 }
+                if (onAppearance != null) item { BasicComponent(title = stringResource(Res.string.appearance_shared_title), onClick = onAppearance) }
                 item { BasicComponent(title = stringResource(Res.string.ios_storage_security), summary = stringResource(Res.string.ios_storage_security_hint)) }
                 if (onWidgets != null) item { BasicComponent(title = stringResource(Res.string.widget_title), summary = stringResource(Res.string.widget_summary), onClick = onWidgets) }
                 item { BasicComponent(title = stringResource(Res.string.ios_capabilities), onClick = onCapabilities) }

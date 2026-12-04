@@ -5,13 +5,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import jsonStubs from './CouiMigrationJsonStubs.mjs';
-import { compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
+import { cachedJar, compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const packageDir = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const settingsFiles = ['CouiVehicleSettingModels.kt', 'CouiVehicleSettingCatalog.kt', 'CouiVehicleSettingActions.kt',
-  'CouiVehicleSettingsService.kt', 'CouiVehicleSettingResolver.kt', 'CouiVehicleSettingPreview.kt'];
+  'CouiVehicleSettingsService.kt', 'CouiVehicleSettingResolver.kt', 'CouiVehicleSettingPreview.kt',
+  'CouiVehicleSettingsBridge.kt', 'CouiVehicleSettingsResources.kt'];
 const supportingFiles = ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt', 'CouiSettingDisplayPolicy.kt', 'CouiModels.kt', 'CouiBatteryNative.kt', 'CouiPreviewPolicy.kt'];
+const sharedSettingsDir = path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui');
+const sharedSettingsFiles = ['Models', 'Catalog', 'Policy', 'Resolver', 'Preview', 'Actions', 'Service',
+  'Json', 'TireSpeedPolicy', 'SettingDisplayPolicy', 'Text', 'Port', 'Labels'].map(name => 'VehicleSettings' + name + '.kt');
 
 // Shared complete-production fixture for related offline contracts and catalog tooling.
 export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts = [] } = {}) {
@@ -25,7 +29,13 @@ export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts
     return file;
   };
   // Settings units, including the pure preview model, share one directory; other support stays package-wide.
-  const sources = [...settingsFiles, ...supportingFiles].map(source);
+  const sources = [...settingsFiles, ...supportingFiles].map(source).concat(sharedSettingsFiles.map(name => {
+    const file = path.join(sharedSettingsDir, name);
+    assert.ok(existsSync(file), 'Missing shared production settings source ' + file);
+    return file;
+  }));
+  const extraClasspath = ['kotlinx-serialization-core-jvm', 'kotlinx-serialization-json-jvm']
+    .map(artifact => cachedJar('org.jetbrains.kotlinx', artifact, '1.12.0'));
   const resourceTexts = [...sources.map(file => readFileSync(file, 'utf8')), ...extraResourceTexts];
   const names = [...new Set(resourceTexts.flatMap(text => [...text.matchAll(/R\.string\.(\w+)/g)].map(match => match[1])))].sort();
   const quote = value => JSON.stringify(value);
@@ -37,7 +47,7 @@ export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts
     '// Only immutable NativeStore.Session shape is stubbed; guard and state logic are production.\n' +
     'internal object NativeStore { data class Session(val accountId: String, val token: String, val uid: String, val vin: String, val name: String, ' +
     'val vehicleAccountId: String, val vehicleToken: String, val vehicleUid: String, val epoch: Long, val vehicleEpoch: Long) }\n';
-  return { sources, generated: { 'OfflineResources.kt': resources, 'OfflineNativeBoundary.kt': nativeBoundary }, javaSources: jsonStubs };
+  return { sources, extraClasspath, generated: { 'OfflineResources.kt': resources, 'OfflineNativeBoundary.kt': nativeBoundary }, javaSources: jsonStubs };
 }
 
 export function compileVehicleSettingsContract({ sourceDir } = {}) {

@@ -141,8 +141,23 @@ function groupFiles(id,parent) { const group=objects[id], directory=path.join(pa
 groupFiles(projectObject.mainGroup,path.join(root,ios));
 const bundled=target.buildPhases.filter(id=>objects[id].isa==='PBXResourcesBuildPhase').flatMap(id=>objects[id].files).map(id=>objects[objects[id].fileRef].path);
 assert.ok(bundled.includes('PrivacyInfo.xcprivacy'));
-const icons=spawnSync('python3',['-S','tools/ios-app-icons.py','--self-test'],{cwd:root,encoding:'utf8'});
+// Windows may provide python.exe without python3.exe (or a nonfunctional Store alias).
+// Select a verified interpreter first; an icon self-test failure always fails this contract.
+function pythonExecutable() {
+  const configured=process.env.PYTHON?.trim();
+  const candidates=configured ? [configured] : ['python3','python'];
+  const failures=[];
+  for(const candidate of candidates) {
+    const probe=spawnSync(candidate,['-S','-c','import sys; assert sys.version_info.major == 3; print(sys.executable)'],{cwd:root,encoding:'utf8',timeout:10000});
+    const executable=probe.stdout?.trim();
+    if(!probe.error && probe.status===0 && executable) return executable;
+    failures.push(candidate+': '+(probe.error?.message || probe.stderr?.trim() || 'exit '+probe.status));
+  }
+  assert.fail('A working Python 3 interpreter is required for the mandatory iOS icon self-test. Set PYTHON to its executable. '+failures.join('; '));
+}
+const icons=spawnSync(pythonExecutable(),['-S','tools/ios-app-icons.py','--self-test'],{cwd:root,encoding:'utf8',timeout:120000});
 assert.ifError(icons.error); assert.equal(icons.status,0,icons.stderr || icons.stdout);
+assert.match(icons.stdout,/PASS/,'The mandatory icon self-test must report successful coverage');
 const schemeDir=path.join(root,ios,'ZeehoCouiApp.xcodeproj/xcshareddata/xcschemes');
 assert.deepEqual(readdirSync(schemeDir).filter(name=>name.endsWith('.xcscheme')),['ZeehoCouiApp.xcscheme']);
 const scheme=xml(read(ios+'ZeehoCouiApp.xcodeproj/xcshareddata/xcschemes/ZeehoCouiApp.xcscheme'));
@@ -262,7 +277,17 @@ assert.ok(settings.includes('../native-shared'));
 assert.doesNotMatch(build, /JvmTarget\.JVM_21/, 'Shared targets must preserve JVM 17');
 const appUi=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ZeehoCouiApp.kt');
 assert.doesNotMatch(appUi,/rememberNavBackStack<|entry<AppRoute\./,'Avoid higher-bytecode inline navigation helpers');
+assert.match(appUi,/import io\.github\.lswlc33\.zeehocoui\.navigation\.CouiRoute as AppRoute/,'iOS uses the shared route hierarchy');
+assert.doesNotMatch(appUi,/sealed (?:class|interface) AppRoute|enum class AppRoute/,'Do not restore an iOS-only route hierarchy');
+const sharedRoutes=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/navigation/CouiRoute.kt');
+assert.match(sharedRoutes,/data object Home : CouiRoute \{ override val path: String = "" \}/,'Home retains its Android root identity');
+assert.match(sharedRoutes,/data class Feature\(/,'Shared routing preserves platform feature routes');
 assert.match(appUi,/appEntry\(AppRoute\.Home\)/,'Home must remain the default registered route');
+assert.match(appUi,/HomeSharedPage\(/,'iOS Home uses the Android-authoritative shared page');
+const homeCards=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HomeCards.kt');
+assert.match(homeCards,/HomeVehicleHeroCard\(model/,'iOS hero delegates to the actual shared hero composition');
+assert.match(homeCards,/HomeControlEntryRow\(/,'iOS controls delegate to the actual shared action row');
+assert.match(appUi,/HomeRideStatisticsCard\(/,'iOS recent ride delegates to the shared component');
 assert.match(appUi,/iosDiagnosticsEnabled:\s*Boolean\s*=\s*false/,'iOS diagnostics must be opt-in');
 assert.match(appUi,/if\s*\(iosDiagnosticsEnabled\)[\s\S]*AppRoute\.IosDiagnostics/,'Diagnostics action must be gated by the iOS capability');
 assert.match(appUi,/COUIIcons\.Info/,'The iOS diagnostic action must use a visible top-bar info icon');
@@ -289,7 +314,9 @@ assert.doesNotMatch(previewBranch,/HomeVehicleControls|HomeObservationCards|repo
 const iosMain=read(source+'iosMain/kotlin/io/github/lswlc33/zeehocoui/MainViewController.kt');
 assert.match(iosMain,/iosDiagnosticsEnabled\s*=\s*true/,'Only the iOS host enables diagnostics');
 const navCompat=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/CouiNavigationCompat.kt');
+assert.match(navCompat,/import io\.github\.lswlc33\.zeehocoui\.navigation\.CouiRoute as AppRoute/,'Compatibility registration uses the same shared routes');
 assert.match(navCompat,/register\(route::class\)/); assert.match(navCompat,/rememberSaveable\(saver = saver\)/);
+assert.match(navCompat,/routes\.ifEmpty \{ listOf\(AppRoute\.Home\) \}/,'An empty restored back stack returns to shared Home');
 const picker=read(source+'iosMain/kotlin/io/github/lswlc33/zeehocoui/platform/IosPlatformFileExchange.kt');
 assert.match(picker,/: PlatformFileExchange\s*\{/); assert.doesNotMatch(picker,/FailureCapable|platform\/UIKit|TODO\(|NotImplementedError/);
 assert.match(picker,/forOpeningContentTypes/); assert.match(picker,/forExportingURLs/);
@@ -310,14 +337,19 @@ function strings(directory) {
   const result=new Map();
   for(const file of walk(directory).filter(file=>file.endsWith('.xml'))) {
     const resources=xml(read(file)); assert.equal(resources.name,'resources');
-    for(const node of resources.children.filter(node=>node.name==='string')) { assert.ok(node.attrs.name); assert.ok(!result.has(node.attrs.name),'Duplicate resource '+node.attrs.name); result.set(node.attrs.name,node.text); }
+    for(const node of resources.children.filter(node=>node.name==='string')) { assert.ok(node.attrs.name); assert.ok(!result.has(node.attrs.name),'Duplicate resource '+node.attrs.name); result.set(node.attrs.name,{text:node.text,formatted:node.attrs.formatted!=='false'}); }
   }
   return result;
 }
 const english=strings(source+'commonMain/composeResources/values'), chinese=strings(source+'commonMain/composeResources/values-zh');
 assert.ok(english.size>0); assert.deepEqual([...english.keys()].sort(),[...chinese.keys()].sort(),'Shared resource language keys differ');
-function formats(text) { return [...text.matchAll(/%(?:\d+\$)?[-+# 0,(]*\d*(?:\.\d+)?[a-zA-Z%]/g)].map(item=>item[0]).filter(item=>item!=='%%').sort(); }
-for(const [key,text] of english) assert.deepEqual(formats(text),formats(chinese.get(key)),'Resource format arguments differ: '+key);
+function formats(resource) { return resource.formatted ? [...resource.text.matchAll(/%(?:\d+\$)?[-+# 0,(]*\d*(?:\.\d+)?[a-zA-Z%]/g)].map(item=>item[0]).filter(item=>item!=='%%').sort() : []; }
+assert.deepEqual(formats({text:'10% battery, 5% held',formatted:false}),[],'Literal percent prose respects formatted=false');
+assert.deepEqual(formats({text:'%1$s%% · %2$.1f V',formatted:true}),['%1$s','%2$.1f'],'Real indexed arguments remain checked beside escaped percent');
+for(const [key,resource] of english) {
+  assert.equal(resource.formatted,chinese.get(key).formatted,'Resource formatting mode differs: '+key);
+  assert.deepEqual(formats(resource),formats(chinese.get(key)),'Resource format arguments differ: '+key);
+}
 
 for(const script of ['build-ios.sh','embed-framework.sh']) {
   const text=read(ios+'scripts/'+script);

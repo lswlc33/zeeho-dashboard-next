@@ -2,12 +2,25 @@ package io.github.lswlc33.zeehowebnext
 
 /** 直接编译生产目录、解析器与动作；仅页面纯格式化函数使用原函数离线夹具。 */
 fun main(args: Array<String>) {
-    DisplayResources.language = args.singleOrNull() ?: "values"
+    DisplayResources.language = args.firstOrNull() ?: "values"
     val catalog = CouiVehicleSettingCatalog
     val vehicleSettings = catalog.settings
     val policy = CouiSettingDisplayPolicy
     val context = android.content.Context()
     val text: (Int, List<Any>) -> String = { resource, values -> context.getString(resource, *values.toTypedArray()) }
+    val sharedFormatter = args.getOrNull(1) == "shared"
+    val commonText = settingsText(text)
+    // Run the same independent expectations through both production formatter implementations.
+    fun optionLabel(spec: VehicleSetting, value: String, context: android.content.Context): String =
+        if (sharedFormatter) io.github.lswlc33.zeehocoui.vehicle.settings.optionLabel(spec.shared(), value, commonText)
+        else io.github.lswlc33.zeehowebnext.optionLabel(spec, value, context)
+    fun settingValueLabel(spec: VehicleSetting, raw: String, context: android.content.Context): String =
+        if (sharedFormatter) io.github.lswlc33.zeehocoui.vehicle.settings.settingValueLabel(spec.shared(), raw, commonText)
+        else io.github.lswlc33.zeehowebnext.settingValueLabel(spec, raw, context)
+    fun settingDescriptor(spec: VehicleSetting, raw: String, issue: CouiSettingDisplayPolicy.Issue?, explanation: String?, context: android.content.Context): String? =
+        if (sharedFormatter) io.github.lswlc33.zeehocoui.vehicle.settings.settingDescriptor(spec.shared(), raw,
+            issue?.let { io.github.lswlc33.zeehocoui.vehicle.settings.CouiSettingDisplayPolicy.Issue.valueOf(it.name) }, explanation, commonText)
+        else io.github.lswlc33.zeehowebnext.settingDescriptor(spec, raw, issue, explanation, context)
     var assertions = 0
     fun expect(value: Boolean, message: String) { assertions++; check(value) { message } }
     fun <T> equal(actual: T, expected: T, message: String) = expect(actual == expected, "$message: $actual != $expected")

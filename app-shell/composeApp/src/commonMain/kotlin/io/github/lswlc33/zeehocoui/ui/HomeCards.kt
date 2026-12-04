@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.ui.home.*
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -28,54 +29,19 @@ import org.jetbrains.compose.resources.stringResource
 /** Same card rhythm and readout hierarchy as Android Home; input may be real or UI-only preview data. */
 @Composable
 internal fun HomeVehicleHero(display: HomeVehicleDisplay, modifier: Modifier = Modifier) {
-    val colors = COUITheme.colorScheme
-    // Failed replies must not reappear as a successful online / lock / charge state.
-    val online = when (display.onlineStatus?.lowercase()) {
-        "1", "true", "online" -> Res.string.parity_online
-        "0", "false", "offline" -> Res.string.parity_offline
-        else -> Res.string.parity_online_unknown
-    }
-    val charge = when (display.chargeState) {
-        "1" -> Res.string.parity_charging
-        "0", "2" -> Res.string.parity_not_charging
-        else -> Res.string.parity_charge_unknown
-    }
-    val lock = when (display.headLock?.lowercase()) {
-        "1", "true" -> Res.string.parity_lock_on
-        "0", "false" -> Res.string.parity_lock_off
-        else -> Res.string.parity_lock_unknown
-    }
-    val seat = when (display.seatLock?.lowercase()) {
-        "1", "true" -> Res.string.parity_seat_locked
-        "0", "false" -> Res.string.parity_seat_open
-        else -> Res.string.parity_seat_unknown
-    }
-    val soc = display.soc?.takeIf { it.isFinite() && it in 0.0..100.0 }
-    Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Two wrapping rows keep explicit unknown labels readable at larger font scales.
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TagView(text = stringResource(online), shape = CircleShape, modifier = Modifier.weight(1f))
-                TagView(text = stringResource(charge), shape = CircleShape, modifier = Modifier.weight(1f))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TagView(text = stringResource(seat), shape = CircleShape, modifier = Modifier.weight(1f))
-                TagView(text = stringResource(lock), shape = CircleShape, modifier = Modifier.weight(1f))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                HomeReading(stringResource(Res.string.ios_soc), reading(soc, "%"), Modifier.weight(1f), prominent = true)
-                HomeReading(stringResource(Res.string.ios_voltage), reading(display.voltage, " V"), Modifier.weight(1f))
-            }
-            // Missing SOC is not a zero-valued progress bar.
-            if (soc != null) LinearProgressIndicator(progress = (soc / 100.0).toFloat(), modifier = Modifier.fillMaxWidth(), height = 6.dp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                HomeReading(stringResource(Res.string.parity_total_mileage), reading(display.mileageKm, " km"), Modifier.weight(1f))
-                HomeReading(stringResource(Res.string.ios_temperature), reading(display.temperatureC, " °C"), Modifier.weight(1f))
-            }
-            Text(stringResource(Res.string.parity_image_unavailable), style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary)
+    val model = HomePageModel(
+        onlineStatus = display.onlineStatus, chargeState = display.chargeState,
+        headLock = display.headLock, seatLock = display.seatLock, soc = display.soc,
+        primaryMetricTitle = stringResource(Res.string.ios_voltage),
+        primaryMetricValue = reading(display.voltage), primaryMetricUnit = "V",
+        primaryMetricKnown = display.voltage != null, totalMileage = reading(display.mileageKm, " km"),
+    )
+    HomeVehicleHeroCard(model, modifier = modifier, platformMedia = {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(Res.string.parity_image_unavailable), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+            HomeReading(stringResource(Res.string.ios_temperature), reading(display.temperatureC, " °C"))
         }
-    }
+    })
 }
 
 @Composable
@@ -91,31 +57,12 @@ internal fun HomeReading(label: String, value: String, modifier: Modifier = Modi
 /** Android's horn short/long gesture, backed by the existing review-ticket flow. */
 @Composable
 internal fun HomeVehicleControls(enabled: Boolean, onRequest: (String) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        HomeControlButton(stringResource(Res.string.ios_horn), COUIIcons.VolumeUp, enabled,
-            onClick = { onRequest("horn") }, modifier = Modifier.weight(1f),
-            onLongClick = { onRequest("loud") }, longClickLabel = stringResource(Res.string.ios_loud))
-        HomeControlButton(stringResource(Res.string.ios_seat), COUIIcons.Layers, enabled,
-            onClick = { onRequest("seat") }, modifier = Modifier.weight(1f))
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun HomeControlButton(title: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit,
-    modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, longClickLabel: String? = null,
-) {
-    val colors = COUITheme.colorScheme
-    val haptic = rememberCouiHaptic()
-    Box(modifier.clip(RoundedCornerShape(18.dp)).background(colors.cardBackground)
-        .combinedClickable(enabled = enabled, role = Role.Button, onClick = { haptic(CouiHapticEffect.Switch); onClick() },
-            onLongClickLabel = longClickLabel, onLongClick = onLongClick?.let { action -> { haptic(CouiHapticEffect.Switch); action() } })
-        .padding(horizontal = 8.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(icon, null, Modifier.size(24.dp), tint = if (enabled) colors.labelPrimary else colors.labelTertiary)
-            Text(title, style = COUITheme.textStyles.bodyS, color = if (enabled) colors.labelPrimary else colors.labelTertiary, maxLines = 2)
-        }
-    }
+    HomeControlEntryRow(listOf(
+        HomeControlAction(stringResource(Res.string.ios_horn), COUIIcons.VolumeUp, enabled,
+            onClick = { onRequest("horn") }, onLongClick = { onRequest("loud") }),
+        HomeControlAction(stringResource(Res.string.ios_seat), COUIIcons.Layers, enabled,
+            onClick = { onRequest("seat") }),
+    ), modifier = modifier)
 }
 
 /** Reusable Android-style compact card container, also used for battery observation details. */

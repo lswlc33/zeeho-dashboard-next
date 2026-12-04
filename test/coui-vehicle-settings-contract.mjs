@@ -27,9 +27,10 @@ const compiler = [jar('org.jetbrains.kotlin','kotlin-compiler-embeddable','2.4.2
 const temp = mkdtempSync(path.join(tmpdir(),'coui-settings-contract-'));
 const classes = path.join(temp,'classes'); mkdirSync(classes);
 const source = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/vehicle/settings/CouiVehicleSettingPolicy.kt');
+const sharedPolicy = path.join(root,'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/VehicleSettingsPolicy.kt');
 const contract = path.join(root,'test/CouiVehicleSettingPolicyContract.kt');
 const commands = [
-  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations].join(path.delimiter),'-d',classes,source,contract] },
+  { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',[std,annotations].join(path.delimiter),'-d',classes,source,sharedPolicy,contract] },
   { command:java, args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,std].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiVehicleSettingPolicyContractKt'] },
 ];
 if (process.argv[2] === '--prepare') {
