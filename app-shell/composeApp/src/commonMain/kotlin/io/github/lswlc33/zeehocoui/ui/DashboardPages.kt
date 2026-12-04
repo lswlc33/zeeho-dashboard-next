@@ -64,7 +64,7 @@ private fun ProfilePage(
     widgetsAvailable: Boolean,
 ) {
     CouiPage(title = stringResource(Res.string.ios_profile), bottomBar = navigation) {
-        item { OperationNotice(state.error) }
+        item { OperationNotice(state.error, replies = state.responses) }
         item {
             RowsCard {
                 item { BasicComponent(title = stringResource(Res.string.ios_account_manage),

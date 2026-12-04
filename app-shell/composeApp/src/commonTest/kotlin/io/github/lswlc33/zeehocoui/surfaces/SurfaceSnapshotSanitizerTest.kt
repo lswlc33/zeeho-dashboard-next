@@ -9,7 +9,7 @@ class SurfaceSnapshotSanitizerTest {
     private fun reply(json: String, age: Long=0)=AppReply(ok=true,data=Json.parseToJsonElement(json),receivedAt=now-age)
     private fun snapshot(responses: Map<String,AppReply>,status: AppVehicleStatus=AppVehicleStatus(now))=
         SurfaceSnapshotSanitizer.vehicle(syntheticState().copy(responses=responses,status=status),now,now)
-    @Test fun realNativeFieldAliasesAndElectricalCorrectionArePreserved() {
+    @Test fun realNativeFieldAliasesAndReportedElectricalReadingsArePreserved() {
         val v=snapshot(mapOf(
             "vehicle_home" to reply("""{"bmssoc":40,"chargeState":1,"vehicleType":"Synthetic model","lockState":1,"seatLockState":0,"onlineStatus":1,"totalRideMile":123.5,"hmiRidableMile":88}"""),
             "battery_info" to reply("""{"batteryInfoList":[{"bmssoc":61,"chargeState":0,"voltage":72,"current":1,"power":144}]}"""),
@@ -17,7 +17,8 @@ class SurfaceSnapshotSanitizerTest {
         assertEquals(61.0,v.getValue("socPercent").jsonPrimitive.double)
         assertFalse(v.getValue("charging").jsonPrimitive.boolean)
         assertEquals("Synthetic model",v.getValue("name").jsonPrimitive.content)
-        assertEquals(2.0,v.getValue("current").jsonPrimitive.double)
+        assertEquals(1.0,v.getValue("current").jsonPrimitive.double)
+        assertEquals(144.0,v.getValue("power").jsonPrimitive.double)
         assertEquals(123.5,v.getValue("totalMileKm").jsonPrimitive.double)
         assertEquals(88.0,v.getValue("rangeKm").jsonPrimitive.double)
         assertEquals(3.0,v.getValue("todayMileKm").jsonPrimitive.double)

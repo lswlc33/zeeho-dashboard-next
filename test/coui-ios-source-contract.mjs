@@ -198,7 +198,11 @@ assert.match(read(ios+'Widgets/LiveActivityWidget.swift'),/if #available\(iOS 16
 assert.match(read(ios+'Widgets/WidgetCommands.swift'),/@available\(iOS 17\.0, \*\)\s*struct ZeehoWidgetCommandIntent/);
 assert.equal((read(ios+'Widgets/ZeehoWidgets.swift').match(/^@main$/gm)??[]).length,1);
 assert.ok(!read(ios+'Shared/ZeehoActivityAttributes.swift').includes('@main'));
-for(const file of ['App','Widgets']) { const entitlements=plist(read(ios+'Entitlements/'+file+'.entitlements')); assert.deepEqual(entitlements['com.apple.security.application-groups'],['group.io.github.lswlc33.zeehocoui.ios']); assert.deepEqual(entitlements['keychain-access-groups'],['$(AppIdentifierPrefix)io.github.lswlc33.zeehocoui.widgets']); }
+const appEntitlements=plist(read(ios+'Entitlements/App.entitlements')); const widgetEntitlements=plist(read(ios+'Entitlements/Widgets.entitlements'));
+assert.deepEqual(appEntitlements['com.apple.security.application-groups'],['group.io.github.lswlc33.zeehocoui.ios']);
+assert.deepEqual(widgetEntitlements['com.apple.security.application-groups'],['group.io.github.lswlc33.zeehocoui.ios']);
+assert.deepEqual(appEntitlements['keychain-access-groups'],['$(AppIdentifierPrefix)io.github.lswlc33.zeehocoui.widgets','$(AppIdentifierPrefix)io.github.lswlc33.zeehocoui.private']);
+assert.deepEqual(widgetEntitlements['keychain-access-groups'],['$(AppIdentifierPrefix)io.github.lswlc33.zeehocoui.widgets']);
 // Follow checked-in xcconfig includes, allowing only the optional local signing override.
 function configuration(file) {
   const result={};

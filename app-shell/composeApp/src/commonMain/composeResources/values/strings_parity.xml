@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="parity_online">Online</string>
+    <string name="parity_offline">Offline</string>
+    <string name="parity_online_unknown">Connection unknown</string>
+    <string name="parity_charging">Charging</string>
+    <string name="parity_not_charging">Not charging</string>
+    <string name="parity_charge_unknown">Charge state unknown</string>
+    <string name="parity_lock_on">Locked</string>
+    <string name="parity_lock_off">Unlocked</string>
+    <string name="parity_lock_unknown">Lock state unknown</string>
+    <string name="parity_seat_locked">Seat closed</string>
+    <string name="parity_seat_open">Seat open</string>
+    <string name="parity_seat_unknown">Seat state unknown</string>
+    <string name="parity_horn_long_press">Press and hold for loud horn</string>
+    <string name="parity_current_vehicle">Current vehicle</string>
+    <string name="parity_own_vehicles">My vehicles</string>
+    <string name="parity_shared_vehicles">Shared with me</string>
+    <string name="parity_vehicle_summary">%1$s · %2$s</string>
+    <string name="parity_total_mileage">Total mileage</string>
+    <string name="parity_ride">Ride statistics</string>
+    <string name="parity_ride_unknown">Unknown: discrete observations cannot establish daily or monthly riding statistics.</string>
+    <string name="parity_samples_count">%1$d observations</string>
+    <string name="parity_discrete_history">Discrete observations</string>
+    <string name="parity_discrete_hint">Refreshes save individual readings, not a continuous battery or charging record.</string>
+    <string name="parity_hide_location">Hide vehicle location</string>
+    <string name="parity_show_location">Show vehicle location</string>
+    <string name="parity_location_hint">Only the server address is available; map view is not connected.</string>
+    <string name="parity_battery_detail">View observations</string>
+    <string name="parity_image_unavailable">Vehicle artwork is not available on this platform yet.</string>
+</resources>

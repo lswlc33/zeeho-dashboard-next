@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="parity_online">在线</string>
+    <string name="parity_offline">离线</string>
+    <string name="parity_online_unknown">在线状态未知</string>
+    <string name="parity_charging">正在充电</string>
+    <string name="parity_not_charging">未充电</string>
+    <string name="parity_charge_unknown">充电状态未知</string>
+    <string name="parity_lock_on">已关锁</string>
+    <string name="parity_lock_off">已开锁</string>
+    <string name="parity_lock_unknown">锁状态未知</string>
+    <string name="parity_seat_locked">座桶已关闭</string>
+    <string name="parity_seat_open">座桶已打开</string>
+    <string name="parity_seat_unknown">座桶状态未知</string>
+    <string name="parity_horn_long_press">长按大声鸣笛</string>
+    <string name="parity_current_vehicle">当前车辆</string>
+    <string name="parity_own_vehicles">自有车辆</string>
+    <string name="parity_shared_vehicles">共享车辆</string>
+    <string name="parity_vehicle_summary">%1$s · %2$s</string>
+    <string name="parity_total_mileage">总里程</string>
+    <string name="parity_ride">骑行统计</string>
+    <string name="parity_ride_unknown">未知：离散采样无法还原每日、每月骑行统计。</string>
+    <string name="parity_samples_count">%1$d 个采样点</string>
+    <string name="parity_discrete_history">离散采样</string>
+    <string name="parity_discrete_hint">刷新仅保存离散读数，不代表连续电池历史或充电记录。</string>
+    <string name="parity_hide_location">隐藏车辆位置</string>
+    <string name="parity_show_location">显示车辆位置</string>
+    <string name="parity_location_hint">仅显示服务端地址，尚未接入地图。</string>
+    <string name="parity_battery_detail">查看采样</string>
+    <string name="parity_image_unavailable">此平台暂未接入车辆图像。</string>
+</resources>

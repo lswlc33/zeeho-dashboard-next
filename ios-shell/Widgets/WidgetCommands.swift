@@ -18,21 +18,22 @@ enum ZeehoWidgetKind {
     static var all: [String] { [vehicle] }
 }
 
-/// 车控动作（与 Android CAR_CMDS 的四个按钮一一对应）。
+/// 车控动作必须与 common SystemSurfacesController 的 allowlist 保持一致。
+/// Widget commands only enqueue owner-bound confirmation requests; the host performs them.
 enum ZeehoWidgetCommand: String, CaseIterable, Hashable, Sendable {
-    case unlock, lock, horn, seat
+    case horn, seat, loud
 
     var title: String {
         switch self {
-        case .unlock: return WidgetStrings.controlUnlock
-        case .lock: return WidgetStrings.controlLock
         case .horn: return WidgetStrings.controlHorn
         case .seat: return WidgetStrings.controlSeat
+        case .loud:
+            return Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "大声鸣笛" : "Loud horn"
         }
     }
 
-    /// 是不是主按钮（解锁用 btnPrimary 配色，其余 soft）。
-    var isPrimary: Bool { self == .unlock }
+    /// All currently exposed actions use the soft button style.
+    var isPrimary: Bool { false }
 }
 
 /// 小组件车控 intent。`ownerID` 让扩展知道该把命令投给哪个匿名 owner。
@@ -108,7 +109,7 @@ struct ZeehoWidgetRefreshIntent: AppIntent {
 // MARK: - 按钮视图
 
 /// 车控按钮：用 `Button(intent:)` 触发上面的 intent。
-/// 深浅色跟随卡片；解锁用主按钮配色（深底白字 / 浅底深字），其余 soft 底。
+/// 深浅色跟随卡片；当前动作统一使用 soft 按钮配色。
 /// `Button(intent:)` 是 iOS 17.0+，低系统由调用点降级。
 @available(iOS 17.0, *)
 struct ZeehoWidgetCommandButton: View {

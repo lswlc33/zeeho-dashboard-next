@@ -35,7 +35,8 @@ public enum ZeehoWidgetCommandMailbox {
         return try body()
     }
 
-    private static let actions: Set<String> = ["unlock", "lock", "horn", "seat"]
+    // Only actions backed by the shared confirmation and repository path are accepted.
+    private static let actions: Set<String> = ["horn", "seat", "loud"]
 
     @discardableResult
     public static func post(_ action: String, ownerID: String) -> Bool {
@@ -86,7 +87,7 @@ public enum ZeehoWidgetCommandMailbox {
                 return nil
             }
             // If the one-shot file cannot be removed, do not return an executable action.
-            // Replaying a lock/seat command is worse than dropping this click.
+            // Replaying a vehicle command is worse than dropping this click.
             guard (try? FileManager.default.removeItem(at: url)) != nil else { return nil }
             return value
         }) ?? nil

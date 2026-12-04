@@ -85,7 +85,10 @@
     <string name="ios_cap_android_body">Root access, Android floating windows, APK updates, boot receivers and exact alarms do not apply to iOS.</string>
     <string name="ios_cap_verification">Verification status</string>
     <string name="ios_cap_verification_body">The iOS source is being adapted. Apple compilation, signing, installation, real accounts and real vehicles have not been verified in this environment.</string>
-    <string name="ios_error_generic">The operation failed. Existing saved data was not replaced with an empty result.</string>
+    <string name="ios_error_generic">The operation did not complete. Please retry.</string>
+    <string name="ios_refresh_partial_failure">Some information could not be refreshed. Successfully returned readings are still available.</string>
+    <string name="ios_refresh_failure">Data could not be refreshed. Retry; failed responses are not treated as valid readings.</string>
+    <string name="ios_request_diagnostic">Request diagnostic: %1$s</string>
     <string name="ios_error_auth">Account verification failed or the session expired. Verify the token and retry.</string>
     <string name="ios_error_import">This account file is invalid, incompatible, duplicated or too large. Nothing was imported.</string>
     <string name="ios_error_storage">Private storage is unavailable. Retry; the original data has been kept.</string>

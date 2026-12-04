@@ -129,7 +129,7 @@ class AppRepositoryTest {
         assertEquals(26.0,repo.state.value.status?.temperatureC);assertEquals(73.25,repo.state.value.status?.voltage)
         wire.handler={ req -> if (req.endpointId=="battery_info") AppReply(ok=true,code="10000",http=200,
             data=buildJsonObject { put("batteryTemp",0) },receivedAt=p.now) else wire.reply(req) }
-        repo.refresh();assertEquals(0.0,repo.state.value.status?.temperatureC)
+        repo.refresh();assertNull(repo.state.value.status?.temperatureC)
         assertNull(repo.state.value.status?.soc);assertNull(repo.state.value.status?.voltage)
     }
     @Test fun ownerSwitchDropsLateDetailsAndNeverBorrowsSameVinResponse() = runTest {

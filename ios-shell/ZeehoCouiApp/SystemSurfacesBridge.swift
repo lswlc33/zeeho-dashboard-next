@@ -124,8 +124,8 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
             else if configuration.liveVehicle == true { selectedKind = .vehicle }
             else if configuration.liveVehicle != nil || configuration.liveCharging != nil { selectedKind = nil }
             else { selectedKind = configuration.liveActivityKind }
-            queueActivity(snapshot, kind: selectedKind, ticket: ticket)
-            return response(true, "snapshot_written_activity_queued")
+            let activityCode = queueActivity(snapshot, kind: selectedKind, ticket: ticket)
+            return response(true, activityCode)
         } catch let error as SystemSnapshotError {
             enabled = false
             WidgetCredentialStore.clear()
@@ -187,10 +187,64 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         }
         return text
     }
-    private func queueActivity(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?, ticket: UInt64) {
-        if #available(iOS 16.1, *) {
-            Task { await CouiLiveActivities.shared.synchronize(snapshot, kind: kind, generation: ticket) }
+    private func queueActivity(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?, ticket: UInt64) -> String {
+        guard #available(iOS 16.1, *) else {
+            CouiLiveActivityStatusStore.shared.record(CouiLiveActivityStatus(
+                outcome: .unavailable, ownerID: snapshot?.owner.ownerIdentifierString,
+                kind: kind?.rawValue, generation: ticket, activityID: nil, errorType: nil))
+            return "snapshot_written_activity_unavailable"
         }
+        Task { await CouiLiveActivities.shared.synchronize(snapshot, kind: kind, generation: ticket) }
+        guard let kind else {
+            CouiLiveActivityStatusStore.shared.record(CouiLiveActivityStatus(
+                outcome: .disabled, ownerID: snapshot?.owner.ownerIdentifierString,
+                kind: nil, generation: ticket, activityID: nil, errorType: nil))
+            return "snapshot_written_activity_disabled"
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            CouiLiveActivityStatusStore.shared.record(CouiLiveActivityStatus(
+                outcome: .disabled, ownerID: snapshot?.owner.ownerIdentifierString,
+                kind: kind.rawValue, generation: ticket, activityID: nil, errorType: nil))
+            return "snapshot_written_activity_disabled"
+        }
+        CouiLiveActivityStatusStore.shared.record(CouiLiveActivityStatus(
+            outcome: .queued, ownerID: snapshot?.owner.ownerIdentifierString,
+            kind: kind.rawValue, generation: ticket, activityID: nil, errorType: nil))
+        // This is only a scheduling receipt. ActivityKit acceptance is recorded by the actor.
+        return "snapshot_written_activity_queued"
+    }
+}
+
+private enum CouiLiveActivityOutcome: String, Sendable {
+    case queued
+    case unavailable
+    case disabled
+    case requiresForeground = "requires_foreground"
+    case sourceStale = "source_stale"
+    case requestFailed = "request_failed"
+    case started
+    case updated
+    case ended
+}
+
+private struct CouiLiveActivityStatus: Sendable {
+    let outcome: CouiLiveActivityOutcome
+    let ownerID: String?
+    let kind: String?
+    let generation: UInt64
+    let activityID: String?
+    let errorType: String?
+}
+
+private final class CouiLiveActivityStatusStore: @unchecked Sendable {
+    static let shared = CouiLiveActivityStatusStore()
+    private let lock = NSLock()
+    private var latest: CouiLiveActivityStatus?
+
+    func record(_ status: CouiLiveActivityStatus) {
+        lock.lock()
+        latest = status
+        lock.unlock()
     }
 }
 
@@ -200,6 +254,14 @@ private actor CouiLiveActivities {
     private var generation: UInt64 = 0
     private var currentOwner: SystemSnapshotOwner?
     private let gate = SystemActivityOperationGate.shared
+
+    private func record(_ outcome: CouiLiveActivityOutcome, owner: SystemSnapshotOwner?,
+                        kind: ZeehoActivityKind?, ticket: UInt64, activityID: String? = nil,
+                        errorType: String? = nil) {
+        CouiLiveActivityStatusStore.shared.record(CouiLiveActivityStatus(
+            outcome: outcome, ownerID: owner?.ownerIdentifierString, kind: kind?.rawValue,
+            generation: ticket, activityID: activityID, errorType: errorType))
+    }
 
     func synchronize(_ snapshot: SystemSnapshot?, kind: ZeehoActivityKind?, generation ticket: UInt64) async {
         guard ticket >= generation else { return }
@@ -211,6 +273,8 @@ private actor CouiLiveActivities {
             if snapshot == nil || kind == nil || activity.attributes.owner != snapshot?.owner || activity.attributes.kind != kind {
                 if #available(iOS 16.2, *) { await activity.end(nil, dismissalPolicy: .immediate) }
                 else { await activity.end(dismissalPolicy: .immediate) }
+                record(.ended, owner: activity.attributes.owner, kind: activity.attributes.kind,
+                       ticket: ticket, activityID: activity.id)
             } else if let snapshot = snapshot, let kind = kind {
                 let previous: ZeehoActivityAttributes.ContentState
                 if #available(iOS 16.2, *) { previous = activity.content.state }
@@ -221,31 +285,58 @@ private actor CouiLiveActivities {
                 if #available(iOS 16.2, *) {
                     await activity.update(ActivityContent(state: state, staleDate: SystemActivityPolicy.staleDate(next, kind: kind)))
                 } else { await activity.update(using: state) }
+                record(.updated, owner: snapshot.owner, kind: kind, ticket: ticket, activityID: activity.id)
             }
             await gate.release(activity.id)
         }
         guard ticket == generation, let snapshot = snapshot, let kind = kind,
-              currentOwner == snapshot.owner, !snapshot.isStale(),
-              ActivityAuthorizationInfo().areActivitiesEnabled,
-              !Activity<ZeehoActivityAttributes>.activities.contains(where: {
-                  $0.attributes.owner == snapshot.owner && $0.attributes.kind == kind && $0.activityState == .active
-              }) else { return }
+              currentOwner == snapshot.owner else { return }
+        guard !snapshot.isStale() else {
+            record(.sourceStale, owner: snapshot.owner, kind: kind, ticket: ticket)
+            return
+        }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            record(.disabled, owner: snapshot.owner, kind: kind, ticket: ticket)
+            return
+        }
+        if Activity<ZeehoActivityAttributes>.activities.contains(where: {
+            $0.attributes.owner == snapshot.owner && $0.attributes.kind == kind && $0.activityState == .active
+        }) { return }
         // Never fabricate a live activity from unknown inputs; source timestamps retain their age.
         guard let source = SystemActivityPolicy.latestSourceAt(snapshot, kind: kind),
-              SystemSnapshotFreshness.isFresh(source, maxAgeSeconds: kind == .ride || kind == .gauge ? 10 : 180) else { return }
-        if kind == .charging && snapshot.vehicle?.visibleCharging() != true { return }
-        if kind == .ride && snapshot.ride?.state == .ended { return }
+              SystemSnapshotFreshness.isFresh(source, maxAgeSeconds: kind == .ride || kind == .gauge ? 10 : 180) else {
+            record(.sourceStale, owner: snapshot.owner, kind: kind, ticket: ticket)
+            return
+        }
+        if kind == .charging && snapshot.vehicle?.visibleCharging() != true {
+            record(.sourceStale, owner: snapshot.owner, kind: kind, ticket: ticket)
+            return
+        }
+        if kind == .ride && snapshot.ride?.state == .ended {
+            record(.sourceStale, owner: snapshot.owner, kind: kind, ticket: ticket)
+            return
+        }
         let foreground = await MainActor.run { UIApplication.shared.applicationState == .active }
-        guard foreground, generation == ticket else { return }
+        guard foreground, generation == ticket else {
+            record(.requiresForeground, owner: snapshot.owner, kind: kind, ticket: ticket)
+            return
+        }
         let state = ZeehoActivityAttributes.ContentState(snapshot: snapshot,
             chargeStartedAt: SystemActivityPolicy.chargeStartedAt(kind: kind, snapshot: snapshot, previous: nil))
         let attributes = ZeehoActivityAttributes(owner: snapshot.owner, kind: kind)
-        // Request failures stay failures: no fabricated activity ID or successful-start receipt.
         do {
+            let activity: Activity<ZeehoActivityAttributes>
             if #available(iOS 16.2, *) {
-                _ = try Activity.request(attributes: attributes,
+                activity = try Activity.request(attributes: attributes,
                     content: ActivityContent(state: state, staleDate: SystemActivityPolicy.staleDate(snapshot, kind: kind)), pushType: nil)
-            } else { _ = try Activity.request(attributes: attributes, contentState: state, pushType: nil) }
-        } catch { /* snapshot commit remains valid; ActivityKit acceptance is not claimed */ }
+            } else {
+                activity = try Activity.request(attributes: attributes, contentState: state, pushType: nil)
+            }
+            record(.started, owner: snapshot.owner, kind: kind, ticket: ticket, activityID: activity.id)
+        } catch {
+            // Keep the real failure observable without exposing ActivityKit error payloads.
+            record(.requestFailed, owner: snapshot.owner, kind: kind, ticket: ticket,
+                   errorType: String(describing: type(of: error)))
+        }
     }
 }

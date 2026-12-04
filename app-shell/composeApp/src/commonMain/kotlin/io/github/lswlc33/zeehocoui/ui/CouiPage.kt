@@ -225,6 +225,7 @@ fun CouiPage(
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
     overlays: @Composable () -> Unit = {},
+    topBarContainer: @Composable (topBar: @Composable () -> Unit) -> Unit = { topBar -> topBar() },
     content: LazyListScope.() -> Unit,
 ) {
     CouiPageScaffold(
@@ -236,6 +237,7 @@ fun CouiPage(
         wide = wide,
         actions = actions,
         topBarBottomContent = topBarBottomContent,
+        topBarContainer = topBarContainer,
         snackbarHostState = snackbarHostState,
         bottomBar = bottomBar,
     ) { scope ->

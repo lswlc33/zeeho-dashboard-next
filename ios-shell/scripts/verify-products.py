@@ -11,6 +11,7 @@ require_sdk = {'iphoneos': 'IOS', 'iphonesimulator': 'IOSSIMULATOR'}[sdk]
 app, products = Path(app), Path(products)
 group = 'group.io.github.lswlc33.zeehocoui.ios'
 keychain_suffix = 'io.github.lswlc33.zeehocoui.widgets'
+private_keychain_suffix = 'io.github.lswlc33.zeehocoui.private'
 
 def require(condition, message):
     if not condition:
@@ -77,13 +78,24 @@ require((shared / 'Modules' / 'ZeehoSystemShared.swiftmodule' / (triple + '.swif
 require(not (app / 'Frameworks' / 'ZeehoSystemShared.framework').exists(), 'Static shared framework must not be embedded')
 require(not (extension / 'Frameworks' / 'ZeehoSystemShared.framework').exists(), 'Static shared framework must not be embedded in extension')
 for bundle in [app, extension]:
-    access = plist(bundle / 'Info.plist').get('ZeehoWidgetKeychainAccessGroup', '')
+    info = plist(bundle / 'Info.plist')
+    access = info.get('ZeehoWidgetKeychainAccessGroup', '')
     require(access.endswith(keychain_suffix) and '$(' not in access, 'Keychain access group was not expanded by Xcode')
+    private_access = info.get('ZeehoPrivateKeychainAccessGroup', '')
+    if bundle == app:
+        require(private_access.endswith(private_keychain_suffix) and '$(' not in private_access, 'Host private Keychain group was not expanded by Xcode')
+    else:
+        require('ZeehoPrivateKeychainAccessGroup' not in info, 'Widget must not receive host private Keychain group')
     if signing == 'configured':
         subprocess.run(['codesign', '--verify', '--strict', str(bundle)], check=True)
         result = subprocess.run(['codesign', '--display', '--entitlements', ':-', str(bundle)], check=True, stdout=subprocess.PIPE)
         entitlement = plistlib.loads(result.stdout)
         require(entitlement.get('com.apple.security.application-groups') == [group], 'Signed App Group mismatch')
-        require(access in entitlement.get('keychain-access-groups', []), 'Signed Keychain group mismatch')
+        groups = entitlement.get('keychain-access-groups', [])
+        require(access in groups, 'Signed Widget Keychain group mismatch')
+        if bundle == app:
+            require(private_access in groups, 'Signed private Keychain group mismatch')
+        else:
+            require(private_access not in groups, 'Widget must not enumerate host private Keychain group')
 print('Verified real arm64 Host/Widget binaries, extension plist/privacy, native AppIntents metadata, static Swift module and signing settings.')
 print('Signatures verified.' if signing == 'configured' else 'Unsigned build: provisioning, signed entitlements and installation remain unverified.')

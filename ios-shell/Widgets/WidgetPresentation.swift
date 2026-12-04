@@ -46,6 +46,7 @@ enum WidgetStrings {
     static var controlLock: String { localized("锁车", "Lock") }
     static var controlHorn: String { localized("鸣笛", "Horn") }
     static var controlSeat: String { localized("坐垫", "Seat") }
+    static var controlLoud: String { localized("大声鸣笛", "Loud horn") }
 }
 
 enum WidgetValueText {
