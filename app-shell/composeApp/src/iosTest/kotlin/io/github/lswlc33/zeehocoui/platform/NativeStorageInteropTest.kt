@@ -74,6 +74,12 @@ class NativeStorageInteropTest {
         }
     }
 
+    @Test fun orphanedManifestRecoveryRequiresMissingBlobAndEmptyDirectory() {
+        assertTrue(iosCanRecoverOrphanedManifest(blobExists = false, directoryEntries = 0))
+        assertFalse(iosCanRecoverOrphanedManifest(blobExists = true, directoryEntries = 0))
+        assertFalse(iosCanRecoverOrphanedManifest(blobExists = false, directoryEntries = 1))
+    }
+
     @Test fun protectedDirectoryAndFileCanBeCreatedAndReadBack() {
         val root = NSURL.fileURLWithPath(NSTemporaryDirectory(), isDirectory = true)
         val name = "coui-native-storage-test-" + NSUUID().UUIDString

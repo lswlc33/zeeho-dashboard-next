@@ -301,6 +301,8 @@ assert.match(secureStore,/kSecAttrAccessibleWhenUnlockedThisDeviceOnly/);
 assert.match(secureStore,/CFDictionarySetValue\(dictionary, kSecAttrSynchronizable, kCFBooleanFalse\)/);
 assert.doesNotMatch(secureStore,/sec\(kSec(?:ReturnData|AttrSynchronizable)\) to (?:true|false)/);
 assert.ok(secureStore.indexOf('iosSync(dir)') < secureStore.indexOf('commitManifest(manifestBytes'), 'Files must sync before the Keychain commit');
+assert.match(secureStore,/iosCanRecoverOrphanedManifest/,'Orphaned Keychain manifests need an explicit recovery seam');
+assert.match(secureStore,/deleteManifest\(keychainQuery\(\)\)/,'Orphan recovery must clear only the active manifest');
 assert.ok(secureStore.indexOf('fileExistsAtPath(candidate.path') < secureStore.indexOf('newUrl = candidate'), 'Rollback must not delete pre-existing generations');
 assert.doesNotMatch([...commonFiles,...appleFiles].map(read).join('\n'),/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/,'Unexpected source control characters');
 
