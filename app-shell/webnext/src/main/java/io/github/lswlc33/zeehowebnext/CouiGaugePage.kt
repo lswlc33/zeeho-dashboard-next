@@ -440,6 +440,7 @@ private fun gaugeMode(code: Int): Int = when (code) {
     2 -> R.string.ride_gear_street
     3 -> R.string.ride_gear_sport
     4 -> R.string.ride_gear_park
+    5 -> R.string.ride_gear_hill
     else -> R.string.ride_gear_unknown
 }
 

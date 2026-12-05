@@ -148,12 +148,13 @@ assert.ok(ui.includes('remember(identity) { mutableStateOf(true) }') && ui.inclu
 assert.ok(ui.includes('if (requested && resumed && permission && bluetooth && session == null && !preparing) connect()'),'Resume requires prior user request, foreground and current environment');
 assert.ok(ui.includes('if (clearRequest) requested = false') && ui.includes('(!permission || !bluetooth) && (requested || preparing || session != null)'),'Explicit stop and permission/adapter loss revoke recovery');
 assert.ok(ui.includes('gaugeMode(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(projection, "modeRaw", now)))'),'Gauge labels use exact code parser and independent sample freshness');
-for (const [code, label] of [[0, 'assist'], [1, 'eco'], [2, 'street'], [3, 'sport'], [4, 'park']]) {
+for (const [code, label] of [[0, 'assist'], [1, 'eco'], [2, 'street'], [3, 'sport'], [4, 'park'], [5, 'hill']]) {
  assert.ok(ui.includes(code+' -> R.string.ride_gear_'+label), 'Gauge label for display code '+code);
  const notify=readFileSync(path.join(source,'Notify.java'),'utf8');
  assert.ok(notify.includes('case '+code+': gearRes = R.string.ride_gear_'+label+'; break;'), 'Notification label for display code '+code);
 }
-assert.ok(readFileSync(path.join(source,'BtDebugLog.java'),'utf8').includes('case 4: return "P";'), 'Diagnostics share the parking label');
+const btDebug=readFileSync(path.join(source,'BtDebugLog.java'),'utf8');
+assert.ok(btDebug.includes('case 4: return "P";') && btDebug.includes('case 5: return "H";'), 'Diagnostics share the parking and hill-hold labels');
 for (const file of ['RideProjection.java','InductiveUserSession.java','Notify.java','BtDebugLog.java']) {
  const text=readFileSync(path.join(source,file),'utf8');
  assert.ok(text.includes('CouiGaugePolicy.gearCode('),file+' shares exact raw parser');
@@ -169,7 +170,7 @@ const keys=text=>[...text.matchAll(/<string name="([^"]+)"/g)].map(x=>x[1]);
 const cn=keys(resource('values')),en=keys(resource('values-en'));
 for (const locale of ['values','values-en']) {
  assert.ok(resource(locale).includes('<string name="ride_gear_park">P</string>'), 'Parking is P in '+locale);
- assert.ok(/32\s*\/\s*34 P/.test(resource(locale)), 'Mode note includes both parking codes in '+locale);
+ assert.ok(/32 H/.test(resource(locale)) && /34 P/.test(resource(locale)), 'Mode note lists hill hold and parking separately in '+locale);
 }
 assert.equal(new Set(cn).size,cn.length,'No duplicate strings');
 assert.deepEqual([...cn].sort(),[...en].sort(),'Bilingual resources are complete');

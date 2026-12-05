@@ -42,8 +42,9 @@
     <string name="cg_power_raw">Power field raw offset</string>
     <string name="cg_mode">Ride mode</string>
     <string name="ride_gear_park">P</string>
+    <string name="ride_gear_hill">H</string>
     <string name="cg_mode_raw">Raw mode</string>
-    <string name="cg_raw_note">Complete mode codes: 51 Assist, 3 Eco, 15 / 35 Street, 19 Sport, 32 / 34 P; other codes are unknown. Power shows raw minus 1500, without watts or regeneration claims.</string>
+    <string name="cg_raw_note">Complete mode codes: 51 Assist, 3 Eco, 15 / 35 Street, 19 Sport, 32 H hill hold, 34 P; other codes are unknown. Power shows raw minus 1500, without watts or regeneration claims.</string>
     <string name="cg_period">Battery periodic reporting</string>
     <string name="cg_period_active">Enabled · each reading expires by its own sample time</string>
     <string name="cg_period_unavailable">Periodic reporting failed · gauge-only recovery; battery readings unknown</string>

@@ -115,7 +115,7 @@ public final class CouiGaugeContract {
     }
     static void modes() {
         long now=100_000;
-        for(int[] pair:new int[][]{{51,0},{3,1},{15,2},{35,2},{19,3},{32,4},{34,4}}) {
+        for(int[] pair:new int[][]{{51,0},{3,1},{15,2},{35,2},{19,3},{32,5},{34,4}}) {
             int raw=pair[0],gear=pair[1];
             check(CouiGaugePolicy.gearCode(raw)==gear,"full BLE1 code "+raw);
             JSONObject gauge=connected();sample(gauge,"modeRaw",raw,now);
@@ -140,10 +140,10 @@ public final class CouiGaugeContract {
         JSONObject legacy=RideProjection.telemetry(json("gearCode",2),json("gearCode",now),new JSONObject());
         check(legacy.optInt("gearCode",-1)==2,"existing gear-only records remain readable");
         JSONObject gauge=connected();sample(gauge,"modeRaw",3.5,now);metric(gauge,"modeRaw",now,null,"fractional gauge mode is unknown");
-        check(CouiGaugePolicy.gearCode(32.0)==4,"integral numeric parking mode accepted");
+        check(CouiGaugePolicy.gearCode(32.0)==5,"integral numeric hill-hold mode distinct from parking");
         check(CouiGaugePolicy.gearCode(34.0)==4,"legacy parking code 34 still aliases P");
         sample(gauge,"modeRaw",32,now);
-        check(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(gauge,"modeRaw",now+5000))==4,"parking label keeps the existing freshness boundary");
+        check(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(gauge,"modeRaw",now+5000))==5,"hill-hold label keeps the existing freshness boundary");
         check(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(gauge,"modeRaw",now+5001))==-1,"expired parking mode remains unknown");
         gauge.put("connected",false);
         check(CouiGaugePolicy.gearCode(CouiGaugePolicy.metric(gauge,"modeRaw",now))==-1,"disconnected parking mode remains unknown");
