@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="fwc_check">检查更新</string>
-    <string name="fwc_hint">检查当前车辆的仪表固件是否有可用更新。</string>
+    <string name="fwc_hint">检查当前车辆的仪表固件是否有可用更新。离线升级工具在右上角。SW.1.01.15 离线升级先按住 DOWN，再按住 SET/Enter 约 10 秒进入 OTA Update；反序会进入 BT960 升级模式，推送前会等待 10086 端口就绪。</string>
     <string name="fwc_no_vehicle">请先登录并选择车辆。</string>
     <string name="fwc_checking">正在检查…</string>
     <string name="fwc_available">检测到可用更新，请通过官方升级流程完成更新。</string>

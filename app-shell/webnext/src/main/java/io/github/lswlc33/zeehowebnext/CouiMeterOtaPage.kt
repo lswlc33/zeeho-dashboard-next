@@ -513,6 +513,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                                 when {
                                     busy && phase == "verify" -> stringResource(R.string.cmota_phase_verify)
                                     busy && phase == "connect" -> stringResource(R.string.cmota_phase_connect)
+                                    busy && phase == "port_wait" -> stringResource(R.string.cmota_phase_port_wait)
                                     busy && phase == "data" -> stringResource(R.string.cmota_phase_data, percent)
                                     busy && phase == "wait" -> stringResource(R.string.cmota_phase_wait)
                                     busy -> stringResource(R.string.cmota_phase_connect)

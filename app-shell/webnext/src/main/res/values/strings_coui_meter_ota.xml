@@ -3,7 +3,7 @@
     <string name="cmota_title">OTA推送</string>
     <string name="cmota_settings">OTA推送设置</string>
     <string name="cmota_warn_title">危险功能，请谨慎使用</string>
-    <string name="cmota_warn_lines">- 仅支持Gemini平台仪表。\n- 需进入OTA Update模式，刷写不可逆。\n- 推送并刷写需电量≧25%、非充电、非Ready。\n- 请确认OTA包来源，不明来源的固件可能导致变砖。</string>
+    <string name="cmota_warn_lines">- 仅支持Gemini平台仪表。\n- SW.1.01.15的10086离线升级：先按住DOWN，再按住SET/Enter约10秒，直到屏幕显示OTA Update；按键顺序反了会进入BT960升级模式。\n- App等待仪表10086端口启动后才会传包；刷写不可逆。\n- 推送并刷写需电量≧25%、非充电、非Ready。\n- 请确认OTA包来源，不明来源的固件可能导致变砖。</string>
     <string name="cmota_pack">选择升级包</string>
     <string name="cmota_pick">选择文件</string>
     <string name="cmota_ok">✔ 包自检通过</string>
@@ -34,6 +34,7 @@
     <string name="cmota_ready">就绪</string>
     <string name="cmota_phase_verify">自检中…</string>
     <string name="cmota_phase_connect">连接仪表…</string>
+    <string name="cmota_phase_port_wait">等待仪表 10086 端口启动…</string>
     <string name="cmota_phase_data">推送中 %1$d%%</string>
     <string name="cmota_phase_wait">等待车机响应…</string>
     <string name="cmota_done_push">✔ 已推送（未触发刷写）</string>
