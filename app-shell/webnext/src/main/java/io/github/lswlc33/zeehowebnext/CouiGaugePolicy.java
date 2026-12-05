@@ -17,7 +17,8 @@ final class CouiGaugePolicy {
         if (mode == 3) return 1;
         if (mode == 15 || mode == 35) return 2;
         if (mode == 19) return 3;
-        if (mode == 34) return 4;
+        // 32 是新增的驻车码；34 仍被部分车端沿用，两个原码都按驻车处理。
+        if (mode == 32 || mode == 34) return 4;
         return -1;
     }
 

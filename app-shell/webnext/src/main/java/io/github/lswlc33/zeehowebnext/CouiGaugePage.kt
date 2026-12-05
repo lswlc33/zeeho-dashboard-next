@@ -188,8 +188,13 @@ fun CouiGaugePage(
     val status = if (!resumed) R.string.cg_disconnected else if (preparing) R.string.cg_verifying else gaugeStatus(projection, now)
     val terminalFailure = projection?.optString("state") in listOf("error", "stale_session", "disconnected")
     val failureReason = projection?.optString("reason").orEmpty()
-    val lightMessage = gaugeLightMessage(CouiGaugePolicy.metric(projection, "lightRaw", now))
-    val showLightTip = permission && bluetooth && !terminalFailure && !preparing && !busy && status == R.string.cg_live
+    // 灯效位逐帧可能回零（转向灯闪烁、完整布局补 0），横幅跟着收起展开就成了“来回变换”；
+    // 这里把最后一次有效灯效保持一小段时间，让提示只在真正换灯时变化。
+    val lightMessage = rememberStableLightMessage(CouiGaugePolicy.metric(projection, "lightRaw", now), now)
+    // 灯效是否显示只看链路本身是否健康，不再跟车速等单字段时效绑定：
+    // 之前用 status == cg_live 判定，车速样本一过期横幅就在“灯效”和连接文案之间来回切。
+    val linkReady = permission && bluetooth && !terminalFailure && !preparing && !busy && linked
+    val showLightTip = linkReady && lightMessage != null
     val topTipVisible = resumed && !settingsOpen && (!permission || !bluetooth || busy || terminalFailure ||
         (linked && (status != R.string.cg_live || lightMessage != null)))
     val topTipMessage = when {
@@ -215,6 +220,17 @@ fun CouiGaugePage(
         !bluetooth -> ({ if (resumed) runCatching { bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) } })
         terminalFailure -> ({ if (resumed && !busy) requested = true })
         else -> null
+    }
+    // 一次链路抖动不该让仪表永久停在“连接未完成”上：按 2s、4s、8s 退避自动重连三次。
+    // 只有自愈类失败才重试；授权过期、权限/蓝牙关闭、身份变化仍要用户自己处理。
+    var autoRetries by remember(identity) { mutableStateOf(0) }
+    LaunchedEffect(identity, status, autoRetries, busy, resumed, permission, bluetooth, settingsOpen) {
+        if (status == R.string.cg_live) { autoRetries = 0; return@LaunchedEffect }
+        if (settingsOpen || !terminalFailure || gaugeNeedsUser(failureReason) || !resumed || !permission || !bluetooth) return@LaunchedEffect
+        if (busy || autoRetries >= 3) return@LaunchedEffect
+        delay(2_000L shl autoRetries)
+        autoRetries += 1
+        requested = true
     }
     val unknown = stringResource(R.string.cg_unknown)
     val externalUnknown = stringResource(R.string.cext_unknown_value)
@@ -436,4 +452,12 @@ private fun gaugeFailure(reason: String): Int = when (reason) {
     "material_encoding", "missing_bluetooth_address", "invalid_vehicle_data" -> R.string.cg_material_failed
     "stale_session" -> R.string.cg_stale
     else -> R.string.cg_retry_note
+}
+
+/** 这些失败不会自己好：自动重连只会白耗一次连接，留给用户和设置页处理。 */
+private fun gaugeNeedsUser(reason: String): Boolean = when (reason) {
+    "permission_denied", "bluetooth_disabled", "bluetooth_unavailable", "bluetooth_permission_denied",
+    "cloud_auth_expired", "renew_auth_expired", "owner_not_verified",
+    "material_encoding", "missing_bluetooth_address", "invalid_vehicle_data" -> true
+    else -> false
 }

@@ -169,7 +169,7 @@ const keys=text=>[...text.matchAll(/<string name="([^"]+)"/g)].map(x=>x[1]);
 const cn=keys(resource('values')),en=keys(resource('values-en'));
 for (const locale of ['values','values-en']) {
  assert.ok(resource(locale).includes('<string name="ride_gear_park">P</string>'), 'Parking is P in '+locale);
- assert.ok(resource(locale).includes('34 P'), 'Mode note includes parking in '+locale);
+ assert.ok(/32\s*\/\s*34 P/.test(resource(locale)), 'Mode note includes both parking codes in '+locale);
 }
 assert.equal(new Set(cn).size,cn.length,'No duplicate strings');
 assert.deepEqual([...cn].sort(),[...en].sort(),'Bilingual resources are complete');
