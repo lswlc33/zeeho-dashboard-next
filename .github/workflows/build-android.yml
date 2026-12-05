@@ -45,7 +45,7 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
-      - name: Prepare Windows Git
+      - name: Prepare Windows tools
         if: inputs.runner != 'ubuntu'
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"
         run: |
@@ -76,6 +76,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $git config --global core.longpaths true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pwshRoot = Join-Path $env:RUNNER_TOOL_CACHE 'pwsh-7.7.0-x64'
+          $pwsh = Join-Path $pwshRoot 'pwsh.exe'
+          if (-not (Test-Path -LiteralPath $pwsh)) {
+            $archive = Join-Path $env:RUNNER_TEMP ('pwsh-' + [Guid]::NewGuid().ToString('N') + '.zip')
+            $staging = $pwshRoot + '-' + [Guid]::NewGuid().ToString('N')
+            try {
+              Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip' -OutFile $archive -TimeoutSec 240
+              $expected = '7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f'
+              if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) { throw 'PowerShell checksum mismatch' }
+              Add-Type -AssemblyName System.IO.Compression.FileSystem
+              [IO.Compression.ZipFile]::ExtractToDirectory($archive, $staging)
+              Move-Item -LiteralPath $staging -Destination $pwshRoot
+            } finally {
+              if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+              if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+            }
+          }
+          & $pwsh -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [IO.File]::AppendAllText($env:GITHUB_PATH, $pwshRoot + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+          $sdkRoot = Join-Path $env:RUNNER_TOOL_CACHE 'android-sdk'
+          [IO.Directory]::CreateDirectory($sdkRoot) | Out-Null
+          $sdkVariables = "ANDROID_HOME=$sdkRoot$([Environment]::NewLine)ANDROID_SDK_ROOT=$sdkRoot$([Environment]::NewLine)"
+          [IO.File]::AppendAllText($env:GITHUB_ENV, $sdkVariables, [Text.UTF8Encoding]::new($false))
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v6
         with:
