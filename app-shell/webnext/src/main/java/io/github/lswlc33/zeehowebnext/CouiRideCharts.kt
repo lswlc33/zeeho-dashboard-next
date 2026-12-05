@@ -229,10 +229,46 @@ internal fun rideChartEdgeSamples(rows: List<CouiHistoryPoint>, trip: LongRange)
     return rows.filter { it.timeMs in from..to }
 }
 
+/** 端点两侧最近的采样最多相隔 10 分钟，超过就不再认为这段补间可信。 */
+internal const val RIDE_CHART_BOUNDARY_MS = 10 * 60_000L
+
+/**
+ * 某个瞬时时刻的电量：优先取同一毫秒的原始采样，否则由两侧最近的采样线性补间。
+ * 采样本身是分钟级的，行程端点几乎不会正好落在采样上；中间断了多久不影响端点值。
+ */
+internal fun rideChartSocAt(
+    rows: List<CouiHistoryPoint>,
+    timeMs: Long,
+    bracketMs: Long = RIDE_CHART_BOUNDARY_MS,
+): Double? {
+    var before: CouiHistoryPoint? = null
+    var after: CouiHistoryPoint? = null
+    for (row in rows) {
+        val value = row.value?.takeIf { it.isFinite() } ?: continue
+        if (row.timeMs == timeMs) return value
+        if (row.timeMs < timeMs) before = row else { after = row; break }
+    }
+    val left = before
+    val right = after
+    if (left != null && right != null) {
+        val span = right.timeMs - left.timeMs
+        // 跨过已知断点（充电、时间缺失）时不能用直线补间，那是编出来的电量。
+        val broken = rows.any { it.gapBefore && it.timeMs > left.timeMs && it.timeMs <= right.timeMs }
+        if (span <= 0L || span > bracketMs || broken) return null
+        val ratio = (timeMs - left.timeMs).toDouble() / span.toDouble()
+        return left.value!! + (right.value!! - left.value!!) * ratio
+    }
+    val single = left ?: right ?: return null
+    return single.value!!.takeIf { kotlin.math.abs(timeMs - single.timeMs) <= bracketMs }
+}
+
+/** 行程消耗的百分比只取决于首尾两个瞬时电量；中间采样断档不影响，结果取整。 */
 internal fun rideChartEnergyUsed(rows: List<CouiHistoryPoint>, trip: LongRange): Double? {
-    val endpointToleranceMs = 5 * 60_000L
-    val inTrip = rideChartSegments(rows.filter { it.timeMs in trip }, endpointToleranceMs).singleOrNull() ?: return null
-    if (inTrip.size < 2 || inTrip.first().timeMs - trip.first > endpointToleranceMs ||
-        trip.last - inTrip.last().timeMs > endpointToleranceMs) return null
-    return (inTrip.first().value!! - inTrip.last().value!!).takeIf { it >= 0.0 }
+    if (trip.last <= trip.first) return null
+    val start = rideChartSocAt(rows, trip.first) ?: return null
+    val end = rideChartSocAt(rows, trip.last) ?: return null
+    val used = start - end
+    // 电量百分比给整数（四舍五入）；回涨说明中间充过电，保持未知。
+    if (used < 0.0) return null
+    return kotlin.math.floor(used + 0.5)
 }

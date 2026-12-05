@@ -1389,7 +1389,7 @@ private fun RideTripsBlock(
                                 val summary = if (energy == null) stringResource(R.string.ch_ride_trip_meta,
                                     duration, CouiRideEnergyPolicy.compact(maxSpeed))
                                 else stringResource(R.string.ch_ride_trip_meta_energy, duration,
-                                    CouiRideEnergyPolicy.compact(maxSpeed), CouiRideEnergyPolicy.compact(energy) + "%")
+                                    CouiRideEnergyPolicy.compact(maxSpeed), CouiRideEnergyPolicy.percent(energy) + "%")
                                 BasicComponent(
                                     title = range,
                                     summary = summary,

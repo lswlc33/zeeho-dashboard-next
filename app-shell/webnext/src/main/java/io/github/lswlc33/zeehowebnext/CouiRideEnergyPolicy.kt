@@ -4,6 +4,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.floor
 import kotlin.math.round
 
 /** Read-only trip summaries: no coordinates, fabricated endpoints, SOC rescaling or network access. */
@@ -38,15 +39,21 @@ internal object CouiRideEnergyPolicy {
         return (first..last).takeIf { last > first }
     }
 
-    /** A continuous, non-charging window with observed endpoints near the actual trip boundaries. */
+    /**
+     * 行程消耗的百分比只看**首尾两个瞬时电量**：两点各自由两侧采样补间得到，中间断多久都不影响。
+     * 端点附近取不到可信补间（两侧采样相隔超过 10 分钟、跨充电断点、电量回涨）时保持未知。
+     */
     fun used(samples: List<CouiHistoryPoint>, trip: LongRange): Double? {
         if (trip.last <= trip.first) return null
-        val rows = rideChartRows(samples, 0.0, 100.0).filter { it.timeMs in trip }
-        // A first-timestamp break may be a charging row retained through duplicate normalization.
-        if (rows.any { it.value == null || it.gapBefore }) return null
-        if (rows.zipWithNext().any { (before, after) -> after.value!! > before.value!! }) return null
+        val rows = rideChartRows(samples, 0.0, 100.0)
+        // 窗口内出现过充电就不再报「消耗」：电可能被充上去，首尾差值没有意义。
+        if (rows.any { it.gapBefore && it.timeMs in trip }) return null
         return rideChartEnergyUsed(rows, trip)
     }
+
+    /** 百分比只给整数：补间出来的小数位没有意义；四舍五入用 half-up，与 rideChartEnergyUsed 一致（kotlin.math.round 是 ties-to-even）。 */
+    fun percent(value: Double?): String =
+        value?.takeIf { it.isFinite() && it >= 0.0 }?.let { floor(it + 0.5).toInt().toString() } ?: "—"
 
     fun compact(value: Double?): String = value?.takeIf { it.isFinite() && it >= 0.0 }?.let {
         String.format(Locale.ROOT, "%.1f", it).removeSuffix(".0")
