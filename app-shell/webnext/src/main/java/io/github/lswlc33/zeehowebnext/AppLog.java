@@ -1070,14 +1070,28 @@ public final class AppLog {
          * 用户看到的记录数远多于设计预期（内存也一起涨）。压缩只省磁盘，不该改保留语义。
          */
         final int logicalBytes;
-        /** 只有日志层自己用的淘汰权重：用户翻历史时最需要的是错误，最不需要的是心跳。 */
+        /**
+         * 只有日志层自己用的淘汰权重：数字越大越先被挤掉。
+         *
+         * 0 告警/错误 —— 永远最后丢；
+         * 1 对账依据 —— 电池采样与监控心跳（「电池样本」「电池历史写入」「采样唤醒」、
+         *   kind=monitor、标题含 monitor）。这些行数少、字节小，但只有它们能回答
+         *   「那天为什么没有采样」；
+         * 2 普通事件与网络请求 —— 网络行一天上千条，只用于排障；
+         * 3 纯噪声 —— 小组件重绘、Inductive 心跳。
+         *
+         * 历史坑（2026-12-05 定位）：以前网络行是 1、采样行是 3，4MiB 逻辑预算一满，
+         * 最先被挤掉的正是采样记录——用户导出的 591 条日志里 589 条是网络请求，
+         * 「电池样本」一条不剩，等于把唯一的取证线索优先删掉了。
+         */
         private static int rank(String level, String kind, String title) {
             if ("warn".equals(level) || "err".equals(level)) return 0;
-            if ("request".equals(kind)) return 1;
             String text = title == null ? "" : title;
-            return text.contains("monitor") || text.contains("小组件本地重绘")
+            if ("monitor".equals(kind) || text.contains("monitor")
                 || text.contains("电池样本") || text.contains("电池历史写入")
-                || text.contains("Inductive") ? 3 : 2;
+                || text.contains("采样唤醒")) return 1;
+            if ("request".equals(kind)) return 2;
+            return text.contains("小组件本地重绘") || text.contains("Inductive") ? 3 : 2;
         }
         Row(JSONObject row) {
             this(row, -1);

@@ -21,7 +21,8 @@ import android.util.Log;
  * 那是用户主动限制，任何方案都进不来）。Android 12+ 对 BOOT_COMPLETED /
  * MY_PACKAGE_REPLACED 有"后台启动前台服务"豁免，但只在**广播处理窗口内**有效，
  * 所以前台服务必须在这里同步发起（见 {@link MonitorService#startFromBroadcast}），
- * 不能丢给后台线程；Android 15 起开机不允许拉起 dataSync 前台服务，这一步会跳过并如实记录。
+ * 不能丢给后台线程。监控服务已改用 specialUse（不再是 dataSync），Android 15 对
+ * "开机拉起 dataSync"的限制因此不适用；仍被 OEM 省电策略拒绝时如实记录，不谎报已恢复。
  *
  * **不声明 LOCKED_BOOT_COMPLETED**（2026-11-23）：没有 directBootAware 时系统根本不投递；
  * 而本接收器的全部恢复动作都要读加密存储里的凭据，解锁前也做不了。声明了只会制造

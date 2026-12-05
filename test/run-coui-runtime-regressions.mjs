@@ -67,7 +67,7 @@ import java.io.File;
 import java.util.*;
 public class Context {
     public static final int MODE_PRIVATE=0;
-    public static final String CLIPBOARD_SERVICE="clipboard";
+    public static final String CLIPBOARD_SERVICE="clipboard",POWER_SERVICE="power",ALARM_SERVICE="alarm";
     private static final Map<String,SharedPreferences> PREFS=new HashMap<>();
     public Context getApplicationContext() { return this; }
     public SharedPreferences getSharedPreferences(String name,int flags) { return PREFS.computeIfAbsent(name,k->new SharedPreferences()); }
@@ -76,7 +76,13 @@ public class Context {
     public android.content.pm.PackageManager getPackageManager() { return new android.content.pm.PackageManager(); }
     public String getString(int id,Object...args) { return "fixture-string-"+id; }
     public File getCacheDir() { return new File(System.getProperty("java.io.tmpdir")); }
-    public Object getSystemService(String name) { return new ClipboardManager(); }
+    public Object getSystemService(String name) {
+        // 采样修复（唤醒锁 / 采样闹钟）要过这两个服务；其余仍返回剪贴板桩，
+        // 让"拿错服务类型"这类问题在回归里照样暴露（强转失败由调用方兜住）。
+        if (POWER_SERVICE.equals(name)) return new android.os.PowerManager();
+        if (ALARM_SERVICE.equals(name)) return new android.app.AlarmManager();
+        return new ClipboardManager();
+    }
     public void startForegroundService(Intent intent) {}
     public void startService(Intent intent) {}
     public void stopService(Intent intent) {}
@@ -91,6 +97,7 @@ public class Intent {
     public Intent(String action) { this.action=action; }
     public Intent(String action,android.net.Uri uri) { this.action=action; }
     public Intent setAction(String action) { this.action=action; return this; }
+    public Intent setClassName(Context context,String className) { return this; }
     public String getAction() { return action; }
     public Intent setDataAndType(android.net.Uri uri,String mime) { return this; }
     public Intent addFlags(int flags) { return this; }
@@ -110,6 +117,36 @@ public class ClipData {
     public static ClipData newRawUri(String label,android.net.Uri uri) { return new ClipData(); }
 }`,
   "android/content/ClipboardManager.java": String.raw`package android.content; public class ClipboardManager { public void setPrimaryClip(ClipData data) {} }`,
+  // 唤醒锁：采样只在车开机/充电时持有一把带租约的 PARTIAL_WAKE_LOCK。
+  "android/os/PowerManager.java": String.raw`package android.os;
+public class PowerManager {
+    public static final int PARTIAL_WAKE_LOCK=1;
+    public WakeLock newWakeLock(int level,String tag) { return new WakeLock(); }
+    public static class WakeLock {
+        public static int acquires,releases;
+        private boolean held; private long lease;
+        public void setReferenceCounted(boolean value) {}
+        public void acquire(long timeout) { held=true; lease=timeout; acquires++; }
+        public boolean isHeld() { return held; }
+        public void release() { held=false; releases++; }
+    }
+}`,
+  // 采样闹钟：exact 受权限影响，桩恒为可用，便于断言走的是 exact 分支。
+  "android/app/AlarmManager.java": String.raw`package android.app;
+public class AlarmManager {
+    public static final int RTC_WAKEUP=0;
+    public static int exactIdle,scheduled,cancelled; public static long lastAt;
+    public void cancel(PendingIntent operation) { cancelled++; }
+    public void setExactAndAllowWhileIdle(int type,long at,PendingIntent operation) { exactIdle++; scheduled++; lastAt=at; }
+    public void setAndAllowWhileIdle(int type,long at,PendingIntent operation) { scheduled++; lastAt=at; }
+    public boolean canScheduleExactAlarms() { return true; }
+}`,
+  "android/app/PendingIntent.java": String.raw`package android.app;
+import android.content.*;
+public class PendingIntent {
+    public static final int FLAG_UPDATE_CURRENT=1,FLAG_IMMUTABLE=2;
+    public static PendingIntent getBroadcast(Context context,int requestCode,Intent intent,int flags) { return new PendingIntent(); }
+}`,
   "android/content/pm/PackageInfo.java": String.raw`package android.content.pm;
 public class PackageInfo {
     public int versionCode=1; public String versionName="0.1.0",packageName="io.github.lswlc33.zeehocoui";
@@ -359,6 +396,7 @@ class Notices { static int flushes; static void flushPending(Activity activity) 
 import android.app.*;
 import android.content.Context;
 import android.os.Handler;
+import android.os.PowerManager;
 import java.lang.reflect.*;
 import java.util.concurrent.*;
 import org.json.JSONObject;
@@ -571,6 +609,34 @@ public final class RuntimeRegressions {
             check(!service.stopped,"旧读取失败只能结束自己的代次");
             read(service); settle(service); expectPollingBoundary();
         });
+        test("monitor/sampling wake covers a hot vehicle and hands the next sample to the alarm",()->{
+            MonitorService service=service();
+            int leases=PowerManager.WakeLock.acquires, releases=PowerManager.WakeLock.releases, alarms=AlarmManager.scheduled;
+            NativeStore.sample.lock=0;                      // 整车开机：需要 60 秒一条
+            read(service); settle(service);
+            check(PowerManager.WakeLock.acquires>leases,"开机状态必须续租唤醒锁，否则CPU一睡过去就整段没有采样");
+            check(MonitorWake.held(),"持有中的唤醒锁要能被诊断看到");
+            check(AlarmManager.scheduled>alarms,"每轮都要押一条系统闹钟，进程被冻结后靠它把轮询叫回来");
+            NativeStore.sample.lock=1;                      // 龙头锁：静置
+            Handler.advance(30_000); settle(service);
+            check(PowerManager.WakeLock.releases>releases,"静置必须立刻放锁，不能改变停车省电的既有取舍");
+            check(!MonitorWake.held(),"放掉之后不得继续报告持有");
+        });
+        test("monitor/foreground timeout drops the wake lease but keeps the sampling alarm",()->{
+            MonitorService service=service(); NativeStore.sample.lock=0; read(service); settle(service);
+            check(MonitorWake.held(),"超时前确实持有着唤醒锁");
+            int cancelled=AlarmManager.cancelled;
+            service.onTimeout(1,1);
+            check(!MonitorWake.held(),"服务被停后必须放锁，否则是实打实的后台耗电");
+            check(AlarmManager.cancelled==cancelled,"超时不撤采样闹钟：这条兜底链正是靠它把服务叫回来");
+        });
+        test("monitor/explicit stop removes the sampling alarm",()->{
+            MonitorService service=service(); read(service); settle(service);
+            int cancelled=AlarmManager.cancelled;
+            service.onStartCommand(new android.content.Intent("io.github.lswlc33.zeehowebnext.MONITOR_STOP"),0,2);
+            check(AlarmManager.cancelled>cancelled,"用户关掉后台业务时要撤掉采样闹钟，不能继续定时空醒");
+            check(service.stopped,"显式停止仍然停掉服务");
+        });
         stopService();
     }
 
@@ -722,7 +788,8 @@ try {
   const stringIds = [...new Set([...updateSource.matchAll(/R\.string\.([A-Za-z0-9_]+)/g)].map(match => match[1]))];
   put('io/github/lswlc33/zeehowebnext/R.java', 'package io.github.lswlc33.zeehowebnext; final class R { static final class string { ' +
     stringIds.map((name, index) => 'static final int ' + name + '=' + (index + 10) + ';').join(' ') + ' } }');
-  const production = ['MonitorService.java', 'UpdateChecker.java', 'DialogCoordinator.java'].map(name => path.join(source, name));
+  const production = ['MonitorService.java', 'MonitorWake.java', 'MonitorAlarm.java', 'UpdateChecker.java', 'DialogCoordinator.java']
+    .map(name => path.join(source, name));
   for (const file of production) assert.ok(existsSync(file), '缺少生产源码：' + file);
   run(javac, ['-encoding', 'UTF-8', '-classpath', gson, '-d', classes, ...production, ...sources]);
   run(java, ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', [classes, gson].join(path.delimiter), 'io.github.lswlc33.zeehowebnext.RuntimeRegressions', group]);
