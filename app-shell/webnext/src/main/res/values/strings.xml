@@ -1031,4 +1031,17 @@
     <string name="cw_exp_step_send">第 3 步 · 直连下发</string>
     <string name="cw_exp_step_send_body">选择图片、准备壁纸包，再连接车机发送。成功以车机校验为准。</string>
     <string name="cw_exp_open_hint">在本机选图、打包并发送到当前车辆</string>
+    <string name="coui_badges_open">我的徽章</string>
+    <string name="coui_badges_title">我的徽章</string>
+    <string name="coui_badges_summary">已展示 %1$d / 共 %2$d 枚</string>
+    <string name="coui_badges_section">成就徽章</string>
+    <string name="coui_badges_empty">暂无可展示的徽章</string>
+    <string name="coui_badge_unnamed">未命名徽章</string>
+    <string name="coui_badge_icon_description">徽章图标</string>
+    <string name="coui_badge_level">等级 %1$s</string>
+    <string name="coui_badge_type">类型 %1$s</string>
+    <string name="coui_badge_acquired_at">获得于 %1$s</string>
+    <string name="coui_badge_total_times">次数 %1$s</string>
+    <string name="coui_badge_wearing">佩戴中</string>
+    <string name="coui_badge_new">新徽章</string>
 </resources>
