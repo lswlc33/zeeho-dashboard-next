@@ -29,9 +29,10 @@ internal fun CouiReadOnlyVehicleSettings(
         groupHeader = { group, title, count, expanded, toggle ->
             GroupHeaderRow(title, count, expanded, groupIcon(group.android()), toggle)
         },
-        pageHost = { rows ->
+        pageHost = { rows, sharedOverlays ->
             CouiPage(title = stringResource(R.string.cv_title), modifier = modifier, onBack = onBack,
                 transparentBackground = onBack == null && LocalRootWallpaper.current,
+                overlays = sharedOverlays,
                 actions = { if (state.previewMode == CouiPreviewMode.FirstRun) CouiPreviewAccountAction(onAddAccount) }) {
                 item("preview_notice") { CouiPreviewNotice(state.previewMode) }
                 rows()

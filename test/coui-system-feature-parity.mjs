@@ -1,0 +1,27 @@
+// Offline contracts only; no Gradle or device/visual acceptance.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { cachedJar, compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
+const source = p => fileURLToPath(new URL('../' + p, import.meta.url));
+const ui = 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/';
+const page = readFileSync(source(ui + 'AndroidSystemFeaturePages.kt'), 'utf8');
+const mapper = readFileSync(source(ui + 'AndroidSystemFeatureData.kt'), 'utf8');
+assert.match(page, /public val androidSystemFeatureRoutes: Set<String> = setOf\("messages", "services"\)/);
+assert.match(page, /public fun AndroidSystemFeaturePage\(\s*id: String,\s*state: AppState,\s*onBack: \(\) -> Unit,\s*modifier: Modifier = Modifier,/);
+assert.doesNotMatch(page + mapper, /CapabilitiesPage|import android\.|AppRepository|AppTransport|LaunchedEffect|DisposableEffect|SideEffect|produceState|rememberLauncher|openUrl|markAllRead\(|loadImage\(/);
+assert.match(page, /key\(state.currentAccountId, state.accountEpoch, state.selectedVin, state.vehicleEpoch\)/);
+assert.match(page, /onClick = \{ confirmReadAll = true \}/);
+assert.match(page, /onClick = feedback.unavailable/);
+assert.match(page, /onClick = \{ detail = message \}/);
+assert.match(page, /confirmReadAll = false\s+feedback.unavailable\(\)/);
+assert.doesNotMatch(page, /message\.unread\s*=|unreadCount\s*=|onBack\(\)/);
+const strings = locale => new Map([...readFileSync(source('app-shell/composeApp/src/commonMain/composeResources/' + locale + '/strings_system_parity.xml'), 'utf8').matchAll(/<string name="([^"]+)">([\s\S]*?)<\/string>/g)].map(m => [m[1],m[2]]));
+const en = strings('values'), zh = strings('values-zh');
+for (const [, name] of page.matchAll(/Res\.string\.(asp_\w+)/g)) { assert.ok(en.has(name), name); assert.ok(zh.has(name), name); }
+const labels = ['asp_sv_vehicle','asp_sv_end_date','asp_sv_days_left','asp_sv_activate_date','asp_sv_raw_status','asp_sv_status_note'];
+let offset = page.indexOf('private fun AndroidSystemServicesPage');
+for (const label of labels) { const next = page.indexOf(label, offset + 1); assert.ok(next > offset, label); offset = next; }
+const runner = compileKotlinOffline({sources: [source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppModels.kt'), source(ui + 'AndroidSystemFeatureData.kt'), source('test/CouiSystemFeatureDataContract.kt')], extraClasspath:[cachedJar('org.jetbrains.kotlinx','kotlinx-serialization-core-jvm'),cachedJar('org.jetbrains.kotlinx','kotlinx-serialization-json-jvm')], mainClass:'io.github.lswlc33.zeehocoui.ui.CouiSystemFeatureDataContractKt', prefix:'coui-system-features-'});
+try { process.stdout.write(runner.run()); } finally { runner.dispose(); }
+console.log('PASS original Android messages/services UI contracts: passive entry, real response projection, confirmation/detail controls, original service order and bilingual labels');

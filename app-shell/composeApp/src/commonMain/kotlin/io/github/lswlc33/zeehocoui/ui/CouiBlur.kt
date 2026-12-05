@@ -1,10 +1,15 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.graphics.Color
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
@@ -13,6 +18,9 @@ import io.github.suqi8.coui.kmp.blur.MaterialBlurStyle
 import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
 import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
 import io.github.suqi8.coui.kmp.blur.couiViewBlur
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
 import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
@@ -33,12 +41,44 @@ val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
 /** Returns a backdrop recording a page over the window background, or null when the blur is off. */
 @Composable
-fun rememberPageBackdrop(): LayerBackdrop? {
+fun rememberPageBackdrop(
+    underlay: Backdrop? = null,
+    coordinates: () -> LayoutCoordinates? = { null },
+): LayerBackdrop? {
     if (!LocalCouiBlurEnabled.current || !isRuntimeShaderSupported()) return null
     val background = COUITheme.colorScheme.backgroundWithCard
     return rememberLayerBackdrop {
         drawRect(background)
+        if (underlay != null) {
+            with(underlay) { drawBackdrop(this@rememberLayerBackdrop, coordinates()) }
+        }
         drawContent()
+    }
+}
+
+/**
+ * Records page content separately from floating navigation and provides the page backdrop to that sibling.
+ */
+@Composable
+internal fun CouiNavigationMaterialHost(
+    navigationBar: @Composable BoxScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val backdrop = rememberPageBackdrop()
+    val material = rememberMaterialBackdropProvider(backdrop)
+    val popup = rememberPopupMaterialBlur(backdrop)
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+            CompositionLocalProvider(LocalMaterialBackdrop provides null) { content() }
+        }
+        CompositionLocalProvider(
+            LocalPageBackdrop provides backdrop,
+            LocalMaterialBackdrop provides material,
+            LocalPopupMaterialBlur provides popup,
+        ) {
+            Box(Modifier.fillMaxSize(), content = navigationBar)
+        }
     }
 }
 

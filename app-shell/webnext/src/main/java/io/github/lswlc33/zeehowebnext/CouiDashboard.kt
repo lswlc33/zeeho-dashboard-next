@@ -5,6 +5,9 @@ import io.github.lswlc33.zeehocoui.profile.ProfileUserModel
 import io.github.lswlc33.zeehocoui.profile.ProfileRideModel
 import io.github.lswlc33.zeehocoui.profile.ProfileAccountsModel
 import io.github.lswlc33.zeehocoui.profile.SharedProfilePage
+import io.github.lswlc33.zeehocoui.profile.ProfileVehicleModel
+import io.github.lswlc33.zeehocoui.profile.ProfileBackgroundModel
+import io.github.lswlc33.zeehocoui.profile.ProfileBackgroundIndicator
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.lifecycle.repeatOnLifecycle
@@ -511,7 +514,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
         ?.takeIf { it > 0 }?.let { couiHistoryNumber(it, 0) }
     val rideMinutes = analyse.optDouble("ridingTimeUnitMinute", analyse.optDouble("ridingTime", 0.0))
     val profileModel = ProfileModel(
-        user = if (account != null || readOnly) ProfileUserModel(
+        user = ProfileUserModel(
             nickname = social.couiText("nickName", fallback = "").trim()
                 .ifBlank { statProfile.couiText("nickName", fallback = "").trim() }
                 .ifBlank { account?.let { it.name.ifBlank { it.userid } }.orEmpty() },
@@ -533,7 +536,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
             fans = social.couiText("fansCount", "fansNum", "fans", fallback = "—").let { value ->
                 if (value == "—") statProfile.couiText("fansNum", "fansCount", fallback = "—") else value
             },
-        ) else null,
+        ),
         ride = ProfileRideModel(
             month = analyse.couiText("month", fallback = "").ifBlank { java.time.YearMonth.now().toString() },
             mileage = analyse.couiText("rideMileage", fallback = "—"),
@@ -549,6 +552,28 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
             credentialSummary = account?.let { maskToken(it.token) }.orEmpty(),
         ),
         readOnly = readOnly,
+        vehicle = (preview?.vehicle ?: state.vehicle)?.let { vehicle ->
+            ProfileVehicleModel(
+                name = vehicle.name, model = home.couiText("vehicleType", "type", "typeName", fallback = ""), vin = vehicle.vin,
+                cloudBoxVersion = home.optJSONArray("iotProperties")?.couiObjects()
+                    ?.firstOrNull { it.optString("identify") == "TBOX_Firmware" }?.couiText("value", fallback = "").orEmpty(),
+                activationDate = home.couiText("activationDate", fallback = ""),
+            )
+        } ?: ProfileVehicleModel(),
+        background = run {
+            val guard = if (readOnly) CouiProfileSummary.guard(CouiProfileSummary.GuardFacts(background = true, scheduled = true)) else backgroundSummary.guard
+            val tasks = if (readOnly) CouiProfileSummary.tasks(false) else backgroundSummary.tasks
+            val notifications = if (readOnly) CouiProfileSummary.notifications(listOf(true, true, false)) else backgroundSummary.notifications
+            fun indicator(value: CouiProfileSummary.BackgroundIndicator) = ProfileBackgroundIndicator.valueOf(value.name)
+            ProfileBackgroundModel(
+                guard = indicator(CouiProfileSummary.guardIndicator(guard)), rootEnhanced = guard.status == CouiProfileSummary.GuardStatus.ROOT_ENHANCED,
+                optimized = guard.optimized, protectionTotal = guard.total, protectionUnknown = guard.unknown,
+                tasks = indicator(CouiProfileSummary.taskIndicator(tasks)), signTimes = tasks.signTimes, taskTimes = tasks.taskTimes,
+                presetTimes = tasks.presetTimes, randomRangeMinutes = tasks.randomRangeMinutes,
+                notifications = indicator(CouiProfileSummary.notificationIndicator(notifications, if (readOnly) true else backgroundSummary.notificationsAllowed)),
+                notificationEnabled = notifications?.enabled ?: 0, notificationTotal = notifications?.total ?: 0, notificationUnknown = notifications?.unknown ?: 0,
+            )
+        },
     )
     SharedProfilePage(
         model = profileModel,
@@ -570,37 +595,12 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
             if (state.demo) TagView(text = stringResource(R.string.coui_demo),
                 modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp))
         },
-        batteryContent = {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Column(Modifier.fillMaxWidth().clickable(enabled = !readOnly) { onOpen("battery_history") }.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.me_battery_info), style = COUITheme.textStyles.headlineS)
-                        }
-                        Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp),
-                            tint = COUITheme.colorScheme.labelTertiary)
-                    }
-                    // 与旧版 healthPair 一致：只展示本机历史反解容量与手填整包规格的成对结果。
-                    if (readOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        BatteryStat(stringResource(R.string.cb_health), "96.5", "%", Modifier.weight(1f))
-                        BatteryStat(stringResource(R.string.cb_capacity), "38.6", "Ah", Modifier.weight(1f))
-                    } else CouiBatteryHealthPair(repository, state)
-                }
-            }
-        },
-        vehicleContent = {
-            (preview?.vehicle ?: state.vehicle)?.let { vehicle -> CouiVehiclePropertiesCard(vehicle, home) }
-        },
-        backgroundContent = {
-            CouiProfileBackgroundCard(
-                guard = if (readOnly) CouiProfileSummary.guard(CouiProfileSummary.GuardFacts(background = true, scheduled = true)) else backgroundSummary.guard,
-                tasks = if (readOnly) CouiProfileSummary.tasks(false) else backgroundSummary.tasks,
-                notifications = if (readOnly) CouiProfileSummary.notifications(listOf(true, true, false)) else backgroundSummary.notifications,
-                notificationsAllowed = if (readOnly) true else backgroundSummary.notificationsAllowed,
-                onOpen = onOpen,
-                interactive = !readOnly,
-            )
+        batteryValues = {
+            // Preserve the native locally-derived capacity/manual specification pair.
+            if (readOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                BatteryStat(stringResource(R.string.cb_health), "96.5", "%", Modifier.weight(1f))
+                BatteryStat(stringResource(R.string.cb_capacity), "38.6", "Ah", Modifier.weight(1f))
+            } else CouiBatteryHealthPair(repository, state)
         },
         updateContent = { CouiUpdateCard(checkOnly = readOnly) },
         cardSurface = { cardModifier, cardContent -> Card(modifier = cardModifier) { cardContent() } },

@@ -1,0 +1,125 @@
+package io.github.lswlc33.zeehocoui.ui
+
+import androidx.compose.runtime.*
+import io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage
+import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
+import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
+import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesController
+import io.github.lswlc33.zeehocoui.theme.CouiThemePreferences
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import org.jetbrains.compose.resources.stringResource
+
+/** One registration per route class. Dynamic entries render the actual restored key. */
+internal val sharedAndroidDestinations: List<AppRoute> = listOf(
+    AppRoute.Accounts,
+    AppRoute.AddToken,
+    AppRoute.Vehicles,
+    AppRoute.History,
+    AppRoute.Settings,
+    AppRoute.Appearance,
+    AppRoute.SystemSurfaces,
+    AppRoute.Capabilities,
+    AppRoute.IosDiagnostics,
+    AppRoute.Ride,
+    AppRoute.Charge,
+    AppRoute.Tire,
+    AppRoute.Audio,
+    AppRoute.AudioMarket,
+    AppRoute.SoundApplyLocal,
+    AppRoute.Battery,
+    AppRoute.BatteryHistory,
+    AppRoute.BatteryTelemetryHistory,
+    AppRoute.BigMap,
+    AppRoute.Location,
+    AppRoute.Mall,
+    AppRoute.Cast,
+    AppRoute.CarLife,
+    AppRoute.NotificationHistory,
+    AppRoute.Background,
+    AppRoute.Notifications,
+    AppRoute.Widgets,
+    AppRoute.VehicleShare,
+    AppRoute.VehicleNfc,
+    AppRoute.Wallpapers,
+    AppRoute.WallpaperExperimental,
+    AppRoute.HomeWallpaper,
+    AppRoute.VehicleModel,
+    AppRoute.Logs,
+    AppRoute.Cache,
+    AppRoute.Automation,
+    AppRoute.Tasks,
+    AppRoute.Ota,
+    AppRoute.OtaPush,
+    AppRoute.OtaSettings,
+    AppRoute.Controller,
+    AppRoute.ExternalDevices,
+    AppRoute.Inductive,
+    AppRoute.Gauge,
+    AppRoute.Recovery,
+    AppRoute.Catalog,
+    AppRoute.RideDay("2000-01-01"), AppRoute.RideTrip("2000-01-01", "entry"),
+    AppRoute.SoundApply("1"), AppRoute.Feature("unregistered"),
+)
+
+@Composable
+internal fun SharedAndroidRoutePage(
+    route: AppRoute,
+    repository: AppRepository,
+    state: AppState,
+    files: PlatformFileExchange,
+    preferences: CouiThemePreferences,
+    onThemeChange: (CouiThemePreferences) -> Unit,
+    surfaces: SystemSurfacesController?,
+    openCarPlay: ((Boolean, Map<String, String>) -> Unit)?,
+    iosDiagnosticsEnabled: Boolean,
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+    onUnsupported: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val currentOpen by rememberUpdatedState(onOpen)
+    val settingsPort = remember(repository, scope) { repository.vehicleSettingsPort(scope) { currentOpen(it) } }
+    val path = route.path
+    val root = path.substringBefore('/')
+    when {
+        root in setOf("accounts", "add_token", "login", "token", "manual_token") ->
+            AddTokenPage(repository, onBack, onCapture = { onOpen("capture") }, onUnsupported = onUnsupported)
+        root == "account_management" -> AccountsPage(repository, state, files, onBack, { onOpen("accounts") })
+        root == "vehicles" -> VehiclesPage(repository, state, onBack)
+        root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen)
+        root == "app_settings" ->
+            AndroidSecondaryAppSettingsPage(repository, state, onBack, onOpen, onUnsupported = onUnsupported,
+                nativeEntries = { SharedNativeSettingsEntries(surfaces != null, openCarPlay != null, onOpen) })
+        root == "carplay" -> SettingsPage(repository, state, onBack, { onOpen("capabilities") },
+            onWidgets = if (surfaces != null) ({ onOpen("system_surfaces") }) else null, openCarPlay = openCarPlay)
+        root in setOf("appearance", "theme") -> AppearancePage(preferences, onThemeChange, onBack, onOpen = onOpen)
+        root == "catalog" -> AndroidSecondaryCatalogPage(state, onBack, onOpen)
+        root in setOf("history", "battery", "battery_history") -> HistoryPage(repository, state, onBack)
+        root == "system_surfaces" || (root == "widgets" && surfaces != null) -> {
+            if (surfaces != null) SystemSurfacesPage(surfaces, state, onBack)
+            else AndroidSystemPage("widgets", state, onBack, onOpen)
+        }
+        root == "ios_diagnostics" && iosDiagnosticsEnabled -> IosDiagnosticsPage(state, onBack)
+        root == "capabilities" -> CapabilitiesPage(onBack)
+        root in androidSystemFeatureRoutes -> AndroidSystemFeaturePage(root, state, onBack)
+        root in androidSystemRoutes -> AndroidSystemPage(root, state, onBack, onOpen)
+        root in AndroidMediaRoutes -> AndroidMediaPage(path, state, onBack, onOpen)
+        root in setOf("controller", "external_devices", "inductive", "gauge", "gauge_settings",
+            "vehicle_share", "vehicle_nfc", "ota", "ota_push", "ota_settings", "tire") ->
+            AndroidDevicePage(root, onBack, onOpen, state = state)
+        root in setOf("ride", "ride_day", "ride_trip", "charge", "big_map", "location", "battery_telemetry_history") ->
+            AndroidRidePage(path, state, onBack, onOpen)
+        else -> SharedUnregisteredRoutePage(onBack)
+    }
+}
+
+/** Only unknown future route ids use this view; known Android destinations have their own tree. */
+@Composable
+private fun SharedUnregisteredRoutePage(onBack: () -> Unit) {
+    CouiPage(title = stringResource(Res.string.shell_feature_title), onBack = onBack) {
+        item { RowsCard { item { BasicComponent(title = stringResource(Res.string.shell_feature_unavailable),
+            summary = stringResource(Res.string.shell_action_unavailable)) } } }
+    }
+}

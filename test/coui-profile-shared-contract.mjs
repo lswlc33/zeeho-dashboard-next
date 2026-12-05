@@ -10,25 +10,33 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const profileDir = 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui';
 const resourceDir = 'app-shell/composeApp/src/commonMain/composeResources';
 const read = relative => readFile(path.join(root, relative), 'utf8');
-const [page, models, dashboard, en, zh, sharedHost] = await Promise.all([
+const [page, models, dashboard, en, zh, sharedHost, sections, sectionModels, host, sectionEn, sectionZh, updater, updateEn, updateZh] = await Promise.all([
   read(profileDir + '/ProfilePage.kt'),
   read(profileDir + '/ProfileModels.kt'),
   read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiDashboard.kt'),
   read(resourceDir + '/values/strings_profile_shared.xml'),
   read(resourceDir + '/values-zh/strings_profile_shared.xml'),
   read(profileDir + '/DashboardPages.kt'),
+  read(profileDir + '/ProfileSections.kt'),
+  read(profileDir + '/ProfileSectionModels.kt'),
+  read(profileDir + '/ProfileHost.kt'),
+  read(resourceDir + '/values/strings_profile_shared_sections.xml'),
+  read(resourceDir + '/values-zh/strings_profile_shared_sections.xml'),
+  read(profileDir + '/ProfileUpdateCard.kt'),
+  read(resourceDir + '/values/strings_profile_update.xml'),
+  read(resourceDir + '/values-zh/strings_profile_update.xml'),
 ]);
 const androidStart = dashboard.indexOf('internal fun CouiProfileContent(');
 const androidEnd = dashboard.indexOf('\n@Composable', androidStart + 1);
 assert.ok(androidStart >= 0 && androidEnd > androidStart);
 const android = dashboard.slice(androidStart, androidEnd);
 assert.ok(dashboard.includes('import io.github.lswlc33.zeehowebnext.HomeSurfaceCard as Card'), 'Android profile Card must retain the wallpaper surface adapter alias');
-for (const source of [page, models]) {
+for (const source of [page, models, sections, sectionModels, host, updater]) {
   assert.match(source, /^package io\.github\.lswlc33\.zeehocoui\.profile/m);
   assert.doesNotMatch(source, /^import (?:android|java)\./m, 'Shared profile must remain platform neutral');
 }
 for (const slot of ['modifier', 'refreshing', 'onRefresh', 'bottomBar', 'actions', 'overlays', 'avatar',
-  'notices', 'batteryContent', 'vehicleContent', 'backgroundContent', 'updateContent', 'cardSurface', 'pageHost']) {
+  'notices', 'batteryContent', 'vehicleContent', 'backgroundContent', 'updateContent', 'batteryValues', 'cardSurface', 'pageHost']) {
   assert.match(page, new RegExp('\\b' + slot + ': '), 'Missing public profile slot: ' + slot);
 }
 const items = [...page.matchAll(/item\("([^"]+)"\)/g)].map(match => match[1]);
@@ -48,37 +56,62 @@ for (const kind of ['integral', 'signin', 'green', 'posts', 'follows', 'fans']) 
 assert.match(page, /ProfileActionButton\(stringResource\(Res\.string\.profile_shared_settings\), true, onAppSettings\)/,
   'Local settings must remain reachable on a fresh install');
 assert.match(page, /onRefresh = onRefresh\.takeUnless \{ model\.readOnly \}/);
-for (const source of ['SharedProfilePage(', 'CouiBatteryHealthPair(repository, state)', 'CouiVehiclePropertiesCard(vehicle, home)',
-  'CouiProfileBackgroundCard(', 'CouiUpdateCard(checkOnly = readOnly)', 'CouiCommonTopBarActions(', 'CouiCommonTopBarSheets(',
+for (const source of ['SharedProfilePage(', 'CouiBatteryHealthPair(repository, state)', 'ProfileVehicleModel(',
+  'ProfileBackgroundModel(', 'CouiUpdateCard(checkOnly = readOnly)', 'CouiCommonTopBarActions(', 'CouiCommonTopBarSheets(',
   'CouiSocialSheet(', 'CouiAppSettingsSheet(', 'rememberCouiPullRefresh(profileBusy)', 'cardSurface = { cardModifier, cardContent -> Card(modifier = cardModifier) { cardContent() } }',
   'identity = listOf(state.currentAccountId, state.accountEpoch, state.vehicleEpoch)',
   'url = avatarUrl.takeUnless { readOnly }.orEmpty()', 'credentialSummary = account?.let { maskToken(it.token) }']) {
   assert.ok(android.includes(source), 'Android adapter lost production behavior: ' + source);
 }
-const sharedStart = sharedHost.indexOf('    val profile = profileModelFromResponses(state, accountName)');
-const sharedEnd = sharedHost.indexOf('\n@Composable', sharedStart + 1);
-assert.ok(sharedStart >= 0);
-const sharedAdapter = sharedHost.slice(sharedStart, sharedEnd > sharedStart ? sharedEnd : undefined);
-for (const behavior of ['SharedProfilePage(', 'bottomBar = navigation', 'onAppSettings = { onOpen(AppRoute.Settings) }',
-  'BatteryHealthSection(BatteryAnalysis(), localAnalysisAvailable = false)', 'backgroundContent = {', 'else -> AppRoute.Capabilities']) {
-  assert.ok(sharedAdapter.includes(behavior), 'Shared/iOS adapter lost platform capability boundary: ' + behavior);
+assert.ok(sharedHost.includes('SharedProfileHost('), 'The iOS/common host must use the complete shared profile');
+assert.ok(host.includes('profileModelFromResponses(state, label)'));
+assert.ok(host.includes('SharedProfilePage('));
+assert.ok(host.includes('onAppSettings: () -> Unit = { onOpen("app_settings") }'),
+  'Default APP settings action must open local application settings');
+assert.ok(!host.includes('onAppSettings: () -> Unit = { onOpen("settings") }'),
+  'APP settings must not open the vehicle settings route');
+assert.doesNotMatch(host, /BatteryHealthSection|Capabilities/);
+assert.doesNotMatch(page, /model\.user\?\.let/, 'Logged-out state must retain header, avatar, tasks and statistics');
+for (const card of ['ProfileBatteryCard', 'ProfileVehicleCard', 'ProfileBackgroundCard', 'ProfileUpdateCard']) {
+  assert.ok(page.includes(card + '('), 'Every original Android section has a complete shared default: ' + card);
+  assert.ok((sections + updater).includes('fun ' + card + '('), 'Default visuals must be common source: ' + card);
 }
+for (const nativeCard of ['CouiVehiclePropertiesCard(', 'CouiProfileBackgroundCard(']) {
+  assert.ok(!android.includes(nativeCard), 'Native adapter must use the common section: ' + nativeCard);
+}
+for (const route of ['battery_history', 'background', 'automation', 'notifications']) {
+  assert.ok(sections.includes('onOpen("' + route + '")'), 'Keep the original entry action: ' + route);
+}
+assert.ok(android.includes('batteryValues = {'), 'Native battery pair belongs inside the common battery card');
+assert.ok(!android.includes('batteryContent = {'), 'Native adapter must not replace the common battery wrapper');
+assert.doesNotMatch(sections, /BatteryHealthSection|ios_capabilities/);
+const trailingValue = sections.slice(sections.indexOf('internal fun ProfileTrailingValue('), sections.indexOf('internal fun ProfileBackgroundCard('));
+assert.doesNotMatch(trailingValue, /BoxWithConstraints\s*\{/, 'Preference end actions are intrinsically measured; subcomposition crashes the real profile');
+assert.ok(trailingValue.includes('LocalWindowInfo.current.containerSize.width.toDp()'));
+assert.ok(trailingValue.includes('windowWidth.coerceAtLeast(240.dp) * 0.45f'));
+for (const action of ['actions.check', 'actions.selectSource', 'actions.download', 'actions.cancel']) {
+  assert.ok(updater.includes(action), 'Keep original updater action: ' + action);
+}
+assert.ok(updater.includes('ProfileUpdateSource.entries.forEach'), 'Keep original update source selector');
+assert.ok(page.includes('ProfileUpdateOverlays('), 'Updater overlays must stay in page overlay scope');
 const strings = xml => new Map([...xml.matchAll(/<string name="([^"]+)">([\s\S]*?)<\/string>/g)]
   .map(match => [match[1], match[2]]));
-const locales = [strings(en), strings(zh)];
-assert.equal(locales[0].size, 33);
+const locales = [strings(en + sectionEn + updateEn), strings(zh + sectionZh + updateZh)];
+assert.equal(strings(en).size, 35);
+assert.equal(strings(updateEn).size, 20);
+assert.equal(strings(sectionEn).size, 37);
 assert.deepEqual([...locales[0].keys()].sort(), [...locales[1].keys()].sort());
 for (const key of locales[0].keys()) {
   const formats = locales.map(locale => [...locale.get(key).matchAll(/%[1-9]\$[ds]/g)].map(match => match[0]).sort());
   assert.deepEqual(formats[0], formats[1], 'Bilingual argument mismatch: ' + key);
 }
-for (const [, key] of page.matchAll(/Res\.string\.(profile_shared_\w+)/g)) {
+for (const [, key] of (page + sections + host + updater).matchAll(/Res\.string\.(profile_shared_\w+)/g)) {
   assert.ok(locales[0].has(key), 'Missing profile resource: ' + key);
 }
 const contract = compileKotlinOffline({
-  sources: [path.join(root, profileDir, 'ProfileModels.kt'), path.join(root, 'test/CouiProfileSharedContract.kt')],
+  sources: [path.join(root, profileDir, 'ProfileModels.kt'), path.join(root, profileDir, 'ProfileSectionModels.kt'), path.join(root, 'test/CouiProfileSharedContract.kt')],
   mainClass: 'io.github.lswlc33.zeehocoui.profile.CouiProfileSharedContractKt',
   prefix: 'coui-profile-shared-',
 });
 try { process.stdout.write(contract.run()); } finally { contract.dispose(); }
-console.log('PASS shared profile card hierarchy, all entry/host slots, Android adapters and 33 bilingual resource keys');
+console.log('PASS complete Android profile hierarchy, default entry visuals, shared native sections, updater overlays and bilingual resource keys');

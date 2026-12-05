@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_shared_battery">Battery</string>
+    <string name="profile_shared_vehicle">Vehicle properties</string>
+    <string name="profile_shared_model">Model</string>
+    <string name="profile_shared_vin">VIN</string>
+    <string name="profile_shared_cloud_box">T-Box</string>
+    <string name="profile_shared_activated">Activated</string>
+    <string name="profile_shared_unavailable">Unavailable</string>
+    <string name="profile_shared_background">Background</string>
+    <string name="profile_shared_background_summary">Guard · tasks · notifications</string>
+    <string name="profile_shared_guard">Background guard</string>
+    <string name="profile_shared_daily_tasks">Daily tasks</string>
+    <string name="profile_shared_notifications">Notifications</string>
+    <string name="profile_shared_unknown">Unknown</string>
+    <string name="profile_shared_guard_unknown">Unknown</string>
+    <string name="profile_shared_off">Off</string>
+    <string name="profile_shared_stopped">Stopped</string>
+    <string name="profile_shared_running">Running</string>
+    <string name="profile_shared_scheduled">Scheduled</string>
+    <string name="profile_shared_unset">Not configured</string>
+    <string name="profile_shared_enabled">Enabled</string>
+    <string name="profile_shared_blocked">Permission denied</string>
+    <string name="profile_shared_protections">Detectable protections %1$d/%2$d</string>
+    <string name="profile_shared_protections_unknown">Detectable protections %1$d/%2$d; %3$d unverified</string>
+    <string name="profile_shared_time_separator">, </string>
+    <string name="profile_shared_random_time">%1$s ±%2$d min</string>
+    <string name="profile_shared_no_task_accounts">No accounts selected for sign-in or tasks</string>
+    <string name="profile_shared_task_presets">Preset times %1$s\nNo accounts selected for sign-in or tasks</string>
+    <string name="profile_shared_sign_schedule">Daily sign-in: %1$s</string>
+    <string name="profile_shared_task_schedule">Daily tasks: %1$s</string>
+    <string name="profile_shared_notification_count">%1$d notifications enabled, %2$d total</string>
+    <string name="profile_shared_notification_partial">%1$d/%2$d notifications confirmed enabled; %3$d unverified</string>
+    <string name="profile_shared_updates">App updates</string>
+    <string name="profile_shared_current_version">Current version</string>
+    <string name="profile_shared_update_source">Download source</string>
+    <string name="profile_shared_check_update">Check for updates</string>
+    <string name="profile_shared_checking_update">Checking…</string>
+    <string name="profile_shared_signed_out">Not signed in</string>
+</resources>

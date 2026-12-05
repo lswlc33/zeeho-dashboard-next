@@ -27,43 +27,10 @@ internal fun CouiMeterBatteryEditor(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
-    var voltageIndex by remember(current) { mutableIntStateOf(nominalVoltages.indexOf(current?.volts()) + 1) }
-    var capacity by remember(current) { mutableStateOf(current?.takeUnless { it.oem() }?.ampHours()?.toString().orEmpty()) }
-    val ampHours = capacity.toIntOrNull()
-    val volts = nominalVoltages.getOrNull(voltageIndex - 1)
-    val setting = if (volts != null && ampHours != null && ampHours in 1..999)
-        MeterDisplayWire.batterySetting(volts, ampHours) else null
-    CouiOverlayDialog(
-        show = current != null,
-        title = stringResource(R.string.ae5i_battery_title),
-        onDismissRequest = onDismiss,
-    ) {
-        Column {
-            OverlayDropdownPreference(
-                title = stringResource(R.string.ae5i_battery_nominal),
-                items = listOf(stringResource(R.string.ae5i_battery_select_voltage)) + nominalVoltages.map { "$it V" },
-                selectedIndex = voltageIndex,
-                onSelectedIndexChange = { voltageIndex = it },
-            )
-            InputView(
-                value = capacity,
-                onValueChange = { if (it.length <= 3 && it.all { digit -> digit in '0'..'9' }) capacity = it },
-                title = stringResource(R.string.ae5i_battery_capacity),
-                label = stringResource(R.string.ae5i_battery_capacity_hint),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                maxCount = 3,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            DialogButtonBar(
-                negative = DialogButtonBarAction(stringResource(R.string.cs_cancel), onClick = onDismiss),
-                positive = DialogButtonBarAction(stringResource(R.string.ae5i_battery_save),
-                    enabled = setting != null && setting != current?.encoded(), recommended = true) {
-                    setting?.let(onSave)
-                },
-                neutral = if (current?.oem() == false) DialogButtonBarAction(stringResource(R.string.ae5i_battery_reset)) {
-                    onSave(MeterDisplayWire.OEM_BATTERY)
-                } else null,
-            )
-        }
-    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsMeterBatteryEditor(
+        show = current != null, currentVolts = current?.volts(), currentAmpHours = current?.ampHours(), oem = current?.oem(),
+        onDismiss = onDismiss, onSave = { volts, ampHours -> onSave(MeterDisplayWire.batterySetting(volts, ampHours)) },
+        onReset = { onSave(MeterDisplayWire.OEM_BATTERY) },
+        text = { key, args -> context.getString(vehicleSettingsAndroidResource(key), *args.toTypedArray()) })
 }

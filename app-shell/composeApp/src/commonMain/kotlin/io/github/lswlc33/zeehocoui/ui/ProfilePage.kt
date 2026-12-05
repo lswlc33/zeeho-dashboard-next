@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,8 +26,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The Android profile card hierarchy shared by both hosts. Platform slots retain actual battery,
- * vehicle, background and updater implementations without asserting unsupported capabilities.
+ * The complete Android profile card hierarchy shared by both hosts. Platform slots inject only
+ * native readings and actions; absent platform data never removes the original entries.
  * pageHost lets Android keep its wallpaper/blur scaffold and overlay lifetime unchanged.
  */
 @Composable
@@ -43,26 +44,37 @@ public fun SharedProfilePage(
     overlays: @Composable () -> Unit = {},
     avatar: @Composable (Modifier) -> Unit = { ProfileAvatarPlaceholder(it) },
     notices: @Composable () -> Unit = {},
-    batteryContent: @Composable () -> Unit = {},
-    vehicleContent: @Composable () -> Unit = {},
-    backgroundContent: @Composable () -> Unit = {},
-    updateContent: @Composable () -> Unit = {},
+    batteryContent: (@Composable () -> Unit)? = null,
+    vehicleContent: (@Composable () -> Unit)? = null,
+    backgroundContent: (@Composable () -> Unit)? = null,
+    updateContent: (@Composable () -> Unit)? = null,
+    batteryValues: @Composable () -> Unit = { ProfileUnknownBatteryPair() },
+    updateModel: ProfileUpdateModel = ProfileUpdateModel(),
+    updateActions: ProfileUpdateActions = ProfileUpdateActions(),
     cardSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { cardModifier, cardContent ->
         Card(modifier = cardModifier) { cardContent() }
     },
     pageHost: (@Composable (content: LazyListScope.() -> Unit) -> Unit)? = null,
 ) {
+    val updateOverlays = remember(model.readOnly, updateContent != null) { ProfileUpdateOverlayState() }
     val content: LazyListScope.() -> Unit = {
         item("profile_notices") { notices() }
-        model.user?.let { user ->
-            item("user_card") { ProfileUserCard(user, onOpen, onStatClick, model.readOnly, avatar = avatar, cardSurface = cardSurface) }
+        item("user_card") {
+            ProfileUserCard(model.user ?: ProfileUserModel(nickname = stringResource(Res.string.profile_shared_signed_out)),
+                onOpen, onStatClick, model.readOnly, avatar = avatar, cardSurface = cardSurface)
         }
         item("ride_analyse") { ProfileRideCard(model.ride, onOpen, model.readOnly, cardSurface = cardSurface) }
-        item("battery_card") { batteryContent() }
-        item("vehicle_props") { vehicleContent() }
-        item("background_card") { backgroundContent() }
+        item("battery_card") {
+            batteryContent?.invoke() ?: ProfileBatteryCard(onOpen, model.readOnly, batteryValues, cardSurface)
+        }
+        item("vehicle_props") { vehicleContent?.invoke() ?: ProfileVehicleCard(model.vehicle, cardSurface) }
+        item("background_card") {
+            backgroundContent?.invoke() ?: ProfileBackgroundCard(model.background, onOpen, model.readOnly, cardSurface)
+        }
         item("login_card") { ProfileAccountsCard(model.accounts, onOpen, onAppSettings, model.readOnly, cardSurface = cardSurface) }
-        item("app_update") { updateContent() }
+        item("app_update") {
+            updateContent?.invoke() ?: ProfileUpdateCard(updateModel, updateActions, model.readOnly, updateOverlays, cardSurface)
+        }
     }
     // Resolve the host first and invoke the content slot once.
     val host: @Composable (LazyListScope.() -> Unit) -> Unit = pageHost ?: { list ->
@@ -73,7 +85,10 @@ public fun SharedProfilePage(
             onRefresh = onRefresh.takeUnless { model.readOnly },
             bottomBar = bottomBar,
             actions = actions,
-            overlays = overlays,
+            overlays = {
+                overlays()
+                if (updateContent == null) ProfileUpdateOverlays(updateModel, updateActions, model.readOnly, updateOverlays)
+            },
             content = list,
         )
     }
@@ -258,8 +273,8 @@ private fun ProfileReading(cell: ProfileCell, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ProfileAvatarPlaceholder(modifier: Modifier = Modifier) {
-    Box(modifier.clip(CircleShape).background(COUITheme.colorScheme.containerThemeHalftone), contentAlignment = Alignment.Center) {
-        Icon(COUIIcons.Contacts, null, Modifier.size(30.dp), tint = COUITheme.colorScheme.labelSecondary)
+internal fun ProfileAvatarPlaceholder(modifier: Modifier = Modifier) {
+    Box(modifier.clip(CircleShape).background(COUITheme.colorScheme.container8), contentAlignment = Alignment.Center) {
+        Icon(COUIIcons.Contacts, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelSecondary)
     }
 }

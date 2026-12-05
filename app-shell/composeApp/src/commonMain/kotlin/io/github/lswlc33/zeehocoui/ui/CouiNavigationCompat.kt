@@ -20,8 +20,13 @@ import kotlinx.serialization.json.Json
  * deliberately scoped alongside the existing 2.1.0 overlay adapter; review both on upgrade.
  */
 internal fun NavEntryBuilder.appEntry(route: AppRoute, content: @Composable () -> Unit) {
+    appRouteEntry(route) { content() }
+}
+
+/** Parameterized destinations render their actual restored trip or audio key. */
+internal fun NavEntryBuilder.appRouteEntry(route: AppRoute, content: @Composable (AppRoute) -> Unit) {
     register(route::class) { key ->
-        NavEntry(key = key, contentKey = key, metadata = emptyMap()) { content() }
+        NavEntry(key = key, contentKey = key, metadata = emptyMap()) { content(key as AppRoute) }
     }
 }
 

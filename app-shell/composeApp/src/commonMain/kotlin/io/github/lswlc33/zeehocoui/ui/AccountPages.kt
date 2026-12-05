@@ -3,7 +3,6 @@ package io.github.lswlc33.zeehocoui.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
@@ -114,33 +113,11 @@ internal fun AccountsPage(repository: AppRepository, state: AppState, files: Pla
 }
 
 @Composable
-internal fun AddTokenPage(repository: AppRepository, onBack: () -> Unit) {
-    var token by remember { mutableStateOf("") }
-    val task = rememberUiTask()
-    CouiPage(title = stringResource(Res.string.ios_add_account), onBack = { token = ""; onBack() }) {
-        item { OperationNotice(task.error) }
-        item {
-            RowsCard {
-                item { BasicComponent(title = stringResource(Res.string.ios_token_title), summary = stringResource(Res.string.ios_token_hint)) }
-            }
-        }
-        item {
-            InputView(
-                value = token, onValueChange = { token = it },
-                title = stringResource(Res.string.ios_token_title), label = stringResource(Res.string.ios_token_placeholder),
-                enabled = !task.busy, maxCount = 16_384, showPasswordToggle = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
-        }
-        item {
-            LoadingButton(
-                text = stringResource(Res.string.ios_verify_save), isLoading = task.busy,
-                loadingText = stringResource(Res.string.ios_working), enabled = token.isNotBlank(),
-                onClick = { task.run { repository.addToken(token); token = ""; onBack() } },
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-            )
-        }
-    }
+internal fun AddTokenPage(
+    repository: AppRepository,
+    onBack: () -> Unit,
+    onCapture: (() -> Unit)? = null,
+    onUnsupported: ((String) -> Unit)? = null,
+) {
+    AndroidSecondaryAddAccountPage(repository, onBack, onCapture, onUnsupported)
 }

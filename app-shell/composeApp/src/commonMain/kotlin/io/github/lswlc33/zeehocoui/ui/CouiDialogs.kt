@@ -61,6 +61,9 @@ internal fun CouiBottomSheet(
     modifier: Modifier = Modifier,
     title: String? = null,
     onDismissFinished: (() -> Unit)? = null,
+    subtitle: String? = null,
+    heightFraction: Float? = null,
+    scrollContent: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
@@ -68,20 +71,30 @@ internal fun CouiBottomSheet(
     CouiOverlayLifetime {
         io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet(
             show = show,
-            modifier = modifier,
+            modifier = if (heightFraction == null) modifier else modifier.fillMaxHeight(heightFraction.coerceIn(0.1f, 1f)),
             title = title,
             onDismissRequest = onDismiss,
             onDismissFinished = onDismissFinished,
             showDragHandle = true,
+            showInMaxHeight = heightFraction != null,
             dismissOnClickOutside = true,
             draggable = true,
-            enablePullUp = true,
+            enablePullUp = heightFraction == null,
             enableNestedScroll = true,
             backgroundModifier = blur?.backgroundModifier ?: Modifier,
             backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.BottomSheetDefaults.backgroundColor(),
             materialStroke = blur != null,
         ) {
-            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 36.dp)) { content() }
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()
+                .then(if (scrollContent) Modifier.verticalScroll(scroll) else Modifier.fillMaxHeight())
+                .padding(bottom = 36.dp)) {
+                if (!subtitle.isNullOrBlank()) io.github.suqi8.coui.kmp.basic.Text(
+                    text = subtitle, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyS,
+                    color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondary,
+                )
+                content()
+            }
         }
     }
 }

@@ -7,6 +7,11 @@ fun main() {
     expect(empty.user == null && empty.accounts.count == 0, "Fresh state has no account or demo identity")
     expect(empty.accounts.currentLabel.isEmpty() && empty.accounts.credentialSummary.isEmpty(), "Fresh account fields remain empty")
     expect(!empty.readOnly, "Fresh real model does not manufacture preview mode")
+    expect(empty.vehicle == ProfileVehicleModel(), "Missing vehicle facts remain absent while UI entries stay visible")
+    expect(empty.background.guard == ProfileBackgroundIndicator.UNKNOWN && empty.background.tasks == ProfileBackgroundIndicator.UNKNOWN && empty.background.notifications == ProfileBackgroundIndicator.UNKNOWN, "Unread platform facts never imply enabled")
+    expect(empty.background.protectionTotal == 0 && empty.background.notificationTotal == 0, "No background measurement totals are invented")
+    expect(empty.background.signTimes.isEmpty() && empty.background.taskTimes.isEmpty(), "No daily execution schedule is invented")
+    expect(!ProfileVehicleModel(vin = "contract-private-vin").toString().contains("contract-private"), "Vehicle model diagnostics redact identity")
     val ride = empty.ride
     expect(listOf(ride.mileage, ride.duration, ride.maxSpeed, ride.acceleration).all { it == "—" }, "Missing readings stay unknown")
     expect(ride.brakes == null && ride.overspeed == null, "Missing optional riding observations stay absent")

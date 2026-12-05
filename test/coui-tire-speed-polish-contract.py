@@ -37,13 +37,21 @@ compiler = [jar('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.4.20'),
     jar('org.jetbrains.kotlin', 'kotlin-script-runtime', '2.4.20'), jar('org.jetbrains.kotlin', 'kotlin-reflect')]
 SETTINGS = SOURCE / 'vehicle/settings'
 PAGE_SOURCE = SETTINGS / 'ui/CouiVehicleSettingsPage.kt'
+SHARED_UI = ROOT / 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui'
+SHARED_PRESENTATION = SHARED_UI / 'VehicleSettingsPresentation.kt'
+SHARED_READ_ONLY_EDITORS = SHARED_UI / 'VehicleSettingsReadOnlyEditors.kt'
 DOMAIN_SOURCES = [SETTINGS / name for name in [
     'CouiVehicleSettingModels.kt', 'CouiVehicleSettingCatalog.kt', 'CouiVehicleSettingPolicy.kt',
     'CouiVehicleSettingResolver.kt', 'CouiVehicleSettingActions.kt', 'CouiVehicleSettingsService.kt']]
 PAGE = PAGE_SOURCE.read_text(encoding='utf-8')
-CATALOG = (SETTINGS / 'CouiVehicleSettingCatalog.kt').read_text(encoding='utf-8')
-RESOLVER = (SETTINGS / 'CouiVehicleSettingResolver.kt').read_text(encoding='utf-8')
-POLICIES = [SETTINGS / 'CouiVehicleSettingPolicy.kt', SOURCE / 'CouiTireSpeedPolicy.kt']
+CATALOG_ADAPTER = (SETTINGS / 'CouiVehicleSettingCatalog.kt').read_text(encoding='utf-8')
+RESOLVER_ADAPTER = (SETTINGS / 'CouiVehicleSettingResolver.kt').read_text(encoding='utf-8')
+CATALOG = (SHARED_UI / 'VehicleSettingsCatalog.kt').read_text(encoding='utf-8')
+RESOLVER = (SHARED_UI / 'VehicleSettingsResolver.kt').read_text(encoding='utf-8')
+assert 'val entries = SharedCatalog.entries.map { it.android() }' in CATALOG_ADAPTER
+assert 'fun valueOf(spec:VehicleSetting,snapshot:VehicleSettingsSnapshot) = SharedResolver.valueOf(spec.shared(),snapshot.shared())' in RESOLVER_ADAPTER
+assert 'fun resolvePage(context:VehicleSettingsContext,snapshot:VehicleSettingsSnapshot,text:(Int,List<Any>)->String) = SharedResolver.resolvePage(context.shared(),snapshot.shared(),settingsText(text)).android()' in RESOLVER_ADAPTER
+POLICIES = [SHARED_UI / 'VehicleSettingsPolicy.kt', SETTINGS / 'CouiVehicleSettingPolicy.kt', SOURCE / 'CouiTireSpeedPolicy.kt']
 
 def compile_kotlin(temp, sources, classpath, compose=False, friends=None):
     args = ['-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', os.pathsep.join(map(str, classpath)),
@@ -51,7 +59,7 @@ def compile_kotlin(temp, sources, classpath, compose=False, friends=None):
     if compose:
         args += ['-Xplugin=' + str(jar('org.jetbrains.kotlin', 'kotlin-compose-compiler-plugin-embeddable', '2.4.20'))]
     if friends:
-        args += ['-Xfriend-paths=' + str(friends)]
+        args += ['-Xfriend-paths=' + ','.join(map(str, friends if isinstance(friends, list) else [friends]))]
     args += list(map(str, sources))
     argfile = temp / 'compiler.args'
     argfile.write_text('\n'.join('"' + arg.replace('\\', '/').replace('"', '\\"') + '"' for arg in args), encoding='utf-8')
@@ -76,13 +84,15 @@ assert resources[0].keys() == resources[1].keys(), 'Bilingual keys differ'
 for key in resources[0]:
     assert re.findall(r'%[0-9]+\$[.0-9]*[sdf]', resources[0][key]) == re.findall(r'%[0-9]+\$[.0-9]*[sdf]', resources[1][key]), key
 assert set(re.findall(r'R.string.(ctsp_\w+)', PAGE)) <= resources[0].keys()
-assert 'RangeSliderPreference(' in PAGE
+SHARED_EDITORS = SHARED_READ_ONLY_EDITORS.read_text(encoding='utf-8')
+assert 'RangeSliderPreference(' in SHARED_EDITORS, 'Range slider implementation must stay in the shared Android-parity body'
+assert 'VehicleSettingsTireBandSlider(title, range, allowedRange, enabled, onRangeChange' in PAGE, 'Android must delegate its cloud draft to the shared tire slider body'
 sheet = PAGE[PAGE.index('            val tireEdit = tireBandEdit'):PAGE.index('            CouiCommonTopBarSheets(')]
 assert not re.search(r'navigationBars|WindowInsets|36\.dp', sheet), 'Shared bottom padding must not be duplicated'
 assert 'tireService.save(edit, bands)' in sheet, 'Save must use captured cloud draft'
 assert 'TireBandStore' not in PAGE and 'CouiTireSpeedPolicy.saveBands' not in PAGE, 'Tire thresholds must never use local storage'
 assert 'allowedRange = setting.minimum.toFloat()..setting.maximum.toFloat()' in sheet, 'Slider bounds must come from cloud config'
-assert 'valueRange = allowedRange' in PAGE
+assert 'valueRange = allowedRange' in SHARED_EDITORS
 assert 'tireSettingsLoaded = tireSettings?.identity == localIdentity' in PAGE
 assert 'remember(tireEdit, tireBandSheet)' in sheet, 'Reopening must discard cancelled drafts'
 assert 'if (repository.state.value.tireBandIdentity() != edit.identity) return@launch' in sheet
@@ -93,7 +103,7 @@ assert ('if (speedReadValid)' in RESOLVER and 'speedReadValid = false' in PAGE a
 controller = (SOURCE / 'CouiControllerPage.kt').read_text(encoding='utf-8')
 assert ('CouiControllerEntry(supported = row.enabled' in PAGE and
     '"local-controller" -> CouiVehicleSettingPolicy.controllerSupported(rowContext.model)' in RESOLVER)
-assert (re.search(r'VehicleEntryDefinition\("local-controller", VehicleGroup\.Ride, R\.string\.cc_title,\s*'
+assert (re.search(r'VehicleEntryDefinition\("local-controller", VehicleGroup\.Ride, VehicleSettingsText\.cc_title,\s*'
     r'kind = VehicleEntryKind\.Navigation, slot = VehicleEntrySlot\.Append, destination = "controller"\)', CATALOG) and
     CATALOG.count('VehicleEntryDefinition("local-controller",') == 1 and 'definition.destination?.let(onOpen)' in PAGE)
 assert 'confirmed.session.send(confirmed.voltage, confirmed.current)' in controller
@@ -121,8 +131,10 @@ assert control_strings[0]['cvs_speed_not_applicable'] == '不适用于该车型'
 assert control_strings[0]['cvs_speed_ae7_only'] == '暂只支持AE7'
 assert [strings['cvs_save_local'] for strings in control_strings] == ['保存', 'Save']
 seat_sheet = PAGE[PAGE.index('private fun CouiSeatVisibilitySheet('):]
-assert re.search(r'positive = DialogButtonBarAction\(stringResource\(R.string.cvs_save_local\),[^)]*recommended = true', seat_sheet)
-list_start = PAGE[PAGE.index('if (state.vehicle == null) item('):PAGE.index('val groupTitles =')]
+assert 'VehicleSettingsSeatVisibilitySheet(' in seat_sheet, 'Android seat sheet must delegate its actual controls to the common body'
+assert re.search(r'positive = DialogButtonBarAction\(string\(VehicleSettingsText.cvs_save_local\),[\s\S]*?recommended = true', SHARED_EDITORS), 'Shared seat body retains the native Save action'
+list_start = PAGE[PAGE.index('if (state.vehicle == null) item('):PAGE.index('        sharedContent()')]
+assert 'pageHost = { sharedContent, sharedOverlays ->' in PAGE and 'sharedOverlays()' in PAGE, 'Native host must render the shared list and overlay bodies'
 assert list_start.count('item("no-vehicle")') == 1 and 'stringResource(R.string.cv_no_vehicle)' in list_start
 assert not re.search(r'R.string.cv_loading|item\("(?:loading|status)"\)', PAGE), 'Refresh and status must not insert top rows'
 assert 'snackbar.showSnackbar(status)' in PAGE and 'snackbarHostState = snackbar' in PAGE
@@ -131,7 +143,7 @@ assert re.search(r'spec.bodyKind.startsWith\("speed:"\) -> if \(usable\) setting
     r'else context.getString\(R.string.cvs_speed_not_applicable\)', PAGE), 'Three speed rows must have a single fallback'
 assert PAGE.count('R.string.cvs_speed_ae7_only') == 1
 assert '!resolved.modelAllowed && confirmedModel.isNotBlank() -> context.getString(R.string.cvs_speed_ae7_only)' in PAGE
-ck_mode = PAGE[PAGE.index('} else if (spec.bodyKind == "ck_mode")'):PAGE.index('} else if (spec.bodyKind in setOf("share", "nfc"))')]
+ck_mode = PAGE[PAGE.index('} else if (spec.bodyKind == "ck_mode")'):PAGE.index('        pageHost = { sharedContent, sharedOverlays ->')]
 assert 'enabled = resolved.canEdit && !ckModeSaving' in ck_mode
 assert re.search(r'if \(!current\(\)\) return@launch\s+if \(saved\) ckModeCombo = combo', ck_mode)
 for locale in ('values', 'values-en'):
@@ -170,14 +182,21 @@ if '--ui' in sys.argv:
     legacy_jar = ROOT / 'app-shell/webnext/build/intermediates/compile_app_classes_jar/debug/bundleDebugClassesToCompileJar/classes.jar'
     project_classes = [kotlin_classes, java_classes] if kotlin_classes.is_dir() else [legacy_jar]
     assert android.exists() and all(path.exists() for path in project_classes), 'UI compile needs a cached Android SDK and existing debug class inputs'
-    project = project_classes[0]
+    common_jar = ROOT / 'app-shell/composeApp/build/intermediates/compile_library_classes_jar/androidMain/bundleAndroidMainClassesToCompileJar/classes.jar'
+    assert common_jar.is_file(), 'UI compile needs cached common Android boundary classes'
+    common_sources = sorted(SHARED_UI.glob('VehicleSettings*.kt'))
+    native_sources = DOMAIN_SOURCES + [SETTINGS / 'CouiVehicleSettingsBridge.kt', SETTINGS / 'CouiVehicleSettingsResources.kt',
+        SETTINGS / 'CouiVehicleSettingPreview.kt', SETTINGS / 'ui/CouiReadOnlyVehicleSettings.kt', SETTINGS / 'ui/CouiMeterBatteryEditor.kt',
+        SOURCE / 'CouiTireSpeedPolicy.kt', SOURCE / 'CouiVehicleSettingsSync.kt', PAGE_SOURCE]
     with tempfile.TemporaryDirectory(prefix='coui-tire-speed-ui-') as folder:
         temp = Path(folder)
         native = temp / 'native'
         run([str(JAVA.with_name('javac.exe')), '--release', '17', '-encoding', 'UTF-8',
             '-classpath', os.pathsep.join(map(str, [android, stdlib, annotations, *project_classes])),
             '-d', str(native), str(SOURCE / 'NativeStore.java')])
-        classpath = [android, stdlib, annotations, coroutines, native, *project_classes]
+        classpath = [android, stdlib, annotations, coroutines,
+            jar('org.jetbrains.kotlinx', 'kotlinx-serialization-core-jvm'),
+            jar('org.jetbrains.kotlinx', 'kotlinx-serialization-json-jvm'), native, *project_classes, common_jar]
         for group in CACHE.iterdir():
             if not group.name.startswith(('androidx.', 'org.jetbrains.androidx.', 'io.github.suqi8.coui.kmp', 'org.jetbrains.compose.')):
                 continue
@@ -206,5 +225,6 @@ if '--ui' in sys.argv:
         r = temp / 'R.kt'
         r.write_text('package io.github.lswlc33.zeehowebnext\nobject R { object string {\n' +
             '\n'.join('const val ' + key + ' = ' + str(index + 1) for index, key in enumerate(sorted(keys))) + '\n} }', encoding='utf-8')
-        compile_kotlin(temp, DOMAIN_SOURCES + [SOURCE / 'CouiTireSpeedPolicy.kt', SOURCE / 'CouiVehicleSettingsSync.kt', PAGE_SOURCE, r], classpath, compose=True, friends=project)
-        print('PASS entire CouiVehicleSettingsPage, production synchronization helper and six production domain files compiled with ' + android.parent.name + ', cached COUI 2.1.0 and Compose 2.4.20; app boundaries use existing debug classes; no Gradle')
+        compile_kotlin(temp, common_sources + [SHARED_UI / 'CouiMaterialSymbols.kt'] + native_sources + [r],
+            classpath, compose=True, friends=[*project_classes, common_jar])
+        print('PASS actual shared settings sources, Android adapters, settings page and synchronization helper compiled with ' + android.parent.name + ', cached COUI 2.1.0 and Compose compiler 2.4.20; app boundaries use existing debug classes; no Gradle')

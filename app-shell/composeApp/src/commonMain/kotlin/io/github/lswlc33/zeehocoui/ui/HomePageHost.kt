@@ -1,0 +1,201 @@
+package io.github.lswlc33.zeehocoui.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
+import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.home.*
+import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Info
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import kotlinx.serialization.json.*
+import kotlin.time.Clock
+import org.jetbrains.compose.resources.stringResource
+
+/** Shared host wiring; preview values never enter repository state or persistent history. */
+@Composable
+internal fun HomePage(
+    repository: AppRepository,
+    state: AppState,
+    initialTask: UiTask,
+    pendingControl: AppControlTicket? = null,
+    surfaceError: String = "",
+    onDismissPending: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    bottomBar: @Composable () -> Unit = {},
+    onOpen: (AppRoute) -> Unit,
+    iosDiagnosticsEnabled: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {},
+    overlays: @Composable () -> Unit = {},
+) {
+    val task = rememberUiTask()
+    val previewMode = couiPreviewMode(state.accountsLoaded, state.accounts.size)
+    val readOnlyPreview = previewMode == CouiPreviewMode.FirstRun
+    var control by remember { mutableStateOf<AppControlTicket?>(null) }
+    var vehiclePicker by remember { mutableStateOf(false) }
+    var primaryMetric by remember(readOnlyPreview) { mutableStateOf(if (readOnlyPreview) "range" else "voltage") }
+    val previewStartedAt = remember(readOnlyPreview) { Clock.System.now().toEpochMilliseconds() }
+    val displayUpdatedAt = if (readOnlyPreview) previewStartedAt else state.updatedAt.takeIf { it > 0 }
+    val updatedClock = displayUpdatedAt?.let { formatHomeLocalDateTime(it, "HH:mm") }
+    LaunchedEffect(state.accountEpoch, state.vehicleEpoch) { control = null; vehiclePicker = false }
+    val busy = task.busy || state.busy || initialTask.busy
+    val currentTicket = (if (readOnlyPreview) null else control ?: pendingControl)?.takeIf { ticket ->
+        ticket.accountEpoch == state.accountEpoch && ticket.vehicleEpoch == state.vehicleEpoch &&
+            ticket.ownerAccountId == state.selectedVehicleAccountId && ticket.vin == state.selectedVin
+    }
+    val (pulling, pull) = rememberCouiPullRefresh(busy) {
+        if (!readOnlyPreview) task.run { repository.refresh() }
+    }
+    val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
+    val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj()
+    val ride = state.responses["ride_home"]?.takeIf { it.ok }?.obj()
+    val display = if (readOnlyPreview) firstRunPreviewDisplay() else homeVehicleDisplay(state)
+    val voltage = if (readOnlyPreview) 71.6 else battery?.number("voltage", "bmsVoltage")?.takeIf { it > 0 }
+        ?: home?.number("voltage", "bmsVoltage")?.takeIf { it > 0 } ?: display.voltage
+    val shownPrimary = if (primaryMetric == "range") {
+        if (readOnlyPreview) 76.0 else home?.number("remainingMileage", "remainingRange", "range")
+    } else voltage
+    val vehicleName = if (readOnlyPreview) stringResource(Res.string.home_dashboard_preview_vehicle)
+        else state.vehicle?.name?.ifBlank { null } ?: stringResource(Res.string.ios_no_vehicle)
+    val vehicleModel = HomePageModel(
+        identity = if (readOnlyPreview) null else state.vehicle?.let {
+            HomePageIdentity(state.currentAccountId, it.ownerAccountId, it.vin)
+        },
+        accountEpoch = state.accountEpoch, vehicleEpoch = state.vehicleEpoch,
+        busy = busy, readOnly = readOnlyPreview, locationVisible = !readOnlyPreview && state.mapVisible,
+        onlineStatus = display.onlineStatus, chargeState = display.chargeState,
+        headLock = display.headLock, seatLock = display.seatLock, soc = display.soc,
+        primaryMetricTitle = stringResource(if (primaryMetric == "range") Res.string.home_dashboard_range else Res.string.home_dashboard_voltage),
+        primaryMetricValue = if (readOnlyPreview) "76" else reading(shownPrimary), primaryMetricUnit = if (shownPrimary == null) "" else if (primaryMetric == "range") "km" else "V",
+        primaryMetricHidden = primaryMetric == "hidden", primaryMetricKnown = shownPrimary != null,
+        totalMileage = if (readOnlyPreview) "1,286.4 km" else reading(display.mileageKm, " km"),
+        syncedAt = updatedClock?.let { stringResource(Res.string.home_dashboard_synced_at, it) }, signal = home?.text("signalLevel", "signal")?.takeIf { it.isNotBlank() },
+        todayMileageKm = if (readOnlyPreview) 18.6 else ride?.number("rideMileageDay") ?: home?.number("rideMileageDay", "todayMile", "todayKm"),
+        monthMileageKm = if (readOnlyPreview) 186.5 else home?.number("rideMileageMonth", "monthMile", "monthKm"),
+        monthRideMinutes = if (readOnlyPreview) 426.0 else home?.number("ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes") ?: ride?.number("ridingTimeMonthUnitMinute"),
+        averageSpeed = if (readOnlyPreview) 26.3 else home?.number("avgVelocityMonth", "avgSpeed"),
+        rideDays = if (readOnlyPreview) listOf(4, 9, 7, 0, 11, 14, 19).map { HomeRideDay("", it.toDouble()) }
+        else (ride?.get("mileages") as? JsonArray)?.mapNotNull { item ->
+            (item as? JsonPrimitive)?.content?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }?.let { HomeRideDay("", it) }
+        }?.takeLast(7).orEmpty(),
+    )
+    fun tire(position: Int): HomeTireReading? {
+        if (readOnlyPreview) return if (position == 1) HomeTireReading(2.3, 25.0) else HomeTireReading(2.5, 26.0)
+        val raw = state.responses["tire_monitor"]?.takeIf { it.ok }?.data
+        val rows = if (raw is JsonArray) raw else (raw as? JsonObject)?.let {
+            it["realTimeData"] as? JsonArray ?: it["wheels"] as? JsonArray ?: it["tireList"] as? JsonArray
+        }
+        val row = rows?.filterIsInstance<JsonObject>()?.firstOrNull { it.number("sensorPosition")?.toInt() == position } ?: return null
+        return HomeTireReading(row.number("tirePressure", "pressure") ?: return null,
+            row.number("tireTemp", "temp", "temperature"), (row.number("warningType") ?: 0.0) >= 1.0)
+    }
+    val charging = if (vehicleModel.charging) HomeChargingModel(
+        title = if (readOnlyPreview) stringResource(Res.string.home_dashboard_preview_eta, formatHomeLocalDateTime(previewStartedAt + 88 * 60_000L, "HH:mm"))
+            else stringResource(Res.string.home_dashboard_charging),
+        subtitle = if (readOnlyPreview) stringResource(Res.string.home_dashboard_charging_duration) else home?.text("chargeTimeString")?.takeIf { it.isNotBlank() },
+        powerW = if (readOnlyPreview) 702.0 else battery?.number("power") ?: home?.number("batteryPower"),
+        temperatureC = if (readOnlyPreview) 30.5 else display.temperatureC?.takeIf { it != 0.0 },
+        currentA = if (readOnlyPreview) 9.8 else battery?.number("current"),
+    ) else null
+    val dashboard = HomeDashboardModel(
+        vehicle = vehicleModel, vehicleName = vehicleName,
+        previewNotice = if (readOnlyPreview) stringResource(Res.string.home_dashboard_preview_notice) else null,
+        frontTire = tire(1), rearTire = tire(2), charging = charging,
+        locationTitle = stringResource(Res.string.home_dashboard_location),
+        footer = updatedClock?.let { stringResource(Res.string.home_dashboard_updated_at, it) },
+        // Privacy helper returns before reading the raw address when hidden.
+        locationText = serverAddressForDisplay(!readOnlyPreview && state.mapVisible, state.status).orEmpty(),
+    )
+    fun request(action: String) {
+        if (readOnlyPreview || busy) return
+        val capture = vehicleModel
+        val identity = capture.identity ?: return
+        task.run {
+            val ticket = repository.prepareControl(action)
+            val current = repository.state.value
+            if (current.currentAccountId == identity.accountId &&
+                current.selectedVehicleAccountId == identity.vehicleOwnerAccountId && current.selectedVin == identity.vin &&
+                current.accountEpoch == capture.accountEpoch && current.vehicleEpoch == capture.vehicleEpoch) control = ticket
+        }
+    }
+    val dashboardActions = HomeDashboardActions(
+        onPrimaryMetric = if (readOnlyPreview) null else ({ primaryMetric = when (primaryMetric) { "voltage" -> "range"; "range" -> "hidden"; else -> "voltage" } }),
+        onHorn = if (readOnlyPreview) null else ({ request("horn") }),
+        onLoudHorn = if (readOnlyPreview) null else ({ request("loud") }),
+        // Keep lock/unlock visible. No lock ticket is fabricated by the current shared repository.
+        onSeat = if (readOnlyPreview) null else ({ request("seat") }),
+        onLocation = if (readOnlyPreview) null else ({ if (state.mapVisible) onOpen(AppRoute.BigMap) else task.run { repository.setMapVisible(true) } }),
+        onToggleLocation = if (readOnlyPreview) null else ({ task.run { repository.setMapVisible(!state.mapVisible) } }),
+        onRide = if (readOnlyPreview) null else ({ onOpen(AppRoute.Ride) }),
+        onCharging = if (readOnlyPreview) null else ({ onOpen(AppRoute.Charge) }),
+        onTire = if (readOnlyPreview) null else ({ onOpen(AppRoute.Tire) }),
+    )
+    HomeSharedPage(
+        title = "", modifier = modifier, topBarStyle = CouiTopBarStyle.Small,
+        topBarContainer = { topBar -> Box(Modifier.fillMaxWidth()) {
+            topBar()
+            if (readOnlyPreview) Box(Modifier.statusBarsPadding().height(56.dp).fillMaxWidth()
+                .padding(start = 22.dp, end = 160.dp).align(Alignment.TopStart), contentAlignment = Alignment.CenterStart) {
+                Text(vehicleName, style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.headlineS, maxLines = 1)
+            } else HomeVehicleSelector(vehicleName, enabled = state.account != null && !busy,
+                onClick = { vehiclePicker = true },
+                modifier = Modifier.statusBarsPadding().height(56.dp).fillMaxWidth()
+                    .padding(start = 22.dp, end = 160.dp).align(Alignment.TopStart))
+        } },
+        actions = {
+            actions()
+            if (iosDiagnosticsEnabled) IconButton(onClick = { onOpen(AppRoute.IosDiagnostics) }) {
+                Icon(COUIIcons.Info, stringResource(Res.string.ios_diagnostics))
+            }
+        }, bottomBar = bottomBar,
+        refreshing = pulling && !readOnlyPreview, onRefresh = pull.takeUnless { readOnlyPreview },
+        overlays = {
+            overlays()
+            CouiBottomSheet(show = vehiclePicker && !readOnlyPreview, title = stringResource(Res.string.ios_vehicles), onDismiss = { vehiclePicker = false }) {
+                VehiclePickerContent(state, busy, onSelect = { vehicle ->
+                    vehiclePicker = false; control = null
+                    if (vehicle.ownerAccountId != state.selectedVehicleAccountId || vehicle.vin != state.selectedVin)
+                        task.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin) }
+                }, onRefresh = { task.run { repository.refresh() } })
+            }
+            CouiOverlayDialog(show = currentTicket != null, title = stringResource(Res.string.ios_control_review),
+                summary = stringResource(Res.string.ios_control_review_body, stringResource(controlResource(currentTicket?.action.orEmpty()))),
+                onDismissRequest = { control = null; onDismissPending() }) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(Res.string.ios_cancel)) { control = null; onDismissPending() },
+                    positive = DialogButtonBarAction(stringResource(Res.string.ios_confirm), recommended = true) {
+                        val ticket = currentTicket ?: return@DialogButtonBarAction
+                        control = null; onDismissPending()
+                        task.run { repository.confirmControl(ticket.id) }
+                    },
+                )
+            }
+        },
+    ) {
+        if (!state.accountsLoaded) item(key = "home_loading") {
+            EmptyState(title = stringResource(if (busy) Res.string.ios_working else errorResource(state.error)),
+                actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.load() } },
+                modifier = Modifier.fillMaxWidth().height(260.dp))
+        } else if (!readOnlyPreview && state.vehicle == null) item(key = "vehicle_empty") {
+            EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),
+                actionText = stringResource(Res.string.ios_refresh), onActionClick = { task.run { repository.refresh() } },
+                modifier = Modifier.fillMaxWidth().height(220.dp).padding(horizontal = 16.dp))
+        } else HomeDashboardSections(dashboard, dashboardActions)
+        item(key = "vehicle_control_result") {
+            state.control?.takeIf { !readOnlyPreview && it.phase in setOf("ACKNOWLEDGED", "FAILED", "OUTCOME_UNKNOWN") }?.let { result ->
+                RowsCard { item { BasicComponent(title = stringResource(when {
+                    result.phase == "OUTCOME_UNKNOWN" -> Res.string.ios_control_unknown
+                    result.accepted -> Res.string.ios_control_accepted
+                    else -> Res.string.ios_control_failed
+                })) } }
+            }
+        }
+        item(key = "home_error") { OperationNotice(task.error.ifBlank { initialTask.error.ifBlank { state.error.ifBlank { surfaceError } } }, replies = state.responses) }
+    }
+}
