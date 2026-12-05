@@ -634,7 +634,7 @@ final class BtDebugLog {
             case 2: return "街道";
             case 3: return "运动";
             case 4: return "P";
-            case 5: return "H";
+            case 5: return "驻车";
             default: return "未知模式(" + mode + ")";
         }
     }

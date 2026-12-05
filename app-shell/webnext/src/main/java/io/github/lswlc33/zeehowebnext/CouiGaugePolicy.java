@@ -17,7 +17,7 @@ final class CouiGaugePolicy {
         if (mode == 3) return 1;
         if (mode == 15 || mode == 35) return 2;
         if (mode == 19) return 3;
-        // 32 是坡道驻车 H，和 P 不是同一档；34 是旧驻车码，仍按 P 显示。
+        // 32 是坡道驻车（显示“驻车”），和 34 的 P 档不是同一档。
         if (mode == 32) return 5;
         if (mode == 34) return 4;
         return -1;
