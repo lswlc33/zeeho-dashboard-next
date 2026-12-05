@@ -25,5 +25,12 @@ internal object CouiTireSpeedPolicy {
     fun editable(identity: EditIdentity): Boolean = !identity.demo && !identity.shared &&
         identity.vin.isNotBlank() && identity.account?.valid() == true && identity.owner?.valid() == true
 
+    /**
+     * 坐垫感知显隐是本机显示偏好，不写车机也不改车辆状态，因此共享车辆同样可以修改：
+     * 只要求非演示数据、车辆和两侧账号身份齐全；写入仍由 NativeStore 的会话回执校验兜底。
+     */
+    fun seatVisibilityEditable(identity: EditIdentity): Boolean = !identity.demo &&
+        identity.vin.isNotBlank() && identity.account?.valid() == true && identity.owner?.valid() == true
+
 
 }
