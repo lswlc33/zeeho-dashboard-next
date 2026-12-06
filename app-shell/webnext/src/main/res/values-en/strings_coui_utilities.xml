@@ -50,9 +50,8 @@
     <string name="coui_pull_done">Refreshed</string>
     <string name="cu_export">Export full logs</string>
     <string name="cu_export_title">Confirm diagnostic log export</string>
-    <string name="cu_export_body">Explicitly call the existing native AppLogExport to save the complete log, not only filtered results. Share only with trusted recipients.</string>
-    <string name="cu_exported">The existing native exporter returned a save receipt.</string>
-    <string name="cu_export_old_android">On Android 8/9 export needs the main Activity to forward AppLogExport.onActivityResult. The system picker may not complete otherwise.</string>
+    <string name="cu_export_body">Save the full app diagnostic log. Share it only with trusted recipients.</string>
+    <string name="cu_exported">Diagnostic log saved.</string>
     <string name="cu_level">Level: %1$s · Category: %2$s</string>
     <string name="cu_storage_notice">Shows measured sizes for fixed categories. Read failures are not shown as zero. Temporary-cache cleanup does not remove accounts, preferences, battery history, or charge history.</string>
     <string name="cu_storage_size">%1$s · %2$d files</string>

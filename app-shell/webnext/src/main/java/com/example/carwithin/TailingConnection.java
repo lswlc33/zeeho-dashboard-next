@@ -1,6 +1,9 @@
 package com.example.carwithin;
 
 import io.github.lswlc33.zeehowebnext.BuildConfig;
+import io.github.lswlc33.zeehowebnext.AppLog;
+import io.github.lswlc33.zeehowebnext.InstrumentSocketDiagnostics;
+import io.github.lswlc33.zeehowebnext.cast.CastStatusSocket;
 
 import android.os.Build;
 import android.util.Base64;
@@ -36,31 +39,63 @@ final class TailingConnection implements AutoCloseable {
     private volatile String instrumentIdentity;
     private volatile byte[] captureConfiguration;
     private volatile byte[] signedIdentity;
+    private AppLog.Scope journal;
     TailingConnection(android.content.Context context,P2pController.Route route,StreamProfile profile,MirrorSession.Listener listener){this.context=context;this.route=route;this.profile=profile;this.listener=listener;}
     private <T extends Closeable> T track(T c)throws IOException {
         resources.add(c);if(closed){c.close();throw new IOException("台铃会话已停止");}return c;
     }
     void start()throws Exception {
+        journal=AppLog.application(context,"carlife-projection").withRun("carlife-"+UUID.randomUUID());
+        diagnostic("route", "info", "transport=" + profile.transport() + ";boundNetwork=" + (route.network()!=null)
+                + ";local=" + InstrumentSocketDiagnostics.localIpv4(route.local())
+                + ";target=" + InstrumentSocketDiagnostics.localIpv4(route.remote()));
         loadIdentity();
         // All listeners must exist before announcing the phone to the instrument.
         for(int port:new int[]{10922,10921,10920}) {
             ServerSocket server=track(new ServerSocket());server.setReuseAddress(true);
             try{server.bind(new InetSocketAddress(route.local(),port));}
-            catch(BindException e){throw new IOException(brand()+" TCP "+port+"被占用，请退出官方App投屏后重试",e);}
+            catch(IOException e){
+                diagnostic("listener-bind-failed", "warn", "port=" + port + ";error=" + InstrumentSocketDiagnostics.errorCode(e));
+                if(e instanceof BindException)throw new IOException(brand()+" TCP "+port+"被占用，请退出官方App投屏后重试",e);
+                throw e;
+            }
+            diagnostic("listener-ready", "info", "port=" + port);
             threads.execute(()->accept(server,port));
         }
         listener.stats(brand()+" Wi-Fi 已连接 · 正在协商投屏会话");
-        try(Socket s=outbound(10930)) {
-            s.getOutputStream().write(TailingProtocol.message(0x70000010,new JSONObject().put("phoneType","Android").put("packageName",context.getPackageName()).toString()));
-            TailingProtocol.Message reply=TailingProtocol.read(s.getInputStream(),zeeho());
-            if(reply.command()!=0x70000011||!json(reply).optBoolean("status"))throw new IOException("仪表未接受投屏连接请求");
+        try(Socket s=CastStatusSocket.connect(route.remote().getHostAddress(),3000,zeeho(),this::announcementSocket,
+                (port, socket, error, elapsed) -> diagnostic("status-connect", error == null ? "info" : "warn",
+                    "port=" + port + ";socketCreated=" + (socket != null) + ";elapsedMs=" + elapsed
+                        + ";error=" + InstrumentSocketDiagnostics.errorCode(error)))) {
+            s.setSoTimeout(3000);
+            try {
+                s.getOutputStream().write(TailingProtocol.message(0x70000010,new JSONObject().put("phoneType","Android").put("packageName",context.getPackageName()).toString()));
+                diagnostic("status-request-sent", "info", "port=" + s.getPort());
+                TailingProtocol.Message reply=TailingProtocol.read(s.getInputStream(),zeeho());
+                boolean accepted=reply.command()==0x70000011 && json(reply).optBoolean("status");
+                diagnostic("status-reply", accepted ? "info" : "warn", "command=" + Integer.toHexString(reply.command())
+                        + ";accepted=" + accepted);
+                if(!accepted)throw new IOException("仪表未接受投屏连接请求");
+            } catch(Exception error) {
+                diagnostic("status-exchange-failed", "warn", "port=" + s.getPort() + ";error=" + InstrumentSocketDiagnostics.errorCode(error));
+                throw error;
+            }
         }
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
         while(!closed && failure==null && (identified.getCount()!=0||videoArrived.getCount()!=0||mediaStarted.getCount()!=0)) {
-            if(System.nanoTime()>=deadline)throw new SocketTimeoutException(brand()+"会话未就绪，请退出官方投屏后重试；必要时重新连接仪表");
+            if(System.nanoTime()>=deadline) {
+                diagnostic("handshake-timeout", "warn", "identityReady=" + (identified.getCount()==0)
+                        + ";videoAccepted=" + (videoArrived.getCount()==0) + ";mediaStarted=" + (mediaStarted.getCount()==0));
+                throw new SocketTimeoutException(brand()+"会话未就绪，请退出官方投屏后重试；必要时重新连接仪表");
+            }
             Thread.sleep(50);
         }
-        check();listener.log(brand()+"投屏会话已就绪：TCP10920，等待逐帧反馈");
+        check();
+        diagnostic("ready", "info", "");
+        listener.log(brand()+"投屏会话已就绪：TCP10920，等待逐帧反馈");
+    }
+    private void diagnostic(String stage, String level, String detail) {
+        AppLog.event(journal, "network", "CarLife 投屏", stage, level, detail);
     }
     boolean supportsHighRate() {
         return profile.supportsZeehoHighRate(captureConfiguration);
@@ -85,15 +120,23 @@ final class TailingConnection implements AutoCloseable {
                 throw new IOException("无法保存台铃本机身份");
         }
     }
-    private Socket outbound(int port)throws IOException {
-        Socket s=track(new Socket());if(route.network()!=null)route.network().bindSocket(s);
-        s.bind(new InetSocketAddress(route.local(),0));s.connect(new InetSocketAddress(route.remote(),port),3000);s.setSoTimeout(3000);return s;
+    private Socket announcementSocket()throws IOException {
+        Socket socket = track(new Socket());
+        try {
+            if (route.network()!=null) route.network().bindSocket(socket);
+            socket.bind(new InetSocketAddress(route.local(),0));
+            return socket;
+        } catch (IOException | RuntimeException error) {
+            socket.close();
+            throw error;
+        }
     }
     private void accept(ServerSocket server,int port) {
         try {
             while(!closed) {
                 Socket s=track(server.accept());
                 if(!route.remote().equals(s.getInetAddress())){s.close();continue;}
+                diagnostic("reverse-connected", "info", "port=" + port);
                 s.setTcpNoDelay(true);s.setSoTimeout(10000);
                 if(port==10920){if(video!=null){s.close();continue;}video=s;videoArrived.countDown();}
                 else threads.execute(()->handle(s,port));

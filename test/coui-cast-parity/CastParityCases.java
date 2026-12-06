@@ -134,6 +134,7 @@ public final class CastParityCases {
         SocketEvents events = new SocketEvents();
         CastP2pLink link = new CastP2pLink(CastLifecycleCase.context(), events, new AtomicLong(1));
         link.start(CastLifecycleCase.profile(), 1);
+        set(link, "goInterface", "p2p-fixture");
         call(link, "probe", new Class<?>[]{String.class}, "192.0.2.1");
         check(OfflineSocket.readStarted.await(2, TimeUnit.SECONDS) && OfflineServerSocket.binds == 3, "探测写出前已绑定三端口");
         OfflineSocket first = new OfflineSocket(), replacement = new OfflineSocket(), stranger = new OfflineSocket();
@@ -165,7 +166,9 @@ public final class CastParityCases {
         OfflineSocket.readStarted = new CountDownLatch(1); OfflineSocket.release = new CountDownLatch(1);
         SocketEvents stopped = new SocketEvents();
         link = new CastP2pLink(CastLifecycleCase.context(), stopped, new AtomicLong(1));
-        link.start(CastLifecycleCase.profile(), 1); call(link, "probe", new Class<?>[]{String.class}, "192.0.2.1");
+        link.start(CastLifecycleCase.profile(), 1);
+        set(link, "goInterface", "p2p-fixture");
+        call(link, "probe", new Class<?>[]{String.class}, "192.0.2.1");
         check(OfflineSocket.readStarted.await(2, TimeUnit.SECONDS), "待停止探测已进入阻塞读");
         OfflineSocket held = new OfflineSocket(); OfflineServerSocket.offer(CastWire.PORT_DATA, held);
         CastP2pLink stopping = link;
@@ -183,6 +186,7 @@ public final class CastParityCases {
         network.properties.addresses.get(0).address = InetAddress.getByName("192.168.8.2");
         network.properties.addresses.get(0).prefix = 23;
         CastP2pLink link = new CastP2pLink(context, new SocketEvents(), new AtomicLong(1));
+        set(link, "goInterface", "p2p-fixture");
         Socket routed = (Socket) call(link, "newSocketBoundTo", new Class<?>[]{String.class}, "192.168.9.1");
         check(factory.creates == 1 && routed instanceof OfflineSocket, "Network 绑定使用实际 /23 子网而非固定 /24"); routed.close();
         network.caps.vpn = true;

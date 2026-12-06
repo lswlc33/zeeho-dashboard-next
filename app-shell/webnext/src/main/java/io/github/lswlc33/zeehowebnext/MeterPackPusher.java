@@ -1,11 +1,11 @@
 package io.github.lswlc33.zeehowebnext;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -44,9 +44,23 @@ public final class MeterPackPusher {
         /** port_wait / connect / data / wait；页面据此刷新状态文案。 */
         default void onPhase(String phase) {
         }
+
+        default void onConnectAttempt(int attempt, InetAddress local, Exception error, long elapsedMs) {
+        }
+
+        default void onFailure(Exception error) {
+        }
+
+        default void checkCurrent() throws IOException {
+        }
     }
 
-    public static boolean push(String host, File pack, boolean triggerFlash, Callback cb) {
+    @FunctionalInterface
+    public interface BoundSocket {
+        Socket create() throws IOException;
+    }
+
+    public static boolean push(InetAddress host, BoundSocket bound, File pack, boolean triggerFlash, Callback cb) {
         Socket s = null;
         try {
             long total = pack.length();
@@ -55,35 +69,54 @@ public final class MeterPackPusher {
             }
             cb.onPhase("port_wait");
             long deadline = System.nanoTime() + PORT_WAIT_MS * 1_000_000L;
+            int attemptNumber = 0;
             while (s == null) {
-                Socket attempt = new Socket();
+                checkCurrent(cb);
+                attemptNumber++;
+                long startedAt = System.nanoTime();
+                Socket attempt = null;
+                InetAddress local = null;
+                Exception failure = null;
                 try {
+                    attempt = bound.create();
                     attempt.connect(new InetSocketAddress(host, PORT), PORT_CONNECT_TIMEOUT_MS);
                     s = attempt;
-                } catch (IOException error) {
+                } catch (IOException | RuntimeException error) {
+                    failure = error;
+                    if (attempt == null) throw error;
+                    local = attempt.getLocalAddress();
                     try { attempt.close(); } catch (Exception ignored) { }
+                    if (!(error instanceof IOException)) throw error;
                     if (System.nanoTime() >= deadline) {
-                        throw new SocketTimeoutException("Instrument port 10086 did not start. Confirm OTA Update mode and the DOWN then SET/Enter sequence.");
+                        SocketTimeoutException timeout = new SocketTimeoutException(
+                            host.getHostAddress() + ":" + PORT + " · " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                        timeout.initCause(error);
+                        throw timeout;
                     }
-                    Thread.sleep(PORT_RETRY_MS);
+                } finally {
+                    cb.onConnectAttempt(attemptNumber, s == null ? local : s.getLocalAddress(), failure,
+                            (System.nanoTime() - startedAt) / 1_000_000L);
                 }
+                if (s == null) Thread.sleep(PORT_RETRY_MS);
             }
             cb.onPhase("connect");
             s.setTcpNoDelay(true);
             s.setSoTimeout(15000);
-            cb.onLog("← " + host + ":" + PORT);
+            cb.onLog("← " + host.getHostAddress() + ":" + PORT);
             cb.onLog("→ GEMINI_PACK.BIN " + total + " B" + (triggerFlash ? " +OTA" : ""));
 
             OutputStream os = s.getOutputStream();
 
+            checkCurrent(cb);
             os.write(String.valueOf(total).getBytes(StandardCharsets.ISO_8859_1));
             os.flush();
             cb.onLog("→ " + total);
             Thread.sleep(STEP_GAP_MS);
 
+            checkCurrent(cb);
             os.write(REMOTE_NAME.getBytes(StandardCharsets.ISO_8859_1));
             os.flush();
-          cb.onLog("→ " + REMOTE_NAME);
+            cb.onLog("→ " + REMOTE_NAME);
 
             Thread.sleep(FILENAME_GAP_MS);
 
@@ -94,6 +127,7 @@ public final class MeterPackPusher {
                 int n;
                 long lastLog = 0;
                 while ((n = in.read(buf)) > 0) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                     os.write(buf, 0, n);
                     sent += n;
                     if (cb != null) {
@@ -117,6 +151,7 @@ public final class MeterPackPusher {
             Thread.sleep(FILE_DRAIN_WAIT_MS);
 
             if (triggerFlash) {
+                checkCurrent(cb);
                 os.write("OTA".getBytes(StandardCharsets.ISO_8859_1));
                 os.flush();
                 cb.onLog("→ OTA");
@@ -128,6 +163,7 @@ public final class MeterPackPusher {
             }
             return true;
         } catch (Exception e) {
+            cb.onFailure(e);
             cb.onLog("✖ push: " + e);
             return false;
         } finally {
@@ -136,6 +172,11 @@ public final class MeterPackPusher {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    private static void checkCurrent(Callback cb) throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+        cb.checkCurrent();
     }
 
     private static void handleFlashAck(Socket s, Callback cb) {
@@ -218,20 +259,4 @@ public final class MeterPackPusher {
         }
     }
 
-    public static File normalizeName(File src, File dir) throws Exception {
-        if (dir != null && !dir.exists()) {
-
-            dir.mkdirs();
-        }
-        File dst = new File(dir, REMOTE_NAME);
-        try (InputStream in = new java.io.FileInputStream(src);
-             OutputStream out = new FileOutputStream(dst)) {
-            byte[] b = new byte[CHUNK];
-            int n;
-            while ((n = in.read(b)) > 0) {
-                out.write(b, 0, n);
-            }
-        }
-        return dst;
-    }
 }

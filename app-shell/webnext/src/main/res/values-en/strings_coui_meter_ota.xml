@@ -34,7 +34,11 @@
     <string name="cmota_ready">Ready</string>
     <string name="cmota_phase_verify">Checking…</string>
     <string name="cmota_phase_connect">Connecting…</string>
-    <string name="cmota_phase_port_wait">Waiting for meter port 10086…</string>
+    <string name="cmota_phase_port_wait">Connecting to instrument port 10086…</string>
+    <string name="cmota_target">Connecting to %1$s:%2$d</string>
+    <string name="cmota_route_changed">The instrument network changed. Reconnect and try again.</string>
+    <string name="cmota_no_hotspot">Instrument hotspot unavailable. Connect to the instrument Wi-Fi or scan for it on this page.</string>
+    <string name="cmota_no_group_route">The instrument direct address is unavailable. Disconnect and reconnect the instrument.</string>
     <string name="cmota_phase_data">Pushing %1$d%%</string>
     <string name="cmota_phase_wait">Waiting for the meter…</string>
     <string name="cmota_done_push">✔ Pushed (no flash)</string>

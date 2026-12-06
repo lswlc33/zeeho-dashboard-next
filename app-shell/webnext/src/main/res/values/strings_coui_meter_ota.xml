@@ -34,7 +34,11 @@
     <string name="cmota_ready">就绪</string>
     <string name="cmota_phase_verify">自检中…</string>
     <string name="cmota_phase_connect">连接仪表…</string>
-    <string name="cmota_phase_port_wait">等待仪表 10086 端口启动…</string>
+    <string name="cmota_phase_port_wait">正在连接仪表 10086 端口…</string>
+    <string name="cmota_target">正在连接 %1$s:%2$d</string>
+    <string name="cmota_route_changed">仪表网络已变化，请重新连接后再试</string>
+    <string name="cmota_no_hotspot">未找到仪表热点。请连接仪表 Wi-Fi，或在本页扫描并连接仪表。</string>
+    <string name="cmota_no_group_route">未取得仪表直连地址。请断开后重新连接仪表。</string>
     <string name="cmota_phase_data">推送中 %1$d%%</string>
     <string name="cmota_phase_wait">等待车机响应…</string>
     <string name="cmota_done_push">✔ 已推送（未触发刷写）</string>

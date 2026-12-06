@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const activity = readFileSync(path.join(source, 'CouiMainActivity.kt'), 'utf8');
+const settings = readFileSync(path.join(source, 'CouiAppSettings.kt'), 'utf8');
+assert.match(settings, /R\.string\.cu_export\)[\s\S]*confirmExport = true[\s\S]*AppLogExport\.export\(context\)/);
 assert.match(activity, /override fun onActivityResult\(requestCode: Int, resultCode: Int, data: Intent\?\)[\s\S]*AppLogExport\.onActivityResult\(requestCode, resultCode, data\)/,
   'The real COUI launcher must forward legacy SAF results');
 const fixtures = {

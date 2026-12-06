@@ -68,6 +68,7 @@ internal fun ae5iMeterVehicle(state: CouiState): Boolean =
     !state.demo && state.vehicle?.isSharedVehicle() == false && meterVehicleModel(state) == "AE5I"
 
 internal fun meterHotspot(context: Context, host: String = METER_HOST): Network? {
+    if (host == METER_HOST) return findMeterHotspotRoute(context)?.network
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
     val address = InetAddress.getByName(host)
     return manager.allNetworks.singleOrNull { network ->
@@ -105,6 +106,12 @@ internal fun openMeterSocket(
     context: Context, owner: String, groupInterface: String, port: Int = 10086,
     expectedHotspot: Network? = null, host: String = METER_HOST,
 ): Socket {
+    if (host == METER_HOST) {
+        val route = meterRoute(context, owner, groupInterface)
+        if (owner.isEmpty() && expectedHotspot != null && route.network != expectedHotspot)
+            throw IOException("Instrument hotspot changed")
+        return route.connect(port)
+    }
     val address = InetAddress.getByName(host)
     val socket = if (owner.isNotEmpty()) {
         if (owner != host || groupInterface.isEmpty()) throw IOException("Unexpected group")

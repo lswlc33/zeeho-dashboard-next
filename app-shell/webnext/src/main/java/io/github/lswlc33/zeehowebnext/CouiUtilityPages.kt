@@ -466,7 +466,6 @@ fun CouiUtilityPage(
                         stringResource(R.string.cu_auto_confirm_enabled, time, automationSummary)
                     } else stringResource(R.string.cu_auto_confirm_disabled, automationSummary)
                 }.orEmpty()
-                "export" -> context.getString(R.string.cu_export_body)
                 "temporary" -> context.getString(R.string.cu_clear_temp_body)
                 "battery" -> context.getString(R.string.cu_clear_battery_body)
                 "charge" -> context.getString(R.string.cu_clear_charge_body)
@@ -482,7 +481,7 @@ fun CouiUtilityPage(
             CouiOverlayDialog(
                 show = confirmAction.isNotEmpty(),
                 title = stringResource(when (confirmAction) {
-                    "automation" -> R.string.cu_auto_confirm_title; "export" -> R.string.cu_export_title
+                    "automation" -> R.string.cu_auto_confirm_title
                     "cache_selected" -> R.string.cu_cache_confirm_title; "background" -> R.string.cu_auto_background_confirm_title
                     else -> R.string.cu_clear_title
                 }),
@@ -515,10 +514,6 @@ fun CouiUtilityPage(
                                         if (!current()) { feedback = R.string.cu_stale; return@launch }
                                         feedback = if (saved) R.string.cu_saved else R.string.cu_partial
                                         refresh++
-                                    }
-                                    "export" -> {
-                                        val receipt = withContext(Dispatchers.IO) { AppLogExport.export(context) }
-                                        if (current()) feedback = if (receipt.isNotBlank()) R.string.cu_exported else R.string.cu_failed
                                     }
                                     "background" -> {
                                         // 后台同步是全局原生开关：写前用 current() 冻结本页身份，写后回读到目标值才算成功。
@@ -676,10 +671,6 @@ fun CouiUtilityPage(
                                     }
                                 })
                         }
-                        item { LoadingButton(text = stringResource(R.string.cu_export), onClick = { confirmAction = "export" }, enabled = !busy && Build.VERSION.SDK_INT >= 29,
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
-                            modifier = Modifier.fillMaxWidth().padding(16.dp)) }
-                        if (Build.VERSION.SDK_INT < 29) item { BasicComponent(summary = stringResource(R.string.cu_export_old_android)) }
                         // 页内清空走和缓存页同一条 confirmAction 通道（action = "logs"），确认框、忙碌锁和清理逻辑都不另起一套。
                         item { LoadingButton(text = stringResource(R.string.cu_clear_logs), onClick = { confirmAction = "logs" },
                             colors = ButtonDefaults.textButtonColorsPrimary(),

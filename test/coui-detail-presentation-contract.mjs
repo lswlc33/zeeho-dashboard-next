@@ -40,6 +40,7 @@ const verify = kotlin('MeterPackVerify.java');
 const pusher = kotlin('MeterPackPusher.java');
 const phoneOtaWire = kotlin('MeterOtaWire.java');
 const carP2p = kotlin('MeterCarP2p.java');
+const meterRoute = kotlin('MeterRoute.kt');
 assert.match(dashboard, /id == "ota" -> CouiFirmwareCheckPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
 assert.match(dashboard, /id == "ota_push" -> CouiMeterOtaPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
 const firmwareCheck = kotlin('CouiFirmwareCheckPage.kt');
@@ -60,7 +61,7 @@ assert.match(vehicleSettingsCatalog, /val entries = SharedCatalog\.entries\.map 
 assert.match(settingsPage, /onClick = \{ definition\.destination\?\.let\(onOpen\) \}/);
 assert.doesNotMatch(dashboard + details, /MeterOtaActivity|InstrumentFirmware|ota_check_version|ota_info|ota_records/);
 assert.match(meterOta, /MeterPackVerify\.verifyAny/);
-assert.match(meterOta, /MeterPackPusher\.push\(host\(\), pack, flash,/);
+assert.match(meterOta, /MeterPackPusher\.push\(route\.address, route::socket, pack, flash,/);
 assert.match(meterOta, /MeterCarP2p/);
 assert.match(meterOta, /cmota_warn_lines/);
 assert.match(meterOta, /MeterPushSettings\.pushOnly\(context\)/);
@@ -72,13 +73,15 @@ assert.match(meterOta, /cmota_warn_title/);
 assert.match(meterOta, /cmota_carinfo/);
 assert.match(meterOta, /cmota_link_ok/);
 assert.doesNotMatch(meterOta, /免按键|manualIp|192\.168\.49|MeterOtaActivity/);
-assert.match(meterOta, /openMeterSocket\(context, owner, networkInterface, MeterOtaWire\.PORT\)/);
+assert.match(meterOta, /route\.connect\(MeterOtaWire\.PORT\)/);
 assert.match(meterOta, /enabled = ae5iPack && packReady && !busy && !meterBusy/);
 assert.match(verify, /verifyAny\(File f, Progress progress\)/);
 // 离线整包和 AE5I 手机 OTA 使用各自的连接与协议。
 assert.match(pusher, /PORT = 10086/);
 assert.match(phoneOtaWire, /PORT = 10950/);
-assert.match(pusher, /public static boolean push\(String host, File pack, boolean triggerFlash, Callback cb\)/);
+assert.match(pusher, /attempt = bound\.create\(\);/);
+assert.match(meterRoute, /network\?\.socketFactory\?\.createSocket\(\)/);
+assert.match(meterRoute, /dhcp == defaultAddress && gateway == null/);
 assert.doesNotMatch(pusher, /10950|recvVerifyAckFlag|0x10000011|0x100000FF/);
 assert.match(carP2p, /groupOwnerIntent = 0/);
 assert.match(details, /summary = text\.takeUnless \{ inTail \}/);
@@ -98,7 +101,7 @@ const strings = locale => readFileSync(path.join(main, 'res', locale, 'strings_c
 const keys = source => [...source.matchAll(/(?:name="|R\.string\.)(cmota_\w+)/g)].map(match => match[1]).sort();
 assert.deepEqual(keys(strings('values')), keys(strings('values-en')));
 assert.ok(keys(strings('values')).includes('cmota_ae3_audio_detect'));
-assert.deepEqual(keys(strings('values')), [...new Set(keys(meterOta + meterControls))].sort());
+assert.deepEqual(keys(strings('values')), [...new Set(keys(meterOta + meterControls + meterRoute))].sort());
 
 function extract(source, start, end) {
   const from = source.indexOf(start);
@@ -162,6 +165,14 @@ try {
   run(['-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect',
     '-classpath', [stdlib, annotations].join(path.delimiter), '-d', classes, source]);
   run(['-cp', [classes, stdlib].join(path.delimiter), 'DetailContractKt']);
+  const src = name => path.join(main, 'java/io/github/lswlc33/zeehowebnext', name);
+  const fixture = fileURLToPath(new URL('MeterPackPusherRouteContract.java', import.meta.url));
+  const javac = process.env.JAVA_HOME ? path.join(path.dirname(java), process.platform === 'win32' ? 'javac.exe' : 'javac') : 'javac';
+  const compile = spawnSync(javac, ['-encoding', 'UTF-8', '-d', classes,
+    src('MeterPackPusher.java'), src('MeterPackVerify.java'), fixture], { encoding: 'utf8', timeout: 60_000 });
+  if (compile.error) throw compile.error;
+  assert.equal(compile.status, 0, compile.stderr);
+  run(['-cp', classes, 'io.github.lswlc33.zeehowebnext.MeterPackPusherRouteContract', temp]);
 } finally {
   assert.ok(path.resolve(temp).startsWith(path.resolve(tmpdir()) + path.sep));
   rmSync(temp, { recursive: true, force: true });
