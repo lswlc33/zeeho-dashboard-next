@@ -39,13 +39,15 @@ fun main() {
     }
     val precedence = map("user_info" to reply("""{"nickName":"outer","data":{"nickname":"inner"}}"""))
     expect(precedence.knownUser().nickname == "inner", "Inner profile takes precedence over envelope metadata")
-    for (uid in listOf("uid", "userId", "userid", "id")) {
+    for (uid in listOf("uid", "userId", "userid")) {
         expect(map("user_info" to reply("""{"$uid":"another-user","nickName":"Other"}""")).knownUser().nickname == "Local name", "Reject mismatched explicit identity alias: $uid")
         expect(map("user_info" to reply("""{"$uid":"fixture-user","nickName":"Own"}""")).knownUser().nickname == "Own", "Accept matching identity alias: $uid")
     }
     expect(map("user_info" to reply("""{"uid":"another-user","data":{"uid":"fixture-user","nickName":"Other envelope"}}""")).knownUser().nickname == "Local name", "Mismatch in any wrapper rejects the profile")
     val numericUid = account.copy(userid = "42")
     expect(profileModelFromResponses(base.copy(accounts = listOf(numericUid), responses = mapOf("user_info" to reply("""{"uid":42,"nickName":"Numeric own"}"""))), "Display label").knownUser().nickname == "Numeric own", "Numeric UID matches Android string normalization")
+    val profileRecord = map("user_info" to reply("""{"id":"profile-record","nickName":"Record id","avatar":"fixture-avatar"}"""))
+    expect(profileRecord.knownUser().nickname == "Record id" && profileRecord.knownUser().avatarUrl == "fixture-avatar", "Generic profile id is retained without acting as account identity")
     val sanitized = map("user_info" to reply("""{"nickname":7,"avatar":123,"signature":false,"postsNum":8,"data":{"nickName":"NULL","signature":"bad\u0001text"}}"""))
     expect(sanitized.knownUser().nickname == "Local name" && sanitized.knownUser().avatarUrl == "" && sanitized.knownUser().signature == "", "Text profile fields reject booleans, numeric text aliases, null and control characters")
     expect(sanitized.knownUser().posts == "8", "Numeric social metadata remains usable")
@@ -80,6 +82,19 @@ fun main() {
     val unrelated = map("user_info" to reply("""{"points":55,"post":55,"followers":55}"""), "ride_home" to reply("""{"mileage":55,"duration":55,"topSpeed":55}"""))
     expect(unrelated.knownUser().points == "—" && unrelated.knownUser().posts == "—" && unrelated.knownUser().follows == "—" && unrelated.ride == ProfileRideModel(), "Do not guess new keys from similar labels")
     expect(!full.toString().contains("fixture-private-token") && !full.toString().contains("fixture-user"), "Mapper diagnostics do not expose native credentials or UID")
+    val vehicle = AppVehicle("fixture-vin", "Vehicle label", account.id)
+    val vehicleBase = base.copy(vehicles = listOf(vehicle), selectedVehicleAccountId = account.id)
+    val vehicleHome = reply("""{"vehicleType":"Vehicle type","activationDate":"2025-01-02","iotProperties":[{"identify":"OTHER","value":"ignore"},{"identify":"TBOX_Firmware","value":"firmware-value"}]}""")
+    val withVehicle = profileModelFromResponses(vehicleBase.copy(responses = mapOf("vehicle_home" to vehicleHome)), "Display label")
+    expect(withVehicle.vehicle == ProfileVehicleModel("Vehicle label", "Vehicle type", "fixture-vin", "firmware-value", "2025-01-02"), "Vehicle properties use the Android type, T-Box and activation fields")
+    val unknownVehicle = profileModelFromResponses(vehicleBase, "Display label").vehicle
+    expect(unknownVehicle.name == "Vehicle label" && unknownVehicle.vin == "fixture-vin" && unknownVehicle.model.isEmpty() && unknownVehicle.cloudBoxVersion.isEmpty() && unknownVehicle.activationDate.isEmpty(), "Missing vehicle measurements are not fabricated from membership data")
+    for (rejected in listOf(vehicleHome.copy(ok = false), vehicleHome.copy(auth = true))) {
+        expect(profileModelFromResponses(vehicleBase.copy(responses = mapOf("vehicle_home" to rejected)), "Display label").vehicle == unknownVehicle, "Failed vehicle response retains membership only")
+    }
+    expect(profileModelFromResponses(vehicleBase.copy(selectedVehicleAccountId = "different-owner", responses = mapOf("vehicle_home" to vehicleHome)), "Display label").vehicle == ProfileVehicleModel(), "Wrong-owner same-VIN membership never populates the profile")
+    expect(profileModelFromResponses(vehicleBase.copy(currentAccountId = "missing", responses = mapOf("vehicle_home" to vehicleHome)), "Display label").vehicle == ProfileVehicleModel(), "No account cannot borrow a retained vehicle response")
+    expect(!withVehicle.toString().contains("fixture-vin") && !withVehicle.toString().contains("Vehicle label"), "Vehicle profile diagnostics redact VIN and name")
     expect(base.responses.isEmpty(), "Projection never mutates repository state")
     println("PASS production profile response mapper: $checks field/alias/identity/unknown/success-only assertions")
 }

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- No sockets, including production helpers outside the injected transports. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <application
+        android:name="io.github.lswlc33.zeehowebnext.CouiSharedParityRenderApplication"
+        android:allowBackup="false"
+        android:label="OFFLINE TEST - Shared parity"
+        tools:replace="android:name,android:allowBackup,android:label">
+        <activity
+            android:name="io.github.lswlc33.zeehowebnext.CouiSharedParityRenderActivity"
+            android:exported="true"
+            android:label="OFFLINE TEST - Shared / Native parity" />
+    </application>
+</manifest>

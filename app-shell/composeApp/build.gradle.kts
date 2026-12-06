@@ -84,6 +84,7 @@ kotlin {
                 implementation("io.github.suqi8.coui.kmp:coui-preference:2.1.0")
                 implementation("io.github.suqi8.coui.kmp:coui-icons:2.1.0")
                 implementation("io.github.suqi8.coui.kmp:coui-blur:2.1.0")
+                implementation("io.github.suqi8.coui.kmp:coui-squircle:2.1.0")
                 api("io.github.suqi8.coui.kmp:coui-nav:2.1.0")
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
                 // Public shared page/port models contain JsonObject and JsonElement.

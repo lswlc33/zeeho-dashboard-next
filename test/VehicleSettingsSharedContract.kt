@@ -80,6 +80,18 @@ fun main() = runBlocking {
     verify(!CouiVehicleSettingResolver.supported(speed, sharedContext, VehicleSettingsSnapshot(values = json("ecoMaxSpeed" to 49),
         capabilities = listOf(json("functionCode" to "CUSTOMIZE_MAX_SPEED", "isSupport" to true)), speedReadValid = true)),
         "production Resolver retains speed owner-only restriction")
+    // 坐垫感知显隐只是本机显示偏好：共享车辆仍应出现该入口且可点击，仅由 seatEditable 决定。
+    val seatContext = VehicleSettingsContext(model = "AE7", shared = true, seatLoaded = true, seatEditable = true)
+    fun seatRows(context: VehicleSettingsContext) = CouiVehicleSettingResolver.resolvePage(context,
+        VehicleSettingsSnapshot(values = regularValues)) { _, _ -> "" }
+        .let { page -> page.groups.values.flatten() + page.independent }
+    verify(seatRows(seatContext).any { it.definition.id == "local-seat-visibility" && it.enabled && it.canOpen },
+        "shared vehicle keeps local seat visibility entry openable")
+    verify(seatRows(seatContext.copy(seatEditable = false)).none { it.definition.id == "local-seat-visibility" },
+        "seat entry still hides when identity is not editable")
+    verify(seatRows(seatContext.copy(seatSaving = true)).let { rows ->
+        rows.singleOrNull { it.definition.id == "local-seat-visibility" }?.let { !it.enabled && !it.canOpen } == true },
+        "saving keeps the seat entry visible but disabled")
     verify(CouiVehicleWriteGuard.prepare(max, "20", initial, "10", true, state, true, false) == null, "loading cannot prepare")
     verify(CouiVehicleWriteGuard.prepare(max, "20", initial, "10", true, state, false, true) == null, "writing cannot prepare")
     verify(CouiVehicleWriteGuard.prepare(max, "20", initial, "10", false, state, false, false) == null, "unsupported cannot prepare")

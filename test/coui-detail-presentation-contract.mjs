@@ -17,6 +17,7 @@ const propertyCard = kotlin('CouiVehiclePropertiesCard.kt');
 const trailingValue = kotlin('CouiTrailingValue.kt');
 const settingsPage = kotlin('vehicle/settings/ui/CouiVehicleSettingsPage.kt');
 const vehicleSettingsCatalog = kotlin('vehicle/settings/CouiVehicleSettingCatalog.kt');
+const sharedVehicleSettingsCatalog = readFileSync(new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/VehicleSettingsCatalog.kt', import.meta.url), 'utf8');
 
 assert.doesNotMatch(ride, /CouiMapPrivacyButton|rememberCouiMapVisibility|mapVisibility/);
 assert.match(ride, /if \(trackOpen && trackExpanded && record != null\) \{\s*BackHandler\(onBack = collapseTrack\)\s*val trajectory = record\.optString\("trajectory"\)\s*CouiRideTrackPreview\(/);
@@ -50,11 +51,12 @@ assert.match(firmwareCheck, /showAdvanced = !ae3MeterModel\(state\) \|\| ae3Mete
 assert.match(firmwareCheck, /"AE3", "AE3PRO", "AE3I", "AE3IPRO" -> "ae3"/);
 assert.match(firmwareCheck, /"AE5", "AE5I", "AE5IPRO" -> "ae5"/);
 assert.match(firmwareCheck, /Icon\(COUIIcons\.Link, stringResource\(R\.string\.fwc_catalog\)\)/);
-assert.match(firmwareCheck, /Intent\(Intent\.ACTION_VIEW, Uri\.parse\("https:\/\/zeeho\.wintsa123\.top\/firmware\?model=\$model"\)\)/);
+assert.match(firmwareCheck, /Intent\(Intent\.ACTION_VIEW, Uri\.parse\("https:\/\/wintsa123\.github\.io\/zeeho-3d-models\/firmware\/\?model=\$model"\)\)/);
 assert.match(firmwareCheck, /if \(!isCurrent\(\)\)/);
 assert.doesNotMatch(firmwareCheck, /ota_records|ota_upstatus|MeterPackPusher|MeterCarP2p|fileUrl|downloadUrl/);
 assert.match(dashboard, /id == "ota_settings" -> CouiMeterOtaSettingsPage\(onBack = \{ popRoute\(\) \}, modifier = modifier\)/);
-assert.match(vehicleSettingsCatalog, /VehicleEntryDefinition\("action-firmware", VehicleGroup\.Meter, R\.string\.cv_tool_firmware,\s*kind = VehicleEntryKind\.Navigation, slot = VehicleEntrySlot\.Append, destination = "ota"\)/);
+assert.match(sharedVehicleSettingsCatalog, /VehicleEntryDefinition\("action-firmware", VehicleGroup\.Meter, VehicleSettingsText\.cv_tool_firmware,\s*kind = VehicleEntryKind\.Navigation, slot = VehicleEntrySlot\.Append, destination = "ota"\)/);
+assert.match(vehicleSettingsCatalog, /val entries = SharedCatalog\.entries\.map \{ it\.android\(\) \}/);
 assert.match(settingsPage, /onClick = \{ definition\.destination\?\.let\(onOpen\) \}/);
 assert.doesNotMatch(dashboard + details, /MeterOtaActivity|InstrumentFirmware|ota_check_version|ota_info|ota_records/);
 assert.match(meterOta, /MeterPackVerify\.verifyAny/);

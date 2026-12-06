@@ -277,7 +277,7 @@ export function renderIndex(entries, { sourceDir = defaultSourceDir, resources =
     '通用 available 为 supported 且非 loading/非 writing。Switch 还要求回读为 0/1；Choice/Palette 沿用 canEditValue；Slider 要求当前值可解析且在 spec.range 内。noState、button_test、speed 走原专用可编辑判断；noWrite 始终不编辑；管理入口 canEdit=false、canOpen=available。tire_band 见 TirePressure 图例，ck_mode 见 Local 图例。未知值不会补成零或成功。具体分支及 issue/explanation 见 ' + resolver + '，真实控件消费与本机保存见 ' + page + '。',
     '### additional-entry-rules',
     '自定义电池续航使用仪表近场连接，用户选择 48/60/72 V 和 1–999 Ah。保存前复核会话并回读当前配置，成功回执必须匹配写入值。',
-    '真实车辆附加入口先按既有显隐与眼睛按钮筛选，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving，并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 ' + resolver + ' 的 resolvePage 与 ' + page + ' 的附加入口渲染；这些条件不授予目标页写入权限。上述已确认无真实车辆只读样例中的全部附加入口均禁用且没有导航/保存回调。',
+    '真实车辆附加入口先按既有显隐与眼睛按钮筛选，不套用云端控件 busy 门禁：inductive-unlock 仅非 demo 可打开；local-seat-visibility 要求 seatLoaded && seatEditable && !seatSaving（seatEditable 取本机显示偏好谓词，共享车辆同样可改），并在点击/保存时继续核对本机身份与回执；local-controller 的 enabled 使用 controllerSupported，但仍可打开说明页。其它附加导航默认可打开，目标页自行检查权限/连接。细节见 ' + resolver + ' 的 resolvePage 与 ' + page + ' 的附加入口渲染；这些条件不授予目标页写入权限。上述已确认无真实车辆只读样例中的全部附加入口均禁用且没有导航/保存回调。',
     '### action-rules',
     'actionRef 仅引用操作，不执行网络。云端请求由 ' + actions + ' 复用 ' + policy + ' 逐步计划，再由 ' + service +
       ' 确认、身份校验及回读；胎压由独立 CouiTirePressureService 逐轮 GET/POST 并回读，noWrite、本机项和管理导航不生成设置行云端请求。电话提醒使用执行前 withdrawalStartTime/withdrawalEndTime，且不能从时段推断开关状态；无可靠状态时不冒称已回读验证。观察副作用字段不替代必须命中的核对目标。表中的 endpoint/command/version 是生产元数据引用，具体请求字段、类型、顺序与 commond 拼写以 Actions/Policy 为准。',

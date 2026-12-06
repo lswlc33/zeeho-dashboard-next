@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -129,8 +130,13 @@ fun CouiPageScaffold(
     val popupBlur = rememberPopupMaterialBlur(backdrop)
     Scaffold(
         modifier = modifier,
+        containerColor = COUITheme.colorScheme.background,
         topBar = {
-            // topBarContainer can wrap the bar, e.g. to anchor something to it.
+            CompositionLocalProvider(
+                LocalPageBackdrop provides backdrop,
+                LocalMaterialBackdrop provides materialBackdrop,
+                LocalPopupMaterialBlur provides popupBlur,
+            ) {
             topBarContainer {
                 CouiPageTopBar(
                     title = title,
@@ -144,6 +150,7 @@ fun CouiPageScaffold(
                     searchState = topBarSearchState,
                     bottomContent = topBarBottomContent,
                 )
+            }
             }
         },
         // The slots sit outside the page recording, so their material can blur the page.
@@ -179,6 +186,7 @@ fun CouiPageScaffold(
         Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
+                LocalMaterialBackdrop provides null,
                 LocalPopupMaterialBlur provides popupBlur,
             ) {
                 content(scope)
@@ -202,6 +210,10 @@ private class PageContentPadding(
     override fun calculateBottomPadding(): Dp = max(innerPadding.calculateBottomPadding(), navBottom)
 }
 
+/** Only the three root tabs reserve space for the floating navigation. */
+internal val LocalCouiBottomBarClearance = staticCompositionLocalOf { 0.dp }
+internal val LocalCouiAppFeedback = staticCompositionLocalOf<SnackbarHostState?> { null }
+
 /**
  * A [CouiPageScaffold] whose content is a lazy list with the page scroll behaviour and a scroll bar.
  *
@@ -219,6 +231,7 @@ fun CouiPage(
     wide: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable () -> Unit = {},
+    topBarSearchState: TopAppBarSearchState? = null,
     snackbarHostState: SnackbarHostState? = null,
     bottomBar: @Composable () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
@@ -228,6 +241,7 @@ fun CouiPage(
     topBarContainer: @Composable (topBar: @Composable () -> Unit) -> Unit = { topBar -> topBar() },
     content: LazyListScope.() -> Unit,
 ) {
+    val bottomClearance = LocalCouiBottomBarClearance.current
     CouiPageScaffold(
         title = title,
         modifier = modifier,
@@ -238,6 +252,7 @@ fun CouiPage(
         actions = actions,
         topBarBottomContent = topBarBottomContent,
         topBarContainer = topBarContainer,
+        topBarSearchState = topBarSearchState,
         snackbarHostState = snackbarHostState,
         bottomBar = bottomBar,
     ) { scope ->
@@ -251,7 +266,7 @@ fun CouiPage(
                         flingBehavior = rememberCOUIFlingBehavior(),
                     ) {
                         content()
-                        item(key = "coui_page_tail") { Spacer(Modifier.height(32.dp)) }
+                        item(key = "coui_page_tail") { Spacer(Modifier.height(24.dp + bottomClearance)) }
                     }
                     VerticalScrollBar(
                         adapter = rememberScrollBarAdapter(listState),
@@ -284,14 +299,14 @@ fun CouiPageTopBar(
 ) {
     val colors = COUITheme.colorScheme
     // A transparent bar with a glow suppresses the divider like COUI 17; a null glow keeps a solid bar.
-    val barColor = if (backdrop != null) Color.Transparent else colors.backgroundWithCard
+    val barColor = if (backdrop != null) Color.Transparent else colors.background
     val glow: (@Composable BoxScope.() -> Unit)? = if (backdrop != null) {
         {
             TopAppBarGlow(
                 backdrop = backdrop,
                 scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
                 isDark = colors.isDark,
-                baseColor = colors.backgroundWithCard,
+                baseColor = colors.background,
                 enabled = true,
             )
         }

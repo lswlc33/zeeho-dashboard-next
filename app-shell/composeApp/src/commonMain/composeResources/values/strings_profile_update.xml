@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_update_cuu_download_percent">%1$d%% downloaded</string>
+    <string name="profile_update_cuu_title">Check for updates</string>
+    <string name="profile_update_cuu_current">Installed version</string>
+    <string name="profile_update_cuu_check">Check now</string>
+    <string name="profile_update_cuu_checking">Checking</string>
+    <string name="profile_update_cuu_latest">You are up to date</string>
+    <string name="profile_update_cuu_available">Version %1$s is available</string>
+    <string name="profile_update_cuu_failed">Could not check. Try again later.</string>
+    <string name="profile_update_cuu_notes">Release notes</string>
+    <string name="profile_update_cuu_download">Download update</string>
+    <string name="profile_update_cuu_source">Download source</string>
+    <string name="profile_update_cuu_route_cloudflare">Cloudflare mirror</string>
+    <string name="profile_update_cuu_route_github_file">Official GitHub file</string>
+    <string name="profile_update_cuu_route_github_page">Official GitHub page</string>
+    <string name="profile_update_cuu_route_ghfast">ghfast mirror</string>
+    <string name="profile_update_cuu_route_ghproxy">gh-proxy mirror</string>
+    <string name="profile_update_cuu_route_jsdelivr">jsDelivr mirror</string>
+    <string name="profile_update_cuu_cancel_download">Cancel download</string>
+    <string name="profile_update_cuu_no_notes">No release notes provided</string>
+    <string name="profile_update_unavailable">Application updates are not available on this platform.</string>
+</resources>

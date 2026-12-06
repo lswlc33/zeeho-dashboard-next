@@ -332,7 +332,7 @@ fun CouiVehicleSettingsPage(
         couiBatteryNativeSoh(battery)?.let { couiHistoryNumber(it, 0) } ?: "—")
     val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle,
         loading || tireBandLoading, writing || tireBandSaving,
-        state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.editable(localIdentity), seatSaving,
+        state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.seatVisibilityEditable(localIdentity), seatSaving,
         showUnavailable = showUnavailable)
     val settingText: (Int, List<Any>) -> String = { resource, args -> context.getString(resource, *args.toTypedArray()) }
     val pageModel = io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingResolver.resolvePage(
@@ -396,7 +396,7 @@ fun CouiVehicleSettingsPage(
         onEdit = { spec -> editor = spec.android(); editorChoice = null; editorOpen = true }, onOpen = onOpen,
         groupHeader = { group, title, count, expanded, toggle -> GroupHeaderRow(title, count, expanded, groupIcon(group.android()), toggle) },
         platformRow = { sharedRow ->
-            if (sharedRow.setting == null || sharedRow.setting?.spec?.let { it.rowKey == "batteryInfo" && lithiumReadings || it.bodyKind in setOf("tire_band", "ck_mode") } == true) {
+            if (sharedRow.canOpen && (sharedRow.setting == null || sharedRow.setting?.spec?.let { it.rowKey == "batteryInfo" && lithiumReadings || it.bodyKind in setOf("tire_band", "ck_mode") } == true)) {
                 val row = sharedRow.android()
                                     val definition = row.definition
                                     val resolved = row.setting
@@ -501,7 +501,7 @@ fun CouiVehicleSettingsPage(
                 true
             } else false
         },
-        pageHost = { sharedContent ->
+        pageHost = { sharedContent, sharedOverlays ->
     CouiPage(title = stringResource(R.string.cv_title), onBack = onBack, modifier = modifier,
         transparentBackground = onBack == null && LocalRootWallpaper.current,
         snackbarHostState = snackbar.takeIf { appFeedback == null },
@@ -524,6 +524,7 @@ fun CouiVehicleSettingsPage(
         refreshing = pullRefreshing,
         onRefresh = onPullRefresh,
         overlays = {
+            sharedOverlays()
             CouiMeterBatteryEditor(
                 current = meterBatteryEdit,
                 onDismiss = { meterBatteryEdit = null },
@@ -750,46 +751,9 @@ private val vehicleEntryBetaIds = setOf("action-carlife", "action-cast", "action
  */
 @Composable
 private fun VehicleBetaEntry(title: String, summary: String?, enabled: Boolean, onClick: () -> Unit) {
-    BasicComponent(
-        content = {
-            // COUI 把自定义内容放在行高固定、顶部对齐的区域里，不撑满就会在标题下方留出空行。
-            Column(modifier = Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Center) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, style = COUITheme.textStyles.bodyL, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.width(6.dp))
-                    VehicleEntryBetaTag()
-                }
-                // 中文 values 里投屏/壁纸/固件更新的提示串是空字符串，空串也会占一行高，
-                // 必须按空白判定，否则这几行会比其它入口高出半个行距。
-                if (!summary.isNullOrBlank()) {
-                    Text(summary, style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                }
-            }
-        },
-        endIcon = { Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp)) },
-        enabled = enabled,
-        onClick = onClick,
-    )
-}
-
-@Composable
-private fun VehicleEntryBetaTag() {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(COUITheme.colorScheme.primary.copy(alpha = 0.12f))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        Text(
-            stringResource(R.string.cvs_entry_beta),
-            style = COUITheme.textStyles.bodyXS,
-            color = COUITheme.colorScheme.primary,
-            maxLines = 1,
-        )
-    }
+    val context = LocalContext.current
+    io.github.lswlc33.zeehocoui.vehicle.settings.VehicleBetaEntry(title, summary, enabled,
+        text = { key, args -> context.getString(vehicleSettingsAndroidResource(key), *args.toTypedArray()) }, onClick = onClick)
 }
 
 /** 附加入口只在这里选展示摘要；目的地与排序来自 Catalog。 */
@@ -806,20 +770,7 @@ private fun vehicleEntryHint(id: String): Int? = when (id) {
 
 /** 每个分组对应的图标（原版 group-head .gi 里那组线性图标）。 */
 // 组图标 2026-11-28 按车主指定换 Material Symbols（车主列了九组；音效/快捷方式/行车记录仪保持 COUI 图标）。
-internal fun groupIcon(group: VehicleGroup) = when (group) {
-    VehicleGroup.Key -> CouiMaterialSymbols.Key
-    VehicleGroup.Ride -> CouiMaterialSymbols.CarGear
-    VehicleGroup.Assist -> CouiMaterialSymbols.AssistantNavigation
-    VehicleGroup.Safety -> CouiMaterialSymbols.ShieldLock
-    VehicleGroup.Sensor -> CouiMaterialSymbols.Accessible
-    VehicleGroup.Meter -> CouiMaterialSymbols.Speed4Progress
-    VehicleGroup.Sound -> COUIIcons.VolumeUp
-    VehicleGroup.Light -> CouiMaterialSymbols.Lightstrip
-    VehicleGroup.Shortcut -> COUIIcons.Settings
-    VehicleGroup.Battery -> CouiMaterialSymbols.EvStation
-    VehicleGroup.Smart -> CouiMaterialSymbols.TireRepair
-    VehicleGroup.Recorder -> COUIIcons.Settings
-}
+internal fun groupIcon(group: VehicleGroup) = io.github.lswlc33.zeehocoui.vehicle.settings.vehicleSettingsGroupIcon(group.shared())
 
 /**
  * 原版设置页的折叠分组卡（.group-card + .group-head）。
@@ -838,37 +789,7 @@ internal fun GroupHeaderRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = COUITheme.colorScheme
-    // 点击高亮（ripple）必须跟着**卡片本来的形状**裁切。卡片开了 COUI 平滑圆角（超椭圆），
-    // 只用 RoundedCornerShape 裁，圆角处仍会露出一圈方角高亮；开了 squircle 就用同一套
-    // squircleClip（与 Card 的 squircleSurface 同 radius / 同 weight），形状完全对齐。
-    // 注意：展开时头部不是卡片底边，底部圆角裁不裁都看不见，所以这里统一四角。
-    val clipModifier = if (isSquircleEnabled()) Modifier.squircleClip(18.dp, COUIRoundCorner.Normal.Weight)
-        else Modifier.clip(RoundedCornerShape(18.dp))
-    // 只画头部行，卡片由调用方开——这样展开时头部与内容在同一张卡里，视觉上连成一块。
-    Row(
-        modifier = modifier.fillMaxWidth().height(56.dp)
-            .then(clipModifier)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier.size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.primary.copy(alpha = if (expanded) 0.18f else 0.09f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, null, Modifier.size(18.dp), tint = colors.primary)
-        }
-        Text(title, modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyL,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1,
-            overflow = TextOverflow.Ellipsis)
-        if (count != null) Text(count.toString(), style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
-        Icon(COUIIcons.ExpandMore, null, Modifier.size(18.dp).rotate(if (expanded) 180f else 0f),
-            tint = colors.labelSecondary)
-    }
+    io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsGroupHeader(title, count, expanded, icon, onClick, modifier)
 }
 
 
@@ -973,25 +894,9 @@ private fun TireBandSlider(
     enabled: Boolean,
     onRangeChange: (ClosedFloatingPointRange<Float>) -> Unit,
 ) {
-    Column {
-        PreferenceCategory(title = title)
-        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            CardListGroup {
-                item {
-                    RangeSliderPreference(
-                        value = range,
-                        onValueChange = onRangeChange,
-                        title = stringResource(R.string.ctsp_tire_warning_range),
-                        summary = stringResource(R.string.ctsp_tire_bounds_hint, allowedRange.start, allowedRange.endInclusive),
-                        valueText = stringResource(R.string.ctsp_tire_range_value, range.start, range.endInclusive),
-                        enabled = enabled,
-                        valueRange = allowedRange,
-                        steps = ((allowedRange.endInclusive - allowedRange.start) * 10).roundToInt().minus(1).coerceAtLeast(0),
-                    )
-                }
-            }
-        }
-    }
+    val context = LocalContext.current
+    io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsTireBandSlider(title, range, allowedRange, enabled, onRangeChange,
+        text = { key, args -> context.getString(vehicleSettingsAndroidResource(key), *args.toTypedArray()) })
 }
 
 private fun tireBandSummary(context: android.content.Context, settings: List<CouiTirePressurePolicy.Setting>): String =
@@ -1009,7 +914,7 @@ private data class SeatVisibilityEdit(
 private fun CouiTireSpeedPolicy.EditIdentity.matchesSeatReceipt(session: NativeStore.Session): Boolean {
     val account = account ?: return false
     val owner = owner ?: return false
-    return CouiTireSpeedPolicy.editable(this) && session.vehicleReady() && session.vin == vin &&
+    return CouiTireSpeedPolicy.seatVisibilityEditable(this) && session.vehicleReady() && session.vin == vin &&
         session.accountId == account.id && session.token == account.token && session.uid == account.userId &&
         session.vehicleAccountId == owner.id && session.vehicleToken == owner.token && session.vehicleUid == owner.userId &&
         NativeStore.receiptState(session) == 1
@@ -1031,23 +936,13 @@ private fun CouiSeatVisibilitySheet(
     onChoose: (CouiVehicleSettingPolicy.SeatVisibility) -> Unit,
     onSave: () -> Unit,
 ) {
-    CouiBottomSheet(show = edit != null, title = stringResource(R.string.cvs_seat_title),
-        subtitle = stringResource(R.string.cvs_seat_hint), onDismiss = onDismiss) {
-        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            CardListGroup {
-                CouiVehicleSettingPolicy.SeatVisibility.entries.forEach { option ->
-                    item(key = option.key) {
-                        RadioButtonPreference(title = stringResource(seatVisibilityLabel(option)),
-                            selected = option == edit?.mode, enabled = edit != null && !saving,
-                            onClick = { onChoose(option) })
-                    }
-                }
-            }
-        }
-        DialogButtonBar(
-            negative = DialogButtonBarAction(stringResource(R.string.cv_cancel), enabled = !saving, onClick = onDismiss),
-            positive = DialogButtonBarAction(stringResource(R.string.cvs_save_local),
-                enabled = edit != null && edit.mode != current && !saving, recommended = true, onClick = onSave),
-        )
-    }
+    val context = LocalContext.current
+    io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsSeatVisibilitySheet(
+        show = edit != null,
+        selected = edit?.mode?.let { io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy.SeatVisibility.fromKey(it.key) },
+        saving = saving,
+        current = current?.let { io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy.SeatVisibility.fromKey(it.key) },
+        onDismiss = onDismiss,
+        onChoose = { onChoose(CouiVehicleSettingPolicy.SeatVisibility.fromKey(it.key)) }, onSave = onSave,
+        text = { key, args -> context.getString(vehicleSettingsAndroidResource(key), *args.toTypedArray()) })
 }

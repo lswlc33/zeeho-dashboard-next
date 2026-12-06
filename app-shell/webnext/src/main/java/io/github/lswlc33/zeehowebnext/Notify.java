@@ -771,6 +771,7 @@ final class Notify {
                 case 2: gearRes = R.string.ride_gear_street; break;
                 case 3: gearRes = R.string.ride_gear_sport; break;
                 case 4: gearRes = R.string.ride_gear_park; break;
+                case 5: gearRes = R.string.ride_gear_hold; break;
                 default: gearRes = R.string.ride_gear_unknown; break;
             }
             long elapsedMs = rideLong(p.opt("elapsedMs"));

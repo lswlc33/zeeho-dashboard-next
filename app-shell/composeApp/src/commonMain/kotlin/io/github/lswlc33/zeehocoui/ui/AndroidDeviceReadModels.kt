@@ -1,0 +1,54 @@
+package io.github.lswlc33.zeehocoui.ui
+
+import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.text
+import kotlinx.serialization.json.*
+
+internal data class AndroidDeviceShareRow(
+    val id: String, val phone: String, val userId: String, val name: String,
+    val positioning: Boolean, val rideHistory: Boolean,
+)
+internal data class AndroidDeviceNfcRow(val id: String, val slot: String, val name: String, val createdAt: String)
+
+/** Read already-captured replies only. A missing, failed or malformed list remains unknown. */
+private fun deviceAccessRows(state: AppState?, endpoint: String): List<JsonObject>? {
+    state ?: return null
+    val account = state.account ?: return null
+    val vehicle = state.vehicle ?: return null
+    val owner = state.accounts.firstOrNull { it.id == vehicle.ownerAccountId } ?: return null
+    if (vehicle.shared || vehicle.vin.isBlank() || account.token.isBlank() || account.userid.isBlank() ||
+        owner.token.isBlank() || owner.userid.isBlank()) return null
+    val reply = state.responses[endpoint]?.takeIf { it.ok && !it.auth && it.code != "STALE" } ?: return null
+    val values = reply.data as? JsonArray ?: return null
+    val rows = values.map { it as? JsonObject ?: return null }
+    if (rows.any { row -> row.text("vinNo", "vin").let { it.isNotBlank() && it != vehicle.vin } }) return null
+    return rows
+}
+
+internal fun androidDeviceShares(state: AppState?): List<AndroidDeviceShareRow>? =
+    deviceAccessRows(state, "car_share_list")?.map { row ->
+        AndroidDeviceShareRow(row.text("id"), row.text("sharePhone"), row.text("shareUserId"),
+            row.text("shareName", "shareUserNickName", "nickName", "userName"),
+            row.text("positioning") in setOf("1", "true"), row.text("rideHistory") in setOf("1", "true"))
+    }
+
+internal fun androidDeviceNfcKeys(state: AppState?): List<AndroidDeviceNfcRow>? =
+    deviceAccessRows(state, "nfc_list")?.map { row ->
+        AndroidDeviceNfcRow(row.text("id"), row.text("nfcNo"), row.text("nfcName"), row.text("createDate"))
+    }
+
+internal fun androidDeviceMaskPhone(value: String): String {
+    val text = value.trim()
+    return if (text.matches(Regex("[0-9]{11}"))) text.take(3) + "****" + text.takeLast(4) else text
+}
+
+internal fun androidDeviceMeterModel(state: AppState?): String {
+    val vehicle = state?.vehicle ?: return ""
+    val home = state.responses["vehicle_home"]?.obj()
+    return (home?.text("vehicleType")?.takeIf { home.text("vinNo") == vehicle.vin && it.isNotBlank() }
+        ?: vehicle.raw.text("vehicleType")).filterNot(Char::isWhitespace).uppercase()
+}
+
+internal fun androidDeviceOwnedMeter(state: AppState?): Boolean = state?.vehicle?.let { vehicle ->
+    !vehicle.shared && vehicle.vin.isNotBlank() && state.accounts.any { it.id == vehicle.ownerAccountId && it.token.isNotBlank() && it.userid.isNotBlank() }
+} == true

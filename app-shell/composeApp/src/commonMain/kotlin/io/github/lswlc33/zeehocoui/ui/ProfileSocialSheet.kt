@@ -1,0 +1,516 @@
+package io.github.lswlc33.zeehocoui.profile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.text
+import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.ui.CouiBottomSheet
+import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Contacts
+import io.github.suqi8.coui.kmp.icon.extended.Delete
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
+import kotlinx.serialization.json.*
+import org.jetbrains.compose.resources.stringResource
+
+// Pure social projection. Keep requests, mutation and platform image loaders outside this file.
+internal data class ProfileSigninDay(val day: String, val date: String, val status: Int?)
+internal data class ProfileSigninMonth(
+    val signed: Int, val gift: Int, val supplement: Int, val missed: Int, val points: Int,
+)
+internal data class ProfileSocialSnapshot(
+    val hasAccount: Boolean = false,
+    val available: Boolean = false,
+    val signCount: String = "—",
+    val signScore: String = "—",
+    val month: ProfileSigninMonth? = null,
+    val days: List<ProfileSigninDay> = emptyList(),
+    val green: String = "—",
+    val rows: List<JsonObject> = emptyList(),
+)
+
+internal fun isProfileSocialKind(kind: String): Boolean =
+    kind in setOf("signin", "green", "posts", "likes", "fans", "follows")
+
+/** Only successful replies in the current repository snapshot may enter the presentation. */
+internal fun profileSocialFromResponses(state: AppState, kind: String): ProfileSocialSnapshot {
+    val account = state.account ?: return ProfileSocialSnapshot()
+    fun source(id: String): JsonElement? {
+        val reply = state.responses[id]?.takeIf { it.ok && !it.auth } ?: return null
+        val root = reply.data?.takeUnless { it is JsonNull } ?: return null
+        val objectRoot = root as? JsonObject
+        val data = objectRoot?.get("data") as? JsonObject
+        // Explicit owner evidence must agree; person/post row IDs describe other people or posts.
+        if (listOfNotNull(objectRoot, data).any { layer ->
+            listOf("uid", "userId", "userid").any { key ->
+                layer[key]?.takeUnless { it is JsonNull }?.let { value ->
+                    (value as? JsonPrimitive)?.content != account.userid
+                } == true
+            }
+        }) return null
+        return data ?: root
+    }
+    return when (kind) {
+        "signin" -> {
+            val signin = source("signin_info") as? JsonObject
+            val count = source("signin_count") as? JsonObject
+            ProfileSocialSnapshot(
+                hasAccount = true,
+                available = signin?.text("integral", fallback = "—") != "—" && signin != null &&
+                    profileSigninMonth(signin) != null && count?.text("signCount", "count", fallback = "—") != "—" && count != null,
+                signCount = count?.text("signCount", "count", fallback = "—") ?: "—",
+                signScore = signin?.text("integral", fallback = "—") ?: "—",
+                month = profileSigninMonth(signin),
+                days = profileSigninDays(signin),
+            )
+        }
+        "green" -> {
+            val home = (source("vehicle_home") as? JsonObject)?.takeIf { value ->
+                state.vehicle != null && listOf("vin", "vinNo").all { key ->
+                    value.text(key).let { it.isBlank() || it == state.selectedVin }
+                }
+            }
+            val green = home?.text("greenContribution", "green", fallback = "—") ?: "—"
+            ProfileSocialSnapshot(hasAccount = true, available = green != "—", green = green)
+        }
+        else -> {
+            val id = when (kind) {
+                "posts" -> "mine_article"
+                "likes" -> "mine_like"
+                "fans" -> "mine_fans"
+                "follows" -> "mine_follows"
+                else -> return ProfileSocialSnapshot(hasAccount = true)
+            }
+            val data = source(id)
+            val first = profileSocialRows(kind, data)
+            val more = if (kind == "posts" && data != null) profileSocialRows(kind, source("mine_article_more")) else emptyList()
+            val seen = mutableSetOf<String>()
+            val rows = (first + more).filter { row ->
+                val key = row.text("tuuid", "uuid", "postId", "articleId", "fansId", "followerId", "id")
+                key.isBlank() || key == "—" || seen.add(key)
+            }
+            val feedRoot = data as? JsonObject
+            val likeRoot = feedRoot?.get("ps0004_02_002_VO") as? JsonObject
+            val available = data is JsonArray || listOf("list", "rows", "records", "data", "tzList").any { key ->
+                feedRoot?.get(key) is JsonArray || (kind == "likes" && likeRoot?.get(key) is JsonArray)
+            }
+            ProfileSocialSnapshot(hasAccount = true, available = available, rows = rows)
+        }
+    }
+}
+
+internal fun profileSocialRows(kind: String, data: JsonElement?): List<JsonObject> {
+    val root = data as? JsonObject
+    if (kind == "likes") {
+        val vo = root?.get("ps0004_02_002_VO") as? JsonObject
+        val rows = (vo?.get("tzList") as? JsonArray) ?: (vo?.get("list") as? JsonArray)
+        if (rows != null) return rows.mapNotNull { it as? JsonObject }
+    }
+    val rows = data as? JsonArray ?: listOf("list", "rows", "records", "data", "tzList")
+        .firstNotNullOfOrNull { root?.get(it) as? JsonArray }
+    return rows.orEmpty().mapNotNull { it as? JsonObject }
+}
+
+private fun JsonElement?.profileSocialInt(): Int? = (this as? JsonPrimitive)
+    ?.takeUnless { it.isString || it is JsonNull }?.doubleOrNull?.takeIf(Double::isFinite)?.toInt()
+
+internal fun profileSigninDays(root: JsonObject?): List<ProfileSigninDay> =
+    listOf("beforeSignDetailVos", "nowSignDetailVos", "afterSignDetailVos").flatMap { key ->
+        (root?.get(key) as? JsonArray).orEmpty().mapNotNull { item ->
+            val row = item as? JsonObject ?: return@mapNotNull null
+            val date = row.text("createDate").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            ProfileSigninDay(date.takeLast(2), date, row["signStatue"].profileSocialInt())
+        }
+    }
+
+/** A missing month is unknown; an explicitly returned empty month is zero records. */
+internal fun profileSigninMonth(root: JsonObject?): ProfileSigninMonth? {
+    val rows = root?.get("nowSignDetailVos") as? JsonArray ?: return null
+    var signed = 0
+    var gift = 0
+    var supplement = 0
+    var missed = 0
+    var points = 0
+    rows.mapNotNull { it as? JsonObject }.forEach { row ->
+        when (row["signStatue"].profileSocialInt()) {
+            0, 1 -> { signed++; gift++ }
+            2 -> missed++
+            3, 6 -> signed++
+            4 -> supplement++
+        }
+        row["integralScore"].profileSocialInt()?.takeIf { it > 0 }?.let { points += it }
+    }
+    return ProfileSigninMonth(signed, gift, supplement, missed, points)
+}
+
+internal fun profileSocialFlag(row: JsonObject, vararg keys: String): Boolean = keys.any { key ->
+    val value = row[key] as? JsonPrimitive
+    value?.content?.let { it.equals("true", ignoreCase = true) || it == "1" } == true
+}
+
+internal fun profileSocialPostText(row: JsonObject): String =
+    row.text("tcontent", "content", "postContent").replace(Regex("&&[A-Za-z]+&&"), "").trim()
+
+/** Retain only the original visible HTTP(S) image slots; the shared sheet never downloads them. */
+internal fun profileSocialPictures(row: JsonObject): List<String> {
+    val raw = row["pictureUrls"] ?: row["bpictures"]
+    val array = raw as? JsonArray ?: (raw as? JsonPrimitive)?.takeIf { it.isString }?.content?.let {
+        runCatching { Json.parseToJsonElement(it) as? JsonArray }.getOrNull()
+    }
+    val pictures = array.orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { picture ->
+        val show = picture["show"] as? JsonPrimitive
+        val hidden = show?.content?.equals("false", ignoreCase = true) == true ||
+            show?.takeUnless { it.isString }?.doubleOrNull?.toInt() == 0
+        picture.text("url").trim().takeIf { !hidden && it.profileSocialHttpUrl() }
+    }
+    return pictures.ifEmpty { listOfNotNull(row.text("coverPictureUrl").trim().takeIf { it.profileSocialHttpUrl() }) }
+}
+
+private fun String.profileSocialHttpUrl(): Boolean = startsWith("https://") || startsWith("http://")
+
+// Shared UI: Android CouiSocialSheet card/section order, dimensions and row presentation.
+/** Embed in the profile page's overlays slot. Dismiss removes it only after the sheet exit. */
+@Composable
+public fun SharedProfileSocialSheet(
+    state: AppState,
+    kind: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val identity = listOf(state.currentAccountId, state.selectedVin, state.selectedVehicleAccountId,
+        state.accountEpoch, state.vehicleEpoch, kind)
+    key(identity) {
+        var shown by remember { mutableStateOf(true) }
+        val snapshot = remember(state, kind) { profileSocialFromResponses(state, kind) }
+        val feed = kind in setOf("posts", "likes", "fans", "follows")
+        val title = when (kind) {
+            "signin" -> Res.string.profile_social_signin
+            "green" -> Res.string.profile_social_green
+            "posts" -> Res.string.profile_social_posts
+            "likes" -> Res.string.profile_social_likes
+            "fans" -> Res.string.profile_social_fans
+            else -> Res.string.profile_social_follows
+        }
+        val subtitle = when {
+            !snapshot.hasAccount -> stringResource(Res.string.profile_social_no_account)
+            !snapshot.available -> stringResource(Res.string.profile_social_missing)
+            feed && snapshot.rows.isNotEmpty() -> stringResource(Res.string.profile_social_row_count, snapshot.rows.size)
+            else -> stringResource(Res.string.profile_social_readonly)
+        }
+        CouiBottomSheet(
+            show = shown,
+            onDismiss = { shown = false },
+            modifier = modifier,
+            title = stringResource(title),
+            subtitle = subtitle,
+            heightFraction = if (feed) 0.85f else null,
+            scrollContent = !feed,
+            onDismissFinished = onDismiss,
+        ) {
+            when {
+                !snapshot.hasAccount -> Text(stringResource(Res.string.profile_social_no_account),
+                    Modifier.fillMaxWidth().padding(20.dp), style = COUITheme.textStyles.bodyM)
+                kind == "signin" -> ProfileSigninSection(snapshot)
+                kind == "green" -> ProfileGreenSection(snapshot)
+                else -> ProfileSocialFeed(state, kind, snapshot)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileSigninSection(snapshot: ProfileSocialSnapshot) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 560.dp).padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            CardListGroup {
+                item { BasicComponent(title = stringResource(Res.string.profile_social_signin_streak),
+                    summary = snapshot.signCount + " " + stringResource(Res.string.profile_social_unit_day)) }
+                item { BasicComponent(title = stringResource(Res.string.profile_social_signin_score),
+                    summary = snapshot.signScore + " " + stringResource(Res.string.profile_social_unit_point)) }
+            }
+        }
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(Res.string.profile_social_signin_month), style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_signed_days), snapshot.month?.signed,
+                        stringResource(Res.string.profile_social_unit_day), Modifier.weight(1f))
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_gift_days), snapshot.month?.gift,
+                        stringResource(Res.string.profile_social_unit_day), Modifier.weight(1f))
+                    ProfileSigninStat(stringResource(Res.string.profile_social_signin_month_points), snapshot.month?.points,
+                        stringResource(Res.string.profile_social_unit_point), Modifier.weight(1f))
+                }
+                snapshot.month?.takeIf { it.supplement > 0 || it.missed > 0 }?.let { month ->
+                    Text(stringResource(Res.string.profile_social_signin_extra_days, month.supplement, month.missed),
+                        style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+                }
+            }
+        }
+        if (snapshot.days.isEmpty()) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                Text(stringResource(Res.string.profile_social_signin_empty), Modifier.fillMaxWidth().padding(16.dp),
+                    style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+            }
+        } else ProfileSigninCalendar(snapshot.days)
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(Res.string.profile_social_signin_legend), style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ProfileSigninLegend(3, stringResource(Res.string.profile_social_legend_signed))
+                    ProfileSigninLegend(0, stringResource(Res.string.profile_social_legend_gift))
+                    ProfileSigninLegend(4, stringResource(Res.string.profile_social_legend_supplement))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ProfileSigninLegend(2, stringResource(Res.string.profile_social_legend_missed))
+                    ProfileSigninLegend(null, stringResource(Res.string.profile_social_legend_unknown))
+                }
+            }
+        }
+        ProfileSocialHint(stringResource(Res.string.profile_social_signin_unavailable))
+    }
+}
+
+@Composable
+private fun ProfileSigninStat(label: String, value: Int?, unit: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text((value?.toString() ?: "—") + " " + unit, style = COUITheme.textStyles.headlineXS, maxLines = 1)
+        Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+    }
+}
+
+@Composable
+private fun profileSigninTone(status: Int?): Color = when (status) {
+    3 -> COUITheme.colorScheme.containerThemeHalftone
+    0, 1 -> COUITheme.colorScheme.secondaryContainer
+    2, 4 -> COUITheme.colorScheme.container8
+    else -> COUITheme.colorScheme.surface
+}
+
+private fun profileSigninMark(status: Int?): String = when (status) {
+    3 -> "✓"
+    0, 1 -> "☆"
+    4 -> "+"
+    2 -> "−"
+    else -> "?"
+}
+
+@Composable
+private fun profileSigninLabel(status: Int?): String = stringResource(when (status) {
+    3 -> Res.string.profile_social_legend_signed
+    0, 1 -> Res.string.profile_social_legend_gift
+    4 -> Res.string.profile_social_legend_supplement
+    2 -> Res.string.profile_social_legend_missed
+    else -> Res.string.profile_social_legend_unknown
+})
+
+@Composable
+private fun ProfileSigninCalendar(days: List<ProfileSigninDay>) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            days.chunked(7).forEach { week ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    week.forEach { day ->
+                        val description = day.date + ": " + profileSigninLabel(day.status)
+                        Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp))
+                            .background(profileSigninTone(day.status)).semantics { contentDescription = description },
+                            contentAlignment = Alignment.Center) {
+                            Text(day.day, style = COUITheme.textStyles.bodyS,
+                                color = if (day.status != null && day.status in 0..4) COUITheme.colorScheme.labelPrimary
+                                    else COUITheme.colorScheme.labelSecondary)
+                            Text(profileSigninMark(day.status), Modifier.align(Alignment.TopEnd).padding(end = 2.dp),
+                                style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                        }
+                    }
+                    repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Text(stringResource(Res.string.profile_social_signin_hint), style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelTertiary)
+        }
+    }
+}
+
+@Composable
+private fun ProfileSigninLegend(status: Int?, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(profileSigninTone(status)))
+        Text(profileSigninMark(status) + " " + label, style = COUITheme.textStyles.bodyXS,
+            color = COUITheme.colorScheme.labelSecondary)
+    }
+}
+
+@Composable
+private fun ProfileGreenSection(snapshot: ProfileSocialSnapshot) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(horizontal = 12.dp).padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(snapshot.green, style = COUITheme.textStyles.displayS, maxLines = 1)
+                    Text(stringResource(Res.string.profile_social_unit_kg), Modifier.padding(bottom = 6.dp),
+                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                }
+                Text(stringResource(Res.string.profile_social_green), style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary)
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Text(stringResource(Res.string.profile_social_green_note),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+        }
+        if (!snapshot.available) ProfileSocialHint(stringResource(Res.string.profile_social_missing))
+    }
+}
+
+@Composable
+private fun ProfileSocialFeed(state: AppState, kind: String, snapshot: ProfileSocialSnapshot) {
+    val rows = snapshot.rows
+    val listState = rememberLazyListState()
+    LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+        if (rows.isEmpty()) item(key = "empty") {
+            Text(stringResource(Res.string.profile_social_no_data), Modifier.fillMaxWidth().padding(20.dp),
+                style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+        } else {
+            if (kind == "likes") item(key = "account") { ProfileSocialAccountCard(state) }
+            itemsIndexed(rows, key = { index, _ -> "social_row:" + index }) { index, row ->
+                ProfileSocialFeedRow(index, rows.size) {
+                    if (kind == "posts" || kind == "likes") ProfileSocialPostRow(row, kind == "posts")
+                    else ProfileSocialPersonRow(row)
+                }
+            }
+        }
+        item(key = "unavailable") {
+            ProfileSocialHint(stringResource(if (kind == "posts" || kind == "likes")
+                Res.string.profile_social_posts_unavailable else Res.string.profile_social_people_unavailable))
+        }
+    }
+}
+
+@Composable
+private fun ProfileSocialFeedRow(index: Int, count: Int, content: @Composable () -> Unit) {
+    val colors = CardDefaults.defaultColors()
+    val top = if (index == 0) CardDefaults.CornerRadius else 0.dp
+    val bottom = if (index == count - 1) CardDefaults.CornerRadius else 0.dp
+    CompositionLocalProvider(LocalCardListPosition provides cardListPositionOf(index, count),
+        LocalContentColor provides colors.contentColor) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            .semantics(mergeDescendants = false) { isTraversalGroup = true }
+            .squircleSurface(color = colors.color, topStart = top, topEnd = top, bottomEnd = bottom,
+                bottomStart = bottom, weight = COUIRoundCorner.Normal.Weight)) { content() }
+    }
+}
+
+@Composable
+private fun ProfileSocialPersonRow(row: JsonObject) {
+    val nick = row.text("nickName", "memoName", "name", fallback = stringResource(Res.string.profile_social_no_data))
+    val memo = row.text("memoName").trim()
+    val signature = row.text("signature", "signContent").trim()
+    val level = row.text("level").trim()
+    val time = row.text("createDate", "followTime", "createTime", "gmtCreate").trim()
+    val summary = when {
+        signature.isNotBlank() && signature != "—" -> signature
+        memo.isNotBlank() && memo != nick -> stringResource(Res.string.profile_social_person_memo, memo)
+        time.isNotBlank() && time != "—" -> stringResource(Res.string.profile_social_follow_time, time)
+        level.isNotBlank() && level != "—" -> stringResource(Res.string.profile_social_level_value, level)
+        else -> null
+    }
+    BasicComponent(title = nick, summary = summary, startAction = { ProfileSocialAvatar(44.dp) }, endActions = {
+        val label = when {
+            profileSocialFlag(row, "mutual", "bothFollow", "isMutualFollow") -> Res.string.profile_social_mutual_follow
+            profileSocialFlag(row, "isFollow", "followStatus", "followed") -> Res.string.profile_social_followed
+            row.text("salesConsultantFlag") == "1" -> Res.string.profile_social_official
+            else -> null
+        }
+        if (label != null) TagView(text = stringResource(label), modifier = Modifier.padding(start = 8.dp))
+    })
+}
+
+@Composable
+private fun ProfileSocialPostRow(row: JsonObject, deletable: Boolean) {
+    val pictures = profileSocialPictures(row)
+    val text = profileSocialPostText(row)
+    val title = row.text("ttitle", "title", "postTitle").takeUnless { it == "—" }.orEmpty()
+    val time = row.text("showDate", "publishDate", "createDate", "date").takeUnless { it == "—" }.orEmpty()
+    BasicComponent(startAction = { ProfileSocialAvatar(40.dp) }, endActions = {
+        if (deletable) IconButton(onClick = {}, enabled = false) {
+            Icon(COUIIcons.Delete, stringResource(Res.string.profile_social_delete_unavailable), Modifier.size(20.dp),
+                tint = COUITheme.colorScheme.labelSecondary)
+        }
+    }, content = {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (title.isNotBlank() && title != text) Text(title, style = COUITheme.textStyles.bodyM,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (text.isNotBlank()) Text(text, style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (pictures.isNotEmpty()) {
+                LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(pictures, key = { index, _ -> "image:" + index }) { index, _ ->
+                        val description = stringResource(Res.string.profile_social_image_unavailable, index + 1, pictures.size)
+                        Box(Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)).background(COUITheme.colorScheme.container8)
+                            .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+                            Icon(COUIIcons.Contacts, null, Modifier.size(20.dp), tint = COUITheme.colorScheme.labelTertiary)
+                        }
+                    }
+                }
+            }
+            if (time.isNotBlank()) Text(time, style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelTertiary, maxLines = 1)
+        }
+    })
+}
+
+@Composable
+private fun ProfileSocialAvatar(size: Dp) {
+    val description = stringResource(Res.string.profile_social_avatar_unavailable)
+    Box(Modifier.size(size).clip(CircleShape).background(COUITheme.colorScheme.container8)
+        .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+        Icon(COUIIcons.Contacts, null, Modifier.size(size / 2.4f), tint = COUITheme.colorScheme.labelSecondary)
+    }
+}
+
+@Composable
+private fun ProfileSocialAccountCard(state: AppState) {
+    val user = profileModelFromResponses(state, "").user ?: return
+    if (user.nickname.isBlank() && user.avatarUrl.isBlank()) return
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        CardListGroup {
+            item { BasicComponent(title = user.nickname.ifBlank { stringResource(Res.string.profile_social_profile) },
+                summary = user.signature.takeIf { it.isNotBlank() && it != "—" },
+                startAction = { ProfileSocialAvatar(44.dp) }) }
+        }
+    }
+}
+
+@Composable
+private fun ProfileSocialHint(text: String) {
+    Text(text, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+}

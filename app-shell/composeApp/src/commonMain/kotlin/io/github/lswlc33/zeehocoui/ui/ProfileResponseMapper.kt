@@ -70,6 +70,16 @@ public fun profileModelFromResponses(state: AppState, fallbackAccountLabel: Stri
             overspeed = extra("extremeSpeedNumber"),
         ),
         accounts = accounts,
+        vehicle = state.vehicle?.let { vehicle ->
+            ProfileVehicleModel(
+                name = vehicle.name,
+                model = home.text("vehicleType", "type", "typeName"),
+                vin = vehicle.vin,
+                cloudBoxVersion = (home["iotProperties"] as? JsonArray).orEmpty()
+                    .mapNotNull { it as? JsonObject }.firstOrNull { it.text("identify") == "TBOX_Firmware" }?.text("value").orEmpty(),
+                activationDate = home.text("activationDate"),
+            )
+        } ?: ProfileVehicleModel(),
     )
 }
 
@@ -97,7 +107,7 @@ private fun ownProfile(reply: AppReply?, expectedUid: String): JsonObject {
         layers += value
     }
     collect(root, 0)
-    if (layers.any { value -> listOf("uid", "userId", "userid", "id").any { key ->
+    if (layers.any { value -> listOf("uid", "userId", "userid").any { key ->
         value[key]?.takeUnless { it is JsonNull }?.let { field ->
             val scalar = field as? JsonPrimitive
             val uid = scalar?.takeIf { it.isString || it.doubleOrNull != null }?.content

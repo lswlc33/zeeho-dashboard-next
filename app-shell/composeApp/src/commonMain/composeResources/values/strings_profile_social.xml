@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_social_signin">Sign-ins</string>
+    <string name="profile_social_green">CO2 saved</string>
+    <string name="profile_social_posts">My posts</string>
+    <string name="profile_social_likes">My likes</string>
+    <string name="profile_social_fans">Followers</string>
+    <string name="profile_social_follows">Following</string>
+    <string name="profile_social_no_account">Add and select an account first</string>
+    <string name="profile_social_missing">Unavailable: no successful response for this detail</string>
+    <string name="profile_social_readonly">Read-only saved response</string>
+    <string name="profile_social_row_count">%1$d saved records</string>
+    <string name="profile_social_no_data">No data</string>
+    <string name="profile_social_signin_streak">Streak</string>
+    <string name="profile_social_signin_score">This sign-in</string>
+    <string name="profile_social_unit_day">d</string>
+    <string name="profile_social_unit_point">pt</string>
+    <string name="profile_social_unit_kg">kg</string>
+    <string name="profile_social_signin_month">This month</string>
+    <string name="profile_social_signin_signed_days">Signed</string>
+    <string name="profile_social_signin_gift_days">With box</string>
+    <string name="profile_social_signin_month_points">Points</string>
+    <string name="profile_social_signin_extra_days">%1$d to make up · %2$d missed</string>
+    <string name="profile_social_signin_empty">No sign-ins this month</string>
+    <string name="profile_social_signin_legend">Legend</string>
+    <string name="profile_social_legend_signed">Signed</string>
+    <string name="profile_social_legend_gift">Has box</string>
+    <string name="profile_social_legend_supplement">Make up</string>
+    <string name="profile_social_legend_missed">Missed</string>
+    <string name="profile_social_legend_unknown">Future/unknown</string>
+    <string name="profile_social_signin_hint">Sign in from the tasks panel (Tasks on the profile card).</string>
+    <string name="profile_social_signin_unavailable">Read-only saved response. Sign-in, make-up and refresh are unavailable here.</string>
+    <string name="profile_social_green_note">CO₂ savings are estimated from total riding distance.</string>
+    <string name="profile_social_person_memo">Note: %1$s</string>
+    <string name="profile_social_follow_time">Followed on %1$s</string>
+    <string name="profile_social_level_value">Level %1$s</string>
+    <string name="profile_social_mutual_follow">Mutual</string>
+    <string name="profile_social_followed">Following</string>
+    <string name="profile_social_official">Official</string>
+    <string name="profile_social_posts_unavailable">Saved records only. Refresh, loading more, deleting posts, remote images and image preview are unavailable.</string>
+    <string name="profile_social_people_unavailable">Saved records only. Refresh, loading more, follow actions and remote avatars are unavailable.</string>
+    <string name="profile_social_delete_unavailable">Delete this post (unavailable in read-only view)</string>
+    <string name="profile_social_image_unavailable">Post image %1$d of %2$d: image and preview unavailable</string>
+    <string name="profile_social_avatar_unavailable">Avatar unavailable in read-only view</string>
+    <string name="profile_social_profile">Account profile</string>
+</resources>

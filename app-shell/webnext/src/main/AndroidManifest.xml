@@ -21,7 +21,10 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- 后台实时轮询（前台服务） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 后台轮询不用 dataSync：Android 15 起该类型有约 6 小时累计配额，到点必须自停且
+         后台不能再起（真机实证：夜里与骑行窗口出现 30~240 分钟零采样）。改 specialUse
+         后无该配额，开机广播也能恢复。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 用户主动录制：GPS 关闭时只用 connectedDevice，不额外要求定位授权。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
@@ -162,14 +165,23 @@
             </intent-filter>
         </service>
 
-        <!-- 前台实时同步（60 秒），页面打开时启动；杀掉后由周期 Job 兜底。
+        <!-- 前台实时同步（30 秒一轮），页面打开时启动；杀掉后由周期 Job 与精确闹钟兜底。
              stopWithTask=false：这个服务不服务任何页面任务，用户从最近任务划掉 App 时
-             不该顺带把它一起收掉（force-stop 仍由系统强制，任何声明都挡不住）。 -->
+             不该顺带把它一起收掉（force-stop 仍由系统强制，任何声明都挡不住）。
+
+             foregroundServiceType 用 specialUse 而不是 dataSync（2026-12-05 用户报采样缺块）：
+             Android 15 对 dataSync 有约 6 小时累计配额，到点回调 onTimeout 后**后台不能再起**，
+             只能等用户把 App 切前台；实测夜里与骑行中因此出现成小时零采样。
+             specialUse 无该配额，也不受「开机不许拉起 dataSync」限制。 -->
         <service
             android:name=".MonitorService"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
-            android:stopWithTask="false" />
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="用户开启的后台车辆状态与电量采样（周期轮询、无界面、随时可关）" />
+        </service>
 
         <!-- 只由用户主动开始；无开机恢复或对外命令入口。
              后端按 GPS 开关选择类型位，GPS 关闭时只使用 connectedDevice。 -->

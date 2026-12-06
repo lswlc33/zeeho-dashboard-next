@@ -105,6 +105,10 @@ final class InductiveKeyManager implements AutoCloseable {
     private String renewReason = "";
     private long lastRenewAttempt;
     private static final long AUTH_WINDOW_MS = 5 * 60_000L, RENEW_AFTER_MS = 4 * 60_000L;
+    // 维护性复查（每秒 checkSession、每帧授权、续期回执）只认“持续失权”：单次瞬时抖动只丢帧并等下一轮，
+    // 不终结整条订阅。否则一次身份读取抖动或续期窗口边界就会让仪表永久停机。
+    private static final long VERIFY_GRACE_MS = 3_000L;
+    private volatile long unverifiedAt;
     private volatile InductiveKeyCloud cloud;
     private InductiveKeyBleClient ble;
     private volatile InductiveVehicle vehicle;
@@ -293,7 +297,7 @@ final class InductiveKeyManager implements AutoCloseable {
     /** 续只读凭据不改变 operation：GATT 的 active 闭包捕获着连接票据，变代会静默拒收后续通知。 */
     void renewReadOnly() {
         if (!userEntry || !readOnly || renewing || busy) return;
-        if (!authorized()) { fail(authorizationFailure()); return; }
+        if (!authorized()) { renewReason = authorizationFailure(); publish(); return; }
         long now = SystemClock.elapsedRealtime();
         if (now - authorizedAt < RENEW_AFTER_MS || (lastRenewAttempt > 0 && now - lastRenewAttempt < 15_000L)) return;
         final long ticket = operation.get(), renewId = renewal.incrementAndGet();
@@ -316,9 +320,9 @@ final class InductiveKeyManager implements AutoCloseable {
                 actor.post(() -> {
                     if (!currentRenewal(ticket, renewId)) return;
                     renewing = false;
-                    if (!same) { fail("renew_material_changed"); return; }
+                    if (!same) { renewReason = "renew_material_changed"; publish(); return; }
                     // 响应跨越五分钟或身份撤权时不能复活旧认证；只延长仍属于同一只读链路的授权。
-                    if (!authorized()) { fail(authorizationFailure()); return; }
+                    if (!authorized()) { renewReason = authorizationFailure(); publish(); return; }
                     authorizedAt = SystemClock.elapsedRealtime(); readAuthorizedUntil = authorizedAt + AUTH_WINDOW_MS; renewReason = ""; publish();
                 });
             } catch (Exception invalid) { renewalFailure(ticket, renewId, false,
@@ -341,8 +345,7 @@ final class InductiveKeyManager implements AutoCloseable {
             renewing = false;
             if (auth) {
                 ready = false; NativeStore.setVehicleAuthFailed(context, session, true); fail(failure);
-            } else if ("renew_material_changed".equals(failure)) fail(failure);
-            else if (!authorized()) fail(authorizationFailure());
+            } else if (!authorized()) { renewReason = authorizationFailure(); publish(); }
             else { renewReason = failure; publish(); }
         });
     }
@@ -487,7 +490,10 @@ final class InductiveKeyManager implements AutoCloseable {
                         boolean periodFrame = frame.command == InductiveKeyCodec.PERIOD_RESULT && telemetryRunning;
                         boolean dashFrame = frame.command == DASH_RESULT && dashRequested;
                         if (authenticated && (periodFrame || dashFrame)) {
-                            if (!authorized()) { fail("refresh_required"); return; }
+                            // 单帧授权复查失败只丢这一帧：续期窗口边界上 authorized() 会短暂为假，
+                            // 之前直接 fail 会让仪表在收到灯效数据后几秒内永久断开。持续失权交给 checkSession 收敛。
+                            if (!authorized()) { lapsedPersistently("refresh_required"); return; }
+                            verifiedNow();
                             JSONObject decoded = InductiveKeyTelemetry.decode(frame.command, frame.payload);
                             JSONObject metrics = decoded.optJSONObject("telemetry"), raw = decoded.optJSONObject("fields");
                             if (raw == null || raw.has("error") || metrics == null || metrics.length() == 0) {
@@ -1192,11 +1198,24 @@ final class InductiveKeyManager implements AutoCloseable {
     }
 
     void checkSession() {
-        if (!active()) { fail("stale_session"); return; }
-        if (NativeStore.vehicleAuthFailed(context, session)) { fail("cloud_auth_expired"); return; }
-        if (ble != null && !authorized()) { fail("refresh_required"); return; }
+        if (!active()) { lapsedPersistently("stale_session"); return; }
+        if (NativeStore.vehicleAuthFailed(context, session)) { verifiedNow(); fail("cloud_auth_expired"); return; }
+        if (ble != null && !authorized()) { lapsedPersistently("refresh_required"); return; }
+        verifiedNow();
         publish();
     }
+
+    /** 记录失权起点；只有持续超过宽限才终结，返回 true 表示已经上报失败。 */
+    private boolean lapsedPersistently(String failure) {
+        long now = SystemClock.elapsedRealtime();
+        if (unverifiedAt == 0L) { unverifiedAt = now; return false; }
+        if (now - unverifiedAt < VERIFY_GRACE_MS) return false;
+        unverifiedAt = 0L;
+        fail(failure);
+        return true;
+    }
+
+    private void verifiedNow() { unverifiedAt = 0L; }
 
     private void request(long ticket, int command, byte[] payload, int expected, long timeout,
             Consumer<InductiveKeyCodec.Frame> next) {

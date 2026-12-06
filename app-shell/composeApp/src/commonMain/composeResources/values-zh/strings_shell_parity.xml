@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shell_messages">消息通知</string>
+    <string name="shell_action_unavailable">当前平台尚未接通此操作。</string>
+    <string name="shell_feature_title">功能</string>
+    <string name="shell_feature_unavailable">当前版本尚未提供此页面。</string>
+</resources>

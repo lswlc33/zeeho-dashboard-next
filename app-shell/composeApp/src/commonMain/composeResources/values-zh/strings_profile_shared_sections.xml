@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_shared_battery">电池信息</string>
+    <string name="profile_shared_vehicle">车辆属性</string>
+    <string name="profile_shared_model">车型</string>
+    <string name="profile_shared_vin">VIN</string>
+    <string name="profile_shared_cloud_box">云盒版本</string>
+    <string name="profile_shared_activated">激活日期</string>
+    <string name="profile_shared_unavailable">暂无</string>
+    <string name="profile_shared_background">后台任务</string>
+    <string name="profile_shared_background_summary">后台保护 · 每日任务 · 消息通知</string>
+    <string name="profile_shared_guard">后台保护指引</string>
+    <string name="profile_shared_daily_tasks">每日任务设置</string>
+    <string name="profile_shared_notifications">消息通知设置</string>
+    <string name="profile_shared_unknown">未知</string>
+    <string name="profile_shared_guard_unknown">未确认</string>
+    <string name="profile_shared_off">未开启</string>
+    <string name="profile_shared_stopped">未运行</string>
+    <string name="profile_shared_running">运行中</string>
+    <string name="profile_shared_scheduled">已排程</string>
+    <string name="profile_shared_unset">未设置</string>
+    <string name="profile_shared_enabled">已开启</string>
+    <string name="profile_shared_blocked">通知未授权</string>
+    <string name="profile_shared_protections">可检测保护项 %1$d/%2$d</string>
+    <string name="profile_shared_protections_unknown">可检测保护项 %1$d/%2$d，%3$d 项待核实</string>
+    <string name="profile_shared_time_separator">、</string>
+    <string name="profile_shared_random_time">%1$s 前后 %2$d 分钟</string>
+    <string name="profile_shared_no_task_accounts">暂无参与签到或任务的账号</string>
+    <string name="profile_shared_task_presets">预设时间 %1$s\n暂无参与签到或任务的账号</string>
+    <string name="profile_shared_sign_schedule">每日签到：%1$s</string>
+    <string name="profile_shared_task_schedule">每日任务：%1$s</string>
+    <string name="profile_shared_notification_count">已开启 %1$d 项通知，共 %2$d 项</string>
+    <string name="profile_shared_notification_partial">已确认开启 %1$d/%2$d 项通知，%3$d 项待核实</string>
+    <string name="profile_shared_updates">应用更新</string>
+    <string name="profile_shared_current_version">当前版本</string>
+    <string name="profile_shared_update_source">下载来源</string>
+    <string name="profile_shared_check_update">检查更新</string>
+    <string name="profile_shared_checking_update">正在检查…</string>
+    <string name="profile_shared_signed_out">未登录</string>
+</resources>

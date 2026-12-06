@@ -57,6 +57,11 @@ public final class AlarmReceiver extends BroadcastReceiver {
                 case ACTION_WIDGET_TICK:
                     onWidgetTick(app);
                     break;
+                // 采样补采唤醒（来自 MonitorAlarm 的 setExactAndAllowWhileIdle），
+                // 到点只踢一轮轮询，不在广播里直接打网络。
+                case MonitorAlarm.ACTION_MONITOR_TICK:
+                    onMonitorTick(app);
+                    break;
                 case Intent.ACTION_BOOT_COMPLETED:
                 case Intent.ACTION_LOCKED_BOOT_COMPLETED:
                 case Intent.ACTION_MY_PACKAGE_REPLACED:
@@ -122,6 +127,23 @@ public final class AlarmReceiver extends BroadcastReceiver {
         journal(c, "小组件唤醒", "checked", "info", "channel=widget");
     }
 
+    /**
+     * 采样唤醒：只踢一轮监控轮询（服务没在跑就把它拉起来）。
+     *
+     * 不在这里顺手做 {@link AutoTaskScheduler#ensure} 或刷小组件：这条通道一天会被叫醒
+     * 几百次（充电 150 秒 / 开机 60 秒），任何额外副作用都会把"补一条采样"变成一次
+     * 任务裁决 + 一次列表重绘，得不偿失。
+     */
+    private static void onMonitorTick(Context c) {
+        journalMonitor(c, "采样唤醒", "fired", "info", "channel=exactAlarm");
+        try {
+            MonitorService.tickNow(c);
+        } catch (RuntimeException e) {
+            // 广播里不能抛：抛出去系统记一次 crash，还可能把应用冷冻。
+            Log.w(TAG, "monitor tick failed", e);
+        }
+    }
+
     /** 唤醒后恢复调度，并刷新监控和小组件。 */
     private static void onWake(Context c, String reason) {
         AutoTaskScheduler.ensure(c);
@@ -134,6 +156,14 @@ public final class AlarmReceiver extends BroadcastReceiver {
         } catch (RuntimeException ignored) {
         }
         journal(c, "唤醒", "woke", "info", "reason=" + reason);
+    }
+
+    /** 采样链的账本用 monitor 类：它的保留优先级高于网络行，见 AppLog.Row.rank。 */
+    private static void journalMonitor(Context c, String title, String phase, String level, String detail) {
+        try {
+            AppLog.event(AppLog.application(c, "alarm-receiver"), "monitor", title, phase, level, detail);
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private static void journal(Context c, String title, String phase, String level, String detail) {

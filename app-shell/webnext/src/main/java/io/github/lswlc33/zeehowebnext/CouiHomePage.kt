@@ -461,6 +461,69 @@ fun CouiHomePage(
         signal = homeText(home, "signalLevel", "signal").takeIf { it.isNotBlank() },
         syncedAt = receivedAt?.let { stringResource(R.string.home_synced_at, DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))) },
     )
+    val frontReading = tireRow("front")?.let { HomeTireReading(it.pressure, it.temp, it.level in listOf("warn", "bad")) }
+    val rearReading = tireRow("rear")?.let { HomeTireReading(it.pressure, it.temp, it.level in listOf("warn", "bad")) }
+    val geometryCharging = if (charging) {
+        val eta = remember(chargeLedger, state.updatedAt) { chargeLedger.current?.let { chargeEta(it.points) } }
+        val charged = chargedForMinutes?.let { homeDuration(it) }
+        HomeChargingModel(
+            title = (preview?.eta ?: eta?.atMs)?.let { stringResource(R.string.home_charge_eta_sub, chargeClock(it)) }
+                ?: stringResource(R.string.home_charging),
+            subtitle = charged?.let { stringResource(R.string.home_charge_charging_sub, it) }
+                ?: stringResource(R.string.home_charge_charging_sub_plain),
+            powerW = chargePowerW, temperatureC = batteryTemp, currentA = chargeCurrentA,
+        )
+    } else null
+    val geometryUpdated = preview?.updatedAt ?: homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
+    val geometryFooter = buildList {
+        add("V" + BuildConfig.VERSION_NAME)
+        geometryUpdated?.let { add(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) + " " + stringResource(R.string.home_updated)) }
+    }.joinToString("  ·  ")
+    val geometryDashboard = HomeDashboardModel(
+        vehicle = sharedHome.copy(
+            todayMileageKm = homeNumber(ride, "rideMileageDay") ?: homeNumber(home, "rideMileageDay", "todayMile", "todayKm"),
+            monthMileageKm = homeNumber(home, "rideMileageMonth") ?: homeNumber(home, "monthMile", "monthKm"),
+            monthRideMinutes = homeNumber(home, "ridingTimeMonthUnitMinute") ?: homeNumber(home, "monthMinutes", "rideMinutes")
+                ?: homeNumber(ride, "ridingTimeMonthUnitMinute"),
+            averageSpeed = homeNumber(home, "avgVelocityMonth") ?: homeNumber(home, "avgSpeed"),
+            rideDays = homeRideDays(ride).map { HomeRideDay(it.first, it.second) },
+        ),
+        vehicleName = vehicleName, hideSeatStatus = seatVisibility.hidesStatus, hideSeatAction = seatVisibility.hidesOpenAction,
+        anomalyLabel = if (anomalyItems.isNotEmpty() && preview == null) stringResource(R.string.chf_anomaly_status) else null,
+        frontTire = frontReading, rearTire = rearReading, charging = geometryCharging,
+        locationTitle = locationTitle, locationText = locationText, nearbyPresent = nearbyPresent,
+        locationMeta = if (locationVisibility.shown) listOfNotNull(
+            homeText(home.optJSONObject("location") ?: home, "locationTime", "time", "gpsTime")
+                .takeIf { it.isNotBlank() }?.let { raw ->
+                    val short = raw.substringAfterLast(' ').ifBlank { raw }
+                    stringResource(R.string.chf_location_updated, short)
+                },
+            homeNumber(home.optJSONObject("location") ?: home, "altitude")
+                ?.let { stringResource(R.string.home_altitude, kotlin.math.round(it).toInt()) },
+        ).joinToString(" · ").takeIf { it.isNotBlank() } else null,
+        footer = geometryFooter,
+    )
+    val geometryHeroStageHeight = CouiHomeLayoutPolicy.hero(frontReading != null || rearReading != null, LocalDensity.current.fontScale).stageHeight.dp + 4.dp
+    val geometryActions = HomeDashboardActions(
+        onPrimaryMetric = {
+            heroMetric = CouiHomeInteractionPolicy.nextMetric(heroMetric)
+            preferences.edit().putString("hero_metric", heroMetric).apply()
+        },
+        onAnomaly = { alertSheet = true },
+        onHorn = if (!readOnly && hornCommand.allowed) ({ confirm(hornCommand) }) else null,
+        onLoudHorn = if (!readOnly && loudCommand.allowed) ({ confirm(loudCommand) }) else null,
+        onLock = if (!readOnly && lockCommand.allowed) ({ confirm(lockCommand) }) else null,
+        onSeat = if (!readOnly && seatCommand.allowed) ({ confirm(seatCommand) }) else null,
+        onLocation = if (readOnly) null else ({ if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() }),
+        onRide = if (readOnly) null else ({ onOpen("ride") }),
+        onCharging = if (readOnly) null else ({ chargeSheet = true }),
+        onTire = if (readOnly) null else ({ onOpen("tire") }),
+        onFooter = if (!readOnly && state.vehicle != null && !state.demo) ({
+            val tapped = CouiHomeInteractionPolicy.versionTap(versionTaps, android.os.SystemClock.elapsedRealtime())
+            versionTaps = tapped.first
+            if (tapped.second) speedLimitRequest = homeIdentity(state)
+        }) else null,
+    )
     HomeSharedPage(
         platformPage = { chrome, listContent ->
             CouiPage(
@@ -841,7 +904,10 @@ fun CouiHomePage(
             }
         },
     ) {
-        if (readOnly) item(key = "preview_notice") { CouiPreviewNotice(previewMode) }
+        if (readOnly) item(key = "preview_notice") {
+            HomeDashboardPreviewNotice(stringResource(if (previewMode == CouiPreviewMode.FirstRun) R.string.coui_preview_no_account else R.string.coui_preview_no_vehicle),
+                surface = { cardModifier, content -> HomeSurfaceCard(cardModifier, content = content) })
+        }
         if (state.demo) item(key = "demo_label") {
             TagView(text = stringResource(R.string.coui_demo), modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
         }
@@ -967,198 +1033,89 @@ fun CouiHomePage(
                 }
             }
         } else {
-            item(key = "vehicle_hero") {
-                val front = tireRow("front")
-                val rear = tireRow("rear")
-                val fontScale = LocalDensity.current.fontScale
-                val heroLayout = CouiHomeLayoutPolicy.hero(front != null || rear != null, fontScale)
-                HomeVehicleHeroCard(
-                    model = sharedHome,
-                    modifier = Modifier.lockHorizontalPagerWhileTouched(onHeroPagerTouchLockChanged),
-                    hideSeatStatus = seatVisibility.hidesStatus,
-                    anomalyLabel = if (anomalyItems.isNotEmpty() && preview == null) stringResource(R.string.chf_anomaly_status) else null,
-                    onAnomalyClick = { alertSheet = true },
-                    onPrimaryMetricClick = {
-                        heroMetric = CouiHomeInteractionPolicy.nextMetric(heroMetric)
-                        preferences.edit().putString("hero_metric", heroMetric).apply()
-                    },
-                    stageHeight = heroLayout.stageHeight.dp + 4.dp,
-                    readoutHeight = heroLayout.readoutHeight.dp,
-                    surface = { heroModifier, content -> Card(heroModifier, content) },
-                ) {
-                        BoxWithConstraints(
-                            // 三段行距各收 2dp：4dp 给车图，2dp 给状态胶囊，卡片外高不变。
-                            modifier = Modifier.fillMaxWidth().height(heroLayout.stageHeight.dp + 4.dp).clipToBounds(),
-                        ) {
-                            val artFraction = CouiHomeLayoutPolicy.heroArtWidthFraction(maxWidth.value, fontScale)
-                            // 车图独立定高并在展台底部对齐：素材或胎压晚到都不移动展台。
-                            Box(Modifier.align(Alignment.TopCenter).height(heroLayout.artHeight.dp + 4.dp)
-                                .fillMaxWidth(artFraction), contentAlignment = Alignment.Center) {
-                                val heroStyle = styleChoice
-                                val bitmap = image
-                                when {
-                                    preview != null -> androidx.compose.foundation.Image(
-                                        androidx.compose.ui.res.painterResource(R.drawable.widget_car_preview), vehicleName,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                    !styleResolved || imageLoading -> CompProgressIndicator(
-                                        type = CompProgressIndicatorType.LargeWithTextVertical,
-                                        text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f),
-                                    )
-                                    heroStyle != null && heroStyle.hasVisual -> CouiVehicleArtStage(
-                                        style = heroStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
-                                        contentDescription = vehicleName, showStatusOverlay = false,
-                                        framing = VehicleArtFraming.Hero,
-                                        doubleTapIdentity = identity, onDoubleTap = openGaugeFromArt,
-                                        retainedSession = LocalHomeVehicleViewerSession.current, active = active,
-                                    )
-                                    bitmap != null -> Box(Modifier.fillMaxSize().then(rememberVehicleArtDoubleTapModifier(
-                                        listOf(identity, fallbackImageUrl, bitmap), openGaugeFromArt,
-                                    ))) { VehicleArtBitmap(bitmap, vehicleName, VehicleArtFraming.Hero) }
-                                    else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
-                                        sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
-                                }
-                            }
-                            // 胎压独占预留带；无读数时不留空白，单轮时仍保留对应左右位置。
-                            // 原版胎压气泡是可点的：点开就是该轮的压力/温度历史曲线。
-                            // 这里两个气泡都进同一个「胎压监测」页（页面里按前后轮分组看）。
-                            val openTire: (() -> Unit)? = if (readOnly) null else ({ onOpen("tire") })
-                            if (front != null) TireBubble(front, Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp), openTire)
-                            if (rear != null) TireBubble(rear, Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp), openTire)
-                        }
-                }
-            }
-        }
-        if (topTip != null) item(key = "app_update_tip") { topTip() }
-        if (vehicleTheme != VEHICLE_THEME_NINEBOT && (account != null || preview != null) && vehicle != null) {
-            item(key = "vehicle_controls") {
-                HomeControlEntryRow(
-                    actions = buildList {
-                        add(HomeControlAction(stringResource(hornCommand.title), hornCommand.icon, !readOnly && hornCommand.allowed,
-                            { confirm(hornCommand) }, { confirm(loudCommand) }))
-                        add(HomeControlAction(stringResource(lockCommand.title), lockCommand.icon, !readOnly && lockCommand.allowed,
-                            { confirm(lockCommand) }))
-                        if (!seatVisibility.hidesOpenAction) add(HomeControlAction(stringResource(seatCommand.title), seatCommand.icon,
-                            !readOnly && seatCommand.allowed, { confirm(seatCommand) }))
-                    },
-                    surface = { controlModifier, content ->
+            HomeDashboardSections(
+                model = geometryDashboard, actions = geometryActions,
+                modifier = Modifier.lockHorizontalPagerWhileTouched(onHeroPagerTouchLockChanged),
+                heroStageHeight = geometryHeroStageHeight,
+                heroArt = {
+                    val heroStyle = styleChoice
+                    val bitmap = image
+                    when {
+                        preview != null -> HomeOriginalVehicleArtwork(contentDescription = vehicleName)
+                        !styleResolved || imageLoading -> CompProgressIndicator(
+                            type = CompProgressIndicatorType.LargeWithTextVertical,
+                            text = stringResource(R.string.home_loading_image), modifier = Modifier.fillMaxHeight(0.6f),
+                        )
+                        heroStyle != null && heroStyle.hasVisual -> CouiVehicleArtStage(
+                            style = heroStyle, vin = vehicle.vin, modifier = Modifier.fillMaxSize(),
+                            contentDescription = vehicleName, showStatusOverlay = false, framing = VehicleArtFraming.Hero,
+                            doubleTapIdentity = identity, onDoubleTap = openGaugeFromArt,
+                            retainedSession = LocalHomeVehicleViewerSession.current, active = active,
+                        )
+                        bitmap != null -> Box(Modifier.fillMaxSize().then(rememberVehicleArtDoubleTapModifier(
+                            listOf(identity, fallbackImageUrl, bitmap), openGaugeFromArt,
+                        ))) { VehicleArtBitmap(bitmap, vehicleName, VehicleArtFraming.Hero) }
+                        else -> EmptyState(title = stringResource(R.string.home_vehicle_image_unavailable),
+                            sizeType = EmptyStateSizeType.Small, modifier = Modifier.fillMaxHeight(0.5f))
+                    }
+                },
+                mapPreview = if (locationVisibility.shown && homeLatLng(home) != null) ({
+                    val latLng = homeLatLng(home).takeIf { locationVisibility.shown }
+                    if (latLng != null) BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        MapTiles(latitude = latLng.first, longitude = latLng.second, height = maxHeight,
+                            zoom = 18, dark = COUITheme.colorScheme.isDark)
+                        Icon(COUIIcons.Location, null, Modifier.size(26.dp), tint = COUITheme.colorScheme.primary)
+                    }
+                }) else null,
+                platform = HomeDashboardPlatformSlots(
+                    cardSurface = { cardModifier, content -> HomeSurfaceCard(cardModifier, content = content) },
+                    controlSurface = { controlModifier, content ->
                         Box(controlModifier.homeSurfaceBackground(RoundedCornerShape(18.dp), COUITheme.colorScheme.cardBackground),
                             contentAlignment = Alignment.Center) { content() }
                     },
-                )
-            }
-            if (!readOnly && externalDevices.telemetryDevice != null) item(key = "external_device") {
-                CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
-            }
-            // ---- 正在充电卡（原版 charge-card）：只在 chargeState == "1" 时出现 ----
-            // 用户要求的版式：算出预计充满时间时，标题只写「充电中」，
-            // 预计时间与已充时间一起放到下面那行描述里；算不出来就只留「充电中 · 已充时间 X」。
-            if (charging) item(key = "charging") {
-                val eta = remember(chargeLedger, state.updatedAt) {
-                    chargeLedger.current?.let { chargeEta(it.points) }
-                }
-                // 版式（用户指定）：算得出预计时间时，标题只放「预计 明天 01:34 充满」，
-                // 「充电中，已充时间 X」整句下沉为描述；算不出来时标题回到「充电中」。
-                val charged = chargedForMinutes?.let { homeDuration(it) }
-                val title = (preview?.eta ?: eta?.atMs)?.let { stringResource(R.string.home_charge_eta_sub, chargeClock(it)) }
-                    ?: stringResource(R.string.home_charging)
-                val subtitle = charged?.let { stringResource(R.string.home_charge_charging_sub, it) }
-                    ?: stringResource(R.string.home_charge_charging_sub_plain)
-                HomeChargingCard(
-                    title = title,
-                    subtitle = subtitle,
-                    powerW = chargePowerW,
-                    tempC = batteryTemp,
-                    currentA = chargeCurrentA,
-                    onClick = if (readOnly) null else ({ chargeSheet = true }),
-                )
-            }
-            // ---- 车辆位置 + 最近骑行：原版 .duo 双列卡 ----
-            item(key = "duo") {
-                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                val cardWidth = ((maxWidth - 12.dp) / 2).coerceAtLeast(0.dp)
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .height(CouiHomeLayoutPolicy.duoHeight(cardWidth.value, LocalDensity.current.fontScale).dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    HomeLocationCard(
-                        title = locationTitle, text = locationText, nearbyPresent = nearbyPresent,
-                        // 原版 .loc-meta 一行给「时间 更新 · 海拔 x m」。用户反馈海拔多出一行（换行），
-                        // 这里把时间压成「时分」再拼，保证整体只占一行；卡片内 meta 也改回单行。
-                        meta = listOfNotNull(
-                            homeText(home.optJSONObject("location") ?: home, "locationTime", "time", "gpsTime")
-                                .takeIf { it.isNotBlank() }?.let { raw ->
-                                    // 只保留最后一段（"11/24 14:59" -> "14:59"），避免过长换行。
-                                    val short = raw.substringAfterLast(' ').ifBlank { raw }
-                                    stringResource(R.string.chf_location_updated, short)
-                                },
-                            homeNumber(home.optJSONObject("location") ?: home, "altitude")
-                                ?.takeIf { locationVisibility.shown }?.let { stringResource(R.string.home_altitude, kotlin.math.round(it).toInt()) },
-                        ).joinToString(" · ").takeIf { it.isNotBlank() },
-                        latLng = homeLatLng(home).takeIf { locationVisibility.shown },
-                        modifier = Modifier.weight(1f),
-                        visibility = locationVisibility,
-                        // 原版未揭开时先显示位置；揭开后才能进入大地图。
-                        onClick = if (readOnly) null else ({ if (locationVisibility.shown) onOpen("big_map") else locationVisibility.toggle() }),
-                    )
-                    // 真实字段名：vehicle_home 给 rideMileageMonth / avgVelocityMonth，
-                    // ride_home 给 rideMileageDay / lastRideMileage / lastRidingTimeUnitMinute。
-                    // 之前用的是 todayMile/monthMile/avgSpeed 这类不存在的名字，所以四格全是「—」。
-                    HomeRideCard(
-                        todayKm = homeNumber(ride, "rideMileageDay") ?: homeNumber(home, "rideMileageDay", "todayMile", "todayKm"),
-                        monthKm = homeNumber(home, "rideMileageMonth") ?: homeNumber(home, "monthMile", "monthKm"),
-                        monthMinutes = homeNumber(home, "ridingTimeMonthUnitMinute")
-                            ?: homeNumber(home, "monthMinutes", "rideMinutes")
-                            ?: homeNumber(ride, "ridingTimeMonthUnitMinute"),
-                        avgSpeed = homeNumber(home, "avgVelocityMonth") ?: homeNumber(home, "avgSpeed"),
-                        // ride_month 的 mileages[]/ridingTimes[] 是按天的最近记录（原版 rm.days 来源）。
-                        days = homeRideDays(ride),
-                        modifier = Modifier.weight(1f),
-                        onClick = if (readOnly) null else ({ onOpen("ride") }),
-                    )
-                }
-                }
-            }
-            if (!readOnly && !charging && state.vehicle != null) item(key = "last_charge") {
-                CouiRecentChargeCard(repository, state, chargeLedger, onOpenHistory = { chargeHistorySheet = true })
-            }
-            // 页脚只显示版本和更新时间，刷新沿用顶栏入口。
-            item(key = "home_footer") {
-                val updated = preview?.updatedAt ?: homeReply?.receivedAt?.takeIf { it > 0 } ?: state.updatedAt.takeIf { it > 0 }
-                val footer = buildList {
-                    // 「演示模式」顶部已有 TagView，页脚不再重复写一次。
-                    add("V" + BuildConfig.VERSION_NAME)
-                    updated?.let { add(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) + " " + stringResource(R.string.home_updated)) }
-                }.joinToString("  ·  ")
-                Text(footer, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
-                    .clickable(enabled = !readOnly && state.vehicle != null && !state.demo) {
-                        val tapped = CouiHomeInteractionPolicy.versionTap(versionTaps, android.os.SystemClock.elapsedRealtime())
-                        versionTaps = tapped.first
-                        if (tapped.second) speedLimitRequest = homeIdentity(state)
-                    }.padding(vertical = 8.dp),
-                    style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            }
-            if (state.error.isNotBlank()) item(key = "home_error") {
-                val errorTitle = stringResource(R.string.home_error_title)
-                val errorPages = remember(errorTitle, state.error) { listOf(CardInstructionPage(title = errorTitle, summary = state.error)) }
-                CardInstructionPreference(
-                    errorPages,
-                    Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp).then(
-                        if (LocalRootWallpaper.current) Modifier.homeSurfaceBackground(
-                            RoundedCornerShape(io.github.suqi8.coui.kmp.preference.CardInstructionPreferenceDefaults.CornerRadius),
-                        ) else Modifier,
-                    ),
-                    colors = if (LocalRootWallpaper.current) {
-                        io.github.suqi8.coui.kmp.preference.CardInstructionPreferenceDefaults.cardInstructionPreferenceColors(
-                            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                        )
-                    } else io.github.suqi8.coui.kmp.preference.CardInstructionPreferenceDefaults.cardInstructionPreferenceColors(),
-                )
-            }
+                    compactSurface = { cardModifier, click, content -> HomeCardBox(cardModifier, click, content) },
+                    previewBackground = { it.homeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
+                    tireBackground = { it.homeSurfaceBackground(RoundedCornerShape(11.dp), COUITheme.colorScheme.container8) },
+                    privacyAction = {
+                        if (!readOnly) CouiMapPrivacyButton(visibility = locationVisibility, track = false,
+                            modifier = Modifier.size(24.dp), compact = true)
+                    },
+                    afterHero = { if (topTip != null) item(key = "app_update_tip") { topTip() } },
+                    afterControls = {
+                        if (!readOnly && externalDevices.telemetryDevice != null) item(key = "external_device") {
+                            CouiExternalTelemetryCard(externalDevices, onClick = { onOpen("external_devices") },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
+                        }
+                    },
+                    afterDuo = {
+                        if (!readOnly && !charging && state.vehicle != null) item(key = "last_charge") {
+                            CouiRecentChargeCard(repository, state, chargeLedger, onOpenHistory = { chargeHistorySheet = true })
+                        }
+                    },
+                    afterFooter = {
+                        if (state.error.isNotBlank()) item(key = "home_error") {
+                            val errorTitle = stringResource(R.string.home_error_title)
+                            val errorPages = remember(errorTitle, state.error) { listOf(CardInstructionPage(title = errorTitle, summary = state.error)) }
+                            CardInstructionPreference(
+                                errorPages,
+                                Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp).then(
+                                    if (LocalRootWallpaper.current) Modifier.homeSurfaceBackground(
+                                        RoundedCornerShape(io.github.suqi8.coui.kmp.preference.CardInstructionPreferenceDefaults.CornerRadius),
+                                    ) else Modifier,
+                                ),
+                                colors = if (LocalRootWallpaper.current) {
+                                    io.github.suqi8.coui.kmp.preference.CardInstructionPreferenceDefaults.cardInstructionPreferenceColors(
+                                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                    )
+                                } else io.github.suqi8.coui.kmp.preference.CardInstructionPreferenceDefaults.cardInstructionPreferenceColors(),
+                            )
+                        }
+                    },
+                    includeBottomInset = false,
+                ),
+            )
         }
+        if (vehicleTheme == VEHICLE_THEME_NINEBOT && topTip != null) item(key = "app_update_tip") { topTip() }
         item(key = "home_bottom_inset") { Spacer(Modifier.height(16.dp)) }
     }
 }
@@ -1502,7 +1459,7 @@ private fun HomeTile(k: String, v: String, unit: String? = null, modifier: Modif
     }
 }
 
-/** 车辆位置卡：卡头 + 吃剩余高度的地图预览 + meta 行（原版 mapbox.sm）。 */
+/** Android supplies only its privacy control, wallpaper surface and real tile-map renderer. */
 @Composable
 private fun HomeLocationCard(
     title: String,
@@ -1514,42 +1471,27 @@ private fun HomeLocationCard(
     visibility: CouiMapVisibility,
     onClick: (() -> Unit)?,
 ) {
-    HomeCardBox(modifier = modifier, onClick = onClick) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            HomeCardHead(COUIIcons.Location, title) {
-                if (onClick != null) CouiMapPrivacyButton(visibility = visibility, track = false, modifier = Modifier.size(24.dp), compact = true)
+    HomeDashboardLocationCard(
+        model = HomeDashboardModel(
+            vehicle = HomePageModel(locationVisible = visibility.shown),
+            locationTitle = title, locationText = text, locationMeta = meta, nearbyPresent = nearbyPresent,
+        ),
+        actions = HomeDashboardActions(onLocation = onClick),
+        modifier = modifier,
+        mapPreview = if (visibility.shown && latLng != null) ({
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                MapTiles(latitude = latLng.first, longitude = latLng.second, height = maxHeight,
+                    zoom = 18, dark = COUITheme.colorScheme.isDark)
+                Icon(COUIIcons.Location, null, Modifier.size(26.dp), tint = COUITheme.colorScheme.primary)
             }
-            // 真实瓦片底图（原版 .mapbox 用 Leaflet + 高德瓦片）。
-            // 有坐标就画地图，坐标缺失才退回文字占位。
-            // 地图使用标题和文字以外的剩余空间，双列共享外部高度。
-            androidx.compose.foundation.layout.BoxWithConstraints(
-                modifier = Modifier.fillMaxWidth().weight(1f).homeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8),
-                contentAlignment = Alignment.Center,
-            ) {
-                val mapHeight = maxHeight
-                if (visibility.shown && latLng != null) {
-                    // 只放大显示内容，不改变预览框本身的长宽比。
-                    // 瓦片就是原版那套高德 webrd（autonavi，见 MapTiles 的 url()）。
-                    // zoom 18：实测高德 z19 是空白图（纯黑），18 才有街道与地名；MapTiles 内部也会封顶 18。
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        MapTiles(latitude = latLng.first, longitude = latLng.second, height = mapHeight,
-                            zoom = 18, dark = COUITheme.colorScheme.isDark)
-                        Icon(COUIIcons.Location, null, Modifier.size(26.dp),
-                            tint = COUITheme.colorScheme.primary)
-                    }
-                } else {
-                    Text(text, style = COUITheme.textStyles.bodyS,
-                        color = if (nearbyPresent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
-            }
-            if (visibility.shown) CouiTrailingAddress(text)
-            // 用户反馈「海拔多出一行」：改成单行（时间已压成时分，整体能放进半宽卡）。
-            if (!meta.isNullOrBlank()) Text(meta, style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
+        }) else null,
+        surface = { cardModifier, click, content -> HomeCardBox(cardModifier, click, content) },
+        privacyAction = {
+            if (onClick != null) CouiMapPrivacyButton(visibility = visibility, track = false,
+                modifier = Modifier.size(24.dp), compact = true)
+        },
+        previewBackground = { it.homeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
+    )
 }
 
 /** 地址保留右侧门牌等具体信息；长内容向左溢出并淡出，不改变文字方向。 */

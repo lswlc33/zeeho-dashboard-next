@@ -3,6 +3,7 @@ package io.github.lswlc33.zeehowebnext;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -24,6 +25,12 @@ public final class MeterPackPusher {
 
     private static final int OBSERVE_WAIT_MS = 15000;
 
+    private static final int PORT_WAIT_MS = 30000;
+
+    private static final int PORT_RETRY_MS = 500;
+
+    private static final int PORT_CONNECT_TIMEOUT_MS = 1000;
+
     private static final int CHUNK = 1024 * 1024;
 
     private MeterPackPusher() {
@@ -34,21 +41,35 @@ public final class MeterPackPusher {
 
         void onProgress(long sent, long total);
 
-        /** connect / data / wait；页面据此刷新状态文案。 */
+        /** port_wait / connect / data / wait；页面据此刷新状态文案。 */
         default void onPhase(String phase) {
         }
     }
 
     public static boolean push(String host, File pack, boolean triggerFlash, Callback cb) {
-        Socket s = new Socket();
+        Socket s = null;
         try {
             long total = pack.length();
             if ((triggerFlash || total == MeterPackVerify.AE7_10061_SIZE) && !recheckPack(pack, cb)) {
                 return false;
             }
+            cb.onPhase("port_wait");
+            long deadline = System.nanoTime() + PORT_WAIT_MS * 1_000_000L;
+            while (s == null) {
+                Socket attempt = new Socket();
+                try {
+                    attempt.connect(new InetSocketAddress(host, PORT), PORT_CONNECT_TIMEOUT_MS);
+                    s = attempt;
+                } catch (IOException error) {
+                    try { attempt.close(); } catch (Exception ignored) { }
+                    if (System.nanoTime() >= deadline) {
+                        throw new SocketTimeoutException("Instrument port 10086 did not start. Confirm OTA Update mode and the DOWN then SET/Enter sequence.");
+                    }
+                    Thread.sleep(PORT_RETRY_MS);
+                }
+            }
             cb.onPhase("connect");
             s.setTcpNoDelay(true);
-            s.connect(new InetSocketAddress(host, PORT), 5000);
             s.setSoTimeout(15000);
             cb.onLog("← " + host + ":" + PORT);
             cb.onLog("→ GEMINI_PACK.BIN " + total + " B" + (triggerFlash ? " +OTA" : ""));
@@ -111,7 +132,7 @@ public final class MeterPackPusher {
             return false;
         } finally {
             try {
-                s.close();
+                if (s != null) s.close();
             } catch (Exception ignored) {
             }
         }

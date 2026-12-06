@@ -33,4 +33,6 @@
     <string name="profile_shared_settings">App settings</string>
     <string name="profile_shared_cache">Cache manager</string>
     <string name="profile_shared_logs">App logs</string>
+    <string name="profile_shared_battery_health">Health</string>
+    <string name="profile_shared_battery_capacity">Estimated capacity</string>
 </resources>

@@ -40,6 +40,15 @@ fun main() {
     }
     println("PASS 设置编辑身份与演示/共享只读门禁；云端胎压另由 cloud contract 验证")
 
+    // 坐垫感知显隐是纯本机显示偏好，共享车辆也必须能改；其余身份门禁与 editable 保持一致。
+    expect(p.seatVisibilityEditable(identity), "自有车辆可修改本机坐垫显隐")
+    expect(p.seatVisibilityEditable(identity.copy(shared = true)), "共享车辆仍可修改本机坐垫显隐")
+    for (readOnly in listOf(identity.copy(demo = true), identity.copy(vin = ""),
+        identity.copy(account = null), identity.copy(owner = null), identity.copy(owner = owner.copy(token = "")))) {
+        expect(!p.seatVisibilityEditable(readOnly), "演示、缺账号/VIN/属主仍必须只读")
+    }
+    println("PASS 坐垫显隐本机偏好允许共享车辆，演示与缺身份仍只读")
+
     kotlinx.coroutines.runBlocking {
         val prefs = SyntheticContext()
         val caller = Thread.currentThread()

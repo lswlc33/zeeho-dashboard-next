@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_dashboard_horn">寻车</string>
+    <string name="home_dashboard_unlock">解锁</string>
+    <string name="home_dashboard_lock">上锁</string>
+    <string name="home_dashboard_seat">开坐垫</string>
+    <string name="home_dashboard_location">停车位置</string>
+    <string name="home_dashboard_location_hidden">位置已隐藏</string>
+    <string name="home_dashboard_location_unknown">暂无位置信息</string>
+    <string name="home_dashboard_show_location">显示位置</string>
+    <string name="home_dashboard_hide_location">隐藏位置</string>
+    <string name="home_dashboard_charge_power">充电功率</string>
+    <string name="home_dashboard_temperature">电池温度</string>
+    <string name="home_dashboard_charge_current">充电电流</string>
+    <string name="home_dashboard_vehicle_art">车辆</string>
+    <string name="home_dashboard_front_tire">前轮胎压</string>
+    <string name="home_dashboard_rear_tire">后轮胎压</string>
+    <string name="home_dashboard_voltage">电压</string>
+    <string name="home_dashboard_preview_notice">当前还未添加账号，仅可查看虚拟数据示例，请在右上角设置添加账号</string>
+    <string name="home_dashboard_charging">充电中</string>
+    <string name="home_dashboard_preview_location">位置已隐藏</string>
+    <string name="home_dashboard_charging_duration">充电中，已充时间 46 分</string>
+    <string name="home_dashboard_preview_eta">预计 %1$s 充满</string>
+    <string name="home_dashboard_range">剩余续航</string>
+    <string name="home_dashboard_preview_vehicle">示例小车</string>
+    <string name="home_dashboard_synced_at">同步于 %1$s</string>
+    <string name="home_dashboard_updated_at">%1$s 更新</string>
+</resources>

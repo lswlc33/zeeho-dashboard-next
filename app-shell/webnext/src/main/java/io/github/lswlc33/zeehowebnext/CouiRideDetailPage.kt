@@ -242,7 +242,7 @@ fun CouiRideDetailPage(
                                 )
                                 RideMetricValue(
                                     label = stringResource(R.string.rd_trip_energy),
-                                    value = energyUsed?.let { couiHistoryNumber(it, 1) } ?: stringResource(R.string.ch_no_value),
+                                    value = energyUsed?.let { CouiRideEnergyPolicy.percent(it) } ?: stringResource(R.string.ch_no_value),
                                     unit = if (energyUsed == null) "" else stringResource(R.string.ch_percent),
                                     modifier = Modifier.weight(1f),
                                 )

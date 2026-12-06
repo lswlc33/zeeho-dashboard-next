@@ -304,6 +304,8 @@ public final class MonitorService extends Service {
 
     private void stopMonitoring() {
         cancelPolling();
+        // 服务既然要停，就不要替它占着 CPU：租约到期前唤醒锁会一直白耗电。
+        MonitorWake.release();
         leaveForeground();
         // timeout 的 startId 可能已经旧了；条件式 stopSelf(startId) 不保证停掉整个服务。
         stopSelf();
@@ -313,6 +315,10 @@ public final class MonitorService extends Service {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
+            // 采样档位：只读内存车况（已在锁内，不额外打接口）。它决定「下一次唤醒闹钟排多远」
+            // 与「要不要持唤醒锁」；具体收不收样本仍由 BatteryHistory.wanted 裁决。
+            long sampleMs = TICK_UNKNOWN_MS;
+            boolean hot = false;
             synchronized (NativeStore.LOCK) {
                 if (cancelled || activeService != MonitorService.this) return;
                 NativeStore.Session session = NativeStore.snapshot(MonitorService.this);
@@ -322,6 +328,13 @@ public final class MonitorService extends Service {
                 }
                 // 同账号刷新 token/切 VIN 与快速关开后台，都要废弃旧请求代次并重建 executor。
                 if (!pollActive() || io == null || io.isShutdown()) restartPolling(session);
+                NativeStore.Status status = null;
+                try { status = NativeStore.status(MonitorService.this); } catch (RuntimeException unknown) { }
+                boolean charging = status != null && (status.charge == 1 || status.charge == 2);
+                int headLock = status == null ? -1 : status.lock;
+                if (charging) { sampleMs = TICK_CHARGING_MS; hot = true; }
+                else if (headLock == 0) { sampleMs = TICK_POWERED_MS; hot = true; }
+                else if (headLock == 1) { sampleMs = TICK_IDLE_MS; }
             }
             refreshServiceNotification();
             synchronized (NativeStore.LOCK) {
@@ -363,23 +376,52 @@ public final class MonitorService extends Service {
             } catch (Exception e) {
                 Log.w(TAG, "background update tick failed", e);
             }
+            // 车在骑/在充电时持一把带租约的唤醒锁：CPU 睡过去，已经排好的这一轮会被一直推后，
+            // 采样就会整段缺失（12-04 四个大洞的形状）。静置立刻放掉，不改变停车省电的取舍。
+            if (hot) MonitorWake.hold(MonitorService.this);
+            else MonitorWake.release();
+            // 下一轮同时押一条系统闹钟：进程被冻结/回收之后 postDelayed 链就断了，
+            // 15 分钟的兜底 Job 在 Doze 下不跑，只有闹钟能把它叫回来。
+            MonitorAlarm.scheduleNext(MonitorService.this, sampleMs);
             if (pollActive()) main.postDelayed(this, nextTickMs());
         }
     };
 
     /**
-     * 下一轮间隔：按**当前车况**选档（充电 2.5 分钟 / 开机 1 分钟 / 静置 5 分钟）。
+     * 下一轮轮询间隔：固定 30 秒。
      *
-     * 只读内存里的车况快照（`NativeStore.status`），不打接口也不碰磁盘——
-     * 这里跑在主线程，任何 IO 都会变成掉帧（2026-11-02 ANR 的教训）。
-     * 状态陈旧（超过 30 分钟没更新）时按中间档 1 分钟试一轮，让状态尽快回到确定值；
-     * 不确定就不该假设"静置"——那样一次骑行可能 5 分钟才被看见。
+     * 采样节奏不在这里：{@link BatteryHistory#wanted} 按车况单独裁决（充电 150 秒 /
+     * 开机 60 秒 / 静置 300 秒一条），这里只决定"多久问一次接口"。刻意不把轮询也拉成
+     * 5 分钟——状态跃迁（刚开机、刚开始充电）要能被下一次轮询立刻看见，否则充电会话
+     * 的起止和骑行的首尾都会跟着变粗。真正决定"能不能按时采到"的是
+     * {@link MonitorWake}（别让 CPU 睡过去）与 {@link MonitorAlarm}（链断了要叫回来）。
      */
     private long nextTickMs() { return 30_000L; }
 
     private static void event(Context c, String phase, String level, String detail) {
         try { AppLog.event(AppLog.application(c, "monitor-service"), "background", "monitor service", phase, level, detail); }
         catch (RuntimeException ignored) { }
+    }
+
+    /**
+     * 唤醒闹钟到点后的入口：只踢一轮轮询，不在广播里直接打网络。
+     *
+     * 广播回调有时间预算，网络请求必须继续留在服务的 executor 上；而且服务没在跑时
+     * 也不能只在这个回调里采一次样——那样电池/状态账本会缺上下文。所以这里统一走
+     * {@link #start}：服务活着就立刻补一轮 tick，没活着就把它拉起来。
+     */
+    static void tickNow(Context context) {
+        MonitorService service = activeService;
+        if (service == null || !running) {
+            start(context);
+            return;
+        }
+        service.main.post(() -> {
+            if (activeService != service || service.cancelled) return;
+            // 先撤掉已排的那一轮，避免闹钟和 postDelayed 同时跑出两次请求。
+            service.main.removeCallbacks(service.tick);
+            service.tick.run();
+        });
     }
 
     static void start(Context context) {
@@ -400,19 +442,15 @@ public final class MonitorService extends Service {
      * 接收器有豁免，但豁免只在广播回调还没返回时有效；丢到后台线程再启动，广播早已结束，
      * 进程会被判成后台启动并抛 ForegroundServiceStartNotAllowedException。
      *
-     * Android 15 起**BOOT_COMPLETED 不允许拉起 dataSync 前台服务**（系统行为变更，
-     * 不是权限问题）：这一条只对开机成立，覆盖安装（MY_PACKAGE_REPLACED）仍可尝试。
-     * 开机时直接跳过，交给 persisted Job + 精确闹钟；用户下次打开 App 会重新拉起。
-     * 被系统拒绝时如实记 failed，不谎报已恢复。
+     * 服务类型是 specialUse，所以 Android 15 对 dataSync 的两条限制都不适用：
+     * 既没有累计 6 小时配额（不必等 onTimeout 被踢下线），开机也不禁止拉起
+     * （旧的 boot_datasync_restricted_api35 跳过分支已删除）。仍可能被 OEM 省电策略拒绝，
+     * 被拒绝时如实记 failed，不谎报已恢复。
      */
     static void startFromBroadcast(Context context, boolean bootCompleted) {
         final Context app = context.getApplicationContext() == null ? context : context.getApplicationContext();
         if (!NativeStore.backgroundEnabled(app)) {
             event(app, "skipped", "info", "boot_background_disabled");
-            return;
-        }
-        if (bootCompleted && android.os.Build.VERSION.SDK_INT >= 35) {
-            event(app, "skipped", "warn", "boot_datasync_restricted_api35");
             return;
         }
         try {
@@ -454,6 +492,8 @@ public final class MonitorService extends Service {
     private static void startOn(Context app) {
         if (!NativeStore.backgroundEnabled(app) || !NativeStore.monitorConfigured(app)) {
             event(app, "skipped", "info", "disabled_or_unconfigured");
+            // 用户明确关掉了后台业务，唤醒闹钟也要一起撤掉，否则每分钟醒一次白耗电。
+            MonitorAlarm.cancel(app);
             stop(app);
             return;
         }
@@ -532,6 +572,7 @@ public final class MonitorService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         event("command", "info", "startId=" + startId + " stop=" + (intent != null && ACTION_STOP.equals(intent.getAction())));
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            MonitorAlarm.cancel(this);
             stopMonitoring();
             return START_NOT_STICKY;
         }
@@ -573,7 +614,8 @@ public final class MonitorService extends Service {
         running = activeService == this;
         final long startGeneration = ++pollGeneration;
         BACKGROUND.execute(() -> readAndStart(startGeneration));
-        // dataSync 有时间配额；不能靠系统 sticky 重启再拿一轮前台额度。
+        // specialUse 没有累计时间配额，但仍可能被 OEM 省电策略或系统资源回收停掉；
+        // 不能只靠 sticky 重启，另有唤醒闹钟与兜底 Job 把服务叫回来。
         return START_NOT_STICKY;
     }
 
@@ -642,14 +684,14 @@ public final class MonitorService extends Service {
     }
 
     private void timedOut() {
-        event("timeout", "warn", "data_sync_quota");
+        event("timeout", "warn", "foreground_timeout");
         foregroundRetryAfter = Math.max(foregroundRetryAfter, SystemClock.elapsedRealtime() + QUOTA_RETRY_MS);
         RootSupervisor.coolingDown(this, foregroundRetryAfter);
-        Log.w(TAG, "monitor dataSync timeout, fall back to periodic job");
+        Log.w(TAG, "monitor foreground timeout, fall back to periodic job");
         stopMonitoring();
     }
 
-    /** Android 15+ 的 dataSync 配额回调是双参数，不是 shortService 的单参数版本。 */
+    /** Android 15+ 的超时回调是双参数（startId, fgsType），不是 shortService 的单参数版本。 */
     @Override
     public void onTimeout(int startId, int fgsType) {
         timedOut();
@@ -664,6 +706,7 @@ public final class MonitorService extends Service {
     @Override
     public void onDestroy() {
         cancelPolling();
+        MonitorWake.release();
         if (activeService == this) {
             leaveForeground();
             foreground = false;
