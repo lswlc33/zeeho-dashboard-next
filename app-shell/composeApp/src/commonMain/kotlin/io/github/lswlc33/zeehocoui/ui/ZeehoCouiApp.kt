@@ -41,8 +41,14 @@ public fun ZeehoCouiApp(
     val scope = rememberCoroutineScope()
     fun back() { if (stack.size > 1) stack.removeLastOrNull() }
     fun open(route: AppRoute) {
-        val next = openCouiRoute(stack.map { it as AppRoute }, route)
-        if (next != stack.toList()) { stack.clear(); stack.addAll(next) }
+        val current = stack.map { it as AppRoute }
+        val next = openCouiRoute(current, route)
+        if (next == current) return
+        // Preserve the common prefix so NavDisplay can animate one destination.
+        var common = 0
+        while (common < current.size && common < next.size && current[common] == next[common]) common++
+        while (stack.size > common) stack.removeLastOrNull()
+        next.drop(common).forEach(stack::add)
     }
     fun openPath(path: String) = open(parseCouiRoute(path))
     LaunchedEffect(repository) { initialTask.run { repository.load() } }
