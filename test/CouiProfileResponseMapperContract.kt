@@ -39,13 +39,15 @@ fun main() {
     }
     val precedence = map("user_info" to reply("""{"nickName":"outer","data":{"nickname":"inner"}}"""))
     expect(precedence.knownUser().nickname == "inner", "Inner profile takes precedence over envelope metadata")
-    for (uid in listOf("uid", "userId", "userid", "id")) {
+    for (uid in listOf("uid", "userId", "userid")) {
         expect(map("user_info" to reply("""{"$uid":"another-user","nickName":"Other"}""")).knownUser().nickname == "Local name", "Reject mismatched explicit identity alias: $uid")
         expect(map("user_info" to reply("""{"$uid":"fixture-user","nickName":"Own"}""")).knownUser().nickname == "Own", "Accept matching identity alias: $uid")
     }
     expect(map("user_info" to reply("""{"uid":"another-user","data":{"uid":"fixture-user","nickName":"Other envelope"}}""")).knownUser().nickname == "Local name", "Mismatch in any wrapper rejects the profile")
     val numericUid = account.copy(userid = "42")
     expect(profileModelFromResponses(base.copy(accounts = listOf(numericUid), responses = mapOf("user_info" to reply("""{"uid":42,"nickName":"Numeric own"}"""))), "Display label").knownUser().nickname == "Numeric own", "Numeric UID matches Android string normalization")
+    val profileRecord = map("user_info" to reply("""{"id":"profile-record","nickName":"Record id","avatar":"fixture-avatar"}"""))
+    expect(profileRecord.knownUser().nickname == "Record id" && profileRecord.knownUser().avatarUrl == "fixture-avatar", "Generic profile id is retained without acting as account identity")
     val sanitized = map("user_info" to reply("""{"nickname":7,"avatar":123,"signature":false,"postsNum":8,"data":{"nickName":"NULL","signature":"bad\u0001text"}}"""))
     expect(sanitized.knownUser().nickname == "Local name" && sanitized.knownUser().avatarUrl == "" && sanitized.knownUser().signature == "", "Text profile fields reject booleans, numeric text aliases, null and control characters")
     expect(sanitized.knownUser().posts == "8", "Numeric social metadata remains usable")

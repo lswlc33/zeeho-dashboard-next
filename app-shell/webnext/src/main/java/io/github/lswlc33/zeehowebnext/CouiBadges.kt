@@ -1,8 +1,18 @@
 package io.github.lswlc33.zeehowebnext
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -21,12 +31,10 @@ import org.json.JSONObject
 internal data class CouiBadge(
     val name: String,
     val imageUrl: String,
-    val type: String,
     val level: String,
     val totalTimes: String,
     val condition: String,
     val acquireTime: String,
-    val isNew: Boolean,
     val isWearing: Boolean,
     val number: String,
 )
@@ -68,12 +76,10 @@ internal fun CouiState.badgeSnapshot(): CouiBadgeSnapshot {
         CouiBadge(
             name = item.opt("badgeName").couiBadgeText(),
             imageUrl = item.opt("badgeImageUrl").couiBadgeText(),
-            type = item.opt("badgeType").couiBadgeText(),
             level = item.opt("badgeLevel").couiBadgeText(),
             totalTimes = item.opt("totalTimes").couiBadgeText(),
             condition = item.opt("acquireConditionDesc").couiBadgeText(),
             acquireTime = item.opt("acquireTime").couiBadgeText(),
-            isNew = item.opt("newTag").couiBadgeFlag(),
             isWearing = item.opt("wearBadge").couiBadgeFlag(),
             number = item.opt("myBadgeNumber").couiBadgeText(),
         )
@@ -109,29 +115,48 @@ internal fun CouiBadgeSheet(
                         item(key = "badge:${index}:${badge.name}:${badge.number}") {
                             val details = buildList {
                                 if (badge.level.isNotBlank()) add(stringResource(R.string.coui_badge_level, badge.level))
-                                if (badge.type.isNotBlank()) add(stringResource(R.string.coui_badge_type, badge.type))
                                 if (badge.condition.isNotBlank()) add(badge.condition)
                                 if (badge.acquireTime.isNotBlank()) add(stringResource(R.string.coui_badge_acquired_at, badge.acquireTime))
                                 if (badge.totalTimes.isNotBlank()) add(stringResource(R.string.coui_badge_total_times, badge.totalTimes))
                                 if (badge.isWearing) add(stringResource(R.string.coui_badge_wearing))
-                                if (badge.isNew) add(stringResource(R.string.coui_badge_new))
                             }
                             BasicComponent(
                                 title = badge.name.ifBlank { stringResource(R.string.coui_badge_unnamed) },
                                 summary = details.joinToString(" · ").takeIf { it.isNotBlank() },
-                                startAction = {
-                                    Icon(
-                                        imageVector = COUIIcons.Favorites,
-                                        contentDescription = stringResource(R.string.coui_badge_icon_description),
-                                        modifier = Modifier.padding(start = 4.dp),
-                                        tint = if (badge.isWearing) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
-                                    )
-                                },
+                                startAction = { BadgeImage(badge) },
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BadgeImage(badge: CouiBadge) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var bitmap by remember(badge.imageUrl, badge.number) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(badge.imageUrl, badge.number) {
+        bitmap = badge.imageUrl.takeIf { it.isNotBlank() }?.let { raw ->
+            HomeVehicleImageCache.load(context, raw, identity = "badge:${badge.number}:${raw.hashCode()}")
+        }
+    }
+    Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+        val image = bitmap
+        if (image != null) {
+            Image(
+                bitmap = image.asImageBitmap(),
+                contentDescription = badge.name.ifBlank { stringResource(R.string.coui_badge_icon_description) },
+                modifier = Modifier.size(48.dp),
+            )
+        } else {
+            Icon(
+                imageVector = COUIIcons.Favorites,
+                contentDescription = stringResource(R.string.coui_badge_icon_description),
+                modifier = Modifier.size(28.dp),
+                tint = if (badge.isWearing) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
+            )
         }
     }
 }

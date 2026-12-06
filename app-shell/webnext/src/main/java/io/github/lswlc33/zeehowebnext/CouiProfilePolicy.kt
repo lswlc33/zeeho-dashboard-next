@@ -16,7 +16,7 @@ internal object CouiProfilePolicy {
             layers += value
         }
         collect(root, 0)
-        if (layers.any { value -> listOf("uid", "userId", "userid", "id").any { key ->
+        if (layers.any { value -> listOf("uid", "userId", "userid").any { key ->
             value.has(key) && !value.isNull(key) && CouiCredentials.normalizeUid(value.opt(key)) != expectedUid
         } }) return empty
         // 外层先填，内层本人档案覆盖；不把包装对象本身当作字符串显示。

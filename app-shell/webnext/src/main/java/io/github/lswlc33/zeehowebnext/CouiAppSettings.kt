@@ -17,10 +17,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.layout.size
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
@@ -28,9 +25,7 @@ import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.icon.COUIIcons
-import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.preference.MarkWithDividerPreference
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.basic.Text
@@ -66,7 +61,6 @@ internal fun CouiAppSettingsSheet(
     var detailAccount by remember { mutableStateOf<CouiAccount?>(null) }
     var pendingDelete by remember { mutableStateOf("") }
     var pendingRoute by remember { mutableStateOf<String?>(null) }
-    var showBadges by remember { mutableStateOf(false) }
     LaunchedEffect(show) {
         if (show) repository.refreshVehicleLists()
     }
@@ -75,15 +69,6 @@ internal fun CouiAppSettingsSheet(
         show = show,
         title = stringResource(R.string.home_topbar_settings),
         // 用户要求：整行副标题完全去掉（账号数量与当前账号在列表里都一目了然）。
-        endAction = {
-            val label = stringResource(R.string.coui_badges_open)
-            IconButton(
-                onClick = { showBadges = true },
-                modifier = Modifier.semantics { contentDescription = label },
-            ) {
-                Icon(COUIIcons.Favorites, contentDescription = label, modifier = Modifier.size(24.dp))
-            }
-        },
         onDismiss = onDismiss,
         onDismissFinished = {
             val route = pendingRoute
@@ -190,11 +175,6 @@ internal fun CouiAppSettingsSheet(
         }
     }
 
-    CouiBadgeSheet(
-        show = showBadges,
-        state = state,
-        onDismiss = { showBadges = false },
-    )
 
     // ---- 账号详情（与列表同一个组件承载，两个入口表现一致）----
     val shown = detailAccount

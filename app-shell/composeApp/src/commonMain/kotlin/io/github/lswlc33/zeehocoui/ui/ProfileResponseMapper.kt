@@ -97,7 +97,7 @@ private fun ownProfile(reply: AppReply?, expectedUid: String): JsonObject {
         layers += value
     }
     collect(root, 0)
-    if (layers.any { value -> listOf("uid", "userId", "userid", "id").any { key ->
+    if (layers.any { value -> listOf("uid", "userId", "userid").any { key ->
         value[key]?.takeUnless { it is JsonNull }?.let { field ->
             val scalar = field as? JsonPrimitive
             val uid = scalar?.takeIf { it.isString || it.doubleOrNull != null }?.content

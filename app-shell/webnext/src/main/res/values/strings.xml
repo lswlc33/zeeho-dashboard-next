@@ -1039,9 +1039,7 @@
     <string name="coui_badge_unnamed">未命名徽章</string>
     <string name="coui_badge_icon_description">徽章图标</string>
     <string name="coui_badge_level">等级 %1$s</string>
-    <string name="coui_badge_type">类型 %1$s</string>
     <string name="coui_badge_acquired_at">获得于 %1$s</string>
     <string name="coui_badge_total_times">次数 %1$s</string>
     <string name="coui_badge_wearing">佩戴中</string>
-    <string name="coui_badge_new">新徽章</string>
 </resources>

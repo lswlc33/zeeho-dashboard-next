@@ -78,6 +78,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import io.github.suqi8.coui.kmp.icon.extended.Lock
+import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.animation.togetherWith
 
@@ -484,6 +485,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     val (profilePulling, onProfileRefresh) = rememberCouiPullRefresh(profileBusy) { profileRefreshToken++ }
     // 统计格明细：直接在当前「我的」页弹底部面板，不走路由（用户反馈：不要跳新页面再弹）。
     var socialKind by remember { mutableStateOf<String?>(null) }
+    var showBadges by remember { mutableStateOf(false) }
     val home = preview?.home ?: state.obj("vehicle_home")
     val analyse = preview?.analyse ?: state.obj("analyse")
     val integral = state.obj("integral_total")
@@ -613,7 +615,11 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                 onRefresh = onProfileRefresh.takeUnless { readOnly },
                 actions = {
                     if (readOnly) CouiPreviewAccountAction { onOpen("accounts") }
-                    else CouiCommonTopBarActions(state = state, bar = topBar)
+                    else CouiCommonTopBarActions(state = state, bar = topBar) {
+                        HomeSurfaceIconButton(onClick = { showBadges = true }) {
+                            Icon(COUIIcons.Favorites, stringResource(R.string.coui_badges_open))
+                        }
+                    }
                 },
                 overlays = {
                     if (!readOnly) {
@@ -638,6 +644,11 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
+                        CouiBadgeSheet(
+                            show = showBadges,
+                            state = state,
+                            onDismiss = { showBadges = false },
+                        )
                     }
                     // APP 本地设置在首次空账号状态也可打开，账号业务入口仍由面板自行约束。
                     CouiAppSettingsSheet(
