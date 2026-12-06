@@ -486,6 +486,27 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
     // 统计格明细：直接在当前「我的」页弹底部面板，不走路由（用户反馈：不要跳新页面再弹）。
     var socialKind by remember { mutableStateOf<String?>(null) }
     var showBadges by remember { mutableStateOf(false) }
+    var showAvatarPanel by remember { mutableStateOf(false) }
+    var localAvatarBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var localAvatarMimeType by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.currentAccountId, state.accountEpoch) {
+        localAvatarBytes = null
+        localAvatarMimeType = null
+    }
+    val avatarPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val bytes = readOriginalAvatar(context, uri)
+            if (bytes == null) {
+                android.widget.Toast.makeText(context, R.string.profile_avatar_read_failed, android.widget.Toast.LENGTH_LONG).show()
+            } else {
+                localAvatarBytes = bytes
+                localAvatarMimeType = context.contentResolver.getType(uri)
+                showAvatarPanel = true
+            }
+        }
+    }
     val home = preview?.home ?: state.obj("vehicle_home")
     val analyse = preview?.analyse ?: state.obj("analyse")
     val integral = state.obj("integral_total")
@@ -558,6 +579,7 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
         onOpen = onOpen,
         onStatClick = { socialKind = it },
         onAppSettings = ::openAccountSettings,
+        onAvatarClick = { showAvatarPanel = true },
         modifier = modifier,
         avatar = { avatarModifier ->
             val avatarUrl = profileModel.user?.avatarUrl.orEmpty()
@@ -650,6 +672,16 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                             state = state,
                             onDismiss = { showBadges = false },
                         )
+                        CouiAvatarSheet(
+                            show = showAvatarPanel,
+                            url = profileModel.user?.avatarUrl.orEmpty(),
+                            localAvatarBytes = localAvatarBytes,
+                            localAvatarMimeType = localAvatarMimeType,
+                            identity = listOf(state.currentAccountId, state.accountEpoch, state.vehicleEpoch),
+                            refreshSignal = listOf(profileRefreshToken, profileStatusRevision, state.responses["user_info"]?.receivedAt),
+                            onDismiss = { showAvatarPanel = false },
+                            onPickNew = { avatarPicker.launch(arrayOf("image/*")) },
+                        )
                     }
                     // APP 本地设置在首次空账号状态也可打开，账号业务入口仍由面板自行约束。
                     CouiAppSettingsSheet(
@@ -676,7 +708,15 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
  * 无 URL 时直接画占位图标，不去发请求。
  */
 @Composable
-private fun ProfileAvatar(url: String, identity: Any, refreshSignal: Any, modifier: Modifier = Modifier) {
+internal fun ProfileAvatar(
+    url: String,
+    identity: Any,
+    refreshSignal: Any,
+    size: androidx.compose.ui.unit.Dp = 64.dp,
+    contentScale: androidx.compose.ui.layout.ContentScale = androidx.compose.ui.layout.ContentScale.Crop,
+    clipToCircle: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     // 账号/车辆代次改变时换独立状态，迟到图片不能写进新账号的头像。
@@ -689,7 +729,8 @@ private fun ProfileAvatar(url: String, identity: Any, refreshSignal: Any, modifi
         }
     }
     Box(
-        modifier = modifier.size(64.dp).clip(androidx.compose.foundation.shape.CircleShape)
+        modifier = modifier.size(size)
+            .then(if (clipToCircle) Modifier.clip(androidx.compose.foundation.shape.CircleShape) else Modifier)
             .background(COUITheme.colorScheme.container8),
         contentAlignment = Alignment.Center,
     ) {
@@ -697,11 +738,12 @@ private fun ProfileAvatar(url: String, identity: Any, refreshSignal: Any, modifi
         if (image != null) {
             androidx.compose.foundation.Image(
                 bitmap = image.asImageBitmap(), contentDescription = null,
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.size(64.dp).clip(androidx.compose.foundation.shape.CircleShape),
+                contentScale = contentScale,
+                modifier = Modifier.size(size)
+                    .then(if (clipToCircle) Modifier.clip(androidx.compose.foundation.shape.CircleShape) else Modifier),
             )
         } else {
-            Icon(COUIIcons.Contacts, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelSecondary)
+            Icon(COUIIcons.Contacts, null, Modifier.size(size / 2), tint = COUITheme.colorScheme.labelSecondary)
         }
     }
 }
