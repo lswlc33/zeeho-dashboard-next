@@ -3,7 +3,7 @@
     <string name="cmota_title">OTA push</string>
     <string name="cmota_settings">OTA push settings</string>
     <string name="cmota_warn_title">Dangerous — use with care</string>
-    <string name="cmota_warn_lines">- Gemini platform meters only.\n- Enter OTA Update mode — flashing is irreversible.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready.\n- Confirm the pack source; firmware from unknown sources may brick the meter.</string>
+    <string name="cmota_warn_lines">- Gemini platform meters only.\n- For SW.1.01.15 offline OTA on port 10086, hold DOWN, then hold SET/Enter for about 10 seconds until the screen shows OTA Update. Reversing the order enters BT960 update mode.\n- The app waits for meter port 10086 before sending the pack. Flashing is irreversible.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready.\n- Confirm the pack source; firmware from unknown sources may brick the meter.</string>
     <string name="cmota_pack">Choose OTA pack</string>
     <string name="cmota_pick">Choose file</string>
     <string name="cmota_ok">✔ Pack check passed</string>
@@ -34,6 +34,7 @@
     <string name="cmota_ready">Ready</string>
     <string name="cmota_phase_verify">Checking…</string>
     <string name="cmota_phase_connect">Connecting…</string>
+    <string name="cmota_phase_port_wait">Waiting for meter port 10086…</string>
     <string name="cmota_phase_data">Pushing %1$d%%</string>
     <string name="cmota_phase_wait">Waiting for the meter…</string>
     <string name="cmota_done_push">✔ Pushed (no flash)</string>

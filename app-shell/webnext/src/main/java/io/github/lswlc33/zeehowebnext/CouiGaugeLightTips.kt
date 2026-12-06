@@ -78,6 +78,19 @@ internal fun gaugeLightMessage(raw: Double?): AnnotatedString? {
     }
 }
 
+// 只保存上一次有效灯效，不参与快照状态，避免提示跟着逐帧回零反复收起/展开。
+private class GaugeLightHold { var text: AnnotatedString? = null; var at: Long = 0L }
+
+/** 灯效样本可能逐帧回零（转向灯闪烁、完整布局补 0）；保持 last-good 一段时间，让提示只在真正换灯时变化。 */
+@Composable
+internal fun rememberStableLightMessage(raw: Double?, now: Long, holdMs: Long = 2_000L): AnnotatedString? {
+    val sampled = gaugeLightMessage(raw)
+    val hold = remember { GaugeLightHold() }
+    if (sampled != null) { hold.text = sampled; hold.at = now }
+    else if (hold.text != null && now - hold.at > holdMs) hold.text = null
+    return sampled ?: hold.text
+}
+
 /**
  * COUI 2.1.0 TopTips exposes only String text and no message slot. This narrow adaptation
  * retains its titleless/actionless layout, reveal and corner transitions for colored lamp names.

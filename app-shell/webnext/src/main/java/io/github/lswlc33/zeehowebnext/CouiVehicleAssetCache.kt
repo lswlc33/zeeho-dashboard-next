@@ -83,10 +83,12 @@ private object VehicleAssetHttps {
             val addresses = InetAddress.getAllByName(hostname)
             require(addresses.isNotEmpty() && addresses.all(VehicleAssetUrls::isPublic)) { "asset_dns" }
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            // Prefer the platform's first DNS answer; failures return null rather than widening policy.
+            // Mobile networks can advertise an unreachable IPv6 answer first. Prefer IPv4
+            // while retaining the public-address check for every answer.
+            val address = addresses.sortedBy { if (it.address.size == 4) 0 else 1 }.first()
             val tcp = Socket()
             socket = tcp
-            tcp.connect(InetSocketAddress(addresses.first(), 443), 7_000)
+            tcp.connect(InetSocketAddress(address, 443), 7_000)
             tcp.soTimeout = 7_000
             val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(tcp, hostname, 443, true) as SSLSocket

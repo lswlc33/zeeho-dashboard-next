@@ -5,7 +5,7 @@ import org.json.JSONObject
 /** 仅解析当前凭据成功取得的档案；显示名保留明确备注，自动用户名随档案更新。 */
 internal object CouiAccountNamePolicy {
     private val wrappers = listOf("userInfo", "data")
-    private val identityKeys = listOf("uid", "userId", "userid", "id")
+    private val identityKeys = listOf("uid", "userId", "userid")
     private val nameKeys = listOf("nickName", "nickname", "userName", "username")
 
     fun username(reply: CouiReply, expectedUid: String): String {

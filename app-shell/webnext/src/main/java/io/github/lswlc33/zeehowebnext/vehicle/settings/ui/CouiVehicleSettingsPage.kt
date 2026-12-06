@@ -332,7 +332,7 @@ fun CouiVehicleSettingsPage(
         couiBatteryNativeSoh(battery)?.let { couiHistoryNumber(it, 0) } ?: "—")
     val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle,
         loading || tireBandLoading, writing || tireBandSaving,
-        state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.editable(localIdentity), seatSaving,
+        state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.seatVisibilityEditable(localIdentity), seatSaving,
         showUnavailable = showUnavailable)
     val settingText: (Int, List<Any>) -> String = { resource, args -> context.getString(resource, *args.toTypedArray()) }
     val pageModel = io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingResolver.resolvePage(
@@ -914,7 +914,7 @@ private data class SeatVisibilityEdit(
 private fun CouiTireSpeedPolicy.EditIdentity.matchesSeatReceipt(session: NativeStore.Session): Boolean {
     val account = account ?: return false
     val owner = owner ?: return false
-    return CouiTireSpeedPolicy.editable(this) && session.vehicleReady() && session.vin == vin &&
+    return CouiTireSpeedPolicy.seatVisibilityEditable(this) && session.vehicleReady() && session.vin == vin &&
         session.accountId == account.id && session.token == account.token && session.uid == account.userId &&
         session.vehicleAccountId == owner.id && session.vehicleToken == owner.token && session.vehicleUid == owner.userId &&
         NativeStore.receiptState(session) == 1

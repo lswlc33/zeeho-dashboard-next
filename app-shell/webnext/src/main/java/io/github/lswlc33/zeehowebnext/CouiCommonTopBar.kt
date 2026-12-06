@@ -75,6 +75,8 @@ fun RowScope.CouiCommonTopBarActions(
     bar: CouiCommonTopBarState,
     extra: @Composable RowScope.() -> Unit = {},
 ) {
+    // extra 是当前页面的专属入口，必须排在右侧通用按钮最左边。
+    extra()
     val unread = couiVisibleMessageUnread(state)
     // 与爱车页共用入口与总数，核对中仍可打开消息面板重试。
     Box {
@@ -102,7 +104,6 @@ fun RowScope.CouiCommonTopBarActions(
     HomeSurfaceIconButton(onClick = { bar.settings = true }) {
         Icon(COUIIcons.Settings, stringResource(R.string.home_topbar_settings))
     }
-    extra()
 }
 
 /** 三颗按钮对应的底部面板（消息 / 主题 / APP 设置）+ 消息正文对话框。 */

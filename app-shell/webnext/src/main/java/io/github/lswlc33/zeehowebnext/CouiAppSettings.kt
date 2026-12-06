@@ -24,6 +24,8 @@ import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.preference.MarkWithDividerPreference
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.basic.Text
@@ -172,6 +174,7 @@ internal fun CouiAppSettingsSheet(
             }
         }
     }
+
 
     // ---- 账号详情（与列表同一个组件承载，两个入口表现一致）----
     val shown = detailAccount

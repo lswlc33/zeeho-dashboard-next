@@ -43,6 +43,7 @@ public fun SharedProfilePage(
     actions: @Composable RowScope.() -> Unit = {},
     overlays: @Composable () -> Unit = {},
     avatar: @Composable (Modifier) -> Unit = { ProfileAvatarPlaceholder(it) },
+    onAvatarClick: () -> Unit = {},
     notices: @Composable () -> Unit = {},
     batteryContent: (@Composable () -> Unit)? = null,
     vehicleContent: (@Composable () -> Unit)? = null,
@@ -61,7 +62,7 @@ public fun SharedProfilePage(
         item("profile_notices") { notices() }
         item("user_card") {
             ProfileUserCard(model.user ?: ProfileUserModel(nickname = stringResource(Res.string.profile_shared_signed_out)),
-                onOpen, onStatClick, model.readOnly, avatar = avatar, cardSurface = cardSurface)
+                onOpen, onStatClick, model.readOnly, avatar = avatar, onAvatarClick = onAvatarClick, cardSurface = cardSurface)
         }
         item("ride_analyse") { ProfileRideCard(model.ride, onOpen, model.readOnly, cardSurface = cardSurface) }
         item("battery_card") {
@@ -108,6 +109,7 @@ private fun ProfileUserCard(
     readOnly: Boolean,
     modifier: Modifier = Modifier,
     avatar: @Composable (Modifier) -> Unit,
+    onAvatarClick: () -> Unit,
     cardSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit,
 ) {
     cardSurface(modifier.fillMaxWidth().padding(horizontal = ProfileDefaults.CardMargin).padding(bottom = ProfileDefaults.CardGap)) {
@@ -129,7 +131,7 @@ private fun ProfileUserCard(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                avatar(Modifier.size(64.dp))
+                avatar(Modifier.size(64.dp).clickable(enabled = !readOnly, onClick = onAvatarClick))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val nickname = user.nickname.ifBlank { stringResource(Res.string.profile_shared_current_account) }
                     Text(stringResource(Res.string.profile_shared_svip_name, nickname), style = COUITheme.textStyles.headlineS,

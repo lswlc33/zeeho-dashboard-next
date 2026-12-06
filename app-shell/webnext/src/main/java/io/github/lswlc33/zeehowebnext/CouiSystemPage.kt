@@ -107,9 +107,24 @@ internal fun CouiNotificationHistoryPage(demo: Boolean, onBack: () -> Unit, modi
 
 @Composable
 private fun NotificationHistoryRow(row: org.json.JSONObject, never: String) {
-    BasicComponent(title = row.optString("title").ifBlank { row.optString("kind") },
-        summary = listOf(row.optString("text"), if (row.optBoolean("ok")) "" else row.optString("reason"),
-            couiSystemTime(row.optLong("at"), never)).filter(String::isNotBlank).joinToString(" · "))
+    val content = row.optString("text").trim().ifBlank {
+        stringResource(R.string.cs_notify_history_content_empty)
+    }
+    val status = if (row.optBoolean("ok")) {
+        stringResource(R.string.cs_notify_history_status_sent)
+    } else {
+        row.optString("reason").trim().ifBlank {
+            stringResource(R.string.cs_notify_history_status_failed)
+        }
+    }
+    BasicComponent(
+        title = row.optString("title").ifBlank { row.optString("kind") },
+        summary = listOf(
+            stringResource(R.string.cs_notify_history_content, content),
+            stringResource(R.string.cs_notify_history_status, status),
+            stringResource(R.string.cs_notify_history_time, couiSystemTime(row.optLong("at"), never)),
+        ).joinToString("\n"),
+    )
 }
 
 private fun couiSystemTime(at: Long, never: String): String =

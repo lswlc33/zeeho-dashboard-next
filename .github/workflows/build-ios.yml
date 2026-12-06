@@ -1,6 +1,7 @@
 name: iOS IPA · CI prerelease
 
 on:
+  push:
   workflow_dispatch:
   workflow_call:
     inputs:

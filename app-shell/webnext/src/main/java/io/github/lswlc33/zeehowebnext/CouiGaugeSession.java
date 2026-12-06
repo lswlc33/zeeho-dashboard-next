@@ -87,10 +87,18 @@ final class CouiGaugeSession implements AutoCloseable {
                 || reason.equals("write_timeout") || reason.equals("subscription_ack_invalid")
                 || reason.equals("response_invalid"));
         if (periodFailed) periodUnavailable = true;
+        // 授权复查、材料变化这类失败可以靠重连（refresh 会重新取车辆材料）自行收敛；
+        // 真正需要用户处理的 cloud_auth_expired / permission 类失败不在此列，仍按终态处理。
+        boolean revalidating = state.equals("error")
+            && (reason.equals("refresh_required") || reason.equals("renew_material_changed")
+                || reason.equals("connect_first") || reason.equals("operation_not_ready"));
         boolean transientFailure = state.equals("disconnected") || state.equals("error")
             && (reason.equals("gatt_error") || reason.equals("connect_timeout") || reason.equals("connect_failed")
                 || reason.equals("write_failed") || reason.equals("write_timeout") || reason.equals("response_timeout"));
-        if (periodFailed || transientFailure) {
+        // 身份或回执确实变了时上面的 current() 已经拦下；到这里还能报 stale_session 的，都是链路自身的
+        // 维护性复查抖动（管理器把瞬时失权上报成 stale_session），按有界重连处理而不是永久停机。
+        boolean recoverable = state.equals("stale_session");
+        if (periodFailed || transientFailure || revalidating || recoverable) {
             if (retryAttempts < 3) { reconnect(reason); return; }
         }
         if (!value.optBoolean("busy") && value.optString("state").equals("ready")) {

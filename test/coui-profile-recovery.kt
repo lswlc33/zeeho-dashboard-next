@@ -120,9 +120,12 @@ fun main(args: Array<String>) = runBlocking {
                 eq(parsed.optInt("postsNum"), 7, "保留数值统计字段")
             }
         }
-        val conflicting = CouiReply(ok = true, data = JSONObject().put("id", owner.userid)
+        val profileRecord = CouiReply(ok = true, data = JSONObject().put("id", "profile-record")
+            .put("data", JSONObject().put("uid", viewer.userid).put("avatar", "https://synthetic.invalid/record-avatar")))
+        eq(CouiProfilePolicy.avatarUrl(profileRecord, viewer.userid), "https://synthetic.invalid/record-avatar", "通用资料记录 id 不阻断头像")
+        val conflicting = CouiReply(ok = true, data = JSONObject().put("uid", owner.userid)
             .put("data", JSONObject().put("uid", viewer.userid).put("avatar", "https://synthetic.invalid/foreign")))
-        eq(CouiProfilePolicy.parse(conflicting, viewer.userid).length(), 0, "任何包装层身份冲突均拒绝")
+        eq(CouiProfilePolicy.parse(conflicting, viewer.userid).length(), 0, "任何包装层账号身份冲突均拒绝")
         for (reply in listOf(profile(viewer.userid, "真名").copy(ok = false),
             profile(viewer.userid, "真名").copy(auth = true), profile(owner.userid, "他人"))) {
             eq(CouiProfilePolicy.parse(reply, viewer.userid).length(), 0, "失败或他人档案不展示")

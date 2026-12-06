@@ -102,7 +102,17 @@ internal object VehicleAssetFormats {
             }
             "image/jpeg" -> {
                 if (size < 5 || !head.startsWith(byteArrayOf(-1,-40,-1))) return false
-                input.seek(size - 2); input.readUnsignedShort() == 0xffd9
+                // Some official image gateways append a bounded trailer after the JPEG EOI.
+                // Keep the SOI check and require an actual JPEG EOI marker in the payload.
+                input.seek(2)
+                var previous = -1
+                var foundEoi = false
+                while (input.filePointer < size) {
+                    val value = input.readUnsignedByte()
+                    if (previous == 0xff && value == 0xd9) { foundEoi = true; break }
+                    previous = value
+                }
+                foundEoi
             }
             "image/webp" -> size >= 20 && head.startsWith("RIFF".toByteArray()) &&
                 String(head,8,4,Charsets.US_ASCII) == "WEBP" && little(head,4) + 8 == size &&
