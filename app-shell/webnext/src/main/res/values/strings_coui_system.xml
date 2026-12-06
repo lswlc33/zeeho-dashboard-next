@@ -115,4 +115,10 @@
 <string name="cs_notify_history">通知历史</string>
 <string name="cs_notify_history_hint">共 %1$d 条记录</string>
 <string name="cs_notify_history_empty">还没有通知记录</string>
+<string name="cs_notify_history_content">通知内容：%1$s</string>
+<string name="cs_notify_history_content_empty">未记录通知正文</string>
+<string name="cs_notify_history_status">状态：%1$s</string>
+<string name="cs_notify_history_status_sent">已提交系统通知</string>
+<string name="cs_notify_history_status_failed">未提交系统通知</string>
+<string name="cs_notify_history_time">时间：%1$s</string>
 </resources>
