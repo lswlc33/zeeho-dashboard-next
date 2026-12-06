@@ -105,7 +105,7 @@ internal fun SharedAndroidRoutePage(
         root == "capabilities" -> CapabilitiesPage(onBack)
         root in androidSystemFeatureRoutes -> AndroidSystemFeaturePage(root, state, onBack)
         root in androidSystemRoutes -> AndroidSystemPage(root, state, onBack, onOpen)
-        root in AndroidMediaRoutes -> AndroidMediaPage(path, state, onBack, onOpen)
+        root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository, onBack, onOpen)
         root in setOf("controller", "external_devices", "inductive", "gauge", "gauge_settings",
             "vehicle_share", "vehicle_nfc", "ota", "ota_push", "ota_settings", "tire") ->
             AndroidDevicePage(root, onBack, onOpen, state = state)

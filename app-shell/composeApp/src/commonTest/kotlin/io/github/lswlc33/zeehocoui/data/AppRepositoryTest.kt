@@ -237,6 +237,52 @@ class AppRepositoryTest {
         assertEquals(syntheticB.id,repo.state.value.vehicle?.ownerAccountId);assertEquals("",repo.state.value.error)
         assertEquals(1,wire.requests.size)
     }
+    @Test fun customAudioLoadDeleteUsesExactQueriesBodyAndVerifiedReadback() = runTest {
+        val p=SyntheticPlatform(); val wire=SyntheticTransport(p)
+        val repo=AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState())),p,wire)
+        repo.load(); repo.selectVehicle(syntheticB.id,SYNTHETIC_VEHICLE); repo.refresh(); wire.requests.clear()
+        var lists=0
+        wire.handler={ req ->
+            when (req.endpointId) {
+                "custom_audio_list" -> {
+                    lists++
+                    AppReply(ok=true,code="10000",http=200,data=buildJsonObject {
+                        put("audioList",buildJsonArray {
+                            if (lists==1) add(buildJsonObject { put("id","8"); put("showName","tone") })
+                        })
+                    })
+                }
+                "custom_audio_delete" -> AppReply(ok=true,code="10000",http=200)
+                else -> wire.reply(req)
+            }
+        }
+        val loaded=repo.loadCustomAudio(settingFlag="1",vehicleAction="PLAY")
+        assertTrue(loaded.ok)
+        val list=wire.requests.first { it.endpointId=="custom_audio_list" }
+        assertEquals(mapOf("vinNo" to SYNTHETIC_VEHICLE,"settingFlag" to "1","vehicleAction" to "PLAY"),list.query)
+        assertEquals(SYNTHETIC_TOKEN_B,list.token)
+        val deleted=repo.deleteCustomAudio("8")
+        assertTrue(deleted.ok);assertEquals("10000",deleted.code)
+        val del=wire.requests.first { it.endpointId=="custom_audio_delete" }
+        assertEquals("POST",del.method);assertEquals("{\"vinNo\":\"$SYNTHETIC_VEHICLE\",\"audioId\":\"8\",\"cacheAudioId\":\"\"}",del.body.toString())
+        assertEquals(2,wire.requests.count { it.endpointId=="custom_audio_list" })
+        assertTrue(repo.state.value.responses.containsKey("custom_audio_list"))
+        assertTrue(repo.state.value.responses.containsKey("custom_audio_delete"))
+    }
+
+    @Test fun customAudioLateResultAfterVehicleSwitchIsDiscarded() = runTest {
+        val p=SyntheticPlatform(); val wire=SyntheticTransport(p)
+        val repo=AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState())),p,wire); repo.load()
+        val entered=CompletableDeferred<Unit>(); val release=CompletableDeferred<Unit>()
+        wire.handler={ req ->
+            if (req.endpointId=="custom_audio_list") { entered.complete(Unit); release.await() }
+            wire.reply(req)
+        }
+        val task=async { runCatching { repo.loadCustomAudio() } }
+        entered.await(); repo.selectVehicle(syntheticB.id,SYNTHETIC_VEHICLE); release.complete(Unit); task.await()
+        assertTrue(repo.state.value.responses.isEmpty()); assertEquals(syntheticB.id,repo.state.value.vehicle?.ownerAccountId)
+    }
+
     @Test fun removalAndReloadKeepOtherOwnerAndPrivacyButClearForeignHistory() = runTest {
         val p=SyntheticPlatform();val s=syntheticState().copy(mapVisible=true,history=listOf(
             AppHistorySample(syntheticA.id,syntheticB.id,SYNTHETIC_VEHICLE,p.now,soc=50.0),

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
@@ -20,13 +21,14 @@ import org.jetbrains.compose.resources.stringResource
 fun AndroidMediaPage(
     route: String,
     state: AppState,
+    repository: AppRepository,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     key(route, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch) {
         when (route.substringBefore('/')) {
-            "audio" -> AndroidMediaAudioPage(state, onBack, onOpen, modifier)
+            "audio" -> AndroidMediaAudioPage(state, repository, onBack, onOpen, modifier)
             "audio_market" -> AndroidMediaAudioMarketPage(onBack, modifier)
             "sound_apply" -> AndroidMediaSoundApplyPage(route, state, onBack, modifier)
             "cast" -> AndroidMediaCastPage(state, onBack, modifier)

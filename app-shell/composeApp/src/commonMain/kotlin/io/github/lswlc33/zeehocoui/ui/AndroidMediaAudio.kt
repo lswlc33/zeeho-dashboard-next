@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.resources.*
@@ -12,19 +13,29 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
 import io.github.suqi8.coui.kmp.preference.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun AndroidMediaAudioPage(state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier) {
+internal fun AndroidMediaAudioPage(state: AppState, repository: AppRepository, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val isCurrent = {
+        val latest = repository.state.value
+        latest.accountEpoch == state.accountEpoch && latest.vehicleEpoch == state.vehicleEpoch &&
+            latest.currentAccountId == state.currentAccountId && latest.selectedVehicleAccountId == state.selectedVehicleAccountId &&
+            latest.selectedVin == state.selectedVin
+    }
     var uploadOpen by remember { mutableStateOf(false) }
     var audioName by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf<StringResource?>(null) }
     val rows = androidMediaAudioRows(state)
     val actions = androidMediaAudioActions(state)
     CouiPage(title = stringResource(Res.string.media_cm_audio_title), modifier = modifier, onBack = onBack,
-        actions = { IconButton(onClick = { reason = Res.string.media_cloud_unavailable }) {
+        actions = { IconButton(onClick = {
+            scope.launch { if (!repository.loadCustomAudio(isCurrent = isCurrent).ok) reason = Res.string.media_cloud_unavailable }
+        }) {
             Icon(COUIIcons.Refresh, stringResource(Res.string.media_cm_refresh))
         } },
         overlays = { AndroidMediaUnavailableDialog(reason) { reason = null } },
@@ -80,7 +91,9 @@ internal fun AndroidMediaAudioPage(state: AppState, onBack: () -> Unit, onOpen: 
             AndroidMediaCard { item { BasicComponent(title = audio.text("showName", "audioName", "name").ifBlank { stringResource(Res.string.media_cm_unnamed) },
                 endActions = { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     IconButton(onClick = { reason = Res.string.media_audio_unavailable }) { Icon(COUIIcons.Play, stringResource(Res.string.media_cm_preview)) }
-                    IconButton(onClick = { reason = Res.string.media_cloud_unavailable }) { Icon(COUIIcons.Delete, stringResource(Res.string.media_cm_delete)) }
+                    IconButton(onClick = {
+                        scope.launch { if (!repository.deleteCustomAudio(audio.text("id", "audioId"), isCurrent).ok) reason = Res.string.media_cloud_unavailable }
+                    }) { Icon(COUIIcons.Delete, stringResource(Res.string.media_cm_delete)) }
                 } }) } }
         } }
     }
