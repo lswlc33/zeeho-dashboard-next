@@ -519,8 +519,9 @@ internal fun CouiProfileContent(state: CouiState, repository: CouiRepository, on
                 .ifBlank { account?.let { it.name.ifBlank { it.userid } }.orEmpty() },
             signature = social.couiText("signature", fallback = "").trim()
                 .ifBlank { statProfile.couiText("signature", fallback = "").trim() },
-            avatarUrl = social.couiText("avatar", fallback = "").ifBlank { statProfile.couiText("avatar", fallback = "") }
-                .takeUnless { readOnly }.orEmpty(),
+            avatarUrl = if (readOnly) "" else CouiProfilePolicy.avatarUrl(
+                state.responses["user_info"], account?.userid.orEmpty(),
+            ).ifBlank { social.couiText("avatar", fallback = "").ifBlank { statProfile.couiText("avatar", fallback = "") } },
             serviceEndDate = endDate,
             serviceDaysLeft = daysLeft,
             points = social.couiText("score", fallback = "").ifBlank {
