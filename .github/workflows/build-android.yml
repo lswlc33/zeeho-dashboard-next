@@ -34,7 +34,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner == 'ubuntu' && 'ubuntu-latest' || fromJSON('["self-hosted", "Windows", "X64", "zeeho-dashboard"]') }}
+    # Automatic push prereleases use hosted Ubuntu; Windows remains a manual/reusable option.
+    runs-on: ${{ (github.event_name == 'push' || inputs.runner == 'ubuntu') && 'ubuntu-latest' || fromJSON('["self-hosted", "Windows", "X64", "zeeho-dashboard"]') }}
     timeout-minutes: 45
     env:
       RELEASE_CHANNEL: ${{ inputs.publish_release && 'release' || 'prerelease' }}
@@ -46,7 +47,7 @@ jobs:
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - name: Prepare Windows tools
-        if: inputs.runner != 'ubuntu'
+        if: github.event_name != 'push' && inputs.runner != 'ubuntu'
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"
         run: |
           $ErrorActionPreference = 'Stop'
@@ -112,7 +113,7 @@ jobs:
           packages: 'platforms;android-37.0 build-tools;37.0.0'
           log-accepted-android-sdk-licenses: false
       - name: Prepare signing (Windows)
-        if: inputs.runner != 'ubuntu'
+        if: github.event_name != 'push' && inputs.runner != 'ubuntu'
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -135,7 +136,7 @@ jobs:
           [IO.File]::AppendAllText($env:GITHUB_ENV, $lines, [Text.UTF8Encoding]::new($false))
           [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64))
       - name: Prepare signing (Ubuntu)
-        if: inputs.runner == 'ubuntu'
+        if: github.event_name == 'push' || inputs.runner == 'ubuntu'
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -149,18 +150,18 @@ jobs:
           umask 077
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
       - name: Build signed Release APK (Windows)
-        if: inputs.runner != 'ubuntu'
+        if: github.event_name != 'push' && inputs.runner != 'ubuntu'
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"
         run: |
           $ErrorActionPreference = 'Stop'
           & .\app-shell\gradlew.bat -p app-shell :webnext:assembleRelease --console=plain --no-configuration-cache --no-build-cache -x :webnext:lintVitalRelease
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build signed Release APK (Ubuntu)
-        if: inputs.runner == 'ubuntu'
+        if: github.event_name == 'push' || inputs.runner == 'ubuntu'
         shell: bash
         run: bash app-shell/gradlew -p app-shell :webnext:assembleRelease --console=plain --no-configuration-cache --no-build-cache -x :webnext:lintVitalRelease
       - name: Verify APK signature (Windows)
-        if: inputs.runner != 'ubuntu'
+        if: github.event_name != 'push' && inputs.runner != 'ubuntu'
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"
         run: |
           $ErrorActionPreference = 'Stop'
@@ -171,7 +172,7 @@ jobs:
           & $signer verify $apk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify APK signature (Ubuntu)
-        if: inputs.runner == 'ubuntu'
+        if: github.event_name == 'push' || inputs.runner == 'ubuntu'
         shell: bash
         run: |
           set -euo pipefail
@@ -181,17 +182,39 @@ jobs:
         with:
           script: |
             const fs = require('node:fs');
+            const crypto = require('node:crypto');
             const { owner, repo } = context.repo;
             const channel = process.env.RELEASE_CHANNEL;
-            const tag = `android-apk-${channel}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`;
+            const properties = fs.readFileSync('app-shell/gradle.properties', 'utf8');
+            const versionName = properties.match(/^webnext\.versionName=(.+)$/m)?.[1]?.trim();
+            const versionCode = properties.match(/^webnext\.versionCode=(.+)$/m)?.[1]?.trim();
+            if (!versionName || !versionCode) throw new Error('Android version metadata is missing');
+            const shortSha = context.sha.slice(0, 7);
+            const tag = `android-${channel}-v${versionName}-build${versionCode}-${shortSha}-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`;
+            const title = `Zeeho Dashboard · Android · v${versionName} (${versionCode}) · ${channel} · ${shortSha}`;
             const apkPath = 'app-shell/webnext/build/outputs/apk/release/webnext-release.apk';
             const apk = fs.readFileSync(apkPath);
+            const artifactName = `ZeehoDashboard-Android-v${versionName}-build${versionCode}-${shortSha}.apk`;
+            const sha256 = crypto.createHash('sha256').update(apk).digest('hex');
+            const runner = context.eventName === 'push' ? 'ubuntu-latest' : (process.env.RUNNER_OS || 'manual');
+            const body = [
+              '# Zeeho Dashboard Release', '',
+              '- Platform: Android',
+              `- Channel: ${channel}`,
+              `- Version: ${versionName}`,
+              `- Build: ${versionCode}`,
+              `- Commit: ${context.sha}`,
+              `- Artifact: ${artifactName}`,
+              `- SHA-256: ${sha256}`,
+              `- Runner: ${runner}`,
+              `- Workflow: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            ].join('\n');
             const release = await github.rest.repos.createRelease({
               owner, repo,
               tag_name: tag,
               target_commitish: context.sha,
-              name: `Android APK · ${channel} · ${context.sha.slice(0, 7)}`,
-              body: 'Signed Release APK from this commit.',
+              name: title,
+              body,
               draft: true,
               prerelease: channel === 'prerelease',
               make_latest: 'false',
@@ -201,8 +224,8 @@ jobs:
               await github.rest.repos.uploadReleaseAsset({
                 owner, repo,
                 release_id: releaseId,
-                name: 'webnext-release.apk',
-                label: 'Android APK',
+                name: artifactName,
+                label: artifactName,
                 data: apk,
                 headers: {
                   'content-type': 'application/vnd.android.package-archive',
@@ -229,7 +252,7 @@ jobs:
             }
             core.info(`Uploaded ${apkPath} to ${tag}`);
       - name: Remove temporary signing file (Windows)
-        if: ${{ always() && inputs.runner != 'ubuntu' }}
+        if: ${{ always() && github.event_name != 'push' && inputs.runner != 'ubuntu' }}
         shell: powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"
         run: |
           $ErrorActionPreference = 'Stop'
@@ -237,6 +260,6 @@ jobs:
             Remove-Item -LiteralPath $env:ANDROID_SIGNING_DIRECTORY -Recurse -Force
           }
       - name: Remove temporary signing file (Ubuntu)
-        if: ${{ always() && inputs.runner == 'ubuntu' }}
+        if: ${{ always() && (github.event_name == 'push' || inputs.runner == 'ubuntu') }}
         shell: bash
         run: if [[ -n "${ANDROID_KEYSTORE_FILE:-}" ]]; then rm -f -- "$ANDROID_KEYSTORE_FILE"; fi
