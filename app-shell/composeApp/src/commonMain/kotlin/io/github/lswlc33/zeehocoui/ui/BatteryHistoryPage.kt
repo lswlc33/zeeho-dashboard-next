@@ -64,24 +64,50 @@ fun BatteryHistorySections(
 
 @Composable
 fun BatteryHealthSection(analysis: BatteryAnalysis, modifier: Modifier = Modifier, localAnalysisAvailable: Boolean = true) {
+    val shown = if (localAnalysisAvailable) analysis else BatteryAnalysis()
+    val explanation = batteryHealthExplanation(shown)
+    val subtitle = when {
+        !localAnalysisAvailable -> ""
+        shown.healthClassification == BatteryHealthClassification.ESTIMATE -> stringResource(Res.string.bsh_health_note)
+        shown.healthClassification == BatteryHealthClassification.REFERENCE -> explanation
+        shown.capacityAh != null -> explanation
+        else -> ""
+    }
     BatteryCard(modifier) {
-        BatteryHeading(stringResource(Res.string.bsh_health_title),
-            if (localAnalysisAvailable) stringResource(Res.string.bsh_health_note) else "")
-        BatteryHealthValues(if (localAnalysisAvailable) analysis else BatteryAnalysis())
-        if (!localAnalysisAvailable) Text(stringResource(Res.string.bsh_health_unavailable), style = COUITheme.textStyles.bodyS,
+        BatteryHeading(stringResource(Res.string.bsh_health_title), subtitle)
+        BatteryHealthValues(shown)
+        if (!localAnalysisAvailable) Text(stringResource(Res.string.bsh_health_platform), style = COUITheme.textStyles.bodyS,
             color = COUITheme.colorScheme.labelSecondary)
-        else if (analysis.capacityAh == null) Text(stringResource(Res.string.bsh_health_wait), style = COUITheme.textStyles.bodyS,
+        else if (shown.capacityAh == null) Text(stringResource(Res.string.bsh_health_wait), style = COUITheme.textStyles.bodyS,
             color = COUITheme.colorScheme.labelSecondary)
     }
 }
 
 @Composable
+private fun batteryHealthExplanation(analysis: BatteryAnalysis): String = when (analysis.health?.batteryText("reason")) {
+    "no-spec" -> stringResource(Res.string.bsh_health_no_spec)
+    else -> when (analysis.healthClassification) {
+        BatteryHealthClassification.ESTIMATE -> stringResource(Res.string.bsh_health_note)
+        BatteryHealthClassification.REFERENCE -> stringResource(Res.string.bsh_health_reference)
+        BatteryHealthClassification.NO_DATA -> stringResource(Res.string.bsh_health_unavailable)
+    }
+}
+
+@Composable
 fun BatteryHealthValues(analysis: BatteryAnalysis, modifier: Modifier = Modifier) {
+    val explanation = batteryHealthExplanation(analysis)
+    val capacityHint = stringResource(Res.string.bsh_health_wait)
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        BatteryStat(stringResource(Res.string.bsh_health), batteryNumberText(analysis.healthPercent, 1),
-            if (analysis.healthPercent != null) "%" else "", Modifier.weight(1f))
-        BatteryStat(stringResource(Res.string.bsh_capacity), batteryNumberText(analysis.capacityAh, 2),
-            if (analysis.capacityAh != null) "Ah" else "", Modifier.weight(1f))
+        TooltipBox(state = rememberTooltipState(), tooltip = { Tooltip(text = explanation, mode = TooltipMode.Info) },
+            enableUserInput = analysis.healthPercent == null) {
+            BatteryStat(stringResource(Res.string.bsh_health), batteryNumberText(analysis.healthPercent, 1),
+                if (analysis.healthPercent != null) "%" else "", Modifier.weight(1f))
+        }
+        TooltipBox(state = rememberTooltipState(), tooltip = { Tooltip(text = capacityHint, mode = TooltipMode.Info) },
+            enableUserInput = analysis.capacityAh == null) {
+            BatteryStat(stringResource(Res.string.bsh_capacity), batteryNumberText(analysis.capacityAh, 2),
+                if (analysis.capacityAh != null) "Ah" else "", Modifier.weight(1f))
+        }
     }
 }
 

@@ -592,8 +592,7 @@ append(""")
     }
     const results = [];
     for (const rows of groups.values()) {
-      // 聚合器的最小独立证据门槛保持不变；低证据不会成为容量结果。
-      if (rows.length < HEALTH_POLICY.minSessions) continue;
+      // 独立场次数量只决定 reference / estimate 等级，不阻止低置信度容量参考生成。
       const center = median(rows.map(r => r.h.ah));
       const mad = median(rows.map(r => Math.abs(r.h.ah - center)));
       // 相对底线避免 MAD=0 时一点量化抖动就被剔除；不是传感器误差模型。
@@ -606,8 +605,7 @@ append(""")
       // 保留达到独立场次数的低覆盖结果作为 reference；严格覆盖门槛只决定能否给出 estimate。
       // 多场若仍只重复同一窄 SOC 窗口，不能把重复次数当成覆盖证据。
       const unionSpan = ranges.length ? end - ranges[0][0] : 0;
-      if (coverage < HEALTH_POLICY.minSocCoverage && unionSpan < HEALTH_POLICY.minSocCoverage) continue;
-      if (kept.length < HEALTH_POLICY.minSessions) continue;
+      if (rows.length > 1 && coverage < HEALTH_POLICY.minSocCoverage && unionSpan < HEALTH_POLICY.minSocCoverage) continue;
       const estimateEligible = kept.length >= HEALTH_POLICY.minSessions
         && dSocSum >= HEALTH_POLICY.minTotalDelta && coverage >= HEALTH_POLICY.minSocCoverage;
       const ah = median(kept.map(r => r.h.ah));

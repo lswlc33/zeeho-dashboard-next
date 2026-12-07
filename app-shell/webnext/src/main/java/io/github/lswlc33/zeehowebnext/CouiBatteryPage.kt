@@ -110,16 +110,34 @@ internal fun couiHealthClassification(row: JSONObject?): String = row?.optString
 
 internal fun couiHealthIsEstimate(row: JSONObject?): Boolean = couiHealthClassification(row) == "estimate"
 
-/** “我的”摘要只在两项都有可靠结果时成对出现，不拿实时 SOC 当容量。 */
+@Composable
+internal fun couiHealthExplanation(data: CouiBatteryData): String = when (data.health?.optString("reason")) {
+    "no-spec" -> stringResource(R.string.cb_health_no_spec)
+    else -> when (couiHealthClassification(data.health)) {
+        "estimate" -> stringResource(R.string.cb_health_note)
+        "reference" -> stringResource(R.string.cb_health_reference)
+        else -> stringResource(R.string.cb_health_unavailable)
+    }
+}
+
+/** 首页面板始终呈现 canonical 健康/容量字段；reference 与缺值保留为 — 并解释原因。 */
 @Composable
 internal fun CouiBatteryHealthPair(repository: CouiRepository, state: CouiState) {
     val (data, _) = rememberCouiBatteryData(repository, state)
     val percent = data.health?.takeIf(::couiHealthIsEstimate)?.let { historyNumber(it.opt("percent")) }
-    val ah = data.capacity?.let { historyNumber(it.opt("ah")) }
-    if (data.nominal.optString("src") == "manual" && percent != null && ah != null) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            BatteryStat(stringResource(R.string.cb_health), couiHistoryNumber(percent, 1), "%", Modifier.weight(1f))
-            BatteryStat(stringResource(R.string.cb_capacity), couiHistoryNumber(ah, 2), "Ah", Modifier.weight(1f))
+    val ah = data.capacity?.let { historyNumber(it.opt("ah")) }?.takeIf { it > 0.0 }
+    val explanation = couiHealthExplanation(data)
+    val capacityExplanation = stringResource(R.string.cb_health_wait)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        TooltipBox(state = rememberTooltipState(), tooltip = { Tooltip(text = explanation, mode = TooltipMode.Info) },
+            enableUserInput = percent == null) {
+            BatteryStat(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—",
+                if (percent != null) "%" else "", Modifier.weight(1f))
+        }
+        TooltipBox(state = rememberTooltipState(), tooltip = { Tooltip(text = capacityExplanation, mode = TooltipMode.Info) },
+            enableUserInput = ah == null) {
+            BatteryStat(stringResource(R.string.cb_capacity), ah?.let { couiHistoryNumber(it, 2) } ?: "—",
+                if (ah != null) "Ah" else "", Modifier.weight(1f))
         }
     }
 }

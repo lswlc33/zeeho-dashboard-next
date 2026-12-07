@@ -29,6 +29,10 @@ import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.Tooltip
+import io.github.suqi8.coui.kmp.basic.TooltipBox
+import io.github.suqi8.coui.kmp.basic.TooltipMode
+import io.github.suqi8.coui.kmp.basic.rememberTooltipState
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
@@ -631,6 +635,8 @@ internal fun CouiRecentChargeCard(
                     val low = range.display.low
                     val remaining = range.display.value
                     // 旧版 recent-charge-stats 是一个连续两列网格；未知健康仍占本来的两格。
+                    val healthLabel = stringResource(R.string.cb_health)
+                    val healthExplanation = couiHealthExplanation(data)
                     val cells = buildList {
                         val percent = data.health?.takeIf(::couiHealthIsEstimate)?.let { historyNumber(it.opt("percent")) }
                         val capacity = data.capacity?.let { historyNumber(it.opt("ah")) }
@@ -651,7 +657,15 @@ internal fun CouiRecentChargeCard(
                         per10?.let { add(Triple(stringResource(R.string.cb_per10), couiHistoryNumber(it, 1), "km")) }
                     }
                     cells.chunked(2).forEach { pair -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        pair.forEach { (label, value, unit) -> BatteryStat(label, value, unit, Modifier.weight(1f)) }
+                        pair.forEach { (label, value, unit) ->
+                            if (label == healthLabel) {
+                                TooltipBox(state = rememberTooltipState(),
+                                    tooltip = { Tooltip(text = healthExplanation, mode = TooltipMode.Info) },
+                                    enableUserInput = value == "—") {
+                                    BatteryStat(label, value, unit, Modifier.weight(1f))
+                                }
+                            } else BatteryStat(label, value, unit, Modifier.weight(1f))
+                        }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     } }
                     if (range.preferences.mode == "estimated" && remaining != null) Text(stringResource(R.string.cb_range_note), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)

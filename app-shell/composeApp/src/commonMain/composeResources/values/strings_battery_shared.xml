@@ -8,7 +8,10 @@
     <string name="bsh_health_note">Estimated from recorded charging sessions, for reference only.</string>
     <string name="bsh_health">Health</string>
     <string name="bsh_capacity">Estimated capacity</string>
-    <string name="bsh_health_wait">Record at least 3 valid charging sessions across a sufficient charge range. Enter the rated pack capacity to estimate health.</string>
+    <string name="bsh_health_wait">A valid charging session can provide a low-confidence capacity reference. More independent sessions and wider charge coverage improve confidence.</string>
+    <string name="bsh_health_reference">Capacity is a low-confidence reference from charging records. More independent sessions and the rated pack capacity are needed for a health percentage.</string>
+    <string name="bsh_health_no_spec">Enter the rated pack capacity in Ah to compare the estimated capacity and show health percentage.</string>
+    <string name="bsh_health_platform">Local capacity and health analysis is not available on this platform yet.</string>
     <string name="bsh_history">Battery history</string>
     <string name="bsh_24h">24 hours</string>
     <string name="bsh_3d">3 days</string>
@@ -89,7 +92,7 @@
     <string name="bsh_duration_hours_minutes">%1$d h %2$d min</string>
     <string name="bsh_duration_minutes">%1$d min</string>
     <string name="bsh_duration_hours">%1$d h</string>
-    <string name="bsh_health_unavailable">Local capacity and health analysis is not available on this platform yet.</string>
+    <string name="bsh_health_unavailable">No usable charging evidence is available yet. One valid session can provide a low-confidence capacity reference.</string>
     <string name="bsh_ocv_unavailable">Local OCV analysis is not available on this platform yet.</string>
     <string name="bsh_records_unavailable">Local charging-session analysis is not available on this platform yet.</string>
 </resources>

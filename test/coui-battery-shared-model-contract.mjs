@@ -12,6 +12,17 @@ const sharedPage = readFileSync(new URL('../app-shell/composeApp/src/commonMain/
 assert.match(android, /BatteryHistorySections\(/, 'Android current battery page renders shared sections');
 assert.match(android, /CouiChargeSessionSheet\(/, 'Existing charge details stay available');
 assert.match(android, /CouiBatterySettingsSheet\(/, 'Existing settings stay available');
+const chargeCards = readFileSync(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiChargeCards.kt', import.meta.url), 'utf8');
+assert.doesNotMatch(android, /data\.nominal\.optString\("src"\) == "manual"/);
+assert.match(android, /TooltipBox\(/);
+assert.match(chargeCards, /TooltipBox\(/);
+assert.match(sharedPage, /TooltipBox\(/);
+assert.match(sharedPage, /BatteryHealthClassification\.REFERENCE/);
+for (const locale of ['values', 'values-en']) {
+  const resource = readFileSync(new URL('../app-shell/webnext/src/main/res/' + locale + '/strings_coui_battery.xml', import.meta.url), 'utf8');
+  assert.match(resource, /name="cb_health_no_spec"/);
+  assert.doesNotMatch(resource, /至少 3 次有效充电|at least 3 valid charging sessions/);
+}
 assert.ok(sharedPage.indexOf('BatteryHealthSection(state.analysis,') < sharedPage.indexOf('BatteryHistorySection(state.analysis'));
 assert.ok(sharedPage.indexOf('BatteryHistorySection(state.analysis') < sharedPage.indexOf('BatteryOcvSection(state.analysis,'));
 assert.ok(sharedPage.indexOf('BatteryOcvSection(state.analysis,') < sharedPage.indexOf('BatteryChargeRecordsSection(state'));

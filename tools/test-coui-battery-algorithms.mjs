@@ -213,16 +213,22 @@ check('只取20–80%中段，满电平台和等待时间不增加估算容量',
   const tail = [...pts, ...Array.from({ length: 5 }, (_, i) => ({ ...last, t: last.t + (i + 1) * 3 * MIN }))];
   near(health(tail).ah, 30);
 });
-check('至少三独立会话才聚合，五场满足样本稳定门槛', () => {
-  assert.equal(C.aggregateHealth(sessions(1)), null); assert.equal(C.aggregateHealth(sessions(2)), null);
-  const three = C.aggregateHealth(sessions(3)); near(three.ah, 30); assert.equal(three.n, 3); assert.equal(three.solid, false);
+check('单场先给低置信度容量参考，三场提升证据等级，五场满足稳定门槛', () => {
+  const one = C.aggregateHealth(sessions(1));
+  near(one.ah, 30); assert.equal(one.n, 1); assert.equal(one.classification, 'reference');
+  assert.equal(B.healthEstimate(one, { ah: 30 }).reason, 'reference');
+  const shallow = C.aggregateHealth([session({ from: 40, to: 50 })]);
+  near(shallow.ah, 30); assert.equal(shallow.n, 1); assert.equal(shallow.classification, 'reference');
+  const three = C.aggregateHealth(sessions(3)); near(three.ah, 30); assert.equal(three.n, 3); assert.equal(three.classification, 'estimate');
   const five = C.aggregateHealth(sessions(5)); near(five.ah, 30); assert.equal(five.n, 5); assert.equal(five.solid, true);
 });
 check('重复会话及重叠窗口不能刷出三场独立证据', () => {
   const first = session();
-  assert.equal(C.aggregateHealth([first, first, first]), null);
+  const repeated = C.aggregateHealth([first, first, first]);
+  assert.ok(repeated); assert.equal(repeated.classification, 'reference'); assert.ok(repeated.n < 3);
   const copies = [0, 1, 2].map(i => ({ ...first, id: `copy-${i}`, s: first.s + i * MIN, e: first.e + i * MIN }));
-  assert.equal(C.aggregateHealth(copies), null);
+  const overlapping = C.aggregateHealth(copies);
+  assert.ok(overlapping); assert.equal(overlapping.classification, 'reference'); assert.ok(overlapping.n < 3);
 });
 check('浅充需要总涨幅与 SOC 覆盖，重复同一窄区间不足', () => {
   assert.equal(C.aggregateHealth(Array.from({ length: 8 }, (_, day) => session({ day, from: 40, to: 50 }))), null);
@@ -233,13 +239,16 @@ check('异常容量剔除后重查证据数量，不能让离群场凑门槛', (
   const good = sessions(5), bad = session({ day: 10, q: 90 });
   const aggregate = C.aggregateHealth([...good, bad]); near(aggregate.ah, 30);
   assert.equal(aggregate.n, 5); assert.equal(aggregate.rejected, 1);
-  assert.equal(C.aggregateHealth([...good.slice(0, 2), bad]), null);
+  const insufficient = C.aggregateHealth([...good.slice(0, 2), bad]);
+  assert.ok(insufficient); assert.equal(insufficient.classification, 'reference'); assert.ok(insufficient.n < 3);
 });
 check('0℃有效，未知温度降低稳定性，不混不同温区或电流来源', () => {
   assert.equal(health(curve({ temp: 0 })).tempMin, 0);
   assert.equal(C.aggregateHealth(Array.from({ length: 5 }, (_, day) => session({ day, temp: null }))).solid, false);
-  assert.equal(C.aggregateHealth([20, 30, 39].map((temp, day) => session({ temp, day }))), null);
-  assert.equal(C.aggregateHealth([session({ day: 1 }), session({ day: 2 }), session({ day: 3, modern: false })]), null);
+  const mixedTemperature = C.aggregateHealth([20, 30, 39].map((temp, day) => session({ temp, day })));
+  assert.ok(mixedTemperature); assert.equal(mixedTemperature.classification, 'reference'); assert.ok(mixedTemperature.n < 3);
+  const mixedSource = C.aggregateHealth([session({ day: 1 }), session({ day: 2 }), session({ day: 3, modern: false })]);
+  assert.ok(mixedSource); assert.equal(mixedSource.classification, 'reference'); assert.ok(mixedSource.n < 3);
 });
 check('健康百分比需要有效聚合与额定Ah，口径未核实则降级展示', () => {
   const cap = C.aggregateHealth(sessions(5));

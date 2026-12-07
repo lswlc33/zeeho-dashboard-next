@@ -8,7 +8,10 @@
     <string name="bsh_health_note">根据历史充电记录推测得出，结果仅供参考</string>
     <string name="bsh_health">健康度</string>
     <string name="bsh_capacity">预估容量</string>
-    <string name="bsh_health_wait">积累至少 3 次有效充电，覆盖足够电量区间后再估算。填写整包额定容量可显示健康度。</string>
+    <string name="bsh_health_wait">一次有效充电即可形成低置信度容量参考；更多独立记录和更大的电量覆盖范围可提升置信度。</string>
+    <string name="bsh_health_reference">容量来自充电记录的低置信度参考；需要更多独立场次和整包额定容量才能显示健康度百分比。</string>
+    <string name="bsh_health_no_spec">填写整包额定容量（Ah）后，才能对照预估容量并显示健康度百分比。</string>
+    <string name="bsh_health_platform">当前平台暂未提供本机容量与健康分析。</string>
     <string name="bsh_history">电量历史</string>
     <string name="bsh_24h">24小时</string>
     <string name="bsh_3d">3天</string>
@@ -89,7 +92,7 @@
     <string name="bsh_duration_hours_minutes">%1$d 小时 %2$d 分钟</string>
     <string name="bsh_duration_minutes">%1$d 分钟</string>
     <string name="bsh_duration_hours">%1$d 小时</string>
-    <string name="bsh_health_unavailable">当前平台暂未提供本地容量与健康分析。</string>
+    <string name="bsh_health_unavailable">目前没有可用的充电证据；一次有效充电即可形成低置信度容量参考。</string>
     <string name="bsh_ocv_unavailable">当前平台暂未提供本地 OCV 分析。</string>
     <string name="bsh_records_unavailable">当前平台暂未提供本地充电记录分析。</string>
 </resources>
