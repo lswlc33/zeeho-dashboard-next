@@ -44,9 +44,8 @@
     <string name="cu_log_none">—</string>
     <string name="cu_export">导出完整日志</string>
     <string name="cu_export_title">确认导出诊断日志</string>
-    <string name="cu_export_body">将显式调用已有原生 AppLogExport 保存当前完整日志，并不只导出筛选结果。请仅向可信对象分享。</string>
-    <string name="cu_exported">已有原生导出器已返回保存回执。</string>
-    <string name="cu_export_old_android">Android 8/9 导出需要主 Activity 转发 AppLogExport.onActivityResult；若未接入，系统选择器可能无法完成。</string>
+    <string name="cu_export_body">保存应用的完整诊断日志。请仅向可信对象分享。</string>
+    <string name="cu_exported">诊断日志已保存。</string>
     <string name="cu_level">级别：%1$s · 分类：%2$s</string>
     <string name="cu_storage_notice">按固定类别统计真实文件，不把读取失败当作零。临时缓存清理不删除账号、偏好、电池历史或充电记录。</string>
     <string name="cu_storage_size">%1$s · %2$d 个文件</string>

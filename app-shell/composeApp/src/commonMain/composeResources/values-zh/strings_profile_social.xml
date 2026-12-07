@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_social_signin">签到</string>
+    <string name="profile_social_green">碳贡献</string>
+    <string name="profile_social_posts">我的文章</string>
+    <string name="profile_social_likes">我的点赞</string>
+    <string name="profile_social_fans">我的粉丝</string>
+    <string name="profile_social_follows">我的关注</string>
+    <string name="profile_social_no_account">请先添加并选择账号</string>
+    <string name="profile_social_missing">不可用：尚无这项详情的成功响应</string>
+    <string name="profile_social_readonly">只读展示已有成功响应</string>
+    <string name="profile_social_row_count">已有 %1$d 条记录</string>
+    <string name="profile_social_no_data">暂无数据</string>
+    <string name="profile_social_signin_streak">连签天数</string>
+    <string name="profile_social_signin_score">本次得分</string>
+    <string name="profile_social_unit_day">天</string>
+    <string name="profile_social_unit_point">分</string>
+    <string name="profile_social_unit_kg">kg</string>
+    <string name="profile_social_signin_month">本月签到</string>
+    <string name="profile_social_signin_signed_days">已签到</string>
+    <string name="profile_social_signin_gift_days">有盲盒</string>
+    <string name="profile_social_signin_month_points">本月积分</string>
+    <string name="profile_social_signin_extra_days">可补签 %1$d 天 · 未签到 %2$d 天</string>
+    <string name="profile_social_signin_empty">这个月还没有签到记录</string>
+    <string name="profile_social_signin_legend">五态配色</string>
+    <string name="profile_social_legend_signed">已签到</string>
+    <string name="profile_social_legend_gift">有盲盒</string>
+    <string name="profile_social_legend_supplement">可补签</string>
+    <string name="profile_social_legend_missed">未签到</string>
+    <string name="profile_social_legend_unknown">未到/未知</string>
+    <string name="profile_social_signin_hint">签到入口在任务面板（用户属性卡右上角「任务」）。</string>
+    <string name="profile_social_signin_unavailable">只读展示已有响应，此处签到、补签和刷新不可用。</string>
+    <string name="profile_social_green_note">碳贡献由累计骑行里程换算。</string>
+    <string name="profile_social_person_memo">备注：%1$s</string>
+    <string name="profile_social_follow_time">关注于 %1$s</string>
+    <string name="profile_social_level_value">等级 %1$s</string>
+    <string name="profile_social_mutual_follow">互相关注</string>
+    <string name="profile_social_followed">已关注</string>
+    <string name="profile_social_official">官方</string>
+    <string name="profile_social_posts_unavailable">仅展示已有记录。刷新、加载更多、删除动态、远程图片及图片预览不可用。</string>
+    <string name="profile_social_people_unavailable">仅展示已有记录。刷新、加载更多、关注操作及远程头像不可用。</string>
+    <string name="profile_social_delete_unavailable">删除这条动态（只读展示不可用）</string>
+    <string name="profile_social_image_unavailable">动态图片 %1$d / %2$d：图片及预览不可用</string>
+    <string name="profile_social_avatar_unavailable">只读展示的头像不可用</string>
+    <string name="profile_social_profile">账号资料</string>
+</resources>

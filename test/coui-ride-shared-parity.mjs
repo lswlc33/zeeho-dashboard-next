@@ -1,0 +1,154 @@
+// Shared ride source contracts plus executable production helper fixtures. Synthetic inputs only.
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync, readdirSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ui = path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui');
+const read = name => readFileSync(path.join(ui, name), 'utf8');
+const names = ['AndroidRidePage.kt', 'AndroidRideHistory.kt', 'AndroidRideTrip.kt', 'AndroidRideCharge.kt', 'AndroidRideLocation.kt', 'AndroidRideTelemetry.kt', 'AndroidRideCharts.kt'];
+const [core, history, trip, charge, location, telemetry, charts] = names.map(read);
+const data = read('AndroidRideData.kt');
+const source = [core, history, trip, charge, location, telemetry, charts].join('\n');
+function slice(text, start, end) {
+  const a = text.indexOf(start), b = end == null ? text.length : text.indexOf(end, a + start.length);
+  assert.ok(a >= 0 && b > a, 'Missing production source: ' + start);
+  return text.slice(a, b);
+}
+function ordered(text, labels) {
+  let previous = -1;
+  for (const label of labels) {
+    const next = text.indexOf(label, previous + 1);
+    assert.ok(next > previous, 'Missing/reordered section: ' + label);
+    previous = next;
+  }
+}
+assert.match(core, /internal fun AndroidRidePage\(\s*path: String,\s*state: AppState,\s*onBack: \(\) -> Unit,\s*onOpen: \(String\) -> Unit,\s*modifier: Modifier = Modifier,/);
+for (const route of ['ride_day', 'ride_trip', 'charge', 'big_map', 'location', 'battery_telemetry_history']) assert.ok(core.includes('"' + route + '"'));
+assert.match(core, /else -> AndroidRideHistoryPage/);
+assert.match(core, /key\(path, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin,\s*state.accountEpoch, state.vehicleEpoch\)/);
+assert.match(core, /CouiPage\(/);
+assert.match(core, /rememberCouiPullRefresh\(false, feedback.unavailable\)/);
+assert.match(core, /snackbar.showSnackbar\(message\)/);
+assert.doesNotMatch(source, /CapabilitiesPage|UnknownPage|import android\.|LocalContext|repository\.|NativeStore\.|Poller\.|MonitorService\.|RootSupervisor\.|AlarmScheduler\.|LaunchedEffect|DisposableEffect|SideEffect|reverseGeocode|https?:\/\//);
+ordered(history, ['item("ride_toolbar")', 'item("ride_summary")', 'item("ride_distribution")', 'item("ride_daily_records")', 'item("ride_more")']);
+ordered(slice(history, 'internal fun AndroidRideDayPage', 'internal fun AndroidRideDrivingStats'), ['item("ride_day_primary")', 'item("ride_day_trips")', 'item("ride_day_hours")', 'item("ride_day_more")']);
+assert.match(history, /CouiOverlayDialog\(show = calendar/);
+assert.match(history, /DatePicker\(value = dateDraft/);
+assert.match(history, /androidRideMonthKnown\(state, month, days\)/);
+assert.match(history, /androidRideYearComplete\(state, today, days\)/);
+assert.match(history, /if \(known\) androidRideSum\(shown.map \{ it.mileage \}\) else null/);
+assert.match(history, /onOpen\("ride_trip\/" \+ date \+ "\/" \+ androidRideEncode\(androidRideTripKey\(trip\)\)\)/);
+ordered(trip, ['item("ride_stats")', 'item("ride_speed")', 'item("ride_track")', 'item("ride_more")']);
+assert.match(trip, /var trackExpanded by remember \{ mutableStateOf\(false\) \}/);
+const privacyStart = trip.indexOf('if (trackExpanded && state.mapVisible)');
+assert.ok(privacyStart >= 0);
+for (const sensitive of ['androidRideTrack(record?.text("trajectory")', 'record?.text("startAddr")', 'record?.text("endAddr")']) assert.ok(trip.indexOf(sensitive) > privacyStart, sensitive);
+assert.match(location, /val position = if \(state.mapVisible\) androidRidePosition\(state\) else null/);
+assert.match(data, /internal fun androidRidePosition\(state: AppState\): AndroidRidePosition\? \{\s*if \(!state.mapVisible\) return null/);
+assert.match(location, /if \(state.mapVisible\) \{\s*item \{ BasicComponent\(title = stringResource\(Res.string.ride_parity_coordinates\)/);
+const speedSource = slice(trip, 'internal fun androidRideUiSpeed', '@Composable');
+assert.doesNotMatch(speedSource, /getOrNull\([01]\)|androidRideTrack|longitude|latitude|startAddr|endAddr/);
+assert.match(trip, /androidRideHistory\(state\).filter \{ it.timeMs in from\.\.to \}/);
+assert.match(data, /it.accountId == state.currentAccountId && it.ownerAccountId == vehicle.ownerAccountId/);
+assert.match(data, /it.vin == vehicle.vin && it.timeMs > 0/);
+assert.match(charts, /p.timeMs - start\) \/ span \* size.width/);
+assert.match(charts, /b.timeMs - a.timeMs in 1\.\.900_000L/);
+assert.match(charts, /if \(fixedSoc\) 0.0/);
+assert.match(charts, /if \(fixedSoc\) 100.0/);
+ordered(charge, ['item("charge_tabs")', 'item("charge_status")', 'item("charge_live_stats")', 'item("charge_summary")', 'item("charge_list")', 'item("charge_metric")', 'item("charge_detail")']);
+for (const metric of ['soc', 'w', 'v', 'a']) assert.ok(charge.includes('"' + metric + '"'));
+assert.match(charge, /row.number\("kwh"\)/);
+assert.doesNotMatch(charge, /soc\s*[*/]\s*2|kwh\s*\?:\s*0/);
+ordered(telemetry, ['item("hint")', 'item("chart")', 'item("stats")', 'item("samples")']);
+assert.match(telemetry, /listOf\(1L, 3L, 7L\)\[range\]/);
+assert.match(telemetry, /androidRideHistory\(state\).filter/);
+assert.match(telemetry, /rows.takeLast\(100\).asReversed\(\)/);
+const resourceRoot = path.join(root, 'app-shell/composeApp/src/commonMain/composeResources');
+const strings = language => {
+  const xml = readFileSync(path.join(resourceRoot, language, 'strings_ride_parity.xml'), 'utf8');
+  const result = new Map();
+  for (const [, key, text] of xml.matchAll(/<string name="([^"]+)">([\s\S]*?)<\/string>/g)) {
+    assert.ok(!result.has(key) && text.trim(), 'Duplicate/empty resource: ' + key);
+    result.set(key, text);
+  }
+  return result;
+};
+const en = strings('values'), zh = strings('values-zh');
+assert.deepEqual([...en.keys()].sort(), [...zh.keys()].sort());
+const references = [...new Set([...source.matchAll(/Res\.string\.(ride_parity_\w+)/g)].map(m => m[1]))];
+for (const key of references) assert.ok(en.has(key) && zh.has(key), 'Missing bilingual string: ' + key);
+const helpers = [
+  'package io.github.lswlc33.zeehocoui.ui', 'import kotlin.math.round', 'import kotlin.time.Clock', 'import kotlin.time.Instant',
+  'internal class AppState(val updatedAt: Long = 0L)',
+  'internal class JsonObject(val fields: Map<String,String>)',
+  'internal fun JsonObject.text(vararg keys: String): String = keys.firstNotNullOfOrNull { fields[it] }.orEmpty()',
+  slice(data, 'internal data class AndroidRidePoint', 'internal data class AndroidRidePosition'),
+  slice(data, 'internal fun androidRideTrack(text:', 'internal fun androidRideSpeed('),
+  slice(data, 'internal fun androidRideEnergy(', 'internal fun androidRideSessions('),
+  slice(data, 'internal fun androidRideSum(', null),
+  speedSource, slice(history, 'internal fun androidRideEncode(', null),
+  'fun main() {',
+  '  check(androidRideDate("2024-02-29") == "2024-02-29")',
+  '  check(androidRideDate("2025-02-29") == null && androidRideDate("2024-13-01") == null)',
+  '  check(androidRideShiftDay("2024-03-01", -1) == "2024-02-29")',
+  '  check(androidRideShiftDay("2025-01-01", -1) == "2024-12-31")',
+  '  check(androidRideShiftMonth("2025-01", -1) == "2024-12")',
+  '  check(androidRideYearMonths("2026-12-05").size == 13)',
+  '  check(androidRideSum(listOf(0.0, 2.5)) == 2.5 && androidRideSum(listOf(2.5, null)) == null)',
+  '  check(androidRideNumber(null) == "—" && androidRideNumber(Double.NaN) == "—")',
+  '  check(androidRideMinutes(null) == "—" && androidRideMinutes(-1.0) == "—")',
+  '  val t = 1_700_000_000_000L',
+  '  check(androidRideMillis("1700000000") == t && androidRideMillis("NaN") == null)',
+  '  val points = listOf(AndroidRidePoint(t, 82.0), AndroidRidePoint(t+1000, 80.5))',
+  '  check(androidRideEnergy(points) == 1.5)',
+  '  check(androidRideEnergy(listOf(points[0])) == null)',
+  '  check(androidRideEnergy(listOf(points[0], AndroidRidePoint(t+1000, null))) == null)',
+  '  check(androidRideEnergy(listOf(points[0], AndroidRidePoint(t+1000, 83.0))) == null)',
+  '  check(androidRideEnergy(listOf(points[0], AndroidRidePoint(t+900001, 80.0))) == null)',
+  '  val speed = androidRideUiSpeed(JsonObject(mapOf("trajectory" to ("x,y,12,"+t+"&bad,bad,18,"+(t+1000)+"&bad,bad,NaN,"+(t+2000)))))',
+  '  check(speed.map { it.value } == listOf(12.0, 18.0, null)) // no coordinate reads needed',
+  '  val track = androidRideTrack("120,30,10,"+t+"&bad,30,12,"+(t+1000)+"&121,31,14,"+(t+2000))',
+  '  check(track.size == 2 && track[1].gapBefore)',
+  '  val opaque = "ride/日期:key +%?"',
+  '  check(!androidRideEncode(opaque).contains("/") && androidRideDecode(androidRideEncode(opaque)) == opaque)',
+  '  check(androidRideDecode("%GG") == "%GG")',
+  '  println("PASS shared ride production helper fixtures: dates, null measurements, track gaps, speed privacy, route encoding")',
+  '}',
+].join('\n');
+const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');
+function jar(group, artifact, version) {
+  const directory = path.join(cache, group, artifact);
+  for (const candidate of version ? [version] : readdirSync(directory).sort((a,b) => b.localeCompare(a,'en',{numeric:true}))) {
+    for (const hash of readdirSync(path.join(directory, candidate))) {
+      const file = path.join(directory, candidate, hash, artifact + '-' + candidate + '.jar');
+      if (existsSync(file)) return file;
+    }
+  }
+  throw Error('Missing cached jar: ' + artifact);
+}
+const java = path.join(process.env.JAVA_HOME || 'E:/Java/jdk-21.0.12.1+1', 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+assert.ok(existsSync(java), 'Missing JDK 21: ' + java);
+const std = jar('org.jetbrains.kotlin', 'kotlin-stdlib', '2.4.20');
+const annotations = jar('org.jetbrains', 'annotations');
+const coroutines = jar('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm');
+const compiler = [jar('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.4.20'), std, annotations,
+  jar('org.jetbrains.kotlin', 'kotlin-script-runtime', '2.4.20'), jar('org.jetbrains.kotlin', 'kotlin-reflect'), coroutines].join(path.delimiter);
+const temp = mkdtempSync(path.join(tmpdir(), 'coui-ride-shared-parity-'));
+try {
+  const classes = path.join(temp, 'classes'); mkdirSync(classes);
+  const fixture = path.join(temp, 'RideSharedFixtures.kt'); writeFileSync(fixture, helpers);
+  for (const args of [
+    ['-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-classpath', [std, annotations, coroutines].join(path.delimiter), '-d', classes, fixture],
+    ['-cp', [classes, std, coroutines].join(path.delimiter), 'io.github.lswlc33.zeehocoui.ui.RideSharedFixturesKt'],
+  ]) {
+    const result = spawnSync(java, ['-Dfile.encoding=UTF-8', ...args], { encoding: 'utf8', timeout: 60000, maxBuffer: 2*1024*1024 });
+    if (result.error) throw result.error;
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    assert.equal(result.status, 0, 'Shared ride Kotlin production fixtures failed');
+  }
+} finally { rmSync(temp, { recursive: true, force: true }); }
+console.log('PASS shared ride UI contracts: seven routes, original section order, passive unavailable actions, coordinate privacy, ' + references.length + ' bilingual references; source/fixture checks, not device acceptance');

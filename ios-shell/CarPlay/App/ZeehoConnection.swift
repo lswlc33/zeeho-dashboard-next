@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum ZeehoDisplayProfile: Int, CaseIterable, Sendable {
@@ -98,22 +99,17 @@ final class ZeehoConnection: @unchecked Sendable {
             Thread.detachNewThread { self.accept(server, port: port) }
         }
         log("极核 TCP 已监听 \(localIP):\(ports.control)/\(ports.auxiliary)/\(ports.video)，正在协商")
-        let announcement = try tracked(ZeehoSocket.create())
+        let (announcement, announcementPort) = try connectAnnouncement()
         defer { announcement.close() }
-        do {
-            try announcement.connect(localIP: localIP, remoteIP: targetIP, port: ports.announcement)
-        } catch {
-            throw connectFailure(error)
-        }
         try announcement.write(ZeehoProtocol.control(0x70000010, payload: ZeehoProtocol.json([
             "phoneType": "iOS", "packageName": phone.package
         ])))
-        log("已连上 \(targetIP):\(ports.announcement)，等探针应答…")
+        log("已连上 \(targetIP):\(announcementPort)，等探针应答…")
         let reply: ZeehoProtocol.Control
         do {
             reply = try ZeehoProtocol.readControl { try announcement.readExactly($0, timeout: 3) }
         } catch {
-            throw probeFailure(error)
+            throw probeFailure(error, port: announcementPort)
         }
         guard reply.command == 0x70000011 else {
             throw ZeehoError.protocolFailure(String(format: "探针应答命令 0x%08x 不是 0x70000011", reply.command))
@@ -151,42 +147,46 @@ final class ZeehoConnection: @unchecked Sendable {
         return (outputSize.width, outputSize.height, enhancedVideo)
     }
 
-    /// 连 10930 失败时给出能直接照做的提示（超时多半是没人监听 + 防火墙丢包）。
-    private func connectFailure(_ error: Error) -> Error {
-        if let zeeho = error as? ZeehoError {
-            switch zeeho {
-            case .timeout:
-                return ZeehoError.protocolFailure(
-                    "连不上 \(targetIP):\(ports.announcement)（3 秒超时，SYN 没有应答）。"
-                    + "说明 PC 上 10930 没人监听：Soft_Tool 还没点「启动模拟终端」，或点了但停在 Soft_Motor/已停止。"
-                    + "请确认 Soft_Tool 顶栏是「运行中：极核模拟器 · ZYNPG_JH」")
-            case .system(_, 61):
-                return ZeehoError.protocolFailure(
-                    "PC 的 \(targetIP):\(ports.announcement) 拒绝连接：端口没有监听。"
-                    + "回 Soft_Tool 点「启动模拟终端」，顶栏要显示「运行中：极核模拟器 · ZYNPG_JH」")
-            case .channel(_, let inner):
-                return connectFailure(inner)
-            default:
-                break
+    private func connectAnnouncement() throws -> (ZeehoSocket, UInt16) {
+        let first = ports.announcement
+        var candidates = [first]
+        if first == ZeehoPorts.ios.announcement {
+            let range = first...(first + 9)
+            let announced = try EasyConnDiscovery(allowed: range).findPort(targetIP: targetIP, check: checkHealth)
+            log(announced.map { "极核 Bonjour 公告端口 \($0)" } ?? "极核 Bonjour 无匹配公告")
+            candidates = announced.map { [$0] } ?? []
+            candidates.append(contentsOf: range.filter { $0 != announced })
+        }
+        for (index, port) in candidates.enumerated() {
+            let started = ProcessInfo.processInfo.systemUptime
+            let socket = try tracked(ZeehoSocket.create())
+            do {
+                try socket.connect(localIP: localIP, remoteIP: targetIP, port: port)
+                return (socket, port)
+            } catch {
+                socket.close()
+                let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1_000)
+                log("极核 TCP \(localIP) → \(targetIP):\(port) · \(elapsed)ms · \(error.localizedDescription)")
+                if let failure = error as? ZeehoError, case .system(_, let code) = failure,
+                   code == ECONNREFUSED, index + 1 < candidates.count {
+                    continue
+                }
+                throw ZeehoError.channel("连接 \(targetIP):\(port)", error)
             }
         }
-        return ZeehoError.channel("连接模拟器 \(targetIP):\(ports.announcement)", error)
+        throw ZeehoError.protocolFailure("没有可用的极核状态端口")
     }
 
     /// 把探针阶段的底层错误翻成能直接照做的提示。
-    private func probeFailure(_ error: Error) -> Error {
+    private func probeFailure(_ error: Error, port: UInt16) -> Error {
         guard let zeeho = error as? ZeehoError else {
             return ZeehoError.channel("等待探针应答", error)
         }
         switch zeeho {
         case .closed:
-            return ZeehoError.protocolFailure(
-                "PC 在回探针之前就把连接断了（\(targetIP):\(ports.announcement) 没有 ACK）。"
-                + "这说明 10930 上跑的不是极核模拟器：请关掉所有 soft_tool.exe，重新启动时先勾左侧「极核投屏模拟器（ZYNPG_JH）」再点「启动模拟终端」")
+            return ZeehoError.protocolFailure("对端在回复探针之前关闭了连接（\(targetIP):\(port) 没有 ACK）。")
         case .timeout:
-            return ZeehoError.protocolFailure(
-                "3 秒内没等到探针应答（\(targetIP):\(ports.announcement)）。"
-                + "确认 Soft_Tool 已点「启动模拟终端」、左侧显示「极核模拟器 · 监听 0.0.0.0:10930」，且 Windows 防火墙放行 10930")
+            return ZeehoError.protocolFailure("3 秒内没等到探针应答（\(targetIP):\(port)）。")
         default:
             return ZeehoError.channel("等待探针应答", error)
         }
@@ -539,5 +539,56 @@ final class ZeehoConnection: @unchecked Sendable {
         if shouldFail { failure = error }
         condition.unlock()
         if shouldFail { close() }
+    }
+}
+
+private final class EasyConnDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    private var services: [NetService] = []
+    private var target = in_addr()
+    private let allowed: ClosedRange<UInt16>
+    private var port: UInt16?
+    private var unavailable = false
+
+    init(allowed: ClosedRange<UInt16>) { self.allowed = allowed }
+
+    func findPort(targetIP: String, check: () throws -> Void) throws -> UInt16? {
+        guard inet_pton(AF_INET, targetIP, &target) == 1 else { return nil }
+        let browser = NetServiceBrowser()
+        browser.delegate = self
+        browser.searchForServices(ofType: "_EasyConn._tcp.", inDomain: "local.")
+        defer {
+            browser.stop()
+            for service in services { service.stop() }
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        while port == nil && !unavailable && ProcessInfo.processInfo.systemUptime < deadline {
+            try check()
+            _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+        }
+        try check()
+        return port
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        guard services.count < 8 else { return }
+        services.append(service)
+        service.delegate = self
+        service.resolve(withTimeout: 0.8)
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+        unavailable = true
+    }
+
+    func netServiceDidResolveAddress(_ sender: NetService) {
+        guard let candidate = UInt16(exactly: sender.port), allowed.contains(candidate),
+              sender.addresses?.contains(where: matchesTarget) == true else { return }
+        port = candidate
+    }
+
+    private func matchesTarget(_ data: Data) -> Bool {
+        guard data.count >= MemoryLayout<sockaddr_in>.size else { return false }
+        let address = data.withUnsafeBytes { $0.loadUnaligned(as: sockaddr_in.self) }
+        return address.sin_family == sa_family_t(AF_INET) && address.sin_addr.s_addr == target.s_addr
     }
 }

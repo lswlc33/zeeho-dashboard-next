@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /** 推送开关（SpeedHunter OtaSettings 同款落盘口径）。 */
 internal object MeterPushSettings {
@@ -120,8 +121,9 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
     var groupFormed by remember { mutableStateOf(false) }
     var groupOwner by remember { mutableStateOf("") }
     var groupInterface by remember { mutableStateOf("") }
+    var connectedPeer by remember { mutableStateOf("") }
     val phoneOtaAvailable = ae5iMeterVehicle(state)
-    val hotspot = observeMeterHotspot(context, phoneOtaAvailable && !groupFormed)
+    val hotspot = observeMeterHotspot(context, !groupFormed)
     var peerName by remember { mutableStateOf("") }
     var peers by remember { mutableStateOf<List<WifiP2pDevice>>(emptyList()) }
     var targetMac by remember { mutableStateOf("") }
@@ -131,7 +133,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
         log.add(line)
     }
 
-    fun host(): String = groupOwner.ifBlank { "192.168.0.1" }
+    fun currentGroup() = Triple(groupOwner, groupInterface, connectedPeer)
 
     DisposableEffect(Unit) {
         val connection = MeterCarP2p(context, Handler(Looper.getMainLooper()), object : MeterCarP2p.Listener {
@@ -143,21 +145,27 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
 
             override fun onPeers(list: List<WifiP2pDevice>) {
                 peers = list
-                if (list.none { it.deviceAddress.equals(targetMac, true) }) {
+                if (!groupFormed && !connecting && list.none { it.deviceAddress.equals(targetMac, true) }) {
                     targetMac = (list.firstOrNull { MeterCarP2p.isCarName(it.deviceName) } ?: list.firstOrNull())
                         ?.deviceAddress.orEmpty()
                 }
             }
 
             override fun onGroup(info: WifiP2pInfo, group: WifiP2pGroup?) {
-                groupFormed = info.groupFormed
-                if (info.groupFormed) { connecting = false; scanning = false }
+                groupFormed = group != null
+                connectedPeer = group?.owner?.deviceAddress.orEmpty()
+                if (group != null) {
+                    connecting = false; scanning = false
+                    peerName = group.owner.deviceName.orEmpty()
+                    targetMac = connectedPeer
+                }
                 groupInterface = group?.`interface`.orEmpty()
-                groupOwner = if (info.groupFormed && info.groupOwnerAddress != null)
+                groupOwner = if (group != null && info.groupOwnerAddress != null)
                     info.groupOwnerAddress.hostAddress.orEmpty() else ""
             }
         })
         p2p = connection
+        connection.refreshGroup()
         onDispose { connection.close() }
     }
 
@@ -207,18 +215,33 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
 
     fun push() {
         val source = zip ?: return
-        if (!packReady || busy || meterBusy) return
+        if (!packReady || busy || meterBusy || connecting) return
         val flash = !MeterPushSettings.pushOnly(context)
+        val identity = state
+        val group = currentGroup()
+        val (owner, networkInterface) = group
+        val journal = AppLog.application(context, "meter-pack-push").withRun("meter-pack-" + java.util.UUID.randomUUID())
+        fun diagnostic(stage: String, detail: String, failed: Boolean = false) {
+            AppLog.event(journal, "network", "仪表固件推送", stage, if (failed) "warn" else "info", detail)
+        }
         busy = true; percent = 0; phase = "connect"; resultKey = null
         scope.launch {
             try {
-                val pack = withContext(Dispatchers.IO) {
-                    MeterPackPusher.normalizeName(
-                        MeterPackVerify.extractInnerPack(source), File(context.cacheDir, "meterota"))
-                }
-                append(if (flash) "→ push+flash " + host() else "→ push " + host())
-                val ok = withContext(Dispatchers.IO) {
-                    MeterPackPusher.push(host(), pack, flash, object : MeterPackPusher.Callback {
+                diagnostic("start", "port=${MeterPackPusher.PORT};flashRequested=$flash")
+                val ok = runInterruptible(Dispatchers.IO) {
+                    val route = meterRoute(context, owner, networkInterface) { diagnostic("route", it) }
+                    val pack = MeterPackVerify.extractInnerPack(source)
+                    diagnostic("pack-ready", "bytes=${pack.length()};target=${InstrumentSocketDiagnostics.localIpv4(route.address)}")
+                    scope.launch { append(context.getString(R.string.cmota_target, route.address.hostAddress, MeterPackPusher.PORT)) }
+                    val callback = object : MeterPackPusher.Callback {
+                        override fun checkCurrent() {
+                            val current = repository.state.value
+                            if (current.accountEpoch != identity.accountEpoch || current.vehicleEpoch != identity.vehicleEpoch)
+                                throw IOException(context.getString(R.string.cmota_phone_vehicle_changed))
+                            if (currentGroup() != group || meterRoute(context, owner, networkInterface) != route)
+                                throw IOException(context.getString(R.string.cmota_route_changed))
+                        }
+
                         override fun onLog(line: String) {
                             scope.launch { append(line) }
                         }
@@ -229,14 +252,36 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                         }
 
                         override fun onPhase(p: String) {
+                            diagnostic(p, "")
                             scope.launch { phase = p }
                         }
-                    })
+
+                        override fun onConnectAttempt(attempt: Int, local: java.net.InetAddress?, error: Exception?, elapsedMs: Long) {
+                            val endpoint = InstrumentSocketDiagnostics.localIpv4(local)
+                            val reason = InstrumentSocketDiagnostics.errorCode(error)
+                            diagnostic("tcp-connect",
+                                "port=${MeterPackPusher.PORT};attempt=$attempt;local=$endpoint;elapsedMs=$elapsedMs;error=$reason",
+                                failed = error != null,
+                            )
+                        }
+
+                        override fun onFailure(error: Exception) {
+                            diagnostic("error", "error=${InstrumentSocketDiagnostics.errorCode(error)}", failed = true)
+                        }
+                    }
+                    try {
+                        MeterPackPusher.push(route.address, route::socket, pack, flash, callback)
+                    } finally { if (pack != source) pack.delete() }
                 }
                 resultKey = if (ok && flash) R.string.cmota_done_flash
                 else if (ok) R.string.cmota_done_push else R.string.cmota_done_fail
+                diagnostic(if (ok) if (flash) "flash-request-sent" else "pack-sent" else "failed", "", failed = !ok)
                 append(if (ok && flash) "✓ flash command sent" else if (ok) "✓ pushed" else "✖ failed")
-            } catch (t: Throwable) {
+            } catch (e: CancellationException) {
+                diagnostic("cancelled", "")
+                throw e
+            } catch (t: Exception) {
+                diagnostic("error", "error=${InstrumentSocketDiagnostics.errorCode(t)}", failed = true)
                 append("✖ " + t.message.orEmpty())
                 resultKey = R.string.cmota_done_fail
             } finally {
@@ -247,17 +292,18 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
 
     fun pushPhoneOta() {
         val source = zip ?: return
-        if (!ae5iPack || !packReady || busy || meterBusy || !phoneOtaAvailable) return
+        if (!ae5iPack || !packReady || busy || meterBusy || connecting || !phoneOtaAvailable) return
         val identity = state
         val logScope = AppLog.account(context, identity.vehicle?.ownerAccountId.orEmpty(), "", "meter-phone-ota")
-        val owner = groupOwner
-        val networkInterface = groupInterface
+        val group = currentGroup()
+        val (owner, networkInterface) = group
         busy = true; percent = 0; phase = "connect"; resultKey = null
         scope.launch {
             var started = false
             try {
                 AppLog.networkPlatform(logScope, "meter_phone_ota", "start")
                 runInterruptible(Dispatchers.IO) {
+                    val route = meterRoute(context, owner, networkInterface)
                     val pack = MeterPackVerify.extractInnerPack(source)
                     try {
                         val version = MeterOtaWire.packageVersion(pack)
@@ -269,11 +315,17 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                                 context.getString(R.string.cmota_phone_vehicle_changed)
                             }
                         }
-                        checkVehicle()
-                        openMeterSocket(context, owner, networkInterface, MeterOtaWire.PORT).use { socket ->
+                        fun checkRoute() {
+                            checkVehicle()
+                            if (currentGroup() != group || meterRoute(context, owner, networkInterface) != route)
+                                throw IOException(context.getString(R.string.cmota_route_changed))
+                        }
+                        checkRoute()
+                        scope.launch { append(context.getString(R.string.cmota_target, route.address.hostAddress, MeterOtaWire.PORT)) }
+                        route.connect(MeterOtaWire.PORT).use { socket ->
                             MeterOtaWire(socket).use { client ->
                                 val installed = client.version()
-                                checkVehicle()
+                                checkRoute()
                                 AppLog.networkPlatform(logScope, "meter_phone_ota", "ready")
                                 scope.launch {
                                     append(context.getString(R.string.cmota_phone_versions, installed, version))
@@ -486,7 +538,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                                 if (groupFormed) stringResource(R.string.cmota_role_client) else "—")
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                stringResource(if (groupFormed) R.string.cmota_link_ok else R.string.cmota_link_none),
+                                stringResource(if (groupFormed || hotspot != null) R.string.cmota_link_ok else R.string.cmota_link_none),
                                 style = COUITheme.textStyles.bodyS,
                                 color = COUITheme.colorScheme.labelSecondary,
                             )
@@ -499,7 +551,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
             key(state.accountEpoch, state.vehicleEpoch, groupOwner, groupInterface, targetMac, hotspot) {
                 CouiAe5iMeterControls(repository, state, groupOwner, groupInterface, hotspot,
                     enabled = !busy && !connecting && !scanning,
-                    autoRead = !meterBusy && (hotspot != null || groupOwner == "192.168.0.1" && groupInterface.isNotEmpty()),
+                    autoRead = !meterBusy && (hotspot != null || groupOwner.isNotEmpty() && groupInterface.isNotEmpty()),
                     onBusy = { meterBusy = it })
             }
         }
@@ -536,7 +588,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                             Button(
                                 onClick = { if (!MeterPushSettings.pushOnly(context)) flashAsk = true else push() },
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = packReady && !busy && !meterBusy,
+                                enabled = packReady && !busy && !meterBusy && !connecting,
                                 colors = ButtonDefaults.buttonColorsPrimary(),
                                 materialBackdrop = false,
                             ) { Text(stringResource(if (MeterPushSettings.pushOnly(context)) R.string.cmota_push
@@ -546,7 +598,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                                 Button(
                                     onClick = { phoneAsk = true },
                                     modifier = Modifier.fillMaxWidth(),
-                                    enabled = ae5iPack && packReady && !busy && !meterBusy,
+                                    enabled = ae5iPack && packReady && !busy && !meterBusy && !connecting,
                                     materialBackdrop = false,
                                 ) { Text(stringResource(R.string.cmota_phone_ota)) }
                             }

@@ -299,6 +299,69 @@ public class AppRepository(
         }
     }
 
+    private suspend fun captureMediaFrame(isCurrent: (() -> Boolean)?): Frame = mutex.withLock {
+        if (isCurrent != null && !isCurrent()) fail("STALE_RESULT")
+        val f=frameLocked()
+        if (f.account==null) fail("NO_ACCOUNT")
+        if (f.vehicle==null) fail("NO_VEHICLE")
+        if (f.owner==null) fail("VEHICLE_OWNER_MISSING")
+        f
+    }
+
+    /** Load custom audio using the selected owner account and discard late identity results. */
+    public suspend fun loadCustomAudio(
+        settingFlag: String = "1", vehicleAction: String = "", isCurrent: (() -> Boolean)? = null,
+    ): AppReply {
+        ensureLoaded()
+        if (settingFlag.length > 32 || vehicleAction.length > 128 ||
+            settingFlag.any { it.code < 32 } || vehicleAction.any { it.code < 32 }) fail("MEDIA_QUERY_INVALID")
+        val f=captureMediaFrame(isCurrent)
+        return operation(f) {
+            fun guard() {
+                requireCurrent(f)
+                if (isCurrent != null && !isCurrent()) fail("STALE_RESULT")
+            }
+            val reply=request("custom_audio_list",f.owner!!.token,f,guard=::guard,
+                queryOverride=mapOf("settingFlag" to settingFlag,"vehicleAction" to vehicleAction))
+            mutex.withLock {
+                guard()
+                mutableState.value=state.value.copy(responses=state.value.responses+("custom_audio_list" to reply))
+            }
+            reply
+        }
+    }
+
+    /** Delete one custom audio item and publish success only after a fresh list confirms its absence. */
+    public suspend fun deleteCustomAudio(audioId: String, isCurrent: (() -> Boolean)? = null): AppReply {
+        ensureLoaded()
+        if (!Regex("[0-9]{1,30}").matches(audioId) || audioId.all { it=='0' }) fail("MEDIA_AUDIO_ID_INVALID")
+        val f=captureMediaFrame(isCurrent)
+        return operation(f) {
+            fun guard() {
+                requireCurrent(f)
+                if (isCurrent != null && !isCurrent()) fail("STALE_RESULT")
+            }
+            val deleted=request("custom_audio_delete",f.owner!!.token,f,
+                body=buildJsonObject {
+                    put("vinNo",f.vehicle!!.vin); put("audioId",audioId); put("cacheAudioId","")
+                },guard=::guard)
+            if (!deleted.ok) {
+                mutex.withLock { guard(); mutableState.value=state.value.copy(responses=state.value.responses+("custom_audio_delete" to deleted)) }
+                return@operation deleted
+            }
+            val listed=request("custom_audio_list",f.owner!!.token,f,guard=::guard)
+            val present=customAudioContains(listed.data,audioId)
+            mutex.withLock {
+                guard()
+                mutableState.value=state.value.copy(responses=state.value.responses+
+                    ("custom_audio_list" to listed)+("custom_audio_delete" to deleted))
+            }
+            if (!listed.ok || present != false) AppReply(ok=false,code="DELETE_UNVERIFIED",data=listed.data,
+                http=listed.http,auth=listed.auth,requestAt=deleted.requestAt,receivedAt=listed.receivedAt)
+            else deleted
+        }
+    }
+
     /** Only known command bodies below are supported; no general arbitrary write API exists. */
     public suspend fun prepareControl(action: String): AppControlTicket = operation {
         ensureLoaded()
@@ -376,7 +439,7 @@ public class AppRepository(
 
     private suspend fun request(
         id: String, token: String, f: Frame, body: JsonObject? = null,
-        guard: () -> Unit = {},
+        guard: () -> Unit = {}, queryOverride: Map<String, String> = emptyMap(),
     ): AppReply {
         currentCoroutineContext().ensureActive()
         val endpoint=AppEndpoints.all[id] ?: fail("ENDPOINT_UNKNOWN")
@@ -385,6 +448,9 @@ public class AppRepository(
         val query=when (id) {
             "ride_home", "ota_records" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
             "vehicle_set_items" -> mapOf("homepageInvoke" to "1", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            "custom_audio_list" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")),
+                "settingFlag" to queryOverride["settingFlag"].orEmpty().ifEmpty { "1" },
+                "vehicleAction" to queryOverride["vehicleAction"].orEmpty())
             "charge_power_options" -> mapOf("flag" to "0", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
             else -> emptyMap()
         }
@@ -522,6 +588,16 @@ public class AppRepository(
         val now=platform.nowMillis()
         return captured.repository===this && captured.identity==identity && now>=captured.capturedAt &&
             now<captured.expiresAt && currentLocked(captured.frame) && settingsWritable(identity)
+    }
+
+    private fun customAudioContains(data: JsonElement?, target: String): Boolean? {
+        val rows=data as? JsonArray ?: (data as? JsonObject)?.let { it["audioList"] as? JsonArray ?: it["list"] as? JsonArray } ?: return null
+        for (element in rows) {
+            val row=element as? JsonObject ?: return null
+            val id=row.text("id").ifEmpty { row.text("audioId") }
+            if (id==target) return true
+        }
+        return false
     }
 
     private fun parseVehicles(array: JsonArray, owner: String): List<AppVehicle> {

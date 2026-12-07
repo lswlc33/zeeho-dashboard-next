@@ -1,6 +1,7 @@
 name: iOS IPA · CI prerelease
 
 on:
+  push:
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -24,6 +25,8 @@ jobs:
       # Compose UIKit native code references iOS 26 SDK symbols.
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       RELEASE_CHANNEL: ${{ inputs.publish_release && 'release' || 'prerelease' }}
+      # Kotlin/Native arm64 linking can exceed the shared 3 GiB Gradle heap.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx6g -Dkotlin.daemon.jvmargs=-Xmx6g
     defaults:
       run:
         shell: bash
@@ -66,19 +69,36 @@ jobs:
           IPA_PATH: ${{ steps.build.outputs.ipa_path }}
         run: |
           set -euo pipefail
-          tag="ios-unsigned-${RELEASE_CHANNEL}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          properties="$(cat app-shell/gradle.properties)"
+          version_name="$(printf '%s\n' "$properties" | sed -n 's/^webnext.versionName=//p' | head -n 1)"
+          version_code="$(printf '%s\n' "$properties" | sed -n 's/^webnext.versionCode=//p' | head -n 1)"
+          if [[ -z "$version_name" || -z "$version_code" ]]; then echo 'iOS version metadata is missing' >&2; exit 1; fi
+          short_sha="${GITHUB_SHA:0:7}"
+          artifact_name="ZeehoDashboard-iOS-v${version_name}-build${version_code}-${short_sha}.ipa"
+          artifact_path="$RUNNER_TEMP/$artifact_name"
+          cp "$IPA_PATH" "$artifact_path"
+          sha256="$(shasum -a 256 "$artifact_path" | awk '{print $1}')"
+          tag="ios-${RELEASE_CHANNEL}-v${version_name}-build${version_code}-${short_sha}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          title="Zeeho Dashboard · iOS · v${version_name} (${version_code}) · ${RELEASE_CHANNEL} · ${short_sha}"
           flags=(--latest=false)
           if [[ "$RELEASE_CHANNEL" == prerelease ]]; then flags+=(--prerelease); fi
-          notes="$RUNNER_TEMP/ios-unsigned-notes.txt"
+          notes="$RUNNER_TEMP/ios-release-notes.txt"
           printf '%s\n' \
-            "Unsigned iOS ${RELEASE_CHANNEL} · Release/iphoneos build of ${GITHUB_SHA}." \
-            'No Apple signing certificate or provisioning profile is included.' \
-            'This IPA must be signed separately before installation; device behavior is unverified.' \
-            "Workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '# Zeeho Dashboard Release' '' \
+            '- Platform: iOS' \
+            "- Channel: ${RELEASE_CHANNEL}" \
+            "- Version: ${version_name}" \
+            "- Build: ${version_code}" \
+            "- Commit: ${GITHUB_SHA}" \
+            "- Artifact: ${artifact_name}" \
+            "- SHA-256: ${sha256}" \
+            "- Workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '- Signing: unsigned; sign separately before installation' \
+            '- Device behavior: unverified' \
             > "$notes"
-          gh release create "$tag" "$IPA_PATH" \
+          gh release create "$tag" "$artifact_path" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "iOS unsigned · ${RELEASE_CHANNEL} · ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --title "$title" \
             --notes-file "$notes" \
             "${flags[@]}"

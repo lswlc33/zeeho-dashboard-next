@@ -102,9 +102,6 @@
         CC0000000000000000000010 /* FusionDashboardController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000010 /* FusionDashboardController.swift */; };
         CC0000000000000000000011 /* HandlebarKeyConfigViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000011 /* HandlebarKeyConfigViewController.swift */; };
         CC0000000000000000000012 /* HeroVideoBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000012 /* HeroVideoBannerView.swift */; };
-        CC0000000000000000000013 /* HongguoAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000013 /* HongguoAPI.swift */; };
-        CC0000000000000000000014 /* HongguoCoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000014 /* HongguoCoreBridge.swift */; };
-        CC0000000000000000000015 /* HongguoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000015 /* HongguoPlayer.swift */; };
         CC0000000000000000000016 /* LANSimulator.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000016 /* LANSimulator.swift */; };
         CC0000000000000000000017 /* MediaSockets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000017 /* MediaSockets.swift */; };
         CC0000000000000000000018 /* NativeReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000018 /* NativeReceiver.swift */; };
@@ -205,9 +202,6 @@
         BC0000000000000000000010 /* FusionDashboardController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/FusionDashboardController.swift"; sourceTree = "<group>"; };
         BC0000000000000000000011 /* HandlebarKeyConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HandlebarKeyConfigViewController.swift"; sourceTree = "<group>"; };
         BC0000000000000000000012 /* HeroVideoBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HeroVideoBannerView.swift"; sourceTree = "<group>"; };
-        BC0000000000000000000013 /* HongguoAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HongguoAPI.swift"; sourceTree = "<group>"; };
-        BC0000000000000000000014 /* HongguoCoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HongguoCoreBridge.swift"; sourceTree = "<group>"; };
-        BC0000000000000000000015 /* HongguoPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/HongguoPlayer.swift"; sourceTree = "<group>"; };
         BC0000000000000000000016 /* LANSimulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/LANSimulator.swift"; sourceTree = "<group>"; };
         BC0000000000000000000017 /* MediaSockets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/MediaSockets.swift"; sourceTree = "<group>"; };
         BC0000000000000000000018 /* NativeReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/NativeReceiver.swift"; sourceTree = "<group>"; };
@@ -309,9 +303,6 @@
             BC0000000000000000000010 /* FusionDashboardController.swift */,
             BC0000000000000000000011 /* HandlebarKeyConfigViewController.swift */,
             BC0000000000000000000012 /* HeroVideoBannerView.swift */,
-            BC0000000000000000000013 /* HongguoAPI.swift */,
-            BC0000000000000000000014 /* HongguoCoreBridge.swift */,
-            BC0000000000000000000015 /* HongguoPlayer.swift */,
             BC0000000000000000000016 /* LANSimulator.swift */,
             BC0000000000000000000017 /* MediaSockets.swift */,
             BC0000000000000000000018 /* NativeReceiver.swift */,
@@ -459,9 +450,6 @@
             CC0000000000000000000010 /* FusionDashboardController.swift in Sources */,
             CC0000000000000000000011 /* HandlebarKeyConfigViewController.swift in Sources */,
             CC0000000000000000000012 /* HeroVideoBannerView.swift in Sources */,
-            CC0000000000000000000013 /* HongguoAPI.swift in Sources */,
-            CC0000000000000000000014 /* HongguoCoreBridge.swift in Sources */,
-            CC0000000000000000000015 /* HongguoPlayer.swift in Sources */,
             CC0000000000000000000016 /* LANSimulator.swift in Sources */,
             CC0000000000000000000017 /* MediaSockets.swift in Sources */,
             CC0000000000000000000018 /* NativeReceiver.swift in Sources */,

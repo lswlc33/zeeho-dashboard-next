@@ -29,6 +29,7 @@ fun VehicleSettingEditor(
     onSelect: (VehicleSetting, String) -> Unit,
     onDismissFinished: () -> Unit,
     text: (Int, List<Any>) -> String,
+    readOnly: Boolean = false,
 ) {
     fun string(id: Int, vararg args: Any) = text(id, args.toList())
     val speed = spec?.bodyKind?.startsWith("speed:") == true
@@ -50,6 +51,7 @@ fun VehicleSettingEditor(
             speed -> string(VehicleSettingsText.cvp_speed_custom_hint)
             else -> string(VehicleSettingsText.cvp_button_test_warning)
         }
+        if (readOnly) Text(string(VehicleSettingsText.csd_read_only), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = COUITheme.colorScheme.labelSecondary)
         Text(subtitle, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = COUITheme.colorScheme.labelSecondary)
         if (spec != null) {
             if (palette) {

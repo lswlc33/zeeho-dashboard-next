@@ -270,11 +270,35 @@ const mocks = {
 'android/os/Parcelable.java': `package android.os; public interface Parcelable {}`,
 'android/content/ComponentName.java': `package android.content; public class ComponentName {}`,
 'android/webkit/ValueCallback.java': `package android.webkit; public interface ValueCallback<T> {void onReceiveValue(T value);}`,
+ 'android/net/nsd/NsdServiceInfo.java': `package android.net.nsd; import android.net.Network; import java.net.InetAddress; import java.util.List; public class NsdServiceInfo {
+       private final Network network; private final InetAddress host; private final int port;
+       public NsdServiceInfo(Network network, InetAddress host, int port){this.network=network;this.host=host;this.port=port;}
+       public Network getNetwork(){return network;}public InetAddress getHost(){return host;}
+       public List<InetAddress> getHostAddresses(){return List.of(host);}public int getPort(){return port;}
+ }`,
+ 'android/net/nsd/NsdManager.java': `package android.net.nsd; import android.net.Network; import java.util.concurrent.Executor; public class NsdManager {
+       public static final int PROTOCOL_DNS_SD=1;public NsdServiceInfo[] fixtures;public Network network;
+       public String type;public int starts,stops,resolves;
+       private final java.util.ArrayDeque<Runnable> replies=new java.util.ArrayDeque<>();
+       public void discoverServices(String name,int protocol,Network selected,Executor executor,DiscoveryListener listener) {
+         starts++;network=selected;type=name;
+         for(NsdServiceInfo service:fixtures) listener.onServiceFound(service);
+         while(!replies.isEmpty()) replies.removeFirst().run();
+         listener.onDiscoveryStopped(name);
+       }
+       public void stopServiceDiscovery(DiscoveryListener listener){stops++;}
+       public void resolveService(NsdServiceInfo service,Executor executor,ResolveListener listener){resolves++;replies.addLast(()->listener.onServiceResolved(service));}
+       public void stopServiceResolution(ResolveListener listener){}
+       public interface ResolveListener{void onResolveFailed(NsdServiceInfo s,int code);void onServiceResolved(NsdServiceInfo s);}
+       public interface DiscoveryListener{void onDiscoveryStarted(String type);void onDiscoveryStopped(String type);
+         void onStartDiscoveryFailed(String type,int code);void onStopDiscoveryFailed(String type,int code);
+         void onServiceFound(NsdServiceInfo service);void onServiceLost(NsdServiceInfo service);}
+ }`,
 'android/net/NetworkInfo.java': `package android.net; public class NetworkInfo implements android.os.Parcelable {public boolean connected=true;public boolean isConnected(){return connected;} }`,
 'android/net/Network.java': `package android.net; public class Network {public NetworkCapabilities caps=new NetworkCapabilities();public LinkProperties properties=new LinkProperties();public javax.net.SocketFactory factory;public javax.net.SocketFactory getSocketFactory(){if(factory!=null)return factory;throw new AssertionError("No real network allowed");} }`,
 'android/net/NetworkCapabilities.java': `package android.net; public class NetworkCapabilities {public static final int TRANSPORT_WIFI=1,TRANSPORT_VPN=4;public boolean wifi=true,vpn;public Object info;public boolean hasTransport(int t){return t==TRANSPORT_WIFI?wifi:t==TRANSPORT_VPN&&vpn;}public Object getTransportInfo(){return info;} }`,
 'android/net/RouteInfo.java': `package android.net; public class RouteInfo {public java.net.InetAddress gateway;public boolean defaultRoute=true;public boolean isDefaultRoute(){return defaultRoute;}public java.net.InetAddress getGateway(){return gateway;} }`,
-'android/net/LinkProperties.java': `package android.net; public class LinkProperties {public java.util.List<RouteInfo> routes=new java.util.ArrayList<>();public java.util.List<LinkAddress> addresses=new java.util.ArrayList<>();public java.util.List<RouteInfo> getRoutes(){return routes;}public java.util.List<LinkAddress> getLinkAddresses(){return addresses;} }`,
+'android/net/LinkProperties.java': `package android.net; public class LinkProperties {public String iface="p2p-fixture";public String getInterfaceName(){return iface;}public java.util.List<RouteInfo> routes=new java.util.ArrayList<>();public java.util.List<LinkAddress> addresses=new java.util.ArrayList<>();public java.util.List<RouteInfo> getRoutes(){return routes;}public java.util.List<LinkAddress> getLinkAddresses(){return addresses;} }`,
 'android/net/LinkAddress.java': `package android.net; public class LinkAddress {public java.net.InetAddress address;public int prefix=24;public java.net.InetAddress getAddress(){return address;}public int getPrefixLength(){return prefix;} }`,
 'org/json/JSONException.java': `package org.json; public class JSONException extends RuntimeException {public JSONException(String s){super(s);} }`,
 'android/os/Build.java': `package android.os; public class Build { public static String HARDWARE="offline",BOARD="offline",DEVICE="offline",PRODUCT="offline",BRAND="offline",MODEL="offline",FINGERPRINT="offline"; public static class VERSION { public static int SDK_INT=35; public static String RELEASE="offline"; } public static class VERSION_CODES { public static final int M=23,N=24,O=26,Q=29; } }`,
@@ -285,7 +309,7 @@ const mocks = {
 'android/util/Base64.java': `package android.util; public class Base64 { public static final int NO_WRAP=2; public static String encodeToString(byte[] b,int f){return java.util.Base64.getEncoder().encodeToString(b);} }`,
 'android/Manifest.java': `package android; public class Manifest { public static class permission { public static final String ACCESS_FINE_LOCATION="location",ACCESS_COARSE_LOCATION="coarse-location",POST_NOTIFICATIONS="notifications"; } }`,
 'android/R.java': `package android; public class R { public static class drawable { public static final int ic_menu_camera=1,ic_menu_close_clear_cancel=2; } }`,
-'android/content/Context.java': `package android.content; import java.util.*; public class Context { public static final String MEDIA_PROJECTION_SERVICE="projection",NOTIFICATION_SERVICE="notification",WIFI_SERVICE="wifi",WIFI_P2P_SERVICE="p2p",CONNECTIVITY_SERVICE="connectivity",LOCATION_SERVICE="location"; public static final int MODE_PRIVATE=0,RECEIVER_NOT_EXPORTED=4; public static int fgsStarts; public static Intent delivered; public static boolean denyStart; public final Map<String,Object> services=new HashMap<>(); public final Map<String,SharedPreferences> stores=new HashMap<>(); public Context getApplicationContext(){return this;} public Object getSystemService(String key){return services.get(key);} public String getString(int id){return "offline-stop";} public String getPackageName(){return "offline.cast";} public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();} public final Set<String> deniedPermissions=new HashSet<>(); public int checkSelfPermission(String p){return deniedPermissions.contains(p)?-1:0;} public SharedPreferences getSharedPreferences(String n,int m){return stores.computeIfAbsent(n,k->new MemoryPreferences());} public ComponentName startForegroundService(Intent i){fgsStarts++;delivered=i;if(denyStart)throw new SecurityException();return null;} public ComponentName startService(Intent i){return startForegroundService(i);} public Intent registerReceiver(BroadcastReceiver r,IntentFilter f){return null;} public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){return null;} public void unregisterReceiver(BroadcastReceiver r){} }`,
+'android/content/Context.java': `package android.content; import java.util.*; public class Context { public static final String NSD_SERVICE="servicediscovery",MEDIA_PROJECTION_SERVICE="projection",NOTIFICATION_SERVICE="notification",WIFI_SERVICE="wifi",WIFI_P2P_SERVICE="p2p",CONNECTIVITY_SERVICE="connectivity",LOCATION_SERVICE="location"; public static final int MODE_PRIVATE=0,RECEIVER_NOT_EXPORTED=4; public static int fgsStarts; public static Intent delivered; public static boolean denyStart; public final Map<String,Object> services=new HashMap<>(); public final Map<String,SharedPreferences> stores=new HashMap<>(); public Context getApplicationContext(){return this;} public Object getSystemService(String key){return services.get(key);} public String getString(int id){return "offline-stop";} public String getPackageName(){return "offline.cast";} public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();} public final Set<String> deniedPermissions=new HashSet<>(); public int checkSelfPermission(String p){return deniedPermissions.contains(p)?-1:0;} public SharedPreferences getSharedPreferences(String n,int m){return stores.computeIfAbsent(n,k->new MemoryPreferences());} public ComponentName startForegroundService(Intent i){fgsStarts++;delivered=i;if(denyStart)throw new SecurityException();return null;} public ComponentName startService(Intent i){return startForegroundService(i);} public Intent registerReceiver(BroadcastReceiver r,IntentFilter f){return null;} public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){return null;} public void unregisterReceiver(BroadcastReceiver r){} }`,
 'android/content/MemoryPreferences.java': `package android.content; import java.util.*; public class MemoryPreferences implements SharedPreferences { public static boolean commitOk=true; Map<String,Object> values=new HashMap<>(); public Map<String,?> getAll(){return values;} public String getString(String k,String d){return (String)values.getOrDefault(k,d);} public Set<String> getStringSet(String k,Set<String>d){return d;} public int getInt(String k,int d){return d;} public long getLong(String k,long d){return d;} public float getFloat(String k,float d){return d;} public boolean getBoolean(String k,boolean d){return d;} public boolean contains(String k){return values.containsKey(k);} public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){} public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){} public Editor edit(){return new E();} class E implements Editor { Map<String,Object> next=new HashMap<>(values); public Editor putString(String k,String v){next.put(k,v);return this;} public Editor putStringSet(String k,Set<String>v){return this;} public Editor putInt(String k,int v){return this;} public Editor putLong(String k,long v){return this;} public Editor putFloat(String k,float v){return this;} public Editor putBoolean(String k,boolean v){return this;} public Editor remove(String k){next.remove(k);return this;} public Editor clear(){next.clear();return this;} public boolean commit(){if(commitOk)values=next;return commitOk;} public void apply(){values=next;} } }`,
 'android/content/Intent.java': `package android.content; import java.util.*; public class Intent { String action; Map<String,Object> extra=new HashMap<>(); public Intent(){} public Intent(Context c,Class<?> t){} public Intent setAction(String a){action=a;return this;} public String getAction(){return action;} public Intent putExtra(String k,String v){extra.put(k,v);return this;} public Intent putExtra(String k,int v){extra.put(k,v);return this;} public Intent putExtra(String k,android.os.Parcelable v){extra.put(k,v);return this;} public Intent putExtra(String k,Intent v){extra.put(k,v);return this;} public Intent putExtra(String k,long v){extra.put(k,v);return this;} public long getLongExtra(String k,long d){return (Long)extra.getOrDefault(k,d);} public int getIntExtra(String k,int d){return (Integer)extra.getOrDefault(k,d);} public String getStringExtra(String k){return (String)extra.get(k);} @SuppressWarnings("unchecked") public <T> T getParcelableExtra(String k){return (T)extra.get(k);} }`,
 'android/content/IntentFilter.java': `package android.content; public class IntentFilter {public void addAction(String s){} }`,
@@ -316,7 +340,7 @@ const mocks = {
 'android/net/wifi/p2p/WifiP2pDevice.java': `package android.net.wifi.p2p; public class WifiP2pDevice {public String deviceAddress;} `,
 'android/net/wifi/p2p/WifiP2pDeviceList.java': `package android.net.wifi.p2p; public class WifiP2pDeviceList {public java.util.List<WifiP2pDevice> peers=new java.util.ArrayList<>();public java.util.Collection<WifiP2pDevice> getDeviceList(){return peers;} }`,
  'android/net/wifi/p2p/WifiP2pInfo.java': `package android.net.wifi.p2p; public class WifiP2pInfo {public boolean groupFormed,isGroupOwner;public java.net.InetAddress groupOwnerAddress;} `,
- 'android/net/wifi/p2p/WifiP2pGroup.java': `package android.net.wifi.p2p; public class WifiP2pGroup {public WifiP2pDevice owner=new WifiP2pDevice();public boolean groupOwner;public WifiP2pDevice getOwner(){return owner;}public boolean isGroupOwner(){return groupOwner;} }`,
+ 'android/net/wifi/p2p/WifiP2pGroup.java': `package android.net.wifi.p2p; public class WifiP2pGroup {public WifiP2pDevice owner=new WifiP2pDevice();public boolean groupOwner;public String getInterface(){return "p2p-fixture";}public WifiP2pDevice getOwner(){return owner;}public boolean isGroupOwner(){return groupOwner;} }`,
  'android/net/wifi/p2p/WifiP2pManager.java': `package android.net.wifi.p2p; public class WifiP2pManager {public static final String WIFI_P2P_STATE_CHANGED_ACTION="state",WIFI_P2P_CONNECTION_CHANGED_ACTION="connection",WIFI_P2P_PEERS_CHANGED_ACTION="peers",WIFI_P2P_DISCOVERY_CHANGED_ACTION="discovery",EXTRA_WIFI_STATE="state",EXTRA_NETWORK_INFO="net",EXTRA_DISCOVERY_STATE="discovery";public static final int WIFI_P2P_STATE_DISABLED=1,WIFI_P2P_STATE_ENABLED=2,WIFI_P2P_DISCOVERY_STOPPED=1,WIFI_P2P_DISCOVERY_STARTED=2; public int connects,removes,discoveries,infos;public WifiP2pGroup group;public boolean holdGroup;public GroupInfoListener groupCallback;public WifiP2pDeviceList list=new WifiP2pDeviceList();public Channel initialize(android.content.Context c,android.os.Looper l,ChannelListener cb){return new Channel();}public void removeGroup(Channel c,ActionListener l){removes++;l.onSuccess();}public void discoverPeers(Channel c,ActionListener l){discoveries++;l.onSuccess();}public void connect(Channel c,WifiP2pConfig config,ActionListener l){connects++;l.onSuccess();}public void requestPeers(Channel c,PeerListListener l){l.onPeersAvailable(list);}public void requestGroupInfo(Channel c,GroupInfoListener l){groupCallback=l;if(!holdGroup)l.onGroupInfoAvailable(group);}public void requestConnectionInfo(Channel c,ConnectionInfoListener l){infos++;}public static class Channel{}public interface ChannelListener {void onChannelDisconnected();}public interface ActionListener {void onSuccess();void onFailure(int reason);}public interface PeerListListener {void onPeersAvailable(WifiP2pDeviceList peers);}public interface ConnectionInfoListener {void onConnectionInfoAvailable(WifiP2pInfo info);}public interface GroupInfoListener {void onGroupInfoAvailable(WifiP2pGroup group);} }`,
 'android/net/ConnectivityManager.java': `package android.net; public class ConnectivityManager {public Network[] networks=new Network[0];public boolean denied;public Network[] getAllNetworks(){if(denied)throw new SecurityException();return networks;}public NetworkCapabilities getNetworkCapabilities(Network n){return n.caps;}public LinkProperties getLinkProperties(Network n){return n.properties;} }`,
 'android/webkit/WebView.java': `package android.webkit; public class WebView {public final java.util.List<String> scripts=new java.util.ArrayList<>();public android.content.Context getContext(){return new android.content.Context();}public void addJavascriptInterface(Object o,String n){}public void evaluateJavascript(String js,ValueCallback<String> c){scripts.add(js);} }`,
@@ -488,8 +512,8 @@ public class CastLifecycleCase {
    c=context();wifi=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);wifi.holdGroup=true;link=new CastP2pLink(c,new Callback(),serial);link.start(profile(),1);link.stop();int removed=wifi.removes;wifi.groupCallback.onGroupInfoAvailable(null);
    check(wifi.removes==removed&&wifi.discoveries==0&&wifi.infos==0,"late group callback after stop cannot reconnect");
    c=context();Callback cb=new Callback();link=new CastP2pLink(c,cb,serial);link.start(profile(),1);wifi=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);WifiP2pDevice device=new WifiP2pDevice();device.deviceAddress="AA:BB:CC:DD:EE:FF";wifi.list.peers.add(device);call(link,"requestPeers",new Class[]{});check(wifi.connects==1,"production anonymous callback reaches outer connect without recursion");
-   call(link,"probe",new Class[]{String.class},"192.0.2.1");check(OfflineSocket.readStarted.await(2,TimeUnit.SECONDS),"probe reached offline blocked read");link.stop();OfflineSocket.release.countDown();Thread.sleep(50);check(OfflineServerSocket.binds==3&&cb.ready==0&&cb.errors==0,"stopped probe cannot reopen prebound listeners or report late failure");check(((OfflineSocket)fieldSocket()).closed,"stop actively closes probe socket");
-   OfflineSocket.readStarted=new CountDownLatch(1);OfflineSocket.release=new CountDownLatch(1);OfflineSocket.connects=0;OfflineServerSocket.binds=0;cb=new Callback();link=new CastP2pLink(context(),cb,serial);link.start(profile(),1);call(link,"probe",new Class[]{String.class},"192.0.2.1");OfflineSocket.readStarted.await(2,TimeUnit.SECONDS);call(link,"probe",new Class[]{String.class},"192.0.2.1");check(OfflineSocket.connects==1,"duplicate group callback only one probe");OfflineSocket.release.countDown();final Callback latest=cb;waitFor(()->latest.ready==1);call(link,"openListeners",new Class[]{String.class},"192.0.2.1");check(OfflineServerSocket.binds==3&&cb.ready==1,"duplicate open guard only three listeners");link.closeListeners();Thread.sleep(30);check(cb.errors==0,"intentional listener close not port error");link.stop();
+   set(link,"goInterface","p2p-fixture");call(link,"probe",new Class[]{String.class},"192.0.2.1");check(OfflineSocket.readStarted.await(2,TimeUnit.SECONDS),"probe reached offline blocked read");link.stop();OfflineSocket.release.countDown();Thread.sleep(50);check(OfflineServerSocket.binds==3&&cb.ready==0&&cb.errors==0,"stopped probe cannot reopen prebound listeners or report late failure");check(((OfflineSocket)fieldSocket()).closed,"stop actively closes probe socket");
+   OfflineSocket.readStarted=new CountDownLatch(1);OfflineSocket.release=new CountDownLatch(1);OfflineSocket.connects=0;OfflineServerSocket.binds=0;cb=new Callback();link=new CastP2pLink(context(),cb,serial);link.start(profile(),1);set(link,"goInterface","p2p-fixture");call(link,"probe",new Class[]{String.class},"192.0.2.1");OfflineSocket.readStarted.await(2,TimeUnit.SECONDS);call(link,"probe",new Class[]{String.class},"192.0.2.1");check(OfflineSocket.connects==1,"duplicate group callback only one probe");OfflineSocket.release.countDown();final Callback latest=cb;waitFor(()->latest.ready==1);call(link,"openListeners",new Class[]{String.class},"192.0.2.1");check(OfflineServerSocket.binds==3&&cb.ready==1,"duplicate open guard only three listeners");link.closeListeners();Thread.sleep(30);check(cb.errors==0,"intentional listener close not port error");link.stop();
    byte[] frame=new CastWire.MediaFrame(16,7,new byte[30]).toBytes();
    // InputStream 的 checked timeout 用独立桩，header前 idle允许继续，body中途必须终止。
    class Timed extends InputStream {int pos,reads;public int read(){return -1;}public int read(byte[] out,int off,int len)throws IOException{if(++reads==2)throw new SocketTimeoutException();int n=Math.min(len,frame.length-pos);System.arraycopy(frame,pos,out,off,n);pos+=n;return n;}}
@@ -500,7 +524,7 @@ public class CastLifecycleCase {
    CastProtocolRegression.run();
    int functionalChecks=checks;
    wifiPermissionCases();int permissionChecks=checks-functionalChecks;
-   wifiCases();stagedWifiCases();verifiedP2pCases();confirmedP2pCases();initialP2pCallbackCases();int wifiChecks=checks-functionalChecks-permissionChecks;
+   wifiCases();stagedWifiCases();verifiedP2pCases();confirmedP2pCases();announcementPorts();discoveryCases();initialP2pCallbackCases();int wifiChecks=checks-functionalChecks-permissionChecks;
    // 只补真实 cast epoch/聚合/调用观察，不冒充真实 AppLog 磁盘或文字脱敏验收。
    castObserverEvidence();
    check(functionalChecks>=54,"original cast cases and focused compatibility cases execute");
@@ -520,7 +544,7 @@ public class CastLifecycleCase {
    check(!CastP2pLink.sameSubnet(target,target,24)&&!CastP2pLink.sameSubnet(target,target,0),"self and default route not usable");
    Context c=context();AtomicLong serial=new AtomicLong(1);Callback cb=new Callback();CastP2pLink link=new CastP2pLink(c,cb,serial);
    OfflineSocket.readStarted=new CountDownLatch(1);OfflineSocket.release=new CountDownLatch(1);link.start(profile(),1);
-   call(link,"probe",new Class[]{String.class},"192.0.2.1");check(OfflineSocket.readStarted.await(2,TimeUnit.SECONDS),"compatibility probe reached read after binding");
+   set(link,"goInterface","p2p-fixture");call(link,"probe",new Class[]{String.class},"192.0.2.1");check(OfflineSocket.readStarted.await(2,TimeUnit.SECONDS),"compatibility probe reached read after binding");
    Runnable deadline=(Runnable)field(link,"timeoutTask");OfflineSocket.release.countDown();waitFor(()->cb.ready==1);
    check(field(link,"timeoutTask")==deadline,"listening alone does not cancel reverse connection deadline");
    call(link,"deliverSocket",new Class[]{int.class,Socket.class},CastWire.PORT_DATA,new OfflineSocket());
@@ -690,6 +714,10 @@ public class CastLifecycleCase {
    for(boolean foreign:new boolean[]{true,false})
    for(int mode=0;mode<3;mode++) {
      Context c=context();WifiP2pManager manager=(WifiP2pManager)c.services.get(Context.WIFI_P2P_SERVICE);
+     android.net.ConnectivityManager cm=(android.net.ConnectivityManager)c.services.get(Context.CONNECTIVITY_SERVICE);
+     android.net.Network groupNetwork=cm.networks[0], unrelated=new android.net.Network();
+     unrelated.properties.iface="wlan-fixture";unrelated.properties.addresses.addAll(groupNetwork.properties.addresses);
+     unrelated.factory=new BoundFactory();cm.networks=new android.net.Network[]{unrelated,groupNetwork};
      manager.group=new WifiP2pGroup();manager.group.owner.deviceAddress=profile().p2pMac;
      manager.info=new WifiP2pInfo();manager.info.groupFormed=true;manager.info.groupOwnerAddress=InetAddress.getByName("192.0.2.1");
      Callback cb=new Callback();CastP2pLink link=new CastP2pLink(c,cb,new AtomicLong(1));
@@ -704,6 +732,7 @@ public class CastLifecycleCase {
        check(OfflineSocket.connects==connects+1&&OfflineServerSocket.binds==binds+3,"duplicate target callbacks cannot duplicate sockets: "+mode);
        OfflineSocket.release.countDown();waitFor(()->cb.ready==1);
        check(cb.wifiReady==0&&cb.errors==0,"ordinary/existing P2P readiness still requires a valid status response: "+mode);
+       check(((BoundFactory)unrelated.factory).creates==0&&((BoundFactory)groupNetwork.factory).creates==1,"cast uses the selected P2P interface even with another network on the same subnet");
      }
      call(link,"requestConnectionInfo",new Class[]{});
      check(link.isTargetP2pConnected()&&"192.0.2.1".equals(link.getGoAddress())&&cb.ready+cb.wifiReady==1,"valid target is ready exactly once: "+mode);
@@ -724,6 +753,58 @@ public class CastLifecycleCase {
      Callback cb=new Callback();CastP2pLink link=new CastP2pLink(c,cb,new AtomicLong(1));int connects=OfflineSocket.connects,binds=OfflineServerSocket.binds;
      if(mode==0)link.start(profile(),1);else if(mode==1)link.connectWifi(profile(),1);else link.startOnConnectedWifi(profile(),1);
      check(!link.isRunning()&&CastErrors.P2P_CONNECT_FAILED.equals(cb.error)&&cb.ready==0&&cb.wifiReady==0&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,"phone-as-GO is rejected in every P2P entry: "+mode);
+   }
+ }
+ static void discoveryCases()throws Exception {
+   Context c=context();
+   android.net.Network selected=new android.net.Network(), other=new android.net.Network();
+   InetAddress target=InetAddress.getByName("192.0.2.1"), unrelated=InetAddress.getByName("192.0.2.9");
+   android.net.nsd.NsdManager nsd=new android.net.nsd.NsdManager();
+   nsd.fixtures=new android.net.nsd.NsdServiceInfo[]{
+     new android.net.nsd.NsdServiceInfo(other,target,10932),
+     new android.net.nsd.NsdServiceInfo(selected,unrelated,10933),
+     new android.net.nsd.NsdServiceInfo(selected,target,1807),
+     new android.net.nsd.NsdServiceInfo(selected,target,10935)
+   };
+   c.services.put(Context.NSD_SERVICE,nsd);
+   int port=EasyConnDiscovery.findPort(c, selected, target.getHostAddress(), ()->true);
+   check(port==10935 && nsd.network==selected && "_EasyConn._tcp".equals(nsd.type),
+       "matching announcement on selected instrument Network wins");
+   check(nsd.resolves==3 && nsd.stops==1,"ignores foreign Network and cleans up discovery");
+   check(EasyConnDiscovery.findPort(c, selected, target.getHostAddress(), ()->false)==0 && nsd.starts==1,
+       "cancelled session never starts discovery");
+   check(EasyConnDiscovery.findPort(c, null, target.getHostAddress(), ()->true)==0 && nsd.starts==1,
+       "no Android Network keeps existing port selection");
+   java.util.List<Integer> attempts=new java.util.ArrayList<>();
+   try(Socket accepted=CastStatusSocket.connect(target.getHostAddress(),3000,true,port,()->new Socket(){
+     @Override public void connect(SocketAddress endpoint,int timeout)throws IOException{
+       int candidate=((InetSocketAddress)endpoint).getPort();
+       if(candidate!=10939) throw new ConnectException("Synthetic ECONNREFUSED");
+     }
+   }, (candidate,socket,error,ms)->attempts.add(candidate))) {
+     check(attempts.equals(java.util.List.of(10935,10930,10931,10932,10933,10934,10936,10937,10938,10939)),
+         "advertised port goes first, and a refused port is not attempted twice");
+   }
+ }
+ static void announcementPorts()throws Exception {
+   for (boolean zeeho : new boolean[]{true, false}) {
+     java.util.List<Integer> ports=new java.util.ArrayList<>();
+     java.util.List<String> diagnoses=new java.util.ArrayList<>();
+     java.util.List<Socket> rejected=new java.util.ArrayList<>();
+     try (Socket accepted=CastStatusSocket.connect("192.0.2.1",3000,zeeho,0,()->new Socket(){
+       @Override public void connect(SocketAddress target,int timeout)throws IOException{
+         int port=((InetSocketAddress)target).getPort();
+         ports.add(port);
+         if(port<10932){rejected.add(this);throw new ConnectException("Synthetic ECONNREFUSED context");}
+       }
+     }, (port,socket,error,ms)->diagnoses.add(port+":"+io.github.lswlc33.zeehowebnext.InstrumentSocketDiagnostics.errorCode(error)))) {
+       check(zeeho&&ports.equals(java.util.List.of(10930,10931,10932)),"Zeeho follows the firmware's alternative status port");
+     } catch(ConnectException refusal) {
+       check(!zeeho&&ports.equals(java.util.List.of(10930)),"other instruments keep their single status port");
+     }
+     check(diagnoses.equals(zeeho ? java.util.List.of("10930:ECONNREFUSED","10931:ECONNREFUSED","10932:ok")
+         : java.util.List.of("10930:ECONNREFUSED")), "diagnostics identify actual ports and omit exception text");
+     check(rejected.stream().allMatch(Socket::isClosed),"all refused sockets close before retry");
    }
  }
  static void stagedWifiCases()throws Exception {
@@ -893,6 +974,8 @@ try {
   // cast 包里的类会引用它。这里把父包那个文件一起编译，否则报"找不到符号 PanelSites"。
   const panelSites = join(dir, '..', 'PanelSites.java');
   if (existsSync(panelSites)) production.push(panelSites);
+  const instrumentDiagnostics = join(dir, '..', 'InstrumentSocketDiagnostics.java');
+  if (existsSync(instrumentDiagnostics)) production.push(instrumentDiagnostics);
   const resource = put('sdk/io/github/lswlc33/zeehowebnext/R.java', mocks['io/github/lswlc33/zeehowebnext/R.java']);
   const observer = put('observer/io/github/lswlc33/zeehowebnext/AppLog.java', appLogTestBoundary);
   const observerStore = put('observer/io/github/lswlc33/zeehowebnext/NativeStore.java', appLogNativeStoreBoundary);

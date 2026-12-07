@@ -13,6 +13,7 @@ import android.net.wifi.p2p.WifiP2pManager;
 import android.os.Build;
 import android.os.Handler;
 
+import java.net.Inet4Address;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -35,6 +36,8 @@ public final class MeterCarP2p implements AutoCloseable {
     private boolean closed;
     private boolean scanning;
     private boolean connecting;
+    private String requestedPeer;
+    private int groupRequest;
     private int rounds;
     private int discoveryFailures;
     private boolean peersRequestPending;
@@ -124,6 +127,8 @@ public final class MeterCarP2p implements AutoCloseable {
     public void stopConnect() {
         if (closed) return;
         connecting = false;
+        requestedPeer = null;
+        ++groupRequest;
         main.removeCallbacks(connectTimeout);
         try {
             manager.cancelConnect(channel, action());
@@ -140,6 +145,8 @@ public final class MeterCarP2p implements AutoCloseable {
         }
         // 连接前不停系统发现：stop→connect 会抢跑被丢，connect 会自行停扫描。
         stopScanning();
+        requestedPeer = device.deviceAddress;
+        ++groupRequest;
         doConnect(device, 0);
     }
 
@@ -156,17 +163,23 @@ public final class MeterCarP2p implements AutoCloseable {
             manager.connect(channel, config, new WifiP2pManager.ActionListener() {
                 @Override
                 public void onSuccess() {
-                    if (!closed) listener.onLine("connect requested");
+                    if (!closed && device.deviceAddress.equals(requestedPeer)) {
+                        listener.onLine("connect requested");
+                        refreshGroup();
+                    }
                 }
 
                 @Override
                 public void onFailure(int reason) {
+                    if (closed || !device.deviceAddress.equals(requestedPeer)) return;
                     connecting = false;
                     main.removeCallbacks(connectTimeout);
                     if (!closed) listener.onLine("connect fail: " + reasonName(reason));
                     if (!closed && attempt < 1
                             && (reason == WifiP2pManager.BUSY || reason == WifiP2pManager.ERROR)) {
-                        main.postDelayed(() -> doConnect(device, attempt + 1), 2000);
+                        main.postDelayed(() -> {
+                            if (device.deviceAddress.equals(requestedPeer) && !connecting) doConnect(device, attempt + 1);
+                        }, 2000);
                     } else if (!closed) {
                         requestPeers();
                     }
@@ -184,18 +197,26 @@ public final class MeterCarP2p implements AutoCloseable {
 
     public void refreshGroup() {
         if (closed) return;
+        int request = ++groupRequest;
         try {
             manager.requestConnectionInfo(channel, info -> {
-                if (closed) return;
-                if (info.groupFormed) {
-                    connecting = false;
-                    stopScanning();
-                    main.removeCallbacks(connectTimeout);
-                }
+                if (closed || request != groupRequest || info == null) return;
                 try {
                     manager.requestGroupInfo(channel, group -> {
-                        if (!closed) listener.onGroup(info, group);
-                        if (!closed && info.groupFormed) requestPeers();
+                        if (closed || request != groupRequest) return;
+                        WifiP2pDevice owner = group == null ? null : group.getOwner();
+                        boolean verified = info.groupFormed && !info.isGroupOwner
+                            && info.groupOwnerAddress instanceof Inet4Address && owner != null
+                            && group.getInterface() != null && !group.getInterface().isEmpty()
+                            && (requestedPeer == null ? isCarName(owner.deviceName)
+                                : requestedPeer.equalsIgnoreCase(owner.deviceAddress));
+                        if (verified) {
+                            connecting = false;
+                            stopScanning();
+                            main.removeCallbacks(connectTimeout);
+                        }
+                        listener.onGroup(info, verified ? group : null);
+                        if (verified) requestPeers();
                     });
                 } catch (SecurityException ignored) {
                 }
@@ -208,6 +229,8 @@ public final class MeterCarP2p implements AutoCloseable {
         if (closed) return;
         stopDiscovery();
         connecting = false;
+        requestedPeer = null;
+        ++groupRequest;
         main.removeCallbacks(connectTimeout);
         manager.cancelConnect(channel, action());
         manager.removeGroup(channel, action());

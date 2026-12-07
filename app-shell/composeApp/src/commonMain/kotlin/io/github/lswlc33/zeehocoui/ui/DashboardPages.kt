@@ -1,28 +1,28 @@
 package io.github.lswlc33.zeehocoui.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
-import io.github.lswlc33.zeehocoui.profile.*
-import io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage
-import io.github.lswlc33.zeehocoui.battery.BatteryHealthSection
-import io.github.lswlc33.zeehoshared.BatteryAnalysis
+import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
+import io.github.lswlc33.zeehocoui.navigation.parseCouiRoute
+import io.github.lswlc33.zeehocoui.profile.SharedProfileHost
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.theme.CouiThemePreferences
+import io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
-import io.github.suqi8.coui.kmp.icon.extended.Home
 import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
 
-/** Same three destinations and COUI navigation components as the Android dashboard.
- * Only the page's platform-neutral actions are exposed here; Android services stay in webnext.
- */
+/** The Android root pager and sibling floating navigation, shared by both hosts. */
 @Composable
 internal fun DashboardPage(
     repository: AppRepository,
@@ -35,79 +35,70 @@ internal fun DashboardPage(
     openCarPlay: ((Boolean, Map<String, String>) -> Unit)?,
     widgetsAvailable: Boolean,
     iosDiagnosticsEnabled: Boolean = false,
+    preferences: CouiThemePreferences,
+    onThemeChange: (CouiThemePreferences) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val pages = rememberSaveableStateHolder()
-    val settingsScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = tab) { 3 }
+    var programmaticTarget by remember { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
+    val task = rememberUiTask()
     val currentOpen by rememberUpdatedState(onOpen)
-    val settingsPort = remember(repository) { repository.vehicleSettingsPort(settingsScope) { path ->
-        currentOpen(when (path) {
-            "vehicles" -> AppRoute.Vehicles
-            "accounts" -> AppRoute.Accounts
-            "settings" -> AppRoute.Settings
-            "appearance" -> AppRoute.Appearance
-            "battery", "battery_history", "battery_telemetry_history" -> AppRoute.History
-            else -> AppRoute.Capabilities
-        })
-    } }
-    // A system-surface action must show its vehicle confirmation even from another tab.
+    val settingsPort = remember(repository, scope) {
+        repository.vehicleSettingsPort(scope) { currentOpen(parseCouiRoute(it)) }
+    }
+    fun open(path: String) = onOpen(parseCouiRoute(path))
     LaunchedEffect(pendingControl?.id) { if (pendingControl != null) tab = 0 }
-    val navigation: @Composable () -> Unit = {
-        FloatingNavigationBar {
-            val colors = FloatingNavigationBarDefaults.itemColors()
-            FloatingNavigationBarItem(tab == 0, { tab = 0 }, COUIIcons.Home, stringResource(Res.string.ios_home), colors = colors)
-            FloatingNavigationBarItem(tab == 1, { tab = 1 }, COUIIcons.Settings, stringResource(Res.string.ios_vehicle_settings), colors = colors)
-            FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts, stringResource(Res.string.ios_profile), colors = colors)
+    LaunchedEffect(tab) {
+        if (pagerState.currentPage != tab) {
+            programmaticTarget = tab
+            try { pagerState.animateScrollToPage(tab) }
+            finally { programmaticTarget = null }
         }
     }
-    Box(Modifier.fillMaxSize()) {
-        pages.SaveableStateProvider(tab) {
-            when (tab) {
-                0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
-                    bottomBar = navigation, onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled)
-                1 -> VehicleSettingsPage(settingsPort, bottomBar = navigation)
-                else -> ProfilePage(state, navigation, onOpen, widgetsAvailable)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { Triple(pagerState.settledPage, pagerState.isScrollInProgress, programmaticTarget) }
+            .collect { (settled, scrolling, target) ->
+                if (target == null && !scrolling && settled != tab) tab = settled
+            }
+    }
+    CouiNavigationMaterialHost(navigationBar = {
+        val colors = FloatingNavigationBarDefaults.itemColors(selectedColor = COUITheme.colorScheme.primary)
+        FloatingNavigationBar(Modifier.align(Alignment.BottomCenter)) {
+            FloatingNavigationBarItem(tab == 0, { tab = 0 }, CouiMaterialSymbols.BikeScooter,
+                stringResource(Res.string.ios_home), colors = colors)
+            FloatingNavigationBarItem(tab == 1, { tab = 1 }, CouiMaterialSymbols.Settings,
+                stringResource(Res.string.ios_vehicle_settings), colors = colors)
+            FloatingNavigationBarItem(tab == 2, { tab = 2 }, COUIIcons.Contacts,
+                stringResource(Res.string.ios_profile), colors = colors)
+        }
+    }) {
+        CompositionLocalProvider(LocalCouiBottomBarClearance provides 86.dp) {
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), key = { it }) { page ->
+                val bar = rememberSharedCommonTopBarState()
+                val header: @Composable RowScope.() -> Unit = {
+                    if (state.accountsLoaded && state.accounts.isEmpty()) {
+                        IconButton(onClick = { open("accounts") }) {
+                            Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
+                        }
+                    } else SharedCommonTopBarActions(bar)
+                }
+                val overlays: @Composable () -> Unit = {
+                    SharedCommonTopBarSheets(repository, state, bar, preferences, onThemeChange, ::open,
+                        nativeEntries = { openAfterDismiss -> SharedNativeSettingsEntries(widgetsAvailable, openCarPlay != null, openAfterDismiss) })
+                }
+                when (page) {
+                    0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
+                        modifier = Modifier.fillMaxSize(), onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled,
+                        actions = header, overlays = overlays)
+                    1 -> VehicleSettingsPage(settingsPort, modifier = Modifier.fillMaxSize(), actions = header,
+                        onOpen = ::open, overlays = overlays)
+                    else -> SharedProfileHost(state = state, onOpen = ::open, modifier = Modifier.fillMaxSize(),
+                        refreshing = task.busy || state.busy,
+                        onRefresh = { task.run { repository.refresh() } }, actions = header, overlays = overlays,
+                        onAppSettings = { open("app_settings") })
+                }
             }
         }
     }
-}
-
-@Composable
-private fun ProfilePage(
-    state: AppState,
-    navigation: @Composable () -> Unit,
-    onOpen: (AppRoute) -> Unit,
-    widgetsAvailable: Boolean,
-) {
-    val accountName = accountLabel(state.accounts, state.currentAccountId)
-    val profile = profileModelFromResponses(state, accountName)
-    fun open(path: String) = onOpen(when (path) {
-        "accounts", "login", "token", "manual_token" -> AppRoute.Accounts
-        "settings" -> AppRoute.Settings
-        "appearance", "theme" -> AppRoute.Appearance
-        "battery", "battery_history", "battery_telemetry_history" -> AppRoute.History
-        "vehicles" -> AppRoute.Vehicles
-        else -> AppRoute.Capabilities
-    })
-    SharedProfilePage(
-        model = profile, onOpen = ::open, onStatClick = { onOpen(AppRoute.Capabilities) },
-        onAppSettings = { onOpen(AppRoute.Settings) }, bottomBar = navigation,
-        actions = {
-            IconButton(onClick = { onOpen(AppRoute.Appearance) }) {
-                Icon(COUIIcons.Settings, stringResource(Res.string.appearance_shared_title))
-            }
-        },
-        notices = { OperationNotice(state.error, replies = state.responses) },
-        batteryContent = {
-            BatteryHealthSection(BatteryAnalysis(), localAnalysisAvailable = false)
-            RowsCard { item { BasicComponent(title = stringResource(Res.string.ios_history), onClick = { onOpen(AppRoute.History) }) } }
-        },
-        backgroundContent = {
-            RowsCard {
-                if (widgetsAvailable) item { BasicComponent(title = stringResource(Res.string.widget_title),
-                    summary = stringResource(Res.string.widget_summary), onClick = { onOpen(AppRoute.SystemSurfaces) }) }
-                item { BasicComponent(title = stringResource(Res.string.ios_capabilities), onClick = { onOpen(AppRoute.Capabilities) }) }
-            }
-        },
-    )
 }

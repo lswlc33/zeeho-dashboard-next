@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehowebnext.cast;
 
 import android.content.Context;
+import android.net.Network;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -134,6 +135,7 @@ public final class CastParityCases {
         SocketEvents events = new SocketEvents();
         CastP2pLink link = new CastP2pLink(CastLifecycleCase.context(), events, new AtomicLong(1));
         link.start(CastLifecycleCase.profile(), 1);
+        set(link, "goInterface", "p2p-fixture");
         call(link, "probe", new Class<?>[]{String.class}, "192.0.2.1");
         check(OfflineSocket.readStarted.await(2, TimeUnit.SECONDS) && OfflineServerSocket.binds == 3, "探测写出前已绑定三端口");
         OfflineSocket first = new OfflineSocket(), replacement = new OfflineSocket(), stranger = new OfflineSocket();
@@ -165,7 +167,9 @@ public final class CastParityCases {
         OfflineSocket.readStarted = new CountDownLatch(1); OfflineSocket.release = new CountDownLatch(1);
         SocketEvents stopped = new SocketEvents();
         link = new CastP2pLink(CastLifecycleCase.context(), stopped, new AtomicLong(1));
-        link.start(CastLifecycleCase.profile(), 1); call(link, "probe", new Class<?>[]{String.class}, "192.0.2.1");
+        link.start(CastLifecycleCase.profile(), 1);
+        set(link, "goInterface", "p2p-fixture");
+        call(link, "probe", new Class<?>[]{String.class}, "192.0.2.1");
         check(OfflineSocket.readStarted.await(2, TimeUnit.SECONDS), "待停止探测已进入阻塞读");
         OfflineSocket held = new OfflineSocket(); OfflineServerSocket.offer(CastWire.PORT_DATA, held);
         CastP2pLink stopping = link;
@@ -183,7 +187,8 @@ public final class CastParityCases {
         network.properties.addresses.get(0).address = InetAddress.getByName("192.168.8.2");
         network.properties.addresses.get(0).prefix = 23;
         CastP2pLink link = new CastP2pLink(context, new SocketEvents(), new AtomicLong(1));
-        Socket routed = (Socket) call(link, "newSocketBoundTo", new Class<?>[]{String.class}, "192.168.9.1");
+        set(link, "goInterface", "p2p-fixture");
+        Socket routed = (Socket) socketForTarget(link);
         check(factory.creates == 1 && routed instanceof OfflineSocket, "Network 绑定使用实际 /23 子网而非固定 /24"); routed.close();
         network.caps.vpn = true;
         expectNoRoute(link, "VPN 不能代替车机出口"); network.caps.vpn = false; network.caps.wifi = false;
@@ -192,12 +197,17 @@ public final class CastParityCases {
         OfflineNetworkInterface.interfaces.add(new OfflineNetworkInterface("wlan0", "192.168.8.2", 23));
         expectNoRoute(link, "未注册 Network 的普通网卡不冒充 P2P");
         OfflineNetworkInterface.interfaces.add(new OfflineNetworkInterface("p2p-fixture", "192.168.8.2", 23));
-        OfflineSocket bound = (OfflineSocket) call(link, "newSocketBoundTo", new Class<?>[]{String.class}, "192.168.9.1");
+        OfflineSocket bound = (OfflineSocket) socketForTarget(link);
         check(((InetSocketAddress) bound.bound).getAddress().equals(InetAddress.getByName("192.168.8.2")), "未注册 Network 时绑定实际 P2P 接口本地地址"); bound.close();
         OfflineNetworkInterface.interfaces.clear();
     }
+    private static Socket socketForTarget(CastP2pLink link) throws Exception {
+        InetAddress target = InetAddress.getByName("192.168.9.1");
+        Network route = (Network) call(link, "statusNetwork", new Class<?>[]{InetAddress.class}, target);
+        return (Socket) call(link, "newSocketBoundTo", new Class<?>[]{InetAddress.class, Network.class}, target, route);
+    }
     private static void expectNoRoute(CastP2pLink link, String label) throws Exception {
-        try { call(link, "newSocketBoundTo", new Class<?>[]{String.class}, "192.168.9.1"); throw new AssertionError(label); }
+        try { socketForTarget(link); throw new AssertionError(label); }
         catch (InvocationTargetException failure) { check(failure.getCause() instanceof IOException, label); }
     }
 

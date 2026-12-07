@@ -33,7 +33,10 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * APP 设置底部面板（原版 accountsSheet）。
@@ -61,6 +64,8 @@ internal fun CouiAppSettingsSheet(
     var detailAccount by remember { mutableStateOf<CouiAccount?>(null) }
     var pendingDelete by remember { mutableStateOf("") }
     var pendingRoute by remember { mutableStateOf<String?>(null) }
+    var confirmExport by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
     LaunchedEffect(show) {
         if (show) repository.refreshVehicleLists()
     }
@@ -171,6 +176,13 @@ internal fun CouiAppSettingsSheet(
                         onClick = { pendingRoute = "recovery"; onDismiss() },
                     )
                 }
+                item {
+                    BasicComponent(
+                        title = stringResource(R.string.cu_export),
+                        enabled = !exporting,
+                        onClick = { confirmExport = true },
+                    )
+                }
             }
         }
     }
@@ -265,6 +277,33 @@ internal fun CouiAppSettingsSheet(
                 }
             }
         }
+    }
+
+    CouiOverlayDialog(
+        show = show && confirmExport,
+        title = stringResource(R.string.cu_export_title),
+        summary = stringResource(R.string.cu_export_body),
+        onDismissRequest = { confirmExport = false },
+    ) {
+        DialogButtonBar(
+            negative = DialogButtonBarAction(stringResource(R.string.home_cancel)) { confirmExport = false },
+            positive = DialogButtonBarAction(stringResource(R.string.cu_confirm), recommended = true) {
+                confirmExport = false
+                exporting = true
+                scope.launch {
+                    try {
+                        val receipt = withContext(Dispatchers.IO) { AppLogExport.export(context) }
+                        notifyUser(if (receipt.isNotBlank()) R.string.cu_exported else R.string.cu_failed)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: java.io.IOException) {
+                        if (error.message != "export_cancelled") notifyUser(R.string.cu_failed)
+                    } finally {
+                        exporting = false
+                    }
+                }
+            },
+        )
     }
 
     CouiOverlayDialog(

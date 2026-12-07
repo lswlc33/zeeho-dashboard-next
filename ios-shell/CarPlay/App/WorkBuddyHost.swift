@@ -21,7 +21,7 @@ struct WorkBuddySnapshot {
 
 /// WorkBuddy 在车机上的运行时：账号、语音、指令分发、AI 网关。
 ///
-/// 分工是刻意的——能本机做的动作（开市场、放红果、切集）不发网络请求，
+/// 分工是刻意的——能本机做的动作（开关市场、返回上一层）不发网络请求，
 /// 只有自由长句才交给 AI 网关，所以没网时也还能用把件语音控制。
 final class WorkBuddyHost {
     static let shared = WorkBuddyHost()
@@ -177,7 +177,7 @@ final class WorkBuddyHost {
         case .ask(let question):
             // 网页版就绪时，自由语句直接填进 WorkBuddy 网页的输入框，由网页里的
             // Agent 回答（它本来就有完整的会话、工具和上下文）；只有网页没起来
-            // 时才退回自建的 AI 网关。本地控制指令（打开红果、下一集…）不受影响。
+            // 时才退回自建的 AI 网关。
             if WorkBuddyWeb.shared.isReady {
                 WorkBuddyWeb.shared.send(question, autoSend: true) { ok in
                     if !ok { self.onLog?("WorkBuddy：网页里没找到输入框，这句话没发出去") }

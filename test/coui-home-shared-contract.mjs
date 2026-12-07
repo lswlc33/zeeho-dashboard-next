@@ -9,12 +9,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const common = 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/';
 const android = 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiHomePage.kt';
 const read = file => readFile(path.join(root, file), 'utf8');
-const [model, page, components, androidHome, commonHome, adapters, en, zh, androidPage] = await Promise.all([
+const [model, page, components, androidHome, commonHome, adapters, en, zh, androidPage, sections] = await Promise.all([
   read(common + 'HomePageModel.kt'), read(common + 'HomeSharedPage.kt'), read(common + 'HomePageComponents.kt'),
-  read(android), read(common + 'ZeehoCouiApp.kt'), read(common + 'HomeCards.kt'),
+  read(android), read(common + 'HomePageHost.kt'), read(common + 'HomeCards.kt'),
   read('app-shell/composeApp/src/commonMain/composeResources/values/strings_home_shared.xml'),
   read('app-shell/composeApp/src/commonMain/composeResources/values-zh/strings_home_shared.xml'),
   read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiPage.kt'),
+  read(common + 'HomeDashboardSections.kt'),
 ]);
 let wiringChecks = 0;
 function match(text, pattern, message) { wiringChecks++; assert.match(text, pattern, message); }
@@ -52,12 +53,14 @@ for (const [field, unit] of [['todayMileageKm', 'home_shared_unit_km'], ['monthM
 const rideTile = between(components, 'private fun HomeRideTile(', 'private fun homeSharedNumber(');
 wiringChecks++; assert.ok(rideTile.includes(String.raw`Text(if (unit.isNullOrBlank()) label else if (unit.length >= 4) "$label\n$unit" else "$label · $unit"`), 'Ride units stay in the small label with Android compact wrapping');
 match(components, /if \(value == null \|\| !value\.isFinite\(\)\) return "—"/, 'Missing or invalid ride numbers remain unknown beside their unit label');
-const hero = between(androidHome, 'item(key = "vehicle_hero")', 'if (topTip != null)');
-match(hero, /HomeVehicleHeroCard\([\s\S]*?model = sharedHome/, 'Android rich hero delegates to the shared component');
-match(hero, /CouiHomeLayoutPolicy\.hero\(front != null \|\| rear != null, fontScale\)/, 'Original responsive/tire layout remains');
-for (const token of ['CouiVehicleArtStage(', 'VehicleArtBitmap(', 'TireBubble(front', 'TireBubble(rear', 'LocalHomeVehicleViewerSession.current', 'active = active']) {
+const hero = between(androidHome, 'HomeDashboardSections(', 'mapPreview = if (locationVisibility.shown');
+match(hero, /model = geometryDashboard, actions = geometryActions/, 'Android Geometry Home uses the same production section tree');
+match(sections, /HomeVehicleHeroCard\(model\.vehicle/, 'Shared section hero delegates to the original common hero');
+match(androidHome, /CouiHomeLayoutPolicy\.hero\(frontReading != null \|\| rearReading != null, LocalDensity\.current\.fontScale\)/, 'Original responsive/tire layout remains');
+for (const token of ['CouiVehicleArtStage(', 'VehicleArtBitmap(', 'HomeOriginalVehicleArtwork(', 'LocalHomeVehicleViewerSession.current', 'active = active']) {
   wiringChecks++; assert.ok(hero.includes(token), 'Android platform media slot retains ' + token);
 }
+match(sections, /model\.frontTire\?\.let[\s\S]*?Alignment\.BottomStart[\s\S]*?model\.rearTire\?\.let[\s\S]*?Alignment\.BottomEnd/, 'Original front/rear tire positions stay in the shared hero');
 const chrome = between(androidHome, 'platformPage = { chrome, listContent ->', 'title = "",');
 for (const field of ['modifier', 'subtitle', 'onBack', 'wide', 'transparentBackground', 'actions', 'topBarBottomContent', 'topBarContainer', 'snackbarHostState', 'listState', 'refreshing', 'onRefresh', 'overlays']) {
   match(chrome, new RegExp(field + ' = chrome\\.' + field), 'Android chrome forwards ' + field);
@@ -67,9 +70,9 @@ const androidPageSignature = between(androidPage, 'fun CouiPage(', ') {');
 wiringChecks++; assert.doesNotMatch(androidPageSignature, /bottomBar:/, 'Android page keeps navigation owned by its dashboard');
 wiringChecks++; assert.doesNotMatch(chrome, /bottomBar\s*=/, 'Home adapter does not pass an unsupported Android page parameter');
 for (const slot of ['vehicle_ninebot', 'vehicle_controls', 'external_device', 'charging', 'duo', 'last_charge', 'home_footer', 'home_bottom_inset']) {
-  wiringChecks++; assert.ok(androidHome.includes('item(key = "' + slot + '")'), 'Android keeps rich platform slot: ' + slot);
+  wiringChecks++; assert.ok((androidHome + sections).includes('item(key = "' + slot + '")'), 'Shared section tree and native insertions keep rich slot: ' + slot);
 }
-match(androidHome, /HomeControlEntryRow\([\s\S]*?confirm\(hornCommand\)[\s\S]*?confirm\(loudCommand\)[\s\S]*?confirm\(lockCommand\)[\s\S]*?confirm\(seatCommand\)/, 'Android controls still use native confirmation per command');
+match(androidHome, /onHorn = if \(!readOnly && hornCommand\.allowed\) \(\{ confirm\(hornCommand\) \}\)[\s\S]*?confirm\(loudCommand\)[\s\S]*?confirm\(lockCommand\)[\s\S]*?confirm\(seatCommand\)/, 'Android controls still use native policy and confirmation per command');
 match(androidHome, /rememberCouiPullRefresh\(busy\) \{ refresh\(\) \}/, 'Android keeps its pull lifecycle');
 match(androidHome, /epoch != localIdentityEpoch[\s\S]*?!homeNativeMatches\(captured, state\)/, 'Android async work keeps local/native identity guards');
 match(androidHome, /if \(locationVisibility\.shown && longitude != null && latitude != null\)[\s\S]*?CouiAmapRegeo\.address/, 'Hidden location does not reverse-geocode');
@@ -80,23 +83,33 @@ match(androidHome, /accountEpoch = state\.accountEpoch, vehicleEpoch = state\.ve
 match(adapters, /HomeVehicleHeroCard\(model/, 'Common/iOS adapter delegates its hero');
 match(adapters, /HomeControlEntryRow\(listOf\(/, 'Common/iOS adapter delegates controls');
 match(adapters, /onClick = \{ onRequest\("horn"\) \}, onLongClick = \{ onRequest\("loud"\) \}/, 'Common/iOS horn short and long press keep separate review actions');
-match(commonHome, /HomeVehicleControls\(enabled = !busy, onRequest = \{ action -> task\.run \{ control = repository\.prepareControl\(action\) \} \}\)/, 'Common/iOS controls prepare a review ticket');
+match(commonHome, /onHorn = if \(readOnlyPreview\) null else \(\{ request\("horn"\) \}\)[\s\S]*?onLoudHorn = if \(readOnlyPreview\) null else \(\{ request\("loud"\) \}\)/, 'Common/iOS separate short and long press prepare review requests');
+match(commonHome, /if \(readOnlyPreview \|\| busy\) return[\s\S]*?val capture = vehicleModel[\s\S]*?val identity = capture\.identity \?: return[\s\S]*?repository\.prepareControl\(action\)/, 'Common/iOS controls prepare a captured review ticket only for a real active identity');
+match(commonHome, /current\.currentAccountId == identity\.accountId[\s\S]*?current\.selectedVehicleAccountId == identity\.vehicleOwnerAccountId[\s\S]*?current\.selectedVin == identity\.vin[\s\S]*?current\.accountEpoch == capture\.accountEpoch && current\.vehicleEpoch == capture\.vehicleEpoch/, 'Common/iOS discards tickets after account, owner, VIN or either epoch changes');
 match(commonHome, /repository\.confirmControl\(ticket\.id\)/, 'Common/iOS confirmation remains explicit');
 match(commonHome, /LaunchedEffect\(state\.accountEpoch, state\.vehicleEpoch\) \{ control = null; vehiclePicker = false \}/, 'Common/iOS clears captured controls on either epoch');
-match(commonHome, /HomeRideStatisticsCard\([\s\S]*?HomePageModel\(/, 'Common/iOS ride uses the same shared model/component');
+match(commonHome, /HomeDashboardSections\(dashboard, dashboardActions\)/, 'Common/iOS renders the full shared Home section tree');
+match(sections, /HomeRideStatisticsCard\(model\.vehicle/, 'Shared section tree renders its ride snapshot with the original shared card');
+for (const name of ['HomeDashboardChargingCard(', 'HomeDashboardLocationCard(', 'HomeDashboardFooter(']) {
+  wiringChecks++; assert.ok(sections.includes(name), 'Actual shared section tree renders: ' + name);
+}
+match(androidHome, /mapPreview = if \(visibility\.shown && latLng != null\)/, 'Android injects real map tiles only after location is shown');
+match(androidHome, /surface = \{ cardModifier, click, content -> HomeCardBox\(cardModifier, click, content\) \}/, 'Android keeps wallpaper-aware card surfaces');
+match(androidHome, /previewBackground = \{ it\.homeSurfaceBackground/, 'Android map preview keeps its original wallpaper material');
+match(sections, /if \(model\.vehicle\.locationVisible && mapPreview != null\) mapPreview\(\)/, 'Shared hidden location does not invoke a platform map');
 for (const source of [androidHome, commonHome]) {
   match(source, /responses\["vehicle_home"\]\?\.takeIf \{ it\.ok \}/, 'Only successful production home responses project into shared UI');
   match(source, /responses\["ride_home"\]\?\.takeIf \{ it\.ok \}/, 'Only successful production ride responses project into shared UI');
 }
-match(commonHome, /todayMileageKm = value\(ride, "rideMileageDay"\) \?: value\(home, "rideMileageDay", "todayMile", "todayKm"\)/, 'Today mileage prefers ride_home real field');
-match(commonHome, /monthMileageKm = value\(home, "rideMileageMonth", "monthMile", "monthKm"\)/, 'Month mileage prefers vehicle_home real field');
-match(commonHome, /monthRideMinutes = value\(home, "ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes"\)\s*\?: value\(ride, "ridingTimeMonthUnitMinute"\)/, 'Monthly duration preserves Android real field and fallback');
-match(commonHome, /averageSpeed = value\(home, "avgVelocityMonth", "avgSpeed"\)/, 'Average speed prefers vehicle_home real field');
-match(commonHome, /rideDays = ride\?\.get\("mileages"\)[\s\S]*?toDoubleOrNull\(\)[\s\S]*?it\.isFinite\(\)[\s\S]*?takeLast\(7\)/, 'Trend uses real ride_home mileages array with numeric validation');
+match(commonHome, /todayMileageKm = if \(readOnlyPreview\) 18\.6 else ride\?\.number\("rideMileageDay"\) \?: home\?\.number\("rideMileageDay", "todayMile", "todayKm"\)/, 'Today mileage prefers ride_home real field outside UI-only preview');
+match(commonHome, /monthMileageKm = if \(readOnlyPreview\) 186\.5 else home\?\.number\("rideMileageMonth", "monthMile", "monthKm"\)/, 'Month mileage prefers vehicle_home real field outside UI-only preview');
+match(commonHome, /monthRideMinutes = if \(readOnlyPreview\) 426\.0 else home\?\.number\("ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes"\) \?: ride\?\.number\("ridingTimeMonthUnitMinute"\)/, 'Monthly duration preserves Android real field and fallback');
+match(commonHome, /averageSpeed = if \(readOnlyPreview\) 26\.3 else home\?\.number\("avgVelocityMonth", "avgSpeed"\)/, 'Average speed prefers vehicle_home real field outside UI-only preview');
+match(commonHome, /rideDays = if \(readOnlyPreview\)[\s\S]*?ride\?\.get\("mileages"\)[\s\S]*?toDoubleOrNull\(\)[\s\S]*?it\.isFinite\(\) && it >= 0[\s\S]*?takeLast\(7\)/, 'Trend uses real ride_home mileages array with numeric validation');
 match(androidHome, /todayKm = homeNumber\(ride, "rideMileageDay"\)/, 'Android daily production key retained');
-match(androidHome, /monthKm = homeNumber\(home, "rideMileageMonth"\)/, 'Android month production key retained');
-match(androidHome, /monthMinutes = homeNumber\(home, "ridingTimeMonthUnitMinute"\)/, 'Android duration production key retained');
-match(androidHome, /avgSpeed = homeNumber\(home, "avgVelocityMonth"\)/, 'Android speed production key retained');
+match(androidHome, /monthMileageKm = homeNumber\(home, "rideMileageMonth"\)/, 'Android month production key retained');
+match(androidHome, /monthRideMinutes = homeNumber\(home, "ridingTimeMonthUnitMinute"\)/, 'Android duration production key retained');
+match(androidHome, /averageSpeed = homeNumber\(home, "avgVelocityMonth"\)/, 'Android speed production key retained');
 match(androidHome, /optJSONArray\("mileages"\)/, 'Android trend production key retained');
 const keys = xml => [...xml.matchAll(/<string name="([^"]+)"/g)].map(item => item[1]).sort();
 const english = keys(en);

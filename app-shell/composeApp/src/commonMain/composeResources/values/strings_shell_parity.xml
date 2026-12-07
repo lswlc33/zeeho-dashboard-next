@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shell_messages">Messages</string>
+    <string name="shell_action_unavailable">This action is not connected on this platform yet.</string>
+    <string name="shell_feature_title">Feature</string>
+    <string name="shell_feature_unavailable">This page is not available in this build.</string>
+</resources>

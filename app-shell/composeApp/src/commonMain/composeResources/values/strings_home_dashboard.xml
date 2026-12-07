@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_dashboard_horn">Find vehicle</string>
+    <string name="home_dashboard_unlock">Unlock</string>
+    <string name="home_dashboard_lock">Lock</string>
+    <string name="home_dashboard_seat">Open seat</string>
+    <string name="home_dashboard_location">Parking location</string>
+    <string name="home_dashboard_location_hidden">Location hidden</string>
+    <string name="home_dashboard_location_unknown">Location unavailable</string>
+    <string name="home_dashboard_show_location">Show location</string>
+    <string name="home_dashboard_hide_location">Hide location</string>
+    <string name="home_dashboard_charge_power">Charging power</string>
+    <string name="home_dashboard_temperature">Temperature</string>
+    <string name="home_dashboard_charge_current">Charging current</string>
+    <string name="home_dashboard_vehicle_art">Vehicle</string>
+    <string name="home_dashboard_front_tire">Front tire</string>
+    <string name="home_dashboard_rear_tire">Rear tire</string>
+    <string name="home_dashboard_voltage">Voltage</string>
+    <string name="home_dashboard_preview_notice">No account added. You’re viewing sample data. Add an account in Settings at the top right.</string>
+    <string name="home_dashboard_charging">Charging</string>
+    <string name="home_dashboard_preview_location">Location hidden</string>
+    <string name="home_dashboard_charging_duration">Charging · 46 min</string>
+    <string name="home_dashboard_preview_eta">Full around %1$s</string>
+    <string name="home_dashboard_range">Remaining range</string>
+    <string name="home_dashboard_preview_vehicle">Sample vehicle</string>
+    <string name="home_dashboard_synced_at">Synced %1$s</string>
+    <string name="home_dashboard_updated_at">%1$s updated</string>
+</resources>

@@ -9,6 +9,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.ui.CouiPage
+import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -33,16 +36,39 @@ fun VehicleSettingsPage(
     readOnly: Boolean = false,
     bottomBar: @Composable () -> Unit = {},
     platformRow: @Composable (ResolvedVehicleEntry) -> Boolean = { false },
-    groupIcon: (VehicleGroup) -> ImageVector = { COUIIcons.Settings },
+    groupIcon: (VehicleGroup) -> ImageVector = ::vehicleSettingsGroupIcon,
     groupHeader: (@Composable (VehicleGroup, String, Int?, Boolean, () -> Unit) -> Unit)? = null,
     before: LazyListScope.() -> Unit = {},
-    pageHost: (@Composable (LazyListScope.() -> Unit) -> Unit)? = null,
+    pageHost: (@Composable (LazyListScope.() -> Unit, @Composable () -> Unit) -> Unit)? = null,
 ) {
     // Save a primitive value on both platforms; changing the captured vehicle resets expansion.
     var expandedCsv by rememberSaveable(stateKey) { mutableStateOf("") }
+    var browsing by remember(stateKey) { mutableStateOf<ResolvedVehicleEntry?>(null) }
+    var browseOpen by remember(stateKey) { mutableStateOf(false) }
+    var unavailable by remember(stateKey) { mutableStateOf(false) }
+    fun browse(row: ResolvedVehicleEntry) { browsing = row; browseOpen = true }
     @Composable fun rowContent(row: ResolvedVehicleEntry) {
-        if (readOnly) VehicleSettingsPreviewRow(row, text)
-        else if (!platformRow(row)) VehicleSettingsRow(row, text, writingKey, onOffer, onEdit, onOpen)
+        if (!platformRow(row)) VehicleSettingsRow(row, text, writingKey,
+            onOffer = { spec, value -> if (readOnly || !row.canEdit) unavailable = true else onOffer(spec, value) },
+            onEdit = { spec -> if (readOnly || !row.canOpen) browse(row) else onEdit(spec) }, onOpen = onOpen,
+            browseOnly = readOnly || !row.canOpen, onBrowse = { browse(row) })
+    }
+    val sharedOverlays: @Composable () -> Unit = {
+        val row = browsing
+        val spec = row?.setting?.spec
+        if (row?.definition?.kind == VehicleEntryKind.LocalSetting || spec?.bodyKind == "tire_band" || spec?.bodyKind == "batteryInfo") {
+            VehicleSettingsReadOnlyEntrySheet(show = browseOpen, row = row, text = text,
+                onDismiss = { browseOpen = false }, onUnavailable = { unavailable = true }, onOpen = onOpen)
+        } else VehicleSettingEditor(show = browseOpen, spec = spec, current = row?.setting?.raw.orEmpty(), busy = false,
+            onDismiss = { browseOpen = false }, onSelect = { _, _ -> unavailable = true },
+            onDismissFinished = { if (!browseOpen) browsing = null }, text = text, readOnly = true)
+        CouiOverlayDialog(show = unavailable, title = text(VehicleSettingsText.csd_read_only, emptyList()),
+            summary = text(VehicleSettingsText.cv_not_available, emptyList()), onDismissRequest = { unavailable = false }) {
+            DialogButtonBar(negative = DialogButtonBarAction(text(VehicleSettingsText.cv_cancel, emptyList()),
+                onClick = { unavailable = false }),
+                positive = DialogButtonBarAction(text(VehicleSettingsText.cv_confirm, emptyList()),
+                recommended = true, onClick = { unavailable = false }))
+        }
     }
     val list: LazyListScope.() -> Unit = {
         before()
@@ -60,14 +86,7 @@ fun VehicleSettingsPage(
                         val title = text(group.title, emptyList())
                         val count = rows.size.takeUnless { loading }
                         if (groupHeader != null) groupHeader(group, title, count, open, toggle)
-                        else BasicComponent(title = title, onClick = toggle, startAction = {
-                            Icon(groupIcon(group), null, Modifier.size(18.dp), tint = COUITheme.colorScheme.primary)
-                        }, endActions = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (count != null) Text(count.toString(), color = COUITheme.colorScheme.labelSecondary)
-                                Icon(COUIIcons.ExpandMore, null)
-                            }
-                        })
+                        else VehicleSettingsGroupHeader(title, count, open, groupIcon(group), toggle)
                         ExpandableGroupContent(expanded = open) {
                             CardListGroup {
                                 rows.forEach { row -> item(key = row.definition.id) {
@@ -85,31 +104,11 @@ fun VehicleSettingsPage(
             }
         } }
     }
-    val host: @Composable (LazyListScope.() -> Unit) -> Unit = pageHost ?: { rows ->
+    val host: @Composable (LazyListScope.() -> Unit, @Composable () -> Unit) -> Unit = pageHost ?: { rows, overlays ->
         CouiPage(title = text(VehicleSettingsText.cv_title, emptyList()), modifier = modifier,
-            onBack = onBack, bottomBar = bottomBar, content = rows)
+            onBack = onBack, bottomBar = bottomBar, overlays = overlays, content = rows)
     }
-    host(list)
-}
-
-/** The synthetic preview remains a value-only view with no interactive controls. */
-@Composable
-fun VehicleSettingsPreviewRow(row: ResolvedVehicleEntry, text: (Int, List<Any>) -> String) {
-    fun string(key: Int, vararg args: Any) = text(key, args.toList())
-    val value = if (row.definition.id == "local-seat-visibility") string(VehicleSettingsText.cv_switch_off)
-    else row.setting?.let { setting ->
-        val spec = setting.spec
-        when {
-            spec.bodyKind == "tire_band" -> "${setting.raw} bar"
-            spec.bodyKind == "ck_mode" -> string(VehicleSettingsText.cv_ck_mode_independent)
-            spec.key == "mediaBluetoothMusicChannel" -> string(VehicleSettingsText.coui_preview_setting_channel, setting.raw)
-            row.definition.kind == VehicleEntryKind.Navigation -> null
-            else -> setting.raw.takeIf(String::isNotBlank)?.let { settingValueLabel(spec, it, text) }
-        }
-    }
-    BasicComponent(title = string(row.definition.title), enabled = false, endActions = {
-        if (value != null) Text(value, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-    })
+    host(list, sharedOverlays)
 }
 
 @Composable
@@ -120,12 +119,21 @@ fun VehicleSettingsRow(
     onOffer: (VehicleSetting, String) -> Unit,
     onEdit: (VehicleSetting) -> Unit,
     onOpen: (String) -> Unit,
+    browseOnly: Boolean = false,
+    onBrowse: () -> Unit = {},
 ) {
     fun string(id: Int, vararg args: Any) = text(id, args.toList())
     val setting = row.setting
     val title = string(row.definition.title)
     if (setting == null) {
-        ArrowPreference(title = title, enabled = row.canOpen, onClick = { row.definition.destination?.let(onOpen) })
+        if (row.definition.kind == VehicleEntryKind.LocalSetting) {
+            ArrowPreference(title = title, onClick = onBrowse)
+            return
+        }
+        val hint = vehicleEntryHint(row.definition.id)?.let { string(it) }
+        val open = { row.definition.destination?.let(onOpen) ?: onBrowse() }
+        if (row.definition.id in vehicleEntryBetaIds) VehicleBetaEntry(title, hint, true, text, open)
+        else ArrowPreference(title = title, summary = hint, enabled = true, onClick = open)
         return
     }
     val spec = setting.spec
@@ -133,12 +141,14 @@ fun VehicleSettingsRow(
     val summary = settingDescriptor(spec, raw, setting.issue, setting.explanation, text)
     when {
         row.definition.destination != null -> ArrowPreference(title = title, summary = summary,
-            enabled = row.canOpen, onClick = { row.definition.destination?.let(onOpen) })
+            enabled = true, onClick = { row.definition.destination?.let(onOpen) })
+        row.definition.kind == VehicleEntryKind.LocalSetting || spec.bodyKind == "tire_band" || spec.bodyKind == "batteryInfo" ->
+            ArrowPreference(title = title, summary = summary, onClick = onBrowse)
         spec.noState || spec.bodyKind.startsWith("speed:") || spec.control == VehicleControl.Palette || spec.bodyKind == "button_test" ->
-            ArrowPreference(title = title, summary = summary, enabled = row.canOpen, onClick = { onEdit(spec) })
+            ArrowPreference(title = title, summary = summary, enabled = true, onClick = { onEdit(spec) })
         spec.noWrite || spec.control == VehicleControl.Value -> BasicComponent(title = title, summary = summary, enabled = setting.supported)
         spec.control == VehicleControl.Switch -> SwitchLoadingPreference(checked = raw == "1",
-            title = title, summary = summary, enabled = row.canEdit, isLoading = writingKey == spec.rowKey,
+            title = title, summary = summary, enabled = row.canEdit || browseOnly, isLoading = writingKey == spec.rowKey,
             onCheckedChange = { onOffer(spec, if (it) "1" else "0") })
         spec.control == VehicleControl.Choice -> {
             val known = spec.options.indexOfFirst { it.first == raw }
@@ -146,7 +156,7 @@ fun VehicleSettingsRow(
             val options = (if (offset == 1) listOf(string(VehicleSettingsText.cvp_choose_value)) else emptyList()) +
                 spec.options.map { optionLabel(spec, it.first, text) }
             OverlayDropdownPreference(items = options, selectedIndex = if (known < 0) 0 else known,
-                title = title, summary = summary, enabled = row.canOpen,
+                title = title, summary = summary, enabled = row.canOpen || browseOnly,
                 onSelectedIndexChange = { spec.options.getOrNull(it - offset)?.let { option -> onOffer(spec, option.first) } })
         }
         spec.control == VehicleControl.Slider -> {
@@ -156,7 +166,7 @@ fun VehicleSettingsRow(
             if (current == null || current !in spec.range) BasicComponent(title = title, summary = summary, enabled = false)
             else SliderPreference(value = draft, onValueChange = { draft = it }, title = title, summary = summary,
                 valueText = if (power) spec.options.getOrNull(draft.roundToInt())?.first?.let { settingValueLabel(spec,it,text) }.orEmpty() else "${draft.roundToInt()}%",
-                enabled = row.canOpen, valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
+                enabled = row.canOpen || browseOnly, valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
                     val value = if (power) CouiVehicleSettingPolicy.chargePowerWriteValue(draft.roundToInt(),spec.options.mapNotNull { it.first.toIntOrNull() })
                         else { val step = if (spec.key == "soundEffectSetting.soundSize") 10 else 5; ((draft/step).roundToInt()*step).toString() }
                     if (value != null && value != raw) onOffer(spec,value)

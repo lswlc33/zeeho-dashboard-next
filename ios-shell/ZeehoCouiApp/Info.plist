@@ -18,6 +18,7 @@
         <key>CFBundleURLName</key><string>io.github.lswlc33.zeehocoui.ios</string>
         <key>CFBundleURLSchemes</key><array><string>zeehocoui</string></array>
     </dict></array>
+    <key>NSBonjourServices</key><array><string>_EasyConn._tcp</string></array>
     <key>NSLocalNetworkUsageDescription</key><string>Connect to the selected Zeeho instrument for CarPlay projection.</string>
     <key>NSBluetoothAlwaysUsageDescription</key><string>Connect to explicitly paired vehicle Bluetooth devices and handlebar controls.</string>
     <key>NSCameraUsageDescription</key><string>Scan the selected instrument’s Wi-Fi code.</string>

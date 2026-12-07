@@ -191,11 +191,19 @@ public final class P2pController {
                     return;
                 }
                 try {
-                    if(!(info.groupOwnerAddress instanceof Inet4Address))throw new IllegalStateException("未获得仪表 IPv4");
+                    if(!(info.groupOwnerAddress instanceof Inet4Address remote) || remote.isAnyLocalAddress()
+                            || remote.isLoopbackAddress() || remote.isMulticastAddress())
+                        throw new IllegalStateException("未获得仪表 IPv4");
                     String iface=group.getInterface();NetworkInterface ni=NetworkInterface.getByName(iface);
                     if(ni==null)throw new IllegalStateException("P2P 接口尚未就绪");
                     Inet4Address local=null;
-                    for(InetAddress ip:Collections.list(ni.getInetAddresses()))if(ip instanceof Inet4Address&&!ip.isLoopbackAddress())local=(Inet4Address)ip;
+                    for(InterfaceAddress ip:ni.getInterfaceAddresses()) {
+                        if(ip.getAddress() instanceof Inet4Address ipv4 && !ipv4.equals(remote)
+                                && ip.getNetworkPrefixLength()>0 && new IpPrefix(ipv4,ip.getNetworkPrefixLength()).contains(remote)) {
+                            local=ipv4;
+                            break;
+                        }
+                    }
                     if(local==null) {retryVerification(gen,check);return;}
                     ConnectivityManager cm=(ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
                     Network network=null;
@@ -203,7 +211,7 @@ public final class P2pController {
                         LinkProperties lp=cm.getLinkProperties(n);
                         if(lp!=null && iface.equals(lp.getInterfaceName()))network=n;
                     }
-                    Route next=new Route(target,iface,local,(Inet4Address)info.groupOwnerAddress,network);
+                    Route next=new Route(target,iface,local,remote,network);
                     connecting=false;
                     if(route!=null && route.equals(next))return;
                     if(route!=null)invalidate();route=next;

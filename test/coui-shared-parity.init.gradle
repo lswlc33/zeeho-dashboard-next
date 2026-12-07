@@ -1,0 +1,38 @@
+// Explicit -I only. Ordinary Debug/Release builds never include this probe.
+// From app-shell: gradlew -I ../test/coui-shared-parity.init.gradle :webnext:assembleDebug
+// Install/launch only io.github.lswlc33.zeehocoui.sharedparity20261205.
+// adb shell am start -n io.github.lswlc33.zeehocoui.sharedparity20261205/io.github.lswlc33.zeehowebnext.CouiSharedParityRenderActivity --es host shared
+// Replace shared with native for the unchanged Android production dashboard.
+beforeProject { project ->
+    if (project.path == ':webnext') {
+        project.layout.buildDirectory.set(new File(project.rootDir, 'build/shared-parity/webnext'))
+        project.pluginManager.withPlugin('com.android.application') {
+            def probe = new File(project.rootDir.parentFile, 'test')
+            def target = 'io.github.lswlc33.zeehocoui.sharedparity20261205'
+            def generatedProbe = project.layout.buildDirectory.dir('generated/sharedParitySrc')
+            // Mirror the existing migration probe: copy one named source, never all test/.
+            def stageProbe = project.tasks.register('stageSharedParityRenderSource', org.gradle.api.tasks.Sync) {
+                from(probe) { include 'CouiSharedParityRenderActivity.kt' }
+                into(generatedProbe)
+                includeEmptyDirs = false
+            }
+            def components = project.extensions.getByName('androidComponents')
+            components.finalizeDsl { dsl ->
+                dsl.buildTypes.debug.applicationIdSuffix = '.sharedparity20261205'
+                dsl.sourceSets.debug.java.setSrcDirs([generatedProbe])
+                dsl.sourceSets.debug.kotlin.setSrcDirs([generatedProbe])
+                dsl.sourceSets.debug.manifest.srcFile(new File(probe, 'coui-shared-parity-AndroidManifest.xml'))
+            }
+            project.tasks.configureEach { task ->
+                if (task.name in ['preDebugBuild', 'compileDebugJavaWithJavac', 'compileDebugKotlin']) {
+                    task.dependsOn(stageProbe)
+                }
+            }
+            components.onVariants(components.selector().withBuildType('debug')) { variant ->
+                if (variant.applicationId.get() != target) {
+                    throw new GradleException('Use coui-shared-parity.init.gradle by itself')
+                }
+            }
+        }
+    }
+}

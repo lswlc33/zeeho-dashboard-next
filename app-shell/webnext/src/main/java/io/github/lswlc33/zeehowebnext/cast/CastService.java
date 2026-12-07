@@ -1,5 +1,7 @@
 package io.github.lswlc33.zeehowebnext.cast;
 
+import io.github.lswlc33.zeehowebnext.InstrumentSocketDiagnostics;
+
 import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -1533,9 +1535,14 @@ public final class CastService extends Service implements
 
     // Export only fixed enum values and known scalar metrics, never arbitrary text or nested bodies.
     private static final java.util.Set<String> SAFE_DIAGNOSTIC_EVENTS = new java.util.HashSet<>(java.util.Arrays.asList(
-        "p2p-group-reused", "p2p-discovery-started", "p2p-discovery-failed", "p2p-peer-list", "p2p-connect-requested", "p2p-connect-accepted", "p2p-group-not-formed", "p2p-group-formed", "status-probe", "listener-ready", "socket-rejected", "socket-accepted", "p2p-state-changed", "p2p-connection-changed", "p2p-discovery-changed", "p2p-request-peers-failed", "service-created", "service-destroyed", "service-start-rejected", "projection-ready", "session-request", "session-start", "session-stop", "phase-rejected", "phase", "phase-ignored", "phase-suppressed", "status-probe-ok", "listeners-ready", "start-signal", "client-info-answered", "serial-checked", "frame", "control-closed", "media-capture-configured", "media-config-fallback", "media-closed", "compatibility-learned", "data-closed", "compatibility-retry-scheduled", "encoder-format", "encoder-key-frame", "foreground-rejected", "session-error", "frames-progress", "session-summary", "wifi-auto-requested", "wifi-auto-verified", "wifi-auto-unverified", "wifi-auto-failed"));
+        "p2p-group-reused", "p2p-discovery-started", "p2p-discovery-failed", "p2p-peer-list", "p2p-connect-requested", "p2p-connect-accepted", "p2p-group-not-formed", "p2p-group-formed", "status-probe", "listener-ready", "socket-rejected", "socket-accepted", "p2p-state-changed", "p2p-connection-changed", "p2p-discovery-changed", "p2p-request-peers-failed", "service-created", "service-destroyed", "service-start-rejected", "projection-ready", "session-request", "session-start", "session-stop", "phase-rejected", "phase", "phase-ignored", "phase-suppressed", "status-probe-ok", "listeners-ready", "start-signal", "client-info-answered", "serial-checked", "frame", "control-closed", "media-capture-configured", "media-config-fallback", "media-closed", "compatibility-learned", "data-closed", "compatibility-retry-scheduled", "encoder-format", "encoder-key-frame", "foreground-rejected", "session-error", "frames-progress", "session-summary", "wifi-auto-requested", "wifi-auto-verified", "wifi-auto-unverified", "wifi-auto-failed",
+        "status-route", "status-discovery", "status-connect", "status-request-sent", "status-reply-failed",
+        "status-probe-rejected", "listener-bind-failed", "projection-consent-delivered"));
     private static final java.util.Set<String> SAFE_DIAGNOSTIC_VALUES = new java.util.HashSet<>(java.util.Arrays.asList(
-        "qr_input_invalid", "qr_version_invalid", "qr_version_unsupported", "connection_mode_unsupported", "pairing_field_missing", "model_id_invalid", "network_name_invalid", "network_credential_invalid", "device_address_missing", "device_address_invalid", "serial_invalid", "qr_invalid", "native_bridge_missing", "bridge_bad_json", "bridge_method_missing", "bridge_timeout", "wifi_permission_denied", "ssid_unknown", "wifi_disabled", "wifi_direct_unsupported", "hotspot_active", "p2p_connect_failed", "p2p_timeout", "vehicle_not_found", "wifi_direct_disabled", "projection_permission_required", "projection_unavailable", "projection_stopped", "vehicle_status_unavailable", "vehicle_status_rejected", "vehicle_disconnected", "listener_port_unavailable", "encoder_unavailable", "media_incompatible_after_fallback", "unsupported_frame_format", "capture_source_unsupported", "media_codec_unsupported", "media_config_invalid", "session_active", "security_error", "internal_error", "idle", "provisioning", "handshaking", "ready", "adapting", "casting", "stopping", "failed", "performance", "balanced", "compatibility", "traditional", "extended", "screen", "wifi", "p2p", "in", "out", "tcp", "connected", "cancelled", "h264", "default", "codec-default", "bitrate-safe", "resolution-safe", "decoder-safe", "lan_tcp", "wifi_direct_tcp"));
+        "qr_input_invalid", "qr_version_invalid", "qr_version_unsupported", "connection_mode_unsupported", "pairing_field_missing", "model_id_invalid", "network_name_invalid", "network_credential_invalid", "device_address_missing", "device_address_invalid", "serial_invalid", "qr_invalid", "native_bridge_missing", "bridge_bad_json", "bridge_method_missing", "bridge_timeout", "wifi_permission_denied", "ssid_unknown", "wifi_disabled", "wifi_direct_unsupported", "hotspot_active", "p2p_connect_failed", "p2p_timeout", "vehicle_not_found", "wifi_direct_disabled", "projection_permission_required", "projection_unavailable", "projection_stopped", "vehicle_status_unavailable", "vehicle_status_rejected", "vehicle_disconnected", "listener_port_unavailable", "encoder_unavailable", "media_incompatible_after_fallback", "unsupported_frame_format", "capture_source_unsupported", "media_codec_unsupported", "media_config_invalid", "session_active", "security_error", "internal_error", "idle", "provisioning", "handshaking", "ready", "adapting", "casting", "stopping", "failed", "performance", "balanced", "compatibility", "traditional", "extended", "screen", "wifi", "p2p", "in", "out", "tcp", "connected", "cancelled", "h264", "default", "codec-default", "bitrate-safe", "resolution-safe", "decoder-safe", "lan_tcp", "wifi_direct_tcp",
+        "p2p-network", "p2p-interface", "ECONNREFUSED", "ETIMEDOUT", "ENETUNREACH", "EHOSTUNREACH",
+        "EADDRINUSE", "EADDRNOTAVAIL", "ECONNRESET", "EPERM", "EACCES", "BindException",
+        "ConnectException", "IOException", "SocketException", "EOFException", "SecurityException", "NoRouteToHostException"));
     private static final java.util.Set<String> SAFE_DIAGNOSTIC_METRICS = new java.util.HashSet<>(java.util.Arrays.asList(
         "elapsedMs", "durationMs", "sentFrames", "sentBytes", "keyframes", "emptyPulls", "droppedFrames",
         "retries", "retryCount", "attempt", "peerCount", "port", "code", "reason", "sdk", "width", "height", "fps",
@@ -1556,6 +1563,12 @@ public final class CastService extends Service implements
             Object scalar = input.opt(key);
             if (SAFE_DIAGNOSTIC_METRICS.contains(key) && (scalar instanceof Number || scalar instanceof Boolean)) {
                 if (!(scalar instanceof Number) || Double.isFinite(((Number) scalar).doubleValue())) out.put(key, scalar);
+            } else if (("targetIpv4".equals(key) || "localIpv4".equals(key)) && scalar instanceof String
+                    && ((String) scalar).matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}")) {
+                try {
+                    String address = InstrumentSocketDiagnostics.localIpv4(java.net.InetAddress.getByName((String) scalar));
+                    if (!address.isEmpty()) out.put(key, address);
+                } catch (java.net.UnknownHostException ignored) { }
             } else if (SAFE_DIAGNOSTIC_ENUMS.contains(key) && scalar instanceof String) {
                 String text = (String) scalar;
                 out.put(key, SAFE_DIAGNOSTIC_VALUES.contains(text) ? text : "redacted");

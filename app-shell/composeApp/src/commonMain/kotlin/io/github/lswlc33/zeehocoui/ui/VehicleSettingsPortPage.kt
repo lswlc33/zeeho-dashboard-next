@@ -6,6 +6,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
+import io.github.lswlc33.zeehocoui.ui.home.HomeDashboardPreviewNotice
+import io.github.lswlc33.zeehocoui.resources.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -23,6 +27,9 @@ fun VehicleSettingsPage(
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     bottomBar: @Composable () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+    onOpen: (String) -> Unit = port::open,
+    overlays: @Composable () -> Unit = {},
 ) {
     val state by port.state.collectAsState()
     val identity = state.identity
@@ -40,7 +47,7 @@ fun VehicleSettingsPage(
     var writingKey by remember(port, identity) { mutableStateOf<String?>(null) }
     var status by remember(port, identity) { mutableStateOf("") }
     var reload by remember(port, identity) { mutableStateOf(0) }
-    var showUnavailable by remember(port) { mutableStateOf(false) }
+    var showUnavailable by remember(port) { mutableStateOf(true) }
     var pending by remember(port, identity) { mutableStateOf<PendingVehicleWrite?>(null) }
     var editor by remember(port, identity) { mutableStateOf<VehicleSetting?>(null) }
     var editorOpen by remember(port, identity) { mutableStateOf(false) }
@@ -140,9 +147,33 @@ fun VehicleSettingsPage(
         }
     }
 
+    // Match Android's read-only preview host: one first-run account action and its marquee notice.
+    if (preview) {
+        val firstRun = state.preview && identity.accountId.isBlank()
+        VehicleSettingsPage(model = pageModel, text = text, onBack = onBack, modifier = modifier,
+            bottomBar = bottomBar, stateKey = identity, readOnly = true,
+            onOffer = { _, _ -> }, onEdit = {}, onOpen = {},
+            pageHost = { rows, sharedOverlays ->
+                CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack,
+                    bottomBar = bottomBar, overlays = sharedOverlays,
+                    actions = {
+                        if (firstRun) IconButton(onClick = { onOpen("accounts") }) {
+                            Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
+                        }
+                    }) {
+                    item("preview_notice") {
+                        HomeDashboardPreviewNotice(stringResource(if (firstRun)
+                            Res.string.settings_preview_no_account else Res.string.settings_preview_no_vehicle))
+                    }
+                    rows()
+                }
+            })
+        return
+    }
+
     VehicleSettingsPage(model = pageModel, text = text, onBack = onBack, modifier = modifier, bottomBar = bottomBar,
         loading = loading || !preview && snapshot.values == null, writingKey = writingKey, stateKey = identity, readOnly = preview,
-        onOffer = ::offer, onEdit = { editor = it; editorChoice = null; editorOpen = true }, onOpen = port::open,
+        onOffer = ::offer, onEdit = { editor = it; editorChoice = null; editorOpen = true }, onOpen = onOpen,
         platformRow = { row ->
             val spec = row.setting?.spec
             when {
@@ -151,14 +182,10 @@ fun VehicleSettingsPage(
                         summary = string(if (localSupported) VehicleSettingsText.cv_ck_mode_hint else VehicleSettingsText.csd_read_only),
                         items = listOf(string(VehicleSettingsText.cv_ck_mode_independent), string(VehicleSettingsText.cv_ck_mode_combo)),
                         selectedIndex = if (settingsContext.combo) 1 else 0,
-                        enabled = row.canEdit && localSupported && !preview,
-                        onSelectedIndexChange = { index -> if (index in 0..1) saveLocal("ck_mode",
-                            if (index == 1) CouiVehicleSettingPolicy.CkMode.Combo.key else CouiVehicleSettingPolicy.CkMode.Independent.key) })
-                    true
-                }
-                row.definition.kind == VehicleEntryKind.LocalSetting || spec?.bodyKind == "tire_band" -> {
-                    ArrowPreference(title = string(row.definition.title), summary = string(VehicleSettingsText.csd_read_only),
-                        enabled = !preview && row.canOpen, onClick = { if (!port.openPlatformEntry(row.definition.id)) status = string(VehicleSettingsText.csd_read_only) })
+                        enabled = true,
+                        onSelectedIndexChange = { index -> if (row.canEdit && localSupported && !preview && index in 0..1) saveLocal("ck_mode",
+                            if (index == 1) CouiVehicleSettingPolicy.CkMode.Combo.key else CouiVehicleSettingPolicy.CkMode.Independent.key)
+                            else status = string(VehicleSettingsText.csd_read_only) })
                     true
                 }
                 else -> false
@@ -170,13 +197,15 @@ fun VehicleSettingsPage(
                     modifier = Modifier.padding(horizontal = 20.dp))
             }
         },
-        pageHost = { rows ->
+        pageHost = { rows, sharedOverlays ->
             CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack, bottomBar = bottomBar,
                 snackbarHostState = snackbar, refreshing = loading, onRefresh = if (preview || state.demo || !hasVehicle) null else ({ if (!writing && pending == null && !editorOpen) reload++ }),
-                actions = { IconButton(onClick = { showUnavailable = !showUnavailable }) {
+                actions = { actions(); IconButton(onClick = { showUnavailable = !showUnavailable }) {
                     Text(string(if (showUnavailable) VehicleSettingsText.csd_hide_unavailable else VehicleSettingsText.csd_show_unavailable))
                 } },
                 overlays = {
+                    sharedOverlays()
+                    overlays()
                     VehicleSettingEditor(show = editorOpen, spec = editor,
                         current = editor?.let { CouiVehicleSettingResolver.valueOf(it, latestSnapshot) }.orEmpty(), busy = loading || writing,
                         onDismiss = { editorOpen = false; editorChoice = null },

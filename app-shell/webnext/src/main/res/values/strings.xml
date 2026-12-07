@@ -19,6 +19,14 @@
     <string name="wallpaper_metadata_invalid">车辆会话或壁纸资料不完整。必须提供真实 wallpaperNum 与 displayWallpaperSet，请返回页面刷新。</string>
     <string name="wallpaper_open_failed">无法打开原生壁纸传输页，请重试。</string>
     <string name="wallpaper_stale">车辆或登录信息已变化，此页操作已停止。请返回面板重新打开。</string>
+    <string name="profile_avatar_title">头像</string>
+    <string name="profile_avatar_original_hint">原图预览，不裁剪</string>
+    <string name="profile_avatar_save">保存头像</string>
+    <string name="profile_avatar_upload">上传新头像</string>
+    <string name="profile_avatar_save_started">已开始保存头像</string>
+    <string name="profile_avatar_save_failed">头像保存失败</string>
+    <string name="profile_avatar_upload_unavailable">头像上传暂不可用：已读取原图，但服务端资料更新接口尚未确认。</string>
+    <string name="profile_avatar_read_failed">无法读取所选原图，请选择仍可访问的图片。</string>
     <string name="wallpaper_preparing">正在读取原包并校验大小、MD5 与 ZIP 内容…</string>
     <string name="wallpaper_download_progress">正在读取原始 ZIP：%1$d / %2$s 字节</string>
     <string name="wallpaper_download_failed">原包下载或校验未通过。链接可能私有、过期或不完整；本页不会自动发送登录凭据。请联网刷新原包链接，或选择同一份本地 ZIP。</string>

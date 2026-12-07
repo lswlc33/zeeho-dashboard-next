@@ -6,6 +6,8 @@ public data class ProfileModel(
     val ride: ProfileRideModel = ProfileRideModel(),
     val accounts: ProfileAccountsModel = ProfileAccountsModel(),
     val readOnly: Boolean = false,
+    val vehicle: ProfileVehicleModel = ProfileVehicleModel(),
+    val background: ProfileBackgroundModel = ProfileBackgroundModel(),
 )
 
 public data class ProfileUserModel(

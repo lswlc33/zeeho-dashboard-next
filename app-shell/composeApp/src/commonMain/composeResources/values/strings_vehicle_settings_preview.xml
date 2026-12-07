@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_preview_no_account">No account added. You’re viewing sample data. Add an account in Settings at the top right.</string>
+    <string name="settings_preview_no_vehicle">This account has no vehicle bound. You can only view the official demo vehicle. Please bind a vehicle to your account.</string>
+</resources>

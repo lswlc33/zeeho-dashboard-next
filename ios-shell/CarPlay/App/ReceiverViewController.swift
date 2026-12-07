@@ -136,7 +136,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var failedAtStepIndex: Int?
     private var failureBadgeText: String?
     private let logView = UITextView()
-    /// 应用市场按应用分类的调试日志（市场 / 红果 / WorkBuddy / 按键）。
     private let appLogView = UITextView()
     private var appLogFilterIndex = 0
 
@@ -671,7 +670,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             guard let self, self.running else { return }
             self.stop(endNavigationIfEnabled: true, reason: "长按 BACK 退出 CarPlay")
         }
-        // 应用市场的日志（含红果核心启动/缺库原因）也进同一份日志，方便上机排查。
+        // 应用市场的消息也写进运行日志。
         AppScreenHost.shared.onLog = { [weak self] in self?.log($0) }
         AppScreenHost.shared.onActiveChange = { [weak self] active in
             self?.log(active ? "应用市场：已接管仪表画面" : "应用市场：已退出，回到仪表")
@@ -1232,21 +1231,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             return
         }
         host.activate()
-        let core = HongguoCoreBridge.shared
-        let coreLine: String
-        switch core.state {
-        case .running(let port): coreLine = "红果核心已就绪（端口 \(port)）。"
-        case .starting: coreLine = "红果核心正在启动，仪表上会自动继续。"
-        default: coreLine = "红果核心：\(core.state.detail)。"
-        }
-        presentAppMarketAlert(message: "应用市场已投到仪表。\(coreLine)\n把件 * 键短按可随时开合市场（↑↓ 选择、SET 确认、BACK 返回）。\n红果短剧一个入口装下推荐、排行榜与历史观看（仪表左侧栏切换）；登录已并入刷剧：进推荐或点播放时仪表会自动弹出二维码，用手机红果 App 扫码即可，扫完自动接着播。")
+        presentAppMarketAlert(message: "应用市场已投到仪表。\n把件 * 键短按可随时开合市场（↑↓ 选择、SET 确认、BACK 返回）。")
     }
 
     private func presentAppMarketAlert(message: String) {
         let alert = UIAlertController(title: "应用市场", message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "红果登录", style: .default) { [weak self] _ in
-            self?.presentHongguoLogin()
-        })
         alert.addAction(UIAlertAction(title: "WorkBuddy", style: .default) { [weak self] _ in
             self?.presentWorkBuddyPanel()
         })
@@ -1375,7 +1364,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                                       message: "和语音走同一套指令表，识别不准时用这个兜底。",
                                       preferredStyle: .alert)
         alert.addTextField { field in
-            field.placeholder = "例如：打开红果短剧"
+            field.placeholder = "例如：打开应用市场"
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "发送", style: .default) { [weak self, weak alert] _ in
@@ -1384,54 +1373,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             AppScreenHost.shared.openWorkBuddy()
             WorkBuddyHost.shared.submit(text)
             self?.presentAppMarketNotice(title: "已发送", message: "结果会显示在仪表 WorkBuddy 页")
-        })
-        present(alert, animated: true)
-    }
-
-    /// 仪表不方便输手机号和验证码，登录动作放在 iPhone 上完成。
-    private func presentHongguoLogin() {
-        let alert = UIAlertController(title: "登录红果", message: "输入手机号，验证码会发到这台手机", preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = "手机号"
-            field.keyboardType = .numberPad
-            field.textContentType = .telephoneNumber
-        }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "发送验证码", style: .default) { [weak self, weak alert] _ in
-            let phone = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard phone.count >= 6 else {
-                self?.presentAppMarketNotice(title: "手机号无效", message: "请检查后重试")
-                return
-            }
-            AppScreenHost.shared.requestSMSCode(phone: phone) { error in
-                guard let self else { return }
-                if let error {
-                    self.presentAppMarketNotice(title: "验证码发送失败", message: error)
-                } else {
-                    self.presentHongguoCodeEntry(phone: phone)
-                }
-            }
-        })
-        present(alert, animated: true)
-    }
-
-    private func presentHongguoCodeEntry(phone: String) {
-        let alert = UIAlertController(title: "输入验证码", message: "已向 \(phone) 发送验证码", preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = "短信验证码"
-            field.keyboardType = .numberPad
-            field.textContentType = .oneTimeCode
-        }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "登录", style: .default) { [weak self, weak alert] _ in
-            let code = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !code.isEmpty else { return }
-            AppScreenHost.shared.loginWithPhone(phone: phone, code: code) { error in
-                guard let self else { return }
-                if let error {
-                    self.presentAppMarketNotice(title: "登录失败", message: error)
-                }
-            }
         })
         present(alert, animated: true)
     }
@@ -2935,7 +2876,7 @@ extension ReceiverViewController {
                     }) { [unowned self] in self.identityPage() },
                     .page("运行日志", icon: ("doc.text.fill", .systemGray)) { [unowned self] in self.logPage() },
                     .page("应用市场日志", icon: ("square.grid.2x2.fill", .systemPurple), detail: {
-                        "市场 / 红果 / WorkBuddy / 按键 · \(AppDebugLog.shared.recent().count) 条"
+                        "\(AppLogCategory.allCases.map(\.rawValue).joined(separator: " / ")) · \(AppDebugLog.shared.recent().count) 条"
                     }) { [unowned self] in self.appLogPage() }
                 ])
             ]
@@ -3531,9 +3472,8 @@ extension ReceiverViewController {
         return controller
     }
 
-    /// 应用市场专用日志页：按 市场 / 红果 / WorkBuddy / 按键 分类过滤。
     private func appLogPage() -> SettingsPageController {
-        let filter = UISegmentedControl(items: ["全部", "市场", "红果", "WorkBuddy", "按键"])
+        let filter = UISegmentedControl(items: ["全部"] + AppLogCategory.allCases.map(\.rawValue))
         filter.selectedSegmentIndex = appLogFilterIndex
         filter.addTarget(self, action: #selector(appLogFilterChanged(_:)), for: .valueChanged)
 

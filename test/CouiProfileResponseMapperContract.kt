@@ -82,6 +82,19 @@ fun main() {
     val unrelated = map("user_info" to reply("""{"points":55,"post":55,"followers":55}"""), "ride_home" to reply("""{"mileage":55,"duration":55,"topSpeed":55}"""))
     expect(unrelated.knownUser().points == "—" && unrelated.knownUser().posts == "—" && unrelated.knownUser().follows == "—" && unrelated.ride == ProfileRideModel(), "Do not guess new keys from similar labels")
     expect(!full.toString().contains("fixture-private-token") && !full.toString().contains("fixture-user"), "Mapper diagnostics do not expose native credentials or UID")
+    val vehicle = AppVehicle("fixture-vin", "Vehicle label", account.id)
+    val vehicleBase = base.copy(vehicles = listOf(vehicle), selectedVehicleAccountId = account.id)
+    val vehicleHome = reply("""{"vehicleType":"Vehicle type","activationDate":"2025-01-02","iotProperties":[{"identify":"OTHER","value":"ignore"},{"identify":"TBOX_Firmware","value":"firmware-value"}]}""")
+    val withVehicle = profileModelFromResponses(vehicleBase.copy(responses = mapOf("vehicle_home" to vehicleHome)), "Display label")
+    expect(withVehicle.vehicle == ProfileVehicleModel("Vehicle label", "Vehicle type", "fixture-vin", "firmware-value", "2025-01-02"), "Vehicle properties use the Android type, T-Box and activation fields")
+    val unknownVehicle = profileModelFromResponses(vehicleBase, "Display label").vehicle
+    expect(unknownVehicle.name == "Vehicle label" && unknownVehicle.vin == "fixture-vin" && unknownVehicle.model.isEmpty() && unknownVehicle.cloudBoxVersion.isEmpty() && unknownVehicle.activationDate.isEmpty(), "Missing vehicle measurements are not fabricated from membership data")
+    for (rejected in listOf(vehicleHome.copy(ok = false), vehicleHome.copy(auth = true))) {
+        expect(profileModelFromResponses(vehicleBase.copy(responses = mapOf("vehicle_home" to rejected)), "Display label").vehicle == unknownVehicle, "Failed vehicle response retains membership only")
+    }
+    expect(profileModelFromResponses(vehicleBase.copy(selectedVehicleAccountId = "different-owner", responses = mapOf("vehicle_home" to vehicleHome)), "Display label").vehicle == ProfileVehicleModel(), "Wrong-owner same-VIN membership never populates the profile")
+    expect(profileModelFromResponses(vehicleBase.copy(currentAccountId = "missing", responses = mapOf("vehicle_home" to vehicleHome)), "Display label").vehicle == ProfileVehicleModel(), "No account cannot borrow a retained vehicle response")
+    expect(!withVehicle.toString().contains("fixture-vin") && !withVehicle.toString().contains("Vehicle label"), "Vehicle profile diagnostics redact VIN and name")
     expect(base.responses.isEmpty(), "Projection never mutates repository state")
     println("PASS production profile response mapper: $checks field/alias/identity/unknown/success-only assertions")
 }

@@ -27,6 +27,17 @@ const compiler = [jar('org.jetbrains.kotlin', 'kotlin-compiler-embeddable', '2.4
   jar('org.jetbrains.kotlin', 'kotlin-script-runtime', '2.4.20'), jar('org.jetbrains.kotlin', 'kotlin-reflect'), coroutine].join(path.delimiter);
 const production = path.join(source, 'CouiVehicleImageCache.kt');
 const code = readFileSync(production, 'utf8');
+const avatarSheet = readFileSync(path.join(source, 'CouiAvatarSheet.kt'), 'utf8');
+const dashboard = readFileSync(path.join(source, 'CouiDashboard.kt'), 'utf8');
+assert.match(avatarSheet, /internal fun readOriginalAvatar\(context: Context, uri: Uri\): ByteArray\?/,'Avatar picker reads original bytes from the content URI');
+assert.match(avatarSheet, /ContentResolver|contentResolver\.openInputStream/,'Avatar picker uses the content resolver');
+assert.match(avatarSheet, /MAX_LOCAL_AVATAR_BYTES = 20 \* 1024 \* 1024/,'Local avatar retention has a bounded byte limit');
+assert.match(avatarSheet, /saveLocalAvatar\(context, localAvatarBytes, localAvatarMimeType\)/,'Save action writes retained local bytes');
+assert.match(avatarSheet, /contentScale = ContentScale\.Fit[\s\S]*?clipToCircle = false/,'Full-size avatar preview preserves the original aspect ratio without circular clipping');
+assert.match(dashboard, /localAvatarBytes by remember/,'Dashboard retains selected avatar bytes in account-scoped state');
+assert.match(dashboard, /readOriginalAvatar\(context, uri\)/,'Dashboard consumes the selected content URI');
+assert.match(dashboard, /profile_avatar_read_failed/,'Unreadable local images have an explicit failure message');
+assert.doesNotMatch(dashboard, /Toast\.makeText\(context, R\.string\.profile_avatar_upload_unavailable/,'Picker does not claim a server upload after only reading local bytes');
 assert.doesNotMatch(code, /\.recycle\(\)/, 'Cache never recycles shared bitmaps');
 assert.doesNotMatch(code, /NetworkHttp|HttpURLConnection|URL\(/, 'Remote IO belongs to shared asset cache');
 assert.match(code, /withContext\(Dispatchers\.Default\)/, 'Alpha scan runs in background');

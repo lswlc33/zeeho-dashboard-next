@@ -1,5 +1,7 @@
 package io.github.lswlc33.zeehowebnext.cast;
 
+import io.github.lswlc33.zeehowebnext.InstrumentSocketDiagnostics;
+
 import android.Manifest;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -126,6 +128,7 @@ public final class CastP2pLink {
     private boolean targetGroupConfirmed;
     private boolean keepGroup;
     private volatile String goAddress;
+    private volatile String goInterface;
     private volatile Network connectedWifiNetwork;
 
     private final List<ServerSocket> serverSockets = new ArrayList<ServerSocket>();
@@ -386,6 +389,7 @@ public final class CastP2pLink {
         this.profile = target;
         this.sessionId = sessionId;
         this.goAddress = null;
+        this.goInterface = null;
         this.connectedWifiNetwork = null;
         if (target != null && context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -621,6 +625,12 @@ public final class CastP2pLink {
                             }
                             targetGroupConfirmed = true;
                             boolean firstReady = goAddress == null;
+                            String iface = group.getInterface();
+                            if (!firstReady && (!host.equals(goAddress) || !java.util.Objects.equals(goInterface, iface))) {
+                                reportTargetGroupLost();
+                                return;
+                            }
+                            goInterface = iface;
                             goAddress = host;
                             if (networkOnly) {
                                 cancelTimeout();
@@ -672,18 +682,33 @@ public final class CastP2pLink {
                 long startedAt = System.currentTimeMillis();
                 Socket socket = null;
                 try {
-                    socket = newSocketBoundTo(host);
-                    synchronized (lifecycleLock) {
-                        if (!isProbeActive(generation)) return;
-                        probeSocket = socket;
-                    }
-                    socket.connect(new InetSocketAddress(host, CastWire.PORT_STATUS),
-                            CastWire.STATUS_PROBE_CONNECT_TIMEOUT_MS);
+                    InetAddress target = InetAddress.getByName(host);
+                    Network route = statusNetwork(target);
+                    boolean zeeho = profile != null;
+                    int advertisedPort = zeeho ? EasyConnDiscovery.findPort(context, route, host,
+                            () -> isProbeActive(generation)) : 0;
+                    if (zeeho && isProbeActive(generation)) log("status-discovery", payload("port", advertisedPort));
+                    socket = CastStatusSocket.connect(host, CastWire.STATUS_PROBE_CONNECT_TIMEOUT_MS, zeeho, advertisedPort, () -> {
+                        synchronized (lifecycleLock) {
+                            if (!isProbeActive(generation)) throw new IOException("probe stopped");
+                            probeSocket = newSocketBoundTo(target, route);
+                            return probeSocket;
+                        }
+                    }, (port, attempt, error, elapsedMs) -> {
+                        JSONObject detail = payload("port", port);
+                        put(detail, "targetIpv4", host);
+                        if (attempt != null) put(detail, "localIpv4", attempt.getLocalAddress().getHostAddress());
+                        put(detail, "mode", connectedWifiNetwork != null ? "wifi" : "p2p");
+                        put(detail, "error", InstrumentSocketDiagnostics.errorCode(error));
+                        put(detail, "elapsedMs", elapsedMs);
+                        if (isProbeActive(generation)) log("status-connect", detail);
+                    });
                     socket.setSoTimeout(CastWire.STATUS_PROBE_READ_TIMEOUT_MS);
                     String body = String.format(PROBE_BODY_TEMPLATE, context.getPackageName());
                     OutputStream output = socket.getOutputStream();
                     CastWire.writeFrame(output, new CastWire.ControlFrame(
                             CastWire.STATUS_PROBE_REQUEST, body.getBytes(UTF_8)).toBytes());
+                    log("status-request-sent", payload("port", socket.getPort()));
                     CastWire.ControlFrame reply = CastWire.ControlFrame.read(socket.getInputStream());
                     boolean accepted = reply != null
                             && reply.type == CastWire.STATUS_PROBE_RESPONSE
@@ -692,12 +717,14 @@ public final class CastP2pLink {
                     synchronized (lifecycleLock) {
                         if (!isProbeActive(generation)) return;
                         if (!accepted) {
+                            log("status-probe-rejected", payload("code", reply == null ? -1 : reply.type));
                             probeFailed(generation, CastErrors.VEHICLE_STATUS_REJECTED,
                                     "probe reply type=" + (reply == null ? "null" : reply.type));
                             return;
                         }
                         JSONObject payload = payload("host", host);
                         put(payload, "elapsedMs", elapsed);
+                        put(payload, "port", socket.getPort());
                         log("status-probe", payload);
                         callback.onPhase("handshaking", "");
                         callback.onProbed(host, elapsed);
@@ -715,8 +742,11 @@ public final class CastP2pLink {
                         }
                     }
                 } catch (SocketTimeoutException error) {
+                    if (socket != null && isProbeActive(generation)) log("status-reply-failed", payload("error", "ETIMEDOUT"));
                     probeFailed(generation, CastErrors.VEHICLE_STATUS_UNAVAILABLE, "probe timeout");
                 } catch (IOException error) {
+                    if (socket != null && isProbeActive(generation))
+                        log("status-reply-failed", payload("error", InstrumentSocketDiagnostics.errorCode(error)));
                     probeFailed(generation, CastErrors.VEHICLE_STATUS_UNAVAILABLE,
                             "probe: " + error.getClass().getSimpleName());
                 } catch (SecurityException error) {
@@ -763,11 +793,15 @@ public final class CastP2pLink {
      * 建一个出口匹配目标直连子网的 socket，不假设车机网段一定是 /24。
      * 找不到系统 Network 时按真实 P2P 接口地址绑定，避免误走默认网络。
      */
-    private Socket newSocketBoundTo(String host) throws IOException {
+    private Network statusNetwork(InetAddress target) throws IOException {
         Network wifi = connectedWifiNetwork;
-        if (wifi != null) return wifi.getSocketFactory().createSocket();
+        if (wifi != null) {
+            log("status-route", payload("mode", "wifi"));
+            return wifi;
+        }
+        String iface = goInterface;
+        if (iface == null || iface.isEmpty()) throw new IOException("no P2P group interface");
         try {
-            InetAddress target = InetAddress.getByName(host);
             ConnectivityManager connectivityManager = (ConnectivityManager)
                     context.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (connectivityManager != null) {
@@ -778,24 +812,41 @@ public final class CastP2pLink {
                     if (capabilities == null || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                             || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
                     LinkProperties properties = connectivityManager.getLinkProperties(network);
-                    if (properties == null) continue;
+                    if (properties == null || !iface.equals(properties.getInterfaceName())) continue;
                     for (LinkAddress address : properties.getLinkAddresses()) {
                         if (sameSubnet(address.getAddress(), target, address.getPrefixLength())) {
-                            return network.getSocketFactory().createSocket();
+                            JSONObject detail = payload("mode", "p2p-network");
+                            put(detail, "localIpv4", address.getAddress().getHostAddress());
+                            log("status-route", detail);
+                            return network;
                         }
                     }
                 }
             }
+        } catch (RuntimeException error) {
+            throw new IOException("P2P route unavailable", error);
+        }
+        return null;
+    }
+
+    private Socket newSocketBoundTo(InetAddress target, Network route) throws IOException {
+        if (route != null) return route.getSocketFactory().createSocket();
+        String iface = goInterface;
+        if (iface == null || iface.isEmpty()) throw new IOException("no P2P group interface");
+        try {
             // 部分 ROM 不把 P2P 注册成 ConnectivityManager.Network，只暴露 p2p 接口。
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
             while (interfaces != null && interfaces.hasMoreElements()) {
                 NetworkInterface network = interfaces.nextElement();
-                if (!network.isUp() || network.isLoopback() || !network.getName().contains("p2p")) continue;
+                if (!network.isUp() || network.isLoopback() || !iface.equals(network.getName())) continue;
                 for (InterfaceAddress address : network.getInterfaceAddresses()) {
                     if (!sameSubnet(address.getAddress(), target, address.getNetworkPrefixLength())) continue;
                     Socket socket = new Socket();
                     try {
                         socket.bind(new InetSocketAddress(address.getAddress(), 0));
+                        JSONObject detail = payload("mode", "p2p-interface");
+                        put(detail, "localIpv4", address.getAddress().getHostAddress());
+                        log("status-route", detail);
                         return socket;
                     } catch (IOException error) {
                         closeQuietly(socket);
@@ -846,6 +897,9 @@ public final class CastP2pLink {
                     serverSocket.setSoTimeout(ACCEPT_TIMEOUT_MS);
                 } catch (IOException error) {
                     closeQuietly(serverSocket);
+                    JSONObject detail = payload("port", port);
+                    put(detail, "error", InstrumentSocketDiagnostics.errorCode(error));
+                    log("listener-bind-failed", detail);
                     callback.onError(CastErrors.LISTENER_PORT_UNAVAILABLE, "bind " + port + ": " + error);
                     stop();
                     return;
@@ -1209,6 +1263,7 @@ public final class CastP2pLink {
         manager = null;
         connectedWifiNetwork = null;
         goAddress = null;
+        goInterface = null;
         profile = null;
     }
 

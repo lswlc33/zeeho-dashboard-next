@@ -33,6 +33,8 @@ internal object AppEndpoints {
         e("battery_info", "/v1.0/app/cfmotoserverapp/batteryInfo/{vin}", vehicle=true),
         e("vehicle_set_info", "/v1.0/app/cfmotoserverapp/vehicleSet/vehicleSetInfo/{vin}", vehicle=true),
         e("vehicle_set_items", "/v1.0/app/cfmotoserverapp/vehicleSet/items", vehicle=true),
+        e("custom_audio_list", "/v1.0/app/cfmotoserverapp/vehicleSet/customAudio/list", vehicle=true),
+        e("custom_audio_delete", "/v1.0/app/cfmotoserverapp/vehicleSet/customAudio/del", "POST", true),
         e("charge_power_options", "/v1.0/app/cfmotoserverapp/vehicleSet/chargePower/options", vehicle=true),
         e("ride_home", "/v1.0/app/cfmotoserverapp/homeRideInfo", vehicle=true),
         e("ota_records", "/v1.0/app/cfmotoserverapp/otaRecord", vehicle=true),
