@@ -4,6 +4,7 @@ import io.github.lswlc33.zeehowebnext.BuildConfig;
 import io.github.lswlc33.zeehowebnext.AppLog;
 import io.github.lswlc33.zeehowebnext.InstrumentSocketDiagnostics;
 import io.github.lswlc33.zeehowebnext.cast.CastStatusSocket;
+import io.github.lswlc33.zeehowebnext.cast.EasyConnDiscovery;
 
 import android.os.Build;
 import android.util.Base64;
@@ -63,7 +64,10 @@ final class TailingConnection implements AutoCloseable {
             threads.execute(()->accept(server,port));
         }
         listener.stats(brand()+" Wi-Fi 已连接 · 正在协商投屏会话");
-        try(Socket s=CastStatusSocket.connect(route.remote().getHostAddress(),3000,zeeho(),this::announcementSocket,
+        String host = route.remote().getHostAddress();
+        int advertisedPort = zeeho() ? EasyConnDiscovery.findPort(context, route.network(), host, () -> !closed) : 0;
+        if (zeeho() && !closed) diagnostic("status-discovery", "info", "port=" + advertisedPort);
+        try(Socket s=CastStatusSocket.connect(host,3000,zeeho(),advertisedPort,this::announcementSocket,
                 (port, socket, error, elapsed) -> diagnostic("status-connect", error == null ? "info" : "warn",
                     "port=" + port + ";socketCreated=" + (socket != null) + ";elapsedMs=" + elapsed
                         + ";error=" + InstrumentSocketDiagnostics.errorCode(error)))) {

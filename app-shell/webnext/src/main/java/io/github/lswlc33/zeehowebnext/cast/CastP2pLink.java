@@ -682,10 +682,16 @@ public final class CastP2pLink {
                 long startedAt = System.currentTimeMillis();
                 Socket socket = null;
                 try {
-                    socket = CastStatusSocket.connect(host, CastWire.STATUS_PROBE_CONNECT_TIMEOUT_MS, profile != null, () -> {
+                    InetAddress target = InetAddress.getByName(host);
+                    Network route = statusNetwork(target);
+                    boolean zeeho = profile != null;
+                    int advertisedPort = zeeho ? EasyConnDiscovery.findPort(context, route, host,
+                            () -> isProbeActive(generation)) : 0;
+                    if (zeeho && isProbeActive(generation)) log("status-discovery", payload("port", advertisedPort));
+                    socket = CastStatusSocket.connect(host, CastWire.STATUS_PROBE_CONNECT_TIMEOUT_MS, zeeho, advertisedPort, () -> {
                         synchronized (lifecycleLock) {
                             if (!isProbeActive(generation)) throw new IOException("probe stopped");
-                            probeSocket = newSocketBoundTo(host);
+                            probeSocket = newSocketBoundTo(target, route);
                             return probeSocket;
                         }
                     }, (port, attempt, error, elapsedMs) -> {
@@ -787,16 +793,15 @@ public final class CastP2pLink {
      * 建一个出口匹配目标直连子网的 socket，不假设车机网段一定是 /24。
      * 找不到系统 Network 时按真实 P2P 接口地址绑定，避免误走默认网络。
      */
-    private Socket newSocketBoundTo(String host) throws IOException {
+    private Network statusNetwork(InetAddress target) throws IOException {
         Network wifi = connectedWifiNetwork;
         if (wifi != null) {
             log("status-route", payload("mode", "wifi"));
-            return wifi.getSocketFactory().createSocket();
+            return wifi;
         }
         String iface = goInterface;
         if (iface == null || iface.isEmpty()) throw new IOException("no P2P group interface");
         try {
-            InetAddress target = InetAddress.getByName(host);
             ConnectivityManager connectivityManager = (ConnectivityManager)
                     context.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (connectivityManager != null) {
@@ -813,11 +818,22 @@ public final class CastP2pLink {
                             JSONObject detail = payload("mode", "p2p-network");
                             put(detail, "localIpv4", address.getAddress().getHostAddress());
                             log("status-route", detail);
-                            return network.getSocketFactory().createSocket();
+                            return network;
                         }
                     }
                 }
             }
+        } catch (RuntimeException error) {
+            throw new IOException("P2P route unavailable", error);
+        }
+        return null;
+    }
+
+    private Socket newSocketBoundTo(InetAddress target, Network route) throws IOException {
+        if (route != null) return route.getSocketFactory().createSocket();
+        String iface = goInterface;
+        if (iface == null || iface.isEmpty()) throw new IOException("no P2P group interface");
+        try {
             // 部分 ROM 不把 P2P 注册成 ConnectivityManager.Network，只暴露 p2p 接口。
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
             while (interfaces != null && interfaces.hasMoreElements()) {

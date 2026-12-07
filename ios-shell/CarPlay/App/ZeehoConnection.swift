@@ -148,10 +148,16 @@ final class ZeehoConnection: @unchecked Sendable {
     }
 
     private func connectAnnouncement() throws -> (ZeehoSocket, UInt16) {
-        var port = ports.announcement
-        // EasyConn 仪表固件在默认端口绑定失败时会尝试后续九个端口。
-        let last = port == ZeehoPorts.ios.announcement ? port + 9 : port
-        while true {
+        let first = ports.announcement
+        var candidates = [first]
+        if first == ZeehoPorts.ios.announcement {
+            let range = first...(first + 9)
+            let announced = try EasyConnDiscovery(allowed: range).findPort(targetIP: targetIP, check: checkHealth)
+            log(announced.map { "极核 Bonjour 公告端口 \($0)" } ?? "极核 Bonjour 无匹配公告")
+            candidates = announced.map { [$0] } ?? []
+            candidates.append(contentsOf: range.filter { $0 != announced })
+        }
+        for (index, port) in candidates.enumerated() {
             let started = ProcessInfo.processInfo.systemUptime
             let socket = try tracked(ZeehoSocket.create())
             do {
@@ -162,13 +168,13 @@ final class ZeehoConnection: @unchecked Sendable {
                 let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1_000)
                 log("极核 TCP \(localIP) → \(targetIP):\(port) · \(elapsed)ms · \(error.localizedDescription)")
                 if let failure = error as? ZeehoError, case .system(_, let code) = failure,
-                   code == ECONNREFUSED, port < last {
-                    port += 1
+                   code == ECONNREFUSED, index + 1 < candidates.count {
                     continue
                 }
                 throw ZeehoError.channel("连接 \(targetIP):\(port)", error)
             }
         }
+        throw ZeehoError.protocolFailure("没有可用的极核状态端口")
     }
 
     /// 把探针阶段的底层错误翻成能直接照做的提示。
@@ -178,11 +184,9 @@ final class ZeehoConnection: @unchecked Sendable {
         }
         switch zeeho {
         case .closed:
-            return ZeehoError.protocolFailure(
-                "对端在回复探针之前关闭了连接（\(targetIP):\(port) 没有 ACK）。"
+            return ZeehoError.protocolFailure("对端在回复探针之前关闭了连接（\(targetIP):\(port) 没有 ACK）。")
         case .timeout:
-            return ZeehoError.protocolFailure(
-                "3 秒内没等到探针应答（\(targetIP):\(port)）。"
+            return ZeehoError.protocolFailure("3 秒内没等到探针应答（\(targetIP):\(port)）。")
         default:
             return ZeehoError.channel("等待探针应答", error)
         }
@@ -535,5 +539,56 @@ final class ZeehoConnection: @unchecked Sendable {
         if shouldFail { failure = error }
         condition.unlock()
         if shouldFail { close() }
+    }
+}
+
+private final class EasyConnDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    private var services: [NetService] = []
+    private var target = in_addr()
+    private let allowed: ClosedRange<UInt16>
+    private var port: UInt16?
+    private var unavailable = false
+
+    init(allowed: ClosedRange<UInt16>) { self.allowed = allowed }
+
+    func findPort(targetIP: String, check: () throws -> Void) throws -> UInt16? {
+        guard inet_pton(AF_INET, targetIP, &target) == 1 else { return nil }
+        let browser = NetServiceBrowser()
+        browser.delegate = self
+        browser.searchForServices(ofType: "_EasyConn._tcp.", inDomain: "local.")
+        defer {
+            browser.stop()
+            for service in services { service.stop() }
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        while port == nil && !unavailable && ProcessInfo.processInfo.systemUptime < deadline {
+            try check()
+            _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+        }
+        try check()
+        return port
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        guard services.count < 8 else { return }
+        services.append(service)
+        service.delegate = self
+        service.resolve(withTimeout: 0.8)
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+        unavailable = true
+    }
+
+    func netServiceDidResolveAddress(_ sender: NetService) {
+        guard let candidate = UInt16(exactly: sender.port), allowed.contains(candidate),
+              sender.addresses?.contains(where: matchesTarget) == true else { return }
+        port = candidate
+    }
+
+    private func matchesTarget(_ data: Data) -> Bool {
+        guard data.count >= MemoryLayout<sockaddr_in>.size else { return false }
+        let address = data.withUnsafeBytes { $0.loadUnaligned(as: sockaddr_in.self) }
+        return address.sin_family == sa_family_t(AF_INET) && address.sin_addr.s_addr == target.s_addr
     }
 }

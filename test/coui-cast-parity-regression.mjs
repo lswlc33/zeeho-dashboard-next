@@ -270,6 +270,30 @@ const mocks = {
 'android/os/Parcelable.java': `package android.os; public interface Parcelable {}`,
 'android/content/ComponentName.java': `package android.content; public class ComponentName {}`,
 'android/webkit/ValueCallback.java': `package android.webkit; public interface ValueCallback<T> {void onReceiveValue(T value);}`,
+ 'android/net/nsd/NsdServiceInfo.java': `package android.net.nsd; import android.net.Network; import java.net.InetAddress; import java.util.List; public class NsdServiceInfo {
+       private final Network network; private final InetAddress host; private final int port;
+       public NsdServiceInfo(Network network, InetAddress host, int port){this.network=network;this.host=host;this.port=port;}
+       public Network getNetwork(){return network;}public InetAddress getHost(){return host;}
+       public List<InetAddress> getHostAddresses(){return List.of(host);}public int getPort(){return port;}
+ }`,
+ 'android/net/nsd/NsdManager.java': `package android.net.nsd; import android.net.Network; import java.util.concurrent.Executor; public class NsdManager {
+       public static final int PROTOCOL_DNS_SD=1;public NsdServiceInfo[] fixtures;public Network network;
+       public String type;public int starts,stops,resolves;
+       private final java.util.ArrayDeque<Runnable> replies=new java.util.ArrayDeque<>();
+       public void discoverServices(String name,int protocol,Network selected,Executor executor,DiscoveryListener listener) {
+         starts++;network=selected;type=name;
+         for(NsdServiceInfo service:fixtures) listener.onServiceFound(service);
+         while(!replies.isEmpty()) replies.removeFirst().run();
+         listener.onDiscoveryStopped(name);
+       }
+       public void stopServiceDiscovery(DiscoveryListener listener){stops++;}
+       public void resolveService(NsdServiceInfo service,Executor executor,ResolveListener listener){resolves++;replies.addLast(()->listener.onServiceResolved(service));}
+       public void stopServiceResolution(ResolveListener listener){}
+       public interface ResolveListener{void onResolveFailed(NsdServiceInfo s,int code);void onServiceResolved(NsdServiceInfo s);}
+       public interface DiscoveryListener{void onDiscoveryStarted(String type);void onDiscoveryStopped(String type);
+         void onStartDiscoveryFailed(String type,int code);void onStopDiscoveryFailed(String type,int code);
+         void onServiceFound(NsdServiceInfo service);void onServiceLost(NsdServiceInfo service);}
+ }`,
 'android/net/NetworkInfo.java': `package android.net; public class NetworkInfo implements android.os.Parcelable {public boolean connected=true;public boolean isConnected(){return connected;} }`,
 'android/net/Network.java': `package android.net; public class Network {public NetworkCapabilities caps=new NetworkCapabilities();public LinkProperties properties=new LinkProperties();public javax.net.SocketFactory factory;public javax.net.SocketFactory getSocketFactory(){if(factory!=null)return factory;throw new AssertionError("No real network allowed");} }`,
 'android/net/NetworkCapabilities.java': `package android.net; public class NetworkCapabilities {public static final int TRANSPORT_WIFI=1,TRANSPORT_VPN=4;public boolean wifi=true,vpn;public Object info;public boolean hasTransport(int t){return t==TRANSPORT_WIFI?wifi:t==TRANSPORT_VPN&&vpn;}public Object getTransportInfo(){return info;} }`,
@@ -285,7 +309,7 @@ const mocks = {
 'android/util/Base64.java': `package android.util; public class Base64 { public static final int NO_WRAP=2; public static String encodeToString(byte[] b,int f){return java.util.Base64.getEncoder().encodeToString(b);} }`,
 'android/Manifest.java': `package android; public class Manifest { public static class permission { public static final String ACCESS_FINE_LOCATION="location",ACCESS_COARSE_LOCATION="coarse-location",POST_NOTIFICATIONS="notifications"; } }`,
 'android/R.java': `package android; public class R { public static class drawable { public static final int ic_menu_camera=1,ic_menu_close_clear_cancel=2; } }`,
-'android/content/Context.java': `package android.content; import java.util.*; public class Context { public static final String MEDIA_PROJECTION_SERVICE="projection",NOTIFICATION_SERVICE="notification",WIFI_SERVICE="wifi",WIFI_P2P_SERVICE="p2p",CONNECTIVITY_SERVICE="connectivity",LOCATION_SERVICE="location"; public static final int MODE_PRIVATE=0,RECEIVER_NOT_EXPORTED=4; public static int fgsStarts; public static Intent delivered; public static boolean denyStart; public final Map<String,Object> services=new HashMap<>(); public final Map<String,SharedPreferences> stores=new HashMap<>(); public Context getApplicationContext(){return this;} public Object getSystemService(String key){return services.get(key);} public String getString(int id){return "offline-stop";} public String getPackageName(){return "offline.cast";} public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();} public final Set<String> deniedPermissions=new HashSet<>(); public int checkSelfPermission(String p){return deniedPermissions.contains(p)?-1:0;} public SharedPreferences getSharedPreferences(String n,int m){return stores.computeIfAbsent(n,k->new MemoryPreferences());} public ComponentName startForegroundService(Intent i){fgsStarts++;delivered=i;if(denyStart)throw new SecurityException();return null;} public ComponentName startService(Intent i){return startForegroundService(i);} public Intent registerReceiver(BroadcastReceiver r,IntentFilter f){return null;} public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){return null;} public void unregisterReceiver(BroadcastReceiver r){} }`,
+'android/content/Context.java': `package android.content; import java.util.*; public class Context { public static final String NSD_SERVICE="servicediscovery",MEDIA_PROJECTION_SERVICE="projection",NOTIFICATION_SERVICE="notification",WIFI_SERVICE="wifi",WIFI_P2P_SERVICE="p2p",CONNECTIVITY_SERVICE="connectivity",LOCATION_SERVICE="location"; public static final int MODE_PRIVATE=0,RECEIVER_NOT_EXPORTED=4; public static int fgsStarts; public static Intent delivered; public static boolean denyStart; public final Map<String,Object> services=new HashMap<>(); public final Map<String,SharedPreferences> stores=new HashMap<>(); public Context getApplicationContext(){return this;} public Object getSystemService(String key){return services.get(key);} public String getString(int id){return "offline-stop";} public String getPackageName(){return "offline.cast";} public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();} public final Set<String> deniedPermissions=new HashSet<>(); public int checkSelfPermission(String p){return deniedPermissions.contains(p)?-1:0;} public SharedPreferences getSharedPreferences(String n,int m){return stores.computeIfAbsent(n,k->new MemoryPreferences());} public ComponentName startForegroundService(Intent i){fgsStarts++;delivered=i;if(denyStart)throw new SecurityException();return null;} public ComponentName startService(Intent i){return startForegroundService(i);} public Intent registerReceiver(BroadcastReceiver r,IntentFilter f){return null;} public Intent registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){return null;} public void unregisterReceiver(BroadcastReceiver r){} }`,
 'android/content/MemoryPreferences.java': `package android.content; import java.util.*; public class MemoryPreferences implements SharedPreferences { public static boolean commitOk=true; Map<String,Object> values=new HashMap<>(); public Map<String,?> getAll(){return values;} public String getString(String k,String d){return (String)values.getOrDefault(k,d);} public Set<String> getStringSet(String k,Set<String>d){return d;} public int getInt(String k,int d){return d;} public long getLong(String k,long d){return d;} public float getFloat(String k,float d){return d;} public boolean getBoolean(String k,boolean d){return d;} public boolean contains(String k){return values.containsKey(k);} public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){} public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){} public Editor edit(){return new E();} class E implements Editor { Map<String,Object> next=new HashMap<>(values); public Editor putString(String k,String v){next.put(k,v);return this;} public Editor putStringSet(String k,Set<String>v){return this;} public Editor putInt(String k,int v){return this;} public Editor putLong(String k,long v){return this;} public Editor putFloat(String k,float v){return this;} public Editor putBoolean(String k,boolean v){return this;} public Editor remove(String k){next.remove(k);return this;} public Editor clear(){next.clear();return this;} public boolean commit(){if(commitOk)values=next;return commitOk;} public void apply(){values=next;} } }`,
 'android/content/Intent.java': `package android.content; import java.util.*; public class Intent { String action; Map<String,Object> extra=new HashMap<>(); public Intent(){} public Intent(Context c,Class<?> t){} public Intent setAction(String a){action=a;return this;} public String getAction(){return action;} public Intent putExtra(String k,String v){extra.put(k,v);return this;} public Intent putExtra(String k,int v){extra.put(k,v);return this;} public Intent putExtra(String k,android.os.Parcelable v){extra.put(k,v);return this;} public Intent putExtra(String k,Intent v){extra.put(k,v);return this;} public Intent putExtra(String k,long v){extra.put(k,v);return this;} public long getLongExtra(String k,long d){return (Long)extra.getOrDefault(k,d);} public int getIntExtra(String k,int d){return (Integer)extra.getOrDefault(k,d);} public String getStringExtra(String k){return (String)extra.get(k);} @SuppressWarnings("unchecked") public <T> T getParcelableExtra(String k){return (T)extra.get(k);} }`,
 'android/content/IntentFilter.java': `package android.content; public class IntentFilter {public void addAction(String s){} }`,
@@ -500,7 +524,7 @@ public class CastLifecycleCase {
    CastProtocolRegression.run();
    int functionalChecks=checks;
    wifiPermissionCases();int permissionChecks=checks-functionalChecks;
-   wifiCases();stagedWifiCases();verifiedP2pCases();confirmedP2pCases();announcementPorts();initialP2pCallbackCases();int wifiChecks=checks-functionalChecks-permissionChecks;
+   wifiCases();stagedWifiCases();verifiedP2pCases();confirmedP2pCases();announcementPorts();discoveryCases();initialP2pCallbackCases();int wifiChecks=checks-functionalChecks-permissionChecks;
    // 只补真实 cast epoch/聚合/调用观察，不冒充真实 AppLog 磁盘或文字脱敏验收。
    castObserverEvidence();
    check(functionalChecks>=54,"original cast cases and focused compatibility cases execute");
@@ -731,12 +755,43 @@ public class CastLifecycleCase {
      check(!link.isRunning()&&CastErrors.P2P_CONNECT_FAILED.equals(cb.error)&&cb.ready==0&&cb.wifiReady==0&&OfflineSocket.connects==connects&&OfflineServerSocket.binds==binds,"phone-as-GO is rejected in every P2P entry: "+mode);
    }
  }
+ static void discoveryCases()throws Exception {
+   Context c=context();
+   android.net.Network selected=new android.net.Network(), other=new android.net.Network();
+   InetAddress target=InetAddress.getByName("192.0.2.1"), unrelated=InetAddress.getByName("192.0.2.9");
+   android.net.nsd.NsdManager nsd=new android.net.nsd.NsdManager();
+   nsd.fixtures=new android.net.nsd.NsdServiceInfo[]{
+     new android.net.nsd.NsdServiceInfo(other,target,10932),
+     new android.net.nsd.NsdServiceInfo(selected,unrelated,10933),
+     new android.net.nsd.NsdServiceInfo(selected,target,1807),
+     new android.net.nsd.NsdServiceInfo(selected,target,10935)
+   };
+   c.services.put(Context.NSD_SERVICE,nsd);
+   int port=EasyConnDiscovery.findPort(c, selected, target.getHostAddress(), ()->true);
+   check(port==10935 && nsd.network==selected && "_EasyConn._tcp".equals(nsd.type),
+       "matching announcement on selected instrument Network wins");
+   check(nsd.resolves==3 && nsd.stops==1,"ignores foreign Network and cleans up discovery");
+   check(EasyConnDiscovery.findPort(c, selected, target.getHostAddress(), ()->false)==0 && nsd.starts==1,
+       "cancelled session never starts discovery");
+   check(EasyConnDiscovery.findPort(c, null, target.getHostAddress(), ()->true)==0 && nsd.starts==1,
+       "no Android Network keeps existing port selection");
+   java.util.List<Integer> attempts=new java.util.ArrayList<>();
+   try(Socket accepted=CastStatusSocket.connect(target.getHostAddress(),3000,true,port,()->new Socket(){
+     @Override public void connect(SocketAddress endpoint,int timeout)throws IOException{
+       int candidate=((InetSocketAddress)endpoint).getPort();
+       if(candidate!=10939) throw new ConnectException("Synthetic ECONNREFUSED");
+     }
+   }, (candidate,socket,error,ms)->attempts.add(candidate))) {
+     check(attempts.equals(java.util.List.of(10935,10930,10931,10932,10933,10934,10936,10937,10938,10939)),
+         "advertised port goes first, and a refused port is not attempted twice");
+   }
+ }
  static void announcementPorts()throws Exception {
    for (boolean zeeho : new boolean[]{true, false}) {
      java.util.List<Integer> ports=new java.util.ArrayList<>();
      java.util.List<String> diagnoses=new java.util.ArrayList<>();
      java.util.List<Socket> rejected=new java.util.ArrayList<>();
-     try (Socket accepted=CastStatusSocket.connect("192.0.2.1",3000,zeeho,()->new Socket(){
+     try (Socket accepted=CastStatusSocket.connect("192.0.2.1",3000,zeeho,0,()->new Socket(){
        @Override public void connect(SocketAddress target,int timeout)throws IOException{
          int port=((InetSocketAddress)target).getPort();
          ports.add(port);
