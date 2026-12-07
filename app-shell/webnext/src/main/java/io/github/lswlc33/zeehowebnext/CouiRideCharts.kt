@@ -186,7 +186,10 @@ internal fun rideChartRows(points: List<CouiHistoryPoint>, minimum: Double, maxi
     points.filter { it.timeMs > 0 }.map { point ->
         point.copy(value = point.value?.takeIf { it.isFinite() && it in minimum..maximum })
     }.groupBy { it.timeMs }.map { (_, rows) ->
-        rows.last().copy(gapBefore = rows.any { it.gapBefore } || rows.dropLast(1).any { it.value == null })
+        rows.last().copy(
+            gapBefore = rows.any { it.gapBefore } || rows.dropLast(1).any { it.value == null },
+            hardGapBefore = rows.any { it.gapBefore && it.hardGapBefore } || rows.dropLast(1).any { it.value == null },
+        )
     }.sortedBy { it.timeMs }
 
 /** Break before drawing/downsampling so even a one-point gap cannot be hidden in a dense bucket. */

@@ -221,9 +221,11 @@ internal fun couiBatteryPoints(array: JSONArray?, key: String, bucketed: Boolean
             bucketed && bucket != null && previousBucket != null && bucket > previousBucket!! + 1
         val value = historyNumber(row.opt(key))?.takeUnless { key == "soc" && it !in 0.0..100.0 }
             ?.let { batteryDisplayValue(it, key, scale) }
+        val softSampleGap = value != null && row.optString("gapReason") == "sample-gap"
+        val hardGap = value == null || (gap && !softSampleGap)
         skipped = false
         if (bucket != null) previousBucket = bucket
-        CouiHistoryPoint(time, value, gapBefore = gap)
+        CouiHistoryPoint(time, value, gapBefore = gap, hardGapBefore = hardGap)
     }
 }
 

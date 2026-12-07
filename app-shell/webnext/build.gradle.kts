@@ -202,6 +202,7 @@ dependencies {
     implementation("androidx.navigation3:navigation3-ui:1.1.4")
     implementation("org.jetbrains.compose.components:components-resources:1.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    testImplementation(kotlin("test-junit"))
 }
 
 tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }

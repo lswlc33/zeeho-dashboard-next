@@ -457,8 +457,14 @@ internal fun chargeCurvePoints(points: List<JSONObject>, field: String, scale: I
             else -> null
         }
         val value = batteryDisplayValue(rawValue, field, scale)
+        val gapReason = p.optString("gapReason")
+        val gapBefore = p.optBoolean("gap") || gap
+        val softSampleGap = value != null && gapReason == "sample-gap"
+        val hardGapBefore = value == null || (gapBefore && !softSampleGap)
         if (value == null) gap = true
-        CouiHistoryPoint(time, value, gapBefore = p.optBoolean("gap") || gap).also { if (value != null) gap = false }
+        CouiHistoryPoint(
+            time, value, gapBefore = gapBefore, hardGapBefore = hardGapBefore,
+        ).also { if (value != null) gap = false }
     }.sortedBy { it.timeMs }
 }
 

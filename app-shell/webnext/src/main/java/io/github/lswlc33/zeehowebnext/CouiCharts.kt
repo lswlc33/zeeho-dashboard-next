@@ -52,6 +52,8 @@ internal data class CouiHistoryPoint(
     /** Optional cumulative vehicle mileage in metres for a selected history sample. */
     val odoMeters: Int? = null,
     val gapBefore: Boolean = false,
+    /** Explicit unknown-state or invalid-sample boundary; soft sample gaps may be bridged for display. */
+    val hardGapBefore: Boolean = true,
 )
 
 internal data class CouiTrackPoint(
@@ -334,7 +336,10 @@ internal fun prepareHistoryChartFit(
     budget: Int,
 ): List<CouiCurveRun> = segments.flatMap { segment ->
     couiShapePreservingRuns(downsample(segment, budget).map { point ->
-        CouiCurvePoint(rideChartTimeFraction(point.timeMs, from, to), point.value!!)
+        CouiCurvePoint(
+            rideChartTimeFraction(point.timeMs, from, to),
+            (point.displayedValue ?: point.value)!!,
+        )
     })
 }
 
@@ -543,7 +548,7 @@ internal fun CouiMultiSeriesChart(
     val from = prepared.minOf { it.second.first().timeMs }
     val to = prepared.maxOf { it.second.last().timeMs }
     val segments = remember(prepared) {
-        prepared.map { (item, _) -> rideChartSegments(rideChartRows(item.points, -Double.MAX_VALUE), BatteryReading.MAX_GAP_MS) }
+        prepared.map { (item, _) -> chargeChartSegments(rideChartRows(item.points, -Double.MAX_VALUE)) }
     }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val sampleTimes = remember(prepared) { prepared.flatMap { (_, rows) -> rows.map { it.timeMs } }.distinct().sorted() }
@@ -640,7 +645,7 @@ internal fun CouiMultiSeriesChart(
             }
         }
         prepared.forEachIndexed { index, (item, _) ->
-            drawChartFit(paths[index], palette[item.colorIndex % palette.size])
+            drawChartFit(paths[index], palette[item.colorIndex % palette.size], labels.copy(alpha = 0.55f))
         }
         // Only show readings recorded at the same timestamp as the probe line.
         selectedTime?.let { time ->
