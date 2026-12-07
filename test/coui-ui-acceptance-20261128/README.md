@@ -57,6 +57,7 @@ tar -xf ui-acceptance-20261128.tar -C docs/verification/ui-acceptance-20261128-d
 - firmware-light/dark-idle/result、firmware-current-idle/result、firmware-unknown-idle/result。未知输入为字符串 false，不冒充 Boolean false。
 - firmware-push-settings-entry-*、firmware-settings-via-toolbar-*、firmware-advanced-settings-*；真实 firmware→ota_push→ota_settings 路由，只展示不推送。
 - wallpaper-*-top/submit/ime，另有 wallpaper-landscape-*；完整表单与底栏预览、卡片外禁用提交按钮。
+- wallpaper-framing-*-speed；速度卡取景与游戏手柄式方向键，验证单次微调、长按连调、返回取消和一键对齐。
 - replay-*-fit/zoom-before/rate-menu/zoom-follow/rate-half/refit，另有 replay-dark-landscape-*。
 
 ## 人工验收清单（自动树不能代替 Canvas 几何及连续交互）
@@ -64,7 +65,7 @@ tar -xf ui-acceptance-20261128.tar -C docs/verification/ui-acceptance-20261128-d
 1. 地图隐藏时无地图/位置卡/地址；展示时车辆/我的位置/两个都看与导航 Sheet 完整，圆角正确。我的位置只显示距车直线距离，无自身经纬度；离线失败提示如实保留。
 2. 日页六项等层级、占本月/碳贡献位置、三项更多统计及有/无电耗摘要；月历居中；年热图恰九行、等宽高大圆角正方形。
 3. 固件进入不自动发检查，true/false/string-unknown 文案正确；右上设置到原推送页、再到设置页。不按扫描/连接/推送控件。
-4. 壁纸 top/submit 对照，preview 不随设置滚动；提交位于卡片外。IME/横屏/小屏无控件、文字或预览裁切。可手动改裁剪滑杆观察真实 renderer 更新合成图，但不提交。
+4. 壁纸 top/submit 对照，preview 不随设置滚动；提交位于卡片外。IME/横屏/小屏无控件、文字或预览裁切。进入整屏或速度卡取景，拖动图片或用方向键调整，确认完成后观察合成图更新。提交按钮在隔离包中禁用。
 5. 通用/多序列、ride speed/SOC、OCV 曲线圆滑但无越界或空段桥接；探针对应原始/拟合样本。probe PNG 仅代表尝试长按，不能自动证明数值正确。
 6. 回放 fit 下播放不移动全览；轻微捏合且路线仍全可见时不强制跟随；明显放大不能容纳全路线后，对比 zoom-before/zoom-follow，中心随播放点且 zoom 不变。拖拽/捏合不抢视口，松手 1.5 秒后恢复。倍速为贴按钮的 COUI 下拉非 Sheet，0.5/16 立即生效；外点/返回/离页无残留。
 

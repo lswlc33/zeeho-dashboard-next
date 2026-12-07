@@ -1,9 +1,8 @@
 package io.github.lswlc33.zeehowebnext
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -24,7 +23,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
-private typealias ExpFrame = WallpaperIdentity
 /** 图片在本机裁成 PNG，按准备、连接、传输三步工作，不走云端保存。 */
 @Composable
 fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
@@ -39,29 +37,21 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
     var refreshing by remember(frameKey) { mutableStateOf(false) }
     var confirmPreparation by remember(frameKey) { mutableStateOf(false) }
     var feedback by remember(frameKey) { mutableStateOf(0) }
+    var framing by remember(frameKey, canvas) { mutableStateOf<WallpaperLayer?>(null) }
+    val listState = rememberLazyListState()
     val slot = remember(frameKey) { (SecureRandom().nextInt(10) + 1).toString() }
     val transfer = rememberCouiWallpaperTransfer(repository, frame, local = true)
     val locked = transfer?.busy == true || transfer?.packageReady == true
     val close = { transfer?.close(); onBack() }
     BackHandler {
         when {
+            framing != null -> framing = null
             confirmPreparation -> confirmPreparation = false
             transfer?.confirm == true -> transfer.confirm = false
             else -> close()
         }
     }
-    fun current(captured: ExpFrame) = wallpaperIdentityCurrent(repository.state.value, captured)
-    var pickTarget by remember(frameKey, canvas) { mutableStateOf<Pair<ExpFrame, WallpaperLayerDraft>?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val picked = pickTarget; pickTarget = null
-        if (uri != null && picked != null && current(picked.first)) picked.second.select(uri)
-    }
-    fun choose(target: WallpaperLayerDraft) {
-        val captured = frame ?: return
-        if (!current(captured)) return
-        pickTarget = captured to target
-        picker.launch(arrayOf("image/*"))
-    }
+    fun current(captured: WallpaperIdentity) = wallpaperIdentityCurrent(repository.state.value, captured)
     fun refresh() {
         if (refreshing) return
         scope.launch {
@@ -78,10 +68,10 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
     fun draftCurrent() = frame != null && current(frame) && couiExperimentalWallpaperCanvas(repository.state.value) == canvas
     RenderWallpaperLayer(main, mainFrame, WallpaperEditorOutput.LOCAL_PNG, ::draftCurrent)
     RenderWallpaperLayer(speed, speedFrame, WallpaperEditorOutput.LOCAL_PNG, ::draftCurrent)
-    fun alignSpeed() {
-        if (locked || !draftCurrent() || mainFrame == null) return
-        // 对齐只替换速度卡的本地取景，绝不调用 prepare、send 或云保存。
-        speed.alignFrom(main, mainFrame)
+    if (canvas != null) framing?.let { layer ->
+        val closeFraming = { framing = null }
+        WallpaperFramingPage(canvas, main, speed, layer, { !locked && draftCurrent() }, closeFraming, closeFraming, modifier)
+        return
     }
     val imagesReady = (main.image != null || speed.image != null) &&
         (main.uri == null || main.image != null) && (speed.uri == null || speed.image != null)
@@ -100,7 +90,7 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
     }
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(refreshing) { refresh() }
     CouiPage(title = stringResource(R.string.cw_exp_title), modifier = modifier, onBack = close,
-        refreshing = pullRefreshing, onRefresh = onPullRefresh, overlays = {
+        refreshing = pullRefreshing, onRefresh = onPullRefresh, listState = listState, overlays = {
             WallpaperTransferConfirmation(transfer)
             CouiOverlayDialog(show = confirmPreparation, title = stringResource(R.string.cwt_build),
                 summary = stringResource(R.string.cwt_prepare_confirm), onDismissRequest = { confirmPreparation = false }) {
@@ -117,12 +107,16 @@ fun CouiWallpaperExperimentalPage(repository: CouiRepository, onBack: () -> Unit
                 item { ArrowPreference(title = stringResource(R.string.cw_exp_refresh), enabled = !refreshing && !locked, onClick = { refresh() }) }
             }
         }
-        item("main") { WallpaperLayerEditor(main, mainFrame, R.string.cw_main_area, !locked && frame != null) { choose(main) } }
-        item("speed") { WallpaperLayerEditor(speed, speedFrame, R.string.cw_speed_area, !locked && frame != null) { choose(speed) } }
-        item("align_speed") { WallpaperEditorCard {
-            item { ArrowPreference(title = stringResource(R.string.cwp_align_speed), summary = stringResource(R.string.cwp_align_speed_hint),
-                enabled = !locked && frame != null && main.image != null, onClick = ::alignSpeed) }
-        } }
+        item("main") {
+            WallpaperLayerEditor(main, R.string.cw_main_area, !locked && frame != null && canvas != null) {
+                if (!locked && draftCurrent()) framing = WallpaperLayer.MAIN
+            }
+        }
+        item("speed") {
+            WallpaperLayerEditor(speed, R.string.cw_speed_area, !locked && frame != null && canvas != null) {
+                if (!locked && draftCurrent()) framing = WallpaperLayer.SPEED
+            }
+        }
         if (main.image != null || speed.image != null) item("preview") {
             WallpaperInstrumentPreview(canvas, speed.image != null, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 main = { area -> main.image?.let { WallPreview(it, R.string.cw_main_area, area) } },

@@ -39,20 +39,15 @@ internal object CouiWallpaperUpload {
     ) {
         init { require(bytes.isNotEmpty() && bytes.size <= MAX_OUTPUT_BYTES) }
     }
+    data class FramingPreview(val bitmap: Bitmap, val sourceSize: WallpaperSourceSize)
     data class Outcome(val http: Int, val code: String, val message: String, val wallpaperId: String, val unknown: Boolean) {
         val accepted: Boolean get() = http in 200..299 && code == "10000" && wallpaperId.matches(Regex("[0-9]+"))
     }
     class Uncertain : Exception("UPLOAD_OUTCOME_UNKNOWN")
 
-    /** 有界读取，按目标画布裁剪；实验页用 PNG，云上传用 JPEG。 */
-    private fun crop(
-        context: Context, uri: Uri, framing: WallpaperFraming, png: Boolean,
-        isCurrent: () -> Boolean, inputChanged: (java.io.InputStream?) -> Unit,
-    ): Image {
-        val width = framing.pixelWidth
-        val height = framing.pixelHeight
-        val deadline = android.os.SystemClock.elapsedRealtime() + 30_000
-        fun checkRead() { check(isCurrent() && !Thread.currentThread().isInterrupted && android.os.SystemClock.elapsedRealtime() < deadline) }
+    private fun readSource(
+        context: Context, uri: Uri, checkRead: () -> Unit, inputChanged: (java.io.InputStream?) -> Unit,
+    ): Pair<ByteArray, WallpaperSourceSize> {
         checkRead()
         val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
             inputChanged(input)
@@ -72,11 +67,25 @@ internal object CouiWallpaperUpload {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         require(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= MAX_PIXELS) { "INVALID_IMAGE_DIMENSIONS" }
-        val sourceSize = WallpaperSourceSize(bounds.outWidth, bounds.outHeight)
+        return bytes to WallpaperSourceSize(bounds.outWidth, bounds.outHeight)
+    }
+
+    private fun decodeSource(bytes: ByteArray, sample: Int): Bitmap {
+        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        return requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
+    }
+
+    /** 有界读取，按目标画布裁剪；实验页用 PNG，云上传用 JPEG。 */
+    private fun crop(
+        context: Context, uri: Uri, framing: WallpaperFraming, png: Boolean,
+        checkRead: () -> Unit, inputChanged: (java.io.InputStream?) -> Unit,
+    ): Image {
+        val width = framing.pixelWidth
+        val height = framing.pixelHeight
+        val (bytes, sourceSize) = readSource(context, uri, checkRead, inputChanged)
         val fit = framing.fit(sourceSize)
         val sample = Integer.highestOneBit((1.0 / fit.scale).toInt().coerceAtLeast(1))
-        val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
-        val decoded = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
+        val decoded = decodeSource(bytes, sample)
         var cropped: Bitmap? = null
         return try {
             checkRead()
@@ -106,7 +115,21 @@ internal object CouiWallpaperUpload {
 
     /** 编辑器取消/超时会立即关闭 content 流并取消 worker，迟到位图不能重新进入页面。 */
     private suspend fun readCrop(context: Context, uri: Uri, framing: WallpaperFraming, png: Boolean, isCurrent: () -> Boolean,
-    ): Image = suspendCancellableCoroutine { continuation ->
+    ): Image = readImage(isCurrent) { checkRead, inputChanged ->
+        crop(context, uri, framing, png, checkRead, inputChanged)
+    }
+
+    suspend fun loadFramingPreview(context: Context, uri: Uri): FramingPreview =
+        readImage({ true }) { checkRead, inputChanged ->
+            val (bytes, size) = readSource(context, uri, checkRead, inputChanged)
+            var sample = 1
+            while (maxOf(size.width, size.height) / sample > 1600) sample *= 2
+            checkRead()
+            FramingPreview(decodeSource(bytes, sample), size)
+        }
+
+    private suspend fun <T> readImage(isCurrent: () -> Boolean, read: (() -> Unit, (java.io.InputStream?) -> Unit) -> T,
+    ): T = suspendCancellableCoroutine { continuation ->
         val input = AtomicReference<java.io.InputStream?>()
         val future = AtomicReference<Future<*>?>()
         continuation.invokeOnCancellation {
@@ -115,11 +138,16 @@ internal object CouiWallpaperUpload {
         }
         future.set(executor.submit {
             try {
-                val image = crop(context, uri, framing, png,
-                    { continuation.isActive && isCurrent() }, { stream ->
-                        input.set(stream)
-                        if (!continuation.isActive) { input.getAndSet(null)?.close(); throw CancellationException() }
-                    })
+                val deadline = android.os.SystemClock.elapsedRealtime() + 30_000
+                fun checkRead() {
+                    check(continuation.isActive && isCurrent() && !Thread.currentThread().isInterrupted &&
+                        android.os.SystemClock.elapsedRealtime() < deadline)
+                }
+                val image = read(::checkRead) { stream ->
+                    input.set(stream)
+                    if (!continuation.isActive) { input.getAndSet(null)?.close(); throw CancellationException() }
+                }
+                checkRead()
                 if (continuation.isActive) continuation.resume(image)
             } catch (failure: Exception) { if (continuation.isActive) continuation.resumeWithException(failure) }
             finally { runCatching { input.getAndSet(null)?.close() } }

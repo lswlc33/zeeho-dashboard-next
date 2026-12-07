@@ -184,6 +184,7 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
         }
         screen("ota_settings", dark) { capture("firmware-advanced-settings-" + theme) }
         screen("wallpaper", dark) { checkWallpaper("wallpaper-" + theme) }
+        screen("wallpaper-framing", dark) { checkWallpaperFraming(it, "wallpaper-framing-" + theme) }
         screen("replay", dark) { checkReplay("replay-" + theme) }
     }
 
@@ -238,6 +239,56 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
         }
         capture(name + "-ime")
         back()
+    }
+
+    private fun checkWallpaperFraming(activity: CouiUiAcceptanceActivity, name: String) {
+        val right = s(R.string.cwp_framing_right)
+        val done = s(R.string.cwp_framing_done)
+        val align = s(R.string.cwp_align_speed)
+        fun openSpeed() {
+            scrollTo(s(R.string.cw_speed_area))
+            click(s(R.string.cw_speed_area))
+            requireText(s(R.string.cwp_framing_gestures))
+        }
+        fun holdRight() {
+            scrollTo(right)
+            val area = visibleBounds(right)
+            val down = SystemClock.uptimeMillis()
+            pointer(MotionEvent.ACTION_DOWN, down, area.exactCenterX(), area.exactCenterY())
+            try { SystemClock.sleep(1050) }
+            finally { pointer(MotionEvent.ACTION_UP, down, area.exactCenterX(), area.exactCenterY()) }
+        }
+        fun commit() { scrollTo(done); click(done); requireText(s(R.string.cw_preview_title)) }
+
+        openSpeed()
+        requireText(s(R.string.cwp_framing_move_step))
+        requireText(s(R.string.cwp_framing_zoom_step))
+        capture(name + "-speed")
+        click(right)
+        click(s(R.string.cwp_framing_in))
+        commit()
+        check(activity.wallpaperEdits == (WallpaperTransform() to WallpaperTransform(zoom = 1.01, panX = 1.0)))
+
+        openSpeed()
+        holdRight()
+        back()
+        requireText(s(R.string.cw_preview_title))
+        check(activity.wallpaperEdits.second.panX == 1.0) { "Back committed staged framing" }
+
+        openSpeed()
+        holdRight()
+        SystemClock.sleep(1100)
+        commit()
+        check(activity.wallpaperEdits.second.panX in 3.0..13.0) { "Hold failed to repeat or continued after release" }
+        check(activity.wallpaperEdits.first == WallpaperTransform())
+
+        openSpeed()
+        scrollTo(align)
+        click(align)
+        commit()
+        val expected = WallpaperFraming(WallpaperCanvas(1024, 600), WallpaperLayer.MAIN, WallpaperTransform())
+            .alignSpeed(WallpaperSourceSize(1600, 1000))
+        check(activity.wallpaperEdits == (WallpaperTransform() to expected)) { "Alignment changed the wrong draft" }
     }
 
     private fun rate(value: Double) = s(R.string.ctr_rate_value, couiHistoryNumber(value, 1))
