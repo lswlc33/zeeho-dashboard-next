@@ -1634,11 +1634,12 @@ internal fun homeDurationShort(minutes: Double): String {
 private fun homeRideDays(ride: org.json.JSONObject): List<Pair<String, Double>> {
     val raw = ride.optJSONArray("mileages") ?: return emptyList()
     val values = (0 until raw.length()).mapNotNull { index ->
-        when (val v = raw.opt(index)) {
+        val value = when (val v = raw.opt(index)) {
             is Number -> v.toDouble()
             is String -> v.trim().toDoubleOrNull()
             else -> null
         }
+        value?.takeIf { it.isFinite() && it >= 0.0 }
     }
     if (values.isEmpty()) return emptyList()
     val tail = values.takeLast(7)

@@ -212,8 +212,10 @@ fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, 
                 Row(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
                     days.forEachIndexed { index, day ->
                         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
-                            Box(Modifier.fillMaxWidth().fillMaxHeight((day.mileageKm / peak).toFloat().coerceIn(0.08f, 1f))
-                                .clip(RoundedCornerShape(6.dp)).background(COUITheme.colorScheme.primary.copy(alpha = if (index == days.lastIndex) 1f else 0.45f)))
+                            if (day.mileageKm > 0.0) {
+                                Box(Modifier.fillMaxWidth().fillMaxHeight((day.mileageKm / peak).toFloat().coerceIn(0f, 1f))
+                                    .clip(RoundedCornerShape(6.dp)).background(COUITheme.colorScheme.primary.copy(alpha = if (index == days.lastIndex) 1f else 0.45f)))
+                            }
                         }
                     }
                 }

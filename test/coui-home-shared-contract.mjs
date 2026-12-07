@@ -43,6 +43,9 @@ match(components, /model\.validSoc\?\.let \{ soc ->[\s\S]*?LinearProgressIndicat
 match(components, /enabled = model\.canInteract && onPrimaryMetricClick != null/, 'Primary metric respects active/busy/read-only policy');
 match(components, /combinedClickable\(enabled = action\.enabled, onClick = action\.onClick, onLongClick = action\.onLongClick\)/, 'Short/long press keep independent host callbacks');
 match(components, /rideDays\.filter \{ it\.mileageKm\.isFinite\(\) && it\.mileageKm >= 0 \}\.takeLast\(7\)/, 'Ride trend rejects malformed samples and keeps the recent seven');
+assert.doesNotMatch(components, /coerceIn\(0\.08f, 1f\)/, 'Zero-mileage days must remain zero-height');
+match(components, /day\.mileageKm > 0\.0/, 'Ride trend draws a bar only for positive mileage');
+match(androidHome, /mapNotNull \{[\s\S]*?it\.isFinite\(\) && it >= 0[\s\S]*?takeLast\(7\)/, 'Android filters invalid daily mileage before selecting the recent seven');
 for (const field of ['todayMileageKm', 'monthMileageKm', 'monthRideMinutes', 'averageSpeed']) {
   match(components, new RegExp('model\\.' + field + '\\b'), 'Ride card renders production ' + field);
 }
@@ -111,6 +114,7 @@ match(androidHome, /monthMileageKm = homeNumber\(home, "rideMileageMonth"\)/, 'A
 match(androidHome, /monthRideMinutes = homeNumber\(home, "ridingTimeMonthUnitMinute"\)/, 'Android duration production key retained');
 match(androidHome, /averageSpeed = homeNumber\(home, "avgVelocityMonth"\)/, 'Android speed production key retained');
 match(androidHome, /optJSONArray\("mileages"\)/, 'Android trend production key retained');
+match(androidHome, /it\.isFinite\(\) && it >= 0[\s\S]*?takeLast\(7\)/, 'Android filters invalid daily mileage before selecting the recent seven');
 const keys = xml => [...xml.matchAll(/<string name="([^"]+)"/g)].map(item => item[1]).sort();
 const english = keys(en);
 assert.ok(english.length >= 20, 'Shared status/readout/ride resources must be present');
