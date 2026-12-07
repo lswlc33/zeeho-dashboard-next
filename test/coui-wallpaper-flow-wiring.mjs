@@ -6,6 +6,7 @@ const source = (name) => readFileSync(new URL('java/io/github/lswlc33/zeehowebne
 const page = source('CouiWallpaperPage.kt');
 const experimental = source('CouiWallpaperExperimental.kt');
 const editor = source('CouiWallpaperEditor.kt');
+const framing = source('CouiWallpaperFramingPage.kt');
 const cloud = source('CouiWallpaperCloudEditor.kt');
 const upload = source('CouiWallpaperUpload.kt');
 const market = source('CouiWallpaperMarket.kt');
@@ -29,12 +30,13 @@ verify(page, /wallpaperTransferSteps\(transfer, local = false/, 'Owned wallpaper
 verify(experimental, /wallpaperTransferSteps\(transfer, local = true/, 'Experimental wallpaper uses the same staged native flow');
 verify(experimental, /val canvas = couiExperimentalWallpaperCanvas\(state\)[\s\S]*couiExperimentalWallpaperCanvas\(repository.state.value\) == canvas/, 'Experimental editor uses the model canvas for rendering and draft validation');
 const alignBody = editor.match(/    fun alignFrom\([^)]*\) \{([\s\S]*?)\n    \}/)?.[1] ?? '';
-verify(alignBody, /select\(sourceUri, mainFrame\.alignSpeed\(size\), size\)/, 'Align takes a new speed framing from the original full-screen source');
+verify(alignBody, /select\(sourceUri, mainFrame\.alignSpeed\(size\)\)/, 'Align takes a new speed framing from the original full-screen source');
 assert.doesNotMatch(editor, /transfer\?*\.|\.upload\(|\.send\(|repository\.call\(/, 'The shared editor only edits and renders locally'); checks++;
 for (const [screen, encoding] of [[experimental, 'LOCAL_PNG'], [cloud, 'CLOUD_JPEG']]) {
   for (const layer of ['main','speed']) verify(screen, new RegExp(`RenderWallpaperLayer\\(${layer}, ${layer}Frame, WallpaperEditorOutput\\.${encoding}`), 'Both layers use the correct output for this destination');
-  verify(screen, /speed\.alignFrom\(main, mainFrame\)/, 'Both entry points align from the original full-screen layer');
+  verify(screen, /WallpaperFramingPage\(canvas, main, speed, layer,/, 'Both entry points use the same framing page');
 }
+verify(framing, /if \(isSpeed\) item \{\s*ArrowPreference\(title = stringResource\(R\.string\.cwp_align_speed\)[\s\S]*card\.alignFrom\(front, mainFrame, mainPreview\.sourceSize\)/, 'Only the speed card tab aligns from the full-screen draft');
 verify(editor, /LOCAL_PNG -> CouiWallpaperUpload\.renderEditorPng[\s\S]*CLOUD_JPEG -> CouiWallpaperUpload\.renderEditorJpeg/, 'Select format before local preview, not at HTTP submission');
 verify(upload, /fun renderEditorPng[\s\S]*readCrop\(context, uri, framing, png = true[\s\S]*fun renderEditorJpeg[\s\S]*readCrop\(context, uri, framing, png = false/, 'Both encodings share the same renderer');
 verify(upload, /framing\.fit\(sourceSize\)[\s\S]*canvas\.drawBitmap\([\s\S]*cropped\.compress\(if \(png\) Bitmap\.CompressFormat\.PNG else Bitmap\.CompressFormat\.JPEG/, 'Only encoding differs after transforming the source');
@@ -46,7 +48,7 @@ verify(upload, /Content-Type: image\/jpeg[\s\S]*file\(main, MAIN_TYPE\)[\s\S]*if
 verify(cloud, /!result\.accepted[\s\S]*repository\.call\("wallpaper_detail"[\s\S]*isCurrent = ::valid\)[\s\S]*if \(!valid\(\)\) return@launch[\s\S]*wallpaperUploadAudit\(data, result\.wallpaperId\)/, 'Only an accepted upload can start review; an unverified read never becomes approval');
 assert.equal((cloud.match(/CouiWallpaperUpload\.upload\(/g) ?? []).length, 1); checks++;
 verify(experimental, /main\.uri == null \|\| main\.image != null[\s\S]*speed\.uri == null \|\| speed\.image != null/, 'Never prepare a partial package while a selected layer is pending or failed');
-verify(editor, /if \(fresh\(\)\) \{ crop\.source = image\.sourceSize; crop\.image = image/, 'A stale image cannot replace newer framing');
+verify(editor, /if \(fresh\(\)\) crop\.image = image/, 'A stale image cannot replace newer framing');
 for (const locale of ['values', 'values-en']) {
   const cloudTexts = readFileSync(new URL(`res/${locale}/strings_coui_wallpaper.xml`, moduleRoot), 'utf8');
   verify(cloudTexts, /name="cw_upload_confirm_body">[^<]*%1\$s[^<]*%2\$d[^<]*%3\$d[^<]*%4\$s/, 'Confirm dialog uses real main dimensions in each language');

@@ -74,6 +74,8 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
         private set
     @Volatile var lastDestination = ""
         private set
+    @Volatile internal var wallpaperEdits = WallpaperTransform() to WallpaperTransform()
+        private set
     private val fixtureStart = (System.currentTimeMillis() / 60_000 - 120) * 60_000
     val fixtureDate: String get() = Instant.ofEpochMilli(fixtureStart).atZone(ZoneId.systemDefault()).toLocalDate().toString()
     private val trackText by lazy {
@@ -133,7 +135,7 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
                                 "tire" -> CouiHistoryPage("tire", repository, back)
                                 "ota_push" -> CouiMeterOtaPage(repository, back, onOpen = ::open)
                                 "ota_settings" -> CouiMeterOtaSettingsPage(back)
-                                "wallpaper" -> SyntheticWallpaper(back)
+                                "wallpaper", "wallpaper-framing" -> SyntheticWallpaper(back)
                                 "replay" -> {
                                     val track = remember { RideTrackPolicy.parse(trackText) }
                                     check(track.samples.size >= 25)
@@ -278,8 +280,8 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
     private fun SyntheticWallpaper(onBack: () -> Unit) {
         val canvas = remember { WallpaperCanvas(1024, 600) }
         val source = remember { syntheticImage() }
-        val main = remember { WallpaperLayerDraft().apply { select(source, size = WallpaperSourceSize(1600, 1000)) } }
-        val speed = remember { WallpaperLayerDraft().apply { select(source, size = WallpaperSourceSize(1600, 1000)) } }
+        val main = remember { WallpaperLayerDraft().apply { select(source) } }
+        val speed = remember { WallpaperLayerDraft().apply { select(source) } }
         val alive = remember { AtomicBoolean(true) }
         DisposableEffect(Unit) { onDispose { alive.set(false) } }
         val mainFrame = WallpaperFraming(canvas, WallpaperLayer.MAIN, main.edit)
@@ -287,9 +289,16 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
         RenderWallpaperLayer(main, mainFrame, WallpaperEditorOutput.CLOUD_JPEG, alive::get)
         RenderWallpaperLayer(speed, speedFrame, WallpaperEditorOutput.CLOUD_JPEG, alive::get)
         var name by remember { mutableStateOf("SYNTHETIC WALLPAPER") }
-        WallpaperCloudEditorLayout(canvas, main, speed, name, enabled = true, busy = false, message = 0,
+        var layer by remember { mutableStateOf<WallpaperLayer?>(null) }
+        val close = { if (layer == null) onBack() else layer = null }
+        val active = layer
+        val committed = main.edit to speed.edit
+        SideEffect { wallpaperEdits = committed }
+        BackHandler(onBack = close)
+        if (active != null) WallpaperFramingPage(canvas, main, speed, active, alive::get, close, close)
+        else WallpaperCloudEditorLayout(canvas, main, speed, name, enabled = true, busy = false, message = 0,
             submitEnabled = false, onNameChange = { name = it },
-            onChooseMain = {}, onChooseSpeed = {}, onAlignSpeed = { speed.alignFrom(main, mainFrame) },
+            onChooseMain = { layer = WallpaperLayer.MAIN }, onChooseSpeed = { layer = WallpaperLayer.SPEED },
             onSubmit = { error("Upload is deliberately disabled in isolated acceptance") }, onBack = onBack)
     }
 

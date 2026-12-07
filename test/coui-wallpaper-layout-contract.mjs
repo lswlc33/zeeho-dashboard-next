@@ -29,7 +29,7 @@ verify(ui, /topBarContainer = \{ bar -> if \(!shortWindow\) bar\(\) \}/, 'Extrem
 verify(preview, /if \(compact\)[\s\S]*24.dp \* \(canvas.width/, 'Compact mode retains an aspect-correct fixed thumbnail');
 verify(ui, /contentPadding = page.contentPadding/, 'Scrollable settings reserve the fixed bottom bar and top bar');
 verify(ui, /rememberCOUIFlingBehavior\(\)/, 'The new scrolling container retains COUI scrolling');
-const order = ['name', 'main', 'speed', 'align', 'submit'].map(key => ui.indexOf('item("' + key + '")'));
+const order = ['name', 'main', 'speed', 'submit'].map(key => ui.indexOf('item("' + key + '")'));
 assert.ok(order.every((position, index) => position >= 0 && (!index || position > order[index - 1])), 'Settings and final submission retain their intended order'); checks++;
 const submit = ui.slice(ui.indexOf('item("submit")'), ui.indexOf('VerticalScrollBar'));
 reject(submit, /WallpaperEditorCard|CardListGroup/, 'Submission is visibly outside the settings cards');

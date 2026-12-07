@@ -10,9 +10,6 @@
     <string name="cwp_connection_missing">请刷新当前车辆的配对资料；需要有效热点名称与支持的车机地址</string>
     <string name="cwp_package_confirm">打包并前往确认下发</string>
     <string name="cwp_choose_crop">选择本地图片并调整裁剪</string>
-    <string name="cwp_crop_zoom">裁剪缩放</string>
-    <string name="cwp_crop_horizontal">水平位置</string>
-    <string name="cwp_crop_vertical">垂直位置</string>
     <string name="cwp_remove_image">移除此区域图片</string>
     <string name="cwp_cropping">正在生成裁剪预览…</string>
     <string name="cwp_crop_timeout">裁剪已超时，已取消本次读取</string>
@@ -23,4 +20,19 @@
     <string name="cwp_align_speed">速度卡一键对齐整屏</string>
     <string name="cwp_align_speed_hint">使用整屏的同一张原图和当前取景，替换速度卡。不会上传或发送。</string>
     <string name="cwp_framing_reset">重置此层取景</string>
+    <string name="cwp_framing_edit">调整取景</string>
+    <string name="cwp_framing_main">调整整屏壁纸</string>
+    <string name="cwp_framing_speed">调整速度卡</string>
+    <string name="cwp_framing_gestures">拖动图片 · 双指缩放</string>
+    <string name="cwp_framing_empty">选择图片后调整这一层的取景</string>
+    <string name="cwp_framing_move_step">移动步进 (px)</string>
+    <string name="cwp_framing_zoom_step">缩放步进 (%)</string>
+    <string name="cwp_framing_up">向上移动图片</string>
+    <string name="cwp_framing_left">向左移动图片</string>
+    <string name="cwp_framing_right">向右移动图片</string>
+    <string name="cwp_framing_down">向下移动图片</string>
+    <string name="cwp_framing_in">放大图片</string>
+    <string name="cwp_framing_out">缩小图片</string>
+    <string name="cwp_framing_choose">选择图片</string>
+    <string name="cwp_framing_done">完成调整</string>
 </resources>

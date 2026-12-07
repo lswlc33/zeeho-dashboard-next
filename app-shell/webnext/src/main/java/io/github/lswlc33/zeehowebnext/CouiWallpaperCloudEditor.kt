@@ -4,8 +4,6 @@ package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
@@ -28,6 +26,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
@@ -59,7 +58,6 @@ import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.LoadingButton
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.InputPreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +82,7 @@ internal fun CouiWallpaperCloudEditor(
     val speedFrame = WallpaperFraming(canvas, WallpaperLayer.SPEED, speed.edit)
     var name by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<WallpaperCloudReview<CouiWallpaperUpload.Image>?>(null) }
-    var picking by remember { mutableStateOf<WallpaperLayerDraft?>(null) }
+    var framing by remember { mutableStateOf<WallpaperLayer?>(null) }
     var attempted by remember { mutableStateOf<WallpaperReviewKey?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember(main.generation, speed.generation) { mutableStateOf(0) }
@@ -93,22 +91,11 @@ internal fun CouiWallpaperCloudEditor(
         return alive.get() && wallpaperCloudWritable(state, frame) && couiWallpaperCanvas(state) == canvas
     }
     fun key() = WallpaperReviewKey(canvas, main.generation, speed.generation)
-    fun editable() = writable && !busy && pending == null && picking == null && current()
-    val enabled = writable && !busy && pending == null && picking == null
+    fun editable() = writable && !busy && pending == null && current()
+    val enabled = writable && !busy && pending == null
     RenderWallpaperLayer(main, mainFrame, WallpaperEditorOutput.CLOUD_JPEG, ::current)
     RenderWallpaperLayer(speed, speedFrame, WallpaperEditorOutput.CLOUD_JPEG, ::current)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val target = picking; picking = null
-        if (target != null && uri != null && editable()) {
-            target.select(uri)
-            if (name.isBlank()) name = context.getString(R.string.cw_name_default)
-        }
-    }
-    fun choose(layer: WallpaperLayerDraft) {
-        if (!editable()) return
-        picking = layer
-        picker.launch(arrayOf("image/*"))
-    }
+    val listState = rememberLazyListState()
     fun snapshot() = WallpaperCloudReview.capture(key(), name, main.image, speed.uri != null, speed.image)
     fun close() {
         if (!alive.getAndSet(false)) return
@@ -116,8 +103,25 @@ internal fun CouiWallpaperCloudEditor(
         val uncertain = busy || message == R.string.cw_upload_unknown
         onExit(if (uncertain) R.string.cw_upload_unknown else 0, "", uncertain)
     }
-    val back = { if (pending != null) pending = null else close() }
+    val back = {
+        when {
+            framing != null -> framing = null
+            pending != null -> pending = null
+            else -> close()
+        }
+    }
     BackHandler(onBack = back)
+
+    framing?.let { layer ->
+        val firstImage = main.uri == null && speed.uri == null
+        WallpaperFramingPage(canvas, main, speed, layer, ::editable, onClose = back, onDone = {
+            if (firstImage && name.isBlank() && (main.uri != null || speed.uri != null)) {
+                name = context.getString(R.string.cw_name_default)
+            }
+            framing = null
+        }, modifier = modifier)
+        return
+    }
 
     fun confirm(review: WallpaperCloudReview<CouiWallpaperUpload.Image>) {
         if (pending !== review || busy) return
@@ -161,9 +165,11 @@ internal fun CouiWallpaperCloudEditor(
     WallpaperCloudEditorLayout(
         canvas = canvas, main = main, speed = speed, name = name, enabled = enabled, busy = busy, message = message,
         submitEnabled = enabled && snapshot() != null && attempted != key(),
-        onNameChange = { name = it.take(80) }, onChooseMain = { choose(main) }, onChooseSpeed = { choose(speed) },
-        onAlignSpeed = { if (editable()) speed.alignFrom(main, mainFrame) },
+        onNameChange = { name = it.take(80) },
+        onChooseMain = { if (editable()) framing = WallpaperLayer.MAIN },
+        onChooseSpeed = { if (editable()) framing = WallpaperLayer.SPEED },
         onSubmit = { if (editable() && attempted != key()) pending = snapshot() }, onBack = back, modifier = modifier,
+        listState = listState,
         overlays = {
             val review = pending
             CouiOverlayDialog(show = review != null, title = stringResource(R.string.cw_upload_confirm_title),
@@ -184,12 +190,10 @@ internal fun WallpaperCloudEditorLayout(
     canvas: WallpaperCanvas, main: WallpaperLayerDraft, speed: WallpaperLayerDraft, name: String,
     enabled: Boolean, busy: Boolean, message: Int, submitEnabled: Boolean,
     onNameChange: (String) -> Unit, onChooseMain: () -> Unit, onChooseSpeed: () -> Unit,
-    onAlignSpeed: () -> Unit, onSubmit: () -> Unit, onBack: () -> Unit,
-    modifier: Modifier = Modifier, overlays: @Composable () -> Unit = {},
+    onSubmit: () -> Unit, onBack: () -> Unit,
+    modifier: Modifier = Modifier, listState: LazyListState = rememberLazyListState(),
+    overlays: @Composable () -> Unit = {},
 ) {
-    val mainFrame = WallpaperFraming(canvas, WallpaperLayer.MAIN, main.edit)
-    val speedFrame = WallpaperFraming(canvas, WallpaperLayer.SPEED, speed.edit)
-    val listState = rememberLazyListState()
     var nameBounds by remember { mutableStateOf<Rect?>(null) }
     var previewTop by remember { mutableStateOf(Float.NaN) }
     val inputClearance = with(LocalDensity.current) { 8.dp.toPx() }
@@ -224,12 +228,8 @@ internal fun WallpaperCloudEditorLayout(
                         }
                     }
                 } }
-                item("main") { WallpaperLayerEditor(main, mainFrame, R.string.cw_pick_main, enabled, onChooseMain) }
-                item("speed") { WallpaperLayerEditor(speed, speedFrame, R.string.cw_pick_speed, enabled, onChooseSpeed) }
-                item("align") { WallpaperEditorCard { item {
-                    ArrowPreference(title = stringResource(R.string.cwp_align_speed), summary = stringResource(R.string.cwp_align_speed_hint),
-                        enabled = enabled && main.image != null, onClick = onAlignSpeed)
-                } } }
+                item("main") { WallpaperLayerEditor(main, R.string.cw_main_area, enabled, onChooseMain) }
+                item("speed") { WallpaperLayerEditor(speed, R.string.cw_speed_area, enabled, onChooseSpeed) }
                 // 操作属于整份草稿，独立置于设置卡片之外；预览始终留在 Scaffold 底栏。
                 item("submit") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
