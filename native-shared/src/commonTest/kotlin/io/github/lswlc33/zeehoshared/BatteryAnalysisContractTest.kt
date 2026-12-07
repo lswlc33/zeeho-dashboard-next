@@ -40,11 +40,18 @@ class BatteryAnalysisContractTest {
         assertEquals(BatteryHealthClassification.NO_DATA, result.healthClassification)
     }
 
-    @Test fun referenceHealthDoesNotBecomePercentageOrFullEnergy() {
-        val result = BatteryAnalysis.fromJson("""{"health":{"classification":"reference","reason":"reference","percent":null,"fullEnergyWh":null,"soh":null}}""")
+    @Test fun referenceHealthUsesRatedCapacityAndKeepsEnergyUnavailable() {
+        val result = BatteryAnalysis.fromJson("""{"health":{"classification":"reference","reason":"reference","percent":42.5,"fullEnergyWh":null,"soh":null}}""")
         assertEquals(BatteryHealthClassification.REFERENCE, result.healthClassification)
-        assertNull(result.healthPercent)
+        assertEquals(42.5, result.healthPercent)
         assertNull(result.health?.batteryNumber("fullEnergyWh"))
         assertNull(result.health?.batteryNumber("soh"))
+    }
+
+    @Test fun noSpecReferenceKeepsHealthUnknown() {
+        val result = BatteryAnalysis.fromJson("""{"health":{"classification":"reference","reason":"no-spec","percent":null},"capacity":{"ah":42}}""")
+        assertEquals(BatteryHealthClassification.REFERENCE, result.healthClassification)
+        assertEquals(42.0, result.capacityAh)
+        assertNull(result.healthPercent)
     }
 }

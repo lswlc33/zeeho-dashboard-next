@@ -945,13 +945,25 @@ window.CAPBOOK=(()=>{const num=v=>v===null||v===undefined||v===''||!Number.isFin
     const estimateEligible = sessions >= policy.minSessions
       && dSocSum >= policy.minTotalDelta && socCoverage >= policy.minSocCoverage
       && spread !== null;
+    const ratedAh = num(nominal?.ah);
+    const rawPercent = ratedAh > 0 ? cap.ah / ratedAh * 100 : null;
+    const boundedPercent = rawPercent === null || !Number.isFinite(rawPercent)
+      ? null : Math.max(0, Math.min(100, rawPercent));
     if (!estimateEligible) {
       const caveats = [];
       if (sessions < policy.minSessions) caveats.push('insufficient-independent-sessions');
       if (dSocSum < policy.minTotalDelta || socCoverage < policy.minSocCoverage) caveats.push('insufficient-total-coverage');
-      return { ...result, reason: 'reference', classification: 'reference', stable: false, confidence: 'low', caveats };
+      if (!(ratedAh > 0)) caveats.push('missing-rated-capacity');
+      return {
+        ...result, percent: boundedPercent,
+        reason: boundedPercent === null ? 'no-spec' : rawPercent > 100 ? 'range' : 'reference',
+        classification: 'reference', stable: false, confidence: 'low', caveats,
+      };
     }
-    if (!(num(nominal?.ah) > 0)) return { ...result, reason: 'no-spec' };
+    if (!(ratedAh > 0)) return {
+      ...result, reason: 'no-spec', classification: 'reference', stable: false,
+      confidence: 'low', caveats: ['missing-rated-capacity'],
+    };
     // 补算只能来自聚合器已校验的有限预算，不能删掉补算标记伪造实测。
     const repaired = num(cap.estimatedMin);
     if (repaired === null || repaired < 0 || repaired > 525600
@@ -961,15 +973,15 @@ window.CAPBOOK=(()=>{const num=v=>v===null||v===undefined||v===''||!Number.isFin
         || !Array.isArray(cap.repairs) || !cap.repairs.length)) {
       return { ...result, reason: 'unverified' };
     }
-    const percent = cap.ah / nominal.ah * 100;
-    if (!Number.isFinite(percent)) return { ...result, reason: 'range' };
+    const percent = boundedPercent;
+    if (percent === null) return { ...result, reason: 'range' };
     // 口径标注：不再拒绝，只降级为「估算值」并在界面说明缺哪条证据。
     const caveats = repaired > 0 ? ["含受限补算"] : [];
     if (cap.source !== 'raw-current') caveats.push('电流来源未标为车机原始值');
     if (cap.measurementSide !== 'battery') caveats.push('电流测量位置未确认');
     if (nominal.configuration === 'model-default-unverified') caveats.push('电池规格用车型默认值');
     return {
-      percent, reason: percent > 100 ? 'range' : 'estimate', classification: 'estimate',
+      percent, reason: rawPercent > 100 ? 'range' : 'estimate', classification: 'estimate',
       stable: cap?.solid === true && caveats.length === 0,
       confidence: caveats.length === 0 ? 'verified' : 'estimated',
       caveats, fullEnergyWh: null,

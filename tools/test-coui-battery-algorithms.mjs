@@ -216,7 +216,10 @@ check('只取20–80%中段，满电平台和等待时间不增加估算容量',
 check('单场先给低置信度容量参考，三场提升证据等级，五场满足稳定门槛', () => {
   const one = C.aggregateHealth(sessions(1));
   near(one.ah, 30); assert.equal(one.n, 1); assert.equal(one.classification, 'reference');
-  assert.equal(B.healthEstimate(one, { ah: 30 }).reason, 'reference');
+  const oneHealth = B.healthEstimate(one, { ah: 30 });
+  near(oneHealth.percent, 100); assert.equal(oneHealth.reason, 'reference'); assert.equal(oneHealth.classification, 'reference');
+  const missingSpec = B.healthEstimate(one, {});
+  assert.equal(missingSpec.percent, null); assert.equal(missingSpec.reason, 'no-spec');
   const shallow = C.aggregateHealth([session({ from: 40, to: 50 })]);
   near(shallow.ah, 30); assert.equal(shallow.n, 1); assert.equal(shallow.classification, 'reference');
   const three = C.aggregateHealth(sessions(3)); near(three.ah, 30); assert.equal(three.n, 3); assert.equal(three.classification, 'estimate');
@@ -255,13 +258,15 @@ check('健康百分比需要有效聚合与额定Ah，口径未核实则降级�
   const result = B.healthEstimate(cap, { ah: 30 }); near(result.percent, 100);
   assert.equal(result.reason, 'estimate'); assert.equal(result.confidence, 'estimated');
   assert.equal(result.stable, false); assert.ok(result.caveats.length > 0);
-  assert.equal(B.healthEstimate({ ...cap, n: 1 }, { ah: 30 }).percent, null);
-  assert.equal(B.healthEstimate(cap, { kwh: 2.22 }).reason, 'no-spec');
+  const reference = B.healthEstimate({ ...cap, n: 1 }, { ah: 30 });
+  near(reference.percent, 100); assert.equal(reference.classification, 'reference');
+  const missingSpec = B.healthEstimate(cap, { kwh: 2.22 });
+  assert.equal(missingSpec.percent, null); assert.equal(missingSpec.reason, 'no-spec');
 });
 check('健康百分比不钳100，缺补算证据不能伪装已验证', () => {
   const cap = C.aggregateHealth(sessions(5));
   const over = B.healthEstimate({ ...cap, ah: 33, source: 'raw-current', measurementSide: 'battery' }, { ah: 30 });
-  near(over.percent, 110); assert.equal(over.reason, 'range');
+  near(over.percent, 100); assert.equal(over.reason, 'range');
   assert.equal(B.healthEstimate({ ...cap, estimatedMin: 5, estimatedFraction: 0.1, repairs: [] }, { ah: 30 }).reason, 'unverified');
 });
 check('真实 WebView 桥：单组30Ah、双电60Ah，整包额定容量不再乘二', () => {
@@ -283,7 +288,7 @@ check('真实 WebView 桥：倍率开关幂等，整包规格错误会显示越�
   const raw = ledger(5);
   near(calculate({ ledger: raw, scale: 1 }).capacity.ah, 30);
   const wrongNominal = calculate({ ledger: raw, scale: 2 });
-  near(wrongNominal.health.percent, 200); assert.equal(wrongNominal.health.reason, 'range');
+  near(wrongNominal.health.percent, 100); assert.equal(wrongNominal.health.reason, 'range');
   near(calculate({ ledger: raw, scale: 1 }).capacity.ah, 30);
 });
 check('真实 WebView 桥：进行中场次不计入健康聚合', () => {

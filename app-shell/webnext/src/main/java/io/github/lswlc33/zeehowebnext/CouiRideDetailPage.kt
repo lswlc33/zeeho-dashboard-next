@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,11 +65,13 @@ import io.github.suqi8.coui.kmp.basic.TooltipMode
 import io.github.suqi8.coui.kmp.basic.rememberTooltipState
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
+import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -247,20 +250,15 @@ fun CouiRideDetailPage(
                                     unit = if (avgSpeed == null) "" else stringResource(R.string.ch_kmh),
                                     modifier = Modifier.weight(1f),
                                 )
-                                TooltipBox(
-                                    state = rememberTooltipState(),
-                                    tooltip = { Tooltip(text = whPerKmUnavailableReason, mode = TooltipMode.Info) },
-                                    enableUserInput = whPerKm == null,
-                                ) {
-                                    RideMetricValue(
-                                        label = stringResource(R.string.rd_trip_energy),
-                                        value = whPerKm?.let { CouiRideEnergyPolicy.compact(it) } ?: stringResource(R.string.ch_no_value),
-                                        unit = if (whPerKm == null) "" else stringResource(R.string.rd_wh_per_km),
-                                        modifier = Modifier.semantics {
-                                            contentDescription = whPerKmUnavailableReason
-                                        }.weight(1f),
-                                    )
-                                }
+                                RideMetricValue(
+                                    label = stringResource(R.string.rd_trip_energy),
+                                    value = whPerKm?.let { CouiRideEnergyPolicy.compact(it) } ?: stringResource(R.string.ch_no_value),
+                                    unit = if (whPerKm == null) "" else stringResource(R.string.rd_wh_per_km),
+                                    modifier = Modifier.semantics {
+                                        contentDescription = whPerKmUnavailableReason
+                                    }.weight(1f),
+                                    tooltip = whPerKmUnavailableReason.takeIf { whPerKm == null },
+                                )
                             }
                         }
                     }
@@ -422,13 +420,31 @@ private fun RideStaticTrackPreview(
 
 /** 原版 ride-primary-grid / ride-secondary-two：2 列指标格，上小标题下大数值 + 单位。 */
 @Composable
-private fun RideMetricValue(label: String, value: String, unit: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+private fun RideMetricValue(label: String, value: String, unit: String, modifier: Modifier = Modifier, tooltip: String? = null) {
+    if (tooltip == null) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+            }
+        }
+    } else {
+        val tooltipState = rememberTooltipState()
+        val scope = rememberCoroutineScope()
+        TooltipBox(state = tooltipState, tooltip = { Tooltip(text = tooltip, mode = TooltipMode.Info) }, enableUserInput = true) {
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                    Icon(COUIIcons.Info, tooltip, Modifier.size(16.dp).clickable { scope.launch { tooltipState.show() } }, tint = COUITheme.colorScheme.labelTertiary)
+                }
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+                }
+            }
         }
     }
 }

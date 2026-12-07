@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Back
+import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
@@ -104,11 +105,15 @@ internal fun couiHealthClassification(row: JSONObject?): String = row?.optString
     ?.takeIf { it == "reference" || it == "estimate" }
     ?: when (row?.optString("reason")) {
         "estimate", "range" -> "estimate"
-        "reference" -> "reference"
+        "reference", "no-spec" -> "reference"
         else -> "no-data"
     }
 
 internal fun couiHealthIsEstimate(row: JSONObject?): Boolean = couiHealthClassification(row) == "estimate"
+
+internal fun couiHealthPercent(row: JSONObject?): Double? = row?.takeIf {
+    couiHealthClassification(it) == "estimate" || couiHealthClassification(it) == "reference"
+}?.let { historyNumber(it.opt("percent"))?.coerceIn(0.0, 100.0) }
 
 @Composable
 internal fun couiHealthExplanation(data: CouiBatteryData): String = when (data.health?.optString("reason")) {
@@ -124,21 +129,15 @@ internal fun couiHealthExplanation(data: CouiBatteryData): String = when (data.h
 @Composable
 internal fun CouiBatteryHealthPair(repository: CouiRepository, state: CouiState) {
     val (data, _) = rememberCouiBatteryData(repository, state)
-    val percent = data.health?.takeIf(::couiHealthIsEstimate)?.let { historyNumber(it.opt("percent")) }
+    val percent = data.health?.let(::couiHealthPercent)
     val ah = data.capacity?.let { historyNumber(it.opt("ah")) }?.takeIf { it > 0.0 }
     val explanation = couiHealthExplanation(data)
-    val capacityExplanation = stringResource(R.string.cb_health_wait)
+    val capacityExplanation = if (data.health?.optString("reason") == "no-spec") stringResource(R.string.cb_health_no_spec) else stringResource(R.string.cb_health_wait)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        TooltipBox(state = rememberTooltipState(), tooltip = { Tooltip(text = explanation, mode = TooltipMode.Info) },
-            enableUserInput = percent == null) {
-            BatteryStat(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—",
-                if (percent != null) "%" else "", Modifier.weight(1f))
-        }
-        TooltipBox(state = rememberTooltipState(), tooltip = { Tooltip(text = capacityExplanation, mode = TooltipMode.Info) },
-            enableUserInput = ah == null) {
-            BatteryStat(stringResource(R.string.cb_capacity), ah?.let { couiHistoryNumber(it, 2) } ?: "—",
-                if (ah != null) "Ah" else "", Modifier.weight(1f))
-        }
+        BatteryStat(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—",
+            if (percent != null) "%" else "", Modifier.weight(1f), tooltip = explanation)
+        BatteryStat(stringResource(R.string.cb_capacity), ah?.let { couiHistoryNumber(it, 2) } ?: "—",
+            if (ah != null) "Ah" else "", Modifier.weight(1f), tooltip = capacityExplanation)
     }
 }
 
@@ -167,11 +166,17 @@ private fun BatteryHealthCard(data: CouiBatteryData) {
 
 @Composable
 internal fun BatteryHealthValues(data: CouiBatteryData) {
-    val percent = data.health?.takeIf(::couiHealthIsEstimate)?.let { historyNumber(it.opt("percent")) }
+    val percent = data.health?.let(::couiHealthPercent)
     val ah = data.capacity?.let { historyNumber(it.opt("ah")) }?.takeIf { it > 0 }
+    val explanation = couiHealthExplanation(data)
+    val capacityExplanation = when {
+        data.health?.optString("reason") == "no-spec" -> stringResource(R.string.cb_health_no_spec)
+        ah == null -> stringResource(R.string.cb_health_wait)
+        else -> stringResource(R.string.cb_health_reference)
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        BatteryStat(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—", if (percent != null) "%" else "", Modifier.weight(1f))
-        BatteryStat(stringResource(R.string.cb_capacity), ah?.let { couiHistoryNumber(it, 2) } ?: "—", if (ah != null) "Ah" else "", Modifier.weight(1f))
+        BatteryStat(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—", if (percent != null) "%" else "", Modifier.weight(1f), tooltip = explanation)
+        BatteryStat(stringResource(R.string.cb_capacity), ah?.let { couiHistoryNumber(it, 2) } ?: "—", if (ah != null) "Ah" else "", Modifier.weight(1f), tooltip = capacityExplanation)
     }
 }
 
@@ -189,13 +194,31 @@ internal fun BatteryHeading(title: String, subtitle: String = "") {
 }
 
 @Composable
-internal fun BatteryStat(label: String, value: String, unit: String = "", modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = COUITheme.textStyles.headlineS, modifier = Modifier.weight(1f, false))
-            if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
+internal fun BatteryStat(label: String, value: String, unit: String = "", modifier: Modifier = Modifier, tooltip: String? = null) {
+    if (tooltip == null) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(value, style = COUITheme.textStyles.headlineS, modifier = Modifier.weight(1f, false))
+                if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
+            }
+        }
+    } else {
+        val tooltipState = rememberTooltipState()
+        val scope = rememberCoroutineScope()
+        TooltipBox(state = tooltipState, tooltip = { Tooltip(text = tooltip, mode = TooltipMode.Info) }, enableUserInput = true) {
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    Icon(COUIIcons.Info, tooltip, Modifier.size(16.dp).clickable { scope.launch { tooltipState.show() } }, tint = COUITheme.colorScheme.labelTertiary)
+                }
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(value, style = COUITheme.textStyles.headlineS, modifier = Modifier.weight(1f, false))
+                    if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                        color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
+                }
+            }
         }
     }
 }

@@ -13,7 +13,10 @@ import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.rememberCouiPullRefresh
 import io.github.lswlc33.zeehoshared.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -96,18 +99,16 @@ private fun batteryHealthExplanation(analysis: BatteryAnalysis): String = when (
 @Composable
 fun BatteryHealthValues(analysis: BatteryAnalysis, modifier: Modifier = Modifier) {
     val explanation = batteryHealthExplanation(analysis)
-    val capacityHint = stringResource(Res.string.bsh_health_wait)
+    val capacityHint = when {
+        analysis.health?.batteryText("reason") == "no-spec" -> stringResource(Res.string.bsh_health_no_spec)
+        analysis.capacityAh == null -> stringResource(Res.string.bsh_health_wait)
+        else -> stringResource(Res.string.bsh_health_reference)
+    }
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        TooltipBox(state = rememberTooltipState(), tooltip = { Tooltip(text = explanation, mode = TooltipMode.Info) },
-            enableUserInput = analysis.healthPercent == null) {
-            BatteryStat(stringResource(Res.string.bsh_health), batteryNumberText(analysis.healthPercent, 1),
-                if (analysis.healthPercent != null) "%" else "", Modifier.weight(1f))
-        }
-        TooltipBox(state = rememberTooltipState(), tooltip = { Tooltip(text = capacityHint, mode = TooltipMode.Info) },
-            enableUserInput = analysis.capacityAh == null) {
-            BatteryStat(stringResource(Res.string.bsh_capacity), batteryNumberText(analysis.capacityAh, 2),
-                if (analysis.capacityAh != null) "Ah" else "", Modifier.weight(1f))
-        }
+        BatteryStat(stringResource(Res.string.bsh_health), batteryNumberText(analysis.healthPercent, 1),
+            if (analysis.healthPercent != null) "%" else "", Modifier.weight(1f), tooltip = explanation)
+        BatteryStat(stringResource(Res.string.bsh_capacity), batteryNumberText(analysis.capacityAh, 2),
+            if (analysis.capacityAh != null) "Ah" else "", Modifier.weight(1f), tooltip = capacityHint)
     }
 }
 
@@ -221,12 +222,29 @@ internal fun BatteryHeading(title: String, subtitle: String = "") {
     if (subtitle.isNotBlank()) Text(subtitle, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
 }
 @Composable
-internal fun BatteryStat(label: String, value: String, unit: String = "", modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = COUITheme.textStyles.headlineS, modifier = Modifier.weight(1f, false))
-            if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
+internal fun BatteryStat(label: String, value: String, unit: String = "", modifier: Modifier = Modifier, tooltip: String? = null) {
+    if (tooltip == null) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(value, style = COUITheme.textStyles.headlineS, modifier = Modifier.weight(1f, false))
+                if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
+            }
+        }
+        return
+    }
+    val tooltipState = rememberTooltipState()
+    val scope = rememberCoroutineScope()
+    TooltipBox(state = tooltipState, tooltip = { Tooltip(text = tooltip, mode = TooltipMode.Info) }, enableUserInput = true) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                Icon(COUIIcons.Info, tooltip, Modifier.size(16.dp).clickable { scope.launch { tooltipState.show() } }, tint = COUITheme.colorScheme.labelTertiary)
+            }
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(value, style = COUITheme.textStyles.headlineS, modifier = Modifier.weight(1f, false))
+                if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
+            }
         }
     }
 }

@@ -13,7 +13,11 @@ assert.match(android, /BatteryHistorySections\(/, 'Android current battery page 
 assert.match(android, /CouiChargeSessionSheet\(/, 'Existing charge details stay available');
 assert.match(android, /CouiBatterySettingsSheet\(/, 'Existing settings stay available');
 const chargeCards = readFileSync(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiChargeCards.kt', import.meta.url), 'utf8');
+const rideDetail = readFileSync(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiRideDetailPage.kt', import.meta.url), 'utf8');
 assert.doesNotMatch(android, /data\.nominal\.optString\("src"\) == "manual"/);
+assert.match(android, /COUIIcons\.Info/);
+assert.match(chargeCards, /tooltip = healthExplanation/);
+assert.match(rideDetail, /COUIIcons\.Info/);
 assert.match(android, /TooltipBox\(/);
 assert.match(chargeCards, /TooltipBox\(/);
 assert.match(sharedPage, /TooltipBox\(/);

@@ -15,6 +15,7 @@
     <string name="crp_previous">按上一完整充后周期估算</string>
     <string name="crp_current">按当前有效耗电窗口估算</string>
     <string name="crp_no_history">软件估算需要有效充电首尾里程和至少 5% 耗电记录。</string>
+    <string name="crp_remaining_unavailable">当前没有可用的 canonical 剩余续航结果。</string>
     <string name="crp_widget_depleted">耗尽</string>
     <string name="crp_widget_reserve">保底</string>
 </resources>

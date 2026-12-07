@@ -637,8 +637,9 @@ internal fun CouiRecentChargeCard(
                     // 旧版 recent-charge-stats 是一个连续两列网格；未知健康仍占本来的两格。
                     val healthLabel = stringResource(R.string.cb_health)
                     val healthExplanation = couiHealthExplanation(data)
+                    val remainingExplanation = stringResource(R.string.crp_remaining_unavailable)
                     val cells = buildList {
-                        val percent = data.health?.takeIf(::couiHealthIsEstimate)?.let { historyNumber(it.opt("percent")) }
+                        val percent = data.health?.let(::couiHealthPercent)
                         val capacity = data.capacity?.let { historyNumber(it.opt("ah")) }
                         add(Triple(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—", if (percent != null) "%" else ""))
                         add(Triple(stringResource(R.string.cb_capacity), capacity?.let { couiHistoryNumber(it, 2) } ?: "—", if (capacity != null) "Ah" else ""))
@@ -658,13 +659,11 @@ internal fun CouiRecentChargeCard(
                     }
                     cells.chunked(2).forEach { pair -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         pair.forEach { (label, value, unit) ->
-                            if (label == healthLabel) {
-                                TooltipBox(state = rememberTooltipState(),
-                                    tooltip = { Tooltip(text = healthExplanation, mode = TooltipMode.Info) },
-                                    enableUserInput = value == "—") {
-                                    BatteryStat(label, value, unit, Modifier.weight(1f))
-                                }
-                            } else BatteryStat(label, value, unit, Modifier.weight(1f))
+                            when {
+                                label == healthLabel -> BatteryStat(label, value, unit, Modifier.weight(1f), tooltip = healthExplanation)
+                                label == stringResource(R.string.cb_remaining) && value == "—" -> BatteryStat(label, value, unit, Modifier.weight(1f), tooltip = remainingExplanation)
+                                else -> BatteryStat(label, value, unit, Modifier.weight(1f))
+                            }
                         }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     } }
