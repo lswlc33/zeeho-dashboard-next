@@ -164,12 +164,24 @@ ${declaration(projection, 'internal fun couiWidgetIdentityMatches(')}
   const resourceKeys = [...new Set([...adapters(home).matchAll(/R\.string\.(\w+)/g)].map(match => match[1]))];
   boundary = boundary.replace('const val coui_no_data=2', 'const val coui_no_data=2;' +
     resourceKeys.map((key, index) => `const val ${key}=${index + 10}`).join(';'));
+  // These Home tests do not exercise range estimation or native telemetry persistence.
+  // Keep those existing repository dependencies as inert, synthetic boundaries.
+  boundary = boundary.replace('fun apply(c:Context,s:CouiState,captured:NativeStore.Session)',
+    'fun apply(c:Context,s:CouiState,captured:NativeStore.Session,trips:List<CouiDischargeTrip> = emptyList())');
+  boundary += '\n' + [
+    'data class CouiDischargeTrip(val endedAt:Long = 0)',
+    'internal data class ReviewRangePreferences(val mode:String = "rated")',
+    'internal object CouiRangeStore { fun read(c:Context,s:NativeStore.Session) = ReviewRangePreferences() }',
+    'internal object CouiDynamicRideHistory { suspend fun load(c:Context,s:CouiState,captured:NativeStore.Session,now:Long,request:suspend (String,Map<String,String>,()->Boolean)->CouiReply):List<CouiDischargeTrip> = emptyList() }',
+  ].join('\n');
   writeFileSync(boundaryPath, boundary);
   const generated = put(temp, 'ReviewHomeAdapters.kt', adapters(home));
   commands[0].args.push(...javaFiles.filter(file => !commands[0].args.includes(file)));
   commands[1].args = commands[1].args.filter(file => !file.endsWith('CouiAccountNameContract.kt'));
   commands[1].args.push(...kotlinFiles, generated, path.join(source, 'CouiNearbyVehicle.kt'),
-    path.join(source, 'CouiNearbyPolicy.kt'), path.join(source, 'CouiPreviewPolicy.kt'), path.join(root, 'test/CouiHomeLifecycleReviewContract.kt'));
+    path.join(source, 'CouiNearbyPolicy.kt'), path.join(source, 'CouiPreviewPolicy.kt'),
+    path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HomePageModel.kt'),
+    path.join(root, 'test/CouiHomeLifecycleReviewContract.kt'));
   commands[2].args[commands[2].args.length - 2] = 'io.github.lswlc33.zeehowebnext.CouiHomeLifecycleReviewContractKt';
   execute(commands[0].command, commands[0].args);
   function compile(input) {

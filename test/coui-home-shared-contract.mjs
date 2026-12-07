@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
+import { cachedJar, compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
+import jsonStubs from './CouiMigrationJsonStubs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const common = 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/';
@@ -42,20 +43,20 @@ for (const token of ['HomeVehicleStatusRow(model', 'platformMedia()', 'HomeVehic
 match(components, /model\.validSoc\?\.let \{ soc ->[\s\S]*?LinearProgressIndicator/, 'Missing SOC must not render a fabricated zero progress');
 match(components, /enabled = model\.canInteract && onPrimaryMetricClick != null/, 'Primary metric respects active/busy/read-only policy');
 match(components, /combinedClickable\(enabled = action\.enabled, onClick = action\.onClick, onLongClick = action\.onLongClick\)/, 'Short/long press keep independent host callbacks');
-match(components, /rideDays\.filter \{ it\.mileageKm\.isFinite\(\) && it\.mileageKm >= 0 \}\.takeLast\(7\)/, 'Ride trend rejects malformed samples and keeps the recent seven');
-assert.doesNotMatch(components, /coerceIn\(0\.08f, 1f\)/, 'Zero-mileage days must remain zero-height');
-match(components, /day\.mileageKm > 0\.0/, 'Ride trend draws a bar only for positive mileage');
-match(androidHome, /mapNotNull \{[\s\S]*?it\.isFinite\(\) && it >= 0[\s\S]*?takeLast\(7\)/, 'Android filters invalid daily mileage before selecting the recent seven');
+match(components, /homeRideBarHeightFraction\(mileage, peak\)/, 'Ride bars scale from the measured daily mileage');
 for (const field of ['todayMileageKm', 'monthMileageKm', 'monthRideMinutes', 'averageSpeed']) {
   match(components, new RegExp('model\\.' + field + '\\b'), 'Ride card renders production ' + field);
 }
 const rideCard = between(components, 'fun HomeRideStatisticsCard(', 'private fun HomeRideTile(');
-for (const [field, unit] of [['todayMileageKm', 'home_shared_unit_km'], ['monthMileageKm', 'home_shared_unit_km'], ['averageSpeed', 'home_shared_unit_kmh']]) {
-  wiringChecks++; assert.ok(rideCard.includes('homeSharedNumber(model.' + field + '), Modifier.weight(1f), unit = stringResource(Res.string.' + unit + ')'), 'Ride measurement keeps its explicit localized unit: ' + field);
-}
+match(rideCard, /homeRideDurationHours\(model\.monthRideMinutes\)/, 'Duration uses the tested decimal-hours formatter');
+match(rideCard, /home_shared_average_speed_kmh/, 'Average-speed unit is part of its label line');
+wiringChecks++; assert.doesNotMatch(rideCard, /unitAfterValue|coerceAtLeast\(1\.0\)/, 'No value-line unit or fabricated 1km chart peak');
+match(rideCard, /heightIn\(min = 40\.dp\)/, 'Plot retains a visible minimum height');
+match(rideCard, /home_shared_ride_day_missing/, 'Missing-day accessibility describes missing data');
+match(rideCard, /home_shared_ride_day_distance/, 'Measured zero is announced as a distance');
 const rideTile = between(components, 'private fun HomeRideTile(', 'private fun homeSharedNumber(');
-wiringChecks++; assert.ok(rideTile.includes(String.raw`Text(if (unit.isNullOrBlank()) label else if (unit.length >= 4) "$label\n$unit" else "$label · $unit"`), 'Ride units stay in the small label with Android compact wrapping');
-match(components, /if \(value == null \|\| !value\.isFinite\(\)\) return "—"/, 'Missing or invalid ride numbers remain unknown beside their unit label');
+wiringChecks++; assert.equal((rideTile.match(/maxLines = 1, softWrap = false, overflow = TextOverflow\.Ellipsis/g) || []).length, 2, 'Both tile lines remain single-line within equally weighted columns');
+wiringChecks++; assert.equal((rideCard.match(/HomeRideTile\([^\n]*Modifier\.weight\(1f\)/g) || []).length, 4, 'Every tile keeps the same column width');
 const hero = between(androidHome, 'HomeDashboardSections(', 'mapPreview = if (locationVisibility.shown');
 match(hero, /model = geometryDashboard, actions = geometryActions/, 'Android Geometry Home uses the same production section tree');
 match(sections, /HomeVehicleHeroCard\(model\.vehicle/, 'Shared section hero delegates to the original common hero');
@@ -108,13 +109,26 @@ match(commonHome, /todayMileageKm = if \(readOnlyPreview\) 18\.6 else ride\?\.nu
 match(commonHome, /monthMileageKm = if \(readOnlyPreview\) 186\.5 else home\?\.number\("rideMileageMonth", "monthMile", "monthKm"\)/, 'Month mileage prefers vehicle_home real field outside UI-only preview');
 match(commonHome, /monthRideMinutes = if \(readOnlyPreview\) 426\.0 else home\?\.number\("ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes"\) \?: ride\?\.number\("ridingTimeMonthUnitMinute"\)/, 'Monthly duration preserves Android real field and fallback');
 match(commonHome, /averageSpeed = if \(readOnlyPreview\) 26\.3 else home\?\.number\("avgVelocityMonth", "avgSpeed"\)/, 'Average speed prefers vehicle_home real field outside UI-only preview');
-match(commonHome, /rideDays = if \(readOnlyPreview\)[\s\S]*?ride\?\.get\("mileages"\)[\s\S]*?toDoubleOrNull\(\)[\s\S]*?it\.isFinite\(\) && it >= 0[\s\S]*?takeLast\(7\)/, 'Trend uses real ride_home mileages array with numeric validation');
+for (const [name, host] of [['Android', androidHome], ['common/iOS', commonHome]]) {
+  for (const token of ['homeRideRequiredMonths(rideToday)', 'homeRideMonthResponseKey(month)', 'rideRecordList']) {
+    wiringChecks++; assert.ok(host.includes(token), name + ' reads the exact months needed by dated slots: ' + token);
+  }
+  wiringChecks++; assert.doesNotMatch(host, /(?:optJSONArray\("mileages"\)|get\("mileages"\))/, name + ' does not attach undated readings to guessed calendar days');
+}
 match(androidHome, /todayKm = homeNumber\(ride, "rideMileageDay"\)/, 'Android daily production key retained');
 match(androidHome, /monthMileageKm = homeNumber\(home, "rideMileageMonth"\)/, 'Android month production key retained');
 match(androidHome, /monthRideMinutes = homeNumber\(home, "ridingTimeMonthUnitMinute"\)/, 'Android duration production key retained');
 match(androidHome, /averageSpeed = homeNumber\(home, "avgVelocityMonth"\)/, 'Android speed production key retained');
-match(androidHome, /optJSONArray\("mileages"\)/, 'Android trend production key retained');
-match(androidHome, /it\.isFinite\(\) && it >= 0[\s\S]*?takeLast\(7\)/, 'Android filters invalid daily mileage before selecting the recent seven');
+const nativeRepository = await read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiRepository.kt');
+for (const token of ['homeRideRequiredMonths(LocalDate.now().toString())', 'callCaptured("ride_month", mapOf("month" to month)', 'homeRideMonthResponseKey(params.second.getValue("month"))', 'tickets[responseKey]', '(responseKey to stored)', 'id.startsWith("ride_month:")']) {
+  wiringChecks++; assert.ok(nativeRepository.includes(token), 'Native month reads and caches keep request month identity: ' + token);
+}
+const sharedRepository = await read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppRepository.kt');
+const sharedTransport = await read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppTransport.kt');
+for (const token of ['homeRideRequiredMonths(today)', 'homeRideMonthResponseKey(month) to request("ride_month"', 'requireCurrent(frame); guard();', 'frame.owner?.token', 'queryOverride["month"]']) {
+  wiringChecks++; assert.ok(sharedRepository.includes(token), 'Common month reads preserve identity and requested month: ' + token);
+}
+match(sharedTransport, /e\("ride_month", "\/v1\.0\/app\/cfmotoserverapp\/myRideInfo", vehicle=true\)/, 'Common month route matches Android');
 const keys = xml => [...xml.matchAll(/<string name="([^"]+)"/g)].map(item => item[1]).sort();
 const english = keys(en);
 assert.ok(english.length >= 20, 'Shared status/readout/ride resources must be present');
@@ -126,6 +140,8 @@ for (const xml of [en, zh]) for (const [key, unit] of [['home_shared_unit_km', '
 for (const key of new Set([...components.matchAll(/Res\.string\.(home_shared_\w+)/g)].map(item => item[1]))) {
   wiringChecks++; assert.ok(english.includes(key), 'Shared Home resource resolves in both languages: ' + key);
 }
+assert.ok(zh.includes('<string name="home_shared_average_speed_kmh">均速km/h</string>'));
+assert.ok(zh.includes('<string name="home_shared_duration_hour">时长·H</string>'));
 console.log('PASS shared Home Android + common/iOS host wiring: ' + wiringChecks + ' source assertions, ' + english.length + ' bilingual keys');
 
 // Recording doubles cover page delegation only; they do not claim Compose rendering acceptance.
@@ -162,10 +178,109 @@ const generated = {
     '}',
   ].join('\n'),
 };
+// Execute the real native JSON adapter as well as the common calendar and format functions.
+generated['NativeHomeRideProjection.kt'] = [
+  'package io.github.lswlc33.zeehowebnext',
+  'import org.json.JSONObject', 'import org.json.JSONArray',
+  'import io.github.lswlc33.zeehocoui.ui.home.HomeRideDay',
+  'import io.github.lswlc33.zeehocoui.ui.home.homeRideDays as sharedHomeRideDays',
+  between(androidHome, '/** Only dated records can populate', '/** 车辆清单自带的车型文案'),
+  'fun runNativeHomeRideProjectionContract() {',
+  '  fun row(date: String, km: Any) = JSONObject().put("date", date).put("rideMileage", km)',
+  '  val previous = JSONObject().put("rideRecordList", JSONArray().put(row("2032.2.29", "10")).put(row("2032.02.26", 0)))',
+  '  val current = JSONObject().put("rideRecordList", JSONArray().put(row("2032-3-3", "20")).put(row("2032.3.1", "5")).put(row("2032-03-03", "8")).put(row("2032-03-02", "NaN")).put(row("2032-02-30", 900)).put(row("2032-03-04", 800)))',
+  '  val days = homeRideDays(listOf(current, previous), "2032-03-03")',
+  '  check(days.map { it.mileageKm } == listOf(0.0, null, null, 10.0, 5.0, null, 20.0)) { "Native JSON mapping preserves cross-month slots, zeroes, duplicate daily totals and malformed gaps" }',
+  '  check(homeRideDays(listOf(JSONObject().put("mileages", JSONArray().put(999))), "2032-03-03").all { it.mileageKm == null }) { "Undated arrays must not manufacture dated observations" }',
+  '  check(homeRideDays(listOf(previous, current), "2032-03-03") == days)',
+  '  println("PASS native Home dated-record projection: cross-month, numeric strings, duplicate days, malformed/future dates and undated input")',
+  '}',
+].join('\n');
+generated['CommonHomeRideRepository.kt'] = [
+  'package io.github.lswlc33.zeehocoui.data',
+  'import kotlinx.coroutines.*', 'import kotlinx.coroutines.flow.MutableStateFlow',
+  'import kotlinx.coroutines.sync.Mutex', 'import kotlinx.coroutines.sync.withLock',
+  'import kotlinx.serialization.json.*', 'import io.github.lswlc33.zeehocoui.ui.home.*',
+  between(sharedTransport, 'public class AppRequest(', '/** No retry, redirect'),
+  'data class AppReply(val ok:Boolean=false,val code:String="",val auth:Boolean=false,val receivedAt:Long=0,val marker:String="")',
+  'data class ReviewAccount(val id:String="synthetic-owner",val token:String="synthetic-token",val userid:String="synthetic-id")',
+  'data class ReviewVehicle(val vin:String="synthetic-vehicle")',
+  'data class ReviewState(val accounts:List<ReviewAccount> = listOf(ReviewAccount()),val responses:Map<String,AppReply> = emptyMap())',
+  'data class ReviewTicket(val ownerAccountId:String)',
+  'fun fail(code:String):Nothing = error(code)',
+  'fun encodePath(value:String) = value',
+  'class HomeRideRepositoryReview(private val transport:AppTransport) {',
+  '  private val mutex=Mutex()',
+  '  private val mutableState=MutableStateFlow(ReviewState())',
+  '  val state get()=mutableState',
+  '  private val verifiedRoutes=mutableSetOf("synthetic-owner")',
+  '  private val settingsRouteState=MutableStateFlow<Set<String>>(emptySet())',
+  '  private val controls=mutableMapOf<String,Pair<ReviewTicket,Frame>>()',
+  '  var refreshSequence=0L; private var homeRideSequence=0L',
+  '  var identityEpoch=0L',
+  '  private val platform=object { fun nowMillis()=0L }',
+  '  private data class Frame(val epoch:Long,val owner:ReviewAccount?=ReviewAccount(),val account:ReviewAccount?=ReviewAccount(),val vehicle:ReviewVehicle?=ReviewVehicle())',
+  '  private suspend fun ensureLoaded() {}',
+  '  private fun frameLocked()=Frame(identityEpoch)',
+  '  private fun requireCurrent(frame:Frame) { if(frame.epoch!=identityEpoch) fail("STALE_RESULT") }',
+  between(sharedRepository, '    /** The Home host supplies its local date;', '    private suspend fun captureMediaFrame('),
+  between(sharedRepository, '    private suspend fun request(', '    /** Shared settings owns its page coroutine;'),
+  '}',
+  'suspend fun runCommonHomeRideRepositoryContract() = coroutineScope {',
+  '  val calls=mutableListOf<AppRequest>()',
+  '  var mode="success"',
+  '  var blocked:CompletableDeferred<Unit>?=null; var release:CompletableDeferred<Unit>?=null',
+  '  val repo=HomeRideRepositoryReview(AppTransport { request ->',
+  '    calls+=request',
+  '    val captured=mode',
+  '    if(captured=="late") { blocked!!.complete(Unit); release!!.await() }',
+  '    AppReply(ok=captured!="failure",marker=captured+":"+request.query.getValue("month"))',
+  '  })',
+  '  repo.refreshHomeRideMonths("2032-03-03")',
+  '  check(calls.map { it.query["month"] }.toSet()==setOf("2032.02","2032.03")) { "Common must request both months across the boundary" }',
+  '  check(calls.all { it.path=="/v1.0/app/cfmotoserverapp/myRideInfo" && it.token=="synthetic-token" && it.query["vinNo"]=="synthetic-vehicle" }) { "Month route uses captured owner and vehicle" }',
+  '  check(repo.state.value.responses[homeRideMonthResponseKey("2032-02")]?.marker=="success:2032.02")',
+  '  check(repo.state.value.responses[homeRideMonthResponseKey("2032-03")]?.marker=="success:2032.03")',
+  '  calls.clear(); repo.refreshHomeRideMonths("2032-03-07")',
+  '  check(calls.size==1 && calls.single().query["month"]=="2032.03") { "No previous-month read once all seven dates fit this month" }',
+  '  check(repo.state.value.responses.keys==setOf(homeRideMonthResponseKey("2032-03")))',
+  '  mode="failure"; repo.refreshHomeRideMonths("2032-03-07")',
+  '  check(repo.state.value.responses.values.single().ok==false) { "Failed month is not treated as measured zero or cached success" }',
+  '  for(boundary in listOf("newer","identity","refresh")) {',
+  '    mode="late"; blocked=CompletableDeferred(); release=CompletableDeferred()',
+  '    val late=async { runCatching { repo.refreshHomeRideMonths("2032-03-07") } }',
+  '    blocked.await(); mode="new"',
+  '    when(boundary) { "identity" -> repo.identityEpoch++; "refresh" -> repo.refreshSequence++ }',
+  '    repo.refreshHomeRideMonths("2032-03-07")',
+  '    release.complete(Unit); check(late.await().isFailure) { "Older request must fail capture guard: "+boundary }',
+  '    check(repo.state.value.responses.values.single().marker=="new:2032.03") { "Late month cannot replace current result: "+boundary }',
+  '  }',
+  '  val count=calls.size; repo.refreshHomeRideMonths("bad-date"); check(calls.size==count)',
+  '  println("PASS common Home repository request methods: cross-month reads, route/owner, failure state, newer request, identity and refresh guards")',
+  '}',
+].join('\n');
+generated['HomeRideCombinedContract.kt'] = [
+  'package io.github.lswlc33.zeehocoui.ui.home.contract',
+  'import io.github.lswlc33.zeehocoui.ui.home.HomeRideFormattingTest',
+  'fun main() = kotlinx.coroutines.runBlocking {',
+  '  io.github.lswlc33.zeehocoui.ui.home.main()',
+  '  val instance = HomeRideFormattingTest()',
+  '  val tests = HomeRideFormattingTest::class.java.declaredMethods.filter { it.getAnnotation(org.junit.Test::class.java) != null }.sortedBy { it.name }',
+  '  check(tests.size == 7) { "All calendar/formatting behavior cases must run" }',
+  '  tests.forEach { it.invoke(instance) }',
+  '  println("PASS shared Home ride behavior: "+tests.size+" synthetic format/calendar/baseline test cases")',
+  '  io.github.lswlc33.zeehowebnext.runNativeHomeRideProjectionContract()',
+  '  io.github.lswlc33.zeehocoui.data.runCommonHomeRideRepositoryContract()',
+  '}',
+].join('\n');
 const contract = compileKotlinOffline({
-  sources: ['HomePageModel.kt', 'HomeSharedPage.kt'].map(file => path.join(root, common, file)).concat(path.join(root, 'test/CouiHomeSharedContract.kt')),
+  sources: ['HomePageModel.kt', 'HomeSharedPage.kt'].map(file => path.join(root, common, file)).concat(
+    path.join(root, 'test/CouiHomeSharedContract.kt'),
+    path.join(root, 'app-shell/composeApp/src/commonTest/kotlin/io/github/lswlc33/zeehocoui/ui/home/HomeRideFormattingTest.kt')),
+  extraClasspath: [cachedJar('org.jetbrains.kotlin', 'kotlin-test', '2.4.20'), cachedJar('org.jetbrains.kotlin', 'kotlin-test-junit', '2.4.20'), cachedJar('junit', 'junit', '4.13.2'), cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-json-jvm'), cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-core-jvm')],
+  javaSources: jsonStubs,
   generated,
-  mainClass: 'io.github.lswlc33.zeehocoui.ui.home.CouiHomeSharedContractKt',
+  mainClass: 'io.github.lswlc33.zeehocoui.ui.home.contract.HomeRideCombinedContractKt',
   prefix: 'coui-home-shared-',
 });
 try { process.stdout.write(contract.run()); } finally { contract.dispose(); }

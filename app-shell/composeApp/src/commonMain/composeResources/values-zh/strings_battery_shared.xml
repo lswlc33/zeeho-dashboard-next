@@ -9,6 +9,7 @@
     <string name="bsh_health">健康度</string>
     <string name="bsh_capacity">预估容量</string>
     <string name="bsh_health_wait">一次有效充电即可形成低置信度容量参考；更多独立记录和更大的电量覆盖范围可提升置信度。</string>
+    <string name="bsh_value_unavailable">当前没有可用的本机电池数据。</string>
     <string name="bsh_health_reference">容量来自充电记录的低置信度参考；需要更多独立场次和整包额定容量才能显示健康度百分比。</string>
     <string name="bsh_health_no_spec">填写整包额定容量（Ah）后，才能对照预估容量并显示健康度百分比。</string>
     <string name="bsh_health_platform">当前平台暂未提供本机容量与健康分析。</string>

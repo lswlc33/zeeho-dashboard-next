@@ -421,30 +421,21 @@ private fun RideStaticTrackPreview(
 /** 原版 ride-primary-grid / ride-secondary-two：2 列指标格，上小标题下大数值 + 单位。 */
 @Composable
 private fun RideMetricValue(label: String, value: String, unit: String, modifier: Modifier = Modifier, tooltip: String? = null) {
-    if (tooltip == null) {
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-            }
-        }
-    } else {
-        val tooltipState = rememberTooltipState()
-        val scope = rememberCoroutineScope()
-        TooltipBox(state = tooltipState, tooltip = { Tooltip(text = tooltip, mode = TooltipMode.Info) }, enableUserInput = true) {
-            Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-                    Icon(COUIIcons.Info, tooltip, Modifier.size(16.dp).clickable { scope.launch { tooltipState.show() } }, tint = COUITheme.colorScheme.labelTertiary)
-                }
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
-                        color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-                }
-            }
+    // Keep the caller's weight on the direct child of its row, including when a value is missing.
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+            maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        if (value.isBlank() || value == "—") {
+            io.github.lswlc33.zeehocoui.ui.MissingValueTooltip(
+                reason = tooltip ?: stringResource(R.string.cb_value_unavailable),
+                textStyle = COUITheme.textStyles.headlineM,
+            )
+        } else Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1, softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+            if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary, maxLines = 1, softWrap = false,
+                modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
         }
     }
 }

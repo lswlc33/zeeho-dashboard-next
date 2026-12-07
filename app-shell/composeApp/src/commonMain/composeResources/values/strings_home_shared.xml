@@ -19,7 +19,11 @@
     <string name="home_shared_today">Today</string>
     <string name="home_shared_this_month">Month</string>
     <string name="home_shared_duration">Duration</string>
+    <string name="home_shared_duration_hour">Duration·H</string>
     <string name="home_shared_average_speed">Avg speed</string>
     <string name="home_shared_unit_km">km</string>
     <string name="home_shared_unit_kmh">km/h</string>
+    <string name="home_shared_average_speed_kmh">Avg speedkm/h</string>
+    <string name="home_shared_ride_day_missing">%1$s, no ride data</string>
+    <string name="home_shared_ride_day_distance">%1$s, %2$s km</string>
 </resources>

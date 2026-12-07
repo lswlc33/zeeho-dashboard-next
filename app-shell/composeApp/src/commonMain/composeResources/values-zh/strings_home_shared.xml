@@ -19,7 +19,11 @@
     <string name="home_shared_today">今日</string>
     <string name="home_shared_this_month">本月</string>
     <string name="home_shared_duration">时长</string>
+    <string name="home_shared_duration_hour">时长·H</string>
     <string name="home_shared_average_speed">均速</string>
     <string name="home_shared_unit_km">km</string>
     <string name="home_shared_unit_kmh">km/h</string>
+    <string name="home_shared_average_speed_kmh">均速km/h</string>
+    <string name="home_shared_ride_day_missing">%1$s，无骑行数据</string>
+    <string name="home_shared_ride_day_distance">%1$s，%2$s km</string>
 </resources>

@@ -64,15 +64,10 @@ internal fun ProfileFirstRunBatteryPair() {
 
 @Composable
 private fun ProfileUnknownBatteryStat(label: String, unit: String, modifier: Modifier = Modifier, value: String = "—") {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = COUITheme.textStyles.headlineS, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false))
-            Text(unit, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-                modifier = Modifier.padding(start = 3.dp, bottom = 2.dp))
-        }
-    }
+    io.github.lswlc33.zeehocoui.battery.BatteryStat(
+        label = label, value = value, unit = unit, modifier = modifier,
+        tooltip = stringResource(Res.string.bsh_health_platform),
+    )
 }
 
 @Composable

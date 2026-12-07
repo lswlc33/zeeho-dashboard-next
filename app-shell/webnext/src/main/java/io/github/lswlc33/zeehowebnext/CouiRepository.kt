@@ -26,6 +26,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.lswlc33.zeehocoui.ui.home.homeRideMonthResponseKey
+import io.github.lswlc33.zeehocoui.ui.home.homeRideRequiredMonths
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -494,13 +496,20 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             if (frame.vehicle != null) addAll(listOf("vehicle_home", "battery_info", "tire_monitor", "ride_home", "vehicle_set_items", "vehicle_set_info"))
             if (frame.account != null) addAll(listOf("user_info", "integral_total", "signin_count", "msg_unread"))
         }
-        coroutineScope { ids.filterNot { id -> id == "user_info" && auth != null &&
-            CouiAccountNamePolicy.sameIdentity(frame.account, auth.account)
-        }.map { id -> async {
-            // 首页同批读取最近车辆通知，避免拔电消息被下一条通知盖过去。
-            val args = if (id == "msg_unread" && frame.vehicle != null) mapOf("pageSize" to "20") else emptyMap()
-            callCaptured(id, args, null, frame, run)
-        } }.awaitAll() }
+        val rideMonths = if (frame.vehicle == null) emptyList() else homeRideRequiredMonths(LocalDate.now().toString())
+        coroutineScope {
+            val reads = ids.filterNot { id -> id == "user_info" && auth != null &&
+                CouiAccountNamePolicy.sameIdentity(frame.account, auth.account)
+            }.map { id -> async {
+                // 首页同批读取最近车辆通知，避免拔电消息被下一条通知盖过去。
+                val args = if (id == "msg_unread" && frame.vehicle != null) mapOf("pageSize" to "20") else emptyMap()
+                callCaptured(id, args, null, frame, run)
+            } }
+            val months = rideMonths.map { month -> async {
+                callCaptured("ride_month", mapOf("month" to month), null, frame, run)
+            } }
+            (reads + months).awaitAll()
+        }
         val nativeProjection = withContext(Dispatchers.IO) {
             mutex.withLock {
                 if (run == refreshEpoch && currentLocked(frame, true)) {
@@ -949,6 +958,9 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             (values["sharePhone"]?.matches(Regex("[0-9]{11}")) != true || values["sharedUserId"].isNullOrBlank() || values["sharedUserId"]!!.length > 128))
             return failure("SHARE_IDENTITY", "取消分享需要原记录的手机号与用户标识")
         val params = try { resolve(endpoint, requestValues, frame) } catch (_: Exception) { return failure("MISSING_PARAMETER", "接口参数缺失或与当前身份不符") }
+        val responseKey = try {
+            if (canonical == "ride_month") homeRideMonthResponseKey(params.second.getValue("month")) else canonical
+        } catch (_: Exception) { return failure("MISSING_PARAMETER", "月份参数无效") }
         val safeBody = try { validateBody(canonical, body, frame, tireSetting) } catch (_: Exception) { return failure("BODY_IDENTITY", "请求体车辆／账号身份与捕获身份不符") }
         val stamp = mutex.withLock {
             if (!currentLocked(frame, vehicleRequest) || run != null && run != refreshEpoch || isMessageCurrent?.invoke() == false) return stale()
@@ -964,7 +976,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                 return failure("ROUTE_UNAVAILABLE", "请先刷新并成功核验车辆列表，再执行车辆操作")
             }
             sequence += 1
-            tickets[canonical] = sequence
+            tickets[responseKey] = sequence
             sequence
         }
         val reply = request(endpoint.copy(path = params.first), params.second, token, safeBody, frame, vehicleRequest, run, isMessageCurrent).let { result ->
@@ -1002,8 +1014,8 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
                     syncNativeLocked()
                 }
             }
-            if (tickets[canonical] == stamp) {
-                val responses = mutableState.value.responses + (canonical to stored) + when (canonical) {
+            if (tickets[responseKey] == stamp) {
+                val responses = mutableState.value.responses + (responseKey to stored) + when (canonical) {
                     "vehicle_set_items" -> mapOf("set_items" to reply)
                     "vehicle_set_info" -> mapOf("set_info" to reply)
                     else -> emptyMap()
@@ -1343,7 +1355,7 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             else -> n in 0..1
         }
     }
-    private fun isVehicle(id: String): Boolean = id in VEHICLE_ENDPOINTS || id == "set_items" || id == "set_info"
+    private fun isVehicle(id: String): Boolean = id.startsWith("ride_month:") || id in VEHICLE_ENDPOINTS || id == "set_items" || id == "set_info"
     private fun failure(code: String, message: String, auth: Boolean = false) = CouiReply(code = code, message = message, auth = auth)
     private fun stale() = failure("STALE", "账号或车辆已切换，已丢弃旧响应；操作可能已送达，不会自动重发")
 

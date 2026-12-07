@@ -1,6 +1,8 @@
 package io.github.lswlc33.zeehocoui.data
 
 import io.github.lswlc33.zeehocoui.vehicle.settings.*
+import io.github.lswlc33.zeehocoui.ui.home.homeRideMonthResponseKey
+import io.github.lswlc33.zeehocoui.ui.home.homeRideRequiredMonths
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -18,6 +20,7 @@ public class AppRepository(
     private var initialized = false
     private var storageBroken = false
     private var refreshSequence = 0L
+    private var homeRideSequence = 0L
     private val verifiedRoutes = mutableSetOf<String>()
     private val imports = mutableMapOf<String, PendingImport>()
     private val controls = mutableMapOf<String, Pair<AppControlTicket, Frame>>()
@@ -299,6 +302,27 @@ public class AppRepository(
         }
     }
 
+    /** The Home host supplies its local date; only the months intersecting those seven days are read. */
+    public suspend fun refreshHomeRideMonths(today: String) {
+        val months = homeRideRequiredMonths(today)
+        if (months.isEmpty()) return
+        ensureLoaded()
+        val (frame, serial, rideSerial) = mutex.withLock {
+            val frame = frameLocked()
+            if (frame.vehicle == null || frame.owner?.id !in verifiedRoutes) return
+            Triple(frame, refreshSequence, ++homeRideSequence)
+        }
+        fun guard() { if (serial != refreshSequence || rideSerial != homeRideSequence) fail("STALE_RESULT") }
+        val replies = coroutineScope { months.map { month -> async {
+            homeRideMonthResponseKey(month) to request("ride_month", frame.owner?.token ?: fail("NO_ACCOUNT"), frame,
+                guard = ::guard, queryOverride = mapOf("month" to month.replace('-', '.')))
+        } }.awaitAll().toMap() }
+        mutex.withLock {
+            requireCurrent(frame); guard(); currentCoroutineContext().ensureActive()
+            mutableState.value = state.value.copy(responses = state.value.responses.filterKeys { !it.startsWith("ride_month:") } + replies)
+        }
+    }
+
     private suspend fun captureMediaFrame(isCurrent: (() -> Boolean)?): Frame = mutex.withLock {
         if (isCurrent != null && !isCurrent()) fail("STALE_RESULT")
         val f=frameLocked()
@@ -447,6 +471,8 @@ public class AppRepository(
         val path=endpoint.path.replace("{vin}",f.vehicle?.vin.orEmpty()).replace("{uid}",encodePath(f.account?.userid.orEmpty()))
         val query=when (id) {
             "ride_home", "ota_records" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            "ride_month" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")),
+                "month" to (queryOverride["month"] ?: fail("MONTH_REQUIRED")))
             "vehicle_set_items" -> mapOf("homepageInvoke" to "1", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
             "custom_audio_list" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")),
                 "settingFlag" to queryOverride["settingFlag"].orEmpty().ifEmpty { "1" },

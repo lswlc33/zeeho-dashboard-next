@@ -96,6 +96,7 @@ import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
 import java.util.Locale
+import io.github.lswlc33.zeehocoui.ui.home.homeRideDays as sharedHomeRideDays
 import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import androidx.compose.foundation.background
@@ -185,6 +186,10 @@ fun CouiHomePage(
     val home = preview?.home ?: homeReply?.obj() ?: JSONObject()
     val battery = preview?.battery ?: state.responses["battery_info"]?.takeIf { it.ok }?.obj() ?: JSONObject()
     val ride = preview?.ride ?: state.responses["ride_home"]?.takeIf { it.ok }?.obj() ?: JSONObject()
+    val rideToday = java.time.LocalDate.now().toString()
+    val rideMonths = homeRideRequiredMonths(rideToday).mapNotNull { month ->
+        state.responses[homeRideMonthResponseKey(month)]?.takeIf { it.ok }?.obj()
+    }
     val vehicle = preview?.vehicle ?: state.vehicle
     val account = state.account
     val owner = state.accounts.firstOrNull { it.id == vehicle?.ownerAccountId }
@@ -486,7 +491,7 @@ fun CouiHomePage(
             monthRideMinutes = homeNumber(home, "ridingTimeMonthUnitMinute") ?: homeNumber(home, "monthMinutes", "rideMinutes")
                 ?: homeNumber(ride, "ridingTimeMonthUnitMinute"),
             averageSpeed = homeNumber(home, "avgVelocityMonth") ?: homeNumber(home, "avgSpeed"),
-            rideDays = homeRideDays(ride).map { HomeRideDay(it.first, it.second) },
+            rideDays = homeRideDays(rideMonths, rideToday),
         ),
         vehicleName = vehicleName, hideSeatStatus = seatVisibility.hidesStatus, hideSeatAction = seatVisibility.hidesOpenAction,
         anomalyLabel = if (anomalyItems.isNotEmpty() && preview == null) stringResource(R.string.chf_anomaly_status) else null,
@@ -1027,7 +1032,7 @@ fun CouiHomePage(
                         }
                         HomeRideCard(
                             todayKm = todayKm, monthKm = totalKm, monthMinutes = lastMinutes, avgSpeed = null,
-                            days = emptyList(), modifier = Modifier.weight(1f), onClick = { onOpen("ride") },
+                            days = homeRideDays(rideMonths, rideToday), modifier = Modifier.weight(1f), onClick = { onOpen("ride") },
                         )
                     }
                 }
@@ -1518,14 +1523,14 @@ private fun HomeRideCard(
     monthKm: Double?,
     monthMinutes: Double?,
     avgSpeed: Double?,
-    days: List<Pair<String, Double>> = emptyList(),
+    days: List<HomeRideDay> = emptyList(),
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)?,
 ) {
     HomeRideStatisticsCard(
         model = HomePageModel(todayMileageKm = todayKm, monthMileageKm = monthKm,
             monthRideMinutes = monthMinutes, averageSpeed = avgSpeed,
-            rideDays = days.map { HomeRideDay(it.first, it.second) }),
+            rideDays = days),
         modifier = modifier,
         onClick = onClick,
         headingIcon = CouiMaterialSymbols.ConversionPath,
@@ -1627,27 +1632,21 @@ internal fun homeDurationShort(minutes: Double): String {
 }
 
 
-/**
- * 最近 7 天里程柱：milages[] 在 ride_home（ride_month 只有 rideRecordList，没有按日数组）。
- * 取最后 7 个，label 用 MM/dd。
- */
-private fun homeRideDays(ride: org.json.JSONObject): List<Pair<String, Double>> {
-    val raw = ride.optJSONArray("mileages") ?: return emptyList()
-    val values = (0 until raw.length()).mapNotNull { index ->
-        val value = when (val v = raw.opt(index)) {
-            is Number -> v.toDouble()
-            is String -> v.trim().toDoubleOrNull()
-            else -> null
+/** Only dated records can populate calendar slots; legacy mileages have no reliable date anchor. */
+private fun homeRideDays(months: List<JSONObject>, today: String): List<HomeRideDay> {
+    val samples = months.flatMap { month ->
+        val rows = month.optJSONArray("rideRecordList") ?: return@flatMap emptyList()
+        (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val km = when (val value = row.opt("rideMileage")) {
+                is Number -> value.toDouble()
+                is String -> value.trim().toDoubleOrNull()
+                else -> null
+            }
+            HomeRideDay(row.optString("date"), km)
         }
-        value?.takeIf { it.isFinite() && it >= 0.0 }
     }
-    if (values.isEmpty()) return emptyList()
-    val tail = values.takeLast(7)
-    val today = java.time.LocalDate.now()
-    return tail.mapIndexed { index, km ->
-        val date = today.minusDays((tail.size - 1 - index).toLong())
-        java.time.format.DateTimeFormatter.ofPattern("d").format(date) to km
-    }
+    return sharedHomeRideDays(samples, today)
 }
 
 /** 车辆清单自带的车型文案：真实字段是 vehicleType / typeName / type，缺了返回空串。 */

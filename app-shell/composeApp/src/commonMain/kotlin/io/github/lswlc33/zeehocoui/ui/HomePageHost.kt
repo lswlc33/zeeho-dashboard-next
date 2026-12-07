@@ -55,6 +55,20 @@ internal fun HomePage(
     val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
     val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj()
     val ride = state.responses["ride_home"]?.takeIf { it.ok }?.obj()
+    val rideToday = formatHomeLocalDateTime(Clock.System.now().toEpochMilliseconds(), "yyyy-MM-dd")
+    LaunchedEffect(state.accountEpoch, state.vehicleEpoch, state.updatedAt, rideToday) {
+        if (!readOnlyPreview && state.vehicle != null && state.updatedAt > 0) {
+            try { repository.refreshHomeRideMonths(rideToday) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Unavailable months remain missing, never fabricated zeroes. */ }
+        }
+    }
+    val rideSamples = homeRideRequiredMonths(rideToday).flatMap { month ->
+        val rows = state.responses[homeRideMonthResponseKey(month)]?.takeIf { it.ok }?.obj()?.get("rideRecordList") as? JsonArray
+        rows.orEmpty().filterIsInstance<JsonObject>().map { row ->
+            HomeRideDay(row.text("date"), row.number("rideMileage"))
+        }
+    }
     val display = if (readOnlyPreview) firstRunPreviewDisplay() else homeVehicleDisplay(state)
     val voltage = if (readOnlyPreview) 71.6 else battery?.number("voltage", "bmsVoltage")?.takeIf { it > 0 }
         ?: home?.number("voltage", "bmsVoltage")?.takeIf { it > 0 } ?: display.voltage
@@ -80,10 +94,9 @@ internal fun HomePage(
         monthMileageKm = if (readOnlyPreview) 186.5 else home?.number("rideMileageMonth", "monthMile", "monthKm"),
         monthRideMinutes = if (readOnlyPreview) 426.0 else home?.number("ridingTimeMonthUnitMinute", "monthMinutes", "rideMinutes") ?: ride?.number("ridingTimeMonthUnitMinute"),
         averageSpeed = if (readOnlyPreview) 26.3 else home?.number("avgVelocityMonth", "avgSpeed"),
-        rideDays = if (readOnlyPreview) listOf(4, 9, 7, 0, 11, 14, 19).map { HomeRideDay("", it.toDouble()) }
-        else (ride?.get("mileages") as? JsonArray)?.mapNotNull { item ->
-            (item as? JsonPrimitive)?.content?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }?.let { HomeRideDay("", it) }
-        }?.takeLast(7).orEmpty(),
+        rideDays = if (readOnlyPreview) homeRideDays(emptyList(), rideToday).mapIndexed { index, day ->
+            day.copy(mileageKm = listOf(4, 9, 7, 0, 11, 14, 19)[index].toDouble())
+        } else homeRideDays(rideSamples, rideToday),
     )
     fun tire(position: Int): HomeTireReading? {
         if (readOnlyPreview) return if (position == 1) HomeTireReading(2.3, 25.0) else HomeTireReading(2.5, 26.0)

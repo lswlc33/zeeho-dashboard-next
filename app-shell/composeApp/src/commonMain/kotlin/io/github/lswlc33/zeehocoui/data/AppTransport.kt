@@ -37,6 +37,7 @@ internal object AppEndpoints {
         e("custom_audio_delete", "/v1.0/app/cfmotoserverapp/vehicleSet/customAudio/del", "POST", true),
         e("charge_power_options", "/v1.0/app/cfmotoserverapp/vehicleSet/chargePower/options", vehicle=true),
         e("ride_home", "/v1.0/app/cfmotoserverapp/homeRideInfo", vehicle=true),
+        e("ride_month", "/v1.0/app/cfmotoserverapp/myRideInfo", vehicle=true),
         e("ota_records", "/v1.0/app/cfmotoserverapp/otaRecord", vehicle=true),
         e("vcu_lock_status", "/v1.0/app/cfmotoserverapp/vehicleSet/vcuLockStatus/{vin}", vehicle=true),
         e("car_cmd", "/v1.0/app/cfmotoserverapp/dbpoint/send", "POST", true),

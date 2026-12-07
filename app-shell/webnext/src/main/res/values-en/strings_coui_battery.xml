@@ -12,6 +12,7 @@
     <string name="cb_health">Health</string>
     <string name="cb_capacity">Estimated capacity</string>
     <string name="cb_health_wait">A valid charging session can provide a low-confidence capacity reference. More independent sessions and wider charge coverage improve confidence.</string>
+    <string name="cb_value_unavailable">No usable local battery data is available.</string>
     <string name="cb_history">Battery history</string>
     <string name="cb_24h">24 hours</string>
     <string name="cb_3d">3 days</string>
