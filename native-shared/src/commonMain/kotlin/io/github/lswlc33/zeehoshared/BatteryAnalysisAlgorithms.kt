@@ -54,7 +54,7 @@ append("""window.CHG=(()=>{const MAX_PTS=600,MAX_RECORD_GAP_MS=300000;const num=
    * 中段/跳变阈值仅用于保守筛选，不能换算成「误差只有百分之几」。
    */
   const healthBase = () => ({ version: HEALTH_VERSION, repairVersion: REPAIR_VERSION,
-    kind: 'charge-capacity-reference', cap: null, kwh: null, soh: null, usable: false, why: 'nodata' });
+    kind: 'charge-capacity-reference', classification: 'no-data', cap: null, kwh: null, soh: null, fullEnergyWh: null, usable: false, why: 'nodata' });
   const temperatureBand = t => t === null ? 'unknown' : t < 10 ? 'cold' : t > 40 ? 'hot' : 'moderate';
   function healthPoint(p, index) {
     const modern = p?.sampleVersion === HEALTH_VERSION, raw = num(p?.rawA);
@@ -390,7 +390,7 @@ append(""" const first = win[0], last = win.at(-1), dSoc = last.soc - first.soc;
     const upperAh = observedAh + repairs.reduce((s, r) => s + r.upperAh, 0);
     const temps = win.map(p => p.temp).filter(t => t !== null);
     const usable = dSoc >= HEALTH_POLICY.minDelta && spanMin >= HEALTH_POLICY.minMinutes && chargedAh > 0;
-    return { ...healthBase(), usable, why: usable ? 'ok' : 'soc-small', ah: chargedAh / (dSoc / 100),
+    return { ...healthBase(), classification: usable ? 'reference' : 'no-data', usable, why: usable ? 'ok' : 'soc-small', ah: chargedAh / (dSoc / 100),
       observedAh, estimatedAh, chargedAh, observedMin, estimatedMin, spanMin, spanCov: observedMin / spanMin,
       estimatedFraction: estimatedMin / spanMin, estimatedAhFraction: estimatedAh / chargedAh,
       lowerAh, upperAh, ahLower: lowerAh / (dSoc / 100), ahUpper: upperAh / (dSoc / 100), repairs,
@@ -494,7 +494,9 @@ append("""| 'soc-small', blocks, caveats: [...anomalies] };
   /** 存储元数据也必须归一化并自洽，字符串/伪枚举不能绕过数量门槛。 */
   function normalizeHealth(h) {
     if (!h || h.version !== HEALTH_VERSION || h.kind !== 'charge-capacity-reference' || h.usable !== true) return null;
-    const out = { ...h };
+    const classification = h.classification === undefined ? 'reference' : h.classification;
+    if (!['reference', 'estimate'].includes(classification)) return null;
+    const out = { ...h, classification };
     const keys = ['ah', 'dSoc', 'spanMin', 'spanCov', 's0', 's1', 'from', 'to', 'chargedAh', 'tempMin', 'tempMax'];
     for (const k of keys) out[k] = num(h[k]);
     if (!(out.ah > 0 && out.dSoc >= HEALTH_POLICY.minDelta && out.spanMin >= HEALTH_POLICY.minMinutes
@@ -590,6 +592,7 @@ append(""")
     }
     const results = [];
     for (const rows of groups.values()) {
+      // 聚合器的最小独立证据门槛保持不变；低证据不会成为容量结果。
       if (rows.length < HEALTH_POLICY.minSessions) continue;
       const center = median(rows.map(r => r.h.ah));
       const mad = median(rows.map(r => Math.abs(r.h.ah - center)));
@@ -600,22 +603,28 @@ append(""")
       const ranges = kept.flatMap(r => r.h.ranges).sort((a, b) => a[0] - b[0]);
       let coverage = 0, end = -Infinity;
       for (const [start, stop] of ranges) { coverage += Math.max(0, stop - Math.max(start, end)); end = Math.max(end, stop); }
-      if (kept.length < HEALTH_POLICY.minSessions || dSocSum < HEALTH_POLICY.minTotalDelta
-        || coverage < HEALTH_POLICY.minSocCoverage) continue;
+      // 保留达到独立场次数的低覆盖结果作为 reference；严格覆盖门槛只决定能否给出 estimate。
+      // 多场若仍只重复同一窄 SOC 窗口，不能把重复次数当成覆盖证据。
+      const unionSpan = ranges.length ? end - ranges[0][0] : 0;
+      if (coverage < HEALTH_POLICY.minSocCoverage && unionSpan < HEALTH_POLICY.minSocCoverage) continue;
+      if (kept.length < HEALTH_POLICY.minSessions) continue;
+      const estimateEligible = kept.length >= HEALTH_POLICY.minSessions
+        && dSocSum >= HEALTH_POLICY.minTotalDelta && coverage >= HEALTH_POLICY.minSocCoverage;
       const ah = median(kept.map(r => r.h.ah));
       const spread = Math.sqrt(kept.reduce((sum, r) => sum + (r.h.ah - ah) ** 2, 0) / kept.length) / ah;
       const source = kept[0].h.source, temperature = kept[0].h.temperature;
       const sum = key => kept.reduce((s, r) => s + r.h[key], 0);
       const estimatedAh = sum('estimatedAh'), estimatedMin = sum('estimatedMin');
       results.push({ version: HEALTH_VERSION, repairVersion: REPAIR_VERSION,
-        kind: 'charge-capacity-reference', ah: Math.round(ah * 100) / 100,
+        kind: 'charge-capacity-reference', classification: estimateEligible ? 'estimate' : 'reference',
+        ah: Math.round(ah * 100) / 100,
         observedAh: sum('observedAh'), estimatedAh, chargedAh: sum('chargedAh'),
         observedMin: sum('observedMin'), estimatedMin,
         estimatedFraction: estimatedMin / sum('spanMin'), estimatedAhFraction: estimatedAh / sum('chargedAh'),
         lowerAh: sum('lowerAh'), upperAh: sum('upperAh'),
         ahLower: median(kept.map(r => r.h.ahLower)), ahUpper: median(kept.map(r => r.h.ahUpper)),
         repairs: kept.flatMap(r => r.h.repairs), boundKind: 'local-trend-envelope-not-confidence',
-        kwh: null, cap: null, soh: null, n: kept.length, sessions: kept.length, dSocSum,
+        kwh: null, cap: null, soh: null, fullEnergyWh: null, n: kept.length, sessions: kept.length, dSocSum,
         socCoverage: coverage, spread, theoRel: null, source, temperature,
         rejected: rows.length - kept.length, measurementSide: 'unknown',
         solid: kept.length >= HEALTH_POLICY.stableSessions && spread <= 0.08 && temperature === 'moderate'
@@ -922,14 +931,28 @@ append("""ints: dynamicPoints.length,
 
 window.CAPBOOK=(()=>{const num=v=>v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);
   function healthEstimate(cap, nominal) {
-    const result = { percent: null, reason: 'no-data', stable: cap?.solid === true,
-      confidence: null, caveats: [] };
+    const result = { percent: null, reason: 'no-data', classification: 'no-data', stable: cap?.solid === true,
+      confidence: null, caveats: [], fullEnergyWh: null };
     if (cap?.version !== window.CHG?.HEALTH_VERSION || cap?.kind !== 'charge-capacity-reference'
       || !(num(cap.ah) > 0)) return result;
     const policy = window.CHG?.HEALTH_POLICY;
-    if (!policy || !Number.isInteger(num(cap.n)) || num(cap.n) < policy.minSessions
-      || !(num(cap.dSocSum) >= policy.minTotalDelta && num(cap.socCoverage) >= policy.minSocCoverage)
-      || num(cap.spread) === null || num(cap.spread) < 0) return result;
+    const sessions = num(cap.n ?? cap.sessions);
+    const dSocSum = num(cap.dSocSum ?? cap.dSoc);
+    const socCoverage = num(cap.socCoverage ?? cap.dSoc);
+    const spread = num(cap.spread);
+    // 证据不足时仍返回 reference 供解释性展示；只有 estimate 分支才使用独立场次、总涨幅和覆盖门槛。
+    if (!policy || !Number.isInteger(sessions) || sessions < 1
+      || dSocSum === null || dSocSum < 0 || socCoverage === null || socCoverage < 0
+      || spread === null || spread < 0) return result;
+    const estimateEligible = sessions >= policy.minSessions
+      && dSocSum >= policy.minTotalDelta && socCoverage >= policy.minSocCoverage
+      && spread !== null;
+    if (!estimateEligible) {
+      const caveats = [];
+      if (sessions < policy.minSessions) caveats.push('insufficient-independent-sessions');
+      if (dSocSum < policy.minTotalDelta || socCoverage < policy.minSocCoverage) caveats.push('insufficient-total-coverage');
+      return { ...result, reason: 'reference', classification: 'reference', stable: false, confidence: 'low', caveats };
+    }
     if (!(num(nominal?.ah) > 0)) return { ...result, reason: 'no-spec' };
     // 补算只能来自聚合器已校验的有限预算，不能删掉补算标记伪造实测。
     const repaired = num(cap.estimatedMin);
@@ -948,10 +971,10 @@ window.CAPBOOK=(()=>{const num=v=>v===null||v===undefined||v===''||!Number.isFin
     if (cap.measurementSide !== 'battery') caveats.push('电流测量位置未确认');
     if (nominal.configuration === 'model-default-unverified') caveats.push('电池规格用车型默认值');
     return {
-      percent, reason: percent > 100 ? 'range' : 'estimate',
+      percent, reason: percent > 100 ? 'range' : 'estimate', classification: 'estimate',
       stable: cap?.solid === true && caveats.length === 0,
       confidence: caveats.length === 0 ? 'verified' : 'estimated',
-      caveats,
+      caveats, fullEnergyWh: null,
     };
   }
 

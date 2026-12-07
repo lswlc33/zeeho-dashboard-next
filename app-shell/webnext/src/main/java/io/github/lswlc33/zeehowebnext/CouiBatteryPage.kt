@@ -99,11 +99,22 @@ internal fun CouiBatteryData.sharedBatteryAnalysis(): BatteryAnalysis {
             session.socStart?.toDouble(), session.socEnd?.toDouble(), session.minutes, session.hidden, session.truncated) })
 }
 
+/** 健康百分比只接受结构化 estimate；旧缓存没有 classification 时兼容 reason。 */
+internal fun couiHealthClassification(row: JSONObject?): String = row?.optString("classification")
+    ?.takeIf { it == "reference" || it == "estimate" }
+    ?: when (row?.optString("reason")) {
+        "estimate", "range" -> "estimate"
+        "reference" -> "reference"
+        else -> "no-data"
+    }
+
+internal fun couiHealthIsEstimate(row: JSONObject?): Boolean = couiHealthClassification(row) == "estimate"
+
 /** “我的”摘要只在两项都有可靠结果时成对出现，不拿实时 SOC 当容量。 */
 @Composable
 internal fun CouiBatteryHealthPair(repository: CouiRepository, state: CouiState) {
     val (data, _) = rememberCouiBatteryData(repository, state)
-    val percent = data.health?.takeIf { it.optString("reason") == "estimate" }?.let { historyNumber(it.opt("percent")) }
+    val percent = data.health?.takeIf(::couiHealthIsEstimate)?.let { historyNumber(it.opt("percent")) }
     val ah = data.capacity?.let { historyNumber(it.opt("ah")) }
     if (data.nominal.optString("src") == "manual" && percent != null && ah != null) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -116,7 +127,7 @@ internal fun CouiBatteryHealthPair(repository: CouiRepository, state: CouiState)
 @Composable
 internal fun CouiBatteryHealthSummary(repository: CouiRepository, state: CouiState, modifier: Modifier = Modifier, showUnavailable: Boolean = false) {
     val (data, _) = rememberCouiBatteryData(repository, state)
-    if (showUnavailable || data.capacity != null && data.health?.optString("reason") == "estimate") {
+    if (showUnavailable || data.capacity != null && couiHealthClassification(data.health) != "no-data") {
         Column(modifier) { BatteryHealthValues(data) }
     }
 }
@@ -124,7 +135,12 @@ internal fun CouiBatteryHealthSummary(repository: CouiRepository, state: CouiSta
 @Composable
 private fun BatteryHealthCard(data: CouiBatteryData) {
     BatteryCard {
-        BatteryHeading(stringResource(R.string.cb_health_title), stringResource(R.string.cb_health_note))
+        val note = when (couiHealthClassification(data.health)) {
+            "estimate" -> stringResource(R.string.cb_health_note)
+            "reference" -> stringResource(R.string.cb_health_reference)
+            else -> stringResource(R.string.cb_health_unavailable)
+        }
+        BatteryHeading(stringResource(R.string.cb_health_title), note)
         BatteryHealthValues(data)
         if (data.capacity == null) Text(stringResource(R.string.cb_health_wait), style = COUITheme.textStyles.bodyS,
             color = COUITheme.colorScheme.labelSecondary)
@@ -133,7 +149,7 @@ private fun BatteryHealthCard(data: CouiBatteryData) {
 
 @Composable
 internal fun BatteryHealthValues(data: CouiBatteryData) {
-    val percent = data.health?.takeIf { it.optString("reason") == "estimate" }?.let { historyNumber(it.opt("percent")) }
+    val percent = data.health?.takeIf(::couiHealthIsEstimate)?.let { historyNumber(it.opt("percent")) }
     val ah = data.capacity?.let { historyNumber(it.opt("ah")) }?.takeIf { it > 0 }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         BatteryStat(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—", if (percent != null) "%" else "", Modifier.weight(1f))

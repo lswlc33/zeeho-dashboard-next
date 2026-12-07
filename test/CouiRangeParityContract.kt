@@ -70,11 +70,11 @@ fun main(args: Array<String>) {
         eq(CouiRangePolicy.display(custom, low, 123.0, result).low, soc > 0, "保底 $soc")
         eq(CouiRangePolicy.display(default, low, 123.0, result).low, false, "默认不二次扣底电 $soc")
     }
-    eq(CouiRangePolicy.widgetRemaining(null, 8.0, 90.0), 68.0, "widget5%回退")
-    eq(CouiRangePolicy.widgetRemaining(0.0, 8.0, 90.0), 0.0, "显式零不回填")
-    eq(CouiRangePolicy.widgetRemaining(null, 8.0, 5.0), 0.0, "保底不为负")
+    eq(CouiRangePolicy.widgetRemaining(null, 8.0, 90.0), null, "无canonical不回退")
+    eq(CouiRangePolicy.widgetRemaining(0.0, 8.0, 90.0), 0.0, "显式零保留")
+    eq(CouiRangePolicy.widgetRemaining(null, 8.0, 5.0), null, "保底无canonical仍未知")
     eq(CouiRangePolicy.widgetRemaining(null, null, 90.0), null, "无基准未知")
-    eq(CouiRangePolicy.widgetRemaining(null, 300.0, 100.0), null, "超上限拒绝")
+    eq(CouiRangePolicy.widgetRemaining(null, 300.0, 100.0), null, "per10不生成续航")
     eq(CouiRangePolicy.preferences("custom", Double.NaN).fullKm, null, "拒绝NaN")
     eq(CouiRangePolicy.preferences("custom", 2001.0).fullKm, null, "拒绝超上限自定义")
 
@@ -188,20 +188,25 @@ fun main(args: Array<String>) {
     val inputs = JSONObject()
     CouiRangeStore.attachStatusInputs(inputs, state.responses.getValue("vehicle_home").obj(),
         state.responses.getValue("battery_info").obj().put("hmiRidableMile", 33))
-    val status = NativeStore.Status("VIN-A", now, now, remaining = 666.0,
-        homeRangeInputs = inputs.optString("homeRangeInputs"), batteryRangeInputs = inputs.optString("batteryRangeInputs"))
+    val trips = listOf(CouiDischargeTrip(now - 3_600_000, now - 1_800_000, 40.0, 50.0))
+    val dynamicState = state.copy(dischargeTrips = trips)
     for ((prefs, expected) in listOf(CouiRangePreferences() to 999.0, custom to 85.0, software to 68.0)) {
+        val canonical = CouiRangeStore.snapshot(dynamicState, ledger, prefs, now = now).display
+        val status = NativeStore.Status("VIN-A", now, now, remaining = canonical.value ?: Double.NaN,
+            homeRangeInputs = inputs.optString("homeRangeInputs"), batteryRangeInputs = inputs.optString("batteryRangeInputs"))
         val notification = CouiRangeStore.statusDisplay(status, ledger, prefs, now)
-        eq(notification, CouiRangeStore.snapshot(state, ledger, prefs, now = now).display, "通知和爱车同口径 ${prefs.mode}")
-        eq(notification.value, expected, "通知不使用电池仪表或小组件兜底 ${prefs.mode}")
+        eq(notification, canonical, "通知和爱车同口径 ${prefs.mode}")
+        eq(notification.value, expected, "通知消费 canonical 续航 ${prefs.mode}")
     }
-    eq(CouiRangeStore.statusDisplay(status.copy(homeRangeInputs = "{}"), ledger, CouiRangePreferences(), now).value,
-        null, "缺首页默认续航不回退到小组件")
-    eq(CouiRangeStore.statusDisplay(status.copy(batteryRangeInputs = "{\"bmssoc\":0}"), ledger, custom, now).empty,
+    val canonicalStatus = NativeStore.Status("VIN-A", now, now, remaining = 666.0,
+        homeRangeInputs = inputs.optString("homeRangeInputs"), batteryRangeInputs = inputs.optString("batteryRangeInputs"))
+    eq(CouiRangeStore.statusDisplay(canonicalStatus.copy(homeRangeInputs = "{}"), ledger, CouiRangePreferences(), now).value,
+        666.0, "缺原始输入不覆盖 canonical 续航")
+    eq(CouiRangeStore.statusDisplay(canonicalStatus.copy(batteryRangeInputs = "{\"bmssoc\":0}"), ledger, custom, now).empty,
         true, "耗尽状态沿用爱车规则")
-    eq(CouiRangeStore.statusDisplay(status, ChargeLedger(), software, now).value, null, "无历史不猜智能续航")
+    eq(CouiRangeStore.statusDisplay(NativeStore.Status("VIN-A", now, now), ChargeLedger(), software, now).value, null, "无canonical不猜智能续航")
     val packet = JSONObject()
-    CouiRangeStore.attach(packet, snapshot)
+    CouiRangeStore.attach(packet, CouiRangeStore.snapshot(dynamicState, ledger, software, 40.0, now))
     for (field in listOf("chargeDays", "chargeKm", "chargeUsed", "per10", "remaining", "perAh")) eq(packet.has(field), true, "六字段接线 $field")
     eq(num(packet, "remaining"), 68.0, "原生包软件续航68")
     eq(num(packet, "per10"), 4.0, "原生包本轮效率4")

@@ -9,7 +9,8 @@ internal data class CouiRangeSnapshot(
     val estimate: CouiRangeEstimate, val display: CouiRangeDisplay,
     val usage: CouiRangeUsage, val perAh: Double?,
 ) {
-    val remaining: Double? get() = CouiRangePolicy.widgetRemaining(display.value, usage.per10, reading.soc)
+    /** Canonical display value; legacy per10 remains an independent statistic. */
+    val remaining: Double? get() = display.value
 }
 
 /** 沿用旧 Web 的属主账号命名空间和 [属主 ID, UID, VIN] 键，迁移后可直接读取。 */
@@ -86,21 +87,30 @@ internal object CouiRangeStore {
 
     fun statusDisplay(status: NativeStore.Status, ledger: ChargeLedger, prefs: CouiRangePreferences,
         now: Long = System.currentTimeMillis()): CouiRangeDisplay {
-        fun inputs(raw: String) = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
-        val home = inputs(status.homeRangeInputs)
-        val read = reading(home, inputs(status.batteryRangeInputs), status.updatedAt, status.batteryAt)
-        val estimate = if (prefs.mode == "estimated") estimate(ledger, read, now) else CouiRangeEstimate()
-        return CouiRangePolicy.display(prefs, read, number(home, "hmiRidableMile"), estimate)
+        // Status already contains the canonical value projected by the native feed.
+        // Keep the old parameters for source compatibility, but never recompute from per10/SOC.
+        val value = status.remaining.takeIf { it.isFinite() }
+        fun inputSoc(raw: String): Double? = runCatching {
+            JSONObject(raw).let { number(it, "bmssoc", "soc", "batteryLevel") }
+        }.getOrNull()
+        val soc = inputSoc(status.batteryRangeInputs) ?: inputSoc(status.homeRangeInputs)
+        return CouiRangeDisplay(
+            value,
+            low = prefs.mode != "default" && soc != null && soc > 0 && soc <= 5,
+            empty = soc == 0.0,
+        )
     }
 
     private fun estimate(ledger: ChargeLedger, reading: CouiRangeReading, now: Long) = CouiRangePolicy.estimate(
         ledger.sessions.filter { it.ended }.mapNotNull { it.rangeCycle }, reading, now, ledger.current?.rangeCycle)
 
     fun snapshot(state: CouiState, ledger: ChargeLedger, prefs: CouiRangePreferences,
-        manualAh: Double? = null, now: Long = System.currentTimeMillis()): CouiRangeSnapshot {
+        manualAh: Double? = null, now: Long = System.currentTimeMillis(),
+        dischargeTrips: List<CouiDischargeTrip> = state.dischargeTrips): CouiRangeSnapshot {
         val reading = reading(state)
         val rows = ledger.sessions.filter { it.ended }.mapNotNull { it.rangeCycle }
-        val estimate = estimate(ledger, reading, now)
+        val estimate = if (prefs.mode == "estimated") CouiRangePolicy.estimateDynamic(dischargeTrips, reading, now)
+            else CouiRangeEstimate()
         val usage = CouiRangePolicy.usage(rows.maxByOrNull { it.endAt }, reading, now)
         val api = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()?.let { number(it, "hmiRidableMile") }
         val display = CouiRangePolicy.display(prefs, reading, api, estimate)
@@ -109,23 +119,28 @@ internal object CouiRangeStore {
         return CouiRangeSnapshot(prefs, reading, estimate, display, usage, perAh)
     }
 
-    fun load(context: Context, state: CouiState, captured: NativeStore.Session, ledger: ChargeLedger): CouiRangeSnapshot {
+    fun load(context: Context, state: CouiState, captured: NativeStore.Session, ledger: ChargeLedger,
+        dischargeTrips: List<CouiDischargeTrip> = emptyList()): CouiRangeSnapshot {
         val nominal = CouiBatteryStore.nominal(context, captured.vin)
         return snapshot(state, ledger, read(context, captured),
-            if (nominal.optString("src") == "manual") number(nominal.opt("ah")) else null)
+            if (nominal.optString("src") == "manual") number(nominal.opt("ah")) else null,
+            dischargeTrips = dischargeTrips)
     }
 
     fun attach(packet: JSONObject, data: CouiRangeSnapshot) {
         packet.put("chargeDays", data.usage.days ?: JSONObject.NULL)
             .put("chargeKm", data.usage.km ?: JSONObject.NULL).put("chargeUsed", data.usage.used ?: JSONObject.NULL)
-            .put("per10", data.usage.per10 ?: JSONObject.NULL).put("remaining", data.remaining ?: JSONObject.NULL)
+            .put("per10", data.usage.per10 ?: JSONObject.NULL).put("remaining", data.display.value ?: JSONObject.NULL)
             .put("perAh", data.perAh ?: JSONObject.NULL)
     }
 
     /** 本地切换来源后仅重算派生字段，不抬高真实接口采样时钟。 */
     fun syncSaved(context: Context, state: CouiState, captured: NativeStore.Session) {
         if (!matches(context, state, captured)) return
-        val data = load(context, state, captured, readChargeLedger(context, captured))
+        val data = load(
+            context, state, captured, readChargeLedger(context, captured),
+            dischargeTrips = state.dischargeTrips,
+        )
         val metrics = JSONObject()
         attach(metrics, data)
         NativeStore.withVehicle(context, captured) {

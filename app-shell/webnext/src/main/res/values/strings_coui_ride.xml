@@ -23,7 +23,9 @@
     <string name="rd_refresh">重新读取这一段行程</string>
     <string name="rd_soc_used">行程耗电 %1$d%%（%2$d%%-%3$d%%）</string>
     <string name="rd_soc_change">电量 %1$d%%→%2$d%%</string>
-    <string name="rd_trip_energy">行程耗电</string>
+    <string name="rd_trip_energy">单位里程能耗</string>
+    <string name="rd_wh_per_km">Wh/km</string>
+    <string name="rd_wh_per_km_unavailable">当前没有可信的整包电量容量，无法换算 Wh/km。</string>
 
     <!-- 骑行记录：月 / 年 / 日三层（原版 public/js/app/ride.js） -->
     <string name="ch_ride_tab_month">按月</string>

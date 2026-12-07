@@ -12,6 +12,7 @@ class BatteryAnalysisContractTest {
         val result = BatteryAnalysis.fromJson(fixture)
         assertEquals(30.0, result.capacityAh)
         assertEquals(94.5, result.healthPercent)
+        assertEquals(BatteryHealthClassification.ESTIMATE, result.healthClassification)
         assertEquals(2, result.scale)
         assertTrue(result.limited)
         assertEquals(listOf(null, 55.0), result.historyPoints("soc").map { it.value })
@@ -27,6 +28,7 @@ class BatteryAnalysisContractTest {
         val result = BatteryAnalysis.fromJson("""{"points":[{"t":1000,"soc":81,"v":null}],"summary":{},"serverSOH":99,"soc":81}""")
         assertNull(result.capacityAh)
         assertNull(result.healthPercent)
+        assertEquals(BatteryHealthClassification.NO_DATA, result.healthClassification)
         assertNull(result.historyPoints("v").single().value)
         assertEquals(emptyList(), result.sessions)
     }
@@ -35,5 +37,14 @@ class BatteryAnalysisContractTest {
         val result = BatteryAnalysis.fromJson("""{"health":{"reason":"server","percent":99},"capacity":{"ah":42}}""")
         assertEquals(42.0, result.capacityAh)
         assertNull(result.healthPercent)
+        assertEquals(BatteryHealthClassification.NO_DATA, result.healthClassification)
+    }
+
+    @Test fun referenceHealthDoesNotBecomePercentageOrFullEnergy() {
+        val result = BatteryAnalysis.fromJson("""{"health":{"classification":"reference","reason":"reference","percent":null,"fullEnergyWh":null,"soh":null}}""")
+        assertEquals(BatteryHealthClassification.REFERENCE, result.healthClassification)
+        assertNull(result.healthPercent)
+        assertNull(result.health?.batteryNumber("fullEnergyWh"))
+        assertNull(result.health?.batteryNumber("soh"))
     }
 }

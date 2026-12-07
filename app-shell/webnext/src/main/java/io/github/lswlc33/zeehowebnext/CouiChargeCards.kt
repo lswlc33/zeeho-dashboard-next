@@ -492,9 +492,6 @@ internal fun CouiBatterySheetContent(
         currentA?.let { add(stringResource(R.string.home_current) to stringResource(R.string.ch_value_unit, homeFormat(it, 1), "A")) }
         powerW?.let { add(stringResource(R.string.home_charge_power) to stringResource(R.string.ch_value_unit, homeFormat(it, 0), "W")) }
         tempC?.let { add(stringResource(R.string.home_temperature) to stringResource(R.string.ch_value_unit, homeFormat(it, 1), "℃")) }
-        historyNumber(battery.opt("soh"))?.takeIf { it > 0 }?.let {
-            add(stringResource(R.string.home_battery_health) to stringResource(R.string.ch_value_unit, homeFormat(it, 0), "%"))
-        }
         historyNumber(battery.opt("hmiRidableMile"))?.takeIf { it > 0 }?.let {
             add(stringResource(R.string.home_battery_ridable) to stringResource(R.string.ch_value_unit, homeFormat(it, 0), "km"))
         }
@@ -635,7 +632,7 @@ internal fun CouiRecentChargeCard(
                     val remaining = range.display.value
                     // 旧版 recent-charge-stats 是一个连续两列网格；未知健康仍占本来的两格。
                     val cells = buildList {
-                        val percent = data.health?.takeIf { it.optString("reason") == "estimate" }?.let { historyNumber(it.opt("percent")) }
+                        val percent = data.health?.takeIf(::couiHealthIsEstimate)?.let { historyNumber(it.opt("percent")) }
                         val capacity = data.capacity?.let { historyNumber(it.opt("ah")) }
                         add(Triple(stringResource(R.string.cb_health), percent?.let { couiHistoryNumber(it, 1) } ?: "—", if (percent != null) "%" else ""))
                         add(Triple(stringResource(R.string.cb_capacity), capacity?.let { couiHistoryNumber(it, 2) } ?: "—", if (capacity != null) "Ah" else ""))

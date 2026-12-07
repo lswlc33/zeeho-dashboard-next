@@ -23,7 +23,9 @@
     <string name="rd_refresh">Reload this ride</string>
     <string name="rd_soc_used">Used %1$d%% (%2$d%%-%3$d%%)</string>
     <string name="rd_soc_change">Battery %1$d%%→%2$d%%</string>
-    <string name="rd_trip_energy">Trip energy used</string>
+    <string name="rd_trip_energy">Energy per distance</string>
+    <string name="rd_wh_per_km">Wh/km</string>
+    <string name="rd_wh_per_km_unavailable">Trusted full-pack energy is unavailable, so Wh/km cannot be calculated.</string>
 
     <!-- Ride history: month / year / day layers (public/js/app/ride.js). -->
     <string name="ch_ride_tab_month">By month</string>

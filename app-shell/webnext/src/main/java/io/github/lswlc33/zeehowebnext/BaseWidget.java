@@ -588,10 +588,6 @@ abstract class BaseWidget extends AppWidgetProvider {
                 && s.batteryTemp >= -50 && s.batteryTemp <= 150;
             return new StatCell("", ok ? trim1(s.batteryTemp) : "—", ok ? "°C" : "");
         }
-        if (f == WidgetStats.SOH) {
-            boolean ok = Double.isFinite(s.soh) && s.soh > 0 && s.soh <= 100;
-            return new StatCell("", ok ? trim1(s.soh) : "—", ok ? "%" : "");
-        }
         if (f == WidgetStats.CHARGE_COUNT) {
             boolean ok = s.chargeCount >= 0;
             return new StatCell("", ok ? String.valueOf(s.chargeCount) : "—", "");
@@ -613,16 +609,11 @@ abstract class BaseWidget extends AppWidgetProvider {
             return new StatCell("", ok ? trim1(s.per10) : "—", ok ? "km" : "");
         }
         if (f == WidgetStats.REMAINING) {
-            // 来源 73dade26 / dd887b29：0 表示保底线；仅缺值时按实测里程兜底。
+            // REMAINING 只消费 Status 的 canonical 值；per10 与 SOC 不再互相推算。
             double left = s.remaining;
-            if (!Double.isFinite(left) && Double.isFinite(s.per10) && s.per10 > 0
-                && s.soc > 0 && s.soc <= 100) {
-                left = s.per10 * Math.max(0, s.soc - 5) / 10.0;
-                if (!(left >= 0 && left <= 2000)) left = Double.NaN;
-            }
             if (s.soc == 0) return new StatCell("", c.getString(R.string.crp_widget_depleted), "");
             if (s.soc > 0 && s.soc <= 5) return new StatCell("", c.getString(R.string.crp_widget_reserve), "");
-            boolean ok = Double.isFinite(left) && left > 0;
+            boolean ok = Double.isFinite(left) && left >= 0;
             return new StatCell("", ok ? trim1(left) : "—", ok ? "km" : "");
         }
         if (f == WidgetStats.PER_AH) {

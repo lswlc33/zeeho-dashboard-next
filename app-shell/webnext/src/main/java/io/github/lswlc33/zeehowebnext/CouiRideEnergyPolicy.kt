@@ -7,6 +7,15 @@ import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.round
 
+/** Result of applying the strict discharge threshold to one ride. */
+internal data class CouiRideEnergyResult(
+    val dSoc: Double? = null,
+    val trip: CouiDischargeTrip? = null,
+    val reason: String = "unknown",
+) {
+    val known: Boolean get() = trip != null && dSoc != null
+}
+
 /** Read-only trip summaries: no coordinates, fabricated endpoints, SOC rescaling or network access. */
 internal object CouiRideEnergyPolicy {
     private val clockFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
@@ -38,6 +47,42 @@ internal object CouiRideEnergyPolicy {
         val last = to ?: times.maxOrNull() ?: return null
         return (first..last).takeIf { last > first }
     }
+
+    /**
+     * Build the reusable discharge input used by dynamic range estimation.
+     * The raw SOC delta is checked before any display rounding: exactly 2.0
+     * percentage points is insufficient.
+     */
+    fun dischargeTrip(
+        samples: List<CouiHistoryPoint>,
+        trip: LongRange,
+        km: Double?,
+        mass: Double = 1.0,
+    ): CouiRideEnergyResult {
+        if (trip.last <= trip.first || km == null || !km.isFinite() || km <= 0.0 ||
+            mass.isNaN() || !mass.isFinite() || mass <= 0.0) return CouiRideEnergyResult(reason = "insufficient")
+        val rows = rideChartRows(samples, 0.0, 100.0)
+        if (rows.any { it.gapBefore && it.timeMs in trip }) return CouiRideEnergyResult(reason = "unknown")
+        val start = rideChartSocAt(rows, trip.first) ?: return CouiRideEnergyResult(reason = "unknown")
+        val end = rideChartSocAt(rows, trip.last) ?: return CouiRideEnergyResult(reason = "unknown")
+        val dSoc = start - end
+        if (!dSoc.isFinite() || dSoc < 0.0) return CouiRideEnergyResult(reason = "unknown")
+        if (dSoc <= CouiRangePolicy.MIN_DISCHARGE_DSOC) return CouiRideEnergyResult(dSoc = dSoc, reason = "insufficient")
+        val input = CouiDischargeTrip(trip.first, trip.last, km, dSoc, mass)
+        return CouiRideEnergyResult(dSoc = dSoc, trip = input, reason = "")
+    }
+
+    /** Compute Wh/km only from an upstream-validated full pack energy value. */
+    fun whPerKm(trustedFullEnergyWh: Double?, usedPercent: Double?, km: Double?): Double? {
+        val energy = trustedFullEnergyWh?.takeIf { it.isFinite() && it in 500.0..100_000.0 } ?: return null
+        val used = usedPercent?.takeIf { it.isFinite() && it in 0.0..100.0 } ?: return null
+        val distance = km?.takeIf { it.isFinite() && it > 0.0 } ?: return null
+        return (energy * used / 100.0 / distance).takeIf { it.isFinite() && it >= 0.0 }
+    }
+
+    /** Same thresholded assessment with an explicit name for call sites. */
+    fun assess(samples: List<CouiHistoryPoint>, trip: LongRange, km: Double?, mass: Double = 1.0) =
+        dischargeTrip(samples, trip, km, mass)
 
     /**
      * 行程消耗的百分比只看**首尾两个瞬时电量**：两点各自由两侧采样补间得到，中间断多久都不影响。

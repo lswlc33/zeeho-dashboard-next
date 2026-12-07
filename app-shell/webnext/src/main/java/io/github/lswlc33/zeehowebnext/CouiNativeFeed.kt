@@ -7,7 +7,12 @@ import org.json.JSONObject
 
 /** 沿用已经验证的采样归一化；响应时间仍是实际请求结束时间，不能在画图时抬高。 */
 internal object CouiNativeFeed {
-    suspend fun apply(context: Context, state: CouiState, captured: NativeStore.Session) = withContext(Dispatchers.IO) {
+    suspend fun apply(
+        context: Context,
+        state: CouiState,
+        captured: NativeStore.Session,
+        dischargeTrips: List<CouiDischargeTrip> = state.dischargeTrips,
+    ) = withContext(Dispatchers.IO) {
         if (state.demo) return@withContext
         val account = state.account ?: return@withContext
         val vehicle = state.vehicle ?: return@withContext
@@ -31,7 +36,7 @@ internal object CouiNativeFeed {
             old?.updatedAt ?: 0, old?.batteryAt ?: 0, old?.msgAt ?: 0)
         // 来源 1986bcdf / dd887b29：六项统计与页面同口径；缺值显式清空。
         val ledger = readChargeLedger(context, captured)
-        val range = CouiRangeStore.load(context, state, captured, ledger)
+        val range = CouiRangeStore.load(context, state, captured, ledger, dischargeTrips)
         if (!NativeStore.sameVehicle(context, captured)) return@withContext
         CouiRangeStore.attach(packet, range)
         StatusFeed.apply(context, packet, captured, AppState.foreground, false)

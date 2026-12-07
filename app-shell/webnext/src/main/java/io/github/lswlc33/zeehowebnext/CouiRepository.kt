@@ -510,7 +510,22 @@ class CouiRepository internal constructor(context: Context, private val api: Cou
             }
         }
         nativeProjection?.let { projection ->
-            CouiNativeFeed.apply(app, projection.first, projection.second)
+            val (capturedState, capturedSession) = projection
+            val preferences = withContext(Dispatchers.IO) { CouiRangeStore.read(app, capturedSession) }
+            val trips = if (preferences.mode == "estimated") {
+                CouiDynamicRideHistory.load(app, capturedState, capturedSession, System.currentTimeMillis()) { id, values, current ->
+                    call(id, values, null, current)
+                }
+            } else {
+                emptyList()
+            }
+            val stateWithTrips = capturedState.copy(dischargeTrips = trips)
+            mutex.withLock {
+                if (run == refreshEpoch && currentLocked(frame, true) && NativeStore.sameVehicle(app, capturedSession)) {
+                    mutableState.value = mutableState.value.copy(dischargeTrips = trips)
+                } else return@let
+            }
+            CouiNativeFeed.apply(app, stateWithTrips, capturedSession, trips)
         }
         // 本机采样与充电账本已写入后再通知子页，避免历史页先读到上一轮数据。
         // updatedAt 仅表示本轮完成；成功与新鲜度仍以各端点的真实回执判断。

@@ -76,6 +76,8 @@ data class CouiState(
     // 仅本次会话完整账号池成功返回原始空车辆数组后为 true；不持久化。
     val noVehicleConfirmed: Boolean = false,
     val batteryAlerts: Map<String, CouiBatteryAlert> = emptyMap(),
+    /** Recent verified discharge evidence; memory only, never persisted as raw history. */
+    internal val dischargeTrips: List<CouiDischargeTrip> = emptyList(),
 ) {
     val account: CouiAccount? get() = accounts.firstOrNull { it.id == currentAccountId }
     val vehicle: CouiVehicle? get() = vehicles.firstOrNull {

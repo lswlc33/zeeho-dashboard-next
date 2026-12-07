@@ -64,7 +64,7 @@ try {
  run(javac,['-J-Dfile.encoding=UTF-8','-encoding','UTF-8','--release','17','-cp',[classes,android,gson].join(path.delimiter),'-d',classes,...runtimeSources,path.join(contract,'WallpaperNativeContract.java')]);
  run(java,['-Dfile.encoding=UTF-8','-Djava.awt.headless=true','-cp',[classes,gson,android].join(path.delimiter),'io.github.lswlc33.zeehowebnext.WallpaperNativeContract',path.join(temp,'packages')]);
  const repo=put('CouiRepository.kt',repositoryFixture);
- const sources=['CouiModels.kt','CouiWallpaperCanvasPolicy.kt','WallpaperTransform.kt','WallpaperCloudReview.kt','CouiWallpaperIdentity.kt','CouiWallpaperCloudReceipt.kt'].map(n=>path.join(src,n));
+ const sources=['CouiModels.kt','CouiRangePolicy.kt','CouiWallpaperCanvasPolicy.kt','WallpaperTransform.kt','WallpaperCloudReview.kt','CouiWallpaperIdentity.kt','CouiWallpaperCloudReceipt.kt'].map(n=>path.join(src,n));
  const classpath=[classes,android,gson,std,annotations,coroutines].join(path.delimiter);
  run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',classpath,'-d',classes,...sources,repo,path.join(contract,'CouiWallpaperContract.kt'),path.join(contract,'WallpaperTransformContract.kt')]);
  run(java,['-Dfile.encoding=UTF-8','-cp',classpath,'io.github.lswlc33.zeehowebnext.CouiWallpaperContractKt']);

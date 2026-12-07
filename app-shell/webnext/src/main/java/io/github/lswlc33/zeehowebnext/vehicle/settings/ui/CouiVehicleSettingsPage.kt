@@ -328,8 +328,7 @@ fun CouiVehicleSettingsPage(
     val lithiumReadings = CouiVehicleSettingResolver.hasLithiumReadings(settingSnapshot())
     val batterySummary = stringResource(R.string.cbt_live_summary,
         couiBatteryNativeNumber(battery, "voltage")?.let { couiHistoryNumber(it, 1) } ?: "—",
-        couiBatteryNativeTempC(battery)?.let { couiHistoryNumber(it, 1) } ?: "—",
-        couiBatteryNativeSoh(battery)?.let { couiHistoryNumber(it, 0) } ?: "—")
+        couiBatteryNativeTempC(battery)?.let { couiHistoryNumber(it, 1) } ?: "—")
     val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle,
         loading || tireBandLoading, writing || tireBandSaving,
         state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.seatVisibilityEditable(localIdentity), seatSaving,

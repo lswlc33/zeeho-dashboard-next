@@ -2,6 +2,9 @@ package io.github.lswlc33.zeehoshared
 
 import kotlinx.serialization.json.*
 
+/** Structured health output state. REFERENCE never implies an SOH percentage. */
+enum class BatteryHealthClassification { REFERENCE, ESTIMATE, NO_DATA }
+
 /** Analysis output, not live BMS SOC/SOH. Raw results retain all existing confidence/repair evidence. */
 data class BatteryAnalysis(
     val history: JsonObject = JsonObject(emptyMap()),
@@ -16,7 +19,20 @@ data class BatteryAnalysis(
     val sessions: List<BatteryChargeSession> = emptyList(),
 ) {
     val capacityAh: Double? get() = capacity?.batteryNumber("ah")?.takeIf { it > 0.0 }
-    val healthPercent: Double? get() = health?.takeIf { it.batteryText("reason") == "estimate" }?.batteryNumber("percent")
+    /** Structured health state; legacy JSON reason/percent fields remain untouched. */
+    val healthClassification: BatteryHealthClassification
+        get() = when (health?.batteryText("classification")) {
+            "reference" -> BatteryHealthClassification.REFERENCE
+            "estimate" -> BatteryHealthClassification.ESTIMATE
+            else -> when (health?.batteryText("reason")) {
+                "estimate", "range" -> BatteryHealthClassification.ESTIMATE
+                else -> BatteryHealthClassification.NO_DATA
+            }
+        }
+    val healthPercent: Double? get() = health?.takeIf { row ->
+        val classification = row.batteryText("classification")
+        (classification == "estimate") || (classification.isBlank() && row.batteryText("reason") == "estimate")
+    }?.batteryNumber("percent")
     val series: Int get() = nominal.batteryNumber("series")?.toInt()?.takeIf { it in 1..40 } ?: 0
     val historySummary: JsonObject? get() = history["summary"] as? JsonObject
     val ocvCurve: List<BatteryOcvPoint> get() = (ocv?.get("curve") as? JsonArray).orEmpty().mapNotNull { element ->

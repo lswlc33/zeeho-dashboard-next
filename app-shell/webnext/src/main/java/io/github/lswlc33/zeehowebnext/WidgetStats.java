@@ -93,7 +93,7 @@ final class WidgetStats {
     // hmiRidableMile 官方未校准，数值仅供参考——和网页英雄位"点一下看续航"同一口径。
     static final Field RANGE = add("range", R.string.widget_range_label);
     static final Field BATTERY_TEMP = add("batteryTemp", R.string.widget_battery_temp_label);
-    static final Field SOH = add("soh", R.string.widget_battery_soh_label);
+    static final Field SOH = add("soh", R.string.widget_battery_soh_label, true);
     static final Field CHARGE_COUNT = add("chargeCount", R.string.widget_charge_count_label);
     static final Field CHARGE_DAYS = add("chargeDays", R.string.widget_charge_days_label);
     static final Field CHARGE_KM = add("chargeKm", R.string.widget_charge_km_label);

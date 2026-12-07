@@ -58,6 +58,10 @@ import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.Tooltip
+import io.github.suqi8.coui.kmp.basic.TooltipBox
+import io.github.suqi8.coui.kmp.basic.TooltipMode
+import io.github.suqi8.coui.kmp.basic.rememberTooltipState
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
@@ -168,6 +172,9 @@ fun CouiRideDetailPage(
     val speedPoints = remember(speedSamples) { speedSamples.sortedBy { it.timeMs } }
     val tripBounds = remember(start, end, speedPoints) { rideDetailBounds(start, end, speedPoints) }
     val energyUsed = remember(socPoints, tripBounds) { tripBounds?.let { CouiRideEnergyPolicy.used(socPoints, it) } }
+    // No validated full-pack energy field is currently available; keep Wh/km unknown until one exists.
+    val whPerKm = remember(energyUsed, miles) { CouiRideEnergyPolicy.whPerKm(null, energyUsed, miles) }
+    val whPerKmUnavailableReason = stringResource(R.string.rd_wh_per_km_unavailable)
     // 原版 tripTitle：单次行程通常同一天，只显示 HH:mm；跨天才带完整日期。
     val sameDay = start != null && end != null && start.toLocalDate() == end.toLocalDate()
     val title = if (start != null && end != null) stringResource(R.string.rd_time_range,
@@ -240,12 +247,20 @@ fun CouiRideDetailPage(
                                     unit = if (avgSpeed == null) "" else stringResource(R.string.ch_kmh),
                                     modifier = Modifier.weight(1f),
                                 )
-                                RideMetricValue(
-                                    label = stringResource(R.string.rd_trip_energy),
-                                    value = energyUsed?.let { CouiRideEnergyPolicy.percent(it) } ?: stringResource(R.string.ch_no_value),
-                                    unit = if (energyUsed == null) "" else stringResource(R.string.ch_percent),
-                                    modifier = Modifier.weight(1f),
-                                )
+                                TooltipBox(
+                                    state = rememberTooltipState(),
+                                    tooltip = { Tooltip(text = whPerKmUnavailableReason, mode = TooltipMode.Info) },
+                                    enableUserInput = whPerKm == null,
+                                ) {
+                                    RideMetricValue(
+                                        label = stringResource(R.string.rd_trip_energy),
+                                        value = whPerKm?.let { CouiRideEnergyPolicy.compact(it) } ?: stringResource(R.string.ch_no_value),
+                                        unit = if (whPerKm == null) "" else stringResource(R.string.rd_wh_per_km),
+                                        modifier = Modifier.semantics {
+                                            contentDescription = whPerKmUnavailableReason
+                                        }.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }

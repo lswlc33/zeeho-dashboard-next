@@ -1,7 +1,9 @@
 package io.github.lswlc33.zeehowebnext
 
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.max
 
 /**
@@ -28,15 +30,116 @@ internal data class CouiRangeUsage(
 internal data class CouiRangePreferences(val mode: String = "default", val fullKm: Double? = null)
 internal data class CouiRangeDisplay(val value: Double?, val low: Boolean, val empty: Boolean)
 
+/**
+ * A reusable discharge observation.  [dSoc] is the raw percentage point drop,
+ * [mass] is a bounded confidence multiplier, and time is represented by
+ * the recorded interval.  The range estimator never needs a charge anchor.
+ */
+data class CouiDischargeTrip(
+    val startAt: Long,
+    val endAt: Long,
+    val km: Double,
+    val dSoc: Double,
+    val mass: Double = 1.0,
+) {
+    val durationMs: Long get() = endAt - startAt
+}
+
+internal data class CouiRangeEfficiency(
+    val kmPerDSoc: Double? = null,
+    val reason: String = "insufficient",
+)
+
 internal object CouiRangePolicy {
+    const val MIN_DISCHARGE_DSOC = 2.0
+    private const val MAX_FULL_KM = 2000.0
+    private const val RECENCY_HALF_LIFE_DAYS = 7.0
+    private const val MAX_DSOC_BOOST = 1.20
     val modes = listOf("default", "custom", "estimated")
     private fun Double?.finite() = this?.takeIf { it.isFinite() }
     private fun rounded(value: Double) = floor(value * 10 + 0.5) / 10
     fun preferences(mode: String?, fullKm: Double?): CouiRangePreferences = CouiRangePreferences(
-        mode?.takeIf { it in modes } ?: "default", fullKm.finite()?.takeIf { it > 0 && it <= 2000 },
+        mode?.takeIf { it in modes } ?: "default", fullKm.finite()?.takeIf { it > 0 && it <= MAX_FULL_KM },
     )
     fun usable(soc: Double) = max(soc - 5, 0.0)
 
+    /** Validate and aggregate discharge trips into km per SOC percentage point. */
+    fun efficiency(trips: List<CouiDischargeTrip>, now: Long? = null): CouiRangeEfficiency {
+        if (trips.isEmpty()) return CouiRangeEfficiency(reason = "no-history")
+        val valid = trips.filter(::validTrip)
+        if (valid.isEmpty()) return CouiRangeEfficiency(reason = "insufficient")
+
+        // Recency is the primary weight. dSOC can improve confidence only by
+        // at most 20%, so one large discharge cannot buy a dominant weight.
+        val referenceAt = now?.takeIf { it > 0 } ?: valid.maxOf { it.endAt }
+        if (valid.any { it.endAt > referenceAt }) return CouiRangeEfficiency(reason = "future-sample")
+        fun weight(trip: CouiDischargeTrip): Double {
+            val ageDays = ((referenceAt - trip.endAt).coerceAtLeast(0L)) / 86_400_000.0
+            val timeWeight = exp(-ln(2.0) * ageDays / RECENCY_HALF_LIFE_DAYS)
+            val dSocBoost = 1.0 + ((trip.dSoc - MIN_DISCHARGE_DSOC) / 20.0)
+                .coerceIn(0.0, MAX_DSOC_BOOST - 1.0)
+            val mass = trip.mass.coerceIn(0.25, 1.0)
+            return timeWeight * dSocBoost * mass
+        }
+        val values = valid.map { trip -> trip.km / trip.dSoc to weight(trip) }
+        val center = weightedMedian(values)
+        if (!center.isFinite() || center <= 0.0) return CouiRangeEfficiency(reason = "insufficient")
+        // Winsorize around the robust center. This keeps a single bad sample
+        // visible in the input while preventing it from setting the estimate.
+        val lower = center * 0.5
+        val upper = center * 1.5
+        var totalWeight = 0.0
+        var total = 0.0
+        values.forEach { (value, sampleWeight) ->
+            totalWeight += sampleWeight
+            total += value.coerceIn(lower, upper) * sampleWeight
+        }
+        val result = total / totalWeight
+        return if (result.isFinite() && result > 0.0) CouiRangeEfficiency(result, "")
+        else CouiRangeEfficiency(reason = "insufficient")
+    }
+
+    private fun validTrip(trip: CouiDischargeTrip): Boolean =
+        trip.startAt > 0 && trip.endAt > trip.startAt && trip.durationMs <= 7 * 86_400_000L &&
+            trip.km.isFinite() && trip.km > 0.0 && trip.km <= MAX_FULL_KM &&
+            trip.dSoc.isFinite() && trip.dSoc > MIN_DISCHARGE_DSOC && trip.dSoc <= 100.0 &&
+            trip.mass.isFinite() && trip.mass > 0.0
+
+    private fun weightedMedian(values: List<Pair<Double, Double>>): Double {
+        val sorted = values.sortedBy { it.first }
+        val total = sorted.sumOf { it.second }
+        var cumulative = 0.0
+        sorted.forEach { (value, weight) ->
+            cumulative += weight
+            if (cumulative >= total / 2.0) return value
+        }
+        return sorted.last().first
+    }
+
+    /** New dynamic estimator. Current SOC changes only [remainingKm]. */
+    fun estimateDynamic(trips: List<CouiDischargeTrip>, reading: CouiRangeReading, now: Long): CouiRangeEstimate {
+        val empty = CouiRangeEstimate(basis = "dynamic")
+        val soc = reading.soc.finite()
+        if (soc == null || soc !in 0.0..100.0) return empty.copy(reason = "no-reading")
+        if (now <= 0) return empty.copy(reason = "no-reading")
+        val recent = trips.filter { it.endAt in 1..now && it.startAt <= it.endAt }
+        if (recent.isEmpty()) return empty.copy(reason = if (trips.isEmpty()) "no-history" else "insufficient")
+        val rate = efficiency(recent, now)
+        val kmPerDSoc = rate.kmPerDSoc ?: return empty.copy(reason = rate.reason)
+        val full = kmPerDSoc * 100.0
+        if (!full.isFinite() || full <= 0.0 || full > MAX_FULL_KM)
+            return empty.copy(reason = "invalid-distance")
+        return CouiRangeEstimate(
+            fullKm = rounded(full),
+            remainingKm = rounded(full * usable(soc) / 100.0),
+            km = null,
+            used = null,
+            basis = "dynamic",
+            reason = "",
+        )
+    }
+
+    /** Existing callers retain the legacy anchor semantics. New dynamic callers use estimateDynamic. */
     fun estimate(sessions: List<CouiRangeCycle>, reading: CouiRangeReading, now: Long,
         current: CouiRangeCycle? = null): CouiRangeEstimate {
         val empty = CouiRangeEstimate()
@@ -53,7 +156,7 @@ internal object CouiRangePolicy {
             if (!km.isFinite() || !used.isFinite() || km <= 0 || used !in 5.0..100.0)
                 return empty.copy(reason = "insufficient", basis = basis)
             val full = km / used * 100
-            if (!full.isFinite() || full <= 0 || full > 2000) return empty.copy(reason = "invalid-distance", basis = basis)
+            if (!full.isFinite() || full <= 0 || full > MAX_FULL_KM) return empty.copy(reason = "invalid-distance", basis = basis)
             return CouiRangeEstimate(rounded(full), rounded(full * usable(soc) / 100), rounded(km), rounded(used), basis, "")
         }
         if (soc <= 80 && !reading.charging) {
@@ -109,10 +212,6 @@ internal object CouiRangePolicy {
         return CouiRangeDisplay(value, prefs.mode != "default" && soc != null && soc > 0 && soc <= 5, soc != null && soc == 0.0)
     }
 
-    fun widgetRemaining(selected: Double?, per10: Double?, soc: Double?): Double? {
-        selected.finite()?.let { return it }
-        val level = soc.finite()?.takeIf { it > 0 && it <= 100 } ?: return null
-        val rate = per10.finite()?.takeIf { it > 0 } ?: return null
-        return (rate * usable(level) / 10).takeIf { it.isFinite() && it in 0.0..2000.0 }
-    }
+    /** Legacy signature retained for stored/status compatibility; no derived per10+SOC fallback. */
+    fun widgetRemaining(selected: Double?, per10: Double?, soc: Double?): Double? = selected.finite()
 }

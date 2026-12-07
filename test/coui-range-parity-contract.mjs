@@ -39,6 +39,9 @@ function put(file,text){const full=path.join(temp,file);mkdirSync(path.dirname(f
 for(const [file,text] of Object.entries(jsonStubs)) put(file,text);
 put('android/content/Context.java','package android.content; public class Context { public String getString(int id){return id==1?"耗尽":"保底";} }');
 const widget=readFileSync(path.join(source,'BaseWidget.java'),'utf8');
+const widgetStats=readFileSync(path.join(source,'WidgetStats.java'),'utf8');
+assert.match(widgetStats,/SOH = add\(\"soh\", R\.string\.widget_battery_soh_label, true\)/,'BMS SOH 指标必须从小组件配置中退役');
+assert.doesNotMatch(widget,/if \(f == WidgetStats\.SOH\)/,'小组件不得直接渲染未分类 BMS SOH');
 const start=widget.indexOf('        if (f == WidgetStats.REMAINING) {');
 const end=widget.indexOf('        if (f == WidgetStats.PER_AH)',start);
 assert.ok(start>0&&end>start,'实际小组件剩余分支');
@@ -49,7 +52,7 @@ put('io/github/lswlc33/zeehowebnext/WidgetRemainingContract.java',
  'static class Status {int soc;double remaining,per10;} static class StatCell {String value,unit;StatCell(String t,String v,String u){value=v;unit=u;}}'+
  'static String trim1(double v){return String.valueOf(v);} static StatCell render(int f,Status s){Context c=new Context();'+widget.slice(start,end)+'throw new AssertionError();}'+
  'static void check(int soc,double remaining,double per10,String expected,String unit){Status s=new Status();s.soc=soc;s.remaining=remaining;s.per10=per10;StatCell r=render(1,s);checks++;if(!r.value.equals(expected)||!r.unit.equals(unit))throw new AssertionError("widget "+r.value+" "+r.unit+" expected "+expected+" "+unit);}'+
- 'public static void run(){check(90,Double.NaN,8,"68.0","km");check(90,55,8,"55.0","km");check(90,0,8,"—","");check(0,99,8,"耗尽","");check(5,99,8,"保底","");check(1,Double.NaN,8,"保底","");check(90,Double.NaN,Double.NaN,"—","");check(100,Double.NaN,300,"—","");check(-1,Double.NaN,8,"—","");check(101,Double.NaN,8,"—","");}}');
+ 'public static void run(){check(90,Double.NaN,8,"—","");check(90,55,8,"55.0","km");check(90,0,8,"0.0","km");check(0,99,8,"耗尽","");check(5,99,8,"保底","");check(1,Double.NaN,8,"保底","");check(90,Double.NaN,Double.NaN,"—","");check(100,Double.NaN,300,"—","");check(-1,Double.NaN,8,"—","");check(101,Double.NaN,8,"—","");}}');
 const boundaries=put('RangeBoundaries.kt', String.raw`package io.github.lswlc33.zeehowebnext
 import android.content.Context
 import org.json.JSONObject

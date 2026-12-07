@@ -6,6 +6,8 @@
     <string name="cb_read_error">History is temporarily unavailable. Pull down to retry.</string>
     <string name="cb_health_title">Battery health</string>
     <string name="cb_health_note">Estimated from recorded charging sessions, for reference only.</string>
+    <string name="cb_health_reference">Recorded charging evidence is available, but not enough to estimate a health percentage.</string>
+    <string name="cb_health_unavailable">Not enough health evidence yet.</string>
     <string name="cb_health">Health</string>
     <string name="cb_capacity">Estimated capacity</string>
     <string name="cb_health_wait">Record at least 3 valid charging sessions across a sufficient charge range. Enter the rated pack capacity to estimate health.</string>
@@ -82,6 +84,6 @@
     <string name="cbt_refresh">Refresh</string>
     <string name="cbt_minmax">Min %1$s · Max %2$s</string>
     <string name="cbt_live_title">Live readings</string>
-    <string name="cbt_live_summary">Voltage %1$s V · Temp %2$s °C · Health %3$s%%</string>
+    <string name="cbt_live_summary">Voltage %1$s V · Temp %2$s °C</string>
     <string name="cbt_live_hint">From the live battery report of this vehicle</string>
 </resources>
