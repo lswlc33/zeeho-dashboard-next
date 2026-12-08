@@ -60,7 +60,7 @@ try {
     'operator fun <T> MutableState<T>.setValue(owner: Any?, property: KProperty<*>, value: T) { this.value = value }',
   ].join('\n'));
   const runtime = [classes, std, annotations, gson, coroutines].join(path.delimiter);
-  const production = ['CouiModels.kt', 'CouiMallModels.kt', 'CouiMallWriteJournal.kt', 'CouiMallSession.kt'];
+  const production = ['CouiModels.kt', 'CouiRangePolicy.kt', 'CouiMallModels.kt', 'CouiMallWriteJournal.kt', 'CouiMallSession.kt'];
   run(executable('java'), ['-Dfile.encoding=UTF-8', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', runtime, '-d', classes,
     ...production.map(file => path.join(source, file)), compose, path.join(root, 'test/CouiMallContract.kt')]);

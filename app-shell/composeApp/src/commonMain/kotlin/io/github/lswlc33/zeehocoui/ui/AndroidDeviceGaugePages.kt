@@ -16,6 +16,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.text
+import io.github.lswlc33.zeehocoui.platform.*
+import kotlinx.serialization.json.*
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
@@ -28,6 +31,22 @@ import org.jetbrains.compose.resources.stringResource
 internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val feedback = rememberDevicePageFeedback()
     val unknown = stringResource(Res.string.device_parity_cg_unknown)
+    val host = deviceHostSnapshot()
+    val live = host.gauge
+    fun metric(key: String): Double? = (live[key] as? JsonPrimitive)?.doubleOrNull?.takeIf(Double::isFinite)
+    val linked = live["connected"] == JsonPrimitive(true)
+    val power = metric("powerDeltaRaw")?.plus(1500)?.let { AndroidDeviceGaugeFormula.evaluate(host.powerFormula, it) }
+    val current = AndroidDeviceGaugeFormula.currentAmps(power, metric("voltageV"))
+    val values = listOf(androidDeviceNumber(metric("socPercent"), 0, "%"), androidDeviceNumber(metric("tempC"), 1, "°C"),
+        stringResource(when (metric("modeRaw")?.toInt()) {
+            51 -> Res.string.device_wiring_mode_eco
+            3 -> Res.string.device_wiring_mode_street
+            15, 35 -> Res.string.device_wiring_mode_sport
+            19 -> Res.string.device_wiring_mode_race
+            32 -> Res.string.device_wiring_mode_hold
+            34 -> Res.string.device_wiring_mode_park
+            else -> Res.string.device_wiring_unknown
+        }), androidDeviceNumber(metric("voltageV"), 1, "V"), androidDeviceNumber(current, 1, "A"), androidDeviceNumber(power, 0, "W"))
     CouiPage(title = stringResource(Res.string.device_parity_cg_title), onBack = onBack, modifier = modifier,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         actions = { IconButton(onClick = { onOpen("gauge_settings") }) {
@@ -35,8 +54,9 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
         } }, topBarContainer = { topBar ->
             Column {
                 topBar()
-                TopTips(text = stringResource(Res.string.device_parity_unavailable), visible = true,
-                    actionText = stringResource(Res.string.device_parity_cg_connect), onAction = feedback.unavailable,
+                TopTips(text = stringResource(deviceConnectionNotice(live.text("state"), live.text("reason"))), visible = true,
+                    actionText = stringResource(if (linked) Res.string.device_wiring_disconnect else Res.string.device_parity_cg_connect),
+                    onAction = { feedback.host(if (linked) DeviceHostAction.GaugeDisconnect else DeviceHostAction.GaugeConnect, emptyMap()) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
             }
         }) {
@@ -45,8 +65,8 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(state?.vehicle?.name?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.device_parity_cg_vehicle),
                         style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                    DeviceGaugeSpeedDial(unknown)
-                    Text(stringResource(Res.string.device_parity_cg_speed_vehicle), style = COUITheme.textStyles.bodyS,
+                    DeviceGaugeSpeedDial(metric("speedKph")?.let { androidDeviceNumber(it, 0) } ?: unknown)
+                    Text(stringResource(if (live["gps"] == JsonPrimitive(true)) Res.string.device_wiring_gps_speed else Res.string.device_parity_cg_speed_vehicle), style = COUITheme.textStyles.bodyS,
                         color = COUITheme.colorScheme.labelSecondary)
                 }
             }
@@ -57,17 +77,18 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                 stringResource(Res.string.device_parity_cg_current_calculated), stringResource(Res.string.device_parity_cg_power_calculated))
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 Column(Modifier.fillMaxWidth().padding(8.dp)) {
-                    labels.chunked(3).forEach { row -> Row(Modifier.fillMaxWidth()) {
-                        row.forEach { label -> DeviceGaugeTile(label, unknown, Modifier.weight(1f)) }
+                    labels.zip(values).chunked(3).forEach { row -> Row(Modifier.fillMaxWidth()) {
+                        row.forEach { (label, value) -> DeviceGaugeTile(label, value, Modifier.weight(1f)) }
                     } }
                 }
             }
         }
+        item("external") { if (host.external.remembered != null) AndroidDeviceExternalTelemetry(host.external) }
         item("tires") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp)) {
-                    DeviceGaugeTile(stringResource(Res.string.device_parity_cg_tire_front), unknown, Modifier.weight(1f))
-                    DeviceGaugeTile(stringResource(Res.string.device_parity_cg_tire_rear), unknown, Modifier.weight(1f))
+                    DeviceGaugeTile(stringResource(Res.string.device_parity_cg_tire_front), androidDeviceNumber(metric("tireKpaA")?.div(100), 2, "bar") + "\n" + androidDeviceNumber(metric("tireTempCA"), 1, "°C"), Modifier.weight(1f))
+                    DeviceGaugeTile(stringResource(Res.string.device_parity_cg_tire_rear), androidDeviceNumber(metric("tireKpaB")?.div(100), 2, "bar") + "\n" + androidDeviceNumber(metric("tireTempCB"), 1, "°C"), Modifier.weight(1f))
                 }
             }
         }
@@ -105,6 +126,7 @@ private fun DeviceGaugeTile(label: String, value: String, modifier: Modifier = M
 @Composable
 internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val feedback = rememberDevicePageFeedback()
+    val host = deviceHostSnapshot()
     var formulaShown by remember { mutableStateOf(false) }
     var formula by remember { mutableStateOf(AndroidDeviceGaugeFormula.DEFAULT_POWER_FORMULA) }
     val validFormula = remember(formula) { AndroidDeviceGaugeFormula.isValidFormula(formula) }
@@ -123,7 +145,7 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_cancel)) { formulaShown = false },
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cgs_formula_save), enabled = validFormula, recommended = true) {
-                        formulaShown = false; feedback.unavailable()
+                        formulaShown = false; feedback.host(DeviceHostAction.GaugeFormula, mapOf("formula" to formula))
                     })
             }
         }) {
@@ -131,15 +153,15 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
             PreferenceCategory(title = stringResource(Res.string.device_parity_cgs_speed_category))
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup { item { SwitchPreference(title = stringResource(Res.string.device_parity_cgs_gps_above_45),
-                    summary = stringResource(Res.string.device_parity_cgs_gps_summary), checked = false,
-                    onCheckedChange = { feedback.unavailable() }) } }
+                    summary = stringResource(Res.string.device_parity_cgs_gps_summary), checked = host.useGpsAbove45,
+                    onCheckedChange = { feedback.host(DeviceHostAction.GaugeGps, mapOf("enabled" to it.toString())) }) } }
             }
         }
         item("power") {
             PreferenceCategory(title = stringResource(Res.string.device_parity_cgs_power_category))
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup { item { ArrowPreference(title = stringResource(Res.string.device_parity_cgs_power_formula),
-                    onClick = { formula = AndroidDeviceGaugeFormula.DEFAULT_POWER_FORMULA; formulaShown = true }) } }
+                    onClick = { formula = host.powerFormula.ifBlank { AndroidDeviceGaugeFormula.DEFAULT_POWER_FORMULA }; formulaShown = true }) } }
             }
         }
         item("external") {

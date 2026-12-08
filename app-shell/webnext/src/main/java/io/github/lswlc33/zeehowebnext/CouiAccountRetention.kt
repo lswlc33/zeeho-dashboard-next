@@ -32,7 +32,9 @@ internal object CouiAccountRetention {
     private fun root(context: Context) = File(context.filesDir, DIR)
     private fun cacheKey(context: Context) = context.filesDir.absolutePath
     fun publish(context: Context, snapshot: CouiAccountStorage.Snapshot) {
+        val rejected = AndroidKmpNativeAuth.rejectedAccountIds(context, snapshot)
         MonitorIdentity.barrier(context) {
+            AndroidKmpNativeAuth.publish(context, rejected)
             snapshots[cacheKey(context)] = snapshot
             MonitorIdentity.published(context, snapshot)
         }
@@ -70,11 +72,12 @@ internal object CouiAccountRetention {
     @JvmStatic fun accountAllowed(context: Context, id: String, token: String, uid: String): Boolean {
         if (removing.contains(cacheKey(context) + "|" + id)) return false
         val saved = snapshot(context) ?: return false // unknown canonical authority cannot authorize a request
-        return saved.accounts.any { it.id == id && it.token == token && it.userid == uid }
+        return AndroidKmpNativeAuth.allowed(context, id) && saved.accounts.any { it.id == id && it.token == token && it.userid == uid }
     }
     @JvmStatic fun vehicleAllowed(context: Context, id: String, token: String, uid: String, vin: String): Boolean {
         val saved = snapshot(context) ?: return false
         if (removing.contains(cacheKey(context) + "|" + id)) return false
+        if (!AndroidKmpNativeAuth.allowed(context, id)) return false
         val account = saved.accounts.firstOrNull { it.id == id && it.token == token && it.userid == uid } ?: return false
         return saved.proofs.any { matches(it, account) && vin in it.vins }
     }

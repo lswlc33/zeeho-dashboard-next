@@ -57,6 +57,7 @@ public class SystemSurfacesController(
     }
     private fun current(f: Frame?): Boolean = frame()==f
     public fun start(scope: CoroutineScope) {
+        if (!platform.supported) return
         if (job?.isActive==true) return
         job=scope.launch {
             coroutineScope {
@@ -134,9 +135,7 @@ public class SystemSurfacesController(
     }
     private suspend fun transact(expectedAccountEpoch: Long? = null, expectedVehicleEpoch: Long? = null,
         block: suspend (Frame?) -> Unit): SystemSurfacesResult = mutex.withLock {
-        if (!platform.supported) return@withLock SystemSurfacesResult(false,"UNSUPPORTED").also {
-            mutableState.value=state.value.copy(errorCode=it.code)
-        }
+        if (!platform.supported) return@withLock SystemSurfacesResult(false,"UNSUPPORTED")
         mutableState.value=state.value.copy(busy=true,errorCode="")
         try {
             val s=repository.state.value

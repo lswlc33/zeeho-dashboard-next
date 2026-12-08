@@ -124,11 +124,12 @@ internal fun HomePage(
                 current.accountEpoch == capture.accountEpoch && current.vehicleEpoch == capture.vehicleEpoch) control = ticket
         }
     }
+    val lockAction = if (display.headLock?.lowercase() in listOf("1", "true")) "unlock" else "lock"
     val dashboardActions = HomeDashboardActions(
         onPrimaryMetric = if (readOnlyPreview) null else ({ primaryMetric = when (primaryMetric) { "voltage" -> "range"; "range" -> "hidden"; else -> "voltage" } }),
         onHorn = if (readOnlyPreview) null else ({ request("horn") }),
         onLoudHorn = if (readOnlyPreview) null else ({ request("loud") }),
-        // Keep lock/unlock visible. No lock ticket is fabricated by the current shared repository.
+        onLock = if (readOnlyPreview) null else ({ request(lockAction) }),
         onSeat = if (readOnlyPreview) null else ({ request("seat") }),
         onLocation = if (readOnlyPreview) null else ({ if (state.mapVisible) onOpen(AppRoute.BigMap) else task.run { repository.setMapVisible(true) } }),
         onToggleLocation = if (readOnlyPreview) null else ({ task.run { repository.setMapVisible(!state.mapVisible) } }),
@@ -148,12 +149,7 @@ internal fun HomePage(
                 modifier = Modifier.statusBarsPadding().height(56.dp).fillMaxWidth()
                     .padding(start = 22.dp, end = 160.dp).align(Alignment.TopStart))
         } },
-        actions = {
-            actions()
-            if (iosDiagnosticsEnabled) IconButton(onClick = { onOpen(AppRoute.IosDiagnostics) }) {
-                Icon(COUIIcons.Info, stringResource(Res.string.ios_diagnostics))
-            }
-        }, bottomBar = bottomBar,
+        actions = { actions() }, bottomBar = bottomBar,
         refreshing = pulling && !readOnlyPreview, onRefresh = pull.takeUnless { readOnlyPreview },
         overlays = {
             overlays()
@@ -180,7 +176,7 @@ internal fun HomePage(
     ) {
         if (!state.accountsLoaded) item(key = "home_loading") {
             EmptyState(title = stringResource(if (busy) Res.string.ios_working else errorResource(state.error)),
-                actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.load() } },
+                actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.refresh() } },
                 modifier = Modifier.fillMaxWidth().height(260.dp))
         } else if (!readOnlyPreview && state.vehicle == null) item(key = "vehicle_empty") {
             EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),

@@ -30,9 +30,9 @@ for (const route of ['ride_day', 'ride_trip', 'charge', 'big_map', 'location', '
 assert.match(core, /else -> AndroidRideHistoryPage/);
 assert.match(core, /key\(path, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin,\s*state.accountEpoch, state.vehicleEpoch\)/);
 assert.match(core, /CouiPage\(/);
-assert.match(core, /rememberCouiPullRefresh\(false, feedback.unavailable\)/);
+assert.match(core, /rememberCouiPullRefresh\(feedback\.loading, feedback\.refresh\)/);
 assert.match(core, /snackbar.showSnackbar\(message\)/);
-assert.doesNotMatch(source, /CapabilitiesPage|UnknownPage|import android\.|LocalContext|repository\.|NativeStore\.|Poller\.|MonitorService\.|RootSupervisor\.|AlarmScheduler\.|LaunchedEffect|DisposableEffect|SideEffect|reverseGeocode|https?:\/\//);
+assert.doesNotMatch(source, /CapabilitiesPage|UnknownPage|import android\.|LocalContext|NativeStore\.|Poller\.|MonitorService\.|RootSupervisor\.|AlarmScheduler\.|reverseGeocode|https?:\/\//);
 ordered(history, ['item("ride_toolbar")', 'item("ride_summary")', 'item("ride_distribution")', 'item("ride_daily_records")', 'item("ride_more")']);
 ordered(slice(history, 'internal fun AndroidRideDayPage', 'internal fun AndroidRideDrivingStats'), ['item("ride_day_primary")', 'item("ride_day_trips")', 'item("ride_day_hours")', 'item("ride_day_more")']);
 assert.match(history, /CouiOverlayDialog\(show = calendar/);
@@ -51,7 +51,7 @@ assert.match(data, /internal fun androidRidePosition\(state: AppState\): Android
 assert.match(location, /if \(state.mapVisible\) \{\s*item \{ BasicComponent\(title = stringResource\(Res.string.ride_parity_coordinates\)/);
 const speedSource = slice(trip, 'internal fun androidRideUiSpeed', '@Composable');
 assert.doesNotMatch(speedSource, /getOrNull\([01]\)|androidRideTrack|longitude|latitude|startAddr|endAddr/);
-assert.match(trip, /androidRideHistory\(state\).filter \{ it.timeMs in from\.\.to \}/);
+assert.match(trip, /androidRideHistory\(span\.state\).filter \{ it.timeMs in from\.\.to \}/);
 assert.match(data, /it.accountId == state.currentAccountId && it.ownerAccountId == vehicle.ownerAccountId/);
 assert.match(data, /it.vin == vehicle.vin && it.timeMs > 0/);
 assert.match(charts, /p.timeMs - start\) \/ span \* size.width/);
@@ -151,4 +151,4 @@ try {
     assert.equal(result.status, 0, 'Shared ride Kotlin production fixtures failed');
   }
 } finally { rmSync(temp, { recursive: true, force: true }); }
-console.log('PASS shared ride UI contracts: seven routes, original section order, passive unavailable actions, coordinate privacy, ' + references.length + ' bilingual references; source/fixture checks, not device acceptance');
+console.log('PASS shared ride UI contracts: seven routes, original section order, shared refresh wiring, coordinate privacy, ' + references.length + ' bilingual references; source/fixture checks, not device acceptance');

@@ -135,7 +135,7 @@ internal object CouiNetworkLog {fun request(scope:AppLog.Scope,endpoint:CouiEndp
 internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:Int)=n in 0..255}
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
-const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiAccountNamePolicy.kt',
+const kotlin = ['CouiModels.kt', 'CouiRangePolicy.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiAccountNamePolicy.kt',
  'CouiRepository.kt','CouiVehicleAlerts.kt','CouiRemoteControlPolicy.kt','CouiSoundFrame.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiMallEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},

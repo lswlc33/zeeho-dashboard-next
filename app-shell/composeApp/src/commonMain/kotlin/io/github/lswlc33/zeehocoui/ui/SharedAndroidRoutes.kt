@@ -5,11 +5,19 @@ import io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsPage
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
 import io.github.lswlc33.zeehocoui.platform.PlatformFileExchange
+import io.github.lswlc33.zeehocoui.platform.AppHostCapabilities
+import io.github.lswlc33.zeehocoui.platform.LocalAppHostCapabilities
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesController
 import io.github.lswlc33.zeehocoui.theme.CouiThemePreferences
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import org.jetbrains.compose.resources.stringResource
+
+/** Android system routes stay in the shared catalog for Android, but are capability-gated on iOS. */
+internal val androidOnlyRouteRoots: Set<String> = (androidSystemRoutes - "widgets") + androidSystemFeatureRoutes
+
+internal fun sharedAndroidDestinationAvailable(route: AppRoute, capabilities: AppHostCapabilities): Boolean =
+    capabilities.allowsRoute(route.path)
 
 /** One registration per route class. Dynamic entries render the actual restored key. */
 internal val sharedAndroidDestinations: List<AppRoute> = listOf(
@@ -83,6 +91,10 @@ internal fun SharedAndroidRoutePage(
     val settingsPort = remember(repository, scope) { repository.vehicleSettingsPort(scope) { currentOpen(it) } }
     val path = route.path
     val root = path.substringBefore('/')
+    if (!sharedAndroidDestinationAvailable(route, LocalAppHostCapabilities.current)) {
+        SharedUnregisteredRoutePage(onBack)
+        return
+    }
     when {
         root in setOf("accounts", "add_token", "login", "token", "manual_token") ->
             AddTokenPage(repository, onBack, onCapture = { onOpen("capture") }, onUnsupported = onUnsupported)
@@ -91,13 +103,13 @@ internal fun SharedAndroidRoutePage(
         root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen)
         root == "app_settings" ->
             AndroidSecondaryAppSettingsPage(repository, state, onBack, onOpen, onUnsupported = onUnsupported,
-                nativeEntries = { SharedNativeSettingsEntries(surfaces != null, openCarPlay != null, onOpen) })
+                nativeEntries = { SharedNativeSettingsEntries(surfaces?.state?.value?.supported == true, openCarPlay != null, onOpen) })
         root == "carplay" -> SettingsPage(repository, state, onBack, { onOpen("capabilities") },
-            onWidgets = if (surfaces != null) ({ onOpen("system_surfaces") }) else null, openCarPlay = openCarPlay)
+            onWidgets = if (surfaces?.state?.value?.supported == true) ({ onOpen("system_surfaces") }) else null, openCarPlay = openCarPlay)
         root in setOf("appearance", "theme") -> AppearancePage(preferences, onThemeChange, onBack, onOpen = onOpen)
         root == "catalog" -> AndroidSecondaryCatalogPage(state, onBack, onOpen)
-        root in setOf("history", "battery", "battery_history") -> HistoryPage(repository, state, onBack)
-        root == "system_surfaces" || (root == "widgets" && surfaces != null) -> {
+        root in setOf("history", "battery", "battery_history") -> HistoryPage(repository, state, onBack, onOpen = onOpen)
+        root == "system_surfaces" || (root == "widgets" && !LocalAppHostCapabilities.current.androidSystem && surfaces?.state?.value?.supported == true) -> {
             if (surfaces != null) SystemSurfacesPage(surfaces, state, onBack)
             else AndroidSystemPage("widgets", state, onBack, onOpen)
         }
@@ -108,9 +120,9 @@ internal fun SharedAndroidRoutePage(
         root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository, onBack, onOpen)
         root in setOf("controller", "external_devices", "inductive", "gauge", "gauge_settings",
             "vehicle_share", "vehicle_nfc", "ota", "ota_push", "ota_settings", "tire") ->
-            AndroidDevicePage(root, onBack, onOpen, state = state)
+            AndroidDevicePage(root, onBack, onOpen, state = state, repository = repository)
         root in setOf("ride", "ride_day", "ride_trip", "charge", "big_map", "location", "battery_telemetry_history") ->
-            AndroidRidePage(path, state, onBack, onOpen)
+            AndroidRidePage(path, state, onBack, onOpen, repository = repository)
         else -> SharedUnregisteredRoutePage(onBack)
     }
 }

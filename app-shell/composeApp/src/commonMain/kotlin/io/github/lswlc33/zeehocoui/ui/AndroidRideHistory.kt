@@ -15,19 +15,24 @@ import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun AndroidRideHistoryPage(state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
-    val today = androidRideToday(state)
+internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+    val today = androidRideToday(source)
     var month by remember { mutableStateOf(today.take(7)) }
     var view by remember { mutableIntStateOf(0) }
     var calendar by remember { mutableStateOf(false) }
     var dateDraft by remember { mutableStateOf(DateValue(today.take(4).toInt(), today.substring(5, 7).toInt(), today.takeLast(2).toInt())) }
+    val load = rememberAndroidRideLoad(source, if (view == 0) androidRideMonthRequests(listOf(month))
+        else androidRideMonthRequests(androidRideYearMonths(today)).filter { it.endpoint == "ride_month" })
+    val state = load.state
     val days = androidRideDays(state)
     val ready = state.account != null && state.vehicle != null
     val known = ready && if (view == 0) androidRideMonthKnown(state, month, days) else androidRideYearComplete(state, today, days)
     val shown = days.filter { if (view == 0) it.date.startsWith(month) else it.date in androidRideShiftDay(today, -364)..today }
-    val mileage = if (known) androidRideSum(shown.map { it.mileage }) else null
-    val minutes = if (known) androidRideSum(shown.map { it.minutes }) else null
-    val feedback = rememberAndroidRideFeedback()
+    val mileage = if (view == 0) androidRideMonthMetric(state, month, "rideMileage", days)
+        else if (known) androidRideSum(shown.map { it.mileage }) else null
+    val minutes = if (view == 0) androidRideMonthMetric(state, month, "ridingTimeUnitMinute", days)
+        else if (known) androidRideSum(shown.map { it.minutes }) else null
+    val feedback = rememberAndroidRideFeedback(load)
     AndroidRideScaffold(stringResource(Res.string.ride_parity_history), state, onBack, modifier, feedback,
         overlays = {
             CouiOverlayDialog(show = calendar, title = stringResource(Res.string.ride_parity_choose_date),
@@ -60,7 +65,7 @@ internal fun AndroidRideHistoryPage(state: AppState, onBack: () -> Unit, onOpen:
                 Triple(stringResource(Res.string.ride_parity_mileage), androidRideNumber(mileage), "km"),
                 Triple(stringResource(Res.string.ride_parity_duration), androidRideMinutes(minutes), ""),
                 Triple(stringResource(Res.string.ride_parity_riding_days), if (known) shown.count { (it.mileage ?: 0.0) > 0 }.toString() else "—", ""),
-                Triple(stringResource(Res.string.ride_parity_max_speed), androidRideNumber(if (known) shown.mapNotNull { it.maxSpeed }.maxOrNull() else null), "km/h")))
+                Triple(stringResource(Res.string.ride_parity_max_speed), androidRideNumber(if (view == 0) androidRideMonthMetric(state, month, "maxSpeed", days) else if (known) shown.mapNotNull { it.maxSpeed }.maxOrNull() else null), "km/h")))
         }
         if (!known) item("ride_partial") { AndroidRideNotice(stringResource(Res.string.ride_parity_incomplete_period), stringResource(Res.string.ride_parity_incomplete_hint)) }
         item("ride_distribution") {
@@ -87,15 +92,17 @@ internal fun AndroidRideHistoryPage(state: AppState, onBack: () -> Unit, onOpen:
 }
 
 @Composable
-internal fun AndroidRideDayPage(rawDate: String, state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val date = androidRideDate(rawDate)
+    val load = rememberAndroidRideLoad(source, androidRideDayRequests(rawDate))
+    val state = load.state
     val days = androidRideDays(state)
     val day = days.firstOrNull { it.date == date }
     val trips = if (date == null) emptyList() else androidRideTrips(state, date)
     val monthDays = days.filter { it.date.take(7) == date?.take(7) }
     val monthMiles = androidRideSum(monthDays.map { it.mileage })
     val share = if (day?.mileage != null && monthMiles != null && monthMiles > 0) day.mileage!! / monthMiles * 100 else null
-    AndroidRideScaffold(date ?: stringResource(Res.string.ride_parity_day), state, onBack, modifier) {
+    AndroidRideScaffold(date ?: stringResource(Res.string.ride_parity_day), state, onBack, modifier, rememberAndroidRideFeedback(load)) {
         item("ride_day_primary") {
             AndroidRideMetrics(listOf(
                 Triple(stringResource(Res.string.ride_parity_mileage), androidRideNumber(day?.mileage), "km"),
@@ -132,7 +139,7 @@ internal fun AndroidRideDrivingStats(rows: List<kotlinx.serialization.json.JsonO
     CardListGroup {
         listOf(Res.string.ride_parity_acceleration to "accelerationTimes", Res.string.ride_parity_brakes to "brakesTimes",
             Res.string.ride_parity_bends to "bendingTimes", Res.string.ride_parity_carbon to "greenContribution").forEach { (label, field) -> item {
-            BasicComponent(title = stringResource(label), summary = androidRideNumber(if (rows.isEmpty()) null else androidRideSum(rows.map { it.number(field) }), if (field == "greenContribution") 1 else 0))
+            BasicComponent(title = stringResource(label), summary = androidRideNumber(if (rows.isEmpty()) null else androidRideSum(rows.map { it.number(field, field + "Day") }), if (field == "greenContribution") 1 else 0))
         } }
     }
 }

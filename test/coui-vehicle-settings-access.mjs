@@ -12,7 +12,7 @@ const packageDir = path.join(root, 'app-shell/webnext/src/main/java/io/github/ls
 const settingsFiles = ['CouiVehicleSettingModels.kt', 'CouiVehicleSettingCatalog.kt', 'CouiVehicleSettingActions.kt',
   'CouiVehicleSettingsService.kt', 'CouiVehicleSettingResolver.kt', 'CouiVehicleSettingPreview.kt',
   'CouiVehicleSettingsBridge.kt', 'CouiVehicleSettingsResources.kt'];
-const supportingFiles = ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt', 'CouiSettingDisplayPolicy.kt', 'CouiModels.kt', 'CouiBatteryNative.kt', 'CouiPreviewPolicy.kt'];
+const supportingFiles = ['CouiVehicleSettingPolicy.kt', 'CouiTireSpeedPolicy.kt', 'CouiSettingDisplayPolicy.kt', 'CouiModels.kt', 'CouiRangePolicy.kt', 'CouiBatteryNative.kt', 'CouiPreviewPolicy.kt'];
 const sharedSettingsDir = path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui');
 const sharedSettingsFiles = ['Models', 'Catalog', 'Policy', 'Resolver', 'Preview', 'Actions', 'Service',
   'Json', 'TireSpeedPolicy', 'SettingDisplayPolicy', 'Text', 'Port', 'Labels'].map(name => 'VehicleSettings' + name + '.kt');

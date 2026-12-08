@@ -82,7 +82,7 @@ try {
   run(binary('javac'),['-encoding','UTF-8','-cp',gson,'-d',classes,...files.filter(f=>f.endsWith('.java'))]);
   run(binary('java'),['-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17',
     '-classpath',[classes,gson,std,annotations,coroutine].join(path.delimiter),'-d',classes,
-    ...files.filter(f=>f.endsWith('.kt')),path.join(source,'CouiModels.kt'),path.join(source,'CouiVehicleModelPageStyle.kt'),
+    ...files.filter(f=>f.endsWith('.kt')),path.join(source,'CouiModels.kt'),path.join(source,'CouiRangePolicy.kt'),path.join(source,'CouiVehicleModelPageStyle.kt'),
     path.join(source,'CouiWidgetCarProjection.kt'),path.join(root,'test/CouiWidgetOfficialArtContract.kt')]);
   run(binary('java'),['-cp',[classes,gson,std,coroutine].join(path.delimiter),'io.github.lswlc33.zeehowebnext.CouiWidgetOfficialArtContractKt']);
 } finally { rmSync(temp,{recursive:true,force:true}); }

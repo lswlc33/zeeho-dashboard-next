@@ -92,7 +92,7 @@ try {
   const runtime = [classes, std, coroutines, annotations, gson].join(path.delimiter);
   run(java, ['-Dfile.encoding=UTF-8', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', runtime, '-d', classes,
-    path.join(source, 'CouiModels.kt'), extracted, fixture], 'Production social helper compilation failed');
+    path.join(source, 'CouiModels.kt'), path.join(source, 'CouiRangePolicy.kt'), extracted, fixture], 'Production social helper compilation failed');
   run(java, ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', runtime,
     'io.github.lswlc33.zeehowebnext.CouiSocialSessionRuntimeContractKt'], 'Social helper contract failed', 30000);
 } finally {

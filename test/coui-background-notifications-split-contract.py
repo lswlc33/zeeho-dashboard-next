@@ -176,7 +176,7 @@ object R { object string {
             '-cp', os.pathsep.join(map(str, compiler)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
             '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-Xplugin=' + str(plugin),
             '-classpath', os.pathsep.join(map(str, classpath)), '-d', str(temp / 'ui'), str(stubs),
-            str(SOURCE / 'CouiModels.kt'), str(SOURCE / 'CouiSystemPage.kt'), str(SOURCE / 'CouiBackgroundProtection.kt')]
+            str(SOURCE / 'CouiModels.kt'), str(SOURCE / 'CouiRangePolicy.kt'), str(SOURCE / 'CouiSystemPage.kt'), str(SOURCE / 'CouiBackgroundProtection.kt')]
     result = subprocess.run(args, capture_output=True, encoding='utf-8', timeout=60)
     print(result.stdout, end='')
     print(result.stderr, end='')

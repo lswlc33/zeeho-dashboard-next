@@ -166,7 +166,7 @@ internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:I
 `);
 const capturedIdentity = put('HomeSpeedLimitCapturedIdentity.kt', 'package io.github.lswlc33.zeehowebnext\n\n' + homeIdentity.replace('private fun homeIdentity', 'internal fun speedLimitCapturedIdentity'));
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
-const kotlin = ['CouiModels.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiAccountNamePolicy.kt',
+const kotlin = ['CouiModels.kt', 'CouiRangePolicy.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','CouiAccountNamePolicy.kt',
  'CouiRepository.kt','CouiVehicleAlerts.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiRemoteControlPolicy.kt','CouiSoundFrame.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiMallEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},

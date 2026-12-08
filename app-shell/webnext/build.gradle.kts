@@ -202,6 +202,7 @@ dependencies {
     implementation("androidx.navigation3:navigation3-ui:1.1.4")
     implementation("org.jetbrains.compose.components:components-resources:1.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("io.ktor:ktor-client-okhttp:3.6.1")
     testImplementation(kotlin("test-junit"))
 }
 

@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.platform.LocalAppHostCapabilities
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
@@ -102,7 +103,7 @@ private fun AndroidSecondaryCatalogContent(
                 ) }
             }
         }
-        androidSecondaryFeatureEntries.groupBy { it.group }.forEach { (group, entries) ->
+        androidSecondaryFeatureEntries.filter { LocalAppHostCapabilities.current.allowsRoute(it.id) }.groupBy { it.group }.forEach { (group, entries) ->
             PreferenceCategory(title = stringResource(group))
             Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
@@ -128,9 +129,11 @@ private fun AndroidSecondaryCatalogResults(
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val keyword = query.trim()
+    val capabilities = LocalAppHostCapabilities.current
     val hits = androidSecondaryFeatureEntries.filter { feature ->
+        capabilities.allowsRoute(feature.id) && (
         keyword.isEmpty() || stringResource(feature.title).contains(keyword, ignoreCase = true) ||
-            androidSecondaryFeatureSummary(feature).orEmpty().contains(keyword, ignoreCase = true)
+            androidSecondaryFeatureSummary(feature).orEmpty().contains(keyword, ignoreCase = true))
     }
     Column(modifier = modifier.verticalScroll(rememberScrollState()).padding(contentPadding)) {
         if (hits.isEmpty()) {

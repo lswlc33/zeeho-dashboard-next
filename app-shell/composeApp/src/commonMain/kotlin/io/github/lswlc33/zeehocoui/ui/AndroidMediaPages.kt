@@ -26,6 +26,7 @@ fun AndroidMediaPage(
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    CompositionLocalProvider(LocalMediaRepository provides repository) {
     key(route, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch) {
         when (route.substringBefore('/')) {
             "audio" -> AndroidMediaAudioPage(state, repository, onBack, onOpen, modifier)
@@ -39,6 +40,7 @@ fun AndroidMediaPage(
             "vehicle_model" -> AndroidMediaVehicleModelPage(state, onBack, modifier)
             "mall" -> AndroidMediaMallPage(route, state, onBack, onOpen, modifier)
         }
+    }
     }
 }
 
@@ -61,8 +63,8 @@ internal fun AndroidMediaNote(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun AndroidMediaAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    LoadingButton(text = text, onClick = onClick, isLoading = false,
+internal fun AndroidMediaAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean = false) {
+    LoadingButton(text = text, onClick = onClick, isLoading = loading, enabled = enabled,
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp))
 }
 

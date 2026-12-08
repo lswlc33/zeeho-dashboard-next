@@ -108,7 +108,7 @@
     <string name="ios_vehicle_settings">车辆设置</string>
     <string name="ios_profile">我的</string>
     <string name="ios_diagnostics">iOS 诊断</string>
-    <string name="ios_diagnostics_hint">只读 iOS 状态；请从首页顶栏仅 iOS 显示的信息按钮进入。</string>
+    <string name="ios_diagnostics_hint">只读 iOS 状态；请从“登录与账号”中的最后一个按钮进入。</string>
     <string name="ios_diagnostic_launch">启动入口</string>
     <string name="ios_diagnostic_launch_value">Home / 与 Android 对齐的 COUI 主界面</string>
     <string name="ios_diagnostic_scope">诊断范围</string>

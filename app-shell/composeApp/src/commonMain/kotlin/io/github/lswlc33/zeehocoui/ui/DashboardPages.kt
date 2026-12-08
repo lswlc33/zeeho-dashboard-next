@@ -35,6 +35,7 @@ internal fun DashboardPage(
     openCarPlay: ((Boolean, Map<String, String>) -> Unit)?,
     widgetsAvailable: Boolean,
     iosDiagnosticsEnabled: Boolean = false,
+    androidFeaturesAvailable: Boolean = false,
     preferences: CouiThemePreferences,
     onThemeChange: (CouiThemePreferences) -> Unit,
 ) {
@@ -96,7 +97,10 @@ internal fun DashboardPage(
                     else -> SharedProfileHost(state = state, onOpen = ::open, modifier = Modifier.fillMaxSize(),
                         refreshing = task.busy || state.busy,
                         onRefresh = { task.run { repository.refresh() } }, actions = header, overlays = overlays,
-                        onAppSettings = { open("app_settings") })
+                        onAppSettings = { open("app_settings") },
+                        androidFeaturesAvailable = androidFeaturesAvailable,
+                        iosDiagnosticsEnabled = iosDiagnosticsEnabled,
+                        onOpenDiagnostics = { onOpen(AppRoute.IosDiagnostics) })
                 }
             }
         }

@@ -100,7 +100,7 @@ try {
  if (!javaOnly) {
  const runtime=[classes,gson,std,coroutines,annotations].join(path.delimiter);
  run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,
-  ...['CouiModels.kt','CouiEndpoints.kt','CouiMallEndpoints.kt','CouiTransport.kt','CouiApi.kt','CouiCredentials.kt','CouiNetworkLog.kt'].map(file=>path.join(source,file)),path.join(root,'test/CouiNetworkLogTransportContract.kt')]);
+  ...['CouiModels.kt', 'CouiRangePolicy.kt','CouiEndpoints.kt','CouiMallEndpoints.kt','CouiTransport.kt','CouiApi.kt','CouiCredentials.kt','CouiNetworkLog.kt'].map(file=>path.join(source,file)),path.join(root,'test/CouiNetworkLogTransportContract.kt')]);
  run(java,['-Dfile.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiNetworkLogTransportContractKt']);
  }
 } finally {assert.ok(path.resolve(temp).startsWith(path.resolve(tmpdir())+path.sep+'coui-network-log-'));rmSync(temp,{recursive:true,force:true});}

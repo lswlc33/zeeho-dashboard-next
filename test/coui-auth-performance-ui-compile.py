@@ -99,7 +99,7 @@ object R { object string {
         '-cp', os.pathsep.join(map(str, compiler)), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
         '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-Xplugin=' + str(plugin),
         '-classpath', os.pathsep.join(map(str, classpath)), '-d', str(temp / 'classes'), str(stubs)]
-    command += [str(SOURCE / name) for name in ['CouiModels.kt', 'CouiAuthVerificationPolicy.kt', 'CouiCaptchaAdjustment.kt', 'CouiAddAccountPage.kt', 'CouiPhoneLoginPage.kt']]
+    command += [str(SOURCE / name) for name in ['CouiModels.kt', 'CouiRangePolicy.kt', 'CouiAuthVerificationPolicy.kt', 'CouiCaptchaAdjustment.kt', 'CouiAddAccountPage.kt', 'CouiPhoneLoginPage.kt']]
     command += [str(ROOT / 'test/CouiKotlinHttpLogStub.java'), str(SOURCE / 'NetworkHttp.java')]
     result = subprocess.run(command, capture_output=True, encoding='utf-8', timeout=60)
     print(result.stdout, end='')

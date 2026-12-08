@@ -34,41 +34,56 @@ internal fun VehiclesPage(repository: AppRepository, state: AppState, onBack: ()
 }
 
 @Composable
-internal fun HistoryPage(repository: AppRepository, state: AppState, onBack: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val selectedRangeState = remember { MutableStateFlow("24h") }
-    fun snapshot(app: AppState, selectedRange: String): BatteryHistoryState {
-        val vehicle = app.vehicle
-        val identity = BatteryHistoryIdentity(app.currentAccountId, app.selectedVehicleAccountId,
-            app.selectedVin, app.accountEpoch, app.vehicleEpoch)
-        val duration = when (selectedRange) { "3d" -> 3L; "7d" -> 7L; "30d" -> 30L; else -> 1L } * 86_400_000L
-        val end = app.updatedAt
-        val samples = app.history.filter { vehicle != null && it.accountId == app.currentAccountId &&
-            it.ownerAccountId == vehicle.ownerAccountId && it.vin == vehicle.vin && (end <= 0 || it.timeMs >= end - duration) }
-            .sortedBy { it.timeMs }
-        val report = buildJsonObject {
-            put("points", buildJsonArray { samples.forEach { sample -> add(buildJsonObject {
-                put("t", sample.timeMs)
-                sample.soc?.let { put("soc", it) }
-                sample.voltage?.let { put("v", it) }
-            }) } })
-        }
-        return BatteryHistoryState(identity, vehicle?.name.orEmpty(), selectedRange, app.busy,
-            app.error.isNotBlank(), BatteryAnalysis(history = report), canOpenSettings = false,
-            localAnalysisAvailable = false)
+internal fun HistoryPage(repository: AppRepository, state: AppState, onBack: () -> Unit, onOpen: ((String) -> Unit)? = null) {
+    val identity = state.historyIdentity()
+    val host = LocalHistoryHostPort.current
+    var settings by remember(repository, identity) { mutableStateOf(false) }
+    var range by remember(repository, identity) { mutableStateOf("24h") }
+    var revision by remember(repository, identity) { mutableIntStateOf(0) }
+    var loading by remember(repository, identity) { mutableStateOf(false) }
+    var failed by remember(repository, identity) { mutableStateOf(false) }
+    var local by remember(repository, host, identity, range) { mutableStateOf<HistoryHostReadout?>(null) }
+    val requestKey = range to revision
+    val currentRequest = rememberUpdatedState(requestKey)
+    LaunchedEffect(repository, host, identity, range, revision) {
+        if (identity == null || !repository.featureIdentityCurrent(identity)) return@LaunchedEffect
+        val capture = repository.captureFeatureIdentity()
+        if (capture != identity) return@LaunchedEffect
+        val current = { repository.featureIdentityCurrent(identity) && currentRequest.value == requestKey }
+        loading = true
+        failed = false
+        try {
+            val reply = repository.callFeature(capture, "battery_info")
+            if (!current()) return@LaunchedEffect
+            failed = !reply.ok
+            val result = host?.read(HistoryReadRequest(identity, range, includeAnalysis = true, force = revision > 0))
+            if (current() && result?.identity == identity) local = result
+            else if (host != null && current()) failed = true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { if (current()) failed = true }
+        finally { if (current()) loading = false }
     }
-    val port = remember(repository) {
+    val snapshot = batteryHistorySnapshot(state, range, local, loading, failed,
+        kotlin.time.Clock.System.now().toEpochMilliseconds()).copy(canOpenSettings = host != null && identity != null)
+    val flow = remember(repository, identity) { MutableStateFlow(snapshot) }
+    SideEffect { flow.value = snapshot }
+    val currentOpen = rememberUpdatedState(onOpen)
+    val port = remember(repository, identity) {
         object : BatteryHistoryPort {
-            override val state = combine(repository.state, selectedRangeState, ::snapshot)
-                .stateIn(scope, SharingStarted.WhileSubscribed(5_000), snapshot(repository.state.value, selectedRangeState.value))
-            override fun refresh() { scope.launch { repository.refresh() } }
-            override fun selectRange(range: String) { if (range in setOf("24h", "3d", "7d", "30d")) selectedRangeState.value = range }
-            override fun openSettings() = Unit
-            override fun openChargeSession(id: String) = Unit
+            override val state: StateFlow<BatteryHistoryState> = flow
+            override fun refresh() { if (identity != null && !loading && repository.featureIdentityCurrent(identity)) revision++ }
+            override fun selectRange(value: String) { if (value in setOf("24h", "3d", "7d", "30d")) range = value }
+            override fun openSettings() { if (identity != null && repository.featureIdentityCurrent(identity)) settings = true }
+            override fun openChargeSession(id: String) {
+                if (identity != null && repository.featureIdentityCurrent(identity)) currentOpen.value?.invoke("charge?session=" + androidRideEncode(id))
+            }
             override fun formatTime(timeMs: Long): String = formatBatteryObservationTime(timeMs)
         }
     }
-    BatteryHistoryPage(port, onBack)
+    BatteryHistoryPage(port, onBack, overlays = {
+        AndroidRideBatterySettings(settings, snapshot, identity, repository, host,
+            onDismiss = { settings = false }, onSaved = { revision++ })
+    })
 }
 
 @Composable

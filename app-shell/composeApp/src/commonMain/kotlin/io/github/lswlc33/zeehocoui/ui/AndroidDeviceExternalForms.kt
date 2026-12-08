@@ -10,6 +10,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.platform.*
+import kotlin.math.round
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -18,16 +20,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-internal enum class AndroidDeviceExternalFamily(val supportsConnection: Boolean) {
-    UNKNOWN(false), ANT(true), YANYANG(true), JBD(true), JIKONG(true), YADI(false), MINGTANG(false),
-    LANBAO(true), LUXING(true), XINGHENG(false), ZHIBA(false), SHANCHONG(false), XIAOHA(false),
-}
-internal data class AndroidDeviceExternalRow(val id: String, val name: String, val family: AndroidDeviceExternalFamily, val rssi: Int? = null)
-/** Values can only be supplied by a future identity-scoped hardware read port. */
-internal data class AndroidDeviceExternalSnapshot(
-    val devices: List<AndroidDeviceExternalRow> = emptyList(), val remembered: AndroidDeviceExternalRow? = null,
-    val connected: Boolean = false,
-)
+internal typealias AndroidDeviceExternalFamily = DeviceExternalFamily
+internal typealias AndroidDeviceExternalRow = DeviceExternalDevice
+internal typealias AndroidDeviceExternalSnapshot = DeviceExternalSnapshot
 internal fun androidDeviceExternalSecretValid(secret: String): Boolean =
     secret.trim().replace(" ", "").let { it.matches(Regex("[0-9]{6}")) || it.matches(Regex("[0-9a-fA-F]{12}")) }
 
@@ -50,10 +45,10 @@ private fun externalFamilyLabel(family: AndroidDeviceExternalFamily): StringReso
 @Composable
 internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier, snapshot: AndroidDeviceExternalSnapshot) {
     val feedback = rememberDevicePageFeedback()
-    var candidate by remember(snapshot) { mutableStateOf<AndroidDeviceExternalRow?>(null) }
-    var forget by remember(snapshot) { mutableStateOf(false) }
-    var family by remember(snapshot) { mutableStateOf(AndroidDeviceExternalFamily.UNKNOWN) }
-    var secret by remember(snapshot) { mutableStateOf("") }
+    var candidate by remember { mutableStateOf<AndroidDeviceExternalRow?>(null) }
+    var forget by remember { mutableStateOf<String?>(null) }
+    var family by remember { mutableStateOf(AndroidDeviceExternalFamily.UNKNOWN) }
+    var secret by remember { mutableStateOf("") }
     fun dismiss() { candidate = null; secret = "" }
     CouiPage(title = stringResource(Res.string.device_parity_cext_title), onBack = onBack, modifier = modifier,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar, overlays = {
@@ -90,15 +85,18 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_connect_remember), recommended = true,
                         enabled = candidate?.let { chosen -> snapshot.devices.any { it.id == chosen.id } } == true && family.supportsConnection &&
                             (family != AndroidDeviceExternalFamily.LANBAO || androidDeviceExternalSecretValid(secret))) {
-                        dismiss(); feedback.unavailable()
+                        val chosen = candidate
+                        val parameters = mapOf("id" to chosen?.id.orEmpty(), "family" to family.name, "secret" to secret)
+                        dismiss(); if (chosen != null) feedback.host(DeviceHostAction.ExternalConnect, parameters)
                     })
             }
-            CouiOverlayDialog(show = forget && snapshot.remembered != null, title = stringResource(Res.string.device_parity_cext_forget_title),
-                summary = stringResource(Res.string.device_parity_cext_forget_body), onDismissRequest = { forget = false }) {
+            CouiOverlayDialog(show = forget != null && forget == snapshot.remembered?.id, title = stringResource(Res.string.device_parity_cext_forget_title),
+                summary = stringResource(Res.string.device_parity_cext_forget_body), onDismissRequest = { forget = null }) {
                 DialogButtonBar(
-                    negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_keep)) { forget = false },
+                    negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_keep)) { forget = null },
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_forget), recommended = true) {
-                        forget = false; feedback.unavailable()
+                        val id = forget; forget = null
+                        if (id != null) feedback.host(DeviceHostAction.ExternalForget, mapOf("id" to id))
                     })
             }
         }) {
@@ -112,17 +110,19 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                         stringResource(if (snapshot.connected) Res.string.device_parity_cext_connected else Res.string.device_parity_cext_disconnected) }
                         ?: stringResource(Res.string.device_parity_cext_remembered_hint), endActions = {
                         if (row != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(text = stringResource(if (snapshot.connected) Res.string.device_parity_cext_disconnect_short else Res.string.device_parity_cext_retry_short), onClick = feedback.unavailable)
-                            TextButton(text = stringResource(Res.string.device_parity_cext_forget_short), onClick = { forget = true })
+                            TextButton(text = stringResource(if (snapshot.connected) Res.string.device_parity_cext_disconnect_short else Res.string.device_parity_cext_retry_short), onClick = { feedback.host(if (snapshot.connected) DeviceHostAction.ExternalDisconnect else DeviceHostAction.ExternalRetry, emptyMap()) })
+                            TextButton(text = stringResource(Res.string.device_parity_cext_forget_short), onClick = { forget = row.id })
                         }
                     })
             }
         }
+        item("telemetry") { AndroidDeviceExternalTelemetry(snapshot) }
         item("scan") {
             PreferenceCategory(title = stringResource(Res.string.device_parity_cext_scan_title))
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                BasicComponent(title = stringResource(Res.string.device_parity_cext_scan_stopped), summary = stringResource(Res.string.device_parity_cext_scan_hint),
-                    endActions = { Button(onClick = feedback.unavailable, minWidth = 0.dp, materialBackdrop = false) { Text(stringResource(Res.string.device_parity_cext_start_scan)) } })
+                BasicComponent(title = stringResource(if (snapshot.scanning) Res.string.device_wiring_scanning else Res.string.device_parity_cext_scan_stopped),
+                    summary = if (snapshot.error.isNotEmpty()) stringResource(deviceConnectionNotice("error", snapshot.error)) else stringResource(Res.string.device_parity_cext_scan_hint),
+                    endActions = { Button(onClick = { feedback.host(if (snapshot.scanning) DeviceHostAction.ExternalStopScan else DeviceHostAction.ExternalScan, emptyMap()) }, enabled = !snapshot.busy, minWidth = 0.dp, materialBackdrop = false) { Text(stringResource(if (snapshot.scanning) Res.string.device_wiring_stop_scan else Res.string.device_parity_cext_start_scan)) } })
             }
         }
         if (snapshot.devices.isEmpty()) item("empty") {
@@ -138,6 +138,33 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                         onClick = { candidate = row; family = row.family; secret = if (row.family == AndroidDeviceExternalFamily.LANBAO) "666666" else "" })
                 } } }
             }
+        }
+    }
+}
+
+internal fun androidDeviceNumber(value: Double?, digits: Int = 1, unit: String = ""): String {
+    if (value == null || !value.isFinite()) return "—"
+    val scale = when (digits) { 0 -> 1.0; 2 -> 100.0; 3 -> 1000.0; else -> 10.0 }
+    val rounded = round(value * scale) / scale
+    return (if (digits == 0) rounded.toLong().toString() else rounded.toString()) + if (unit.isEmpty()) "" else " $unit"
+}
+
+@Composable
+internal fun AndroidDeviceExternalTelemetry(snapshot: DeviceExternalSnapshot) {
+    PreferenceCategory(title = stringResource(Res.string.device_wiring_external_metrics))
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        CardListGroup {
+            item { BasicComponent(title = stringResource(Res.string.device_wiring_voltage), summary = androidDeviceNumber(snapshot.voltage, 2, "V")) }
+            item { BasicComponent(title = stringResource(Res.string.device_wiring_current), summary = androidDeviceNumber(snapshot.current, 2, "A")) }
+            item { BasicComponent(title = stringResource(Res.string.device_wiring_power), summary = androidDeviceNumber(snapshot.power, 0, "W")) }
+            item { BasicComponent(title = stringResource(Res.string.device_wiring_delta), summary = androidDeviceNumber(snapshot.deltaVoltage?.times(1000), 0, "mV")) }
+            item { BasicComponent(title = stringResource(Res.string.device_wiring_temperature), summary = androidDeviceNumber(snapshot.temperature, 1, "°C")) }
+            item { BasicComponent(title = stringResource(Res.string.device_wiring_charge_state), summary = stringResource(when (snapshot.chargeState) {
+                "CHARGING" -> Res.string.device_wiring_charging
+                "DISCHARGING" -> Res.string.device_wiring_discharging
+                "IDLE" -> Res.string.device_wiring_idle
+                else -> Res.string.device_wiring_unknown
+            })) }
         }
     }
 }

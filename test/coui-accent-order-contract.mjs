@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { compileKotlinOffline } from './coui-offline-kotlin-runner.mjs';
 
 const source = new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/', import.meta.url);
 const [home, dropdown, dashboard, androidTheme] = await Promise.all(
@@ -75,7 +77,46 @@ test('all theme entrypoints persist the same flag and forward it without changin
 test('shared appearance changes mode, accent and Monet independently', async () => {
   const appearance = await readFile(new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AppearancePage.kt', import.meta.url), 'utf8');
   assert.match(appearance, /CouiThemeMode\.entries\.getOrNull\(index\)\?\.let \{ onChange\(preferences\.copy\(mode = it\)\)/);
-  assert.match(appearance, /CouiAccent\.entries\.getOrNull\(index\)\?\.let \{ onChange\(preferences\.copy\(accent = it\)\)/);
+  const selected = appearance.match(/AndroidSecondaryAccentDropdown\(preferences\.accent\)\s*(\{ onChange\(preferences\.copy\(accent = it\)\) \})/)?.[1];
+  assert.ok(selected, 'Accent selection updates only the accent preference');
+  const menu = appearance.slice(appearance.indexOf('internal fun AndroidSecondaryAccentDropdown('), appearance.indexOf('private fun AndroidSecondaryAccentSwatch('));
+  assert.match(menu, /DropdownEntry\(CouiAccent\.entries\.map \{ value -> DropdownItem\(/);
+  const selection = menu.match(/selected = ([^,\r\n]+),/)?.[1];
+  const click = menu.match(/onClick = (\{[^\r\n]+\}),/)?.[1];
+  assert.ok(selection && click, 'Every accent entry carries its selection state and click action');
+  // Execute the actual UI callbacks with the complete production preference model.
+  // Reordering the menu callbacks must still select the captured enum value.
+  const contract = [
+    'package io.github.lswlc33.zeehocoui.theme',
+    'fun main() {',
+    ' var checks = 0',
+    ' for (mode in CouiThemeMode.entries) for (monet in listOf(false, true)) for (accent in CouiAccent.entries) {',
+    '  val preferences = CouiThemePreferences(mode, accent, monet)',
+    '  val changes = mutableListOf<CouiThemePreferences>()',
+    '  val onChange: (CouiThemePreferences) -> Unit = { changes += it }',
+    '  val onSelect: (CouiAccent) -> Unit = ' + selected,
+    '  val rows = CouiAccent.entries.map { value -> Triple(value, ' + selection + ', ' + click + ') }',
+    '  check(changes.isEmpty())',
+    '  check(rows.filter { it.second }.map { it.first } == listOf(accent))',
+    '  for ((value, _, action) in rows.reversed()) {',
+    '   val count = changes.size',
+    '   action()',
+    '   check(changes.size == count + 1)',
+    '   check(changes.last().accent == value)',
+    '   check(changes.last().mode == mode && changes.last().monetEnabled == monet)',
+    '   checks++',
+    '  }',
+    ' }',
+    ' println("PASS shared accent callbacks: " + checks + " selections; enum identity, reordered menu, mode and Monet preserved")',
+    '}',
+  ].join('\n');
+  const compiled = compileKotlinOffline({
+    sources: [fileURLToPath(new URL('CouiThemePreferences.kt', sharedTheme))],
+    generated: { 'SharedAccentSelectionContract.kt': contract },
+    mainClass: 'io.github.lswlc33.zeehocoui.theme.SharedAccentSelectionContractKt',
+    prefix: 'coui-accent-selection-',
+  });
+  try { process.stdout.write(compiled.run()); } finally { compiled.dispose(); }
   assert.match(appearance, /SwitchPreference\([\s\S]*?checked = preferences\.monetEnabled,\s*onCheckedChange = \{ onChange\(preferences\.copy\(monetEnabled = it\)\) \}/);
 });
 

@@ -4,7 +4,7 @@ import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.text
 import kotlinx.serialization.json.*
 
-/** Read-only projections of the existing Android response shapes. No requests or local read receipts. */
+/** Projections keep the live server unread state; a local dialog never fabricates a receipt. */
 internal data class AndroidSystemMessage(
     val id: String, val title: String, val time: String, val body: String,
     val imageUrl: String?, val unread: Boolean,
@@ -51,7 +51,7 @@ internal fun androidSystemMessages(state: AppState): AndroidSystemMessages {
                 title = title,
                 time = row.text("time", "createDate"),
                 body = row.text("detail", "content", "msgContent", "body").takeUnless { it == title }.orEmpty(),
-                imageUrl = row.text("thumb", "imageUrl", "addressThumbnail").takeIf { it.startsWith("https://", ignoreCase = true) },
+                imageUrl = row.text("thumb", "imageUrl", "addressThumbnail").takeIf { state.mapVisible && it.startsWith("https://", ignoreCase = true) },
                 // The native protocol uses 0 for unread, but normalized replies use JSON booleans.
                 unread = if (unread != null && !unread.isString && unread.booleanOrNull != null)
                     unread.booleanOrNull == true else unread?.contentOrNull == "0",

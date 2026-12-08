@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sys_loading">正在读取设备状态…</string>
+    <string name="sys_ready">就绪</string>
+    <string name="sys_on">已开启</string>
+    <string name="sys_off">已关闭</string>
+    <string name="sys_active">运行中</string>
+    <string name="sys_inactive">已停止</string>
+    <string name="sys_allowed">已允许</string>
+    <string name="sys_denied">未允许</string>
+    <string name="sys_done">操作已完成</string>
+    <string name="sys_failed">操作失败，请刷新页面后重试。</string>
+    <string name="sys_confirm">确认此变更</string>
+    <string name="sys_clear_body">确认删除所选本机记录？删除后无法撤销。救援归档和账号资料会保留。</string>
+    <string name="sys_cache_size">%1$s 字节 · %2$s 个文件</string>
+    <string name="sys_count">%1$d 条记录</string>
+    <string name="sys_scope">%1$d 辆当前车辆 · %2$d 个保留账号 · %3$d 辆保留车辆</string>
+    <string name="sys_queue">%1$d 项运行 · %2$d 项排队 · %3$d 项重试 · %4$d 项需要登录</string>
+    <string name="sys_partial_clear">部分分类未能清理。已完成的删除会保留，请刷新查看结果。</string>
+    <string name="sys_restore_preview">%1$d 个账号 · %2$d 条采样 · %3$d 条充电记录 · %4$d 项设置 · %5$d 条骑行</string>
+    <string name="sys_restore_confirm">导入此备份</string>
+    <string name="sys_restore_unavailable">此设备暂不支持全量归档恢复。</string>
+    <string name="sys_task_action">完成此任务</string>
+    <string name="sys_task_pending">待完成</string>
+    <string name="sys_task_complete">已完成</string>
+    <string name="sys_task_claim">领取已符合条件的盲盒</string>
+    <string name="sys_task_claim_body">领取前会重新核验资格及北京日期。</string>
+    <string name="sys_task_native_only">此操作需要平台任务服务。</string>
+    <string name="sys_load_more">加载更多</string>
+    <string name="sys_capture_stop">停止抓取</string>
+    <string name="sys_capture_found">已抓到登录态。点击确认导入后会验证并保存。</string>
+    <string name="sys_no_platform">当前平台未提供此系统能力。</string>
+    <string name="sys_widget_instance">%1$s · #%2$d</string>
+    <string name="sys_reset_body">确认重置此小组件设置？清除独立设置后会继承全局配置。</string>
+    <string name="sys_notification_result">%1$s · %2$s</string>
+    <string name="sys_detail_confirm">临时开启详细请求日志？其中可能包含私人业务内容。导出前请检查内容。</string>
+    <string name="sys_title">系统服务</string>
+    <string name="sys_background_confirm">开启后台同步</string>
+    <string name="sys_background_body">为所选账号和车辆开启后台同步？此功能会使用网络，并可能显示前台服务通知。</string>
+</resources>

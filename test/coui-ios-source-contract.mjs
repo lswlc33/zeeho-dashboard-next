@@ -292,8 +292,10 @@ assert.match(homeCards,/HomeVehicleHeroCard\(model/,'iOS hero delegates to the a
 assert.match(homeCards,/HomeControlEntryRow\(/,'iOS controls delegate to the actual shared action row');
 assert.match(homeSections,/HomeRideStatisticsCard\(model\.vehicle/,'iOS recent ride delegates to the shared component');
 assert.match(appUi,/iosDiagnosticsEnabled:\s*Boolean\s*=\s*false/,'iOS diagnostics must be opt-in');
-assert.match(homeUi,/if\s*\(iosDiagnosticsEnabled\)[\s\S]*AppRoute\.IosDiagnostics/,'Diagnostics action must be gated by the iOS capability');
-assert.match(homeUi,/COUIIcons\.Info/,'The iOS diagnostic action must use a visible top-bar info icon');
+assert.doesNotMatch(homeUi,/if\s*\(iosDiagnosticsEnabled\)[\s\S]*AppRoute\.IosDiagnostics/,'Home no longer owns the diagnostics entry');
+assert.doesNotMatch(homeUi,/COUIIcons\.Info/,'Home no longer exposes a diagnostics icon');
+const profileUi=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfilePage.kt');
+assert.match(profileUi,/if\s*\(iosDiagnosticsEnabled && onOpenDiagnostics != null\)[\s\S]*ProfileActionButton\(stringResource\(Res\.string\.ios_diagnostics\)/,'Diagnostics is the final Login & account action');
 const dashboardUi=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/DashboardPages.kt');
 assert.match(dashboardUi,/iosDiagnosticsEnabled/);
 assert.match(dashboardUi,/HomePage\([\s\S]*iosDiagnosticsEnabled\s*=\s*iosDiagnosticsEnabled/);
@@ -324,6 +326,13 @@ assert.match(homeSections,/painterResource\(Res\.drawable\.home_vehicle_preview\
 assert.doesNotMatch(homeUi,/parity_image_unavailable|ios_preview_hint/,'Home cannot substitute unsupported text or explainer cards for the original UI');
 const iosMain=read(source+'iosMain/kotlin/io/github/lswlc33/zeehocoui/MainViewController.kt');
 assert.match(iosMain,/iosDiagnosticsEnabled\s*=\s*true/,'Only the iOS host enables diagnostics');
+const sharedAndroidRoutes=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/SharedAndroidRoutes.kt');
+assert.match(sharedAndroidRoutes,/sharedAndroidDestinationAvailable/);
+assert.match(sharedAndroidRoutes,/surfaces\?\.state\?\.value\?\.supported/);
+const androidHost=read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiMainActivity.kt');
+assert.match(androidHost,/import io\.github\.lswlc33\.zeehocoui\.ui\.ZeehoCouiApp/,'Android host uses the shared KMP root');
+assert.match(androidHost,/ZeehoCouiApp\(/,'Android host renders the shared KMP root');
+assert.doesNotMatch(androidHost,/CouiDashboard\(|CouiRepository\(/,'Android main Activity has no duplicate UI root');
 const navCompat=read(source+'commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/CouiNavigationCompat.kt');
 assert.match(navCompat,/import io\.github\.lswlc33\.zeehocoui\.navigation\.CouiRoute as AppRoute/,'Compatibility registration uses the same shared routes');
 assert.match(navCompat,/register\(route::class\)/); assert.match(navCompat,/rememberSaveable\(saver = saver\)/);

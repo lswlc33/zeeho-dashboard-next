@@ -47,7 +47,7 @@ const commands=[
  {command:javac,args:['-encoding','UTF-8','-cp',gson,'-d',classes,...sources.filter(x=>x.endsWith('.java'))]},
  {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
   '-no-stdlib','-no-reflect','-classpath',[classes,gson,std,annotations,coroutine].join(path.delimiter),'-d',classes,
-  path.join(source,'CouiModels.kt'),path.join(source,'CouiWidgetCarProjection.kt'),path.join(source,'CouiNearbyVehicle.kt'),path.join(source,'CouiNearbyPolicy.kt'),
+  path.join(source,'CouiModels.kt'),path.join(source,'CouiRangePolicy.kt'),path.join(source,'CouiWidgetCarProjection.kt'),path.join(source,'CouiNearbyVehicle.kt'),path.join(source,'CouiNearbyPolicy.kt'),
   ...sources.filter(x=>x.endsWith('.kt')),path.join(root,'test/CouiWidgetNearbyContract.kt'),path.join(root,'test/CouiNearbyAutoContract.kt')]},
  {command:java,args:['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',[classes,gson,std,coroutine].join(path.delimiter),
   'io.github.lswlc33.zeehowebnext.CouiWidgetNearbyContractKt']},

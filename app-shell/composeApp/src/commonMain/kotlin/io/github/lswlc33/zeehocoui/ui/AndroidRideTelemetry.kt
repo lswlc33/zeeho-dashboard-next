@@ -10,15 +10,18 @@ import io.github.suqi8.coui.kmp.basic.*
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun AndroidRideTelemetryPage(state: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideTelemetryPage(source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
     var range by remember { mutableIntStateOf(0) }
     var showVoltage by remember { mutableStateOf(true) }
     var showTemperature by remember { mutableStateOf(true) }
+    val load = rememberAndroidRideLoad(source, listOf(AndroidRideRequest("battery_info", "battery_info")),
+        range = listOf("24h", "3d", "7d")[range])
+    val state = load.state
     val now = state.updatedAt.takeIf { it > 0 } ?: kotlin.time.Clock.System.now().toEpochMilliseconds()
     val rows = androidRideHistory(state).filter { it.timeMs in (now - listOf(1L, 3L, 7L)[range] * 86_400_000L)..now }
     val voltage = rows.map { AndroidRidePoint(it.timeMs, it.voltage?.takeIf { v -> v.isFinite() && v > 0 }) }
     val temperature = rows.map { AndroidRidePoint(it.timeMs, it.temperatureC?.takeIf(Double::isFinite)) }
-    AndroidRideScaffold(stringResource(Res.string.ride_parity_telemetry), state, onBack, modifier) {
+    AndroidRideScaffold(stringResource(Res.string.ride_parity_telemetry), state, onBack, modifier, rememberAndroidRideFeedback(load)) {
         item("hint") { AndroidRideNotice(stringResource(Res.string.ride_parity_telemetry_hint), stringResource(Res.string.ride_parity_samples_local)) }
         item("chart") {
             AndroidRideCard {

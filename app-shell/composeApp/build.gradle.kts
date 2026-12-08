@@ -97,6 +97,10 @@ kotlin {
             implementation("io.ktor:ktor-client-mock:3.6.1")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
         }
+        androidMain.dependencies {
+            implementation("androidx.activity:activity-compose:1.13.0")
+            implementation("io.ktor:ktor-client-okhttp:3.6.1")
+        }
         if (isMac) {
             iosMain.dependencies { implementation("io.ktor:ktor-client-darwin:3.6.1") }
         }

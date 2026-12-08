@@ -36,6 +36,9 @@ public fun SharedProfilePage(
     onOpen: (String) -> Unit,
     onStatClick: (String) -> Unit,
     onAppSettings: () -> Unit,
+    androidFeaturesAvailable: Boolean = true,
+    iosDiagnosticsEnabled: Boolean = false,
+    onOpenDiagnostics: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
@@ -62,17 +65,20 @@ public fun SharedProfilePage(
         item("profile_notices") { notices() }
         item("user_card") {
             ProfileUserCard(model.user ?: ProfileUserModel(nickname = stringResource(Res.string.profile_shared_signed_out)),
-                onOpen, onStatClick, model.readOnly, avatar = avatar, onAvatarClick = onAvatarClick, cardSurface = cardSurface)
+                onOpen, onStatClick, model.readOnly, androidFeaturesAvailable = androidFeaturesAvailable, avatar = avatar, onAvatarClick = onAvatarClick, cardSurface = cardSurface)
         }
         item("ride_analyse") { ProfileRideCard(model.ride, onOpen, model.readOnly, cardSurface = cardSurface) }
         item("battery_card") {
             batteryContent?.invoke() ?: ProfileBatteryCard(onOpen, model.readOnly, batteryValues, cardSurface)
         }
         item("vehicle_props") { vehicleContent?.invoke() ?: ProfileVehicleCard(model.vehicle, cardSurface) }
-        item("background_card") {
+        if (androidFeaturesAvailable) item("background_card") {
             backgroundContent?.invoke() ?: ProfileBackgroundCard(model.background, onOpen, model.readOnly, cardSurface)
         }
-        item("login_card") { ProfileAccountsCard(model.accounts, onOpen, onAppSettings, model.readOnly, cardSurface = cardSurface) }
+        item("login_card") {
+            ProfileAccountsCard(model.accounts, onOpen, onAppSettings, model.readOnly, androidFeaturesAvailable,
+                iosDiagnosticsEnabled, onOpenDiagnostics, cardSurface = cardSurface)
+        }
         item("app_update") {
             updateContent?.invoke() ?: ProfileUpdateCard(updateModel, updateActions, model.readOnly, updateOverlays, cardSurface)
         }
@@ -107,6 +113,7 @@ private fun ProfileUserCard(
     onOpen: (String) -> Unit,
     onStatClick: (String) -> Unit,
     readOnly: Boolean,
+    androidFeaturesAvailable: Boolean = true,
     modifier: Modifier = Modifier,
     avatar: @Composable (Modifier) -> Unit,
     onAvatarClick: () -> Unit,
@@ -139,7 +146,7 @@ private fun ProfileUserCard(
                     if (user.signature.isNotBlank()) Text(user.signature, style = COUITheme.textStyles.bodyS,
                         color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
                 }
-                Button(onClick = { onOpen("tasks") }, enabled = !readOnly, minWidth = 0.dp,
+                if (androidFeaturesAvailable) Button(onClick = { onOpen("tasks") }, enabled = !readOnly, minWidth = 0.dp,
                     minHeight = 32.dp, cornerRadius = 16.dp,
                     insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.secondaryButton,
@@ -215,6 +222,9 @@ private fun ProfileAccountsCard(
     onOpen: (String) -> Unit,
     onAppSettings: () -> Unit,
     readOnly: Boolean,
+    androidFeaturesAvailable: Boolean,
+    iosDiagnosticsEnabled: Boolean,
+    onOpenDiagnostics: (() -> Unit)?,
     modifier: Modifier = Modifier,
     cardSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit,
 ) {
@@ -231,8 +241,13 @@ private fun ProfileAccountsCard(
             ProfileAccountEntry(COUIIcons.Contacts, stringResource(Res.string.profile_shared_account_name),
                 accounts.currentLabel.ifBlank { stringResource(Res.string.profile_shared_pending) }, onAppSettings)
             ProfileActionButton(stringResource(Res.string.profile_shared_settings), true, onAppSettings)
-            ProfileActionButton(stringResource(Res.string.profile_shared_cache), !readOnly, { onOpen("cache") })
-            ProfileActionButton(stringResource(Res.string.profile_shared_logs), !readOnly, { onOpen("logs") })
+            if (androidFeaturesAvailable) {
+                ProfileActionButton(stringResource(Res.string.profile_shared_cache), !readOnly, { onOpen("cache") })
+                ProfileActionButton(stringResource(Res.string.profile_shared_logs), !readOnly, { onOpen("logs") })
+            }
+            if (iosDiagnosticsEnabled && onOpenDiagnostics != null) {
+                ProfileActionButton(stringResource(Res.string.ios_diagnostics), true, { onOpenDiagnostics.invoke() })
+            }
         }
     }
 }

@@ -18,6 +18,7 @@ public class AppRepository(
     private var initialized = false
     private var storageBroken = false
     private var refreshSequence = 0L
+    private var featureAttempts: Set<String> = emptySet()
     private val verifiedRoutes = mutableSetOf<String>()
     private val imports = mutableMapOf<String, PendingImport>()
     private val controls = mutableMapOf<String, Pair<AppControlTicket, Frame>>()
@@ -29,11 +30,22 @@ public class AppRepository(
     ) : VehicleSettingsReceipt {
         override fun toString(): String = "VehicleSettingsReceipt(redacted)"
     }
+    private class PendingFeatureWrite(
+        val ticket: AppFeatureWriteTicket, val frame: Frame, val endpoint: AppFeatureEndpoint,
+        val spec: AppFeatureRequestSpec, val multipart: AppFeatureMultipart? = null,
+    )
+    private val featureWrites = MutableStateFlow<Map<String, PendingFeatureWrite>>(emptyMap())
     private var controlPending = false
 
     private data class Frame(val accountEpoch: Long, val vehicleEpoch: Long, val account: AppAccount?, val vehicle: AppVehicle?, val owner: AppAccount?)
     private data class Verified(val token: String, val uid: String, val vehicles: JsonArray)
     private data class PendingImport(val rows: List<AppAccountCodec.Entry>, val frame: Frame, val expiresAt: Long)
+
+    /** Restore, then refresh the cloud-backed state; storage errors remain retryable through later calls. */
+    public suspend fun loadAndRefresh() {
+        ensureLoaded()
+        refresh()
+    }
 
     public suspend fun load() {
         mutex.withLock {
@@ -41,7 +53,9 @@ public class AppRepository(
             try {
                 val raw = store.read()
                 val restored = if (raw == null) AppState(accountsLoaded=true) else AppSnapshotCodec.decode(raw)
-                mutableState.value = restored.copy(accountEpoch=1,vehicleEpoch=1)
+                val attempts=AppFeatureUploadJournal.decode(raw)
+                mutableState.value = restored.copy(accountEpoch=state.value.accountEpoch+1,vehicleEpoch=state.value.vehicleEpoch+1)
+                featureAttempts=attempts
                 storageBroken = false; initialized = true
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
@@ -67,6 +81,243 @@ public class AppRepository(
     }
     private fun requireCurrent(f: Frame, vehicle: Boolean = true) { if (!currentLocked(f,vehicle)) fail("STALE_RESULT") }
 
+    /** Explicit import commit hook. The closure commits to this same store; no archived operation is run. */
+    public suspend fun applyExternalSnapshot(
+        identity: AppFeatureIdentity, prepareAndCommit: suspend (AppState) -> AppState,
+    ) {
+        ensureLoaded()
+        mutex.withLock {
+            if (!featureIdentityCurrent(identity)) fail("STALE_RESULT")
+            currentCoroutineContext().ensureActive()
+            val previous=state.value
+            mutableState.value=advanced(previous).copy(busy=true)
+            clearAccountWork()
+            withContext(NonCancellable) {
+                try {
+                    val expected=prepareAndCommit(previous)
+                    val raw=store.read() ?: fail("EXTERNAL_SNAPSHOT_READBACK")
+                    val restored=AppSnapshotCodec.decode(raw)
+                    if (AppSnapshotCodec.encode(restored)!=AppSnapshotCodec.encode(expected)) fail("EXTERNAL_SNAPSHOT_READBACK")
+                    val attempts=featureAttempts+AppFeatureUploadJournal.decode(raw)
+                    val next=advanced(restored.copy(accountsLoaded=true))
+                    // Preserve upload tombstones even when the imported archive predates the journal.
+                    if (attempts!=AppFeatureUploadJournal.decode(raw)) commitLocked(next,attempts=attempts)
+                    else { featureAttempts=attempts; mutableState.value=next }
+                    storageBroken=false; initialized=true
+                } catch (failure: Exception) {
+                    // The platform closure owns rollback; recover the actual committed canonical snapshot if available.
+                    val raw=try { store.read() } catch (_: Exception) { null }
+                    val restored=try { raw?.let(AppSnapshotCodec::decode) } catch (_: Exception) { null }
+                    if (restored!=null) {
+                        featureAttempts=featureAttempts+AppFeatureUploadJournal.decode(raw)
+                        mutableState.value=advanced(restored).copy(error="EXTERNAL_SNAPSHOT_FAILED")
+                    } else {
+                        mutableState.value=advanced(previous).copy(error="EXTERNAL_SNAPSHOT_FAILED")
+                        storageBroken=true; initialized=false
+                    }
+                    throw if (failure is AppFailure) failure else AppFailure("EXTERNAL_SNAPSHOT_FAILED")
+                }
+            }
+        }
+    }
+
+    /** Local digest only; used by fixed-route feature clients to reserve a write before dispatch. */
+    public fun featureSha256(bytes: ByteArray): String {
+        if (bytes.size>20*1024*1024) fail("FEATURE_UPLOAD_SIZE")
+        val digest=platform.digest("SHA-256",bytes)
+        if (digest.size!=32) fail("FEATURE_UPLOAD_HASH")
+        return digest.joinToString("") { (it.toInt() and 255).toString(16).padStart(2,'0') }
+    }
+
+    /** Hash tombstone only, without network or payload storage. A reservation is never an executable queue. */
+    public suspend fun reserveFeatureAttempt(identity: AppFeatureIdentity, namespace: String, fingerprint: String): Boolean {
+        ensureLoaded()
+        if (namespace !in setOf("wallpaper_market", "audio_market") || !Regex("[0-9a-f]{64}").matches(fingerprint)) fail("FEATURE_ATTEMPT_INVALID")
+        return mutex.withLock {
+            if (!featureIdentityCurrent(identity)) fail("STALE_RESULT")
+            val f=frameLocked()
+            val account=f.account ?: fail("NO_ACCOUNT")
+            val key=featureSha256(buildJsonObject {
+                put("namespace",namespace); put("account",account.userid); put("owner",f.owner?.userid.orEmpty())
+                put("vin",f.vehicle?.vin.orEmpty()); put("fingerprint",fingerprint)
+            }.toString().encodeToByteArray())
+            if (key in featureAttempts) return@withLock false
+            commitLocked(state.value,attempts=AppFeatureUploadJournal.add(featureAttempts,key))
+            true
+        }
+    }
+
+    /** Capture local selection only. A caller must retain this value for the whole feature operation. */
+    public fun captureFeatureIdentity(): AppFeatureIdentity = featureIdentity(state.value)
+
+    public fun featureIdentityCurrent(identity: AppFeatureIdentity): Boolean =
+        state.value.let { it.accountsLoaded && featureIdentity(it) == identity }
+
+    private fun featureIdentity(s: AppState): AppFeatureIdentity = AppFeatureIdentity(
+        s.account?.id.orEmpty(), s.vehicle?.ownerAccountId.orEmpty(), s.vehicle?.vin.orEmpty(), s.accountEpoch, s.vehicleEpoch)
+
+    private fun featureFrameLocked(identity: AppFeatureIdentity, endpoint: AppFeatureEndpoint, write: Boolean): Frame {
+        if (!featureIdentityCurrent(identity)) fail("STALE_RESULT")
+        val f = frameLocked()
+        if (f.account == null) fail("NO_ACCOUNT")
+        if (endpoint.vehicle) {
+            if (f.vehicle == null) fail("NO_VEHICLE")
+            if (f.owner == null) fail("VEHICLE_OWNER_MISSING")
+            if (write && (state.value.vehicleListRefreshing || f.owner.id !in verifiedRoutes)) fail("VEHICLE_VERIFICATION_REQUIRED")
+        }
+        return f
+    }
+
+    /** Read only. Even account-scoped replies are discarded after a vehicle epoch change.
+     * Mutations (including GET mutations) require prepareFeatureWrite and explicit UI confirmation. */
+    public suspend fun callFeature(
+        identity: AppFeatureIdentity, endpointId: String, params: Map<String, String> = emptyMap(), body: JsonObject? = null,
+    ): AppReply {
+        ensureLoaded()
+        val endpoint = AppFeatureEndpoints.byId[endpointId] ?: fail("ENDPOINT_UNKNOWN")
+        if (endpoint.write) fail("CONFIRMATION_REQUIRED")
+        val captured = mutex.withLock {
+            val f = featureFrameLocked(identity, endpoint, false)
+            f to appFeatureRequestSpec(endpoint, params, body, state.value, platform.nowMillis())
+        }
+        return executeFeature(identity, endpoint, captured.first, captured.second)
+    }
+
+    /** No network effects. The dialog must call confirmFeatureWrite only after an explicit user action. */
+    public suspend fun prepareFeatureWrite(
+        identity: AppFeatureIdentity, endpointId: String, params: Map<String, String> = emptyMap(), body: JsonObject? = null,
+    ): AppFeatureWriteTicket {
+        ensureLoaded()
+        val endpoint = AppFeatureEndpoints.byId[endpointId] ?: fail("ENDPOINT_UNKNOWN")
+        if (!endpoint.write) fail("FEATURE_WRITE_REQUIRED")
+        if (endpoint.upload) fail("MULTIPART_REQUIRED")
+        return mutex.withLock {
+            val f = featureFrameLocked(identity, endpoint, true)
+            val spec = appFeatureRequestSpec(endpoint, params.toMap(), body, state.value, platform.nowMillis())
+            prepareFeatureLocked(identity, endpoint, f, spec)
+        }
+    }
+
+    public suspend fun prepareFeatureUpload(
+        identity: AppFeatureIdentity, endpointId: String, fields: Map<String, String>, files: List<AppFeatureUploadFile>,
+    ): AppFeatureWriteTicket {
+        ensureLoaded()
+        val endpoint = AppFeatureEndpoints.byId[endpointId] ?: fail("ENDPOINT_UNKNOWN")
+        if (!endpoint.upload) fail("FEATURE_UPLOAD_UNSUPPORTED")
+        return mutex.withLock {
+            val f = featureFrameLocked(identity, endpoint, true)
+            val multipart = appFeaturePrepareMultipart(endpoint.id, fields, files, f.vehicle!!.vin)
+            try {
+                val params = if (endpoint.id == "wallpaper_save") mapOf("vinNo" to f.vehicle!!.vin) else emptyMap()
+                val spec = appFeatureRequestSpec(endpoint, params, null, state.value, platform.nowMillis())
+                prepareFeatureLocked(identity, endpoint, f, spec, multipart)
+            } catch (failure: Exception) { multipart.files.forEach { it.bytes.fill(0) }; throw failure }
+        }
+    }
+
+    private fun prepareFeatureLocked(
+        identity: AppFeatureIdentity, endpoint: AppFeatureEndpoint, f: Frame, spec: AppFeatureRequestSpec,
+        multipart: AppFeatureMultipart? = null,
+    ): AppFeatureWriteTicket {
+        val now = platform.nowMillis()
+        pruneFeatureWrites(now)
+        if (featureWrites.value.size >= 16) fail("FEATURE_CONFIRMATION_LIMIT")
+        val ticket = AppFeatureWriteTicket(newId(), identity, endpoint.id, now + 120_000)
+        featureWrites.update { previous -> previous + (ticket.id to PendingFeatureWrite(ticket, f, endpoint, spec, multipart)) }
+        return ticket
+    }
+
+    private fun takeFeatureWrite(ticketId: String): PendingFeatureWrite? {
+        while (true) {
+            val previous=featureWrites.value
+            val result=previous[ticketId] ?: return null
+            if (featureWrites.compareAndSet(previous, previous-ticketId)) return result
+        }
+    }
+
+    private fun wipeFeatureWrite(pending: PendingFeatureWrite) { pending.multipart?.files?.forEach { it.bytes.fill(0) } }
+
+    private fun clearFeatureWrites() {
+        while (true) {
+            val previous=featureWrites.value
+            if (featureWrites.compareAndSet(previous, emptyMap())) { previous.values.forEach(::wipeFeatureWrite); return }
+        }
+    }
+
+    private fun pruneFeatureWrites(now: Long) {
+        while (true) {
+            val previous=featureWrites.value
+            val retained=previous.filterValues { it.ticket.expiresAt>now && currentLocked(it.frame) }
+            if (featureWrites.compareAndSet(previous, retained)) {
+                previous.filterKeys { it !in retained }.values.forEach(::wipeFeatureWrite)
+                return
+            }
+        }
+    }
+
+    /** Cancel a not-yet-confirmed request. Cancellation cannot undo a request already dispatched. */
+    public fun cancelFeatureWrite(ticketId: String) { takeFeatureWrite(ticketId)?.let(::wipeFeatureWrite) }
+
+    /** Consume before dispatch; errors, cancellation and an unknown result never replay this write. */
+    public suspend fun confirmFeatureWrite(ticketId: String): AppReply {
+        ensureLoaded()
+        currentCoroutineContext().ensureActive()
+        val pending=mutex.withLock { takeFeatureWrite(ticketId) ?: fail("CONFIRMATION_REQUIRED") }
+        try {
+            mutex.withLock {
+                val now=platform.nowMillis()
+                if (now>=pending.ticket.expiresAt || now<pending.ticket.expiresAt-120_000) fail("CONFIRMATION_EXPIRED")
+                featureFrameLocked(pending.ticket.identity, pending.endpoint, true)
+                requireCurrent(pending.frame)
+                appFeatureValidateWrite(pending.endpoint.id, pending.spec.body, state.value)
+                if (pending.multipart!=null) {
+                    val fingerprint=AppFeatureUploadJournal.fingerprint(platform, pending.endpoint.id,
+                        pending.frame.owner!!.userid, pending.frame.vehicle!!.vin, pending.multipart)
+                    val attempts=AppFeatureUploadJournal.add(featureAttempts, fingerprint)
+                    // Reserve durably before handing bytes to the transport. Unknown/cancelled results keep the tombstone.
+                    commitLocked(state.value, attempts=attempts)
+                }
+            }
+            return executeFeature(pending.ticket.identity, pending.endpoint, pending.frame, pending.spec, pending.multipart)
+        } finally { wipeFeatureWrite(pending) }
+    }
+
+    private suspend fun executeFeature(
+        identity: AppFeatureIdentity, endpoint: AppFeatureEndpoint, f: Frame, spec: AppFeatureRequestSpec,
+        multipart: AppFeatureMultipart? = null,
+    ): AppReply = operation(f) {
+        fun guard() {
+            requireCurrent(f)
+            if (!featureIdentityCurrent(identity)) fail("STALE_RESULT")
+            if (endpoint.write && endpoint.vehicle && (state.value.vehicleListRefreshing || f.owner?.id !in verifiedRoutes)) fail("VEHICLE_VERIFICATION_REQUIRED")
+        }
+        val token = mutex.withLock { guard(); (if (endpoint.vehicle) f.owner else f.account)?.token ?: fail("NO_ACCOUNT") }
+        val request = AppRequest(endpoint.id, spec.path, token, spec.query, endpoint.method, spec.body, endpoint.h5, multipart, ::guard)
+        val reply = executeCaptured(request, f, ::guard)
+        mutex.withLock {
+            requireCurrent(f)
+            if (!featureIdentityCurrent(identity)) fail("STALE_RESULT")
+            // Keep the server envelope/data untouched. A write ACK never stands in for a subsequent read.
+            val s=state.value
+            val sensorResponses=if (endpoint.id=="tire_sensor_setting" && spec.query["id"]!=null)
+                mapOf(("tire_sensor_setting:"+spec.query.getValue("id")) to reply) else emptyMap()
+            var next=s.copy(responses=s.responses+(endpoint.id to reply)+sensorResponses,
+                error=if (reply.ok) "" else if (reply.auth) "AUTH_EXPIRED" else reply.code.ifEmpty { "FEATURE_REQUEST_FAILED" })
+            if (reply.ok && endpoint.id in setOf("battery_info","vehicle_home") && reply.data is JsonObject) {
+                val at=reply.receivedAt.takeIf { it>0 } ?: platform.nowMillis()
+                val home=next.responses["vehicle_home"]?.takeIf { it.ok }
+                val battery=next.responses["battery_info"]?.takeIf { it.ok }
+                next=next.copy(status=status(home?.obj(),battery?.obj(),at),updatedAt=at,history=appendHistory(s,f,
+                    if (endpoint.id=="vehicle_home") reply.obj() else null,
+                    if (endpoint.id=="battery_info") reply.obj() else null,
+                    at.takeIf { endpoint.id=="vehicle_home" },at.takeIf { endpoint.id=="battery_info" }))
+                commitLocked(next)
+            } else mutableState.value=next
+        }
+        reply
+    }
+
+
     private suspend fun <T> operation(f: Frame? = null, relevant: () -> Boolean = { true }, block: suspend () -> T): T {
         ensureLoaded()
         val captured=f ?: mutex.withLock { frameLocked() }
@@ -88,18 +339,22 @@ public class AppRepository(
     }
 
     /** Caller holds mutex. NonCancellable makes a successful platform write and state publication one commit. */
-    private suspend fun commitLocked(next: AppState) {
+    private suspend fun commitLocked(next: AppState, verifiedAccountIds: Set<String> = emptySet(), attempts: Set<String> = featureAttempts) {
         currentCoroutineContext().ensureActive()
-        val text=AppSnapshotCodec.encode(next)
+        val text=AppFeatureUploadJournal.encode(AppSnapshotCodec.encode(next),attempts)
         withContext(NonCancellable) {
-            try { store.write(text) } catch (_: Exception) { fail("STORAGE_WRITE") }
+            try {
+                if (verifiedAccountIds.isNotEmpty() && store is VerifiedSecureAppStore) store.writeVerified(text, verifiedAccountIds)
+                else store.write(text)
+            } catch (_: Exception) { fail("STORAGE_WRITE") }
+            featureAttempts=attempts
             mutableState.value=next
         }
     }
     private fun advanced(s: AppState): AppState = s.copy(accountEpoch=state.value.accountEpoch+1,
         vehicleEpoch=state.value.vehicleEpoch+1,responses=emptyMap(),status=null,control=null,busy=false,
         vehicleListRefreshing=false,error="",failedAccountIds=emptySet())
-    private fun clearAccountWork() { verifiedRoutes.clear(); settingsRouteState.value=emptySet(); imports.clear(); controls.clear(); refreshSequence++ }
+    private fun clearAccountWork() { clearFeatureWrites(); verifiedRoutes.clear(); settingsRouteState.value=emptySet(); imports.clear(); controls.clear(); refreshSequence++ }
     private fun choose(s: AppState): AppState {
         if (s.vehicle != null) return s
         val next=s.vehicles.firstOrNull { it.ownerAccountId==s.currentAccountId } ?: s.vehicles.firstOrNull()
@@ -126,7 +381,7 @@ public class AppRepository(
             if (s.selectedVin==vin && s.selectedVehicleAccountId==ownerId) return@withLock
             commitLocked(s.copy(selectedVin=vin,selectedVehicleAccountId=ownerId,vehicleEpoch=s.vehicleEpoch+1,
                 responses=emptyMap(),status=null,control=null,busy=false,error="",vehicleListRefreshing=false))
-            controls.clear(); imports.clear(); refreshSequence++
+            clearFeatureWrites(); controls.clear(); imports.clear(); refreshSequence++
         }
     }
 
@@ -217,15 +472,18 @@ public class AppRepository(
             for (entry in entries) {
                 if (accounts.any { it.token==entry.token && it.userid!=entry.uid }) fail("ACCOUNT_CONFLICT")
                 val existing=accounts.firstOrNull { it.userid==entry.uid }
+                val retainedId=if (existing==null && store is RetainedAccountSecureAppStore) store.retainedAccountId(entry.uid) else null
+                if (retainedId!=null && (!Regex("[A-Za-z0-9_-]{1,80}").matches(retainedId) || accounts.any { it.id==retainedId && it.userid!=entry.uid })) fail("ACCOUNT_CONFLICT")
                 val account=existing?.copy(token=entry.token,name=name.ifEmpty { existing.name })
-                    ?: AppAccount("a_"+newId(),entry.token,entry.uid,name)
+                    ?: AppAccount(retainedId ?: ("a_"+newId()),entry.token,entry.uid,name)
                 if (existing==null) accounts+=account else accounts[accounts.indexOf(existing)]=account
                 if (accounts.size>AppAccountCodec.MAX_ACCOUNTS) fail("ACCOUNT_LIMIT")
                 vehicles=vehicles.filterNot { it.ownerAccountId==account.id }+parseVehicles(entry.vehicles,account.id)
             }
             val next=advanced(choose(old.copy(accounts=accounts,vehicles=vehicles,
                 currentAccountId=old.currentAccountId.ifEmpty { accounts.firstOrNull()?.id.orEmpty() })))
-            commitLocked(next); clearAccountWork()
+            val verifiedAccountIds=entries.mapNotNull { entry -> accounts.firstOrNull { it.userid==entry.uid }?.id }.toSet()
+            commitLocked(next, verifiedAccountIds); clearAccountWork()
             for (entry in entries) accounts.firstOrNull { it.userid==entry.uid }?.let { verifiedRoutes+=it.id }
             settingsRouteState.value=verifiedRoutes.toSet()
         }
@@ -250,11 +508,13 @@ public class AppRepository(
                         requireCurrent(f); if (serial!=refreshSequence) fail("STALE_RESULT")
                         var vehicles=state.value.vehicles
                         val failed=mutableSetOf<String>()
+                        val verifiedAccountIds=mutableSetOf<String>()
                         for ((account,reply) in replies) {
                             if (reply.ok && reply.data is JsonArray) {
                                 val parsed=parseVehicles(reply.data,account.id)
                                 vehicles=vehicles.filterNot { it.ownerAccountId==account.id }+parsed
                                 verifiedRoutes+=account.id
+                                verifiedAccountIds+=account.id
                             } else { failed+=account.id; verifiedRoutes-=account.id }
                         }
                         val s=state.value
@@ -264,7 +524,7 @@ public class AppRepository(
                             next=next.copy(vehicleEpoch=s.vehicleEpoch+1,responses=emptyMap(),status=null,control=null)
                             controls.clear(); imports.clear()
                         }
-                        commitLocked(next)
+                        commitLocked(next, verifiedAccountIds)
                         settingsRouteState.value=verifiedRoutes.toSet()
                         frameLocked()
                     }
@@ -365,7 +625,7 @@ public class AppRepository(
     /** Only known command bodies below are supported; no general arbitrary write API exists. */
     public suspend fun prepareControl(action: String): AppControlTicket = operation {
         ensureLoaded()
-        if (action !in setOf("horn","seat","loud")) fail("UNSUPPORTED_ACTION")
+        if (action !in setOf("horn","seat","loud","lock","unlock")) fail("UNSUPPORTED_ACTION")
         mutex.withLock {
             val f=frameLocked(); val vehicle=f.vehicle ?: fail("NO_VEHICLE")
             val owner=f.owner ?: fail("VEHICLE_OWNER_MISSING")
@@ -396,8 +656,13 @@ public class AppRepository(
             return withTimeout(25_000) {
                 val owner=f.owner ?: fail("VEHICLE_OWNER_MISSING")
                 val vin=f.vehicle?.vin ?: fail("NO_VEHICLE")
-                mutex.withLock { requireCurrent(f); currentCoroutineContext().ensureActive(); sent=true }
-                publish(AppControlResult(ticket.action,"SENDING",sent=true))
+                mutex.withLock { requireCurrent(f); currentCoroutineContext().ensureActive() }
+                fun dispatched() {
+                    sent=true
+                    if (currentLocked(f)) mutableState.value=state.value.copy(control=AppControlResult(ticket.action,"SENDING",sent=true))
+                }
+                suspend fun send(id: String, body: JsonObject? = null): AppReply =
+                    request(id,owner.token,f,body,onDispatch=::dispatched)
                 val reply=when (ticket.action) {
                     "horn" -> {
                         val point=buildJsonObject {
@@ -405,28 +670,59 @@ public class AppRepository(
                             put("param",buildJsonObject { put("vinNo",vin); put("functionCode","LOUDLY_SEARCH_CAR"); put("type","LOW") }.toString())
                             put("uuid",""); put("zeehoParamTypeBO",JsonNull)
                         }
-                        val first=request("car_cmd",owner.token,f,point)
-                        if (!first.ok) first else request("car_horn",owner.token,f)
+                        val first=send("car_cmd",point)
+                        if (!first.ok) first else send("car_horn")
                     }
-                    "seat" -> request("set_property2",owner.token,f,buildJsonObject {
+                    "lock", "unlock" -> {
+                        val flag = if (ticket.action == "unlock") 1 else 0
+                        // Crypto is fallible and must finish before even the preliminary command can leave.
+                        val secret = platform.encryptUnlockSecret(vin, flag).takeIf { it.isNotBlank() } ?: fail("UNLOCK_ENCRYPTION")
+                        mutex.withLock { requireCurrent(f); currentCoroutineContext().ensureActive() }
+                        val point = buildJsonObject {
+                            put("eventId", 11631)
+                            put("param", buildJsonObject {
+                                put("vinNo", vin)
+                                put("functionCode", "ON_AND_OFF")
+                                put("type", if (flag == 1) "ON" else "OFF")
+                            }.toString())
+                            put("uuid", "")
+                            put("zeehoParamTypeBO", JsonNull)
+                        }
+                        val first = send("car_cmd", point)
+                        if (!first.ok) first else send("net_unlock", buildJsonObject {
+                            put("secret", secret)
+                            put("vinNo", vin)
+                            put("lockFlag", flag)
+                        })
+                    }
+                    "seat" -> send("set_property2",buildJsonObject {
                         put("commond","28"); put("commondParam","1"); put("relatedFunctions",JsonNull); put("vcu",vin); put("version","v2")
                     })
-                    "loud" -> request("car_ctrl_v2",owner.token,f,buildJsonObject { put("param","4"); put("vin",vin) })
+                    "loud" -> send("car_ctrl_v2",buildJsonObject { put("param","4"); put("vin",vin) })
                     else -> fail("UNSUPPORTED_ACTION")
                 }
                 accepted=reply.ok
                 publish(AppControlResult(ticket.action,"READING_BACK",sent=true,accepted=accepted))
-                val readback=request(if (ticket.action=="seat") "vehicle_set_info" else "vehicle_home",owner.token,f)
+                val readId=when (ticket.action) {
+                    "seat" -> "vehicle_set_info"
+                    "lock", "unlock" -> "vcu_lock_status"
+                    else -> "vehicle_home"
+                }
+                val readback=request(readId,owner.token,f)
                 val unknown=(!reply.ok && reply.http==0) || !readback.ok
                 val result=AppControlResult(ticket.action,if (unknown) "OUTCOME_UNKNOWN" else if (accepted) "ACKNOWLEDGED" else "FAILED",
                     sent=true,accepted=accepted,readback=readback,error=when { unknown -> "CONTROL_OUTCOME_UNKNOWN"; !accepted -> reply.code.ifEmpty { "CONTROL_REJECTED" }; else -> "" })
                 mutex.withLock {
                     requireCurrent(f)
-                    val readId=if (ticket.action=="seat") "vehicle_set_info" else "vehicle_home"
                     mutableState.value=state.value.copy(control=result,error=result.error,responses=state.value.responses+(readId to readback))
                 }
                 result
             }
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            val result=AppControlResult(ticket.action,if (sent) "OUTCOME_UNKNOWN" else "FAILED",sent,accepted,
+                error=if (sent) "CONTROL_OUTCOME_UNKNOWN" else "REQUEST_TIMEOUT")
+            publish(result); return result
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { publish(AppControlResult(ticket.action,if (sent) "OUTCOME_UNKNOWN" else "FAILED",sent,accepted,error=if (sent) "CONTROL_OUTCOME_UNKNOWN" else "CANCELLED")) }
             throw cancelled
@@ -439,7 +735,7 @@ public class AppRepository(
 
     private suspend fun request(
         id: String, token: String, f: Frame, body: JsonObject? = null,
-        guard: () -> Unit = {}, queryOverride: Map<String, String> = emptyMap(),
+        guard: () -> Unit = {}, queryOverride: Map<String, String> = emptyMap(), onDispatch: () -> Unit = {},
     ): AppReply {
         currentCoroutineContext().ensureActive()
         val endpoint=AppEndpoints.all[id] ?: fail("ENDPOINT_UNKNOWN")
@@ -454,10 +750,18 @@ public class AppRepository(
             "charge_power_options" -> mapOf("flag" to "0", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
             else -> emptyMap()
         }
+        fun currentGuard() { requireCurrent(f); guard() }
+        return executeCaptured(AppRequest(id,path,token,query,endpoint.method,body,endpoint.h5,guard=::currentGuard),f,::currentGuard,onDispatch)
+    }
+
+    private suspend fun executeCaptured(request: AppRequest, f: Frame, guard: () -> Unit = {}, onDispatch: () -> Unit = {}): AppReply {
         currentCoroutineContext().ensureActive()
+        mutex.withLock { requireCurrent(f); guard(); currentCoroutineContext().ensureActive(); onDispatch() }
         guard()
-        val result=try { transport.execute(AppRequest(id,path,token,query,endpoint.method,body)) }
+        val token=request.token
+        val result=try { transport.execute(request) }
             catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: AppFailure) { throw failure }
             catch (_: Exception) { AppReply(code="NETWORK",receivedAt=platform.nowMillis()) }
         currentCoroutineContext().ensureActive()
         mutex.withLock {
@@ -467,6 +771,9 @@ public class AppRepository(
                 verifiedRoutes.removeAll(rejected)
                 settingsRouteState.value=settingsRouteState.value-rejected
                 controls.entries.removeAll { it.value.first.ownerAccountId in rejected }
+                if (rejected.isNotEmpty() && store is RetainedAccountSecureAppStore) withContext(NonCancellable) {
+                    try { store.revokeVerifiedAccounts(rejected) } catch (_: Exception) { fail("AUTH_REVOCATION_FAILED") }
+                }
             }
         }
         return result

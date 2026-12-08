@@ -1114,6 +1114,15 @@ final class NativeStore {
 
     /** V2 原子同步「我的」账号、合法车辆车主路由与目标账号的三个任务参数。 */
     static Session updateSessionV2(Context c, JSONObject j) {
+        return updateSessionV2(c, j, false);
+    }
+
+    /** KMP storage participant: return only after synchronous credential/epoch persistence and readback. */
+    static Session updateSessionV2Durable(Context c, JSONObject j) {
+        return updateSessionV2(c, j, true);
+    }
+
+    private static Session updateSessionV2(Context c, JSONObject j, boolean durable) {
         if (j == null) throw new IllegalArgumentException("session required");
         synchronized (LOCK) {
             String a = jsonString(j, "accountId", "single");
@@ -1128,12 +1137,17 @@ final class NativeStore {
                 // 顶层与合法列表矛盾时关闭这条路由，而不是选择其中一个凭据冒险发车控。
                 listed.remove(v);
             }
-            return updateSessionLocked(c, a, t, u, v, n, listed, j.optJSONObject("task"), true);
+            return updateSessionLocked(c, a, t, u, v, n, listed, j.optJSONObject("task"), true, durable);
         }
     }
 
     private static Session updateSessionLocked(Context c, String a, String t, String u, String v, String n,
                                                Map<String, VehicleRoute> listed, JSONObject task, boolean v2) {
+        return updateSessionLocked(c, a, t, u, v, n, listed, task, v2, false);
+    }
+
+    private static Session updateSessionLocked(Context c, String a, String t, String u, String v, String n,
+                                               Map<String, VehicleRoute> listed, JSONObject task, boolean v2, boolean durable) {
         SharedPreferences p = sp(c);
         Session old = snapshot(c);
         // Canonical current membership is authoritative even when the bridge/prefs projection is stale.
@@ -1191,13 +1205,22 @@ final class NativeStore {
         // 只有身份真正变化才封回执；同身份改设置/名字不该把完成态又变成 pending。
         boolean identityChanged = accountChanged || vehicleChanged;
         Session accepted = null;
-        if (identityChanged) receiptChanging = true;
+        if (identityChanged || durable) receiptChanging = true;
         try {
-            e.apply();
+            if (durable) {
+                if (!e.commit()) throw new IllegalStateException("NATIVE_SESSION_COMMIT");
+                if (!a.equals(p.getString(K_ACCOUNT_ID, "")) || !t.equals(p.getString(K_TOKEN, ""))
+                        || !u.equals(p.getString(K_UID, "")) || !v.equals(p.getString(K_VIN, ""))
+                        || !owner.equals(p.getString(K_VEHICLE_ACCOUNT_ID, ""))
+                        || !vehicleToken.equals(p.getString(K_VEHICLE_TOKEN, ""))
+                        || !vehicleUid.equals(p.getString(K_VEHICLE_UID, ""))
+                        || epoch != p.getLong(K_EPOCH, -1L) || vehicleEpoch != p.getLong(K_VEHICLE_EPOCH, -1L)
+                        || !sameRoutes(listed, routes(p))) throw new IllegalStateException("NATIVE_SESSION_READBACK");
+            } else e.apply();
             accepted = snapshot(c);
-            if (identityChanged) receiptSession = accepted;
+            if (identityChanged || durable) receiptSession = accepted;
         } finally {
-            if (identityChanged) {
+            if (identityChanged || durable) {
                 // apply 或接受快照失败不能沿用旧数据；先清快照再解闸，后续强 snapshot 才能恢复确认。
                 if (accepted == null) receiptSession = null;
                 receiptChanging = false;

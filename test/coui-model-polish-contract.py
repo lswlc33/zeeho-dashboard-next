@@ -113,7 +113,7 @@ internal suspend fun syncCouiWidgetCar(context: Context, state: CouiState, provi
 internal object CouiAccountRetention { fun vehicleKey(context: Context, vin: String): String? = null }
 object R { object string {
 ''' + '\n'.join('const val ' + key + ' = ' + str(index + 1) for index, key in enumerate(keys)) + '\n} }\n', encoding='utf-8')
-    files = ['CouiModels.kt', 'CouiVehicleModelPage.kt', 'CouiVehicleModelPageStyle.kt', 'CouiVehicleRepo.kt',
+    files = ['CouiModels.kt', 'CouiRangePolicy.kt', 'CouiVehicleModelPage.kt', 'CouiVehicleModelPageStyle.kt', 'CouiVehicleRepo.kt',
              'CouiVehicleArtStore.kt', 'CouiVehicleAssetCache.kt', 'CouiVehicleAssetDiskCache.kt',
              'CouiVehicleAssetValidation.kt', 'CouiVehicleModelAsset.kt', 'CouiVehicleModelBody.kt', *pure]
     run(compiler_args + ['-Xplugin=' + str(plugin), '-classpath', os.pathsep.join(map(str, classpath)),

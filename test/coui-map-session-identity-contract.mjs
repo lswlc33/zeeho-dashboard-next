@@ -113,7 +113,7 @@ try {
   const runtime = [classes, std, coroutines, annotations].join(path.delimiter);
   const compile = spawnSync(java, ['-Dfile.encoding=UTF-8', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-classpath', runtime, '-d', classes,
-    path.join(source, 'CouiModels.kt'), helpers, json, fixture],
+    path.join(source, 'CouiModels.kt'), path.join(source, 'CouiRangePolicy.kt'), helpers, json, fixture],
     { encoding: 'utf8', timeout: 120000, maxBuffer: 2 * 1024 * 1024 });
   if (compile.error || compile.status !== 0) throw Error(compile.error?.message || compile.stderr || 'Identity compilation failed: ' + compile.status);
   const run = spawnSync(java, ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',

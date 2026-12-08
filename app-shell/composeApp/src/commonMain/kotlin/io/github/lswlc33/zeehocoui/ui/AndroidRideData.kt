@@ -37,7 +37,7 @@ internal fun androidRideDays(state: AppState): List<AndroidRideDay> =
         }.distinctBy { it.date }.sortedByDescending { it.date }.toList()
 
 internal fun androidRideTrips(state: AppState, date: String): List<JsonObject> {
-    val reply = androidRideReply(state, "ride_track") ?: return emptyList()
+    val reply = androidRideReply(state, "ride_track/" + date) ?: androidRideReply(state, "ride_track") ?: return emptyList()
     val days = (reply.data as? JsonArray) ?: (reply.obj()["data"] as? JsonArray) ?: return emptyList()
     return days.take(50).filterIsInstance<JsonObject>().flatMap { day ->
         (day["historyList"] as? JsonArray).orEmpty().take(200).filterIsInstance<JsonObject>()
@@ -63,6 +63,21 @@ internal fun androidRideMonthKnown(state: AppState, month: String, days: List<An
 /** Do not treat a partial collection of months as a year total. */
 internal fun androidRideYearComplete(state: AppState, end: String, days: List<AndroidRideDay>): Boolean =
     androidRideYearMonths(end).all { androidRideMonthKnown(state, it, days) }
+
+/** Match Android's analyse-first month summary without treating lifetime mileage as this month. */
+internal fun androidRideMonthMetric(state: AppState, month: String, metric: String, rows: List<AndroidRideDay>): Double? {
+    val analysis = androidRideReply(state, "analyse/" + month)?.obj()
+    val measured = analysis?.number(metric)?.takeIf { it >= 0 }
+    if (measured != null) return measured
+    if (!androidRideMonthKnown(state, month, rows)) return null
+    val shown = rows.filter { it.date.startsWith(month) }
+    return when (metric) {
+        "rideMileage" -> androidRideSum(shown.map { it.mileage })
+        "ridingTimeUnitMinute" -> androidRideSum(shown.map { it.minutes })
+        "maxSpeed" -> shown.mapNotNull { it.maxSpeed }.maxOrNull()
+        else -> null
+    }
+}
 
 internal fun androidRideHistory(state: AppState): List<AppHistorySample> {
     val vehicle = state.vehicle ?: return emptyList()

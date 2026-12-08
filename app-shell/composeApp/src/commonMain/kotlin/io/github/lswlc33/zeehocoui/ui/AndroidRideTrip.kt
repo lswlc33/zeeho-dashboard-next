@@ -19,7 +19,9 @@ import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun AndroidRideTripPage(date: String, rawKey: String, state: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val load = rememberAndroidRideLoad(source, androidRideDayRequests(date))
+    val state = load.state
     val tripKey = androidRideDecode(rawKey)
     val record = androidRideDate(date)?.let { androidRideTrips(state, it).firstOrNull { row -> androidRideTripKey(row) == tripKey } }
     val miles = record?.number("rideMileage")?.takeIf { it >= 0 }
@@ -27,12 +29,16 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, state: AppState, 
     val average = if (minutes != null && minutes > 0 && miles != null) miles / (minutes / 60) else null
     // Telemetry parsing does not inspect longitude, latitude, or addresses.
     val speed = remember(record) { androidRideUiSpeed(record) }
-    val soc = remember(state.history, record, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin) {
+    val from = speed.firstOrNull()?.timeMs; val to = speed.lastOrNull()?.timeMs
+    val span = rememberAndroidRideLoad(state, range = if (from != null && to != null) "30d" else null, fromMs = from, toMs = to)
+    val soc = remember(span.state.history, record, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin) {
         val from = speed.firstOrNull()?.timeMs; val to = speed.lastOrNull()?.timeMs
-        if (from == null || to == null) emptyList() else androidRideHistory(state).filter { it.timeMs in from..to }
+        if (from == null || to == null) emptyList() else androidRideHistory(span.state).filter { it.timeMs in from..to }
             .map { AndroidRidePoint(it.timeMs, it.soc?.takeIf { v -> v.isFinite() && v in 0.0..100.0 }) }
     }
-    val feedback = rememberAndroidRideFeedback()
+    val feedback = rememberAndroidRideFeedback(load.copy(loading = load.loading || span.loading, error = load.error || span.error,
+        refresh = { load.refresh(); span.refresh() }))
+    val historyHost = LocalHistoryHostPort.current
     var trackExpanded by remember { mutableStateOf(false) }
     val title = if (record == null) stringResource(Res.string.ride_parity_trip) else
         androidRideClock(record.text("startTime")) + " – " + androidRideClock(record.text("endTime"))
@@ -62,7 +68,12 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, state: AppState, 
                     // Coordinate/address subtree disappears immediately when collapsed; no global setting is changed.
                     if (trackExpanded && state.mapVisible) {
                         val points = remember(record) { androidRideTrack(record?.text("trajectory").orEmpty()) }
-                        AndroidRideTrackPreview(points)
+                        val identity = state.historyIdentity()
+                        if (historyHost != null && identity != null && points.isNotEmpty()) {
+                            historyHost.MapSurface(HistoryMapRequest(identity, visible = true,
+                                track = points.map { HistoryMapPoint(it.latitude, it.longitude, it.gapBefore) }),
+                                Modifier.fillMaxWidth().height(220.dp))
+                        } else AndroidRideTrackPreview(points)
                         CardListGroup {
                             item { BasicComponent(title = stringResource(Res.string.ride_parity_start), summary = record?.text("startAddr").orEmpty().ifBlank { "—" }) }
                             item { BasicComponent(title = stringResource(Res.string.ride_parity_end), summary = record?.text("endAddr").orEmpty().ifBlank { "—" }) }

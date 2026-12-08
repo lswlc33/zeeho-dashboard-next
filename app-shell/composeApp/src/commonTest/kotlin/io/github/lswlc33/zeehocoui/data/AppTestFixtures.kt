@@ -15,12 +15,25 @@ internal class SyntheticPlatform : AppPlatform {
     var now = 1_800_000_000_000L
     var ids = 0
     val digests = mutableListOf<Pair<String,String>>()
+    var unlockFailure: String? = null
+    var beforeUnlock: (() -> Unit)? = null
     override fun nowMillis(): Long = now
     override fun randomId(): String = "synthetic0000000000000000"+(++ids).toString().padStart(8,'0')
     // Deliberately deterministic digest double; platform production digest has separate tests.
     override fun digest(algorithm: String, bytes: ByteArray): ByteArray {
         digests += algorithm to bytes.decodeToString()
+        if (algorithm=="SHA-256") {
+            // Synthetic deterministic 32-byte hash, not a protocol or cryptographic implementation.
+            val result=ByteArray(32)
+            bytes.forEachIndexed { index, byte -> result[index%32]=(result[index%32].toInt()*31+byte.toInt()).toByte() }
+            return result
+        }
         return if (algorithm=="SHA-1") byteArrayOf(0x01,0x23,0x45,0x67) else byteArrayOf(0x7f,0x00,0x42)
+    }
+    override fun encryptUnlockSecret(vin: String, lockFlag: Int): String {
+        beforeUnlock?.invoke()
+        unlockFailure?.let { throw AppFailure(it) }
+        return "synthetic-secret-$lockFlag-$vin"
     }
 }
 internal class SyntheticStore(var value: String? = null) : SecureAppStore {

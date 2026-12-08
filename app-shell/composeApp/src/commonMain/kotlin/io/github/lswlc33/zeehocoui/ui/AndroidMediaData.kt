@@ -14,7 +14,7 @@ internal fun androidMediaRows(state: AppState, operation: String): List<JsonObje
 internal fun androidMediaRows(value: JsonElement?): List<JsonObject> {
     val rows = when (value) {
         is JsonArray -> value
-        is JsonObject -> listOf("audioList", "list", "records", "rows").firstNotNullOfOrNull { value[it] as? JsonArray }
+        is JsonObject -> listOf("audioList", "list", "records", "rows", "items", "productList", "orderDetail", "voList").firstNotNullOfOrNull { value[it] as? JsonArray }
         else -> null
     }
     return rows?.take(200)?.mapNotNull { it as? JsonObject }.orEmpty()

@@ -1,0 +1,131 @@
+package io.github.lswlc33.zeehocoui.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.platform.*
+import io.github.lswlc33.zeehocoui.resources.*
+import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.preference.*
+import io.ktor.http.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.*
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
+
+internal fun mediaWallpaperCanvas(home:JsonObject,state:AppState,experimental:Boolean=false):AndroidMediaWallpaperCanvas? =
+    AndroidMediaWallpaperCanvasPolicy.resolve(home.text("vehicleType").ifBlank { state.vehicle?.raw?.text("vehicleType").orEmpty() },
+        if(experimental) null else home.text("wallpaperResolutionWidth"),if(experimental) null else home.text("wallpaperResolutionHeight"))
+internal fun mediaWallpaperConnection(home:JsonObject,vin:String):JsonObject {
+    require(home.text("vinNo","vin")==vin && home.text("wifiAddress").isNotBlank())
+    return mediaJson("wallpaperNum" to "1","displayWallpaperSet" to "1","wifiAddress" to home.text("wifiAddress"),"carIp" to home.text("mmiWifiIp"))
+}
+internal fun mediaWallpaperSpec(detail:JsonObject,home:JsonObject,vin:String):JsonObject {
+    require(detail.text("state","auditState","reviewState","status")=="1")
+    val raw=detail["wallpaperContentZip"]
+    val decoded=if(raw is JsonPrimitive) runCatching { Json.parseToJsonElement(raw.content) }.getOrNull() ?: raw else raw
+    val zip=when(decoded) { is JsonArray -> { require(decoded.size==1);decoded.single() as? JsonObject ?: error("PACKAGE_METADATA") };is JsonObject -> decoded;is JsonPrimitive -> mediaJson("url" to decoded.content);else -> detail }
+    val target=zip.text("url","fileUrl");val url=Url(target)
+    require(url.protocol==URLProtocol.HTTPS && url.host in setOf("oss-cfmoto-private.zeehoev.com","zeeho-user.oss-cn-hangzhou.aliyuncs.com") && url.encodedPath.endsWith(".zip",true) && url.user.isNullOrEmpty() && url.password.isNullOrEmpty() && url.fragment.isEmpty() && url.port==443)
+    val slot=zip.text("wallpaperNum").ifBlank { detail.text("wallpaperNum","wallpaperNo") }
+    val display=zip.text("displayWallpaperSet").ifBlank { detail.text("displayWallpaperSet") };require(slot.isNotBlank() && display.isNotBlank())
+    return JsonObject(mediaWallpaperConnection(home,vin)+zip.filterKeys { it in setOf("fileName","fileSize","md5") }+mediaJson("url" to target,"wallpaperNum" to slot,"displayWallpaperSet" to display))
+}
+internal fun mediaWallpaperLocalSpec(home:JsonObject,vin:String,main:MediaAsset?,speed:MediaAsset?):JsonObject {
+    require(main!=null || speed!=null)
+    return JsonObject(mediaWallpaperConnection(home,vin)+mediaJson("fileName" to "local-wallpaper.zip","mainWidth" to (main?.width ?: 0),"mainHeight" to (main?.height ?: 0),"speedWidth" to (speed?.width ?: 0),"speedHeight" to (speed?.height ?: 0)))
+}
+internal fun mediaWallpaperAreas(detail:JsonObject):List<JsonObject> {
+    val raw=detail["wallpaperContent"];val decoded=if(raw is JsonPrimitive) runCatching { Json.parseToJsonElement(raw.content) }.getOrNull() else raw
+    return (decoded as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+}
+internal fun mediaWallpaperThumbnail(row:JsonObject):String = row.text("thumbUrl","thumbnailUrl","coverUrl","imageUrl","thumb_url").ifBlank {
+    mediaWallpaperAreas(row).firstOrNull { it.text("type","areaType")=="2" }?.text("url","subjectUrl").orEmpty()
+}
+internal suspend fun AndroidMediaSession.waitWallpaper(spec:JsonObject,stage:String):JsonObject = withTimeout(120_000) {
+    val captured=checkNotNull(identity)
+    while(true) {
+        requireCurrent();host.wallpaper(captured,"poll",spec)
+        val status=host.snapshot.value.wallpaper
+        if(status.text("error").isNotBlank()) return@withTimeout status
+        if(stage=="prepare" && status.text("packageReady")=="true" || stage=="apply" && status.text("status")=="done") return@withTimeout status
+        delay(200)
+    }
+    @Suppress("UNREACHABLE_CODE") JsonObject(emptyMap())
+}
+internal suspend fun AndroidMediaSession.prepareWallpaper(spec:JsonObject,main:MediaAsset?=null,speed:MediaAsset?=null):Boolean {
+    val captured=checkNotNull(identity);check(host.wallpaper(captured,"prepare",spec,main,speed))
+    return waitWallpaper(spec,"prepare").text("packageReady")=="true"
+}
+internal suspend fun AndroidMediaSession.offerWallpaperSend(title:String,summary:String,spec:JsonObject,wallpaperId:String="",manual:Boolean=false) {
+    val captured=checkNotNull(identity)
+    offer(title,summary) {
+        if(spec.text("fileName")=="local-wallpaper.zip") check(host.wallpaper(captured,"confirm-preparation",spec))
+        check(host.wallpaper(captured,"apply",spec,manual=manual))
+        val status=waitWallpaper(spec,"apply")
+        val verified=status.text("status")=="done" && status.text("error").isBlank()
+        if(!verified || wallpaperId.isBlank()) verified else {
+            // This continuation is covered by the same explicit send confirmation; no native cloud call.
+            val use=ticket("wallpaper_use",body=mediaJson("wallpaperId" to wallpaperId,"vinNo" to captured.vin));val used=send(use)
+            val record=used.obj().text("jobId","recordId","id").ifBlank { (used.data as? JsonPrimitive)?.content.orEmpty() }
+            if(!mediaMutationAccepted(used) || !record.matches(Regex("[A-Za-z0-9_-]{1,128}"))) false else {
+                val report=ticket("wallpaper_bt_report",body=mediaJson("jobId" to record,"success" to true));val reported=send(report)
+                val back=read("vehicle_home");mediaMutationAccepted(reported) && back.ok
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AndroidMediaAssetPreview(asset:MediaAsset?,label:String,modifier:Modifier=Modifier) {
+    val host=LocalMediaHostPort.current
+    key(asset) { var image by remember { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(asset) { image=asset?.let { host.decodeImage(it.bytes) } }
+        image?.let { Image(it,label,modifier.fillMaxWidth().heightIn(max=300.dp),contentScale=ContentScale.Fit) }
+    }
+}
+@Composable
+internal fun AndroidMediaRemoteImage(session:AndroidMediaSession,url:String,label:String,modifier:Modifier=Modifier) {
+    key(session,url) { var image by remember { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(url) { try { val cloud=session.publicCloud ?: return@LaunchedEffect;val safe=cloud.authorize(url) ?: return@LaunchedEffect
+            val bytes=cloud.asset(safe,8*1024*1024);session.requireCurrent();image=session.host.decodeImage(bytes)
+        } catch(cancelled:CancellationException) { throw cancelled } catch(_:Exception) {} }
+        image?.let { Image(it,label,modifier.fillMaxWidth().heightIn(max=360.dp),contentScale=ContentScale.Fit) }
+    }
+}
+@Stable
+internal class AndroidMediaLayerDraft {
+    var source by mutableStateOf<MediaAsset?>(null)
+    var output by mutableStateOf<MediaAsset?>(null)
+    var zoom by mutableStateOf(1f);var panX by mutableStateOf(0f);var panY by mutableStateOf(0f)
+    fun invalidate() { output=null }
+    suspend fun render(session:AndroidMediaSession,width:Int,height:Int,png:Boolean):MediaAsset? {
+        val asset=source ?: return null
+        return session.host.renderWallpaper(asset,MediaRasterSpec(width,height,png,zoom,panX,panY)).also { session.requireCurrent();output=it }
+    }
+}
+@Composable
+internal fun AndroidMediaLayerEditor(session:AndroidMediaSession,draft:AndroidMediaLayerDraft,title:StringResource,width:Int,height:Int,png:Boolean) {
+    val label=stringResource(title)
+    AndroidMediaCard {
+        item { ArrowPreference(title=label,summary=draft.source?.name ?: stringResource(Res.string.media_cwp_choose_crop),enabled=!session.busy,onClick={ session.launch {
+            if(MediaCapability.Files !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+            host.pick(MediaAssetKind.Image)?.let { requireCurrent();draft.source=it;draft.output=null;draft.zoom=1f;draft.panX=0f;draft.panY=0f;dismissReview() }
+        } }) }
+        if(draft.source!=null) {
+            item { AndroidMediaAssetPreview(draft.output ?: draft.source,label,Modifier.padding(16.dp)) }
+            item { SliderPreference(title=stringResource(Res.string.media_host_zoom),value=draft.zoom,valueRange=1f..4f,onValueChange={ draft.zoom=it;draft.invalidate();session.dismissReview() }) }
+            item { SliderPreference(title=stringResource(Res.string.media_host_pan_x),value=draft.panX,valueRange=-1f..1f,onValueChange={ draft.panX=it;draft.invalidate();session.dismissReview() }) }
+            item { SliderPreference(title=stringResource(Res.string.media_host_pan_y),value=draft.panY,valueRange=-1f..1f,onValueChange={ draft.panY=it;draft.invalidate();session.dismissReview() }) }
+            item { BasicComponent(title=stringResource(Res.string.media_cw_preview_title),enabled=!session.busy && width>0 && height>0,onClick={ session.launch { draft.render(this,width,height,png) } }) }
+        }
+    }
+}

@@ -185,7 +185,11 @@ class AppRepositoryTest {
         assertEquals(listOf("set_property2","vehicle_set_info"),wire.requests.map { it.endpointId })
         assertTrue(wire.requests.all { it.token==SYNTHETIC_TOKEN_B });assertEquals("28",wire.requests.first().body?.text("commond"))
         assertEquals("CONFIRMATION_REQUIRED",assertFailsWith<AppFailure> { repo.confirmControl(ticket.id) }.code)
-        assertEquals("UNSUPPORTED_ACTION",assertFailsWith<AppFailure> { repo.prepareControl("unlock") }.code)
+        val lockTicket = repo.prepareControl("unlock")
+        val lockResult = repo.confirmControl(lockTicket.id)
+        assertEquals("ACKNOWLEDGED", lockResult.phase)
+        assertEquals(listOf("car_cmd", "net_unlock", "vcu_lock_status"), wire.requests.takeLast(3).map { it.endpointId })
+        assertEquals("synthetic-secret-1-$SYNTHETIC_VEHICLE", wire.requests[wire.requests.size - 2].body?.text("secret"))
     }
     @Test fun commandReadbackFailureIsUnknownEvenWhenCloudAccepted() = runTest {
         val p=SyntheticPlatform();val wire=SyntheticTransport(p);val repo=AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState(false))),p,wire);repo.load();repo.refresh()

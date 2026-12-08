@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sys_loading">Reading device state…</string>
+    <string name="sys_ready">Ready</string>
+    <string name="sys_on">Enabled</string>
+    <string name="sys_off">Disabled</string>
+    <string name="sys_active">Running</string>
+    <string name="sys_inactive">Stopped</string>
+    <string name="sys_allowed">Allowed</string>
+    <string name="sys_denied">Not allowed</string>
+    <string name="sys_done">Operation completed</string>
+    <string name="sys_failed">The operation failed. Refresh the page and try again.</string>
+    <string name="sys_confirm">Confirm this change</string>
+    <string name="sys_clear_body">Delete the selected local records? This cannot be undone. Protected archives and account data are retained.</string>
+    <string name="sys_cache_size">%1$s bytes · %2$s files</string>
+    <string name="sys_count">%1$d records</string>
+    <string name="sys_scope">%1$d current vehicles · %2$d retained accounts · %3$d retained vehicles</string>
+    <string name="sys_queue">%1$d running · %2$d queued · %3$d retrying · %4$d need login</string>
+    <string name="sys_partial_clear">Some categories could not be cleared. Completed deletions are retained; refresh to inspect the result.</string>
+    <string name="sys_restore_preview">%1$d accounts · %2$d samples · %3$d charge records · %4$d settings · %5$d rides</string>
+    <string name="sys_restore_confirm">Import this backup</string>
+    <string name="sys_restore_unavailable">Full archive recovery is unavailable on this host.</string>
+    <string name="sys_task_action">Complete this task</string>
+    <string name="sys_task_pending">Pending</string>
+    <string name="sys_task_complete">Completed</string>
+    <string name="sys_task_claim">Claim the eligible blind box</string>
+    <string name="sys_task_claim_body">Eligibility and the Beijing date will be checked again before claiming.</string>
+    <string name="sys_task_native_only">This action requires the platform task service.</string>
+    <string name="sys_load_more">Load more</string>
+    <string name="sys_capture_stop">Stop capture</string>
+    <string name="sys_capture_found">A captured login is ready. Confirm import to validate and save it.</string>
+    <string name="sys_no_platform">This platform does not provide this system capability.</string>
+    <string name="sys_widget_instance">%1$s · #%2$d</string>
+    <string name="sys_reset_body">Reset this widget configuration? Instances inherit global settings where no override remains.</string>
+    <string name="sys_notification_result">%1$s · %2$s</string>
+    <string name="sys_detail_confirm">Enable detailed request logs temporarily? They may contain private business content. Export only after checking the contents.</string>
+    <string name="sys_title">System services</string>
+    <string name="sys_background_confirm">Enable background sync</string>
+    <string name="sys_background_body">Enable background sync for your selected accounts and vehicles? It may use network and show a foreground notification.</string>
+</resources>

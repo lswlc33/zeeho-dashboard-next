@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -19,7 +20,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-/** Shared, read-only rendering of Android ride destinations. Never starts platform work. */
+/** Shared history destinations. Cloud reads use captured shared requests; storage/maps are host ports. */
 @Composable
 internal fun AndroidRidePage(
     path: String,
@@ -27,32 +28,35 @@ internal fun AndroidRidePage(
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    repository: AppRepository? = null,
 ) {
-    // UI intent must not survive an account, vehicle membership, or destination change.
-    key(path, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin,
-        state.accountEpoch, state.vehicleEpoch) {
-        val route = path.substringBefore('?').trim('/').split('/')
-        when (route.firstOrNull()) {
-            "ride_day" -> AndroidRideDayPage(route.getOrNull(1).orEmpty(), state, onBack, onOpen, modifier)
-            "ride_trip" -> AndroidRideTripPage(route.getOrNull(1).orEmpty(), route.drop(2).joinToString("/"), state, onBack, modifier)
-            "charge" -> AndroidRideChargePage(state, onBack, modifier)
-            "big_map", "location" -> AndroidRideLocationPage(state, onBack, modifier)
-            "battery_telemetry_history" -> AndroidRideTelemetryPage(state, onBack, modifier)
-            else -> AndroidRideHistoryPage(state, onBack, onOpen, modifier)
+    CompositionLocalProvider(LocalAndroidRideRepository provides repository) {
+        // UI intent must not survive an account, vehicle membership, or destination change.
+        key(path, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin,
+            state.accountEpoch, state.vehicleEpoch) {
+            val route = path.substringBefore('?').trim('/').split('/')
+            when (route.firstOrNull()) {
+                "ride_day" -> AndroidRideDayPage(route.getOrNull(1).orEmpty(), state, onBack, onOpen, modifier)
+                "ride_trip" -> AndroidRideTripPage(route.getOrNull(1).orEmpty(), route.drop(2).joinToString("/"), state, onBack, modifier)
+                "charge" -> AndroidRideChargePage(state, onBack, modifier, path.substringAfter("?session=", "").let(::androidRideDecode))
+                "big_map", "location" -> AndroidRideLocationPage(state, onBack, modifier)
+                "battery_telemetry_history" -> AndroidRideTelemetryPage(state, onBack, modifier)
+                else -> AndroidRideHistoryPage(state, onBack, onOpen, modifier)
+            }
         }
     }
 }
 
-internal class AndroidRideFeedback(val snackbar: SnackbarHostState, val unavailable: () -> Unit)
+internal class AndroidRideFeedback(val snackbar: SnackbarHostState, val unavailable: () -> Unit,
+    val refresh: () -> Unit, val loading: Boolean = false, val error: Boolean = false)
 
 @Composable
-internal fun rememberAndroidRideFeedback(): AndroidRideFeedback {
+internal fun rememberAndroidRideFeedback(load: AndroidRideLoad? = null): AndroidRideFeedback {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val message = stringResource(Res.string.ride_parity_action_unavailable)
-    return remember(snackbar, scope, message) {
-        AndroidRideFeedback(snackbar) { scope.launch { snackbar.showSnackbar(message) }; Unit }
-    }
+    val unavailable: () -> Unit = { scope.launch { snackbar.showSnackbar(message) }; Unit }
+    return AndroidRideFeedback(snackbar, unavailable, if (LocalAndroidRideRepository.current == null) unavailable else load?.refresh ?: unavailable, load?.loading == true, load?.error == true)
 }
 
 @Composable
@@ -65,13 +69,16 @@ internal fun AndroidRideScaffold(
     overlays: @Composable () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
-    val (refreshing, refresh) = rememberCouiPullRefresh(false, feedback.unavailable)
+    val (refreshing, refresh) = rememberCouiPullRefresh(feedback.loading, feedback.refresh)
     CouiPage(title = title, subtitle = state.vehicle?.name.orEmpty(), onBack = onBack,
         modifier = modifier, wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         refreshing = refreshing, onRefresh = refresh, overlays = overlays,
-        actions = { IconButton(onClick = feedback.unavailable) {
+        actions = { IconButton(onClick = feedback.refresh) {
             Icon(COUIIcons.Refresh, stringResource(Res.string.ride_parity_refresh))
-        } }, content = content)
+        } }, content = {
+            if (feedback.error) item("history_read_error") { AndroidRideNotice(stringResource(Res.string.history_shared_read_error)) }
+            content()
+        })
 }
 
 @Composable

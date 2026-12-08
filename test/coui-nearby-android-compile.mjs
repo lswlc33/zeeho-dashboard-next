@@ -74,7 +74,7 @@ internal object NativeStore {
   run(bin('javac'), ['-J-Dfile.encoding=UTF-8', '-J-Dstdout.encoding=UTF-8', '-J-Dstderr.encoding=UTF-8', '-encoding', 'UTF-8', '--release', '17', '-cp', android, '-d', classes, path.join(source, 'NearbyVehicle.java')], root);
   run(bin('java'), ['-Dfile.encoding=UTF-8', '-cp', compiler, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
     '-no-stdlib', '-no-reflect', '-jvm-target', '17', '-Xplugin=' + jar('org.jetbrains.kotlin', 'kotlin-compose-compiler-plugin-embeddable', '2.4.20'),
-    '-classpath', dependencies.join(path.delimiter), '-d', classes, path.join(source, 'CouiModels.kt'),
+    '-classpath', dependencies.join(path.delimiter), '-d', classes, path.join(source, 'CouiModels.kt'), path.join(source, 'CouiRangePolicy.kt'),
     path.join(source, 'CouiNearbyPolicy.kt'), path.join(source, 'CouiNearbyVehicle.kt'), bridge], root);
   console.log('PASS: production NearbyVehicle.java + nearby Kotlin compiled with Android 37, real AndroidX/Compose ABI and Compose 2.4.20 plugin; no Gradle');
 } finally {

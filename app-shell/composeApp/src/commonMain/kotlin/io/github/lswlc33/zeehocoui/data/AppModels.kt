@@ -9,12 +9,27 @@ public interface SecureAppStore {
     public suspend fun write(value: String)
 }
 
+/** Android stores may atomically bridge fresh account verification evidence with the snapshot write. */
+public interface VerifiedSecureAppStore : SecureAppStore {
+    public suspend fun writeVerified(value: String, verifiedAccountIds: Set<String>)
+}
+
+/** Stable retired identities and true authentication rejection are separate from cached membership data. */
+public interface RetainedAccountSecureAppStore : SecureAppStore {
+    public suspend fun retainedAccountId(userId: String): String?
+    public suspend fun revokeVerifiedAccounts(accountIds: Set<String>)
+}
+
 public interface AppPlatform {
     public fun nowMillis(): Long
     /** Cryptographically random identifier; no credentials or device identifiers. */
     public fun randomId(): String
     /** MD5 and SHA-1 are required by the existing server protocol (not password hashing). */
     public fun digest(algorithm: String, bytes: ByteArray): ByteArray
+    /** Encrypt the vendor's cloud lock payload; unsupported hosts fail closed before sending. */
+    public fun encryptUnlockSecret(vin: String, lockFlag: Int): String {
+        throw AppFailure("UNSUPPORTED_UNLOCK")
+    }
 }
 
 public class AppFailure(public val code: String) : IllegalStateException(code)

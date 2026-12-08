@@ -9,7 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.*
+import io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -20,138 +21,205 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.InputPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
-/** Preserve the Android status → blindbox → tasks → action → log ordering, with no fabricated tasks. */
+/** Status, blind box, task list, explicit actions and log share a single platform-neutral tree. */
 @Composable
 internal fun AndroidSystemTasksPage(state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier) {
     val feedback = rememberAndroidSystemFeedback()
-    var quick by remember(state.accountEpoch) { mutableStateOf(false) }
-    var sign by remember(state.accountEpoch) { mutableStateOf(false) }
-    var content by remember(state.accountEpoch) { mutableStateOf("") }
+    val session = rememberAndroidSystemSession("tasks", state, feedback.snackbar)
+    val repository = session.port.repository
+    val scope = rememberCoroutineScope()
+    val native = "tasks_native" in session.port.capabilities
+    var cloud by remember { mutableStateOf(JsonObject(emptyMap())) }
+    var busy by remember { mutableStateOf(false) }
+    var confirmation by remember { mutableStateOf("") }
+    var taskCode by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var ticket by remember { mutableStateOf<AppFeatureWriteTicket?>(null) }
+    var notes by remember { mutableStateOf(emptyList<String>()) }
+    val identity = repository?.captureFeatureIdentity()
+    suspend fun loadCloud() {
+        val repo = repository ?: return
+        val captured = identity ?: return
+        if (state.account == null) return
+        val replies = listOf("signin_count", "integral_tasks", "integral_total").map { repo.callFeature(captured, it) }
+        if (repo.featureIdentityCurrent(captured)) cloud = buildJsonObject {
+            listOf("count", "tasks", "integral").forEachIndexed { index, key -> put(key, buildJsonObject {
+                put("ok", replies[index].ok); put("data", replies[index].data ?: JsonNull)
+            }) }
+        }
+    }
+    fun refresh() {
+        if (native) session.refresh()
+        else scope.launch { session.protect { loadCloud() } }
+    }
+    LaunchedEffect(repository, state.accountEpoch, state.vehicleEpoch) { if (!native) session.protect { loadCloud() } }
+    val pendingTicket = rememberUpdatedState(ticket)
+    DisposableEffect(repository, identity) { onDispose { pendingTicket.value?.let { repository?.cancelFeatureWrite(it.id) } } }
+    val data = if (native) session.data else cloud
+    val count = data.systemObject("count").takeIf { it.systemFlag("ok") }?.systemObject("data") ?: JsonObject(emptyMap())
+    val signed = count.systemText("signStatus").toIntOrNull() == 1
     val unknown = stringResource(Res.string.asp_cat_task_unknown)
+    val defaultPost = stringResource(Res.string.asp_cat_task_default_post)
+    val tasks = data.systemObject("tasks").takeIf { it.systemFlag("ok") }?.systemObject("data")?.systemRows("ps0003_01_002_VOList").orEmpty()
+    val ready = state.account != null && !session.busy && !busy
+    fun cancel() { ticket?.let { repository?.cancelFeatureWrite(it.id) }; ticket = null; confirmation = "" }
+    fun ask(action: String) {
+        if (!ready) return
+        if (native) confirmation = action
+        else if (action == "task.sign" && repository != null && identity != null) scope.launch {
+            session.protect { ticket = repository.prepareFeatureWrite(identity, "signin"); confirmation = action }
+        }
+    }
     CouiPage(title = stringResource(Res.string.asp_cat_task_title), onBack = onBack, modifier = modifier,
-        snackbarHostState = feedback.snackbar, onRefresh = feedback.unavailable, actions = {
-            IconButton(onClick = { onOpen("automation") }) { Icon(COUIIcons.Settings, stringResource(Res.string.asp_me_bg_tasks)) }
-            IconButton(onClick = { onOpen("notifications") }) { Icon(COUIIcons.Messages, stringResource(Res.string.asp_me_bg_notify)) }
+        snackbarHostState = feedback.snackbar, onRefresh = { refresh() }, actions = {
+            if ("automation" in session.port.capabilities) IconButton(onClick = { onOpen("automation") }) { Icon(COUIIcons.Settings, stringResource(Res.string.asp_me_bg_tasks)) }
+            if ("notifications" in session.port.capabilities) IconButton(onClick = { onOpen("notifications") }) { Icon(COUIIcons.Messages, stringResource(Res.string.asp_me_bg_notify)) }
         }, overlays = {
-            CouiOverlayDialog(show = sign, title = stringResource(Res.string.asp_ctp_sign),
-                summary = stringResource(Res.string.asp_cat_task_signin_confirm), onDismissRequest = { sign = false }) {
-                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel), onClick = { sign = false }),
-                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm), onClick = { sign = false; feedback.unavailable() }))
-            }
-            CouiOverlayDialog(show = quick, title = stringResource(Res.string.asp_cat_task_quick),
-                summary = stringResource(Res.string.asp_cat_task_quick_confirm), onDismissRequest = { quick = false }, customContent = {
-                    InputPreference(value = content, onValueChange = { content = it.take(2000) },
-                        title = stringResource(Res.string.asp_cat_task_content_optional), hint = stringResource(Res.string.asp_cat_task_default_post),
-                        maxCount = 2000, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
-                }) {
-                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel), onClick = { quick = false }),
-                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm), onClick = { quick = false; feedback.unavailable() }))
+            CouiOverlayDialog(show = confirmation.isNotEmpty(), title = stringResource(when (confirmation) {
+                "task.sign" -> Res.string.asp_ctp_sign; "task.claim" -> Res.string.sys_task_claim; else -> Res.string.asp_cat_task_quick
+            }), summary = stringResource(when (confirmation) {
+                "task.sign" -> Res.string.asp_cat_task_signin_confirm; "task.claim" -> Res.string.sys_task_claim_body; else -> Res.string.asp_cat_task_quick_confirm
+            }), onDismissRequest = { cancel() }, customContent = {
+                if (confirmation == "task.quick" || confirmation == "task.single" && taskCode == "1023") InputPreference(
+                    value = content, onValueChange = { content = it.take(2000) }, title = stringResource(Res.string.asp_cat_task_content_optional),
+                    hint = defaultPost, maxCount = 2000, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
+            }) {
+                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { cancel() },
+                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) {
+                        val action = confirmation; confirmation = ""
+                        if (native) session.run(action, systemArgs("content" to JsonPrimitive(content.ifBlank { defaultPost }), "code" to JsonPrimitive(taskCode))) { result ->
+                            notes = (result["notes"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                        } else {
+                            val pending = ticket; ticket = null
+                            if (pending != null && repository != null) scope.launch {
+                                busy = true
+                                try { session.protect { val reply = repository.confirmFeatureWrite(pending.id); check(reply.ok); loadCloud() } }
+                                finally { busy = false }
+                            }
+                        }
+                    })
             }
         }) {
         if (state.accounts.isNotEmpty()) item("accounts") {
             ChipTabRow(tabs = state.accounts.map { it.name.ifBlank { it.confirmedName }.ifBlank { stringResource(Res.string.asp_cu_account) } },
                 selectedTabIndex = state.accounts.indexOfFirst { it.id == state.currentAccountId }.coerceAtLeast(0),
-                onTabSelected = { feedback.unavailable() }, modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
+                onTabSelected = { index -> state.accounts.getOrNull(index)?.let { account -> scope.launch { session.protect { repository?.selectAccount(account.id) } } } },
+                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
         }
-        item("signin") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(Res.string.asp_cat_task_sign_status), style = COUITheme.textStyles.headlineS)
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (state.account == null) stringResource(Res.string.asp_cat_task_none_short) else unknown,
-                                style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(stringResource(Res.string.asp_cat_task_continue, unknown), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                        Spacer(Modifier.height(2.dp))
-                        Text(stringResource(Res.string.asp_cat_task_integral, unknown), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+        item("signin") { Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(Res.string.asp_cat_task_sign_status), style = COUITheme.textStyles.headlineS)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (count.isEmpty()) unknown else stringResource(if (signed) Res.string.sys_task_complete else Res.string.sys_task_pending),
+                            style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    LoadingButton(text = stringResource(Res.string.asp_ctp_sign), onClick = { sign = true }, isLoading = false,
-                        colors = ButtonDefaults.textButtonColorsPrimary(), minWidth = ButtonDefaults.MinWidthSmall,
-                        minHeight = ButtonDefaults.MinHeightSmall, insideMargin = ButtonDefaults.InsideMarginSmall, textStyle = ButtonDefaults.textStyleSmall())
+                    Spacer(Modifier.height(6.dp))
+                    Text(stringResource(Res.string.asp_cat_task_continue, count.systemText("count").ifBlank { unknown }), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    Text(stringResource(Res.string.asp_cat_task_integral, data.systemObject("integral").systemObject("data").systemText("totalIntegral").ifBlank { unknown }),
+                        style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                 }
+                LoadingButton(text = stringResource(Res.string.asp_ctp_sign), onClick = { ask("task.sign") }, isLoading = busy || session.busy, enabled = ready && !signed,
+                    colors = ButtonDefaults.textButtonColorsPrimary(), minWidth = ButtonDefaults.MinWidthSmall, minHeight = ButtonDefaults.MinHeightSmall,
+                    insideMargin = ButtonDefaults.InsideMarginSmall, textStyle = ButtonDefaults.textStyleSmall())
             }
-        }
+        } }
         item("blindbox") {
             PreferenceCategory(title = stringResource(Res.string.asp_cat_task_blind_title))
-            AndroidSystemCard { item { BasicComponent(title = stringResource(Res.string.asp_cat_task_blind_unknown), summary = stringResource(Res.string.asp_cat_task_blind_unknown_hint)) } }
+            AndroidSystemCard {
+                item { BasicComponent(title = if (data.systemFlag("claimed")) stringResource(Res.string.sys_task_complete) else stringResource(Res.string.asp_cat_task_blind_unknown),
+                    summary = stringResource(Res.string.asp_cat_task_blind_unknown_hint)) }
+                if (native) item { BasicComponent(title = stringResource(Res.string.sys_task_claim), enabled = ready && !data.systemFlag("claimed"), onClick = { ask("task.claim") }) }
+            }
         }
-        item("tasks_empty") {
-            PreferenceCategory(title = stringResource(Res.string.asp_cat_task_list))
-            EmptyState(title = stringResource(Res.string.asp_cat_task_empty), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        }
+        item("tasks_heading") { PreferenceCategory(title = stringResource(Res.string.asp_cat_task_list)) }
+        if (tasks.isEmpty()) item("tasks_empty") { EmptyState(title = stringResource(Res.string.asp_cat_task_empty), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
+        tasks.forEachIndexed { index, task -> item("task_" + index) {
+            val code = task.systemText("code")
+            val complete = task.systemText("completeFlag") == "0"
+            AndroidSystemCard { item { BasicComponent(title = task.systemText("name").ifBlank { task.systemText("taskName") }.ifBlank { code },
+                summary = listOf(task.systemText("description"), stringResource(if (complete) Res.string.sys_task_complete else Res.string.sys_task_pending)).filter(String::isNotBlank).joinToString(" · "),
+                enabled = native && ready && !complete && code in setOf("1023", "1024", "1026"),
+                onClick = { taskCode = code; ask("task.single") }) } }
+        } }
         item("log") {
-            LoadingButton(text = stringResource(Res.string.asp_cat_task_quick), onClick = { quick = true }, isLoading = false,
-                colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp))
+            if (native) LoadingButton(text = stringResource(Res.string.asp_cat_task_quick), onClick = { ask("task.quick") }, isLoading = session.busy, enabled = ready,
+                colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp))
             PreferenceCategory(title = stringResource(Res.string.asp_cat_task_log_title))
-            AndroidSystemCard { item { BasicComponent(summary = stringResource(Res.string.asp_cat_task_log_empty)) } }
+            AndroidSystemCard { if (notes.isEmpty()) item { BasicComponent(summary = stringResource(Res.string.asp_cat_task_log_empty)) }
+                else notes.forEachIndexed { index, note -> item(key = index) { BasicComponent(summary = note) } } }
         }
     }
 }
 
-/** Same numbered four-step wizard as CouiCapturePage. Text stays local; importing is unavailable. */
+/** VPN consent and account import occur only after their respective controls. */
 @Composable
 internal fun AndroidSystemCapturePage(state: AppState, onBack: () -> Unit, modifier: Modifier) {
     val feedback = rememberAndroidSystemFeedback()
-    var pasted by remember(state.accountEpoch) { mutableStateOf("") }
+    val session = rememberAndroidSystemSession("capture", state, feedback.snackbar)
+    val scope = rememberCoroutineScope()
+    val native = "capture" in session.port.capabilities
+    var pasted by remember { mutableStateOf("") }
     var diagnostics by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    val ready = !session.busy && !importing
+    val captured = session.data.systemText("token").isNotBlank()
     CouiPage(title = stringResource(Res.string.asp_ccap_title), modifier = modifier, onBack = onBack, snackbarHostState = feedback.snackbar,
         overlays = {
             CouiOverlayDialog(show = diagnostics, title = stringResource(Res.string.asp_ccap_diag),
-                summary = stringResource(Res.string.asp_ccap_diag_empty), onDismissRequest = { diagnostics = false }, customContent = {
+                summary = session.data.systemText("diagnostics").ifBlank { stringResource(Res.string.asp_ccap_diag_empty) },
+                onDismissRequest = { diagnostics = false }, customContent = {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.End) {
-                        Button(onClick = feedback.unavailable) { Text(stringResource(Res.string.asp_ccap_diag_clear)) }
+                        Button(onClick = { session.run("capture.clear") }, enabled = ready) { Text(stringResource(Res.string.asp_ccap_diag_clear)) }
                     }
                 }) {
-                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel), onClick = { diagnostics = false }),
-                    positive = DialogButtonBarAction(stringResource(Res.string.asp_ccap_diag_copy), onClick = feedback.unavailable))
+                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { diagnostics = false },
+                    positive = DialogButtonBarAction(stringResource(Res.string.asp_ccap_diag_copy)) { session.run("capture.copy") })
             }
         }) {
-        item("intro") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                Text(stringResource(Res.string.asp_ccap_intro), style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(16.dp))
-            }
+        item("intro") { Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+            Text(stringResource(Res.string.asp_ccap_intro), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(16.dp))
+        } }
+        if (native) {
+            item("step1") { AndroidCaptureStep(1, stringResource(Res.string.asp_ccap_step1_title)) {
+                LoadingButton(text = stringResource(Res.string.asp_ccap_open_app), isLoading = false, enabled = ready, onClick = { session.run("capture.open") }, modifier = Modifier.fillMaxWidth())
+            } }
+            item("step2") { AndroidCaptureStep(2, stringResource(Res.string.asp_ccap_step2_title), stringResource(Res.string.asp_ccap_step2_hint),
+                if (session.data.systemFlag("running")) stringResource(Res.string.sys_active) else session.data.systemText("state").ifBlank { stringResource(Res.string.sys_ready) }) {
+                LoadingButton(text = stringResource(if (session.data.systemFlag("running")) Res.string.sys_capture_stop else Res.string.asp_ccap_btn_start_vpn), isLoading = session.busy,
+                    enabled = ready, colors = ButtonDefaults.textButtonColorsPrimary(), onClick = { session.run(if (session.data.systemFlag("running")) "capture.stop" else "capture.start") }, modifier = Modifier.fillMaxWidth())
+                if (session.data.systemText("error").isNotBlank()) Text(session.data.systemText("error"), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            } }
         }
-        item("step1") {
-            AndroidCaptureStep(1, stringResource(Res.string.asp_ccap_step1_title)) {
-                LoadingButton(text = stringResource(Res.string.asp_ccap_open_app), isLoading = false, onClick = feedback.unavailable, modifier = Modifier.fillMaxWidth())
-            }
-        }
-        item("step2") {
-            AndroidCaptureStep(2, stringResource(Res.string.asp_ccap_step2_title), stringResource(Res.string.asp_ccap_step2_hint), stringResource(Res.string.asp_unknown)) {
-                LoadingButton(text = stringResource(Res.string.asp_ccap_btn_start_vpn), isLoading = false,
-                    colors = ButtonDefaults.textButtonColorsPrimary(), onClick = feedback.unavailable, modifier = Modifier.fillMaxWidth())
-            }
-        }
-        item("step3") {
-            AndroidCaptureStep(3, stringResource(Res.string.asp_ccap_step3_title), stringResource(Res.string.asp_ccap_step3_hint)) {
-                InputView(value = pasted, onValueChange = { pasted = it }, title = stringResource(Res.string.asp_ccap_paste_title),
-                    label = stringResource(Res.string.asp_ccap_paste_placeholder), singleLine = false, maxLines = 4, showClearButton = true)
-                Text(stringResource(if (pasted.isBlank()) Res.string.asp_ccap_parse_idle else Res.string.asp_capture_local_input),
-                    style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 8.dp))
-            }
-        }
-        item("step4") {
-            AndroidCaptureStep(4, stringResource(Res.string.asp_ccap_step4_title), stringResource(Res.string.asp_ccap_step4_hint)) {
-                LoadingButton(text = stringResource(Res.string.asp_ccap_confirm), isLoading = false,
-                    colors = ButtonDefaults.textButtonColorsPrimary(), onClick = feedback.unavailable, modifier = Modifier.fillMaxWidth())
-            }
-        }
-        item("how") {
-            AndroidSystemCard {
+        item("step3") { AndroidCaptureStep(3, stringResource(Res.string.asp_ccap_step3_title), stringResource(Res.string.asp_ccap_step3_hint)) {
+            InputView(value = pasted, onValueChange = { pasted = it.take(100_000) }, title = stringResource(Res.string.asp_ccap_paste_title),
+                label = stringResource(Res.string.asp_ccap_paste_placeholder), singleLine = false, maxLines = 4, showClearButton = true)
+            Text(stringResource(if (captured) Res.string.sys_capture_found else if (pasted.isBlank()) Res.string.asp_ccap_parse_idle else Res.string.asp_capture_local_input),
+                style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(top = 8.dp))
+        } }
+        item("step4") { AndroidCaptureStep(4, stringResource(Res.string.asp_ccap_step4_title), stringResource(Res.string.asp_ccap_step4_hint)) {
+            LoadingButton(text = stringResource(Res.string.asp_ccap_confirm), isLoading = importing || session.busy, enabled = ready && (pasted.isNotBlank() || captured),
+                colors = ButtonDefaults.textButtonColorsPrimary(), onClick = {
+                    if (native) session.run("capture.import", systemArgs("text" to JsonPrimitive(pasted)))
+                    else scope.launch {
+                        importing = true
+                        try { session.protect { session.port.repository?.addToken(pasted) ?: error("SYSTEM_REPOSITORY_UNAVAILABLE"); pasted = ""; feedback.snackbar.showSnackbar(getString(Res.string.sys_done)) } }
+                        finally { importing = false }
+                    }
+                }, modifier = Modifier.fillMaxWidth())
+        } }
+        if (native) {
+            item("how") { AndroidSystemCard {
                 item { BasicComponent(title = stringResource(Res.string.asp_ccap_how_title), summary = stringResource(Res.string.asp_ccap_how_body)) }
-                item { BasicComponent(title = stringResource(Res.string.asp_ccap_vpn_settings), summary = stringResource(Res.string.asp_ccap_vpn_settings_hint), onClick = feedback.unavailable) }
-            }
-        }
-        item("diag") {
-            AndroidSystemCard { item { BasicComponent(title = stringResource(Res.string.asp_ccap_diag_view), summary = stringResource(Res.string.asp_ccap_diag_hint), onClick = { diagnostics = true }) } }
+                item { BasicComponent(title = stringResource(Res.string.asp_ccap_vpn_settings), summary = stringResource(Res.string.asp_ccap_vpn_settings_hint), onClick = { session.run("settings.vpn") }) }
+            } }
+            item("diag") { AndroidSystemCard { item { BasicComponent(title = stringResource(Res.string.asp_ccap_diag_view), summary = stringResource(Res.string.asp_ccap_diag_hint), onClick = { diagnostics = true }) } } }
         }
     }
 }

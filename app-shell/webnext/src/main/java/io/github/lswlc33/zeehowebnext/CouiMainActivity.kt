@@ -1,60 +1,38 @@
 package io.github.lswlc33.zeehowebnext
 
 import android.content.Intent
-import androidx.compose.runtime.mutableIntStateOf
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.lswlc33.zeehocoui.platform.*
+import io.github.lswlc33.zeehocoui.ui.LocalHistoryHostPort
+import io.github.lswlc33.zeehocoui.ui.ZeehoCouiApp
+import kotlinx.coroutines.*
 
+/** Lifecycle, permissions, intents and native services only; all screens live in commonMain. */
 class CouiMainActivity : ComponentActivity() {
-    private val backgroundRequests = mutableIntStateOf(0)
-    private val foregroundOpens = mutableIntStateOf(0)
-    private var shortcutRequest by mutableStateOf<CouiShortcutRequest?>(null)
-    private var monitorRequest by mutableStateOf<CouiMonitorNotificationRoute?>(null)
-    private val monitorVehicleOpens = mutableIntStateOf(0)
-
-    private fun acceptMonitor(incoming: Intent?, restore: Boolean = false) {
-        monitorRequest = if (restore) null else CouiMonitorNotificationRoute.take(incoming)
-        if (incoming?.action == Notify.MONITOR_OPEN)
-            setIntent(Intent(this, CouiMainActivity::class.java).setAction(Intent.ACTION_MAIN))
-    }
-
-    private fun acceptShortcut(incoming: Intent?, restore: Boolean = false) {
-        shortcutRequest?.cancel()
-        shortcutRequest = if (restore) null else CouiLauncherShortcuts.take(incoming)
-        // Never retain a launcher command or untrusted extras in the task / recreation Intent.
-        if (CouiShortcutCommands.parse(incoming?.action) != null) {
-            setIntent(Intent(this, CouiMainActivity::class.java).setAction(Intent.ACTION_MAIN))
-        }
-    }
-
-    override fun onPause() {
-        shortcutRequest?.cancel()
-        shortcutRequest = null
-        super.onPause()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        acceptShortcut(intent)
-        acceptMonitor(intent)
-        if (intent.action == BackgroundTileService.OPEN_SETTINGS) backgroundRequests.intValue++
-    }
+    private lateinit var runtime: AndroidKmpRuntime
+    private lateinit var nativeBridge: AndroidKmpNativeBridge
+    private lateinit var archiveBridge: AndroidSystemArchiveBridge
+    private lateinit var systemHost: AndroidSystemHostPort
+    private lateinit var intents: AndroidKmpIntentBridge
+    private var pendingHost by mutableStateOf<PendingHostRequest?>(null)
+    private var canGoBack by mutableStateOf(false)
+    private var sharedBack: () -> Unit = {}
+    private var foregroundRefresh: Job? = null
 
     override fun onStart() {
         super.onStart()
         AppState.foreground = true
-        // 壁纸/系统主题色可能在后台被改；回前台时让 Monet 色板缓存失效，下次组合重读一次。
         CouiSystemPaletteStore.invalidate()
-        foregroundOpens.intValue++
     }
 
     override fun onStop() {
@@ -64,64 +42,103 @@ class CouiMainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        acceptShortcut(intent, restore = savedInstanceState != null)
-        acceptMonitor(intent, restore = savedInstanceState != null)
-        if (intent?.action == BackgroundTileService.OPEN_SETTINGS) backgroundRequests.intValue++
         DialogCoordinator.bindNative(this)
-        setContent {
-            val prefs = remember { getSharedPreferences("coui_welcome", MODE_PRIVATE) }
-            val stamp = remember { startupInstallStamp(this) }
-            var accepted by remember(stamp) { mutableStateOf(prefs.getString("accepted_install", null) == stamp) }
-            val systemBars: (Boolean) -> Unit = { dark ->
-                enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
-                    navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
-                )
-                if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-            }
-            if (!accepted) {
-                CouiWelcome(onContinue = {
-                    prefs.edit().putString("accepted_install", stamp).apply()
-                    accepted = true
-                }, onExit = { finish() }, onDarkChanged = systemBars)
-            } else {
-                val repository = remember { CouiRepository(applicationContext) }
-                androidx.compose.foundation.layout.Box {
-                    androidx.compose.runtime.key(monitorVehicleOpens.intValue) {
-                        CouiDashboard(repository, backgroundRequest = backgroundRequests.intValue,
-                            foregroundOpen = foregroundOpens.intValue, onDarkChanged = systemBars)
-                    }
-                    monitorRequest?.let { request ->
-                        CouiMonitorNotificationPage(repository, request, onVehicleOpened = {
-                            if (monitorRequest === request) {
-                                monitorVehicleOpens.intValue++
-                                backgroundRequests.intValue = 0
-                                monitorRequest = null
-                            }
-                        }, onClose = { if (monitorRequest === request) monitorRequest = null })
-                    }
-                    shortcutRequest?.let { request ->
-                        CouiShortcutPage(repository, request, onClose = {
-                            request.cancel()
-                            if (shortcutRequest === request) shortcutRequest = null
-                        })
+        nativeBridge = AndroidKmpNativeBridge(this)
+        archiveBridge = AndroidSystemArchiveBridge(this, nativeBridge)
+        val store = AndroidSecureAppStore(this, storageBridge = archiveBridge)
+        // SAF callbacks are registered in CREATED, before the first composition can resume.
+        runtime = AndroidKmpRuntime(this, secureStore = store)
+        systemHost = AndroidSystemHostPort(this, runtime.repository, store, archiveBridge)
+        intents = AndroidKmpIntentBridge(this)
+        if (savedInstanceState == null) accept(intent)
+        nativeBridge.bind(runtime.repository, lifecycleScope)
+        AndroidKmpStatusFeed(this, runtime.repository).bind(lifecycleScope)
+        foregroundRefresh = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (isActive) {
+                    delay(30_000)
+                    if (runtime.repository.state.value.accountsLoaded && runtime.repository.state.value.account != null) {
+                        try { runtime.repository.refresh() }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { /* Shared repository publishes retryable failures. */ }
                     }
                 }
             }
         }
+        setContent {
+            val device = rememberAndroidDeviceHostPort(runtime.repository)
+            val media = rememberAndroidMediaHostPort(runtime.repository)
+            val history = remember(runtime.repository) { AndroidHistoryHostPort(this, runtime.repository) }
+            val request = pendingHost
+            LaunchedEffect(request?.id) {
+                if (request != null && request.identity == null && request.kind != AppHostRequestKind.OpenRoute) {
+                    val resolved = intents.resolve(request, runtime.repository)
+                    if (pendingHost?.id == request.id) pendingHost = resolved
+                }
+            }
+            BackHandler(enabled = canGoBack || pendingHost != null) {
+                val pending = pendingHost
+                if (pending != null) dismiss(pending.id) else sharedBack()
+            }
+            CompositionLocalProvider(
+                LocalDeviceHostPort provides device,
+                LocalMediaHostPort provides media,
+                LocalSystemHostPort provides systemHost,
+                LocalHistoryHostPort provides history,
+            ) {
+                ZeehoCouiApp(
+                    repository = runtime.repository,
+                    files = runtime.files,
+                    iosDiagnosticsEnabled = false,
+                    capabilities = AppHostCapabilities(androidSystem = true, widgets = true, androidProjection = true),
+                    onDarkChanged = ::systemBars,
+                    hostRequest = pendingHost,
+                    hostRequestCurrent = { intents.isCurrent(it, runtime.repository.state.value) },
+                    consumeHostControl = { request, action -> intents.consumeShortcut(request, runtime.repository.state.value, action) },
+                    onDismissHostRequest = ::dismiss,
+                    onBackHandler = { enabled, action -> canGoBack = enabled; sharedBack = action },
+                )
+            }
+        }
     }
 
+    private fun systemBars(dark: Boolean) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
+        )
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+    }
+
+    private fun accept(incoming: Intent?) {
+        pendingHost?.let { intents.dismiss(it.id) }
+        pendingHost = intents.take(incoming)
+        setIntent(Intent(this, CouiMainActivity::class.java).setAction(Intent.ACTION_MAIN))
+    }
+
+    private fun dismiss(id: String) {
+        intents.dismiss(id)
+        if (pendingHost?.id == id) pendingHost = null
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); accept(intent) }
+    override fun onPause() {
+        if (::intents.isInitialized) intents.clear()
+        pendingHost = null
+        super.onPause()
+    }
     override fun onDestroy() {
+        foregroundRefresh?.cancel()
+        if (::systemHost.isInitialized) systemHost.close()
+        if (::runtime.isInitialized) runtime.close()
         UpdateChecker.onHostDestroyed(this)
         super.onDestroy()
     }
-
     override fun onResume() {
         super.onResume()
         BackgroundProtection.onForeground(this)
         UpdateChecker.onResume(this)
     }
-
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (AppLogExport.onActivityResult(requestCode, resultCode, data)) return

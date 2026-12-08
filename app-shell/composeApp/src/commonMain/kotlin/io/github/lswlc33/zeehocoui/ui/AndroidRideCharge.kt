@@ -16,14 +16,16 @@ import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun AndroidRideChargePage(state: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideChargePage(source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier, initialSession: String = "") {
+    val load = rememberAndroidRideLoad(source, listOf(AndroidRideRequest("battery_info", "battery_info")), range = "30d", includeAnalysis = true)
+    val state = load.state
     val sessions = androidRideUiSessions(state)
     val current = sessions?.firstOrNull { it.text("ended") == "false" }
     var tab by remember { mutableIntStateOf(1) }
-    var selectedKey by remember { mutableStateOf<String?>(null) }
+    var selectedKey by remember { mutableStateOf(initialSession.takeIf { it.isNotBlank() }) }
     val selected = if (tab == 0) current else sessions?.firstOrNull { androidRideSessionKey(it) == selectedKey } ?: sessions?.firstOrNull()
     var visible by remember(androidRideSessionKeyOrEmpty(selected)) { mutableStateOf(setOf("soc", "w")) }
-    val feedback = rememberAndroidRideFeedback()
+    val feedback = rememberAndroidRideFeedback(load)
     AndroidRideScaffold(stringResource(Res.string.ride_parity_charge), state, onBack, modifier, feedback) {
         item("charge_tabs") {
             ChipTabRow(tabs = listOf(stringResource(Res.string.ride_parity_current_session), stringResource(Res.string.ride_parity_charge_history)),
@@ -31,7 +33,8 @@ internal fun AndroidRideChargePage(state: AppState, onBack: () -> Unit, modifier
         }
         if (tab == 0) {
             item("charge_status") { AndroidRideNotice(stringResource(if (current == null) Res.string.ride_parity_no_current_session else Res.string.ride_parity_charging),
-                stringResource(Res.string.ride_parity_eta_unavailable)) }
+                current?.number("etaMinutes")?.takeIf { it >= 0 }?.let { stringResource(Res.string.history_shared_eta, androidRideMinutes(it)) }
+                    ?: stringResource(Res.string.history_shared_eta_pending)) }
             item("charge_live_stats") {
                 val point = (current?.get("pts") as? JsonArray)?.lastOrNull() as? JsonObject
                 AndroidRideMetrics(listOf(
@@ -56,7 +59,7 @@ internal fun AndroidRideChargePage(state: AppState, onBack: () -> Unit, modifier
                 AndroidRideCard { CardListGroup {
                     item { BasicComponent(summary = stringResource(Res.string.ride_parity_charge_notice)) }
                     if (sessions.isNullOrEmpty()) item { BasicComponent(summary = stringResource(if (sessions == null) Res.string.ride_parity_data_unavailable else Res.string.ride_parity_no_sessions)) }
-                    sessions.orEmpty().forEach { session -> item {
+                    sessions.orEmpty().filterNot { it.text("hidden") == "true" }.forEach { session -> item {
                         ArrowPreference(title = androidRideTime(androidRideMillis(session.text("from"))),
                             summary = stringResource(if (session.text("ended") == "false") Res.string.ride_parity_session_open else Res.string.ride_parity_session_ended) + " · " + androidRideMinutes(androidRideSessionMinutes(session)),
                             onClick = { selectedKey = androidRideSessionKey(session) })

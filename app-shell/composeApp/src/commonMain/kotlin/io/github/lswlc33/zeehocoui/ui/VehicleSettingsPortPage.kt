@@ -10,6 +10,8 @@ import io.github.lswlc33.zeehocoui.ui.home.HomeDashboardPreviewNotice
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.icon.extended.Hide
+import io.github.suqi8.coui.kmp.icon.extended.Show
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -47,7 +49,7 @@ fun VehicleSettingsPage(
     var writingKey by remember(port, identity) { mutableStateOf<String?>(null) }
     var status by remember(port, identity) { mutableStateOf("") }
     var reload by remember(port, identity) { mutableStateOf(0) }
-    var showUnavailable by remember(port) { mutableStateOf(true) }
+    var showUnavailable by remember(port) { mutableStateOf(false) }
     var pending by remember(port, identity) { mutableStateOf<PendingVehicleWrite?>(null) }
     var editor by remember(port, identity) { mutableStateOf<VehicleSetting?>(null) }
     var editorOpen by remember(port, identity) { mutableStateOf(false) }
@@ -200,9 +202,13 @@ fun VehicleSettingsPage(
         pageHost = { rows, sharedOverlays ->
             CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack, bottomBar = bottomBar,
                 snackbarHostState = snackbar, refreshing = loading, onRefresh = if (preview || state.demo || !hasVehicle) null else ({ if (!writing && pending == null && !editorOpen) reload++ }),
-                actions = { actions(); IconButton(onClick = { showUnavailable = !showUnavailable }) {
-                    Text(string(if (showUnavailable) VehicleSettingsText.csd_hide_unavailable else VehicleSettingsText.csd_show_unavailable))
-                } },
+                actions = {
+                    IconButton(onClick = { showUnavailable = !showUnavailable }, enabled = hasVehicle) {
+                        Icon(if (showUnavailable) COUIIcons.Hide else COUIIcons.Show,
+                            string(if (showUnavailable) VehicleSettingsText.csd_hide_unavailable else VehicleSettingsText.csd_show_unavailable))
+                    }
+                    actions()
+                },
                 overlays = {
                     sharedOverlays()
                     overlays()
