@@ -290,6 +290,10 @@ public final class CastControlChannel {
         }
     }
 
+    boolean mirrorStarted() {
+        return mirrorStarted;
+    }
+
     private byte[] jsonBytes(String value) {
         return value.getBytes(UTF_8);
     }
@@ -343,7 +347,7 @@ public final class CastControlChannel {
         Socket current = socket;
         socket = null;
         if (current != null) {
-            if (mirrorStarted) {
+            if (mirrorStarted && !"replaced".equals(reason)) {
                 try {
                     sendSession(current.getOutputStream(), CastWire.MSG_MIRROR_CONTROL, jsonBytes("{\"control\":0}"));
                 } catch (IOException ignored) {

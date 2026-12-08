@@ -13,6 +13,8 @@
     <string name="cl_fps_value">%1$d FPS</string>
     <string name="cl_display">Display area</string>
     <string name="cl_touch">CarLife display and touch area</string>
+    <string name="cl_fullscreen">Fullscreen</string>
+    <string name="cl_exit_fullscreen">Exit fullscreen</string>
     <string name="cl_area_size">Display area %1$d × %2$d px</string>
     <string name="cl_margin_size">%1$d px</string>
     <string name="cl_left">Left margin</string>
