@@ -205,11 +205,15 @@ private fun ProfileRideCard(
                 ride.brakes?.let { ProfileCell(stringResource(Res.string.profile_shared_brakes), it, stringResource(Res.string.profile_shared_times)) },
                 ride.overspeed?.let { ProfileCell(stringResource(Res.string.profile_shared_overspeed), it, stringResource(Res.string.profile_shared_times)) },
             )
-            val columns = if (extra.isNotEmpty()) 3 else 2
-            (base + extra).chunked(columns).forEach { row ->
+            val cells = base + extra
+            val rows = when (cells.size) {
+                5 -> listOf(cells.take(2), cells.drop(2))
+                6 -> cells.chunked(3)
+                else -> cells.chunked(2)
+            }
+            rows.forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { ProfileReading(it, Modifier.weight(1f)) }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

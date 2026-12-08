@@ -12,6 +12,7 @@
     <string name="cb_health">健康度</string>
     <string name="cb_capacity">预估容量</string>
     <string name="cb_health_wait">一次有效充电即可形成低置信度容量参考；更多独立记录和更大的电量覆盖范围可提升置信度。</string>
+    <string name="cb_value_unavailable">当前没有可用的本机电池数据。</string>
     <string name="cb_history">电量历史</string>
     <string name="cb_24h">24小时</string>
     <string name="cb_3d">3天</string>
@@ -86,5 +87,6 @@
     <string name="cbt_minmax">最低 %1$s · 最高 %2$s</string>
     <string name="cbt_live_title">实时读数</string>
     <string name="cbt_live_summary">电压 %1$s V · 温度 %2$s ℃</string>
+    <string name="cbt_live_unavailable">当前没有可用的实时电池读数。</string>
     <string name="cbt_live_hint">来自车辆电池实时报文</string>
 </resources>

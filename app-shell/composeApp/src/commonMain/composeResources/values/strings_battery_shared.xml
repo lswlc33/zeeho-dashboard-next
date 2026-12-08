@@ -9,6 +9,7 @@
     <string name="bsh_health">Health</string>
     <string name="bsh_capacity">Estimated capacity</string>
     <string name="bsh_health_wait">A valid charging session can provide a low-confidence capacity reference. More independent sessions and wider charge coverage improve confidence.</string>
+    <string name="bsh_value_unavailable">No usable local battery data is available.</string>
     <string name="bsh_health_reference">Capacity is a low-confidence reference from charging records. More independent sessions and the rated pack capacity are needed for a health percentage.</string>
     <string name="bsh_health_no_spec">Enter the rated pack capacity in Ah to compare the estimated capacity and show health percentage.</string>
     <string name="bsh_health_platform">Local capacity and health analysis is not available on this platform yet.</string>

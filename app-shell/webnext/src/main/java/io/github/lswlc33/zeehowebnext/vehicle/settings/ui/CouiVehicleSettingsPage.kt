@@ -21,6 +21,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Tooltip
+import io.github.suqi8.coui.kmp.basic.TooltipBox
+import io.github.suqi8.coui.kmp.basic.TooltipMode
+import io.github.suqi8.coui.kmp.basic.rememberTooltipState
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.lswlc33.zeehowebnext.LocalRootWallpaper
 import io.github.lswlc33.zeehowebnext.HomeSurfaceIconButton
@@ -64,6 +68,7 @@ import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
+import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.PaddingValues
@@ -329,6 +334,8 @@ fun CouiVehicleSettingsPage(
     val batterySummary = stringResource(R.string.cbt_live_summary,
         couiBatteryNativeNumber(battery, "voltage")?.let { couiHistoryNumber(it, 1) } ?: "—",
         couiBatteryNativeTempC(battery)?.let { couiHistoryNumber(it, 1) } ?: "—")
+    val batteryVoltage = couiBatteryNativeNumber(battery, "voltage")?.let { couiHistoryNumber(it, 1) }
+    val batteryTemp = couiBatteryNativeTempC(battery)?.let { couiHistoryNumber(it, 1) }
     val settingsContext = VehicleSettingsContext(confirmedModel, state.demo, sharedVehicle,
         loading || tireBandLoading, writing || tireBandSaving,
         state.vehicle != null, ckModeCombo, seatVisibility != null, CouiTireSpeedPolicy.seatVisibilityEditable(localIdentity), seatSaving,
@@ -653,7 +660,12 @@ fun CouiVehicleSettingsPage(
                 onDismiss = { batteryInfoSheet = false }) {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     CardListGroup {
-                        item { BasicComponent(title = stringResource(R.string.cbt_live_title), summary = batterySummary) }
+                        item {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                SettingBatteryStat(stringResource(R.string.cb_voltage), batteryVoltage, "V", Modifier.weight(1f))
+                                SettingBatteryStat(stringResource(R.string.cb_temperature), batteryTemp, "℃", Modifier.weight(1f))
+                            }
+                        }
                         item { ArrowPreference(title = stringResource(R.string.cbt_title),
                             summary = stringResource(R.string.cbt_hint), onClick = {
                                 if (repository.state.value.tireBandIdentity() == localIdentity) {
@@ -924,6 +936,33 @@ private fun seatVisibilityLabel(mode: CouiVehicleSettingPolicy.SeatVisibility): 
     CouiVehicleSettingPolicy.SeatVisibility.HideStatus -> R.string.cvs_seat_hide_status
     CouiVehicleSettingPolicy.SeatVisibility.HideOpenAction -> R.string.cvs_seat_hide_action
     CouiVehicleSettingPolicy.SeatVisibility.HideAll -> R.string.cvs_seat_hide_all
+}
+
+/** Bottom-sheet battery reading: a missing value keeps the dash and explains itself on tap. */
+@Composable
+private fun SettingBatteryStat(label: String, value: String?, unit: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+        if (value != null) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1)
+                if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 2.dp, bottom = 3.dp))
+            }
+        } else {
+            val reason = stringResource(R.string.cbt_live_unavailable)
+            val state = rememberTooltipState()
+            val scope = rememberCoroutineScope()
+            TooltipBox(state = state, tooltip = { Tooltip(text = reason, mode = TooltipMode.Info) },
+                dismissOnTouchOutside = true, enableUserInput = true) {
+                Row(verticalAlignment = Alignment.Bottom,
+                    modifier = Modifier.clickable { scope.launch { state.show() } }) {
+                    Text("—", style = COUITheme.textStyles.headlineM)
+                    Icon(COUIIcons.Info, reason, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelTertiary)
+                }
+            }
+        }
+    }
 }
 
 @Composable

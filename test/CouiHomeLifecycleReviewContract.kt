@@ -10,6 +10,8 @@ import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
+import io.github.lswlc33.zeehocoui.ui.home.homeRideMonthResponseKey
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -226,6 +228,65 @@ private fun namesReview() {
     println("PASS Home 用户名来源优先级及身份代次")
 }
 
+private suspend fun homeRideMonthReview(root: File) = coroutineScope {
+    val fixture = ReviewFixture(root, "ride-months")
+    val repository = fixture.repository
+    val olderEntered = CompletableDeferred<Unit>()
+    val olderRelease = CompletableDeferred<Unit>()
+    fixture.transport.intercept = { request ->
+        if (request.endpoint.id != "ride_month") null else {
+            val month = request.query.getValue("month")
+            expectReview(request.token == owner.token, "Monthly ride reads use the captured vehicle owner")
+            if (month == "2032.02") { olderEntered.complete(Unit); olderRelease.await() }
+            CouiReply(ok = true, data = JSONObject().put("requestedMonth", month))
+        }
+    }
+    val previous = async { repository.call("ride_month", mapOf("month" to "2032-02")) }
+    withTimeout(5_000) { olderEntered.await() }
+    repository.call("ride_month", mapOf("month" to "2032-03"))
+    olderRelease.complete(Unit)
+    previous.await()
+    val cached = repository.state.value.responses
+    expectReview(cached[homeRideMonthResponseKey("2032-02")]?.obj()?.optString("requestedMonth") == "2032.02", "A late previous-month reply keeps its own key")
+    expectReview(cached[homeRideMonthResponseKey("2032-03")]?.obj()?.optString("requestedMonth") == "2032.03", "Previous-month completion cannot overwrite current-month cache")
+    expectReview("ride_month" !in cached, "No ambiguous undated month cache remains")
+
+    val sameEntered = CompletableDeferred<Unit>()
+    val sameRelease = CompletableDeferred<Unit>()
+    var reads = 0
+    fixture.transport.intercept = { request ->
+        if (request.endpoint.id != "ride_month") null else {
+            val read = ++reads
+            if (read == 1) { sameEntered.complete(Unit); sameRelease.await() }
+            CouiReply(ok = true, data = JSONObject().put("revision", read))
+        }
+    }
+    val stale = async { repository.call("ride_month", mapOf("month" to "2032-03")) }
+    withTimeout(5_000) { sameEntered.await() }
+    repository.call("ride_month", mapOf("month" to "2032-03"))
+    sameRelease.complete(Unit); stale.await()
+    expectReview(repository.state.value.responses[homeRideMonthResponseKey("2032-03")]?.obj()?.optInt("revision") == 2,
+        "A late same-month request cannot overwrite the newer request")
+    repository.selectVehicle(carB.vin)
+    expectReview(listOf("2032-02", "2032-03").none { homeRideMonthResponseKey(it) in repository.state.value.responses }, "Vehicle switching clears previous vehicle monthly snapshots before refreshing the new vehicle")
+
+    val lateEntered = CompletableDeferred<Unit>()
+    val lateRelease = CompletableDeferred<Unit>()
+    fixture.transport.intercept = { request ->
+        if (request.endpoint.id != "ride_month" || request.query["month"] != "2032.03") null else {
+            lateEntered.complete(Unit)
+            withContext(NonCancellable) { lateRelease.await() }
+            CouiReply(ok = true, data = JSONObject().put("revision", 9))
+        }
+    }
+    val late = async { runCatching { repository.call("ride_month", mapOf("month" to "2032-03")) } }
+    withTimeout(5_000) { lateEntered.await() }
+    repository.selectVehicle(carA.vin)
+    lateRelease.complete(Unit); late.await()
+    expectReview(homeRideMonthResponseKey("2032-03") !in repository.state.value.responses, "A previous vehicle's late reply cannot repopulate month cache")
+    println("PASS Home ride-month repository: cross-month ordering, same-month concurrency, owner credentials and vehicle-switch invalidation")
+}
+
 fun main(args: Array<String>) = runBlocking {
     val root = File(args[0]).apply { mkdirs() }
     val group = args.getOrElse(1) { "all" }
@@ -235,11 +296,13 @@ fun main(args: Array<String>) = runBlocking {
             for (route in listOf("unchanged", "switch", "roundtrip", "account-roundtrip")) speedReview(root, route)
             namesReview()
             profileBatchReview(root)
+            homeRideMonthReview(root)
         }
         "nearby" -> nearbyReview(root)
         "speed-switch" -> speedReview(root, "switch")
         "speed-roundtrip" -> speedReview(root, "roundtrip")
         "names" -> namesReview()
+        "ride-months" -> homeRideMonthReview(root)
         else -> error("未知复审分组：$group")
     }
     println("PASS Home lifecycle independent review: $assertions assertions; synthetic boundaries, actual Home/Repository/Nearby executed")

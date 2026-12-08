@@ -8,7 +8,7 @@
     <string name="rd_avg_speed">Average speed</string>
     <string name="rd_track">Track</string>
     <string name="rd_speed_chart">Speed chart</string>
-    <string name="rd_no_speed">This ride has no usable speed samples.</string>
+    <string name="rd_no_speed">Distance or ride duration is missing, so average speed cannot be calculated.</string>
     <string name="rd_soc_chart">Battery curve</string>
     <string name="rd_soc_unavailable">Not enough battery samples in this period, so the battery curve is unavailable.</string>
     <string name="rd_more_stats">More statistics</string>
