@@ -249,6 +249,7 @@ fun CouiRideDetailPage(
                                     value = avgSpeed?.let { couiHistoryNumber(it, 1) } ?: stringResource(R.string.ch_no_value),
                                     unit = if (avgSpeed == null) "" else stringResource(R.string.ch_kmh),
                                     modifier = Modifier.weight(1f),
+                                    tooltip = stringResource(R.string.rd_no_speed).takeIf { avgSpeed == null },
                                 )
                                 RideMetricValue(
                                     label = stringResource(R.string.rd_trip_energy),

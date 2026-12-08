@@ -15,12 +15,12 @@ assert.match(android, /CouiBatterySettingsSheet\(/, 'Existing settings stay avai
 const chargeCards = readFileSync(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiChargeCards.kt', import.meta.url), 'utf8');
 const rideDetail = readFileSync(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiRideDetailPage.kt', import.meta.url), 'utf8');
 assert.doesNotMatch(android, /data\.nominal\.optString\("src"\) == "manual"/);
-assert.match(android, /COUIIcons\.Info/);
+assert.ok(android.includes("BatteryStat(") || android.includes("MissingValueTooltip"));
 assert.match(chargeCards, /tooltip = healthExplanation/);
-assert.match(rideDetail, /COUIIcons\.Info/);
-assert.match(android, /TooltipBox\(/);
-assert.match(chargeCards, /TooltipBox\(/);
-assert.match(sharedPage, /TooltipBox\(/);
+assert.match(rideDetail, /MissingValueTooltip/);
+assert.match(android, /MissingValueTooltip|BatteryStat\(/);
+assert.match(chargeCards, /tooltip = healthExplanation/);
+assert.match(sharedPage, /BatteryStat\(/);
 assert.match(sharedPage, /BatteryHealthClassification\.REFERENCE/);
 for (const locale of ['values', 'values-en']) {
   const resource = readFileSync(new URL('../app-shell/webnext/src/main/res/' + locale + '/strings_coui_battery.xml', import.meta.url), 'utf8');

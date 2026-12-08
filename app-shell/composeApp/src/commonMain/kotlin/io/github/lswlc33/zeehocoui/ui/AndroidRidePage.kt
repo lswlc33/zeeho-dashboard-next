@@ -95,7 +95,8 @@ internal fun AndroidRideMetrics(cells: List<Triple<String, String, String>>) {
                     pair.forEach { (label, value, unit) ->
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                            Text(if (value == "—" || unit.isBlank()) value else "$value $unit", style = COUITheme.textStyles.headlineS)
+                            if (value == "—") MissingValueTooltip(stringResource(Res.string.ride_parity_data_unavailable), textStyle = COUITheme.textStyles.headlineS)
+                            else Text(if (unit.isBlank()) value else "$value $unit", style = COUITheme.textStyles.headlineS)
                         }
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))

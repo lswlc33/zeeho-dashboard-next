@@ -8,7 +8,7 @@
     <string name="rd_avg_speed">平均速度</string>
     <string name="rd_track">轨迹</string>
     <string name="rd_speed_chart">速度曲线</string>
-    <string name="rd_no_speed">这一段没有可用的速度采样。</string>
+    <string name="rd_no_speed">里程或骑行时长缺失，无法计算均速。</string>
     <string name="rd_soc_chart">电量曲线</string>
     <string name="rd_soc_unavailable">这段时间暂无足够的电量采样，电量曲线不可用。</string>
     <string name="rd_more_stats">更多统计</string>

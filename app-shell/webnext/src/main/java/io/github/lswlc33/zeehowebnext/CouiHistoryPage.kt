@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +58,12 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.TabRowWithContour
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.Tooltip
+import io.github.suqi8.coui.kmp.basic.TooltipBox
+import io.github.suqi8.coui.kmp.basic.TooltipMode
+import io.github.suqi8.coui.kmp.basic.rememberTooltipState
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
@@ -72,6 +79,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -1733,15 +1741,32 @@ internal fun HistoryStatGrid(cells: List<Triple<String, String, String>>) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(label, style = COUITheme.textStyles.bodyS,
                                 color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
-                                    color = COUITheme.colorScheme.labelSecondary,
-                                    modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
+                            if (value != "—") {
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    Text(value, style = COUITheme.textStyles.headlineM, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    if (unit.isNotBlank()) Text(unit, style = COUITheme.textStyles.bodyS,
+                                        color = COUITheme.colorScheme.labelSecondary,
+                                        modifier = Modifier.padding(start = 1.dp, bottom = 3.dp))
+                                }
+                            } else {
+                                val reason = stringResource(R.string.ch_no_samples)
+                                val tooltipState = rememberTooltipState()
+                                val scope = rememberCoroutineScope()
+                                TooltipBox(state = tooltipState,
+                                    tooltip = { Tooltip(text = reason, mode = TooltipMode.Info) },
+                                    dismissOnTouchOutside = true, enableUserInput = true) {
+                                    Row(verticalAlignment = Alignment.Bottom,
+                                        modifier = Modifier.clickable { scope.launch { tooltipState.show() } }) {
+                                        Text("—", style = COUITheme.textStyles.headlineM)
+                                        Icon(COUIIcons.Info, reason, Modifier.size(16.dp),
+                                            tint = COUITheme.colorScheme.labelTertiary)
+                                    }
+                                }
                             }
                         }
                     }
+                    if (rowCells.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
