@@ -10,4 +10,10 @@ assert.ok(control.includes('sendSession(output, CastWire.MSG_MIRROR_CONTROL, jso
 assert.match(control, /scheduleAtFixedRate\([\s\S]*CastWire\.MSG_PING[\s\S]*1, 1, TimeUnit\.SECONDS/);
 assert.match(control, /synchronized \(writeLock\)/);
 assert.ok(control.includes('sendSession(current.getOutputStream(), CastWire.MSG_MIRROR_CONTROL, jsonBytes("{\\"control\\":0}"));'));
-console.log('PASS CarWithin control-session startup, heartbeat, serialized writes and stop notification');
+const carLife = readFileSync(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiCarLifeActivity.kt', import.meta.url), 'utf8');
+const stream = readFileSync(new URL('../app-shell/webnext/src/main/java/com/example/carwithin/StreamProfile.java', import.meta.url), 'utf8');
+assert.match(stream, /zeeho62\(\)\{return new StreamProfile\(1024,480,25,2500000,0,Scale\.STRETCH/);
+assert.match(carLife, /setOnClickListener \{ showFullscreenButton = true \}/);
+assert.match(carLife, /SCREEN_ORIENTATION_SENSOR_LANDSCAPE/);
+assert.match(carLife, /SYSTEM_UI_FLAG_IMMERSIVE_STICKY/);
+console.log('PASS CarWithin control-session and CarLife fullscreen/fill-display contracts');

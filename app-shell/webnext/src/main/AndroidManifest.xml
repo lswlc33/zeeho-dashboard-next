@@ -214,7 +214,8 @@
 
         <activity
             android:name=".CouiCarLifeActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:screenOrientation="portrait" />
         <service
             android:name="com.example.carwithin.ProjectionService"
             android:exported="false"
