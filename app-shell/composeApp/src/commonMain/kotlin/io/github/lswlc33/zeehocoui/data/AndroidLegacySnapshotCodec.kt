@@ -132,7 +132,11 @@ public object AndroidLegacySnapshotCodec {
                 JsonObject(before + row) else row
         }
         if (SOURCE_DIGEST_KEY in old && SOURCE_DIGEST_KEY in incoming && old[SOURCE_DIGEST_KEY] != incoming[SOURCE_DIGEST_KEY]) fail("LEGACY_DIGEST")
-        val result = JsonObject(old.filterKeys { it !in managed } + incoming + retention(old, incoming) + ("accounts" to JsonArray(accounts)))
+        // AppSnapshotCodec.encode omits this managed marker; keep it from the archive on ordinary writes.
+        val sourceDigestFallback = if (SOURCE_DIGEST_KEY in incoming) emptyMap<String, JsonElement>()
+            else old[SOURCE_DIGEST_KEY]?.let { mapOf(SOURCE_DIGEST_KEY to it) } ?: emptyMap()
+        val result = JsonObject(old.filterKeys { it !in managed } + incoming + retention(old, incoming) +
+            ("accounts" to JsonArray(accounts)) + sourceDigestFallback)
         snapshot(result.toString())
         return result.toString()
     }

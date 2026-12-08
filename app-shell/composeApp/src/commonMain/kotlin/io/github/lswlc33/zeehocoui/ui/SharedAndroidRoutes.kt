@@ -90,7 +90,8 @@ internal fun SharedAndroidRoutePage(
     val currentOpen by rememberUpdatedState(onOpen)
     val settingsPort = remember(repository, scope) { repository.vehicleSettingsPort(scope) { currentOpen(it) } }
     val path = route.path
-    val root = path.substringBefore('/')
+    // Route parameters stay in the path for destination pages; dispatch by the root before either slash or query.
+    val root = path.substringBefore('/').substringBefore('?')
     if (!sharedAndroidDestinationAvailable(route, LocalAppHostCapabilities.current)) {
         SharedUnregisteredRoutePage(onBack)
         return

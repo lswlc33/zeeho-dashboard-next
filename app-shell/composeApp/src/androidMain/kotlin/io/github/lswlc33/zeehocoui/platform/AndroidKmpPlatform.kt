@@ -1,9 +1,11 @@
 package io.github.lswlc33.zeehocoui.platform
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.util.AtomicFile
 import android.util.Base64
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.LifecycleEventObserver
@@ -17,6 +19,7 @@ import io.github.lswlc33.zeehocoui.data.RetainedAccountSecureAppStore
 import io.github.lswlc33.zeehocoui.data.AppCredentials
 import io.github.lswlc33.zeehocoui.data.VerifiedSecureAppStore
 import io.github.lswlc33.zeehocoui.data.AppFailure
+import io.github.lswlc33.zeehocoui.data.safeStorageDiagnostic
 import io.github.lswlc33.zeehocoui.data.AppPlatform
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppSnapshotCodec
@@ -55,6 +58,13 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+private const val STORAGE_DIAGNOSTICS_TAG = "COUI_KMP_STORAGE"
+
+private enum class StoreDiagnosticStage {
+    READ_BEGIN, READ_COMPLETE, READ_FAILED, LOAD_RECOVERY, LOAD_SNAPSHOT, LOAD_LEGACY, LOAD_DIGEST,
+    LOAD_LEGACY_PREPARE, LOAD_MIGRATION, LOAD_ARCHIVE, LOAD_COMMIT, WRITE_TRANSACTION_FAILED,
+}
 
 /** Android implementations for the single shared KMP UI root. */
 public class AndroidAppPlatform : AppPlatform {
@@ -108,36 +118,70 @@ public class AndroidSecureAppStore(
         val caller = currentCoroutineContext()
         synchronized(lock) {
             caller.ensureActive()
-            try { load(reconcile = true) }
+            logStorageStage(StoreDiagnosticStage.READ_BEGIN)
+            try { load(reconcile = true).also { logStorageStage(StoreDiagnosticStage.READ_COMPLETE) } }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { throw AppFailure("STORAGE_READ") }
+            catch (failure: Exception) {
+                logStorageReadFailure(failure)
+                if (failure is AppFailure && safeStorageDiagnostic(failure.code) != null) throw failure
+                throw AppFailure("STORAGE_READ")
+            }
         }
+    }
+
+    private fun logStorageStage(stage: StoreDiagnosticStage) {
+        if ((app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+            Log.w(STORAGE_DIAGNOSTICS_TAG, "STORE_" + stage.name)
+    }
+
+    private fun logStorageReadFailure(failure: Exception) {
+        logStorageStage(StoreDiagnosticStage.READ_FAILED)
+        if ((app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0) return
+        val diagnostic = (failure as? AppFailure)?.code?.let(::safeStorageDiagnostic)
+        val message = diagnostic?.let { "STORE_READ:$it" } ?: "STORE_READ:UNCLASSIFIED"
+        Log.w(STORAGE_DIAGNOSTICS_TAG, message)
     }
 
     /** Both read and first write archive legacy data before any participant may replace its projection. */
     private fun load(reconcile: Boolean): String? {
+        logStorageStage(StoreDiagnosticStage.LOAD_RECOVERY)
         recoverPending()
+        logStorageStage(StoreDiagnosticStage.LOAD_SNAPSHOT)
         val current = readAtomic(atomic, AppSnapshotCodec.MAX_BYTES)
         val currentRoot = current?.let { AndroidLegacySnapshotCodec.snapshot(it) }
+        logStorageStage(StoreDiagnosticStage.LOAD_LEGACY)
         val archived = readAtomic(source, AppSnapshotCodec.MAX_BYTES)
         val original = archived ?: readAtomic(legacy, AppSnapshotCodec.MAX_BYTES)
         if (original == null) {
             if (currentRoot != null && AndroidLegacySnapshotCodec.SOURCE_DIGEST_KEY in currentRoot) throw AppFailure("STORAGE_SOURCE")
-            return if (current != null && reconcile && bridge != null) commit(AndroidLegacySnapshotCodec.withoutVerificationClaims(current), current) else current
+            if (current != null && reconcile && bridge != null) {
+                logStorageStage(StoreDiagnosticStage.LOAD_COMMIT)
+                return commit(AndroidLegacySnapshotCodec.withoutVerificationClaims(current), current)
+            }
+            return current
         }
+        logStorageStage(StoreDiagnosticStage.LOAD_DIGEST)
         val sourceDigest = digest(original)
         val existingDigest = currentRoot?.get(AndroidLegacySnapshotCodec.SOURCE_DIGEST_KEY)
         if (current != null && existingDigest != null) {
             if (existingDigest != kotlinx.serialization.json.JsonPrimitive(sourceDigest) || archived == null) throw AppFailure("STORAGE_SOURCE")
-            return if (reconcile && bridge != null) commit(AndroidLegacySnapshotCodec.withoutVerificationClaims(current), current) else current
+            if (reconcile && bridge != null) {
+                logStorageStage(StoreDiagnosticStage.LOAD_COMMIT)
+                return commit(AndroidLegacySnapshotCodec.withoutVerificationClaims(current), current)
+            }
+            return current
         }
         // prepareLegacySnapshot is read-only: only a verified native membership cache may fill missing fields.
+        logStorageStage(StoreDiagnosticStage.LOAD_LEGACY_PREPARE)
         val preparedLegacy = bridge?.prepareLegacySnapshot(original) ?: original
         AndroidLegacySnapshotCodec.validateLegacyPreparation(original, preparedLegacy)
+        logStorageStage(StoreDiagnosticStage.LOAD_MIGRATION)
         val migrated = AndroidLegacySnapshotCodec.migrate(preparedLegacy, ::digest)
+        logStorageStage(StoreDiagnosticStage.LOAD_ARCHIVE)
         if (archived == null) replaceAtomic(source, original, AppSnapshotCodec.MAX_BYTES)
         val candidate = if (current == null) AndroidLegacySnapshotCodec.withSourceDigest(migrated, sourceDigest)
             else AndroidLegacySnapshotCodec.attachLegacy(current, migrated, sourceDigest)
+        logStorageStage(StoreDiagnosticStage.LOAD_COMMIT)
         return commit(candidate, current)
     }
 
@@ -211,7 +255,10 @@ public class AndroidSecureAppStore(
                 caller.ensureActive()
                 commit(candidate, previous, verified)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { throw AppFailure("STORAGE_WRITE") }
+            catch (_: Exception) {
+                logStorageStage(StoreDiagnosticStage.WRITE_TRANSACTION_FAILED)
+                throw AppFailure("STORAGE_WRITE")
+            }
         }
     }
 

@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
 import android.util.AtomicFile
+import android.util.Log
 import io.github.lswlc33.zeehocoui.data.AndroidLegacySnapshotCodec
 import io.github.lswlc33.zeehocoui.data.AndroidVerifiedStorageBridge
 import io.github.lswlc33.zeehocoui.data.AndroidRetainedStorageBridge
@@ -23,6 +24,18 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
+// Temporary MuMu diagnostics: debug builds emit fixed stages only.
+private const val STORAGE_DIAGNOSTICS_TAG = "COUI_KMP_STORAGE"
+
+private enum class NativeBridgeDiagnosticStage {
+    LEGACY_PREPARE_FAILED, RETAINED_READ_FAILED, PREPARE_FAILED, COMMIT_FAILED, ROLLBACK_FAILED, SYNC_FAILED,
+    COMMIT_TRANSACTION_MISSING, COMMIT_SNAPSHOT_MISMATCH, COMMIT_PHASE_MISMATCH,
+}
+
+/** Compare the complete strict JSON documents; spelling and object key order are not transaction content. */
+internal fun nativeSnapshotJsonEquals(left: String, right: String): Boolean =
+    AndroidLegacySnapshotCodec.snapshot(left) == AndroidLegacySnapshotCodec.snapshot(right)
+
 /** Durable participant for the one AppRepository. It never constructs the retired Android repository.
  * Store serializes prepare -> shared durable readback -> commit, or rollback after failure.
  * Proofs may only be created from the live verified-account set supplied by writeVerified. */
@@ -35,7 +48,7 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
     private val lock = locks.computeIfAbsent(app.filesDir.absolutePath) { Any() }
     private val storage = CouiAccountStorage(app)
 
-    override fun prepareLegacySnapshot(source: String): String = safe {
+    override fun prepareLegacySnapshot(source: String): String = safe(NativeBridgeDiagnosticStage.LEGACY_PREPARE_FAILED) {
         synchronized(lock) {
             AccountBackupCodec.parseStrict(source, CouiAccountStorage.MAX_BYTES)
             val root = JSONObject(source)
@@ -64,7 +77,7 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
         transactionId: String, previousSnapshot: String?, nextSnapshot: String, verifiedAccountIds: Set<String>,
     ): String = prepareNative(transactionId, previousSnapshot, nextSnapshot, verifiedAccountIds, emptySet())
 
-    override fun retainedAccountId(userId: String): String? = safe {
+    override fun retainedAccountId(userId: String): String? = safe(NativeBridgeDiagnosticStage.RETAINED_READ_FAILED) {
         synchronized(lock) {
             val saved = storage.load()
             saved.accounts.firstOrNull { it.userid == userId }?.id ?: CouiAccountRetention.restoredId(saved, userId)
@@ -77,7 +90,7 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
 
     private fun prepareNative(
         transactionId: String, previousSnapshot: String?, nextSnapshot: String, verifiedAccountIds: Set<String>, revokedAccountIds: Set<String>,
-    ): String = safe {
+    ): String = safe(NativeBridgeDiagnosticStage.PREPARE_FAILED) {
         synchronized(lock) {
             transactionId(transactionId)
             val nextState = AppSnapshotCodec.decode(nextSnapshot)
@@ -144,17 +157,24 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
         }
     }
 
-    override fun commit(transactionId: String, nextSnapshot: String) = safe {
+    override fun commit(transactionId: String, nextSnapshot: String) = safe(NativeBridgeDiagnosticStage.COMMIT_FAILED) {
         synchronized(lock) {
             transactionId(transactionId)
             val saved = readJournal()
-            // Older store versions can reconcile a committed snapshot without a new transaction.
-            if (transactionId == "reconcile" && saved?.optString("id") != transactionId) {
-                syncLocked(nextSnapshot)
-                return@synchronized
+            if (saved == null || saved.getString("id") != transactionId) {
+                debugStorageStage(NativeBridgeDiagnosticStage.COMMIT_TRANSACTION_MISSING)
+                error("NATIVE_TRANSACTION_MISSING")
             }
-            check(saved != null && saved.getString("id") == transactionId) { "NATIVE_TRANSACTION_MISSING" }
-            check(saved.getString("final") == nextSnapshot && saved.optString("phase") in setOf("prepared", "committed")) { "NATIVE_TRANSACTION_MISMATCH" }
+            if (saved.optString("phase") !in setOf("prepared", "committed")) {
+                debugStorageStage(NativeBridgeDiagnosticStage.COMMIT_PHASE_MISMATCH)
+                error("NATIVE_TRANSACTION_MISMATCH")
+            }
+            // org.json escapes slashes; the shared store reserializes through kotlinx JSON.
+            // Compare every parsed field, including unknown data and retained proofs.
+            if (!nativeSnapshotJsonEquals(saved.getString("final"), nextSnapshot)) {
+                debugStorageStage(NativeBridgeDiagnosticStage.COMMIT_SNAPSHOT_MISMATCH)
+                error("NATIVE_TRANSACTION_MISMATCH")
+            }
             val removed = saved.getJSONArray("removed")
             if (saved.optString("phase") == "committed") {
                 syncLocked(nextSnapshot, saved.getJSONArray("authNext"))
@@ -172,7 +192,7 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
         }
     }
 
-    override fun rollback(transactionId: String, previousSnapshot: String?) = safe {
+    override fun rollback(transactionId: String, previousSnapshot: String?) = safe(NativeBridgeDiagnosticStage.ROLLBACK_FAILED) {
         synchronized(lock) {
             transactionId(transactionId)
             val saved = readJournal() ?: return@synchronized // prepare may never have started.
@@ -195,7 +215,7 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
     }
 
     /** Compatibility callback. Use storageBridge=this for verified writes and account retirement. */
-    fun sync(snapshotJson: String) = safe { synchronized(lock) { syncLocked(snapshotJson) } }
+    fun sync(snapshotJson: String) = safe(NativeBridgeDiagnosticStage.SYNC_FAILED) { synchronized(lock) { syncLocked(snapshotJson) } }
 
     /** State observer only refreshes an already-durable, identity-matching native projection. */
     fun bind(repository: AppRepository, scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
@@ -352,9 +372,16 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
             throw failure
         }
     }
-    private inline fun <T> safe(block: () -> T): T = try { block() }
+    private fun debugStorageStage(stage: NativeBridgeDiagnosticStage) {
+        if (BuildConfig.DEBUG) Log.w(STORAGE_DIAGNOSTICS_TAG, "BRIDGE_" + stage.name)
+    }
+
+    private inline fun <T> safe(stage: NativeBridgeDiagnosticStage, block: () -> T): T = try { block() }
     catch (cancelled: CancellationException) { throw cancelled }
-    catch (_: Exception) { throw AppFailure("NATIVE_BRIDGE_TRANSACTION") }
+    catch (_: Exception) {
+        debugStorageStage(stage)
+        throw AppFailure("NATIVE_BRIDGE_TRANSACTION")
+    }
 
     companion object {
         private const val MAX_JOURNAL_BYTES = 8 * 1024 * 1024
