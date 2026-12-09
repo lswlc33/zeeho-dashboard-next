@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cmota_title">OTA推送</string>
-    <string name="cmota_settings">OTA推送设置</string>
     <string name="cmota_warn_title">危险功能，请谨慎使用</string>
-    <string name="cmota_warn_lines">- 仅支持Gemini平台仪表。\n- SW.1.01.15的10086离线升级：先按住DOWN，再按住SET/Enter约10秒，直到屏幕显示OTA Update；按键顺序反了会进入BT960升级模式。\n- App等待仪表10086端口启动后才会传包；刷写不可逆。\n- 推送并刷写需电量≧25%、非充电、非Ready。\n- 请确认OTA包来源，不明来源的固件可能导致变砖。</string>
+    <string name="cmota_warn_lines">- 进入仪表升级模式：先按住 DOWN，再按住 SET/Enter 约 10 秒，直到屏幕显示 OTA Update；按键顺序反了会进入 BT960 升级模式。\n- 用本机连接仪表 Wi-Fi，或在本页扫描并连接仪表。\n- 推送并刷写需电量≧25%、非充电、非Ready；刷写不可逆，请保持仪表供电。\n- 请确认固件包来源，不明来源的固件可能导致变砖。</string>
     <string name="cmota_pack">选择升级包</string>
     <string name="cmota_pick">选择文件</string>
     <string name="cmota_ok">✔ 包自检通过</string>
@@ -29,12 +28,11 @@
     <string name="cmota_role_client">客户端（仪表是组主）</string>
     <string name="cmota_link_none">尚未连接</string>
     <string name="cmota_link_ok">已连接</string>
-    <string name="cmota_flash">离线整包刷写（10086）</string>
-    <string name="cmota_push">仅推送整包（10086）</string>
+    <string name="cmota_flash">离线整包刷写（默认使用这个）</string>
     <string name="cmota_ready">就绪</string>
     <string name="cmota_phase_verify">自检中…</string>
     <string name="cmota_phase_connect">连接仪表…</string>
-    <string name="cmota_phase_port_wait">正在连接仪表 10086 端口…</string>
+    <string name="cmota_phase_port_wait">正在连接仪表…</string>
     <string name="cmota_target">正在连接 %1$s:%2$d</string>
     <string name="cmota_route_changed">仪表网络已变化，请重新连接后再试</string>
     <string name="cmota_no_hotspot">未找到仪表热点。请连接仪表 Wi-Fi，或在本页扫描并连接仪表。</string>
@@ -53,10 +51,8 @@
     <string name="cmota_leave_hint">离开后本页不再显示进度与结果；请保持仪表供电与 Wi-Fi 连接。</string>
     <string name="cmota_stay">继续等待</string>
     <string name="cmota_leave_ok">离开</string>
-    <string name="cmota_push_only">仅推包</string>
-    <string name="cmota_push_only_hint">开=只送包不刷写；关=传完触发刷写（不可逆）</string>
-    <string name="cmota_phone_ota">手机 OTA（10950）</string>
-    <string name="cmota_phone_confirm">确认已连接自己的 AE5i 仪表并使用匹配的固件包。仪表校验通过后将发出安装确认。</string>
+    <string name="cmota_phone_ota">手机 OTA（原厂包）</string>
+    <string name="cmota_phone_confirm">确认已连接自己的仪表并使用匹配的原厂固件包。仪表校验通过后将发出安装确认。</string>
     <string name="cmota_phone_versions">读到仪表版本 %1$s，目标版本 %2$s</string>
     <string name="cmota_phone_vehicle_changed">仪表归属或车型已变化，请重新确认</string>
     <string name="cmota_phone_confirmed">仪表已通过校验，已发送安装确认。请保持供电，并在重启后核对版本。</string>

@@ -176,13 +176,11 @@ class CouiUiAcceptanceInstrumentation : Instrumentation() {
         }
         screen("firmware", dark) { a ->
             checkFirmware(a, R.string.fwc_available, "firmware-" + theme)
+            // 顶栏仍是 ota_push 入口；2026-12-09 起不再有「OTA 推送设置」二级页。
             click(s(R.string.fwc_advanced))
             eventually { a.lastDestination == "ota_push" }
             capture("firmware-push-settings-entry-" + theme)
-            click(s(R.string.cmota_settings)); eventually { a.lastDestination == "ota_settings" }
-            capture("firmware-settings-via-toolbar-" + theme)
         }
-        screen("ota_settings", dark) { capture("firmware-advanced-settings-" + theme) }
         screen("wallpaper", dark) { checkWallpaper("wallpaper-" + theme) }
         screen("wallpaper-framing", dark) { checkWallpaperFraming(it, "wallpaper-framing-" + theme) }
         screen("replay", dark) { checkReplay("replay-" + theme) }

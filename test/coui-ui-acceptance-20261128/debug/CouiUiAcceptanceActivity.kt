@@ -133,8 +133,7 @@ class CouiUiAcceptanceActivity : ComponentActivity() {
                                 "battery-ocv" -> CouiBatteryPage(repository, back)
                                 "firmware", "firmware-current", "firmware-unknown" -> CouiFirmwareCheckPage(repository, back, onOpen = ::open)
                                 "tire" -> CouiHistoryPage("tire", repository, back)
-                                "ota_push" -> CouiMeterOtaPage(repository, back, onOpen = ::open)
-                                "ota_settings" -> CouiMeterOtaSettingsPage(back)
+                                "ota_push" -> CouiMeterOtaPage(repository, back)
                                 "wallpaper", "wallpaper-framing" -> SyntheticWallpaper(back)
                                 "replay" -> {
                                     val track = remember { RideTrackPolicy.parse(trackText) }

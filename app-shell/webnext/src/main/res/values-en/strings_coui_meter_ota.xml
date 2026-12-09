@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="cmota_title">OTA push</string>
-    <string name="cmota_settings">OTA push settings</string>
     <string name="cmota_warn_title">Dangerous — use with care</string>
-    <string name="cmota_warn_lines">- Gemini platform meters only.\n- For SW.1.01.15 offline OTA on port 10086, hold DOWN, then hold SET/Enter for about 10 seconds until the screen shows OTA Update. Reversing the order enters BT960 update mode.\n- The app waits for meter port 10086 before sending the pack. Flashing is irreversible.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready.\n- Confirm the pack source; firmware from unknown sources may brick the meter.</string>
+    <string name="cmota_warn_lines">- Enter the meter update mode: hold DOWN, then hold SET/Enter for about 10 seconds until the screen shows OTA Update. Reversing the order enters BT960 update mode.\n- Join the meter Wi-Fi from this phone, or scan and connect to the meter on this page.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready. Flashing is irreversible — keep the meter powered.\n- Confirm the firmware pack source; firmware from unknown sources may brick the meter.</string>
     <string name="cmota_pack">Choose OTA pack</string>
     <string name="cmota_pick">Choose file</string>
     <string name="cmota_ok">✔ Pack check passed</string>
@@ -29,12 +28,11 @@
     <string name="cmota_role_client">Client (meter is group owner)</string>
     <string name="cmota_link_none">Not connected</string>
     <string name="cmota_link_ok">Connected</string>
-    <string name="cmota_flash">Flash offline package (10086)</string>
-    <string name="cmota_push">Send package only (10086)</string>
+    <string name="cmota_flash">Flash full offline package (use this by default)</string>
     <string name="cmota_ready">Ready</string>
     <string name="cmota_phase_verify">Checking…</string>
     <string name="cmota_phase_connect">Connecting…</string>
-    <string name="cmota_phase_port_wait">Connecting to instrument port 10086…</string>
+    <string name="cmota_phase_port_wait">Connecting to the instrument…</string>
     <string name="cmota_target">Connecting to %1$s:%2$d</string>
     <string name="cmota_route_changed">The instrument network changed. Reconnect and try again.</string>
     <string name="cmota_no_hotspot">Instrument hotspot unavailable. Connect to the instrument Wi-Fi or scan for it on this page.</string>
@@ -53,10 +51,8 @@
     <string name="cmota_leave_hint">This page stops showing progress and results after you leave. Keep the meter powered and connected.</string>
     <string name="cmota_stay">Keep waiting</string>
     <string name="cmota_leave_ok">Leave</string>
-    <string name="cmota_push_only">Push only</string>
-    <string name="cmota_push_only_hint">On: pack only; off: flashing starts after transfer (irreversible)</string>
-    <string name="cmota_phone_ota">Phone OTA (10950)</string>
-    <string name="cmota_phone_confirm">Confirm that you are connected to your own AE5i instrument and have selected compatible firmware. The app will confirm installation after the instrument verifies the package.</string>
+    <string name="cmota_phone_ota">Phone OTA (factory package)</string>
+    <string name="cmota_phone_confirm">Confirm that you are connected to your own instrument and have selected a matching factory firmware pack. The app will confirm installation after the instrument verifies the package.</string>
     <string name="cmota_phone_versions">Instrument version %1$s, target version %2$s</string>
     <string name="cmota_phone_vehicle_changed">Vehicle or model changed. Confirm the connection again.</string>
     <string name="cmota_phone_confirmed">Instrument verification passed and installation was requested. Keep power on and check the version after restart.</string>

@@ -123,10 +123,11 @@ internal fun AndroidDeviceOtaPushPage(onBack: () -> Unit, onOpen: (String) -> Un
     LaunchedEffect(meter.text("revision"), host.foreground) { if (review?.command?.params?.get("revision") != meter.text("revision") || !host.foreground) review = null }
     fun back() { if (busy) leave = true else onBack() }
     fun offer(action: DeviceHostAction) {
-        val title = if (action == DeviceHostAction.MeterPhoneOta) Res.string.device_parity_cmota_phone_ota else if (host.pushOnly) Res.string.device_wiring_push else Res.string.device_parity_cmota_flash
-        val summary = if (action == DeviceHostAction.MeterPhoneOta) Res.string.device_wiring_phone_confirm else if (host.pushOnly) Res.string.device_wiring_push_confirm else Res.string.device_parity_cmota_confirm_flash
+        // 2026-12-09 起固定「传完触发刷写」，不再有仅推包分支：确认框一律说明会刷写、不可逆。
+        val title = if (action == DeviceHostAction.MeterPhoneOta) Res.string.device_parity_cmota_phone_ota else Res.string.device_parity_cmota_flash
+        val summary = if (action == DeviceHostAction.MeterPhoneOta) Res.string.device_wiring_phone_confirm else Res.string.device_parity_cmota_confirm_flash
         review = AndroidDeviceMeterReview(title, DeviceHostCommand(action, mapOf("packageId" to meter.text("packageId"),
-            "revision" to meter.text("revision"), "flash" to (!host.pushOnly).toString())), summary)
+            "revision" to meter.text("revision"), "flash" to "true")), summary)
     }
     CouiPage(title = stringResource(if (ae3) Res.string.device_parity_cmota_ae3_title else Res.string.device_parity_cmota_title),
         onBack = ::back, modifier = modifier, snackbarHostState = feedback.snackbar,
@@ -191,7 +192,7 @@ internal fun AndroidDeviceOtaPushPage(onBack: () -> Unit, onOpen: (String) -> Un
                     if (meter.text("installedVersion").isNotBlank()) BasicComponent(title = stringResource(Res.string.device_wiring_software), summary = meter.text("installedVersion"))
                     if (meter.text("targetVersion").isNotBlank()) BasicComponent(title = stringResource(Res.string.device_wiring_target), summary = meter.text("targetVersion"))
                     Button(onClick = { offer(DeviceHostAction.MeterFlash) }, enabled = owned && !busy && !connecting && meter["packageReady"] == JsonPrimitive(true), modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) { Text(stringResource(if (host.pushOnly) Res.string.device_wiring_push else Res.string.device_parity_cmota_flash)) }
+                        colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) { Text(stringResource(Res.string.device_parity_cmota_flash)) }
                     if (model == "AE5I") Button(onClick = { offer(DeviceHostAction.MeterPhoneOta) }, enabled = owned && !busy && !connecting && meter["packageReady"] == JsonPrimitive(true), modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                         materialBackdrop = false) { Text(stringResource(Res.string.device_parity_cmota_phone_ota)) }
                 }
@@ -211,27 +212,3 @@ internal fun AndroidDeviceOtaPushPage(onBack: () -> Unit, onOpen: (String) -> Un
     }
 }
 
-@Composable
-internal fun AndroidDeviceOtaSettingsPage(onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val feedback = rememberDevicePageFeedback()
-    val host = deviceHostSnapshot()
-    var disableAsk by remember { mutableStateOf(false) }
-    CouiPage(title = stringResource(Res.string.device_parity_cmota_settings), onBack = onBack, modifier = modifier,
-        snackbarHostState = feedback.snackbar, overlays = {
-            CouiOverlayDialog(show = disableAsk, title = stringResource(Res.string.device_parity_cmota_push_only), summary = stringResource(Res.string.device_parity_cmota_push_only_hint), onDismissRequest = { disableAsk = false }) {
-                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_cancel)) { disableAsk = false },
-                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_confirm), recommended = true) {
-                        disableAsk = false; feedback.host(DeviceHostAction.MeterPushOnly, mapOf("enabled" to "false"))
-                    })
-            }
-        }) {
-        item("switches") {
-            PreferenceCategory(title = stringResource(Res.string.device_parity_cmota_settings))
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup { item { SwitchPreference(title = stringResource(Res.string.device_parity_cmota_push_only),
-                    summary = stringResource(Res.string.device_parity_cmota_push_only_hint), checked = host.pushOnly,
-                    onCheckedChange = { if (it) feedback.host(DeviceHostAction.MeterPushOnly, mapOf("enabled" to "true")) else disableAsk = true }) } }
-            }
-        }
-    }
-}

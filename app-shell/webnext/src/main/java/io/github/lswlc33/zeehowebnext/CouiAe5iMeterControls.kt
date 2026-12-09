@@ -67,6 +67,12 @@ internal fun ae3MeterVehicle(state: CouiState): Boolean =
 internal fun ae5iMeterVehicle(state: CouiState): Boolean =
     !state.demo && state.vehicle?.isSharedVehicle() == false && meterVehicleModel(state) == "AE5I"
 
+/**
+ * 手机 OTA / 离线整包刷写是否适用于当前车辆：AE5i 与 AE4 非黑白屏（TFT）配置一起放行，
+ * 判断集中在 [MeterOtaPolicy]，避免把 AE5i 专属的显示控制一起放开。
+ */
+internal fun meterOtaVehicle(state: CouiState): Boolean = MeterOtaPolicy.available(state)
+
 internal fun meterHotspot(context: Context, host: String = METER_HOST): Network? {
     if (host == METER_HOST) return findMeterHotspotRoute(context)?.network
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null

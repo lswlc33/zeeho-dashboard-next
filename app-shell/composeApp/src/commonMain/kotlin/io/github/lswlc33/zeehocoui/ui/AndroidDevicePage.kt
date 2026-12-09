@@ -40,7 +40,8 @@ public fun AndroidDevicePage(
                 "vehicle_nfc" -> AndroidDeviceNfcPage(observed, onBack, modifier)
                 "ota" -> AndroidDeviceFirmwarePage(onBack, onOpen, modifier)
                 "ota_push" -> AndroidDeviceOtaPushPage(onBack, onOpen, modifier, observed)
-                "ota_settings" -> AndroidDeviceOtaSettingsPage(onBack, modifier)
+                // 2026-12-09：「仅推包」设置页已下线；旧路由或旧深链统一回到推送页。
+                "ota_settings" -> AndroidDeviceOtaPushPage(onBack, onOpen, modifier, observed)
                 "tire" -> AndroidDeviceTirePage(observed, onBack, modifier)
                 else -> error("Unsupported Android device page: $route")
             }
