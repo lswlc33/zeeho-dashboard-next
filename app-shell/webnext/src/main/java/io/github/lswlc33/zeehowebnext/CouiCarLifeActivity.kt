@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -22,12 +23,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -47,6 +50,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
 import com.example.carwithin.CarLifeKeyAction
 import com.example.carwithin.CarLifeKeyBinding
 import com.example.carwithin.DisplayArea
@@ -61,7 +65,9 @@ import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.popup.OverlayDropdownPopup
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
@@ -96,10 +102,42 @@ class CouiCarLifeActivity : ComponentActivity() {
             )) {
                 val service = projection
                 val state = service?.state?.collectAsState()?.value ?: ProjectionState()
+                // 服务绑定后从首项开始，避免列表继续锚定加载时唯一的尾部占位项。
+                val listState = remember(service != null) { LazyListState() }
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
-                BackHandler(settingsOpen) { settingsOpen = false }
+                var fullScreen by rememberSaveable { mutableStateOf(false) }
+                val activity = LocalContext.current as ComponentActivity
+                BackHandler(fullScreen || settingsOpen) {
+                    if (fullScreen) fullScreen = false else settingsOpen = false
+                }
+                androidx.compose.runtime.SideEffect {
+                    if (fullScreen) {
+                        activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        activity.window.decorView.systemUiVisibility =
+                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    } else {
+                        activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        activity.window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                    }
+                }
+                if (fullScreen) {
+                    Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
+                        if (service != null && state.carLifeRunning) AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { PreviewView(it, service) },
+                        )
+                        IconButton(onClick = { fullScreen = false }, modifier = Modifier.align(Alignment.TopStart).padding(12.dp)) {
+                            Icon(COUIIcons.Back, stringResource(R.string.cl_exit_fullscreen),
+                                Modifier.size(24.dp), tint = COUITheme.colorScheme.labelPrimary)
+                        }
+                    }
+                    return@COUITheme
+                }
                 CouiPage(
                     title = stringResource(if (settingsOpen) R.string.cl_keys_settings else R.string.cl_title),
+                    listState = listState,
                     onBack = { if (settingsOpen) settingsOpen = false else finish() },
                     actions = {
                         if (!settingsOpen && state.highRateSupported) IconButton(onClick = { settingsOpen = true }) {
@@ -159,7 +197,7 @@ class CouiCarLifeActivity : ComponentActivity() {
                             }
                         }
                     }
-                    item(key = "display-area") { DisplayAreaCard(service, state) }
+                    item(key = "display-area") { DisplayAreaCard(service, state) { fullScreen = true } }
                 }
             }
         }
@@ -279,8 +317,9 @@ private fun CarLifeChoice(title: String, value: String, enabled: Boolean, summar
 }
 
 @Composable
-private fun DisplayAreaCard(service: ProjectionService, state: ProjectionState) {
+private fun DisplayAreaCard(service: ProjectionService, state: ProjectionState, onPreviewClick: () -> Unit) {
     var area by remember(state.displayArea, state.outputRunning) { mutableStateOf(state.displayArea) }
+    var showFullscreenButton by remember { mutableStateOf(false) }
     val profile = state.model.profile
     val width = profile.width()
     val height = profile.height()
@@ -298,8 +337,15 @@ private fun DisplayAreaCard(service: ProjectionService, state: ProjectionState) 
                 AndroidView(
                     modifier = Modifier.absoluteOffset(unit * bounds[0], unit * bounds[1])
                         .size(unit * (bounds[2] - bounds[0]), unit * (bounds[3] - bounds[1])),
-                    factory = { PreviewView(it, service) },
+                    factory = { context -> PreviewView(context, service).apply { setOnClickListener { showFullscreenButton = true } } },
                 )
+                if (showFullscreenButton) {
+                    TextButton(
+                        text = stringResource(R.string.cl_fullscreen),
+                        onClick = onPreviewClick,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    )
+                }
             } else {
                 Canvas(Modifier.fillMaxWidth().aspectRatio(width.toFloat() / height)) {
                     val scale = size.width / width

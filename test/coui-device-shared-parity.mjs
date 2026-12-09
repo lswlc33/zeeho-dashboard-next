@@ -74,7 +74,11 @@ test('controller, gauge, sharing and OTA retain original control structures', ()
   const access = pages['AndroidDeviceAccessPages.kt'];
   for (const token of ['KeyboardType.Phone', 'take(11)', '[0-9]{11}', 'device_parity_cap_positioning', 'device_parity_cap_ride_history', 'device_parity_cap_learn_confirm']) assert.ok(access.includes(token), token);
   const ota = pages['AndroidDeviceOtaPages.kt'];
-  for (const token of ['device_parity_cmota_pick', 'device_parity_cmota_scan', 'device_parity_cmota_stop_connect', 'LinearProgressIndicator(progress = percent / 100f', 'device_parity_cmota_confirm_flash', 'device_parity_cmota_push_only', 'DeviceHostAction.MeterPickPackage']) assert.ok(ota.includes(token), token);
+  // Preserve latest main: transfer always proceeds to the explicitly confirmed flash.
+  for (const token of ['device_parity_cmota_pick', 'device_parity_cmota_scan', 'device_parity_cmota_stop_connect', 'LinearProgressIndicator(progress = percent / 100f', 'device_parity_cmota_confirm_flash', 'DeviceHostAction.MeterPickPackage']) assert.ok(ota.includes(token), token);
+  assert.ok(!ota.includes('device_parity_cmota_push_only'), 'push-only switch must be gone');
+  assert.ok(!ota.includes('AndroidDeviceOtaSettingsPage'), 'push-only settings page must be gone');
+  assert.ok(pages['AndroidDevicePage.kt'].includes('"ota_settings" -> AndroidDeviceOtaPushPage(onBack, onOpen, modifier, observed)'), 'legacy route falls back to push page');
   const tire = pages['AndroidDeviceTirePage.kt'];
   assert.match(tire, /ChipTabRow\(/);
   assert.match(tire, /device_parity_ch_range_day/);

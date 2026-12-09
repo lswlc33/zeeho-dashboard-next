@@ -13,6 +13,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppState
@@ -196,21 +198,22 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
 private fun ParkingPositionPanel(label: String, address: String, detail: String, canRecenter: Boolean, canNavigate: Boolean,
     onRecenter: () -> Unit, onNavigate: () -> Unit, recenterLabel: String, modifier: Modifier = Modifier) {
     Card(modifier.fillMaxWidth(), cornerRadius = 20.dp, insideMargin = PaddingValues(12.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconButton(onClick = onRecenter, enabled = canRecenter, modifier = Modifier.size(44.dp)
-                    .background(COUITheme.colorScheme.secondaryContainer, androidx.compose.foundation.shape.CircleShape)) {
-                    Icon(COUIIcons.Location, recenterLabel, tint = COUITheme.colorScheme.primary)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                    Text(address, style = COUITheme.textStyles.headlineXS, maxLines = 2)
-                }
-                IconButton(onClick = onNavigate, enabled = canNavigate, modifier = Modifier.size(44.dp)) {
-                    Icon(COUIIcons.Send, stringResource(Res.string.parking_navigate), tint = COUITheme.colorScheme.primary)
-                }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            IconButton(onClick = onRecenter, enabled = canRecenter, modifier = Modifier.size(44.dp)
+                .background(COUITheme.colorScheme.secondaryContainer, androidx.compose.foundation.shape.CircleShape)) {
+                Icon(COUIIcons.Location, recenterLabel, tint = COUITheme.colorScheme.primary)
             }
-            Text(detail, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(label, Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary,
+                    textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(address, Modifier.fillMaxWidth(), style = COUITheme.textStyles.headlineXS,
+                    textAlign = TextAlign.Start, maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis)
+                Text(detail, Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary,
+                    textAlign = TextAlign.Start, softWrap = true)
+            }
+            IconButton(onClick = onNavigate, enabled = canNavigate, modifier = Modifier.size(44.dp)) {
+                Icon(COUIIcons.Send, stringResource(Res.string.parking_navigate), tint = COUITheme.colorScheme.primary)
+            }
         }
     }
 }

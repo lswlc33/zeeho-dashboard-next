@@ -14,12 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -221,7 +216,7 @@ fun HomeDashboardDuo(
     }
 }
 
-/** Android location card: header, remaining-height preview, address fade and one metadata line. */
+/** Android location card: header, remaining-height preview, two-line address and one metadata line. */
 @Composable
 fun HomeDashboardLocationCard(
     model: HomeDashboardModel,
@@ -267,15 +262,8 @@ fun HomeDashboardLocationCard(
 
 @Composable
 private fun HomeDashboardTrailingAddress(address: String) {
-    BoxWithConstraints(Modifier.fillMaxWidth().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), endX = 18.dp.toPx()), blendMode = BlendMode.DstIn)
-        }.clipToBounds()) {
-        Text(address, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-            maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
-            modifier = Modifier.wrapContentWidth(Alignment.End, unbounded = true).align(Alignment.CenterEnd))
-    }
+    Text(address, Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+        textAlign = TextAlign.Start, maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

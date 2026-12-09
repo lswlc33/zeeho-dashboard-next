@@ -44,15 +44,12 @@ import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
-import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
-import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -62,21 +59,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
-/** 推送开关（SpeedHunter OtaSettings 同款落盘口径）。 */
-internal object MeterPushSettings {
-    private const val PREFS = "coui_meter_push"
-    private const val KEY_PUSH_ONLY = "push_only"
-
-    /** 仅推包默认开（安全侧）；关=传完触发刷写。 */
-    fun pushOnly(context: android.content.Context): Boolean =
-        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
-            .getBoolean(KEY_PUSH_ONLY, true)
-
-    fun setPushOnly(context: android.content.Context, on: Boolean) {
-        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_PUSH_ONLY, on).apply()
-    }
-}
+// 2026-12-09 起固定「传完触发刷写」：原来的「仅推包 / 传完刷写」二选一开关已移除，
+// 不再读写 coui_meter_push 偏好；按钮始终先在确认框里说明「传输完成将自动刷写、不可逆」。
 
 /** 琥珀警告横幅（SpeedHunter bg_warn 同色板，跟随 COUI 明暗）。 */
 private data class MeterWarnPalette(val container: Color, val stroke: Color, val icon: Color, val title: Color, val body: Color)
@@ -86,8 +70,7 @@ private val METER_WARN_DARK = MeterWarnPalette(Color(0xFF3F300E), Color(0xFF9E84
 
 /** 仪表升级通过 Wi-Fi Direct 或仪表热点连接。 */
 @Composable
-internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier,
-                              onOpen: (String) -> Unit = {}) {
+internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val state by repository.state.collectAsState()
     if (ae3MeterModel(state)) {
         key(state.accountEpoch, state.vehicleEpoch) {
@@ -122,7 +105,7 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
     var groupOwner by remember { mutableStateOf("") }
     var groupInterface by remember { mutableStateOf("") }
     var connectedPeer by remember { mutableStateOf("") }
-    val phoneOtaAvailable = ae5iMeterVehicle(state)
+    val phoneOtaAvailable = meterOtaVehicle(state)
     val hotspot = observeMeterHotspot(context, !groupFormed)
     var peerName by remember { mutableStateOf("") }
     var peers by remember { mutableStateOf<List<WifiP2pDevice>>(emptyList()) }
@@ -216,7 +199,8 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
     fun push() {
         val source = zip ?: return
         if (!packReady || busy || meterBusy || connecting) return
-        val flash = !MeterPushSettings.pushOnly(context)
+        // 固定传完触发刷写（不可逆），确认框已提前说明。
+        val flash = true
         val identity = state
         val group = currentGroup()
         val (owner, networkInterface) = group
@@ -371,12 +355,6 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
         title = stringResource(R.string.cmota_title),
         onBack = { if (busy) leaveAsk = true else onBack() },
         modifier = modifier,
-        actions = {
-            IconButton(onClick = { onOpen("ota_settings") }, enabled = !busy && !meterBusy) {
-                Icon(CouiMaterialSymbols.Settings, stringResource(R.string.cmota_settings),
-                    Modifier.width(20.dp).height(20.dp), tint = COUITheme.colorScheme.labelPrimary)
-            }
-        },
     ) {
         item(key = "warn") {
             val warn = if (COUITheme.colorScheme.isDark) METER_WARN_DARK else METER_WARN_LIGHT
@@ -585,14 +563,14 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                             Text("$percent%", style = COUITheme.textStyles.bodyS,
                                 color = COUITheme.colorScheme.labelSecondary)
                             Spacer(Modifier.height(12.dp))
+                            // 固定「传完触发刷写」：按钮先弹确认框（写明不可逆），不再有仅推包分支。
                             Button(
-                                onClick = { if (!MeterPushSettings.pushOnly(context)) flashAsk = true else push() },
+                                onClick = { flashAsk = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 enabled = packReady && !busy && !meterBusy && !connecting,
                                 colors = ButtonDefaults.buttonColorsPrimary(),
                                 materialBackdrop = false,
-                            ) { Text(stringResource(if (MeterPushSettings.pushOnly(context)) R.string.cmota_push
-                            else R.string.cmota_flash)) }
+                            ) { Text(stringResource(R.string.cmota_flash)) }
                             if (phoneOtaAvailable) {
                                 Spacer(Modifier.height(8.dp))
                                 Button(
@@ -751,33 +729,6 @@ private fun InfoRow(title: String, value: String) {
         Text(title, Modifier.width(110.dp), style = COUITheme.textStyles.bodyS,
             color = COUITheme.colorScheme.labelSecondary)
         Text(value, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelPrimary)
-    }
-}
-
-/** OTA推送设置（SpeedHunter 二级设置页形态）。 */
-@Composable
-internal fun CouiMeterOtaSettingsPage(onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    var pushOnly by remember { mutableStateOf(MeterPushSettings.pushOnly(context)) }
-    CouiPage(title = stringResource(R.string.cmota_settings), onBack = onBack, modifier = modifier) {
-        item(key = "switches") {
-            PreferenceCategory(title = stringResource(R.string.cmota_settings))
-            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                CardListGroup {
-                    item {
-                        SwitchPreference(
-                            title = stringResource(R.string.cmota_push_only),
-                            summary = stringResource(R.string.cmota_push_only_hint),
-                            checked = pushOnly,
-                            onCheckedChange = {
-                                pushOnly = it
-                                MeterPushSettings.setPushOnly(context, it)
-                            },
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

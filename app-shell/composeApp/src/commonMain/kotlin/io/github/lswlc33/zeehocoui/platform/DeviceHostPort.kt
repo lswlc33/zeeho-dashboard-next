@@ -27,7 +27,7 @@ public enum class DeviceHostAction {
     GaugeConnect, GaugeDisconnect, GaugeFormula, GaugeGps,
     InductiveRefresh, InductivePair,
     MeterDetect, MeterPickPackage, MeterScan, MeterStop, MeterConnect, MeterFlash, MeterPhoneOta,
-    MeterActualSpeed, MeterCardCount, MeterOpacity, MeterKey, MeterPickAudio, MeterAudio, MeterCopyLog, MeterPushOnly,
+    MeterActualSpeed, MeterCardCount, MeterOpacity, MeterKey, MeterPickAudio, MeterAudio, MeterCopyLog,
 }
 
 /** The UI captures parameters before opening its confirmation, including the connection revision. */
@@ -56,6 +56,6 @@ public data class DeviceHostSnapshot(
     val gauge: JsonObject = JsonObject(emptyMap()), val inductive: JsonObject = JsonObject(emptyMap()),
     val external: DeviceExternalSnapshot = DeviceExternalSnapshot(),
     val meter: JsonObject = JsonObject(emptyMap()),
-    val powerFormula: String = "", val useGpsAbove45: Boolean = false, val pushOnly: Boolean = false,
+    val powerFormula: String = "", val useGpsAbove45: Boolean = false,
     val foreground: Boolean = true, val gpsPermissionDenied: Boolean = false,
 )

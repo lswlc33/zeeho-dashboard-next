@@ -13,6 +13,8 @@
     <string name="cl_fps_value">%1$d FPS</string>
     <string name="cl_display">显示区域</string>
     <string name="cl_touch">CarLife 画面与触控区域</string>
+    <string name="cl_fullscreen">横屏全屏</string>
+    <string name="cl_exit_fullscreen">退出全屏</string>
     <string name="cl_area_size">画面区域 %1$d × %2$d px</string>
     <string name="cl_margin_size">%1$d px</string>
     <string name="cl_left">左留白</string>

@@ -112,7 +112,7 @@ private class AndroidDeviceHostSession(
     private val prefs = app.getSharedPreferences(CouiGaugePowerPolicy.PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val mutable = MutableStateFlow(DeviceHostSnapshot(
         powerFormula = readGaugePreferences(prefs).powerFormula, useGpsAbove45 = readGaugePreferences(prefs).useGpsAbove45,
-        pushOnly = MeterPushSettings.pushOnly(app), foreground = host.foreground))
+        foreground = host.foreground))
     override val state: StateFlow<DeviceHostSnapshot> = mutable.asStateFlow()
     private var controller: CouiControllerSession? = null
     private var controllerRevision = 0L
@@ -447,10 +447,6 @@ private class AndroidDeviceHostSession(
         if (command.action in setOf(DeviceHostAction.MeterActualSpeed, DeviceHostAction.MeterCardCount, DeviceHostAction.MeterOpacity, DeviceHostAction.MeterKey, DeviceHostAction.MeterAudio, DeviceHostAction.MeterFlash, DeviceHostAction.MeterPhoneOta) &&
             p["revision"] != state.value.meter.text("revision")) throw AppFailure("STALE_RESULT")
         when (command.action) {
-            DeviceHostAction.MeterPushOnly -> {
-                MeterPushSettings.setPushOnly(app, p["enabled"] == "true")
-                mutable.update { it.copy(pushOnly = MeterPushSettings.pushOnly(app)) }
-            }
             DeviceHostAction.MeterCopyLog -> {
                 val lines = (state.value.meter["log"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.joinToString("\n")
                 app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Instrument", lines))
@@ -633,7 +629,8 @@ private class AndroidDeviceHostSession(
         if (command.params["packageId"] != packageId || state.value.meter["packageReady"] != JsonPrimitive(true)) throw AppFailure("STALE_RESULT")
         if (MeterDisplayWire.isAe3Model(model())) throw AppFailure("DEVICE_MODEL_UNSUPPORTED")
         val flash = command.params["flash"] == "true"
-        if (command.action == DeviceHostAction.MeterFlash && flash == state.value.pushOnly) throw AppFailure("STALE_RESULT")
+        // 固定传完刷写：刷写标志必须为真，仅推包的旧命令视为过期。
+        if (command.action == DeviceHostAction.MeterFlash && !flash) throw AppFailure("STALE_RESULT")
         val serial = generation.get(); val owner = groupOwner; val networkInterface = groupInterface
         val target = withContext(Dispatchers.IO) { meterRoute(app, owner, networkInterface) }
         fun valid() {

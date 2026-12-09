@@ -28,7 +28,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     }
     public static StreamProfile jpeg43(){return new StreamProfile(480,272,10,1500000,0,Scale.FIT,Codec.JPEG,80);}
     public static StreamProfile tailing43(){return new StreamProfile(480,272,20,1500000,0,Scale.FIT,Codec.JPEG,80,Transport.TAILING_TCP);}
-    public static StreamProfile zeeho62(){return new StreamProfile(1024,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
+    public static StreamProfile zeeho62(){return new StreamProfile(1024,480,25,2500000,0,Scale.STRETCH,Codec.H264,80,Transport.ZEEHO_TCP);}
     boolean supportsZeehoHighRate(byte[] configuration) {
         if (transport != Transport.ZEEHO_TCP || configuration == null || configuration.length < 32) return false;
         var fields = java.nio.ByteBuffer.wrap(configuration).order(java.nio.ByteOrder.LITTLE_ENDIAN);

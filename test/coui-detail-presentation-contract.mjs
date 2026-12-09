@@ -42,7 +42,7 @@ const phoneOtaWire = kotlin('MeterOtaWire.java');
 const carP2p = kotlin('MeterCarP2p.java');
 const meterRoute = kotlin('MeterRoute.kt');
 assert.match(dashboard, /id == "ota" -> CouiFirmwareCheckPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
-assert.match(dashboard, /id == "ota_push" -> CouiMeterOtaPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier,\s*onOpen = \{ openRoute\(it\) \}\)/);
+assert.match(dashboard, /id == "ota_push" -> CouiMeterOtaPage\(repository, onBack = \{ popRoute\(\) \}, modifier = modifier\)/);
 const firmwareCheck = kotlin('CouiFirmwareCheckPage.kt');
 assert.match(firmwareCheck, /onOpen\("ota_push"\)/);
 assert.match(firmwareCheck, /repository\.call\("ota_info"|readFirmwareEndpoint\(repository, "ota_info"/);
@@ -55,7 +55,14 @@ assert.match(firmwareCheck, /Icon\(COUIIcons\.Link, stringResource\(R\.string\.f
 assert.match(firmwareCheck, /Intent\(Intent\.ACTION_VIEW, Uri\.parse\("https:\/\/wintsa123\.github\.io\/zeeho-3d-models\/firmware\/\?model=\$model"\)\)/);
 assert.match(firmwareCheck, /if \(!isCurrent\(\)\)/);
 assert.doesNotMatch(firmwareCheck, /ota_records|ota_upstatus|MeterPackPusher|MeterCarP2p|fileUrl|downloadUrl/);
-assert.match(dashboard, /id == "ota_settings" -> CouiMeterOtaSettingsPage\(onBack = \{ popRoute\(\) \}, modifier = modifier\)/);
+// 2026-12-09：「仅推包」设置已移除（固定传完触发刷写），设置页、路由与顶栏齿轮入口一并下线。
+assert.doesNotMatch(dashboard, /ota_settings|CouiMeterOtaSettingsPage/);
+assert.doesNotMatch(meterOta, /CouiMeterOtaSettingsPage|MeterPushSettings|cmota_settings|cmota_push_only/);
+assert.match(meterOta, /val flash = true/);
+assert.match(meterOta, /onClick = \{ flashAsk = true \},/);
+assert.match(meterOta, /Text\(stringResource\(R\.string\.cmota_flash\)\)/);
+assert.match(meterOta, /val phoneOtaAvailable = meterOtaVehicle\(state\)/);
+assert.match(meterControls, /internal fun meterOtaVehicle\(state: CouiState\): Boolean = MeterOtaPolicy\.available\(state\)/);
 assert.match(sharedVehicleSettingsCatalog, /VehicleEntryDefinition\("action-firmware", VehicleGroup\.Meter, VehicleSettingsText\.cv_tool_firmware,\s*kind = VehicleEntryKind\.Navigation, slot = VehicleEntrySlot\.Append, destination = "ota"\)/);
 assert.match(vehicleSettingsCatalog, /val entries = SharedCatalog\.entries\.map \{ it\.android\(\) \}/);
 assert.match(settingsPage, /onClick = \{ definition\.destination\?\.let\(onOpen\) \}/);
@@ -64,7 +71,6 @@ assert.match(meterOta, /MeterPackVerify\.verifyAny/);
 assert.match(meterOta, /MeterPackPusher\.push\(route\.address, route::socket, pack, flash,/);
 assert.match(meterOta, /MeterCarP2p/);
 assert.match(meterOta, /cmota_warn_lines/);
-assert.match(meterOta, /MeterPushSettings\.pushOnly\(context\)/);
 // 选包走 ACTION_GET_CONTENT（Android 9 设备 DocumentsUI 打不开；SpeedHunter 同款）
 assert.match(meterOta, /ActivityResultContracts\.GetContent/);
 assert.doesNotMatch(meterOta, /OpenDocument/);

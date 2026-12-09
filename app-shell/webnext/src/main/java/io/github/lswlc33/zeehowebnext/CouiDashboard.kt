@@ -210,9 +210,7 @@ fun CouiDashboard(
                 // 默认入口只检查固件更新；本地推包工具从右上角设置进入。
                 id == "ota" -> CouiFirmwareCheckPage(repository, onBack = { popRoute() }, modifier = modifier,
                     onOpen = { openRoute(it) })
-                id == "ota_push" -> CouiMeterOtaPage(repository, onBack = { popRoute() }, modifier = modifier,
-                    onOpen = { openRoute(it) })
-                id == "ota_settings" -> CouiMeterOtaSettingsPage(onBack = { popRoute() }, modifier = modifier)
+                id == "ota_push" -> CouiMeterOtaPage(repository, onBack = { popRoute() }, modifier = modifier)
                 id in setOf("cast", "carlife") -> CouiMediaFeaturePage(id, repository, { popRoute() }, modifier)
                 id == "notification_history" -> CouiNotificationHistoryPage(state.demo, { popRoute() }, modifier)
                 id in setOf("background", "notifications", "widgets") -> CouiSystemPage(id, repository, { popRoute() }, modifier)

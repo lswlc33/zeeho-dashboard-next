@@ -77,7 +77,7 @@
     <string name="device_parity_cmota_carinfo">车机信息</string>
     <string name="device_parity_cmota_copy">复制</string>
     <string name="device_parity_cmota_device">设备名</string>
-    <string name="device_parity_cmota_flash">离线整包刷写（10086）</string>
+    <string name="device_parity_cmota_flash">离线整包刷写（默认使用这个）</string>
     <string name="device_parity_cmota_link">连接仪表</string>
     <string name="device_parity_cmota_link_none">尚未连接</string>
     <string name="device_parity_cmota_log">运行日志</string>
@@ -85,22 +85,19 @@
     <string name="device_parity_cmota_pack">选择升级包</string>
     <string name="device_parity_cmota_peer_none">未发现设备；确认仪表处于 OTA Update</string>
     <string name="device_parity_cmota_pick">选择文件</string>
-    <string name="device_parity_cmota_push_only">仅推包</string>
-    <string name="device_parity_cmota_push_only_hint">开=只送包不刷写；关=传完触发刷写（不可逆）</string>
     <string name="device_parity_cmota_ready">就绪</string>
     <string name="device_parity_cmota_role">本机角色</string>
     <string name="device_parity_cmota_scan">扫描仪表</string>
-    <string name="device_parity_cmota_settings">OTA推送设置</string>
     <string name="device_parity_cmota_stop_connect">停止连接</string>
     <string name="device_parity_cmota_title">OTA推送</string>
-    <string name="device_parity_cmota_warn_lines" formatted="false">- 仅支持Gemini平台仪表。\n- SW.1.01.15的10086离线升级：先按住DOWN，再按住SET/Enter约10秒，直到屏幕显示OTA Update；按键顺序反了会进入BT960升级模式。\n- App等待仪表10086端口启动后才会传包；刷写不可逆。\n- 推送并刷写需电量≧25%、非充电、非Ready。\n- 请确认OTA包来源，不明来源的固件可能导致变砖。</string>
+    <string name="device_parity_cmota_warn_lines" formatted="false">- 进入仪表升级模式：先按住 DOWN，再按住 SET/Enter 约 10 秒，直到屏幕显示 OTA Update；按键顺序反了会进入 BT960 升级模式。\n- 用本机连接仪表 Wi-Fi，或在本页扫描并连接仪表。\n- 推送并刷写需电量≧25%、非充电、非Ready；刷写不可逆，请保持仪表供电。\n- 请确认固件包来源，不明来源的固件可能导致变砖。</string>
     <string name="device_parity_cmota_warn_title">危险功能，请谨慎使用</string>
     <string name="device_parity_cvs_ae4_current">母线电流</string>
     <string name="device_parity_cvs_ae4_factory">原厂</string>
     <string name="device_parity_cvs_ae4_voltage">电压平台</string>
     <string name="device_parity_firmware_title">固件更新</string>
     <string name="device_parity_firmware_unchecked">尚未检查</string>
-    <string name="device_parity_fwc_advanced">OTA 推送设置</string>
+    <string name="device_parity_fwc_advanced">本机 OTA 推送</string>
     <string name="device_parity_fwc_check">检查更新</string>
     <string name="device_parity_list_unread">列表尚未读取</string>
     <string name="device_parity_tire_title">胎压监测</string>
@@ -125,7 +122,7 @@
     <string name="device_parity_cap_nfc_default_name">NFC卡片钥匙%1$s</string>
     <string name="device_parity_cap_nfc_slot">卡槽 %1$s</string>
     <string name="device_parity_cap_nfc_created">添加时间</string>
-    <string name="device_parity_cmota_phone_ota">手机 OTA（10950）</string>
+    <string name="device_parity_cmota_phone_ota">手机 OTA（原厂包）</string>
     <string name="device_parity_cext_family_unknown">未知／手动选择</string>
     <string name="device_parity_cext_family_ant">蚂蚁 ANT</string>
     <string name="device_parity_cext_family_yanyang">彦阳</string>
