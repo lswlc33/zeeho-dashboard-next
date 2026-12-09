@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_recent_title">充电信息</string>
+    <string name="battery_recent_since">距上次充电</string>
+    <string name="battery_recent_expand">展开充电信息</string>
+    <string name="battery_recent_collapse">收起充电信息</string>
+    <string name="battery_recent_less_day">不足 1 天</string>
+    <string name="battery_recent_days">%1$d 天</string>
+    <string name="battery_recent_remaining">预估剩余里程</string>
+    <string name="battery_recent_depleted">电量耗尽</string>
+    <string name="battery_recent_reserve">保底电量</string>
+    <string name="battery_recent_approx">约 %1$s</string>
+    <string name="battery_recent_driven">充后已行驶</string>
+    <string name="battery_recent_used">充后已用电量</string>
+    <string name="battery_recent_per10">每 %1$s 电量行驶</string>
+    <string name="battery_recent_range_unknown">当前没有可用的剩余续航结果。</string>
+    <string name="battery_recent_range_note">按已记录的耗电数据估算，预留 %1$s 电量。</string>
+    <string name="battery_recent_estimate_note">根据充电估算，仅供参考</string>
+</resources>

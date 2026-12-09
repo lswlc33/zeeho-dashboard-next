@@ -93,7 +93,7 @@
     <string name="device_parity_cmota_settings">OTA推送设置</string>
     <string name="device_parity_cmota_stop_connect">停止连接</string>
     <string name="device_parity_cmota_title">OTA推送</string>
-    <string name="device_parity_cmota_warn_lines" formatted="false">- 仅支持Gemini平台仪表。\n- 需进入OTA Update模式，刷写不可逆。\n- 推送并刷写需电量≧25%、非充电、非Ready。\n- 请确认OTA包来源，不明来源的固件可能导致变砖。</string>
+    <string name="device_parity_cmota_warn_lines" formatted="false">- 仅支持Gemini平台仪表。\n- SW.1.01.15的10086离线升级：先按住DOWN，再按住SET/Enter约10秒，直到屏幕显示OTA Update；按键顺序反了会进入BT960升级模式。\n- App等待仪表10086端口启动后才会传包；刷写不可逆。\n- 推送并刷写需电量≧25%、非充电、非Ready。\n- 请确认OTA包来源，不明来源的固件可能导致变砖。</string>
     <string name="device_parity_cmota_warn_title">危险功能，请谨慎使用</string>
     <string name="device_parity_cvs_ae4_current">母线电流</string>
     <string name="device_parity_cvs_ae4_factory">原厂</string>

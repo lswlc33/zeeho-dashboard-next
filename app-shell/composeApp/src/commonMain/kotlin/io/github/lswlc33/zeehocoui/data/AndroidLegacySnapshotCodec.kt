@@ -109,6 +109,18 @@ public object AndroidLegacySnapshotCodec {
         return JsonObject(root + ("proofs" to JsonArray(proofs))).toString().also { snapshot(it) }
     }
 
+    /** Native JSON serializers may rewrite numeric spellings (48.0 -> 48) or lose opaque precision.
+     * Merge only native-owned metadata into the strict requested tree; never round-trip its fields through org.json. */
+    public fun enrichPreparedSnapshot(requested: String, retiredJson: String, proofsJson: String): String {
+        val candidate = withoutVerificationClaims(requested)
+        val root = snapshot(candidate)
+        val retired = StrictJson.parse(retiredJson, AppSnapshotCodec.MAX_BYTES) as? JsonArray ?: fail("RETENTION_FIELDS")
+        val proofs = StrictJson.parse(proofsJson, AppSnapshotCodec.MAX_BYTES) as? JsonArray ?: fail("RETENTION_FIELDS")
+        val prepared = JsonObject(root + mapOf("retired" to retired, "proofs" to proofs)).toString()
+        validatePrepared(candidate, prepared)
+        return prepared
+    }
+
     /** A participant may enrich retention metadata without changing the requested state or dropping content. */
     public fun validatePrepared(candidate: String, prepared: String) {
         val before = snapshot(candidate); val after = snapshot(prepared)

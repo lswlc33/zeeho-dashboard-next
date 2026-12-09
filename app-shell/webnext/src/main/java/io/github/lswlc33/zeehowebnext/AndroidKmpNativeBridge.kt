@@ -132,12 +132,11 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
             }
             baseline.put("authNext", AndroidKmpNativeAuth.prepare(app, accounts, verifiedAccountIds, revokedAccountIds))
             val root = JSONObject(nextSnapshot)
-            // Ignore the abandoned JSON evidence format: persisted bytes never create a new proof.
-            root.remove("android.verified-account-ids.v1")
+            // org.json reads only native-owned metadata; keep requested snapshot fields lossless below.
             val incomingRetired = root.optJSONArray("retired")?.let { rows ->
                 (0 until rows.length()).map { CouiAccountRetention.decodeRetired(rows.getJSONObject(it)) }
             }.orEmpty()
-            root.put("retired", JSONArray((retired + incomingRetired).distinctBy { it.archiveId }.map(CouiAccountRetention::retiredJson)))
+            val retiredJson = JSONArray((retired + incomingRetired).distinctBy { it.archiveId }.map(CouiAccountRetention::retiredJson)).toString()
             val proofs = previous.proofs.filter { proof -> proof.id !in verifiedAccountIds && proof.id !in revokedAccountIds &&
                 accounts.any { CouiAccountRetention.matches(proof, it) } }.toMutableList()
             // New principals and replaced credentials require this transaction's verified vehicle list.
@@ -146,8 +145,8 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
                 val vins = nextState.vehicles.filter { it.ownerAccountId == id }.map { it.vin }
                 proofs += CouiAccountRetention.mergeHistory(previous, CouiAccountRetention.verified(account, vins))
             }
-            root.put("proofs", JSONArray(proofs.map(CouiAccountRetention::proofJson)))
-            val final = root.toString()
+            val proofsJson = JSONArray(proofs.map(CouiAccountRetention::proofJson)).toString()
+            val final = AndroidLegacySnapshotCodec.enrichPreparedSnapshot(nextSnapshot, retiredJson, proofsJson)
             check(AppSnapshotCodec.decode(final) == nextState) { "NATIVE_PROJECTION_CHANGED" }
             AndroidLegacySnapshotCodec.snapshot(final)
             snapshot(final) // Cross-check credential-bound retention metadata before shared commit.
@@ -376,10 +375,35 @@ internal class AndroidKmpNativeBridge(context: Context) : AndroidVerifiedStorage
         if (BuildConfig.DEBUG) Log.w(STORAGE_DIAGNOSTICS_TAG, "BRIDGE_" + stage.name)
     }
 
+    /** Exact allowlist: exception messages may contain credentials or file contents. */
+    private fun diagnosticFailureCode(failure: Exception): String {
+        val code = if (failure is AppFailure) failure.code else failure.message
+        if (code in setOf(
+                "NATIVE_LEGACY_SELECTION", "NATIVE_VERIFIED_ACCOUNT", "NATIVE_TRANSACTION_MISMATCH",
+                "NATIVE_PREPARE_INCOMPLETE", "NATIVE_TRANSACTION_PENDING", "NATIVE_POOL_READ",
+                "NATIVE_ACCOUNT_NAMESPACE", "NATIVE_PROJECTION_CHANGED", "NATIVE_TRANSACTION_MISSING",
+                "NATIVE_ROLLBACK", "NATIVE_POOL_ROLLBACK", "NATIVE_CANONICAL_READBACK",
+                "NATIVE_POOL_VERSION", "NATIVE_POOL_COMMIT", "NATIVE_POOL_READBACK",
+                "NATIVE_SESSION_COMMIT", "NATIVE_SESSION_READBACK", "NATIVE_RETENTION_PROOF",
+                "NATIVE_RETENTION_RECORD", "NATIVE_TRANSACTION_ID", "NATIVE_STORAGE_PATH",
+                "NATIVE_STORAGE_SIZE", "NATIVE_STORAGE_READBACK", "NATIVE_BRIDGE_TRANSACTION",
+                "LEGACY_FIELDS", "LEGACY_VERSION", "LEGACY_DIGEST", "SNAPSHOT_FIELDS", "SNAPSHOT_VERSION",
+                "RETENTION_FIELDS", "RETENTION_CONFLICT", "RETENTION_PROOF",
+            )) return code!!
+        return when (failure) {
+            is java.nio.charset.CharacterCodingException -> "NATIVE_STORAGE_ENCODING"
+            is java.io.IOException -> "NATIVE_STORAGE_IO"
+            is SecurityException -> "NATIVE_STORAGE_ACCESS"
+            is org.json.JSONException -> "NATIVE_STORAGE_JSON"
+            else -> "UNCLASSIFIED"
+        }
+    }
+
     private inline fun <T> safe(stage: NativeBridgeDiagnosticStage, block: () -> T): T = try { block() }
     catch (cancelled: CancellationException) { throw cancelled }
-    catch (_: Exception) {
+    catch (failure: Exception) {
         debugStorageStage(stage)
+        if (BuildConfig.DEBUG) Log.w(STORAGE_DIAGNOSTICS_TAG, "BRIDGE_" + stage.name + ":" + diagnosticFailureCode(failure))
         throw AppFailure("NATIVE_BRIDGE_TRANSACTION")
     }
 

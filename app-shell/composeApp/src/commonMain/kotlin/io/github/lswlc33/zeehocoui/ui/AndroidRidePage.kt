@@ -67,10 +67,11 @@ internal fun AndroidRideScaffold(
     modifier: Modifier = Modifier,
     feedback: AndroidRideFeedback = rememberAndroidRideFeedback(),
     overlays: @Composable () -> Unit = {},
+    showVehicleSubtitle: Boolean = true,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val (refreshing, refresh) = rememberCouiPullRefresh(feedback.loading, feedback.refresh)
-    CouiPage(title = title, subtitle = state.vehicle?.name.orEmpty(), onBack = onBack,
+    CouiPage(title = title, subtitle = if (showVehicleSubtitle) state.vehicle?.name.orEmpty() else "", onBack = onBack,
         modifier = modifier, wide = isWideWindow(), snackbarHostState = feedback.snackbar,
         refreshing = refreshing, onRefresh = refresh, overlays = overlays,
         actions = { IconButton(onClick = feedback.refresh) {

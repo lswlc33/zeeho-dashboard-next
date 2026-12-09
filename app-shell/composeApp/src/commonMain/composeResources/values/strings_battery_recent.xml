@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_recent_title">Charging info</string>
+    <string name="battery_recent_since">Since last charge</string>
+    <string name="battery_recent_expand">Expand charging info</string>
+    <string name="battery_recent_collapse">Collapse charging info</string>
+    <string name="battery_recent_less_day">Less than 1 day</string>
+    <string name="battery_recent_days">%1$d days</string>
+    <string name="battery_recent_remaining">Estimated remaining range</string>
+    <string name="battery_recent_depleted">Battery depleted</string>
+    <string name="battery_recent_reserve">Reserve charge</string>
+    <string name="battery_recent_approx">About %1$s</string>
+    <string name="battery_recent_driven">Distance since charge</string>
+    <string name="battery_recent_used">Charge used since charging</string>
+    <string name="battery_recent_per10">Distance per %1$s charge</string>
+    <string name="battery_recent_range_unknown">No valid remaining range result is available.</string>
+    <string name="battery_recent_range_note">Estimated from recorded discharge data, reserving %1$s charge.</string>
+    <string name="battery_recent_estimate_note">Estimated from charging data, for reference only</string>
+</resources>

@@ -8,8 +8,6 @@ import kotlinx.serialization.json.JsonObject
 internal fun serverAddressForDisplay(visible: Boolean, status: AppVehicleStatus?): String? {
     if (!visible) return null
     val home = status?.raw ?: return null
-    val address = home.text("address").ifBlank {
-        (home["location"] as? JsonObject)?.text("address", "addressName").orEmpty()
-    }
+    val address = parkingReportedAddress(home)
     return address.takeIf { it.isNotBlank() }?.take(512)
 }

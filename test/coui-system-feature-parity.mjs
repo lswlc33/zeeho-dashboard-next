@@ -9,12 +9,17 @@ const page = readFileSync(source(ui + 'AndroidSystemFeaturePages.kt'), 'utf8');
 const mapper = readFileSync(source(ui + 'AndroidSystemFeatureData.kt'), 'utf8');
 assert.match(page, /public val androidSystemFeatureRoutes: Set<String> = setOf\("messages", "services"\)/);
 assert.match(page, /public fun AndroidSystemFeaturePage\(\s*id: String,\s*state: AppState,\s*onBack: \(\) -> Unit,\s*modifier: Modifier = Modifier,/);
-assert.doesNotMatch(page + mapper, /CapabilitiesPage|import android\.|AppRepository|AppTransport|LaunchedEffect|DisposableEffect|SideEffect|produceState|rememberLauncher|openUrl|markAllRead\(|loadImage\(/);
+assert.doesNotMatch(page + mapper, /CapabilitiesPage|import android\.|AppTransport|rememberLauncher|openUrl|markAllRead\(|loadImage\(/);
+assert.doesNotMatch(mapper, /AppRepository|LaunchedEffect|DisposableEffect|SideEffect|produceState/, 'Response mapping stays pure');
 assert.match(page, /key\(state.currentAccountId, state.accountEpoch, state.selectedVin, state.vehicleEpoch\)/);
-assert.match(page, /onClick = \{ confirmReadAll = true \}/);
-assert.match(page, /onClick = feedback.unavailable/);
-assert.match(page, /onClick = \{ detail = message \}/);
-assert.match(page, /confirmReadAll = false\s+feedback.unavailable\(\)/);
+assert.match(page, /CouiBottomSheet\(show = show/);
+assert.match(page, /repo.prepareFeatureWrite\(captured, "msg_read_all"\)/);
+assert.match(page, /CouiOverlayDialog\(show = show && ticket != null/);
+assert.match(page, /repo.confirmFeatureWrite\(confirmed.id\).ok/);
+assert.match(page, /if \(current\(\)\) \{ mark\(setOf\(message.id\)\); detail = message \}/);
+assert.match(page, /if \(!current\(\) \|\| generation != run\) return@launch/);
+assert.match(page, /onDispose \{ readJob\?\.cancel\(\); pending.value\?\.let \{ repository\?\.cancelFeatureWrite\(it.id\) \} \}/);
+assert.match(page, /if \(show && state.mapVisible\) message\?\.imageUrl/);
 assert.doesNotMatch(page, /message\.unread\s*=|unreadCount\s*=|onBack\(\)/);
 const strings = locale => new Map([...readFileSync(source('app-shell/composeApp/src/commonMain/composeResources/' + locale + '/strings_system_parity.xml'), 'utf8').matchAll(/<string name="([^"]+)">([\s\S]*?)<\/string>/g)].map(m => [m[1],m[2]]));
 const en = strings('values'), zh = strings('values-zh');
@@ -24,4 +29,4 @@ let offset = page.indexOf('private fun AndroidSystemServicesPage');
 for (const label of labels) { const next = page.indexOf(label, offset + 1); assert.ok(next > offset, label); offset = next; }
 const runner = compileKotlinOffline({sources: [source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppModels.kt'), source(ui + 'AndroidSystemFeatureData.kt'), source('test/CouiSystemFeatureDataContract.kt')], extraClasspath:[cachedJar('org.jetbrains.kotlinx','kotlinx-serialization-core-jvm'),cachedJar('org.jetbrains.kotlinx','kotlinx-serialization-json-jvm')], mainClass:'io.github.lswlc33.zeehocoui.ui.CouiSystemFeatureDataContractKt', prefix:'coui-system-features-'});
 try { process.stdout.write(runner.run()); } finally { runner.dispose(); }
-console.log('PASS original Android messages/services UI contracts: passive entry, real response projection, confirmation/detail controls, original service order and bilingual labels');
+console.log('PASS original Android messages/services UI contracts: identity-scoped reads, explicit one-use read-all confirmation, disposal, hidden image guard, original service order and bilingual labels');

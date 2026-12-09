@@ -24,7 +24,7 @@ function files(path) {
 }
 
 function checkSources() {
-  const published = [main, ...['debug', 'ship', 'release'].map(v => `app-shell/webnext/src/${v}`)];
+  const published = [main, ...['debug', 'isolated-debug-disabled', 'ship', 'release'].map(v => `app-shell/webnext/src/${v}`)];
   const localProbes = new RegExp(`(?:${classes.join('|')})\\.(?:kt|java)$|/(?:${demoAsset}|${zipAsset})$`);
   for (const path of published.flatMap(files)) {
     assert.doesNotMatch(path, localProbes);
@@ -35,10 +35,22 @@ function checkSources() {
   }
   assert.match(text(`${main}/AndroidManifest.xml`), /android:usesCleartextTraffic="false"/);
   const appBuild = text('app-shell/webnext/build.gradle.kts');
-  assert.match(appBuild, /\bdebug\s*\{\s*\}/, 'Standard Debug must keep its default debuggability');
-  const ordinaryDebugGuard = /androidComponents\.finalizeDsl\s*\{\s*dsl\s*->\s*if\s*\(dsl\.buildTypes\.getByName\("debug"\)\.applicationIdSuffix\.isNullOrBlank\(\)\)\s*\{\s*dsl\.sourceSets\.getByName\("debug"\)\.setRoot\("src\/isolated-debug-disabled"\)\s*\}\s*\}/;
-  assert.match(appBuild, ordinaryDebugGuard, 'Ordinary Debug must disable unrequested probe sources');
-  assert.doesNotMatch(appBuild.replace(ordinaryDebugGuard, ''), /applicationIdSuffix|coui-ui-polish|coui-legacy-probe/);
+  const debugBlock = appBuild.match(/\bdebug\s*\{([^}]*)\}/);
+  assert.ok(debugBlock, 'Standard Debug build type must exist');
+  assert.match(debugBlock[1], /applicationIdSuffix\s*=\s*"\.test"/, 'KMP Debug must coexist with the standard package');
+  assert.doesNotMatch(debugBlock[1], /isDebuggable\s*=\s*false/, 'Standard Debug must remain debuggable');
+  assert.match(debugBlock[1], /resValue\("string",\s*"app_name_variant",\s*"几何面板 KMP Test"\)/);
+  assert.match(appBuild, /applicationId\s*=\s*"io\.github\.lswlc33\.zeehocoui"/);
+  assert.match(appBuild, /resValue\("string",\s*"app_name_variant",\s*"几何面板"\)/);
+  const ordinaryDebugGuard = /androidComponents\.finalizeDsl\s*\{\s*dsl\s*->\s*dsl\.sourceSets\.getByName\("debug"\)\.setRoot\("src\/isolated-debug-disabled"\)\s*\}/;
+  assert.match(appBuild, ordinaryDebugGuard, 'Debug source isolation must not depend on whether a package suffix exists');
+  assert.doesNotMatch(appBuild.replace(debugBlock[0], ''), /applicationIdSuffix|coui-ui-polish|coui-legacy-probe/);
+  assert.match(text(`${main}/res/values/strings.xml`), /<string name="app_name" translatable="false">@string\/app_name_variant<\/string>/);
+  assert.match(text(`${main}/AndroidManifest.xml`), /android:authorities="\$\{applicationId\}\.update"/);
+  assert.match(appBuild, /variant\.applicationId\.map\s*\{\s*ResValue\(/);
+  const shortcuts = text(`${main}/res/xml/shortcuts.xml`);
+  assert.equal((shortcuts.match(/android:targetPackage="@string\/app_package_name"/g) || []).length, 4);
+  assert.doesNotMatch(shortcuts, /android:targetPackage="io\.github\.lswlc33\.zeehocoui"/);
   const source = `${main}/java/${impl.replaceAll('.', '/')}`;
   for (const file of ['CouiRepository.kt', 'CouiDashboard.kt', 'CouiHomePage.kt']) {
     assert.doesNotMatch(text(`${source}/${file}`), /CouiDemo\b|\bdemoMode\b|onDemoChange/);
@@ -60,11 +72,11 @@ function checkSources() {
   assert.doesNotMatch(text('test/coui-ui-polish/debug/AndroidManifest.xml'), /usesCleartextTraffic|NotifyProbeActivity|WidgetLayoutCheckActivity/);
   assert.doesNotMatch(text('test/coui-legacy-probe/debug/AndroidManifest.xml'), /usesCleartextTraffic|CouiUiProbeActivity/);
   assert.equal(files('app-shell/webnext/src/androidTest').some(p => p.endsWith(`/${runner}.kt`)), false);
-  console.log('PASS: standard sources, first-run guard and opt-in fixture routing');
+  console.log('PASS: KMP .test identity and label, unconditional source isolation, provider/shortcut routing, first-run guard and explicit fixture metadata');
 }
 
 const modes = {
-  debug: { suffix: '', debug: true },
+  debug: { suffix: '.test', debug: true, label: '几何面板 KMP Test' },
   ship: { suffix: '' },
   release: { suffix: '' },
   ui: { suffix: '.uiprobe', debug: true, expected: uiClasses, assets: [demoAsset], activities: uiClasses.slice(0, 1) },
@@ -94,6 +106,7 @@ function checkApk(mode, apk) {
   }
   const badging = command(aapt, ['dump', 'badging', apk]);
   assert.equal(badging.match(/^package: name='([^']+)'/m)?.[1], app + spec.suffix, `${mode}: package`);
+  if (spec.label) assert.equal(badging.match(/^application-label:'([^']+)'/m)?.[1], spec.label, `${mode}: label`);
   if (spec.runner) {
     assert.ok(manifest.split('\n').some(line => line.includes('android:targetPackage') && line.includes(`="${app}.uiprobe"`)),
       'Instrumentation must target the isolated app');

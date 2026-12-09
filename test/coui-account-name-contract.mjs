@@ -62,6 +62,8 @@ put('android/util/AtomicFile.java',String.raw`package android.util;
 import java.io.*;import java.nio.file.*;
 public class AtomicFile {
  private final File file; public AtomicFile(File file){this.file=file;}
+ public File getBaseFile(){return file;}
+ public void delete(){try{Files.deleteIfExists(file.toPath());Files.deleteIfExists(new File(file+".bak").toPath());}catch(IOException e){throw new RuntimeException(e);}}
  public FileInputStream openRead()throws IOException{return new FileInputStream(file);}
  public FileOutputStream startWrite()throws IOException{file.getParentFile().mkdirs();return new FileOutputStream(file+".new");}
  public void finishWrite(FileOutputStream out){try{out.close();Files.move(new File(file+".new").toPath(),file.toPath(),StandardCopyOption.REPLACE_EXISTING);}catch(IOException e){throw new RuntimeException(e);}}
@@ -102,13 +104,17 @@ internal object CouiVehicleStyle {fun clear(c:Context,vin:String){}}
 internal object CouiVehicleArtStore {fun clear(c:Context,vin:String,channel3d:Boolean){}}
 internal object MonitorIdentity {
  fun <T> barrier(c:Context,action:()->T):T=action()
- fun published(c:Context,s:CouiAccountStorage.Snapshot){}
+ fun published(c:Context,s:CouiAccountStorage.Snapshot){AndroidKmpNativeAuth.publish(c,AndroidKmpNativeAuth.rejectedAccountIds(c,s))}
  fun removing(c:Context,id:String){}
 }
-internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session){}}
+internal object CouiNativeFeed {fun apply(c:Context,s:CouiState,captured:NativeStore.Session,trips:List<CouiDischargeTrip> = emptyList()){}}
+// No retained-account fixture opts into dynamic ride estimation or a history service.
+internal object CouiRangeStore {fun read(c:Context,s:NativeStore.Session)=CouiRangePreferences()}
+internal object CouiDynamicRideHistory {suspend fun load(c:Context,s:CouiState,n:NativeStore.Session,now:Long,call:suspend (String,Map<String,String>,()->Boolean)->CouiReply):List<CouiDischargeTrip> = error("UNEXPECTED_DYNAMIC_HISTORY")}
 internal object NativeStore {
  class Session(val accountId:String="",val token:String="",val uid:String="",val vin:String="",val vehicleAccountId:String="",val vehicleToken:String="",val vehicleUid:String="")
  fun snapshot(c:Context)=Session()
+ fun sameVehicle(c:Context,captured:Session):Boolean {val current=vehicleSession(c,captured.vin) ?: return false;return current.accountId==captured.accountId&&current.token==captured.token&&current.uid==captured.uid&&current.vehicleAccountId==captured.vehicleAccountId&&current.vehicleToken==captured.vehicleToken&&current.vehicleUid==captured.vehicleUid}
  private val sessions=java.util.IdentityHashMap<Context,JSONObject>()
  private val updateCounts=java.util.IdentityHashMap<Context,Int>()
  fun updateCount(c:Context):Int=updateCounts[c]?:0
@@ -135,8 +141,9 @@ internal object CouiNetworkLog {fun request(scope:AppLog.Scope,endpoint:CouiEndp
 internal object CouiVehicleSettingPolicy {fun validButtonCode(command:String,n:Int)=n in 0..255}
 `);
 const runtime = [classes,gson,std,coroutines,annotations,sdk].join(path.delimiter);
-const kotlin = ['CouiModels.kt', 'CouiRangePolicy.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiAccountNamePolicy.kt',
+const kotlin = ['CouiModels.kt', 'CouiRangePolicy.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','AndroidKmpNativeAuth.kt','vehicle/settings/CouiTirePressurePolicy.kt','CouiAccountNamePolicy.kt',
  'CouiRepository.kt','CouiVehicleAlerts.kt','CouiRemoteControlPolicy.kt','CouiSoundFrame.kt','CouiAuthVerificationPolicy.kt','CouiEndpoints.kt','CouiMallEndpoints.kt','CouiTransport.kt','CouiStateCommit.kt'].map(file=>path.join(source,file));
+kotlin.push(path.join(root,'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/HomePageModel.kt'));
 const commands = [
  {command:javac,args:['-encoding','UTF-8','-cp',[gson,sdk].join(path.delimiter),'-d',classes,...javaSources]},
  {command:java,args:['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',runtime,'-d',classes,...kotlin,boundaries,path.join(root,'test/CouiAccountNameContract.kt')]},

@@ -68,6 +68,9 @@ class CouiMainActivity : ComponentActivity() {
         setContent {
             val device = rememberAndroidDeviceHostPort(runtime.repository)
             val media = rememberAndroidMediaHostPort(runtime.repository)
+            val mall = rememberAndroidMallHostPort()
+            val phoneLogin = remember(runtime.repository) { AndroidPhoneLoginHostPort(this, runtime.repository) }
+            val vehicleSettings = rememberAndroidVehicleSettingsPlatformPort(runtime.repository)
             val history = remember(runtime.repository) { AndroidHistoryHostPort(this, runtime.repository) }
             val request = pendingHost
             LaunchedEffect(request?.id) {
@@ -83,6 +86,9 @@ class CouiMainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalDeviceHostPort provides device,
                 LocalMediaHostPort provides media,
+                LocalMallHostPort provides mall,
+                LocalPhoneLoginHostPort provides phoneLogin,
+                LocalVehicleSettingsPlatformPort provides vehicleSettings,
                 LocalSystemHostPort provides systemHost,
                 LocalHistoryHostPort provides history,
             ) {

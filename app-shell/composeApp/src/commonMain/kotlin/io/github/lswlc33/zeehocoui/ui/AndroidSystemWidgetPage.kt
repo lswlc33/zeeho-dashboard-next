@@ -33,6 +33,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
     var slot by remember { mutableIntStateOf(-1) }
     var reset by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<JsonObject?>(null) }
+    var previewLoading by remember { mutableStateOf(false) }
     val sizes = listOf("1x1", "2x2", "4x2", "4x4")
     val sizeLabels = listOf("1×1", "2×2", "4×2", "4×4")
     val widgets = session.data.systemRows("widgets")
@@ -46,19 +47,24 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
     fun set(field: String, value: String) { session.run("widget.set", systemArgs("id" to JsonPrimitive(id), "field" to JsonPrimitive(field), "value" to JsonPrimitive(value))) }
     fun reloadPreview() {
         val target = id; val requested = effectiveSize
-        scope.launch { session.protect {
-            val result = session.port.read("widget_preview", session.identity, systemArgs("id" to JsonPrimitive(target), "size" to JsonPrimitive(requested)))
-            if (session.identity.matches(session.port.repository?.state?.value ?: state) && target == id && requested == effectiveSize) preview = result
-        } }
+        scope.launch {
+            previewLoading = true
+            try { session.protect {
+                val result = session.port.read("widget_preview", session.identity, systemArgs("id" to JsonPrimitive(target), "size" to JsonPrimitive(requested)))
+                if (session.identity.matches(session.port.repository?.state?.value ?: state) && target == id && requested == effectiveSize) preview = result
+            } } finally { previewLoading = false }
+        }
     }
     LaunchedEffect(widget, effectiveSize) { preview = null; if (widget != null) reloadPreview() }
     val image = remember(preview) {
-        preview?.takeIf { it.systemFlag("ok") && it.systemText("source") != "sample" }?.systemText("base64")
+        preview?.takeIf { it.systemFlag("ok") }?.systemText("base64")
             ?.takeIf(String::isNotBlank)?.let { runCatching { Base64.decode(it).decodeToImageBitmap() }.getOrNull() }
     }
+    val samplePreview = preview?.systemText("source") == "sample"
+    val previewTime = preview?.systemLong("updatedAt")?.takeIf { it > 0 }
     CouiPage(title = stringResource(Res.string.asp_coui_widgets), onBack = onBack, modifier = modifier, snackbarHostState = feedback.snackbar,
         onRefresh = { session.refresh(); reloadPreview() }, overlays = {
-            CouiOverlayDialog(show = reset, title = stringResource(Res.string.sys_confirm), summary = stringResource(Res.string.sys_reset_body), onDismissRequest = { reset = false }) {
+            CouiOverlayDialog(show = reset, title = stringResource(if (id == 0) Res.string.asp_cws_reset_global else Res.string.sys_panel_reset_instance), summary = stringResource(Res.string.sys_reset_body), onDismissRequest = { reset = false }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { reset = false },
                     positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) { reset = false; session.run("widget.reset", systemArgs("id" to JsonPrimitive(id))) })
             }
@@ -94,8 +100,10 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             PreferenceCategory(title = stringResource(Res.string.asp_cws_preview))
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (image != null) Image(bitmap = image, contentDescription = stringResource(Res.string.asp_cws_preview), modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp))
-                    else Text(stringResource(Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    if (image != null) Image(bitmap = image, contentDescription = stringResource(Res.string.asp_cws_preview), modifier = Modifier.widthIn(max = when (effectiveSize) { "1x1" -> 68.dp; "2x2" -> 140.dp; else -> 280.dp }).fillMaxWidth().aspectRatio(image.width.toFloat() / image.height).heightIn(max = 400.dp))
+                    else Text(stringResource(if (previewLoading) Res.string.sys_loading else Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    if (image != null) Text(stringResource(if (samplePreview) Res.string.sys_panel_preview_sample else Res.string.sys_panel_preview_snapshot), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    if (!samplePreview && previewTime != null) Text(stringResource(Res.string.sys_panel_preview_at, systemTime(previewTime)), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                     Text(stringResource(Res.string.asp_cws_preview_hint), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                     BasicComponent(title = stringResource(Res.string.asp_cws_reload), enabled = ready, onClick = { session.run("widget.refresh"); reloadPreview() })
                 }
@@ -118,11 +126,14 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
         item("widget_vehicle") {
             PreferenceCategory(title = stringResource(Res.string.asp_cs_widget_vehicle))
             val vin = widget?.systemText("vin").orEmpty()
+            val vehicles = state.vehicles.distinctBy { it.ownerAccountId to it.vin }
+            val missing = vin.isNotBlank() && vehicles.none { it.vin == vin }
+            val choices = listOf("") + vehicles.map { it.vin } + if (missing) listOf(vin) else emptyList()
+            val labels = listOf(stringResource(Res.string.asp_cs_widget_follow)) + vehicles.map { it.name.ifBlank { stringResource(Res.string.asp_cws_unnamed_vehicle) } } + if (missing) listOf(stringResource(Res.string.sys_panel_unavailable_vehicle, vin.takeLast(4))) else emptyList()
             AndroidSystemCard {
                 item { AndroidSystemDropdown(Res.string.asp_cs_widget_vehicle,
-                    listOf(stringResource(Res.string.asp_cs_widget_follow)) + state.vehicles.map { it.name.ifBlank { stringResource(Res.string.asp_cws_unnamed_vehicle) } },
-                    if (vin.isEmpty()) 0 else state.vehicles.indexOfFirst { it.vin == vin } + 1,
-                    { set("vin", state.vehicles.getOrNull(it - 1)?.vin.orEmpty()) }, ready) }
+                    labels, choices.indexOf(vin).coerceAtLeast(0),
+                    { if (!missing || it != choices.lastIndex) set("vin", choices.getOrNull(it).orEmpty()) }, ready) }
                 item { BasicComponent(title = stringResource(Res.string.asp_cws_effective_vehicle), summary = widget?.systemText("vehicle")?.takeIf(String::isNotBlank) ?: stringResource(Res.string.asp_cws_no_vehicle)) }
             }
         }
@@ -146,7 +157,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                 item { ArrowPreference(title = stringResource(Res.string.asp_cws_system_wallpaper), onClick = { session.run("settings.wallpaper") }) }
             }
         }
-        item("widget_reset") { AndroidSystemCard { item { ArrowPreference(title = stringResource(Res.string.asp_cws_reset_global), enabled = ready, onClick = { reset = true }) } } }
+        item("widget_reset") { AndroidSystemCard { item { ArrowPreference(title = stringResource(if (id == 0) Res.string.asp_cws_reset_global else Res.string.sys_panel_reset_instance), enabled = ready, onClick = { reset = true }) } } }
         item("widget_pin") {
             PreferenceCategory(title = stringResource(Res.string.asp_cws_add))
             AndroidSystemCard { sizes.forEachIndexed { index, pinSize -> item(key = pinSize) {

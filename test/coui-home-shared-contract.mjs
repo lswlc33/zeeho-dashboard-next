@@ -92,7 +92,7 @@ match(commonHome, /if \(readOnlyPreview \|\| busy\) return[\s\S]*?val capture = 
 match(commonHome, /current\.currentAccountId == identity\.accountId[\s\S]*?current\.selectedVehicleAccountId == identity\.vehicleOwnerAccountId[\s\S]*?current\.selectedVin == identity\.vin[\s\S]*?current\.accountEpoch == capture\.accountEpoch && current\.vehicleEpoch == capture\.vehicleEpoch/, 'Common/iOS discards tickets after account, owner, VIN or either epoch changes');
 match(commonHome, /repository\.confirmControl\(ticket\.id\)/, 'Common/iOS confirmation remains explicit');
 match(commonHome, /LaunchedEffect\(state\.accountEpoch, state\.vehicleEpoch\) \{ control = null; vehiclePicker = false \}/, 'Common/iOS clears captured controls on either epoch');
-match(commonHome, /HomeDashboardSections\(dashboard, dashboardActions\)/, 'Common/iOS renders the full shared Home section tree');
+match(commonHome, /HomeDashboardSections\(\s*dashboard, dashboardActions,/, 'Common/iOS renders the full shared Home section tree with real platform slots');
 match(sections, /HomeRideStatisticsCard\(model\.vehicle/, 'Shared section tree renders its ride snapshot with the original shared card');
 for (const name of ['HomeDashboardChargingCard(', 'HomeDashboardLocationCard(', 'HomeDashboardFooter(']) {
   wiringChecks++; assert.ok(sections.includes(name), 'Actual shared section tree renders: ' + name);
@@ -128,7 +128,8 @@ const sharedTransport = await read('app-shell/composeApp/src/commonMain/kotlin/i
 for (const token of ['homeRideRequiredMonths(today)', 'homeRideMonthResponseKey(month) to request("ride_month"', 'requireCurrent(frame); guard();', 'frame.owner?.token', 'queryOverride["month"]']) {
   wiringChecks++; assert.ok(sharedRepository.includes(token), 'Common month reads preserve identity and requested month: ' + token);
 }
-match(sharedTransport, /e\("ride_month", "\/v1\.0\/app\/cfmotoserverapp\/myRideInfo", vehicle=true\)/, 'Common month route matches Android');
+const featureEndpoints = await read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppFeatureEndpoints.kt');
+match(featureEndpoints, /e\("ride_month", "\/v1\.0\/app\/cfmotoserverapp\/myRideInfo", query = mapOf\("month" to "\{month_dot\}", "vinNo" to "\{vin\}"\)\)/, 'Common month route and explicit month/VIN query match Android');
 const keys = xml => [...xml.matchAll(/<string name="([^"]+)"/g)].map(item => item[1]).sort();
 const english = keys(en);
 assert.ok(english.length >= 20, 'Shared status/readout/ride resources must be present');
@@ -161,18 +162,19 @@ const generated = {
     'import io.github.suqi8.coui.kmp.basic.SnackbarHostState',
     'import io.github.lswlc33.zeehocoui.ui.home.HomePageChrome',
     'enum class CouiTopBarStyle { Small, Large }',
+    'object LocalMediaRootWallpaper { var current = false }',
     'object HomeFallbackProbe {',
     '  var calls = 0; var chrome: HomePageChrome? = null; var content: (LazyListScope.() -> Unit)? = null',
     '  fun reset() { calls = 0; chrome = null; content = null }',
     '}',
     '@Composable fun CouiPage(title: String, modifier: Modifier, subtitle: String, onBack: (() -> Unit)?,',
-    '  topBarStyle: CouiTopBarStyle, wide: Boolean, actions: @Composable RowScope.() -> Unit,',
+    '  topBarStyle: CouiTopBarStyle, wide: Boolean, transparentBackground: Boolean, actions: @Composable RowScope.() -> Unit,',
     '  topBarBottomContent: @Composable () -> Unit, snackbarHostState: SnackbarHostState?,',
     '  bottomBar: @Composable () -> Unit, listState: LazyListState, refreshing: Boolean,',
     '  onRefresh: (() -> Unit)?, overlays: @Composable () -> Unit,',
     '  topBarContainer: @Composable (@Composable () -> Unit) -> Unit, content: LazyListScope.() -> Unit) {',
     '  HomeFallbackProbe.calls++',
-    '  HomeFallbackProbe.chrome = HomePageChrome(title, modifier, subtitle, onBack, topBarStyle, wide, false,',
+    '  HomeFallbackProbe.chrome = HomePageChrome(title, modifier, subtitle, onBack, topBarStyle, wide, transparentBackground,',
     '    actions, topBarBottomContent, snackbarHostState, bottomBar, listState, refreshing, onRefresh, overlays, topBarContainer)',
     '  HomeFallbackProbe.content = content',
     '}',
@@ -203,6 +205,8 @@ generated['CommonHomeRideRepository.kt'] = [
   'import kotlinx.serialization.json.*', 'import io.github.lswlc33.zeehocoui.ui.home.*',
   between(sharedTransport, 'public class AppRequest(', '/** No retry, redirect'),
   'data class AppReply(val ok:Boolean=false,val code:String="",val auth:Boolean=false,val receivedAt:Long=0,val marker:String="")',
+  'class AppFailure(val code:String):IllegalStateException(code)',
+  'interface RetainedAccountSecureAppStore { suspend fun revokeVerifiedAccounts(accountIds:Set<String>) }',
   'data class ReviewAccount(val id:String="synthetic-owner",val token:String="synthetic-token",val userid:String="synthetic-id")',
   'data class ReviewVehicle(val vin:String="synthetic-vehicle")',
   'data class ReviewState(val accounts:List<ReviewAccount> = listOf(ReviewAccount()),val responses:Map<String,AppReply> = emptyMap())',
@@ -211,6 +215,8 @@ generated['CommonHomeRideRepository.kt'] = [
   'fun encodePath(value:String) = value',
   'class HomeRideRepositoryReview(private val transport:AppTransport) {',
   '  private val mutex=Mutex()',
+  '  val revoked=mutableSetOf<String>()',
+  '  private val store:Any=object:RetainedAccountSecureAppStore { override suspend fun revokeVerifiedAccounts(accountIds:Set<String>) { revoked.addAll(accountIds) } }',
   '  private val mutableState=MutableStateFlow(ReviewState())',
   '  val state get()=mutableState',
   '  private val verifiedRoutes=mutableSetOf("synthetic-owner")',
@@ -276,6 +282,8 @@ generated['HomeRideCombinedContract.kt'] = [
 const contract = compileKotlinOffline({
   sources: ['HomePageModel.kt', 'HomeSharedPage.kt'].map(file => path.join(root, common, file)).concat(
     path.join(root, 'test/CouiHomeSharedContract.kt'),
+    path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppFeatureModels.kt'),
+    path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppFeatureEndpoints.kt'),
     path.join(root, 'app-shell/composeApp/src/commonTest/kotlin/io/github/lswlc33/zeehocoui/ui/home/HomeRideFormattingTest.kt')),
   extraClasspath: [cachedJar('org.jetbrains.kotlin', 'kotlin-test', '2.4.20'), cachedJar('org.jetbrains.kotlin', 'kotlin-test-junit', '2.4.20'), cachedJar('junit', 'junit', '4.13.2'), cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-json-jvm'), cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-core-jvm')],
   javaSources: jsonStubs,

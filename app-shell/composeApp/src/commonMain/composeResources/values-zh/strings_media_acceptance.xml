@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_cl_settings">设置</string>
+    <string name="media_cl_rate_help">选择 60 FPS 后，极核仪表握手确认支持时启用高码率，否则按 25 FPS 输出。</string>
+    <string name="media_cl_keys_group">把件按键配置</string>
+    <string name="media_cl_keys_exit">长按 BACK</string>
+    <string name="media_cl_keys_exit_fixed">退出 CarLife · 固定操作</string>
+    <string name="media_cl_key_up">上</string>
+    <string name="media_cl_key_down">下</string>
+    <string name="media_cl_key_set">SET</string>
+    <string name="media_cl_key_back">BACK 短按</string>
+    <string name="media_cl_key_star_tap">* 短按</string>
+    <string name="media_cl_key_star_double">* 双击</string>
+    <string name="media_cl_key_star_hold">* 长按</string>
+    <string name="media_cl_action_none">无动作</string>
+    <string name="media_cl_action_up">旋钮上移</string>
+    <string name="media_cl_action_down">旋钮下移</string>
+    <string name="media_cl_action_select">确认</string>
+    <string name="media_cl_action_back">返回</string>
+    <string name="media_cl_action_home">主页</string>
+    <string name="media_cl_action_play_pause">播放 / 暂停</string>
+    <string name="media_cl_action_voice">语音助手</string>
+    <string name="media_cl_action_previous">上一曲</string>
+    <string name="media_cl_action_next">下一曲</string>
+</resources>

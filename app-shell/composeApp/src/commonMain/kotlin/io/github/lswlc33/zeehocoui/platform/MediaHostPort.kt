@@ -38,6 +38,9 @@ data class MediaHostSnapshot(
     val wallpaper: JsonObject = JsonObject(emptyMap()),
     val home: MediaHomeAppearance = MediaHomeAppearance(),
     val artwork: MediaArtworkChoice = MediaArtworkChoice(),
+    val homeImage: androidx.compose.ui.graphics.ImageBitmap? = null,
+    val homeRevision: Long = 0,
+    val artworkRevision: Long = 0,
 )
 
 interface MediaHostPort {
@@ -62,6 +65,8 @@ interface MediaHostPort {
     /** Native package/connection work. Cloud detail and receipt calls remain in common. */
     suspend fun wallpaper(identity: AppFeatureIdentity, action: String, spec: JsonObject,
         main: MediaAsset? = null, speed: MediaAsset? = null, manual: Boolean = false): Boolean = false
+    /** Drop the local package synchronously when its source or framing changes. */
+    fun discardWallpaperPreparation() {}
     suspend fun loadAppearance(identity: AppFeatureIdentity?) {}
     suspend fun saveHomeAppearance(value: MediaHomeAppearance, image: MediaAsset? = null, remove: Boolean = false): Boolean = false
     suspend fun saveArtwork(identity: AppFeatureIdentity, value: MediaArtworkChoice, asset: MediaAsset? = null): Boolean = false
@@ -72,6 +77,14 @@ interface MediaHostPort {
     fun HomeWallpaper(modifier: Modifier, content: @Composable () -> Unit) { Box(modifier) { content() } }
     @Composable
     fun VehicleArtwork(identity: AppFeatureIdentity?, modifier: Modifier, fallback: @Composable (Modifier) -> Unit) { fallback(modifier) }
+    /** Same native renderer as the home hero; settings retain their own shared page and controls. */
+    @Composable
+    fun VehicleArtworkPreview(identity: AppFeatureIdentity?, modifier: Modifier, fallback: @Composable (Modifier) -> Unit) {
+        VehicleArtwork(identity, modifier, fallback)
+    }
+    /** Live decoded source surface and touch bridge only; settings/layout remain in common UI. */
+    @Composable
+    fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) { Box(modifier) }
     fun cancel() { stopPreview() }
 }
 

@@ -280,8 +280,13 @@ private fun AndroidSystemRecoveryPage(state: AppState, onBack: () -> Unit, modif
     fun dismiss() { preview?.let { session.run("recovery.cancel", systemArgs("ticketId" to JsonPrimitive(it.systemText("ticketId")))) }; preview = null }
     CouiPage(title = stringResource(Res.string.asp_cm_title), modifier = modifier, onBack = onBack, snackbarHostState = feedback.snackbar,
         overlays = { preview?.let { plan ->
-            CouiOverlayDialog(show = true, title = stringResource(Res.string.sys_restore_confirm), summary = stringResource(Res.string.sys_restore_preview,
-                plan.systemLong("accounts").toInt(), plan.systemLong("samples").toInt(), plan.systemLong("charges").toInt(), plan.systemLong("settings").toInt(), plan.systemLong("rides").toInt()),
+            val accountOnly = plan.systemFlag("accountOnly")
+            val previewSummary = stringResource(Res.string.sys_panel_restore_preview,
+                plan.systemLong("accounts").toInt(), plan.systemLong("samples").toInt(), plan.systemLong("charges").toInt(),
+                plan.systemLong("settings").toInt(), plan.systemLong("rides").toInt(), plan.systemLong("images").toInt(),
+                plan.systemLong("retained").toInt(), plan.systemLong("inductive").toInt()) + "\n" +
+                stringResource(if (accountOnly) Res.string.sys_panel_restore_account_only else Res.string.sys_panel_restore_full)
+            CouiOverlayDialog(show = true, title = stringResource(Res.string.sys_restore_confirm), summary = previewSummary,
                 onDismissRequest = { dismiss() }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { dismiss() },
                     positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) {

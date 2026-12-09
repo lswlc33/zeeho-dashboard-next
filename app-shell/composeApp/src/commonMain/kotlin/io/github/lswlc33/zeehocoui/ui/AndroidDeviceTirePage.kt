@@ -95,48 +95,26 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
             val label = stringResource(when (wheel.position) { 1 -> Res.string.device_wiring_front; 2 -> Res.string.device_wiring_rear; else -> Res.string.device_wiring_sensor })
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column {
-                    BasicComponent(title = label, summary = stringResource(Res.string.device_wiring_pressure) + " · " + androidDeviceNumber(wheel.pressureBar, 2, "bar") +
-                        "\n" + stringResource(Res.string.device_wiring_temperature) + " · " + androidDeviceNumber(wheel.temperatureC, 1, "°C"))
-                    AndroidDeviceTireChart(wheel)
                     val newest = (wheel.pressures + wheel.temperatures).maxOfOrNull { it.timeMs }
+                    BasicComponent(title = label, summary = stringResource(Res.string.device_wiring_pressure) + " · " +
+                        androidDeviceNumber(wheel.pressureBar, 2, "bar") + "\n" + stringResource(Res.string.device_wiring_temperature) + " · " +
+                        androidDeviceNumber(wheel.temperatureC, 1, "°C"))
                     if (newest != null) BasicComponent(summary = stringResource(Res.string.device_wiring_last_sample, androidRideTime(newest)))
+                    AndroidDeviceTireChart(wheel)
                 }
             }
         } }
     }
 }
 
-/** Pressure remains fixed at 0–3 bar; temperature uses its own scale on the same time axis. */
+/** Pressure is drawn from raw samples; displayedValue is used only for a selected probe, as in native. */
 @Composable
 private fun AndroidDeviceTireChart(wheel: AndroidDeviceTireWheel) {
-    val primary = COUITheme.colorScheme.primary
-    val secondary = COUITheme.colorScheme.labelSecondary
-    val grid = COUITheme.colorScheme.divider
-    val all = (wheel.pressures + wheel.temperatures).sortedBy { it.timeMs }
-    val validPressure = wheel.pressures.filter { it.value?.isFinite() == true }
-    val validTemperature = wheel.temperatures.filter { it.value?.isFinite() == true }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("0–3 bar", style = COUITheme.textStyles.bodyS, color = primary)
-            Text(if (validTemperature.isEmpty()) "— °C" else androidDeviceNumber(validTemperature.minOf { it.value!! }, 1) + "–" + androidDeviceNumber(validTemperature.maxOf { it.value!! }, 1, "°C"),
-                style = COUITheme.textStyles.bodyS, color = secondary)
-        }
-        if (validPressure.isEmpty() && validTemperature.isEmpty()) Text(stringResource(Res.string.device_parity_ch_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
-        else Canvas(Modifier.fillMaxWidth().height(180.dp)) {
-            val first = all.first().timeMs; val span = (all.last().timeMs - first).coerceAtLeast(1).toDouble()
-            val pad = 8.dp.toPx(); val height = size.height - 2 * pad
-            repeat(4) { index -> val y = pad + height * index / 3; drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()) }
-            fun draw(points: List<AndroidDeviceTirePoint>, color: Color, minimum: Double, maximum: Double) {
-                val range = (maximum - minimum).takeIf { it > 0 } ?: 1.0
-                fun at(point: AndroidDeviceTirePoint) = Offset(((point.timeMs - first) / span * size.width).toFloat(), (size.height - pad - (point.value!! - minimum) / range * height).toFloat())
-                clipRect {
-                    points.zipWithNext().forEach { (a, b) -> if (a.value?.isFinite() == true && b.value?.isFinite() == true && b.timeMs - a.timeMs in 1..900_000L)
-                        drawLine(color, at(a), at(b), 2.dp.toPx(), StrokeCap.Round) }
-                    points.filter { it.value?.isFinite() == true }.forEach { drawCircle(color, 2.dp.toPx(), at(it)) }
-                }
-            }
-            draw(wheel.pressures, primary, 0.0, 3.0)
-            if (validTemperature.isNotEmpty()) draw(wheel.temperatures, secondary, validTemperature.minOf { it.value!! }, validTemperature.maxOf { it.value!! })
-        }
-    }
+    val pressure = BatteryChargeSeries(stringResource(Res.string.device_wiring_pressure), "bar",
+        wheel.pressures.map { AndroidRidePoint(it.timeMs, it.value) }, fixedMin = 0.0, fixedMax = 3.0,
+        displayedValues = wheel.pressures.mapNotNull { p -> p.displayedValue?.let { p.timeMs to it } }.toMap())
+    val temperature = BatteryChargeSeries(stringResource(Res.string.device_wiring_temperature), "℃",
+        wheel.temperatures.map { AndroidRidePoint(it.timeMs, it.value) },
+        displayedValues = wheel.temperatures.mapNotNull { p -> p.displayedValue?.let { p.timeMs to it } }.toMap())
+    BatteryChargePlot(listOf(pressure, temperature), charge = false)
 }

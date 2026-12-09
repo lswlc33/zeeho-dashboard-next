@@ -5,28 +5,28 @@
         android:icon="@drawable/ic_shortcut_horn"
         android:shortcutShortLabel="@string/launcher_shortcut_find">
         <intent android:action="io.github.lswlc33.zeehocoui.shortcut.find"
-            android:targetPackage="io.github.lswlc33.zeehocoui"
+            android:targetPackage="@string/app_package_name"
             android:targetClass="io.github.lswlc33.zeehowebnext.CouiMainActivity" />
     </shortcut>
     <shortcut android:shortcutId="coui_horn" android:enabled="true"
         android:icon="@drawable/ic_shortcut_horn"
         android:shortcutShortLabel="@string/launcher_shortcut_horn">
         <intent android:action="io.github.lswlc33.zeehocoui.shortcut.horn"
-            android:targetPackage="io.github.lswlc33.zeehocoui"
+            android:targetPackage="@string/app_package_name"
             android:targetClass="io.github.lswlc33.zeehowebnext.CouiMainActivity" />
     </shortcut>
     <shortcut android:shortcutId="coui_lock_control" android:enabled="true"
         android:icon="@drawable/ic_shortcut_lock"
         android:shortcutShortLabel="@string/launcher_shortcut_lock_control">
         <intent android:action="io.github.lswlc33.zeehocoui.shortcut.lock_control"
-            android:targetPackage="io.github.lswlc33.zeehocoui"
+            android:targetPackage="@string/app_package_name"
             android:targetClass="io.github.lswlc33.zeehowebnext.CouiMainActivity" />
     </shortcut>
     <shortcut android:shortcutId="coui_seat" android:enabled="true"
         android:icon="@drawable/ic_shortcut_seat"
         android:shortcutShortLabel="@string/launcher_shortcut_seat">
         <intent android:action="io.github.lswlc33.zeehocoui.shortcut.seat"
-            android:targetPackage="io.github.lswlc33.zeehocoui"
+            android:targetPackage="@string/app_package_name"
             android:targetClass="io.github.lswlc33.zeehowebnext.CouiMainActivity" />
     </shortcut>
 </shortcuts>

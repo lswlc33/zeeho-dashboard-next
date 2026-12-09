@@ -6,10 +6,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
@@ -65,11 +69,14 @@ internal fun CouiNavigationMaterialHost(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val backdrop = rememberPageBackdrop()
+    var pageCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val underlay = LocalMediaWallpaperBackdrop.current
+    val backdrop = rememberPageBackdrop(underlay) { pageCoordinates }
     val material = rememberMaterialBackdropProvider(backdrop)
     val popup = rememberPopupMaterialBlur(backdrop)
     Box(modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+        Box(Modifier.fillMaxSize().onGloballyPositioned { pageCoordinates = it }
+            .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
             CompositionLocalProvider(LocalMaterialBackdrop provides null) { content() }
         }
         CompositionLocalProvider(

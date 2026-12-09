@@ -1,6 +1,10 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import kotlinx.serialization.encodeToString
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -88,9 +92,40 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                         }
                     })
             }
-            detail?.let { row -> CouiOverlayDialog(show = true, title = row.systemText("title"), summary = row.toString(), onDismissRequest = { detail = null }) {
-                DialogButtonBar(negative = null, positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) { detail = null })
-            } }
+            val open = detail
+            CouiBottomSheet(show = open != null, title = stringResource(Res.string.sys_panel_log_detail),
+                subtitle = open?.let { systemTime(it.systemLong("at")) + " · " + it.systemText("level") },
+                onDismiss = { detail = null }) {
+                if (open != null) {
+                    val json = open
+                    val request = json.systemText("kind") == "request" || json.systemText("method").isNotBlank() && json.systemText("url").isNotBlank()
+                    var pretty by remember(open) { mutableStateOf(true) }
+                    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+                        CardListGroup { item { SwitchPreference(title = stringResource(Res.string.sys_panel_log_pretty), checked = pretty, onCheckedChange = { pretty = it }) } }
+                    }
+                    val reqRaw = json.systemText("reqBody")
+                    val respRaw = if (request) json.systemText("respBody") else json.systemText("detail").ifBlank { json.systemText("extra") }
+                    val reqInfo = listOfNotNull(json.systemText("method").takeIf(String::isNotBlank), json.systemText("api").takeIf(String::isNotBlank), json.systemText("url").takeIf(String::isNotBlank),
+                        json["reqHeaders"]?.jsonPrimitive?.contentOrNull.orEmpty().takeIf(String::isNotBlank)?.let { stringResource(Res.string.sys_panel_log_headers) + "\n" + it })
+                        .filter(String::isNotBlank).joinToString("\n")
+                    val respInfo = listOfNotNull(json["status"]?.takeUnless { it == JsonNull }?.let { stringResource(Res.string.sys_panel_log_status, it.toString()) },
+                        json.systemText("code").takeIf(String::isNotBlank)?.let { stringResource(Res.string.sys_panel_log_code, it) },
+                        json.systemText("message"), json.systemText("transport")).filter(String::isNotBlank).joinToString("\n")
+                    if (request) {
+                        if (reqInfo.isNotBlank()) SystemLogDetailSection(stringResource(Res.string.sys_panel_log_request_info), reqInfo, pretty)
+                        if (respInfo.isNotBlank()) SystemLogDetailSection(stringResource(Res.string.sys_panel_log_response_info), respInfo, pretty)
+                        if (reqRaw.isNotBlank()) SystemLogDetailSection(stringResource(Res.string.sys_panel_log_request_body), reqRaw, pretty, json.systemFlag("reqTruncated"), copyable = true)
+                        val metadataOnly = respRaw.trimStart().startsWith("{\"metadataOnly\"")
+                        val response = when { metadataOnly -> stringResource(Res.string.sys_panel_log_metadata_only); respRaw.isBlank() -> stringResource(Res.string.sys_panel_log_empty); else -> respRaw }
+                        if (response.isNotBlank()) SystemLogDetailSection(stringResource(Res.string.sys_panel_log_response_body), response, pretty,
+                            json.systemFlag("respTruncated"), copyable = !metadataOnly)
+                    } else {
+                        val result = respRaw.ifBlank { json.systemText("text") }
+                        if (result.isNotBlank()) SystemLogDetailSection(stringResource(Res.string.sys_panel_log_result), result, pretty,
+                            copyable = true)
+                    }
+                }
+            }
         }) {
         item("status") { PreferenceCategory(title = title) }
         when (route) {
@@ -243,6 +278,32 @@ private fun AndroidAutomationForm(state: AppState, session: AndroidSystemSession
         }
     }
 }
+
+@Composable
+private fun SystemLogDetailSection(title: String, raw: String, pretty: Boolean, truncated: Boolean = false, copyable: Boolean = false) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val shown = if (pretty) systemLogFormat(raw) else raw
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                if (copyable) TextButton(text = stringResource(Res.string.sys_panel_log_copy), onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(raw))
+                })
+            }
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(COUITheme.colorScheme.container8, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(12.dp)) {
+                Text(shown, Modifier.horizontalScroll(rememberScrollState()), style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelPrimary, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+            }
+            if (truncated) Text(stringResource(Res.string.sys_panel_log_truncated), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+        }
+    }
+}
+
+private val systemLogFormatter = Json { prettyPrint = true }
+private fun systemLogFormat(raw: String): String = runCatching {
+    systemLogFormatter.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), Json.parseToJsonElement(raw))
+}.getOrDefault(raw)
 
 @Composable
 internal fun AndroidSystemAction(text: StringResource, onClick: () -> Unit, enabled: Boolean = true) {

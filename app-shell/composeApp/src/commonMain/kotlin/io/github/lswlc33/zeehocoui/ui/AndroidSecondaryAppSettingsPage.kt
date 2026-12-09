@@ -3,6 +3,8 @@ package io.github.lswlc33.zeehocoui.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.resources.*
@@ -31,6 +33,9 @@ internal fun AndroidSecondaryAppSettingsPage(
 ) {
     val task = rememberUiTask()
     val snackbar = remember { SnackbarHostState() }
+    val clipboard = LocalClipboardManager.current
+    val host = io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort.current
+    var exportLogs by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val unavailable = stringResource(Res.string.secondary_unavailable)
     var detailAccountId by remember { mutableStateOf<String?>(null) }
@@ -48,6 +53,15 @@ internal fun AndroidSecondaryAppSettingsPage(
         snackbarHostState = snackbar,
         bottomBar = bottomBar,
         overlays = {
+            CouiOverlayDialog(show = exportLogs, title = stringResource(Res.string.sys_panel_export_title),
+                summary = stringResource(Res.string.sys_panel_export_body), onDismissRequest = { exportLogs = false }) {
+                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.ios_cancel)) { exportLogs = false },
+                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm), recommended = true, enabled = !task.busy) {
+                        exportLogs = false
+                        val identity = io.github.lswlc33.zeehocoui.platform.SystemHostIdentity.capture(state)
+                        task.run { host.perform("logs.export", identity) }
+                    })
+            }
             CouiBottomSheet(
                 show = shown != null,
                 title = stringResource(Res.string.secondary_home_settings_account_detail),
@@ -62,7 +76,7 @@ internal fun AndroidSecondaryAppSettingsPage(
                                 title = stringResource(Res.string.secondary_coui_login_credential),
                                 summary = stringResource(Res.string.secondary_token_masked),
                                 endActions = {
-                                    Button(onClick = { if (onCopyToken != null) onCopyToken(shown.token) else unsupported("copy_token") },
+                                    Button(onClick = { if (repository.state.value.accounts.any { it.id == shown.id && it.token == shown.token }) { if (onCopyToken != null) onCopyToken(shown.token) else clipboard.setText(AnnotatedString(shown.token)) } },
                                         colors = ButtonDefaults.buttonColorsPrimary()) {
                                         Text(stringResource(Res.string.secondary_coui_copy_token), style = COUITheme.textStyles.bodyS)
                                     }
@@ -142,18 +156,11 @@ internal fun AndroidSecondaryAppSettingsPage(
         item(key = "app_settings_preferences") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 16.dp)) {
                 CardListGroup {
-                    item { CouiOverlayLifetime { OverlayDropdownPreference(
-                        items = listOf(stringResource(Res.string.secondary_home_settings_mode_separate), stringResource(Res.string.secondary_home_settings_mode_aggregate)),
-                        selectedIndex = 0,
-                        title = stringResource(Res.string.secondary_home_settings_vehicle_display),
-                        onSelectedIndexChange = { unsupported("vehicle_display") },
-                    ) } }
-                    item { CouiOverlayLifetime { OverlayDropdownPreference(
-                        items = listOf(stringResource(Res.string.secondary_home_settings_map_amap), stringResource(Res.string.secondary_home_settings_map_amap2)),
-                        selectedIndex = 0,
-                        title = stringResource(Res.string.secondary_home_settings_map),
-                        onSelectedIndexChange = { unsupported("map_provider") },
-                    ) } }
+                    item { VehicleDisplayModePreference(state) }
+                    item { ParkingMapProviderPreference { unsupported("map_provider") } }
+                    item { ArrowPreference(title = stringResource(Res.string.asp_cm_title), onClick = { onOpen("recovery") }) }
+                    item { ArrowPreference(title = stringResource(Res.string.ios_accounts), onClick = { onOpen("account_management") }) }
+                    if ("logs" in host.capabilities) item { BasicComponent(title = stringResource(Res.string.asp_cu_export), enabled = !task.busy, onClick = { exportLogs = true }) }
                     item { ArrowPreference(title = stringResource(Res.string.secondary_coui_settings), onClick = { onOpen("catalog") }) }
                 }
             }

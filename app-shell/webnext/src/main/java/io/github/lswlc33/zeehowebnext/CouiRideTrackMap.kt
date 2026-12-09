@@ -35,20 +35,29 @@ import kotlinx.coroutines.ensureActive
 
 /** Private visible-session cache: no persistence; only changing visible tile keys schedules requests. */
 @Composable
-internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurrent: () -> Boolean, modifier: Modifier = Modifier) {
+internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurrent: () -> Boolean, modifier: Modifier = Modifier,
+    satellite: Boolean = false, interactive: Boolean = true) {
     val provider = rememberMapProvider()
-    val dark = COUITheme.colorScheme.isDark
+    // Satellite photographs retain their original colours in both themes.
+    val dark = COUITheme.colorScheme.isDark && !satellite
     val current = rememberUpdatedState(isCurrent)
-    val tiles = remember(view, size, provider) { RideTrackPolicy.tiles(view, size.width, size.height, maxZoom = if (provider == CouiMapProvider.AMAP2) 17 else 18, minZoom = 3) }
-    val cache = remember(provider, dark) { object : LruCache<RideTrackTileKey, Bitmap>(16 * 1024 * 1024) {
+    val tiles = remember(view, size, provider, satellite) {
+        RideTrackPolicy.tiles(view, size.width, size.height,
+            maxZoom = if (provider == CouiMapProvider.AMAP2 && !satellite) 17 else 18, minZoom = 3).sortedBy { tile ->
+            val dx = tile.left + tile.width / 2.0 - size.width / 2.0
+            val dy = tile.top + tile.height / 2.0 - size.height / 2.0
+            dx * dx + dy * dy
+        }
+    }
+    val cache = remember(provider, dark, satellite) { object : LruCache<RideTrackTileKey, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: RideTrackTileKey, value: Bitmap): Int = value.byteCount
     } }
-    var revision by remember(provider, dark) { mutableIntStateOf(0) }
-    var loading by remember(provider, dark) { mutableStateOf(true) }
+    var revision by remember(provider, dark, satellite) { mutableIntStateOf(0) }
+    var loading by remember(provider, dark, satellite) { mutableStateOf(true) }
     var retry by remember { mutableIntStateOf(0) }
     val colors = COUITheme.colorScheme
     val requestedKeys = rememberUpdatedState(tiles.map { it.key }.toSet())
-    LaunchedEffect(provider, dark, retry) {
+    LaunchedEffect(provider, dark, satellite, retry) {
         // A moving view changes pixel placement each frame. Observe key sets, finish the in-flight
         // batch, and conflate pending views so continuous playback cannot starve tile IO.
         RideTrackPolicy.collectTileRequests(snapshotFlow { requestedKeys.value }) {
@@ -60,7 +69,7 @@ internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurr
                     ensureActive()
                     if (!current.value()) return@coroutineScope
                     val needed = batch.filter { it in requestedKeys.value && cache.get(it) == null }
-                    val loaded = needed.map { tile -> async { tile to couiMapSourceTile(CouiMapTileRequest(provider, tile.z, tile.x, tile.y, dark)) } }.awaitAll()
+                    val loaded = needed.map { tile -> async { tile to couiMapSourceTile(CouiMapTileRequest(provider, tile.z, tile.x, tile.y, dark), satellite = satellite) } }.awaitAll()
                     ensureActive()
                     if (!current.value()) return@coroutineScope
                     loaded.forEach { (tile, bitmap) -> if (bitmap != null) cache.put(tile, bitmap) }
@@ -86,10 +95,10 @@ internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurr
 
         }
         if (visible.isEmpty()) Card(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
-            Text(stringResource(if (loading) R.string.ctr_map_loading else R.string.ctr_map_offline),
+            Text(stringResource(if (loading) R.string.ctr_map_loading else R.string.map_basemap_unavailable),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
-            if (!loading) io.github.suqi8.coui.kmp.basic.Button(onClick = { retry++ }) { Text(stringResource(R.string.map_basemap_retry)) }
+            if (!loading && interactive) io.github.suqi8.coui.kmp.basic.Button(onClick = { if (current.value()) retry++ }) { Text(stringResource(R.string.map_basemap_retry)) }
         }
     }
 }

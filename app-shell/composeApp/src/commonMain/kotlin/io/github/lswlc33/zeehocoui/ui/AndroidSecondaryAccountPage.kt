@@ -1,11 +1,9 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppRepository
@@ -27,6 +25,9 @@ internal fun AndroidSecondaryAddAccountPage(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var token by remember { mutableStateOf("") }
     val task = rememberUiTask()
+    val registerBack = LocalRideBackHandler.current
+    val phoneLogin = rememberPhoneLoginSession(repository) { registerBack(null); onBack() }
+    SideEffect { phoneLogin.setActive(tab == 1) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val unavailable = stringResource(Res.string.secondary_unavailable)
@@ -34,7 +35,16 @@ internal fun AndroidSecondaryAddAccountPage(
         if (onUnsupported != null) onUnsupported(action)
         else scope.launch { snackbar.showSnackbar(unavailable) }
     }
-    fun leave() { task.cancel(); token = ""; onBack() }
+    fun leave() {
+        task.cancel(); phoneLogin.setActive(false); token = ""
+        registerBack(null)
+        onBack()
+    }
+    val latestLeave by rememberUpdatedState(::leave)
+    DisposableEffect(registerBack) {
+        registerBack { latestLeave() }
+        onDispose { registerBack(null) }
+    }
     CouiPage(
         title = stringResource(Res.string.secondary_coui_add_account),
         onBack = ::leave,
@@ -43,7 +53,7 @@ internal fun AndroidSecondaryAddAccountPage(
             TabRowWithContour(
                 tabs = listOf(stringResource(Res.string.secondary_coui_login_token), stringResource(Res.string.secondary_coui_login_phone)),
                 selectedTabIndex = tab,
-                onTabSelected = { if (tab != it) { task.cancel(); tab = it } },
+                onTabSelected = { if (tab != it) { task.cancel(); phoneLogin.setActive(it == 1); tab = it } },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 10.dp),
             )
         },
@@ -78,6 +88,7 @@ internal fun AndroidSecondaryAddAccountPage(
                         task.run {
                             withTimeout(20_000) { repository.addToken(submitted) }
                             token = ""
+                            registerBack(null)
                             onBack()
                         }
                     },
@@ -104,44 +115,13 @@ internal fun AndroidSecondaryAddAccountPage(
             }
         } else {
             item(key = "phone_section") {
-                AndroidSecondaryPhoneLoginSection(onGetCaptcha = { unsupported("phone_login") })
+                PhoneLoginForm(phoneLogin)
             }
         }
         item(key = "add_account_tail") { Column(Modifier.fillMaxWidth()) {} }
     }
 }
 
-/** The Android initial phone-login state. No synthetic captcha or SMS success is manufactured. */
-@Composable
-private fun AndroidSecondaryPhoneLoginSection(onGetCaptcha: (String) -> Unit) {
-    var phone by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            stringResource(Res.string.secondary_cat_login_notice),
-            style = COUITheme.textStyles.bodyS,
-            color = COUITheme.colorScheme.labelSecondary,
-            modifier = Modifier.padding(horizontal = 32.dp).padding(bottom = 16.dp),
-        )
-        InputView(
-            value = phone,
-            onValueChange = { phone = it.filter(Char::isDigit).take(11) },
-            title = stringResource(Res.string.secondary_cat_phone_title),
-            label = stringResource(Res.string.secondary_cat_phone_placeholder),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
-        )
-        LoadingButton(
-            text = stringResource(Res.string.secondary_cat_captcha_get),
-            onClick = { onGetCaptcha(phone) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
-            isLoading = false,
-            loadingText = stringResource(Res.string.secondary_cat_sending),
-            enabled = true,
-            colors = ButtonDefaults.textButtonColorsPrimary(),
-        )
-        AndroidSecondaryAuthNotice(false, "", onCancel = {}, phoneLogin = true)
-    }
-}
 
 @Composable
 private fun AndroidSecondaryAuthNotice(busy: Boolean, error: String, onCancel: () -> Unit, phoneLogin: Boolean = false) {

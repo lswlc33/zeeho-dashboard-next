@@ -93,7 +93,7 @@
     <string name="device_parity_cmota_settings">OTA push settings</string>
     <string name="device_parity_cmota_stop_connect">Stop connecting</string>
     <string name="device_parity_cmota_title">OTA push</string>
-    <string name="device_parity_cmota_warn_lines" formatted="false">- Gemini platform meters only.\n- Enter OTA Update mode — flashing is irreversible.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready.\n- Confirm the pack source; firmware from unknown sources may brick the meter.</string>
+    <string name="device_parity_cmota_warn_lines" formatted="false">- Gemini platform meters only.\n- For SW.1.01.15 offline OTA on port 10086, hold DOWN, then hold SET/Enter for about 10 seconds until the screen shows OTA Update. Reversing the order enters BT960 update mode.\n- The app waits for meter port 10086 before sending the pack. Flashing is irreversible.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready.\n- Confirm the pack source; firmware from unknown sources may brick the meter.</string>
     <string name="device_parity_cmota_warn_title">Dangerous — use with care</string>
     <string name="device_parity_cvs_ae4_current">Bus current</string>
     <string name="device_parity_cvs_ae4_factory">Factory</string>

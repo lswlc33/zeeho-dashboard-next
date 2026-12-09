@@ -135,7 +135,10 @@ class AndroidDeviceCloudTest {
             add(buildJsonObject { put("time", 1700000000); put("value", 2.2) }); add(buildJsonObject { put("time", 1700000000); put("displayedValue", 2.4) })
             add(buildJsonObject { put("time", 1700000001) }); add(buildJsonObject { put("time", 1); put("value", 99) })
         })
-        assertEquals(2, points.size); assertEquals(2.4, points.first().value); assertNull(points.last().value)
+        assertEquals(2, points.size)
+        // A display-only replacement must not invent a raw sample at the same timestamp.
+        assertNull(points.first().value); assertEquals(2.4, points.first().displayedValue)
+        assertNull(points.last().value); assertNull(points.last().displayedValue)
         assertFailsWith<AppFailure> { androidDeviceTireWheels(null, buildJsonObject { put("vinNo", "foreign-vehicle") }, "synthetic-vehicle") }
     }
     @Test fun deviceEntryRequiresTheExactAccountOwnerVinAndBothEpochs() {

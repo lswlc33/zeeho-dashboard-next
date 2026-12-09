@@ -18,7 +18,8 @@ function between(source, start, end) {
 let effect = between(page, '    LaunchedEffect(identity, range, data) {', '    val pageLoading = ');
 const mutation = process.argv[2] || '';
 assert.ok(['', '--json-on-ui', '--without-identity-guard'].includes(mutation));
-const adapter = between(page, 'internal fun CouiBatteryData.sharedBatteryAnalysis(): BatteryAnalysis {', '/** “我的”摘要');
+const adapterStart = 'internal fun CouiBatteryData.sharedBatteryAnalysis(): BatteryAnalysis {';
+const adapter = between(page, adapterStart, '\n}\n') + '\n}\n';
 const dataType = between(store, 'internal data class CouiBatteryData(', '/** 迁移保留');
 const chargeType = between(charges, 'internal data class ChargeSession(', '/** 本机充电账本');
 assert.match(page, /var analysis by remember\(identity, range, data\) \{ mutableStateOf<BatteryAnalysis\?>\(null\) \}/);

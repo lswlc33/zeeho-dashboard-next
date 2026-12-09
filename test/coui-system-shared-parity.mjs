@@ -35,15 +35,22 @@ const routes = ['background', 'notifications', 'notification_history', 'widgets'
 const declaration = core.match(/public val androidSystemRoutes: Set<String> = setOf\(([\s\S]*?)\n\)/)?.[1];
 assert.ok(declaration, 'Public system route registration is missing');
 assert.deepEqual([...declaration.matchAll(/"([^"]+)"/g)].map(match => match[1]), routes);
-assert.match(core, /public fun AndroidSystemPage\(\s*route: String,\s*state: AppState,\s*onBack: \(\) -> Unit,\s*onOpen: \(String\) -> Unit,\s*modifier: Modifier = Modifier,/);
+assert.match(core, /public fun AndroidSystemPage\(\s*route: String,\s*state: AppState,\s*onBack: \(\) -> Unit,\s*onOpen: \(String\) -> Unit,\s*modifier: Modifier = Modifier[,)]/);
 assert.match(core, /require\(route in androidSystemRoutes\)/);
-assert.doesNotMatch(source, /CapabilitiesPage|SystemSurfacesPage|import android\.|LocalContext|rememberLauncherForActivityResult|LaunchedEffect|DisposableEffect|SideEffect|repository\.|NativeStore\.|Poller\.|MonitorService\.|RootSupervisor\.|AlarmScheduler\.|platform\./);
-// The only owned navigation calls are explicit preference/button taps; entry is passive.
-const navigationCalls = source.split('\n').filter(line => /onOpen\(|onBack\(/.test(line));
-assert.equal(navigationCalls.length, 3);
-for (const line of navigationCalls) assert.match(line, /onClick = \{ onOpen\("(?:notification_history|automation|notifications)"\)/);
-assert.match(core, /\{ scope\.launch \{ snackbar\.showSnackbar\(unavailable\) \}; Unit \}/);
-assert.match(core, /\{ scope\.launch \{ snackbar\.showSnackbar\(draft\) \}; Unit \}/);
+assert.doesNotMatch(source, /CapabilitiesPage|SystemSurfacesPage|import android\.|LocalContext|rememberLauncherForActivityResult|NativeStore\.|Poller\.|MonitorService\.|RootSupervisor\.|AlarmScheduler\./);
+assert.match(core, /LocalSystemHostPort.current/);
+assert.match(core, /key\(state.currentAccountId, state.accountEpoch, state.selectedVin, state.vehicleEpoch\)/);
+assert.match(core, /if \(current\(\) && generation == readGeneration\)/);
+assert.match(core, /currentCoroutineContext\(\).ensureActive\(\)/);
+assert.match(core, /if \(busy \|\| !current\(\)\) return/);
+assert.match(core, /port.perform\(action, identity, args\)/);
+// Cached host reads are allowed on entry; enabling background/root and destructive actions remain explicit.
+assert.match(core, /if \(it\) confirmation = "background.set"/);
+assert.match(core, /onClick = \{ confirmation = "root.request" \}/);
+assert.match(core, /val action = confirmation; confirmation = ""\s+session.run\(action,/);
+assert.match(utility, /show = confirmation.isNotEmpty\(\)/);
+assert.match(utility, /confirmation = "cache.clear"/);
+assert.match(utility, /confirmation = "logs.clear"/);
 const originalChannels = originalSystem.match(/private val couiNotifyGroups = linkedMapOf\(([\s\S]*?)\n\)/)?.[1];
 assert.ok(originalChannels);
 assert.deepEqual([...core.matchAll(/AndroidNotificationGroup\("([^"]+)"/g)].map(match => match[1]),
@@ -57,12 +64,16 @@ const ordered = (text, labels) => {
   }
 };
 ordered(core.slice(core.indexOf('private fun AndroidBackgroundPage')), ['asp_cs_background_enabled', 'asp_cs_service_state', 'asp_cbg_protection', 'asp_cbg_root', 'asp_cs_runtime_details', 'asp_cbg_system']);
-ordered(utility.slice(utility.indexOf('androidCacheContent(feedback:')), ['asp_cu_cache_total', 'asp_cu_cache_section_recommended', 'asp_cu_temporary', 'asp_cu_cache_section_optional', 'asp_cu_battery_history', 'asp_cu_charge_history', 'asp_cu_charge_estimate', 'asp_cu_log_storage', 'asp_cu_webcache', 'asp_cu_cache_section_protected', 'asp_cu_battery_archives', 'asp_cu_protected', 'asp_cu_cache_clear_selected']);
+ordered(utility.slice(utility.indexOf('item("cache_overview")')), ['asp_cu_cache_total', 'asp_cu_temporary', 'asp_cu_battery_history', 'asp_cu_charge_history', 'asp_cu_charge_estimate', 'asp_cu_log_storage', 'asp_cu_webcache', 'asp_cu_battery_archives', 'asp_cu_protected', 'asp_cu_cache_clear_selected']);
 ordered(utility.slice(utility.indexOf('private fun AndroidAutomationForm')), ['asp_cu_auto_global', 'asp_cu_auto_scope_title', 'asp_cu_auto_background_section', 'asp_cu_auto_accounts', 'asp_cu_save', 'asp_cu_auto_last']);
 ordered(taskCapture.slice(taskCapture.indexOf('internal fun AndroidSystemTasksPage')), ['asp_cat_task_sign_status', 'asp_cat_task_blind_title', 'asp_cat_task_list', 'asp_cat_task_log_title']);
 ordered(taskCapture.slice(taskCapture.indexOf('internal fun AndroidSystemCapturePage')), ['asp_ccap_intro', 'asp_ccap_step1_title', 'asp_ccap_step2_title', 'asp_ccap_step3_title', 'asp_ccap_step4_title', 'asp_ccap_how_title', 'asp_ccap_diag_view']);
 ordered(widget.slice(widget.indexOf('item("widget_target")')), ['asp_cws_target', 'asp_cws_preview_size', 'asp_cws_preview', 'asp_cws_appearance', 'asp_cs_widget_vehicle', 'asp_cws_stats', 'asp_cws_wallpaper', 'asp_cws_reset_global', 'asp_cws_add']);
 assert.match(widget, /asp_widget_preview_unavailable/);
 assert.match(taskCapture, /asp_capture_local_input/);
-assert.match(utility, /checked = false, enabled = false, onCheckedChange = \{\}/);
-console.log('PASS shared Android system source contracts: 10 routes, passive entry callbacks, original control order, ' + used.length + ' referenced bilingual strings (' + english.size + ' total)');
+assert.match(utility, /CouiBottomSheet\(show = open != null/);
+assert.match(widget, /session.port.read\("widget_preview", session.identity/);
+assert.match(widget, /if \(image != null\) Image\(bitmap = image/);
+assert.match(widget, /show = reset/);
+assert.match(widget, /session.run\("widget.reset", systemArgs\("id" to JsonPrimitive\(id\)\)\)/);
+console.log('PASS shared Android system source contracts: 10 routes, identity-scoped host reads, explicit confirmations and original control order, ' + used.length + ' referenced bilingual strings (' + english.size + ' total)');

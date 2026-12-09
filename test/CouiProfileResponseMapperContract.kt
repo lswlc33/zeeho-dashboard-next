@@ -95,6 +95,25 @@ fun main() {
     expect(profileModelFromResponses(vehicleBase.copy(selectedVehicleAccountId = "different-owner", responses = mapOf("vehicle_home" to vehicleHome)), "Display label").vehicle == ProfileVehicleModel(), "Wrong-owner same-VIN membership never populates the profile")
     expect(profileModelFromResponses(vehicleBase.copy(currentAccountId = "missing", responses = mapOf("vehicle_home" to vehicleHome)), "Display label").vehicle == ProfileVehicleModel(), "No account cannot borrow a retained vehicle response")
     expect(!withVehicle.toString().contains("fixture-vin") && !withVehicle.toString().contains("Vehicle label"), "Vehicle profile diagnostics redact VIN and name")
+    val unnamed = base.copy(accounts = listOf(account.copy(name = "", confirmedName = "")))
+    val ownReply = reply("""{"uid":"fixture-user","data":{"userInfo":{"nickname":"Verified name"}}}""")
+    val signedIn = profileModelFromResponses(unnamed.copy(responses = mapOf("user_info" to ownReply)),
+        "Current account", credentialPresent = true, credentialPresentLabel = "Set")
+    expect(signedIn.accounts.currentLabel == "Verified name", "Account card uses the same verified nickname as the profile header")
+    expect(signedIn.accounts.credentialSummary == "Set", "A present credential cannot render the missing fallback")
+    expect(!signedIn.accounts.credentialSummary.contains(account.token), "Credential content is never projected")
+    expect(profileModelFromResponses(unnamed, "Current account", false, "Set").accounts.credentialSummary.isEmpty(),
+        "Absent credentials retain the missing fallback")
+    expect(profileModelFromResponses(AppState(), "Current account", true, "Set") == ProfileModel(),
+        "No current account cannot borrow credential presence")
+    for (rejected in listOf(ownReply.copy(ok = false), ownReply.copy(auth = true),
+        reply("""{"uid":"another-user","nickName":"Other name"}"""))) {
+        expect(profileModelFromResponses(unnamed.copy(responses = mapOf("user_info" to rejected)),
+            "Current account").accounts.currentLabel == "Current account",
+            "Rejected profile names cannot enter the account card")
+    }
+    expect(full.accounts.currentLabel == "Remote name" && vo.accounts.currentLabel == "Primary VO",
+        "Account card uses verified user_info and supported social fallback names")
     expect(base.responses.isEmpty(), "Projection never mutates repository state")
     println("PASS production profile response mapper: $checks field/alias/identity/unknown/success-only assertions")
 }

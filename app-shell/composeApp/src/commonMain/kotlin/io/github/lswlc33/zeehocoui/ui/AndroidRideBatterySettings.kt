@@ -40,6 +40,7 @@ internal fun AndroidRideBatterySettings(
     val spec = historyBatterySpec(voltage, capacity, series, dual)
     val active = rememberUpdatedState(show)
     CouiBottomSheet(show = show, title = stringResource(Res.string.bsh_settings), onDismiss = { if (!busy) onDismiss() }) {
+        BatteryChargeRangeSettings(show, identity, repository, host, onSaved)
         Text(stringResource(Res.string.bsh_spec_note), Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
             style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
         InputView(value = voltage, onValueChange = { voltage = it.take(32) }, title = stringResource(Res.string.bsh_rated_voltage),

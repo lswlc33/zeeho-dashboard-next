@@ -46,19 +46,22 @@ test('dispatcher covers all eleven device routes and resets drafts on both ident
     assert.match(dispatcher, new RegExp('"' + route + '" -> AndroidDevice'));
   }
   for (const identity of ['accountEpoch', 'vehicleEpoch', 'currentAccountId', 'selectedVehicleAccountId', 'selectedVin']) {
-    assert.match(dispatcher, new RegExp('state\\?\\.' + identity));
+    assert.match(dispatcher, new RegExp('observed\\?\\.' + identity));
   }
 });
 
-test('page entry has no network, hardware, permission or persistence effects', () => {
+test('shared device UI delegates to identity-scoped host sessions without direct platform effects', () => {
   for (const [name, source] of Object.entries(pages)) {
     assert.doesNotMatch(source, /import (android\.|java\.|platform\.)/, name);
-    assert.doesNotMatch(source, /LaunchedEffect|DisposableEffect|SideEffect|rememberLauncherForActivityResult|requestPermissions|HttpClient|Settings\.put|store\.edit|repository\./, name);
+    assert.doesNotMatch(source, /rememberLauncherForActivityResult|requestPermissions|HttpClient|Settings\.put|store\.edit/, name);
     assert.doesNotMatch(source, /CapabilitiesPage|FeatureList|DemoDevice|sampleData/, name);
   }
-  assert.match(pages['AndroidDevicePage.kt'], /DevicePageFeedback\(snackbar\) \{ scope\.launch \{ snackbar\.showSnackbar\(message\)/);
-  assert.ok(en.get('device_parity_unavailable').includes('No request was sent'));
-  assert.ok(zh.get('device_parity_unavailable').includes('未发送请求'));
+  const dispatcher = pages['AndroidDevicePage.kt'];
+  assert.match(dispatcher, /androidDeviceIdentityAvailable\(observed, it\)/);
+  assert.match(dispatcher, /DisposableEffect\(cloud, host\) \{ onDispose \{ cloud\?\.close\(\); host\?\.close\(\) \} \}/);
+  assert.match(dispatcher, /host\?\.perform\(DeviceHostCommand\(action, params\)\)/);
+  assert.match(dispatcher, /identity.accountId == account.id && identity.ownerAccountId == owner.id && identity.vin == vehicle.vin/);
+  assert.match(dispatcher, /identity.accountEpoch == state.accountEpoch && identity.vehicleEpoch == state.vehicleEpoch/);
 });
 
 test('controller, gauge, sharing and OTA retain original control structures', () => {
@@ -67,27 +70,27 @@ test('controller, gauge, sharing and OTA retain original control structures', ()
   assert.match(controller, /CouiVehicleSettingPolicy\.ae4CurrentOptions/);
   assert.equal((controller.match(/SliderPreference\(/g) ?? []).length, 2);
   const gauge = pages['AndroidDeviceGaugePages.kt'];
-  for (const token of ['TopTips(', 'Canvas(', 'drawArc(', 'labels.chunked(3)', 'InputPreference(', 'validFormula', 'SwitchPreference(']) assert.ok(gauge.includes(token), token);
+  for (const token of ['TopTips(', 'Canvas(', 'drawArc(', 'labels.zip(values).chunked(3)', 'InputPreference(', 'validFormula', 'SwitchPreference(']) assert.ok(gauge.includes(token), token);
   const access = pages['AndroidDeviceAccessPages.kt'];
   for (const token of ['KeyboardType.Phone', 'take(11)', '[0-9]{11}', 'device_parity_cap_positioning', 'device_parity_cap_ride_history', 'device_parity_cap_learn_confirm']) assert.ok(access.includes(token), token);
   const ota = pages['AndroidDeviceOtaPages.kt'];
-  for (const token of ['device_parity_cmota_pick', 'device_parity_cmota_scan', 'device_parity_cmota_stop_connect', 'LinearProgressIndicator(progress = 0f', 'device_parity_cmota_confirm_flash', 'device_parity_cmota_push_only', 'AndroidDeviceAe3PackagePage']) assert.ok(ota.includes(token), token);
+  for (const token of ['device_parity_cmota_pick', 'device_parity_cmota_scan', 'device_parity_cmota_stop_connect', 'LinearProgressIndicator(progress = percent / 100f', 'device_parity_cmota_confirm_flash', 'device_parity_cmota_push_only', 'DeviceHostAction.MeterPickPackage']) assert.ok(ota.includes(token), token);
   const tire = pages['AndroidDeviceTirePage.kt'];
   assert.match(tire, /ChipTabRow\(/);
   assert.match(tire, /device_parity_ch_range_day/);
   assert.match(tire, /device_parity_ch_range_week/);
-  assert.match(tire, /onRefresh = feedback\.unavailable/);
+  assert.match(tire, /onRefresh = \{ if \(!busy\) refresh\+\+ \}/);
 });
 
 test('real list rows and hardware capability forms retain conditional controls', () => {
   const access = pages['AndroidDeviceAccessPages.kt'];
-  for (const token of ['androidDeviceShares(state)', 'androidDeviceNfcKeys(state)', 'device_parity_cap_share_cancel_confirm', 'device_parity_cap_nfc_rename', 'device_parity_cap_nfc_delete_confirm', 'take(20)']) assert.ok(access.includes(token), token);
+  for (const token of ['page.shares.load()', 'page.nfc.load()', 'device_parity_cap_share_cancel_confirm', 'device_parity_cap_nfc_rename', 'device_parity_cap_nfc_delete_confirm', 'take(20)']) assert.ok(access.includes(token), token);
   const external = pages['AndroidDeviceExternalForms.kt'];
   for (const token of ['snapshot.devices.any', 'PasswordVisualTransformation()', 'showPasswordToggle = true', 'take(12)', 'device_parity_cext_forget_body', 'family.supportsConnection']) assert.ok(external.includes(token), token);
   const meter = pages['AndroidDeviceMeterControls.kt'];
   for (const token of ['snapshot.actualSpeed?.let', 'snapshot.audioVersion != null', 'key?.let', 'valueRange = 150f..700f', 'valueRange = 400f..4000f', '"WS.2.04"']) assert.ok(meter.includes(token), token);
-  assert.match(pages['AndroidDeviceConnectionPages.kt'], /AndroidDeviceExternalSnapshot\(\)/);
-  assert.match(pages['AndroidDeviceOtaPages.kt'], /ownedMeter && model == "AE5I"/);
+  assert.match(pages['AndroidDeviceConnectionPages.kt'], /deviceHostSnapshot\(\)/);
+  assert.match(pages['AndroidDeviceOtaPages.kt'], /owned && \(ae3 \|\| model == "AE5I"\)/);
 });
 
 test('literal OTA battery percentages are not resource format arguments', async () => {

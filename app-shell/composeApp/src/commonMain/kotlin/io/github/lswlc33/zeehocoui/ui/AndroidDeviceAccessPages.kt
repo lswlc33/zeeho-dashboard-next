@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +11,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalWindowInfo
+import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
@@ -101,7 +109,7 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
                     item { BasicComponent(title = stringResource(Res.string.device_parity_cap_share_add), enabled = handle != null && !busy, onClick = { openEditor(null) }) }
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cap_refresh), enabled = handle != null && !busy, onClick = { handle?.let { page -> run({ page.shares.load() }) } }) }
+                    item { BasicComponent(title = stringResource(if (busy) Res.string.device_wiring_loading else Res.string.device_parity_cap_refresh), enabled = handle != null && !busy, onClick = { handle?.let { page -> run({ page.shares.load() }) } }) }
                 }
             }
         }
@@ -122,9 +130,7 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
                 CardListGroup {
                     item { BasicComponent(title = row.name.ifBlank { stringResource(Res.string.device_parity_cap_share_user) },
                         summary = androidDeviceMaskPhone(row.phone), startAction = {
-                            Box(Modifier.size(40.dp).clip(CircleShape).background(COUITheme.colorScheme.container8), contentAlignment = Alignment.Center) {
-                                Icon(COUIIcons.Contacts, null, Modifier.size(22.dp), tint = COUITheme.colorScheme.labelSecondary)
-                            }
+                            DeviceShareAvatar(row.avatar, handle)
                         }, enabled = handle != null && !busy && row.id.isNotBlank(), onClick = { openEditor(row) }) }
                     item { SwitchPreference(title = stringResource(Res.string.device_parity_cap_positioning), checked = row.positioning,
                         enabled = handle != null && !busy && row.id.isNotBlank(), onCheckedChange = { value -> openEditor(row); positioning = value }) }
@@ -139,6 +145,35 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
 }
 
 @Composable
+private fun DeviceShareAvatar(url: String, handle: AndroidDeviceCloudHandle?) {
+    val media = LocalMediaHostPort.current
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val active = rememberUpdatedState(focused && handle?.active() == true)
+    val client = remember(media) { media.createResourceClient() }
+    var image by remember(handle, url) { mutableStateOf<ImageBitmap?>(null) }
+    DisposableEffect(client) { onDispose { client?.close() } }
+    LaunchedEffect(handle, url, focused, client) {
+        image = null
+        if (!active.value || client == null || url.isBlank()) return@LaunchedEffect
+        try {
+            val cloud = AndroidMediaPublicCloud(client) { active.value && handle?.active() == true }
+            val safe = cloud.authorize(url) ?: return@LaunchedEffect
+            val bytes = cloud.asset(safe, 4 * 1024 * 1024)
+            try {
+                val decoded = media.decodeImage(bytes)
+                if (active.value && handle?.active() == true) image = decoded
+            } finally { bytes.fill(0) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { image = null }
+    }
+    Box(Modifier.size(40.dp).clip(CircleShape).background(COUITheme.colorScheme.container8), contentAlignment = Alignment.Center) {
+        val bitmap = image
+        if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(COUIIcons.Contacts, null, Modifier.size(22.dp), tint = COUITheme.colorScheme.labelSecondary)
+    }
+}
+
+@Composable
 internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val feedback = rememberDevicePageFeedback()
     val handle = LocalAndroidDeviceCloud.current
@@ -149,6 +184,9 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
     var stage by remember(handle) { mutableStateOf(AndroidDeviceNfcStage.Idle) }
     var learnJob by remember(handle) { mutableStateOf<Job?>(null) }
     val defaultName = stringResource(Res.string.device_parity_cap_nfc_default_name, "%slot%")
+    val home = state?.responses?.get("vehicle_home")?.takeIf { it.ok }?.data as? JsonObject
+    val online = (home?.get("online") as? JsonPrimitive)?.content
+    val knownOffline = online in setOf("false", "0")
     fun run(operation: suspend () -> List<AndroidDeviceNfcRow>, saved: Boolean = false) {
         val page = handle ?: return
         if (busy || !page.active()) return
@@ -201,8 +239,8 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                 summary = stringResource(Res.string.device_parity_cap_learn_confirm), onDismissRequest = { confirmLearn = false }) {
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_cancel)) { confirmLearn = false },
-                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_start), enabled = handle != null && !busy && !cleanupPending, recommended = true) {
-                        confirmLearn = false; startLearning()
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_start), enabled = handle != null && !busy && !cleanupPending && !knownOffline, recommended = true) {
+                        confirmLearn = false; if (!knownOffline) startLearning()
                     })
             }
             CouiOverlayDialog(show = rename != null, title = stringResource(Res.string.device_parity_cap_nfc_rename),
@@ -232,8 +270,10 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
         item("nfc_actions") {
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cap_nfc_add), enabled = handle != null && !busy && !cleanupPending, onClick = { confirmLearn = true }) }
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cap_refresh), enabled = handle != null && !busy, onClick = { handle?.let { page -> run({ page.nfc.load() }) } }) }
+                    item { BasicComponent(title = stringResource(Res.string.device_parity_cap_nfc_add),
+                        summary = if (knownOffline) stringResource(Res.string.device_acceptance_cap_vehicle_offline) else null,
+                        enabled = handle != null && !busy && !cleanupPending && !knownOffline, onClick = { confirmLearn = true }) }
+                    item { BasicComponent(title = stringResource(if (busy && stage == AndroidDeviceNfcStage.Idle) Res.string.device_wiring_loading else Res.string.device_parity_cap_refresh), enabled = handle != null && !busy, onClick = { handle?.let { page -> run({ page.nfc.load() }) } }) }
                     if (learnJob != null) {
                         item { BasicComponent(title = stringResource(when (stage) {
                             AndroidDeviceNfcStage.Starting -> Res.string.device_wiring_learn_starting
@@ -241,7 +281,7 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                             AndroidDeviceNfcStage.Stopping -> Res.string.device_wiring_learn_stopping
                             AndroidDeviceNfcStage.Naming -> Res.string.device_wiring_learn_naming
                             AndroidDeviceNfcStage.Idle -> Res.string.device_wiring_loading
-                        })) }
+                        }), summary = stringResource(Res.string.device_acceptance_cap_learn_touch_hint)) }
                         item { BasicComponent(title = stringResource(Res.string.device_wiring_learn_cancel),
                             enabled = stage in setOf(AndroidDeviceNfcStage.Starting, AndroidDeviceNfcStage.Waiting), onClick = { learnJob?.cancel() }) }
                     }

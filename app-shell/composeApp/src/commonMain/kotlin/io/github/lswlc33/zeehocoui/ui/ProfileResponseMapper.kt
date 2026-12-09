@@ -10,7 +10,12 @@ import kotlin.math.round
  * The repository owns request identity/epoch isolation; explicit profile UIDs are checked here too.
  * Optional Android reply keys are understood when present, without adding endpoint requests.
  */
-public fun profileModelFromResponses(state: AppState, fallbackAccountLabel: String): ProfileModel {
+public fun profileModelFromResponses(
+    state: AppState,
+    fallbackAccountLabel: String,
+    credentialPresent: Boolean = false,
+    credentialPresentLabel: String = "",
+): ProfileModel {
     val account = state.account
     val accounts = ProfileAccountsModel(
         count = state.accounts.size,
@@ -69,7 +74,12 @@ public fun profileModelFromResponses(state: AppState, fallbackAccountLabel: Stri
             brakes = extra("brakesTimes"),
             overspeed = extra("extremeSpeedNumber"),
         ),
-        accounts = accounts,
+        accounts = accounts.copy(
+            currentLabel = social.text("nickName").ifBlank { statProfile.text("nickName") }
+                .ifBlank { accounts.currentLabel },
+            // The host supplies presence only; no credential content enters display values.
+            credentialSummary = if (credentialPresent) credentialPresentLabel else "",
+        ),
         vehicle = state.vehicle?.let { vehicle ->
             ProfileVehicleModel(
                 name = vehicle.name,

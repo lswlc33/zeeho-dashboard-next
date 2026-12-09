@@ -54,13 +54,23 @@ test('feature catalogue retains Android groups, display order and display summar
   assert.match(source, /takeUnless \{ it.trim\(\) == title.trim\(\) \}/);
 });
 
-test('login and account actions keep real empty state and explicit mutations', () => {
+test('login and account actions keep real empty state and explicit mutations', async () => {
+  const phoneForm = await readFile(new URL('PhoneLoginForm.kt', ui), 'utf8');
+  const phoneSession = await readFile(new URL('PhoneLoginSession.kt', ui), 'utf8');
+  assert.match(phoneForm, /KeyboardType.Phone/);
+  assert.match(phoneForm, /onClick = session::fetchCaptcha/);
+  assert.match(phoneForm, /PhoneLoginCaptchaWidget\(picture, session.port, !session.busy, session::sendSms\)/);
+  assert.match(phoneForm, /onClick = session::login/);
+  assert.match(phoneSession, /pageActive && !disposed && run == generation && phone == capturedPhone/);
+  assert.match(phoneSession, /localCurrent\(\) && identityCurrent\(identity\)/);
+  assert.match(phoneSession, /request\?\.cancel\(\)/);
   const login = pages['AndroidSecondaryAccountPage.kt'];
   const settings = pages['AndroidSecondaryAppSettingsPage.kt'];
   assert.match(login, /TabRowWithContour\(/);
-  assert.match(login, /KeyboardType.Phone/);
-  assert.match(login, /onGetCaptcha = \{ unsupported\("phone_login"\) \}/);
-  assert.match(login, /task.cancel\(\); tab = it/);
+  assert.match(login, /rememberPhoneLoginSession\(repository\)/);
+  assert.match(login, /PhoneLoginForm\(phoneLogin\)/);
+  assert.match(login, /task.cancel\(\); phoneLogin.setActive\(it == 1\); tab = it/);
+  assert.doesNotMatch(login, /unsupported\("phone_login"\)/, 'Phone login is backed by the cancellable platform port');
   assert.match(login, /withTimeout\(20_000\)/);
   assert.match(settings, /state.accounts.isEmpty\(\)/);
   assert.match(settings, /MarkWithDividerPreference\(/);

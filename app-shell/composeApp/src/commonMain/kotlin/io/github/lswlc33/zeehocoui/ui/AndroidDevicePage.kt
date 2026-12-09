@@ -38,7 +38,7 @@ public fun AndroidDevicePage(
                 "gauge_settings" -> AndroidDeviceGaugeSettingsPage(onBack, onOpen, modifier)
                 "vehicle_share" -> AndroidDeviceSharePage(observed, onBack, modifier)
                 "vehicle_nfc" -> AndroidDeviceNfcPage(observed, onBack, modifier)
-                "ota" -> AndroidDeviceFirmwarePage(onBack, onOpen, modifier)
+                "ota" -> AndroidDeviceFirmwarePage(onBack, onOpen, modifier, observed)
                 "ota_push" -> AndroidDeviceOtaPushPage(onBack, onOpen, modifier, observed)
                 "ota_settings" -> AndroidDeviceOtaSettingsPage(onBack, modifier)
                 "tire" -> AndroidDeviceTirePage(observed, onBack, modifier)

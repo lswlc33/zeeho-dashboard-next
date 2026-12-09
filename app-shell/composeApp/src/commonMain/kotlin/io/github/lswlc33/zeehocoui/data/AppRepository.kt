@@ -22,6 +22,9 @@ public class AppRepository(
     private var refreshSequence = 0L
     private var featureAttempts: Set<String> = emptySet()
     private var homeRideSequence = 0L
+    // Hiding is a session privacy deny, even when durable storage is slow or unavailable.
+    private data class MapDisplayIntent(val version: Long = 0L, val hidden: Boolean = false)
+    private val mapDisplayIntent = MutableStateFlow(MapDisplayIntent())
     private val verifiedRoutes = mutableSetOf<String>()
     private val imports = mutableMapOf<String, PendingImport>()
     private val controls = mutableMapOf<String, Pair<AppControlTicket, Frame>>()
@@ -57,7 +60,7 @@ public class AppRepository(
                 val raw = store.read()
                 val restored = if (raw == null) AppState(accountsLoaded=true) else AppSnapshotCodec.decode(raw)
                 val attempts=AppFeatureUploadJournal.decode(raw)
-                mutableState.value = restored.copy(accountEpoch=state.value.accountEpoch+1,vehicleEpoch=state.value.vehicleEpoch+1)
+                mutableState.value = restored.copy(accountEpoch=state.value.accountEpoch+1,vehicleEpoch=state.value.vehicleEpoch+1, mapVisible=restored.mapVisible && !mapDisplayIntent.value.hidden)
                 featureAttempts=attempts
                 storageBroken = false; initialized = true
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -341,20 +344,24 @@ public class AppRepository(
         }
     }
 
-    /** Caller holds mutex. NonCancellable makes a successful platform write and state publication one commit. */
-    private suspend fun commitLocked(next: AppState, verifiedAccountIds: Set<String> = emptySet(), attempts: Set<String> = featureAttempts) {
+    /** Caller holds mutex. Only an explicit, durably saved show can lift the session privacy deny. */
+    private suspend fun commitLocked(next: AppState, verifiedAccountIds: Set<String> = emptySet(), attempts: Set<String> = featureAttempts,
+        showMapVersion: Long? = null) {
         currentCoroutineContext().ensureActive()
-        val text=AppFeatureUploadJournal.encode(AppSnapshotCodec.encode(next),attempts)
+        val showing = showMapVersion != null && showMapVersion == mapDisplayIntent.value.version
+        val candidate = if (mapDisplayIntent.value.hidden && !showing) next.copy(mapVisible = false) else next
+        val text=AppFeatureUploadJournal.encode(AppSnapshotCodec.encode(candidate),attempts)
         withContext(NonCancellable) {
             try {
                 if (verifiedAccountIds.isNotEmpty() && store is VerifiedSecureAppStore) store.writeVerified(text, verifiedAccountIds)
                 else store.write(text)
             } catch (_: Exception) { fail("STORAGE_WRITE") }
             featureAttempts=attempts
-            mutableState.value=next
+            if (showing) mapDisplayIntent.update { intent -> if (intent.version == showMapVersion) intent.copy(hidden = false) else intent }
+            mutableState.value=if (mapDisplayIntent.value.hidden) candidate.copy(mapVisible = false) else candidate
         }
     }
-    private fun advanced(s: AppState): AppState = s.copy(accountEpoch=state.value.accountEpoch+1,
+    private fun advanced(s: AppState): AppState = s.copy(mapVisible=s.mapVisible && !mapDisplayIntent.value.hidden, accountEpoch=state.value.accountEpoch+1,
         vehicleEpoch=state.value.vehicleEpoch+1,responses=emptyMap(),status=null,control=null,busy=false,
         vehicleListRefreshing=false,error="",failedAccountIds=emptySet())
     private fun clearAccountWork() { clearFeatureWrites(); verifiedRoutes.clear(); settingsRouteState.value=emptySet(); imports.clear(); controls.clear(); refreshSequence++ }
@@ -400,8 +407,19 @@ public class AppRepository(
         }
     }
 
-    public suspend fun setMapVisible(visible: Boolean) = operation {
-        ensureLoaded(); mutex.withLock { if (state.value.mapVisible!=visible) commitLocked(state.value.copy(mapVisible=visible,error="")) }
+    public suspend fun setMapVisible(visible: Boolean) {
+        val version = mapDisplayIntent.updateAndGet { it.copy(version = it.version + 1, hidden = if (visible) it.hidden else true) }.version
+        if (!visible) {
+            mutableState.update { it.copy(mapVisible = false) }
+        }
+        operation {
+            ensureLoaded()
+            mutex.withLock {
+                if (version != mapDisplayIntent.value.version) return@withLock
+                // A repeated hide must still retry persistence after an earlier storage failure.
+                commitLocked(state.value.copy(mapVisible = visible, error = ""), showMapVersion = if (visible) version else null)
+            }
+        }
     }
 
     public suspend fun exportAccounts(): String = operation {
@@ -533,7 +551,7 @@ public class AppRepository(
                     }
                     val readIds=buildList {
                         if (nextFrame.account!=null) { add("user_info"); add("integral_total") }
-                        if (nextFrame.vehicle!=null && nextFrame.owner?.id in verifiedRoutes) { add("vehicle_home"); add("battery_info"); add("vehicle_set_info"); add("ride_home"); add("ota_records") }
+                        if (nextFrame.vehicle!=null && nextFrame.owner?.id in verifiedRoutes) { add("vehicle_home"); add("battery_info"); add("vehicle_set_info"); add("ride_home"); add("ota_records"); add("tire_monitor") }
                     }
                     val details=coroutineScope { readIds.map { id -> async {
                         val endpoint=AppEndpoints.all.getValue(id)
@@ -767,6 +785,7 @@ public class AppRepository(
         val path=endpoint.path.replace("{vin}",f.vehicle?.vin.orEmpty()).replace("{uid}",encodePath(f.account?.userid.orEmpty()))
         val query=when (id) {
             "ride_home", "ota_records" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            "tire_monitor" -> mapOf("sensorType" to "EXTERNAL", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
             "ride_month" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")),
                 "month" to (queryOverride["month"] ?: fail("MONTH_REQUIRED")))
             "vehicle_set_items" -> mapOf("homepageInvoke" to "1", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
@@ -809,10 +828,34 @@ public class AppRepository(
     public fun vehicleSettingsPort(scope: CoroutineScope, onOpen: (String) -> Unit): VehicleSettingsPort {
         val repository=this
         return object : VehicleSettingsPort {
-            override val state: StateFlow<VehicleSettingsState> = combine(repository.state, settingsRouteState) { current, routes ->
-                current to routes
-            }.map { (current, routes) -> settingsState(current, routes) }
-                .stateIn(scope, SharingStarted.Eagerly, settingsState(repository.state.value, settingsRouteState.value))
+            private var platformSession: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession? = null
+            private var platformJob: Job? = null
+            private val platformReadback = MutableStateFlow(io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot())
+            override val state: StateFlow<VehicleSettingsState> = combine(repository.state, settingsRouteState, platformReadback) { current, routes, readback ->
+                val base = settingsState(current, routes)
+                val live = readback.currentFor(base.identity)
+                base.copy(platform = live, local = if (live.localPreferencesSupported)
+                    live.local + ("capability.localPreferences" to "supported") else base.local)
+            }.stateIn(scope, SharingStarted.Eagerly, settingsState(repository.state.value, settingsRouteState.value))
+
+            override fun attachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {
+                if (session.identity != settingsIdentity(repository.state.value)) return
+                platformJob?.cancel()
+                platformSession = session
+                platformReadback.value = session.state.value.currentFor(session.identity)
+                platformJob = scope.launch {
+                    session.state.collect { readback ->
+                        if (platformSession === session && settingsIdentity(repository.state.value) == session.identity)
+                            platformReadback.value = readback.currentFor(session.identity)
+                    }
+                }
+            }
+
+            override fun detachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {
+                if (platformSession !== session) return
+                platformJob?.cancel(); platformJob = null; platformSession = null
+                platformReadback.value = io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot()
+            }
 
             override suspend fun captureReceipt(identity: VehicleSettingsIdentity): VehicleSettingsReceipt? {
                 currentCoroutineContext().ensureActive()
@@ -882,9 +925,20 @@ public class AppRepository(
                 key: String, value: String, identity: VehicleSettingsIdentity, receipt: VehicleSettingsReceipt,
             ): Boolean {
                 currentCoroutineContext().ensureActive()
-                // SecureAppStore has no settings preference contract. Do not pretend a volatile value was saved.
-                if (!validSettingsReceipt(identity,receipt)) return false
-                return false
+                val session = platformSession ?: return false
+                val registered = CouiVehicleSettingCatalog.entries.any {
+                    it.kind == VehicleEntryKind.LocalSetting && it.actionRef.localKey == key
+                }
+                fun current() = platformSession === session && session.identity == identity &&
+                    validSettingsReceipt(identity, receipt)
+                if (!registered || !current()) return false
+                val saved = session.setLocal(key, value, ::current)
+                currentCoroutineContext().ensureActive()
+                if (!current()) return false
+                // The adapter publishes only the durable preference readback, never the requested value.
+                val readback = session.state.value.currentFor(identity)
+                platformReadback.value = readback
+                return saved && readback.localPreferencesSupported && readback.local[key] == value
             }
         }
     }
@@ -945,7 +999,8 @@ public class AppRepository(
     }
     // Match the production Android dashboard fields; never derive capacity or fill missing readings.
     private fun status(home: JsonObject?, battery: JsonObject?, at: Long): AppVehicleStatus = AppVehicleStatus(at,
-        soc=listOfNotNull(home?.number("bmssoc"), battery?.let { batteryNumber(it,"soc") }).firstOrNull { it in 0.0..100.0 },
+        soc=listOfNotNull(home?.number("bmssoc"), battery?.number("bmssoc"),
+            battery?.let { batteryNumber(it,"soc") }).firstOrNull { it in 0.0..100.0 },
         voltage=listOfNotNull(battery?.number("voltage","bmsVoltage"),
             home?.number("voltage","bmsVoltage"), battery?.let { batteryNumber(it,"voltage") }).firstOrNull { it > 0.0 && it <= 300.0 },
         temperatureC=listOfNotNull(battery?.let { batteryNumber(it,"batteryTemp") }, battery?.number("temp"),

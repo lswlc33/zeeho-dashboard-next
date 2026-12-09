@@ -65,9 +65,10 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(state?.vehicle?.name?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.device_parity_cg_vehicle),
                         style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                    DeviceGaugeSpeedDial(metric("speedKph")?.let { androidDeviceNumber(it, 0) } ?: unknown)
+                    DeviceGaugeSpeedDial(metric("speedKph")?.let { androidDeviceNumber(it, 0) } ?: unknown, metric("speedKph"))
                     Text(stringResource(if (live["gps"] == JsonPrimitive(true)) Res.string.device_wiring_gps_speed else Res.string.device_parity_cg_speed_vehicle), style = COUITheme.textStyles.bodyS,
                         color = COUITheme.colorScheme.labelSecondary)
+                    if (live["gps"] == JsonPrimitive(true)) Text(stringResource(Res.string.device_acceptance_gps_badge), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.primary)
                 }
             }
         }
@@ -83,7 +84,6 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                 }
             }
         }
-        item("external") { if (host.external.remembered != null) AndroidDeviceExternalTelemetry(host.external) }
         item("tires") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 Row(Modifier.fillMaxWidth().padding(8.dp)) {
@@ -92,18 +92,20 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                 }
             }
         }
+        if (host.external.telemetryDevice != null) item("external") { AndroidDeviceExternalTelemetry(host.external) }
     }
 }
 
 @Composable
-private fun DeviceGaugeSpeedDial(value: String) {
+private fun DeviceGaugeSpeedDial(value: String, speed: Double?) {
     val track = COUITheme.colorScheme.labelTertiary.copy(alpha = 0.18f)
     val active = COUITheme.colorScheme.primary
     Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(216.dp)) {
             val inset = 10.dp.toPx()
-            drawArc(track, 150f, 240f, false, Offset(inset, inset),
-                Size(size.width - 2 * inset, size.height - 2 * inset), style = Stroke(7.dp.toPx(), cap = StrokeCap.Round))
+            val arc = Size(size.width - 2 * inset, size.height - 2 * inset)
+            drawArc(track, 150f, 240f, false, Offset(inset, inset), arc, style = Stroke(7.dp.toPx(), cap = StrokeCap.Round))
+            speed?.let { drawArc(active, 150f, 240f * (it / 120.0).coerceIn(0.0, 1.0).toFloat(), false, Offset(inset, inset), arc, style = Stroke(7.dp.toPx(), cap = StrokeCap.Round)) }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, style = COUITheme.textStyles.bodyM.copy(fontSize = 72.sp, lineHeight = 82.sp, fontWeight = FontWeight.Medium), color = active)
@@ -152,9 +154,12 @@ internal fun AndroidDeviceGaugeSettingsPage(onBack: () -> Unit, onOpen: (String)
         item("speed") {
             PreferenceCategory(title = stringResource(Res.string.device_parity_cgs_speed_category))
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup { item { SwitchPreference(title = stringResource(Res.string.device_parity_cgs_gps_above_45),
-                    summary = stringResource(Res.string.device_parity_cgs_gps_summary), checked = host.useGpsAbove45,
-                    onCheckedChange = { feedback.host(DeviceHostAction.GaugeGps, mapOf("enabled" to it.toString())) }) } }
+                CardListGroup {
+                    item { SwitchPreference(title = stringResource(Res.string.device_parity_cgs_gps_above_45),
+                        summary = stringResource(Res.string.device_parity_cgs_gps_summary), checked = host.useGpsAbove45,
+                        onCheckedChange = { feedback.host(DeviceHostAction.GaugeGps, mapOf("enabled" to it.toString())) }) }
+                    if (host.gpsPermissionDenied) item { BasicComponent(summary = stringResource(Res.string.device_acceptance_cgs_gps_permission_denied)) }
+                }
             }
         }
         item("power") {

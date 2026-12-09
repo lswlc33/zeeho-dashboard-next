@@ -52,7 +52,12 @@ public fun ZeehoCouiApp(
     val theme = rememberSharedCouiThemeController(preferences)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    fun back() { if (stack.size > 1) stack.removeLastOrNull() }
+    var rideBackHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val registerRideBackHandler = remember { { handler: (() -> Unit)? -> rideBackHandler = handler } }
+    fun back() {
+        val nestedBack = rideBackHandler
+        if (nestedBack != null) nestedBack() else if (stack.size > 1) stack.removeLastOrNull()
+    }
     fun open(route: AppRoute) {
         if (!sharedAndroidDestinationAvailable(route, capabilities)) return
         val current = stack.map { it as AppRoute }
@@ -67,7 +72,7 @@ public fun ZeehoCouiApp(
     fun openPath(path: String) = open(parseCouiRoute(path))
     var hostBusy by remember { mutableStateOf(false) }
     var hostError by remember { mutableStateOf("") }
-    SideEffect { onBackHandler(hostRequest != null || stack.size > 1) {
+    SideEffect { onBackHandler(hostRequest != null || rideBackHandler != null || stack.size > 1) {
         if (hostRequest != null) onDismissHostRequest(hostRequest.id) else back()
     } }
     LaunchedEffect(hostRequest?.id) {
@@ -106,6 +111,7 @@ public fun ZeehoCouiApp(
         val unsupported: (String) -> Unit = { scope.launch { snackbar.showSnackbar(unavailable) }; Unit }
         CompositionLocalProvider(
             LocalAppHostCapabilities provides capabilities,
+            LocalRideBackHandler provides registerRideBackHandler,
             LocalCouiBlurEnabled provides true,
             LocalCouiAppFeedback provides snackbar,
             io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides true,
@@ -115,10 +121,12 @@ public fun ZeehoCouiApp(
                 Box(Modifier.fillMaxSize()) {
                     NavDisplay(backStack = stack, onBack = ::back, modifier = Modifier.fillMaxSize()) {
                     appEntry(AppRoute.Home) {
-                        DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
-                            onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open,
-                            openCarPlay = openCarPlay, widgetsAvailable = capabilities.widgets,
-                            iosDiagnosticsEnabled = capabilities.diagnostics, androidFeaturesAvailable = capabilities.androidSystem, preferences = preferences, onThemeChange = themeStore::update)
+                        io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.HomeWallpaper(Modifier.fillMaxSize()) {
+                            DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
+                                onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open,
+                                openCarPlay = openCarPlay, widgetsAvailable = capabilities.widgets,
+                                iosDiagnosticsEnabled = capabilities.diagnostics, androidFeaturesAvailable = capabilities.androidSystem, preferences = preferences, onThemeChange = themeStore::update)
+                        }
                     }
                     for (route in sharedAndroidDestinations) {
                         appRouteEntry(route) { actual ->

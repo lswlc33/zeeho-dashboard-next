@@ -34,7 +34,7 @@
     <string name="ride_parity_export">导出会话</string>
     <string name="ride_parity_find_vehicle">寻车</string>
     <string name="ride_parity_hide_session">隐藏此会话</string>
-    <string name="ride_parity_history">骑行历史</string>
+    <string name="ride_parity_history">骑行记录与轨迹</string>
     <string name="ride_parity_hour_split">小时分布</string>
     <string name="ride_parity_incomplete_hint">仅显示已有日期记录，所需月份不完整时不显示合计。</string>
     <string name="ride_parity_incomplete_period">历史记录不完整</string>
@@ -50,7 +50,7 @@
     <string name="ride_parity_max_speed">最高速度</string>
     <string name="ride_parity_measured_energy">实测电量</string>
     <string name="ride_parity_mileage">里程</string>
-    <string name="ride_parity_month">月</string>
+    <string name="ride_parity_month">按月</string>
     <string name="ride_parity_month_share">占当月里程</string>
     <string name="ride_parity_monthly_trend">每月里程分布</string>
     <string name="ride_parity_more_stats">更多驾驶统计</string>
@@ -100,5 +100,5 @@
     <string name="ride_parity_truncated">此会话样本已截断，曲线仅包含保留的测量记录。</string>
     <string name="ride_parity_vehicle_position">车辆位置详情</string>
     <string name="ride_parity_voltage">电压</string>
-    <string name="ride_parity_year">年</string>
+    <string name="ride_parity_year">近一年</string>
 </resources>

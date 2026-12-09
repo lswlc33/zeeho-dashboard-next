@@ -34,7 +34,7 @@
     <string name="ride_parity_export">Export session</string>
     <string name="ride_parity_find_vehicle">Find vehicle</string>
     <string name="ride_parity_hide_session">Hide this session</string>
-    <string name="ride_parity_history">Ride history</string>
+    <string name="ride_parity_history">Ride history and track</string>
     <string name="ride_parity_hour_split">Hourly distribution</string>
     <string name="ride_parity_incomplete_hint">Only recorded days are shown. A total is unavailable until all required months are recorded.</string>
     <string name="ride_parity_incomplete_period">Incomplete history</string>
@@ -50,7 +50,7 @@
     <string name="ride_parity_max_speed">Maximum speed</string>
     <string name="ride_parity_measured_energy">Measured energy</string>
     <string name="ride_parity_mileage">Mileage</string>
-    <string name="ride_parity_month">Month</string>
+    <string name="ride_parity_month">By month</string>
     <string name="ride_parity_month_share">Share of monthly mileage</string>
     <string name="ride_parity_monthly_trend">Monthly mileage</string>
     <string name="ride_parity_more_stats">More riding statistics</string>
@@ -100,5 +100,5 @@
     <string name="ride_parity_truncated">This session was truncated. The chart contains only retained measurements.</string>
     <string name="ride_parity_vehicle_position">Vehicle position</string>
     <string name="ride_parity_voltage">Voltage</string>
-    <string name="ride_parity_year">Year</string>
+    <string name="ride_parity_year">Past year</string>
 </resources>

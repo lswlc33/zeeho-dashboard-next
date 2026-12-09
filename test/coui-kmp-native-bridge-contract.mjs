@@ -40,16 +40,25 @@ for (const field of ['accountId','ownerAccountId','vin','accountEpoch','vehicleE
 contains(native, [': AndroidVerifiedStorageBridge', 'AndroidRetainedStorageBridge', 'verifiedAccountIds: Set<String>',
   'for (id in verifiedAccountIds)', 'CouiAccountRetention.verified(account, vins)',
   'proof.id !in verifiedAccountIds', 'proof.id !in revokedAccountIds', 'CouiAccountRetention.matches(proof, it)',
-  'root.remove("android.verified-account-ids.v1")', 'NativeStore.retentionLocked(app)',
+  'AndroidKmpNativeAuth.prepare(app, accounts, verifiedAccountIds, revokedAccountIds)', 'NativeStore.retentionLocked(app)',
+  'AndroidLegacySnapshotCodec.enrichPreparedSnapshot(nextSnapshot, retiredJson, proofsJson)',
   'CouiAccountRetention.freeze(app, account,', 'check(AppSnapshotCodec.decode(final) == nextState)',
   'storage.load().hasSameContentAs(next)', 'read.available && read.value == value',
-  'NativeStore.updateSessionV2Durable(app, doc)', 'saved.getString("final") == nextSnapshot',
-  'if (saved.optString("phase") == "committed")', 'if (!sameIdentity(state, durable)) return@synchronized',
+  'NativeStore.updateSessionV2Durable(app, doc)', 'nativeSnapshotJsonEquals(saved.getString("final"), nextSnapshot)',
+  'saved.optString("phase") !in setOf("prepared", "committed")', 'if (!sameIdentity(state, durable)) return@synchronized',
   '.put("native", nativeProjection())', 'saved.getJSONObject("native")', 'override fun retainedAccountId(',
   'override fun prepareRevoked('], 'Native transaction boundary');
 assert.ok(native.indexOf('writeAtomic(journal, baseline.toString()') < native.indexOf('CouiAccountRetention.beginRemoval'),
   'Rollback journal must precede admission closure and history freeze');
-for (const forbidden of ['.apply()', 'Log.', 'println(']) assert.ok(!native.includes(forbidden));
+for (const forbidden of ['.apply()', 'println(']) assert.ok(!native.includes(forbidden));
+assert.match(native, /AndroidLegacySnapshotCodec\.snapshot\(left\) == AndroidLegacySnapshotCodec\.snapshot\(right\)/,
+  'Transaction equality compares complete strict JSON documents');
+const diagnostics = native.split('\n').filter(line => /Log\./.test(line));
+assert.equal(diagnostics.length, 2, 'Native diagnostics use exactly two reviewed fixed-code call sites');
+for (const line of diagnostics) {
+  assert.match(line, /if \(BuildConfig.DEBUG\) Log\.w\(STORAGE_DIAGNOSTICS_TAG, "BRIDGE_" \+ stage.name/);
+  assert.doesNotMatch(line, /message|stackTrace|printStackTrace|toString|snapshot|token|vin|uid/i);
+}
 contains(store, ['static Session updateSessionV2Durable(Context c, JSONObject j)', 'return updateSessionV2(c, j, true)',
   'if (!e.commit()) throw new IllegalStateException("NATIVE_SESSION_COMMIT")', '!sameRoutes(listed, routes(p))',
   'epoch != p.getLong(K_EPOCH, -1L)', 'vehicleEpoch != p.getLong(K_VEHICLE_EPOCH, -1L)'], 'Durable identity readback');

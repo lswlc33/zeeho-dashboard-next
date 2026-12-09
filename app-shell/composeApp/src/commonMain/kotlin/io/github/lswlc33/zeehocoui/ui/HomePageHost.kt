@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
@@ -12,6 +13,8 @@ import io.github.lswlc33.zeehocoui.ui.home.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Info
+import io.github.suqi8.coui.kmp.icon.extended.Location
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import kotlinx.serialization.json.*
@@ -39,6 +42,8 @@ internal fun HomePage(
     val readOnlyPreview = previewMode == CouiPreviewMode.FirstRun
     var control by remember { mutableStateOf<AppControlTicket?>(null) }
     var vehiclePicker by remember { mutableStateOf(false) }
+    var chargeSheet by remember(state.historyIdentity()) { mutableStateOf(false) }
+    var chargeRecords by remember(state.historyIdentity()) { mutableStateOf(false) }
     var primaryMetric by remember(readOnlyPreview) { mutableStateOf(if (readOnlyPreview) "range" else "voltage") }
     val previewStartedAt = remember(readOnlyPreview) { Clock.System.now().toEpochMilliseconds() }
     val displayUpdatedAt = if (readOnlyPreview) previewStartedAt else state.updatedAt.takeIf { it > 0 }
@@ -53,6 +58,24 @@ internal fun HomePage(
         if (!readOnlyPreview) task.run { repository.refresh() }
     }
     val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
+    val historyHost = LocalHistoryHostPort.current
+    val parkingIdentity = state.historyIdentity()
+    val parkingSession = !readOnlyPreview && state.mapVisible && LocalWindowInfo.current.isWindowFocused
+    val parking = parkingPositionForDisplay(parkingSession, home)
+    val parkingAddress = rememberParkingAddress(state, parking, historyHost, parkingSession)
+    val locationText = if (!parkingSession) "" else
+        parking?.let { point -> parkingAddress.ifBlank {
+            stringResource(Res.string.home_dashboard_location_coordinates, parkingCoordinate(point.longitude), parkingCoordinate(point.latitude))
+        } } ?: serverAddressForDisplay(true, state.status).orEmpty()
+    val locationMeta = parking?.let { position -> listOfNotNull(
+        position.reportedAt?.let { stringResource(Res.string.home_dashboard_location_reported_at, it.substringAfterLast(' ')) },
+        position.altitudeMeters?.let { stringResource(Res.string.home_dashboard_location_altitude, reading(it)) },
+    ).joinToString(" · ").takeIf { it.isNotBlank() } }
+    val parkingPreview: (@Composable BoxScope.() -> Unit)? = if (parking != null && parkingIdentity != null && historyHost != null) ({
+        historyHost.MapSurface(HistoryMapRequest(parkingIdentity, visible = true, latitude = parking.latitude,
+            longitude = parking.longitude, interactive = false, zoom = 18.0), Modifier.fillMaxSize())
+        Icon(COUIIcons.Location, null, Modifier.size(26.dp).align(Alignment.Center), tint = COUITheme.colorScheme.primary)
+    }) else null
     val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj()
     val ride = state.responses["ride_home"]?.takeIf { it.ok }?.obj()
     val rideToday = formatHomeLocalDateTime(Clock.System.now().toEpochMilliseconds(), "yyyy-MM-dd")
@@ -122,8 +145,7 @@ internal fun HomePage(
         frontTire = tire(1), rearTire = tire(2), charging = charging,
         locationTitle = stringResource(Res.string.home_dashboard_location),
         footer = updatedClock?.let { stringResource(Res.string.home_dashboard_updated_at, it) },
-        // Privacy helper returns before reading the raw address when hidden.
-        locationText = serverAddressForDisplay(!readOnlyPreview && state.mapVisible, state.status).orEmpty(),
+        locationText = locationText, locationMeta = locationMeta,
     )
     fun request(action: String) {
         if (readOnlyPreview || busy) return
@@ -147,7 +169,7 @@ internal fun HomePage(
         onLocation = if (readOnlyPreview) null else ({ if (state.mapVisible) onOpen(AppRoute.BigMap) else task.run { repository.setMapVisible(true) } }),
         onToggleLocation = if (readOnlyPreview) null else ({ task.run { repository.setMapVisible(!state.mapVisible) } }),
         onRide = if (readOnlyPreview) null else ({ onOpen(AppRoute.Ride) }),
-        onCharging = if (readOnlyPreview) null else ({ onOpen(AppRoute.Charge) }),
+        onCharging = if (readOnlyPreview) null else ({ chargeRecords = false; chargeSheet = true }),
         onTire = if (readOnlyPreview) null else ({ onOpen(AppRoute.Tire) }),
     )
     HomeSharedPage(
@@ -166,6 +188,7 @@ internal fun HomePage(
         refreshing = pulling && !readOnlyPreview, onRefresh = pull.takeUnless { readOnlyPreview },
         overlays = {
             overlays()
+            HomeChargePanels(repository, state, chargeSheet && !readOnlyPreview, initialRecords = chargeRecords) { chargeSheet = false }
             CouiBottomSheet(show = vehiclePicker && !readOnlyPreview, title = stringResource(Res.string.ios_vehicles), onDismiss = { vehiclePicker = false }) {
                 VehiclePickerContent(state, busy, onSelect = { vehicle ->
                     vehiclePicker = false; control = null
@@ -195,7 +218,15 @@ internal fun HomePage(
             EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),
                 actionText = stringResource(Res.string.ios_refresh), onActionClick = { task.run { repository.refresh() } },
                 modifier = Modifier.fillMaxWidth().height(220.dp).padding(horizontal = 16.dp))
-        } else HomeDashboardSections(dashboard, dashboardActions)
+        } else HomeDashboardSections(dashboard, dashboardActions, mapPreview = parkingPreview, heroArt = {
+            io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.VehicleArtwork(
+                state.historyIdentity(), Modifier.fillMaxSize(),
+            ) { fallback -> HomeOriginalVehicleArtwork(fallback, contentDescription = dashboard.vehicleName) }
+        }, platform = HomeDashboardPlatformSlots(afterDuo = {
+            if (!readOnlyPreview && !vehicleModel.charging && state.vehicle != null) item(key = "last_charge") {
+                HomeRecentChargeCard(repository, state, onOpenHistory = { chargeRecords = true; chargeSheet = true })
+            }
+        }))
         item(key = "vehicle_control_result") {
             state.control?.takeIf { !readOnlyPreview && it.phase in setOf("ACKNOWLEDGED", "FAILED", "OUTCOME_UNKNOWN") }?.let { result ->
                 RowsCard { item { BasicComponent(title = stringResource(when {

@@ -45,7 +45,11 @@ public fun SharedProfileHost(
         stringResource(Res.string.bsh_duration_hours_minutes, 7, 6),
     )
     SharedProfilePage(
-        model = preview ?: profileModelFromResponses(state, label),
+        model = preview ?: profileModelFromResponses(
+            state, label,
+            credentialPresent = account?.token?.isNotBlank() == true,
+            credentialPresentLabel = stringResource(Res.string.profile_truth_credential_present),
+        ),
         notices = { if (preview != null) HomeDashboardPreviewNotice(stringResource(Res.string.home_dashboard_preview_notice)) },
         batteryValues = { if (preview != null) ProfileFirstRunBatteryPair() else ProfileUnknownBatteryPair() },
         onOpen = onOpen,

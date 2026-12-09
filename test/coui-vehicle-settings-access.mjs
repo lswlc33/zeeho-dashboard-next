@@ -33,9 +33,10 @@ export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts
     const file = path.join(sharedSettingsDir, name);
     assert.ok(existsSync(file), 'Missing shared production settings source ' + file);
     return file;
-  }));
+  }), path.join(sharedSettingsDir, '../platform/VehicleSettingsPlatformPort.kt'));
   const extraClasspath = ['kotlinx-serialization-core-jvm', 'kotlinx-serialization-json-jvm']
     .map(artifact => cachedJar('org.jetbrains.kotlinx', artifact, '1.12.0'));
+  extraClasspath.push(cachedJar('org.jetbrains.kotlinx', 'kotlinx-coroutines-core-jvm'));
   const resourceTexts = [...sources.map(file => readFileSync(file, 'utf8')), ...extraResourceTexts];
   const names = [...new Set(resourceTexts.flatMap(text => [...text.matchAll(/R\.string\.(\w+)/g)].map(match => match[1])))].sort();
   const quote = value => JSON.stringify(value);
@@ -47,7 +48,12 @@ export function vehicleSettingsProductionFixture({ sourceDir, extraResourceTexts
     '// Only immutable NativeStore.Session shape is stubbed; guard and state logic are production.\n' +
     'internal object NativeStore { data class Session(val accountId: String, val token: String, val uid: String, val vin: String, val name: String, ' +
     'val vehicleAccountId: String, val vehicleToken: String, val vehicleUid: String, val epoch: Long, val vehicleEpoch: Long) }\n';
-  return { sources, extraClasspath, generated: { 'OfflineResources.kt': resources, 'OfflineNativeBoundary.kt': nativeBoundary }, javaSources: jsonStubs };
+  // Compose composition-local construction is the only UI boundary; platform models and session API stay production.
+  const composeBoundary = 'package androidx.compose.runtime\n' +
+    'class ProvidableCompositionLocal<T>(val defaultFactory: () -> T)\n' +
+    'fun <T> staticCompositionLocalOf(defaultFactory: () -> T) = ProvidableCompositionLocal(defaultFactory)\n';
+  return { sources, extraClasspath, generated: { 'OfflineResources.kt': resources, 'OfflineNativeBoundary.kt': nativeBoundary,
+    'OfflineCompositionLocal.kt': composeBoundary }, javaSources: jsonStubs };
 }
 
 export function compileVehicleSettingsContract({ sourceDir } = {}) {

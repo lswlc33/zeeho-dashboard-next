@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sys_panel_message_failed">消息加载失败，请检查网络后重试。</string>
+    <string name="sys_panel_message_retry">点击重试。</string>
+    <string name="sys_panel_message_repeated">服务器重复返回同一页，请刷新重试。</string>
+    <string name="sys_panel_message_end">已加载全部消息。</string>
+    <string name="sys_panel_export_title">导出应用日志</string>
+    <string name="sys_panel_export_body">导出前会脱敏日志，但内容仍可能含个人信息。分享前请检查文件。</string>
+    <string name="sys_panel_preview_sample">示例小组件预览</string>
+    <string name="sys_panel_preview_snapshot">当前缓存的小组件快照</string>
+    <string name="sys_panel_preview_at">快照时间：%1$s</string>
+    <string name="sys_panel_unavailable_vehicle">不可用车辆（%1$s）</string>
+    <string name="sys_panel_reset_instance">恢复此小组件实例默认设置</string>
+    <string name="sys_panel_log_detail">日志详情</string>
+    <string name="sys_panel_log_pretty">格式化 JSON</string>
+    <string name="sys_panel_log_headers">请求头</string>
+    <string name="sys_panel_log_status">HTTP 状态：%1$s</string>
+    <string name="sys_panel_log_code">代码：%1$s</string>
+    <string name="sys_panel_log_request_info">请求信息</string>
+    <string name="sys_panel_log_response_info">响应信息</string>
+    <string name="sys_panel_log_request_body">请求正文</string>
+    <string name="sys_panel_log_response_body">响应正文</string>
+    <string name="sys_panel_log_result">结果</string>
+    <string name="sys_panel_log_empty">响应正文为空。</string>
+    <string name="sys_panel_log_metadata_only">日志未保存响应正文。</string>
+    <string name="sys_panel_log_truncated">日志正文已截断。</string>
+    <string name="sys_panel_log_copy">复制</string>
+    <string name="sys_panel_restore_preview">%1$d 个账号 · %2$d 条采样 · %3$d 条充电 · %4$d 项设置 · %5$d 条骑行 · %6$d 张图片 · %7$d 项保留资料 · %8$d 条感应资料</string>
+    <string name="sys_panel_restore_account_only">这是仅含账号的备份，不会导入历史记录或设置。</string>
+    <string name="sys_panel_restore_full">确认前请核对导入数量和资料属主绑定。</string>
+</resources>

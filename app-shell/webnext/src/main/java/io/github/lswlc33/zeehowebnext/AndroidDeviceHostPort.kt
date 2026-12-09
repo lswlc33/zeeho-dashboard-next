@@ -49,7 +49,7 @@ public fun rememberAndroidDeviceHostPort(repository: AppRepository): DeviceHostP
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         documentWait?.complete(uri); documentWait = null
     }
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { host.permissionResult() }
     val activity = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
     SideEffect {
         host.permissions = { permissions.launch(it) }
@@ -82,7 +82,19 @@ private class AndroidDeviceHostPort(val context: Context, val repository: AppRep
     override fun open(identity: AppFeatureIdentity, route: String): DeviceHostSession =
         AndroidDeviceHostSession(this, identity, route).also { sessions.add(it) }
     fun updateForeground(value: Boolean) { if (foreground == value) return; foreground = value; sessions.toList().forEach { it.foreground(value) } }
-    fun remove(session: AndroidDeviceHostSession) { sessions.remove(session) }
+    private var gpsPermissionOwner: AndroidDeviceHostSession? = null
+    fun requestGpsPermission(session: AndroidDeviceHostSession): Boolean {
+        if (gpsPermissionOwner != null) return false
+        gpsPermissionOwner = session
+        try { permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
+        catch (failure: Exception) { gpsPermissionOwner = null; throw failure }
+        return true
+    }
+    fun permissionResult() {
+        val owner = gpsPermissionOwner; gpsPermissionOwner = null
+        owner?.gpsPermissionResult()
+    }
+    fun remove(session: AndroidDeviceHostSession) { sessions.remove(session); if (gpsPermissionOwner === session) gpsPermissionOwner = null }
     fun close() { sessions.toList().forEach { it.close() }; sessions.clear() }
 }
 
@@ -109,6 +121,7 @@ private class AndroidDeviceHostSession(
     @Volatile private var pairingAttempt = 0L
     private var gauge: CouiGaugeSession? = null
     private var rawGauge: JSONObject? = null
+    private var awaitingGpsPermission = false
     private var pairing: DevicePairingActor? = null
     private var external: ExternalDeviceController? = null
     private var externalJob: Job? = null
@@ -120,6 +133,8 @@ private class AndroidDeviceHostSession(
     @Volatile private var groupOwner = ""
     @Volatile private var groupInterface = ""
     private var peerName = ""
+    private var connectedPeer = ""
+    private var targetPeer = ""
     private var meterRouteKey = ""
     private var meterRevision = 0L
     private var packageFile: File? = null
@@ -184,18 +199,20 @@ private class AndroidDeviceHostSession(
         if (missing.isEmpty()) return true
         requireCurrent(); host.permissions(missing); return false
     }
-    private fun bluetooth(scan: Boolean): String? {
+    private fun bluetooth(scan: Boolean, prompt: Boolean = true): String? {
         requireCurrent()
         val names = if (scan) ExternalDeviceController.missingPermissions(app) else
             if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_CONNECT) else emptyArray()
-        if (!permission(names)) return "PERMISSION_REQUIRED"
+        if (prompt) {
+            if (!permission(names)) return "PERMISSION_REQUIRED"
+        } else if (names.any { app.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) return "PERMISSION_REQUIRED"
         val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter
-        if (adapter?.isEnabled != true) { host.activity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); return "BLUETOOTH_REQUIRED" }
+        if (adapter?.isEnabled != true) { if (prompt) host.activity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); return "BLUETOOTH_REQUIRED" }
         if (scan && Build.VERSION.SDK_INT < 31) {
             val manager = app.getSystemService(LocationManager::class.java)
             val enabled = if (Build.VERSION.SDK_INT >= 28) manager?.isLocationEnabled == true else
                 manager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true || manager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
-            if (!enabled) { host.activity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); return "LOCATION_REQUIRED" }
+            if (!enabled) { if (prompt) host.activity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); return "LOCATION_REQUIRED" }
         }
         return null
     }
@@ -205,7 +222,18 @@ private class AndroidDeviceHostSession(
         val p = command.params
         when (command.action) {
             DeviceHostAction.ControllerConnect -> {
-                requireCurrent(owned = true); bluetooth(true)?.let { return DeviceHostResult(it) }
+                requireCurrent(owned = true)
+                bluetooth(true, prompt = p["automatic"] != "true")?.let { code ->
+                    controller?.close(); controller = null
+                    val reason = when (code) {
+                        "PERMISSION_REQUIRED" -> "permission_required"
+                        "BLUETOOTH_REQUIRED" -> "bluetooth_disabled"
+                        else -> "location_disabled"
+                    }
+                    mutable.update { it.copy(controller = buildJsonObject { put("state", "error"); put("reason", reason) },
+                        controllerRevision = (++controllerRevision).toString()) }
+                    return DeviceHostResult(code)
+                }
                 if (state.value.controller.text("state") == "stale_session" || state.value.controller.text("reason") in setOf("stale_session", "auth_expired", "identity_unavailable")) { controller?.close(); controller = null }
                 if (controller == null) {
                     val frame = native(); val serial = generation.get()
@@ -244,6 +272,16 @@ private class AndroidDeviceHostSession(
                     }
                 }
             }
+            DeviceHostAction.ExternalPermissionSettings -> host.activity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}")))
+            DeviceHostAction.FirmwareCatalog -> {
+                val expected = when (model()) {
+                    "AE3", "AE3PRO", "AE3I", "AE3IPRO" -> "ae3"
+                    "AE5", "AE5I", "AE5IPRO" -> "ae5"
+                    else -> throw AppFailure("DEVICE_MODEL_UNSUPPORTED")
+                }
+                if (p["model"] != expected) throw AppFailure("STALE_RESULT")
+                host.activity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wintsa123.github.io/zeeho-3d-models/firmware/?model=$expected")))
+            }
             DeviceHostAction.ExternalStopScan -> external?.stopScan()
             DeviceHostAction.ExternalDisconnect -> external?.disconnect()
             DeviceHostAction.ExternalForget -> {
@@ -269,7 +307,13 @@ private class AndroidDeviceHostSession(
             }
             DeviceHostAction.GaugeGps -> {
                 val enabled = p["enabled"] == "true"
-                if (enabled && !permission(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))) return DeviceHostResult("PERMISSION_REQUIRED")
+                mutable.update { it.copy(gpsPermissionDenied = false) }
+                if (enabled && app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    awaitingGpsPermission = true
+                    if (!host.requestGpsPermission(this)) { awaitingGpsPermission = false; throw AppFailure("DEVICE_BUSY") }
+                    return DeviceHostResult()
+                }
+                awaitingGpsPermission = false
                 if (!prefs.edit().putBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, enabled).commit()) throw AppFailure("STORAGE_WRITE")
                 mutable.update { it.copy(useGpsAbove45 = readGaugePreferences(prefs).useGpsAbove45) }; updateGps()
             }
@@ -290,6 +334,15 @@ private class AndroidDeviceHostSession(
         return DeviceHostResult(acknowledged = true)
     }
 
+    fun gpsPermissionResult() {
+        if (!awaitingGpsPermission || !identityCurrent() || route != "gauge_settings") return
+        awaitingGpsPermission = false
+        val granted = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val saved = prefs.edit().putBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, granted).commit()
+        mutable.update { it.copy(useGpsAbove45 = readGaugePreferences(prefs).useGpsAbove45, gpsPermissionDenied = !granted || !saved) }
+        updateGps()
+    }
+
     private fun ensureExternal(): ExternalDeviceController {
         external?.let { return it }
         if (!identityCurrent()) throw AppFailure("STALE_RESULT")
@@ -298,7 +351,7 @@ private class AndroidDeviceHostSession(
         externalJob = scope.launch {
             controller.state.collect { value ->
                 if (identityCurrent()) {
-                    val valid = value.telemetryDevice != null && !value.stale && host.foreground
+                    val valid = value.telemetryDevice != null && host.foreground
                     val reading = value.reading.takeIf { valid }
                     mutable.update { it.copy(external = DeviceExternalSnapshot(
                         devices = value.devices.map { DeviceExternalDevice(it.id, it.name, DeviceExternalFamily.valueOf(it.family.name), it.rssi) },
@@ -308,7 +361,12 @@ private class AndroidDeviceHostSession(
                         permissionGranted = value.permissionGranted, bluetoothEnabled = value.bluetoothEnabled, locationEnabled = value.locationEnabled,
                         voltage = reading?.voltage, current = reading?.current, power = reading?.power,
                         deltaVoltage = reading?.deltaVoltage, temperature = reading?.temperature, chargeState = reading?.chargeState?.name.orEmpty(),
-                        error = value.error?.name.orEmpty())) }
+                        error = value.error?.name.orEmpty(),
+                        telemetryDevice = value.telemetryDevice?.let { DeviceExternalDevice(it.id, it.name, DeviceExternalFamily.valueOf(it.family.name)) },
+                        connection = value.connection.name, vehicleAvailable = value.vehicleAvailable, bluetoothSupported = value.bluetoothSupported,
+                        locationRequired = Build.VERSION.SDK_INT < 31, stale = value.stale,
+                        lastDataAtMs = value.lastDataAtMs, lastDataLabel = if (value.lastDataAtMs > 0) java.text.DateFormat.getDateTimeInstance(
+                            java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM).format(java.util.Date(value.lastDataAtMs)) else "")) }
                 }
             }
         }
@@ -363,7 +421,7 @@ private class AndroidDeviceHostSession(
             generation.incrementAndGet(); controller?.close(); controller = null; gauge?.close(); gauge = null
             pairing?.close(); pairing = null; rawGauge = null; stopGps(); meterTask?.cancel()
             synchronized(sockets) { sockets.toList().forEach { runCatching { it.close() } } }; sockets.clear()
-            p2p?.close(); p2p = null; peers = emptyList(); groupOwner = ""; groupInterface = ""
+            p2p?.close(); p2p = null; peers = emptyList(); groupOwner = ""; groupInterface = ""; connectedPeer = ""; targetPeer = ""; peerName = ""
             mutable.update { it.copy(controller = JsonObject(emptyMap()), controllerRevision = (++controllerRevision).toString(), gauge = JsonObject(emptyMap()), inductive = JsonObject(emptyMap())) }
             meter("peers" to JsonArray(emptyList()), "connected" to JsonPrimitive(false), "scanning" to JsonPrimitive(false), "connecting" to JsonPrimitive(false), "busy" to JsonPrimitive(false))
         }
@@ -402,7 +460,11 @@ private class AndroidDeviceHostSession(
                 if (!permission(arrayOf(VehicleP2pConnection.permission(app)))) return DeviceHostResult("PERMISSION_REQUIRED")
                 val connection = ensureP2p()
                 if (command.action == DeviceHostAction.MeterScan) { if (connection.isScanning) connection.stopScan() else connection.scan() }
-                else connection.connect(peers.firstOrNull { it.deviceAddress == p["id"] } ?: throw AppFailure("STALE_RESULT"))
+                else {
+                    val peer = peers.firstOrNull { it.deviceAddress == p["id"] } ?: throw AppFailure("STALE_RESULT")
+                    targetPeer = peer.deviceAddress.orEmpty()
+                    connection.connect(peer)
+                }
                 publishMeterLink()
             }
             DeviceHostAction.MeterStop -> { p2p?.stopScan(); if (p2p?.isConnecting == true) p2p?.stopConnect() else p2p?.disconnect(); publishMeterLink() }
@@ -426,7 +488,8 @@ private class AndroidDeviceHostSession(
             override fun onGroup(info: WifiP2pInfo, group: WifiP2pGroup?) {
                 if (!guarded(serial)) return
                 groupOwner = if (group != null) info.groupOwnerAddress?.hostAddress.orEmpty() else ""
-                groupInterface = group?.`interface`.orEmpty(); peerName = group?.owner?.deviceName.orEmpty(); publishMeterLink()
+                groupInterface = group?.`interface`.orEmpty(); peerName = group?.owner?.deviceName.orEmpty()
+                connectedPeer = group?.owner?.deviceAddress.orEmpty(); publishMeterLink()
             }
         }).also { p2p = it; it.refreshGroup() }
     }
@@ -438,7 +501,13 @@ private class AndroidDeviceHostSession(
             meterRouteKey = target; meterRevision++
             meter("revision" to JsonPrimitive(meterRevision.toString()), "version" to JsonNull, "actualSpeed" to JsonNull, "cardCount" to JsonNull, "opacity" to JsonNull, "key" to JsonNull, "audioVersion" to JsonNull)
         }
-        meter("peers" to JsonArray(peers.map { buildJsonObject { put("id", it.deviceAddress); put("name", it.deviceName.orEmpty()) } }),
+        meter("peers" to JsonArray(peers.map { peer -> buildJsonObject {
+            put("id", peer.deviceAddress); put("name", peer.deviceName.orEmpty())
+            put("connected", groupOwner.isNotBlank() && peer.deviceAddress.equals(connectedPeer, ignoreCase = true))
+            put("connecting", p2p?.isConnecting == true && peer.deviceAddress.equals(targetPeer, ignoreCase = true))
+            put("selected", peer.deviceAddress.equals(targetPeer, ignoreCase = true))
+            put("preferred", MeterCarP2p.isCarName(peer.deviceName))
+        } }),
             "scanning" to JsonPrimitive(p2p?.isScanning == true), "connecting" to JsonPrimitive(p2p?.isConnecting == true),
             "connected" to JsonPrimitive(groupOwner.isNotBlank() || hotspot != null), "groupOwner" to JsonPrimitive(groupOwner), "peerName" to JsonPrimitive(peerName))
     }

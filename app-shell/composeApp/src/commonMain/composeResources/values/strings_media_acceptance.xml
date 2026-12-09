@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_cl_settings">Settings</string>
+    <string name="media_cl_rate_help">60 FPS uses the higher bitrate only after the instrument confirms support; otherwise output stays at 25 FPS.</string>
+    <string name="media_cl_keys_group">Handlebar key bindings</string>
+    <string name="media_cl_keys_exit">Hold BACK</string>
+    <string name="media_cl_keys_exit_fixed">Exit CarLife · fixed action</string>
+    <string name="media_cl_key_up">Up</string>
+    <string name="media_cl_key_down">Down</string>
+    <string name="media_cl_key_set">SET</string>
+    <string name="media_cl_key_back">Tap BACK</string>
+    <string name="media_cl_key_star_tap">Tap *</string>
+    <string name="media_cl_key_star_double">Double-tap *</string>
+    <string name="media_cl_key_star_hold">Hold *</string>
+    <string name="media_cl_action_none">No action</string>
+    <string name="media_cl_action_up">Move up</string>
+    <string name="media_cl_action_down">Move down</string>
+    <string name="media_cl_action_select">Select</string>
+    <string name="media_cl_action_back">Back</string>
+    <string name="media_cl_action_home">Home</string>
+    <string name="media_cl_action_play_pause">Play / pause</string>
+    <string name="media_cl_action_voice">Voice assistant</string>
+    <string name="media_cl_action_previous">Previous track</string>
+    <string name="media_cl_action_next">Next track</string>
+</resources>
