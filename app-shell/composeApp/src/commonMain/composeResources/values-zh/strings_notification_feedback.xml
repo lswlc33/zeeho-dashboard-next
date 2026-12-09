@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nh_loading">正在读取通知历史…</string>
+    <string name="nh_no_title">未设置标题的通知</string>
+    <string name="nh_text">正文</string>
+    <string name="nh_expanded_title">展开标题</string>
+    <string name="nh_expanded">展开正文</string>
+    <string name="nh_summary">摘要</string>
+    <string name="nh_subtext">附加说明</string>
+    <string name="nh_time">时间：%1$s</string>
+    <string name="nh_type">类型：%1$s</string>
+    <string name="nh_id">通知 ID：%1$s</string>
+    <string name="nh_submitted">已发布</string>
+    <string name="nh_failed">发布失败</string>
+    <string name="nh_status_unknown">此记录未保存提交结果</string>
+    <string name="nh_updates">显示 %1$s 次状态更新中的最新内容 · 首次提交于 %2$s</string>
+    <string name="nh_legacy_count">已合并 %1$s 条旧版重复状态记录</string>
+    <string name="nh_legacy_missing">旧版本未保存这条通知的正文，无法恢复。</string>
+    <string name="nh_no_body">这条通知未设置正文。</string>
+    <string name="nh_not_captured">这次尝试没有采集到已构建的通知内容。</string>
+    <string name="nh_updates_compact">已更新 %1$s 次</string>
+</resources>

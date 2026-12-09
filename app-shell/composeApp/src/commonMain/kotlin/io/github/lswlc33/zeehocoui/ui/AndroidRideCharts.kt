@@ -1,10 +1,15 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -12,14 +17,27 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 
 /** One real millisecond axis for both traces and a timestamp-synchronized touch readout. */
 @Composable
@@ -80,32 +98,139 @@ internal fun AndroidRideDualChart(title: String, first: List<AndroidRidePoint>, 
     }
 }
 
+/** Calendar labels are keys, never positions or timestamps in a guessed time zone. */
+internal fun androidRideMonthBars(values: List<Pair<String, Double?>>): List<Pair<String, Double?>> =
+    values.filter { (month, _) -> month.length == 7 && androidRideDate(month + "-01") == month + "-01" }
+        .distinctBy { it.first }.sortedBy { it.first }
+        .map { (month, value) -> month to value?.takeIf { it.isFinite() && it >= 0.0 } }
+
+/** Native CouiHistoryPage's 1/2/5/10 step selection, with finite UI bounds. */
+internal fun androidRideMonthBarTop(peak: Double): Double {
+    if (!peak.isFinite() || peak <= 0.0) return 1.0
+    val rough = peak / 3.0
+    if (rough <= 0.0) return peak
+    val power = 10.0.pow(floor(log10(rough)))
+    val step = listOf(1.0, 2.0, 5.0, 10.0).firstOrNull { it * power >= rough }?.times(power)
+        ?.takeIf { it.isFinite() && it > 0.0 } ?: return peak
+    return (ceil(peak / step) * step).takeIf { it.isFinite() && it >= peak } ?: peak
+}
+
 @Composable
-internal fun AndroidRideDistribution(values: List<Pair<String, Double?>>, unit: String, onPick: ((String) -> Unit)? = null) {
-    val primary = COUITheme.colorScheme.primary; val secondary = COUITheme.colorScheme.labelSecondary; val grid = COUITheme.colorScheme.divider
-    var width by remember { mutableFloatStateOf(1f) }
-    val finite = values.mapNotNull { it.second?.takeIf(Double::isFinite) }
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (finite.isEmpty()) Text(stringResource(Res.string.ride_parity_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
-        else {
-            Text(androidRideNumber(finite.max()) + " " + unit, style = COUITheme.textStyles.bodyS, color = secondary)
-            Canvas(Modifier.fillMaxWidth().height(140.dp).onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
-                .semantics { contentDescription = values.joinToString("; ") { it.first + ": " + androidRideNumber(it.second) + " " + unit } }
-                .pointerInput(values, onPick) { detectTapGestures { offset ->
-                    if (onPick != null && values.isNotEmpty()) values.getOrNull((offset.x / width * values.size).toInt().coerceIn(0, values.lastIndex))?.let { onPick(it.first) }
-                } }) {
-                val max = finite.max().coerceAtLeast(1.0); val step = size.width / values.size.coerceAtLeast(1)
-                repeat(3) { index -> val y = size.height * index / 2; drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()) }
-                values.forEachIndexed { index, (_, value) -> if (value?.isFinite() == true && value >= 0) {
-                    val height = (value / max * (size.height - 4.dp.toPx())).toFloat(); val x = (index + 0.5f) * step
-                    if (value > 0) drawLine(primary, Offset(x, size.height), Offset(x, size.height - height), (step * 0.6f).coerceAtLeast(1f), StrokeCap.Round)
-                    else drawCircle(primary, 1.5.dp.toPx(), Offset(x, size.height - 1.5.dp.toPx()))
-                } }
+internal fun AndroidRideDistribution(
+    values: List<Pair<String, Double?>>,
+    unit: String,
+    modifier: Modifier = Modifier,
+    onPick: ((String) -> Unit)? = null,
+) {
+    val bars = remember(values) { androidRideMonthBars(values) }
+    var selectedMonth by remember(values) { mutableStateOf(bars.lastOrNull()?.first) }
+    val primary = COUITheme.colorScheme.primary
+    val secondary = COUITheme.colorScheme.labelSecondary
+    val grid = COUITheme.colorScheme.divider
+    val noReport = stringResource(Res.string.ride_chart_not_reported)
+    val showValue = stringResource(Res.string.ride_chart_show_value)
+    val openMonth = stringResource(Res.string.ride_chart_open_month)
+    val top = androidRideMonthBarTop(bars.mapNotNull { it.second }.maxOrNull() ?: 0.0)
+    val ticks = listOf(top, top * (2.0 / 3.0), top / 3.0, 0.0)
+    val monthLabels = bars.map { (month, _) ->
+        stringResource(Res.string.android_ride_month_label, month.take(4).toInt(), month.takeLast(2).toInt())
+    }
+    val readings = bars.mapIndexed { index, (_, value) ->
+        stringResource(Res.string.ride_chart_month_readout, monthLabels[index],
+            value?.let { androidRideNumber(it) + " " + unit } ?: noReport)
+    }
+    val selectedIndex = bars.indexOfFirst { it.first == selectedMonth }.takeIf { it >= 0 } ?: bars.lastIndex
+    val years = bars.groupBy { it.first.take(4) }
+    val haptic = rememberCouiHaptic()
+    Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (bars.isEmpty()) {
+            Text(stringResource(Res.string.ride_parity_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
+        } else {
+            Text(readings[selectedIndex], style = COUITheme.textStyles.headlineXS, color = primary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text(stringResource(Res.string.ride_chart_distance_axis, unit),
+                style = COUITheme.textStyles.bodyXS, color = secondary)
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AndroidRideMonthValueAxis(ticks, Modifier.height(140.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.fillMaxWidth().height(140.dp)) {
+                        Canvas(Modifier.matchParentSize()) {
+                            ticks.indices.forEach { index ->
+                                val y = size.height * index / ticks.lastIndex
+                                drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                            }
+                        }
+                        Row(Modifier.fillMaxSize()) {
+                            bars.forEachIndexed { index, (month, value) ->
+                                val active = month == bars[selectedIndex].first
+                                Box(
+                                    Modifier.weight(1f).fillMaxHeight()
+                                        .semantics {
+                                            contentDescription = readings[index]
+                                            selected = active
+                                        }
+                                        // One gesture owner suppresses click after a recognized long press.
+                                        .combinedClickable(
+                                            role = Role.Button,
+                                            onClickLabel = if (onPick == null) showValue else openMonth,
+                                            onLongClickLabel = showValue,
+                                            onClick = { selectedMonth = month; onPick?.invoke(month) },
+                                            onLongClick = { selectedMonth = month; haptic(CouiHapticEffect.Switch) },
+                                        ),
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    if (value == null) {
+                                        Text("—", style = COUITheme.textStyles.bodyXS, color = secondary,
+                                            modifier = Modifier.clearAndSetSemantics { })
+                                    } else {
+                                        val fraction = (value / top).toFloat().coerceIn(0f, 1f)
+                                            .coerceAtLeast(if (value > 0.0) 0.02f else 0f)
+                                        val barHeight = if (value == 0.0) Modifier.height(2.dp) else Modifier.fillMaxHeight(fraction)
+                                        Box(Modifier.fillMaxWidth(0.74f).then(barHeight)
+                                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                            .background(primary.copy(alpha = if (active) 1f else 0.68f)))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        bars.forEachIndexed { index, (month, _) ->
+                            Text(month.takeLast(2).toInt().toString(), Modifier.weight(1f).clearAndSetSemantics { },
+                                style = COUITheme.textStyles.bodyXS, textAlign = TextAlign.Center,
+                                color = if (index == selectedIndex) primary else secondary, maxLines = 1)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        years.forEach { (year, entries) ->
+                            Text(year, Modifier.weight(entries.size.toFloat()), style = COUITheme.textStyles.bodyXS,
+                                color = secondary, textAlign = TextAlign.Center, maxLines = 1)
+                        }
+                    }
+                }
             }
-            Row(Modifier.fillMaxWidth()) { values.forEach { (label, _) -> Text(label.takeLast(2), Modifier.weight(1f), style = COUITheme.textStyles.bodyXS, color = secondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center) } }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(values.firstOrNull()?.first?.take(4).orEmpty(), style = COUITheme.textStyles.bodyXS, color = secondary)
-                Text(values.lastOrNull()?.first?.take(4).orEmpty(), style = COUITheme.textStyles.bodyXS, color = secondary)
+            Text(stringResource(if (onPick == null) Res.string.ride_chart_read_hint else Res.string.ride_chart_month_hint),
+                style = COUITheme.textStyles.bodyXS, color = secondary)
+        }
+    }
+}
+
+/** Tick centres share the plot's exact y positions, independently of font scale. */
+@Composable
+private fun AndroidRideMonthValueAxis(ticks: List<Double>, modifier: Modifier = Modifier) {
+    Layout(content = {
+        ticks.forEach { tick ->
+            Text(androidRideNumber(tick), style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelTertiary, maxLines = 1, softWrap = false)
+        }
+    }, modifier = modifier) { children, constraints ->
+        val labels = children.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val width = labels.maxOfOrNull { it.width } ?: 0
+        val height = constraints.maxHeight
+        layout(width, height) {
+            labels.forEachIndexed { index, label ->
+                val y = (height * index.toFloat() / ticks.lastIndex.coerceAtLeast(1)).toInt()
+                label.placeRelative(width - label.width, y - label.height / 2)
             }
         }
     }

@@ -37,11 +37,11 @@ public fun AndroidSystemPage(route: String, state: AppState, onBack: () -> Unit,
             route !in host.capabilities -> CouiPage(title = stringResource(Res.string.sys_title), modifier = modifier, onBack = onBack) {
                 item { AndroidSystemCard { item { BasicComponent(summary = stringResource(Res.string.sys_no_platform)) } } }
             }
-            route == "background" -> AndroidBackgroundPage(state, onBack, modifier)
+            route == "background" -> BackgroundProtectionPage(state, onBack, onOpen, modifier)
             route == "notifications" -> AndroidNotificationsPage(state, onBack, onOpen, modifier)
             route == "notification_history" -> AndroidNotificationHistoryPage(state, onBack, modifier)
             route == "widgets" -> AndroidSystemWidgetsPage(state, onBack, modifier)
-            else -> AndroidSystemUtilityPage(route, state, onBack, modifier)
+            else -> AndroidSystemUtilityPage(route, state, onBack, modifier, onOpen)
         }
     }
 }
@@ -135,85 +135,6 @@ internal fun AndroidSystemCard(content: CardListGroupScope.() -> Unit) {
 }
 
 @Composable
-private fun AndroidBackgroundPage(state: AppState, onBack: () -> Unit, modifier: Modifier) {
-    val feedback = rememberAndroidSystemFeedback()
-    val session = rememberAndroidSystemSession("background", state, feedback.snackbar)
-    val data = session.data
-    val root = data.systemObject("root")
-    var confirmation by remember { mutableStateOf("") }
-    var recentsHelp by remember { mutableStateOf(false) }
-    val ready = session.loaded && !session.busy
-    CouiPage(title = stringResource(Res.string.asp_cbs_background_title), modifier = modifier, onBack = onBack,
-        snackbarHostState = feedback.snackbar, onRefresh = { session.refresh() }, overlays = {
-            CouiOverlayDialog(show = recentsHelp, title = stringResource(Res.string.asp_cbg_recents),
-                summary = stringResource(Res.string.asp_cbg_recents_body), onDismissRequest = { recentsHelp = false }) {
-                DialogButtonBar(negative = null, positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) { recentsHelp = false })
-            }
-            CouiOverlayDialog(show = confirmation.isNotEmpty(), title = stringResource(if (confirmation == "root.request") Res.string.asp_crp_confirm else Res.string.sys_background_confirm),
-                summary = stringResource(when (confirmation) { "root.request" -> Res.string.asp_crp_confirm_body; "overlay.set" -> Res.string.asp_cbg_overlay_hint; else -> Res.string.sys_background_body }),
-                onDismissRequest = { confirmation = "" }) {
-                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { confirmation = "" },
-                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) {
-                        val action = confirmation; confirmation = ""
-                        session.run(action, systemArgs("enabled" to JsonPrimitive(true)))
-                    })
-            }
-        }) {
-        item("background_main") {
-            AndroidSystemCard {
-                item { SwitchPreference(title = stringResource(Res.string.asp_cs_background_enabled), summary = stringResource(Res.string.asp_cs_background_hint),
-                    checked = data.systemFlag("background"), enabled = ready, onCheckedChange = { if (it) confirmation = "background.set" else session.run("background.set", systemArgs("enabled" to JsonPrimitive(false))) }) }
-                item { BasicComponent(title = stringResource(Res.string.asp_cs_service_state), summary = stringResource(if (data.systemFlag("running")) Res.string.sys_active else Res.string.sys_inactive)) }
-                item { BasicComponent(title = stringResource(Res.string.asp_periodic_job), summary = systemFlagText(data.systemFlag("scheduled"))) }
-                item { BasicComponent(title = stringResource(Res.string.asp_monitor_scope_title), summary = stringResource(Res.string.sys_scope,
-                    data.systemLong("currentVehicles").toInt(), data.systemLong("retainedAccounts").toInt(), data.systemLong("retainedVehicles").toInt())) }
-                item { BasicComponent(title = stringResource(Res.string.asp_monitor_queue_title), summary = stringResource(Res.string.sys_queue,
-                    data.systemLong("runningCount").toInt(), data.systemLong("queued").toInt(), data.systemLong("retrying").toInt(), data.systemLong("auth").toInt())) }
-                item { BasicComponent(title = stringResource(Res.string.asp_monitor_success_title), summary = systemTime(data.systemLong("lastSuccess"))) }
-                item { BasicComponent(title = stringResource(Res.string.asp_monitor_retry_title), summary = systemTime(data.systemLong("nextRetry"))) }
-                item { BasicComponent(title = stringResource(Res.string.asp_cs_refresh), enabled = ready, onClick = { session.run("background.refresh") }) }
-            }
-        }
-        item("background_protection") {
-            PreferenceCategory(title = stringResource(Res.string.asp_cbg_protection))
-            AndroidSystemCard {
-                item { SwitchPreference(title = stringResource(Res.string.asp_cbg_overlay), summary = stringResource(Res.string.asp_cbg_overlay_hint),
-                    checked = data.systemFlag("overlay"), enabled = ready, onCheckedChange = { if (it) confirmation = "overlay.set" else session.run("overlay.set", systemArgs("enabled" to JsonPrimitive(false))) }) }
-                item { BasicComponent(title = stringResource(Res.string.asp_cbg_overlay_state), summary = systemFlagText(data.systemFlag("overlayAttached"))) }
-                item { ArrowPreference(title = stringResource(Res.string.asp_cbg_overlay_permission), summary = systemFlagText(data.systemFlag("overlayGranted")), onClick = { session.run("settings.overlay") }) }
-                item { ArrowPreference(title = stringResource(Res.string.asp_cbg_tile_add), summary = stringResource(Res.string.asp_cbg_tile_hint), onClick = { session.run("tile.add") }) }
-            }
-            PreferenceCategory(title = stringResource(Res.string.asp_cbg_root))
-            AndroidSystemCard {
-                item { BasicComponent(title = stringResource(Res.string.asp_crp_permission), summary = systemFlagText(root.systemFlag("rootGranted"))) }
-                item { BasicComponent(title = stringResource(Res.string.asp_crp_supervisor), summary = systemFlagText(root.systemFlag("running"))) }
-                item { BasicComponent(title = stringResource(Res.string.asp_crp_business), summary = systemFlagText(root.systemFlag("active"))) }
-                item { ArrowPreference(title = stringResource(Res.string.asp_crp_request), summary = stringResource(Res.string.asp_crp_automatic), enabled = ready, onClick = { confirmation = "root.request" }) }
-            }
-        }
-        item("runtime_details") {
-            PreferenceCategory(title = stringResource(Res.string.asp_cs_runtime_details))
-            AndroidSystemCard {
-                item { BasicComponent(title = stringResource(Res.string.asp_cbg_heartbeat), summary = systemTime(data.systemLong("heartbeat"))) }
-                item { BasicComponent(title = stringResource(Res.string.asp_cs_last_poll), summary = systemTime(data.systemLong("lastPoll"))) }
-                item { BasicComponent(title = stringResource(Res.string.asp_cs_updated_at), summary = systemTime(data.systemLong("updatedAt"))) }
-                item { BasicComponent(title = stringResource(Res.string.asp_cs_widget_bound), summary = systemFlagText(data.systemFlag("widgetBound"))) }
-            }
-        }
-        item("system_settings") {
-            PreferenceCategory(title = stringResource(Res.string.asp_cbg_system))
-            AndroidSystemCard {
-                item { ArrowPreference(title = stringResource(Res.string.asp_cs_battery_optimization), summary = systemFlagText(data.systemFlag("batteryIgnoring")), onClick = { session.run("settings.battery") }) }
-                item { ArrowPreference(title = stringResource(Res.string.asp_cs_exact_alarm), summary = systemFlagText(data.systemFlag("exactAlarm")), onClick = { session.run("settings.alarm") }) }
-                item { ArrowPreference(title = stringResource(Res.string.asp_cbg_autostart), summary = stringResource(Res.string.asp_cbg_autostart_hint), onClick = { session.run("settings.autostart") }) }
-                item { ArrowPreference(title = stringResource(Res.string.asp_cbg_recents), summary = stringResource(Res.string.asp_cbg_recents_hint), onClick = { recentsHelp = true }) }
-                item { ArrowPreference(title = stringResource(Res.string.asp_cs_system_settings), onClick = { session.run("settings.app") }) }
-            }
-        }
-    }
-}
-
-@Composable
 private fun AndroidNotificationsPage(state: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier) {
     val feedback = rememberAndroidSystemFeedback()
     val session = rememberAndroidSystemSession("notifications", state, feedback.snackbar)
@@ -256,21 +177,6 @@ private val androidNotificationGroups = listOf(
     AndroidNotificationGroup("capture", Res.string.asp_cs_notify_capture, Res.string.asp_cs_notify_capture_desc),
     AndroidNotificationGroup("action", Res.string.asp_cs_notify_action, Res.string.asp_cs_notify_action_desc),
 )
-
-@Composable
-private fun AndroidNotificationHistoryPage(state: AppState, onBack: () -> Unit, modifier: Modifier) {
-    val feedback = rememberAndroidSystemFeedback()
-    val session = rememberAndroidSystemSession("notification_history", state, feedback.snackbar)
-    CouiPage(title = stringResource(Res.string.asp_cs_notify_history), modifier = modifier, onBack = onBack, snackbarHostState = feedback.snackbar, onRefresh = { session.refresh() }) {
-        val rows = session.data.systemRows("rows")
-        if (rows.isEmpty()) item { AndroidSystemCard { item { BasicComponent(summary = stringResource(Res.string.asp_cs_notify_history_empty)) } } }
-        rows.forEachIndexed { index, row -> item("history_" + index) {
-            AndroidSystemCard { item { BasicComponent(title = row.systemText("title"), summary = listOf(
-                systemTime(row.systemLong("at")), row.systemText("kind"), row.systemText("text"), row.systemText("reason")
-            ).filter(String::isNotBlank).joinToString("\n")) } }
-        } }
-    }
-}
 
 @Composable
 private fun AndroidSystemRecoveryPage(state: AppState, onBack: () -> Unit, modifier: Modifier) {

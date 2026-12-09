@@ -35,7 +35,6 @@ private data class ParkingNavigationTarget(val identity: AppFeatureIdentity, val
 internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val host = LocalHistoryHostPort.current
     val repository = LocalAndroidRideRepository.current
-    val task = rememberUiTask()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val identity = source.historyIdentity()
@@ -65,8 +64,12 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
     fun navigate(point: HistoryMapPoint?, address: String) {
         if (visibleSession && identity != null && point != null) navigation = ParkingNavigationTarget(identity, point, address)
     }
-    LaunchedEffect(repository, identity, source.mapVisible) {
-        if (repository != null && identity != null && source.mapVisible) task.run { repository.callFeature(identity, "vehicle_home", emptyMap()) }
+    LaunchedEffect(repository, identity, visibleSession) {
+        if (!visibleSession || repository == null || identity == null) return@LaunchedEffect
+        pollParkingPosition(
+            isCurrent = { window.isWindowFocused && repository.state.value.mapVisible && repository.featureIdentityCurrent(identity) },
+            refresh = { repository.refreshParkingPosition(identity) },
+        )
     }
     val description = stringResource(Res.string.parking_map_description)
     val backdrop = rememberPageBackdrop()
@@ -88,14 +91,9 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                         if (index != HistoryMapMode.Vehicle.ordinal && (device.point == null || Clock.System.now().toEpochMilliseconds() - deviceAt >= 5 * 60_000L)) requestLocate()
                     }, modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { if (repository != null) scope.launch {
-                    try {
-                        repository.setMapVisible(!source.mapVisible)
-                        if (repository.state.value.mapVisible && mode != HistoryMapMode.Vehicle && device.point == null) locate++
-                    } catch (_: Exception) { unavailable() }
-                } else unavailable() }, modifier = Modifier.size(36.dp), material = false) {
-                    Icon(if (source.mapVisible) COUIIcons.Hide else COUIIcons.Show,
-                        stringResource(if (source.mapVisible) Res.string.parking_hide else Res.string.parking_show))
+                IconButton(onClick = { layers = true }, enabled = visibleSession, modifier = Modifier.size(36.dp), material = false,
+                    backgroundColor = androidx.compose.ui.graphics.Color.Transparent) {
+                    Icon(COUIIcons.Layers, stringResource(Res.string.parking_layers))
                 }
             }
         },
@@ -118,6 +116,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                         if (identity != null && host != null) host.MapSurface(
                             HistoryMapRequest(identity, visible = true, latitude = car?.latitude, longitude = car?.longitude,
                                 recenter = recenter, locate = locate, satellite = satellite, mode = mode, zoom = 16.0,
+                                preserveViewportOnPositionUpdate = true,
                                 onLocation = { readout ->
                                     val currentSession = window.isWindowFocused && source.mapVisible &&
                                         (repository == null || repository.featureIdentityCurrent(identity))
@@ -126,21 +125,10 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                                         Clock.System.now().toEpochMilliseconds() else 0L
                                 }, viewportAction = viewportAction, viewportActionId = viewportActionId), Modifier.fillMaxSize())
                         else Text(stringResource(Res.string.ride_parity_map_unavailable), Modifier.align(Alignment.Center), style = COUITheme.textStyles.bodyM)
-                        Card(Modifier.align(Alignment.TopEnd).padding(8.dp), cornerRadius = 20.dp, insideMargin = PaddingValues(2.dp)) {
-                            Row {
-                                IconButton(onClick = { layers = true }, modifier = Modifier.size(36.dp)) {
-                                    Icon(COUIIcons.Layers, stringResource(Res.string.parking_layers))
-                                }
-                                IconButton(onClick = { if (repository != null) task.run { repository.refresh() } else unavailable() },
-                                    modifier = Modifier.size(36.dp), enabled = !task.busy && !source.busy) {
-                                    Icon(COUIIcons.Refresh, stringResource(Res.string.parking_refresh))
-                                }
-                            }
-                        }
                     }
                     Column(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OperationNotice(task.error.ifBlank { source.error })
+                        OperationNotice(source.error)
                         if (mode != HistoryMapMode.Vehicle && (device.locating || device.error != null)) {
                             ParkingLocateNotice(device, onRetry = { requestLocate() }, onSettings = { if (host?.openLocationSettings() != true) unavailable() })
                         } else if (car == null && mode != HistoryMapMode.Me) {

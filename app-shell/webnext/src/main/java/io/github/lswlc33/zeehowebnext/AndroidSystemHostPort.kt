@@ -143,6 +143,10 @@ public class AndroidSystemHostPort(
                 val summary = MonitorSummary.read(app)
                 json(JSONObject().put("background", NativeStore.backgroundEnabled(app))
                     .put("running", MonitorService.isRunning()).put("foreground", MonitorService.isForeground())
+                    .put("configured", NativeStore.monitorConfigured(app))
+                    .put("notificationsAllowed", Notify.allowed(app))
+                    .put("serviceNotificationsAllowed", Notify.allowed(app, Notify.CH_SERVICE))
+                    .put("observedAt", System.currentTimeMillis())
                     .put("scheduled", MonitorScheduler.isScheduled(app)).put("overlay", overlay.enabled)
                     .put("overlayGranted", overlay.granted).put("overlayAttached", overlay.attached)
                     .put("overlayState", overlay.state).put("root", JSONObject(RootSupervisor.status(app)))
@@ -158,7 +162,8 @@ public class AndroidSystemHostPort(
             }
             "notifications" -> json(JSONObject().put("allowed", Notify.allowed(app)).put("groups",
                 JSONObject().also { groups -> NativeStore.notifyGroupIds().forEach { groups.put(it, NativeStore.notifyOn(app, it)) } }))
-            "notification_history" -> json(JSONObject().put("rows", JSONArray(NotifyLog.read(app))))
+            "notification_history" -> json(JSONObject().put("rows", JSONArray(NotifyLog.readForHistory(app,
+                *repository.state.value.accounts.map { it.token }.toTypedArray()))))
             "widgets" -> synchronized(NativeStore.LOCK) {
                 val rows = JSONArray()
                 (listOf(0) + NativeStore.widgetIds(app).toList()).forEach { id ->
@@ -537,11 +542,21 @@ public class AndroidSystemHostPort(
             if (!current(identity) || !NativeStore.sameAccount(app, captured) || !NativeStore.sameVehicle(app, captured)) {
                 reply.discard("stale_identity"); error("SYSTEM_STALE_IDENTITY")
             }
-            return JSONObject().put("ok", reply.ok).put("data", reply.data ?: JSONObject.NULL)
+            return JSONObject().put("ok", reply.ok && !reply.auth).put("auth", reply.auth).put("data", reply.data ?: JSONObject.NULL)
         }
-        return json(JSONObject().put("count", call { api.signinCount() }).put("tasks", call { api.integralTasks(captured.uid) })
-            .put("integral", call { api.integralTotal(captured.uid) })
-            .put("claimed", NativeStore.prizeOn(app, captured.accountId, AutoTaskRunner.beijingDay(System.currentTimeMillis()))))
+        val count = call { api.signinCount() }
+        val tasks = call { api.integralTasks(captured.uid) }
+        val integral = call { api.integralTotal(captured.uid) }
+        val day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+        val sign = count.optJSONObject("data").takeIf { count.optBoolean("ok") }
+        val days = ApiClient.nonNegativeInt(sign, "count")
+        val status = ApiClient.nonNegativeInt(sign, "signStatus").takeIf { it in 0..9 }
+        val remaining = if (days > 0 && days % 30 != 0) 30 - days % 30 else 30
+        val estimate = if (days >= 0 && status != null) day.plusDays((remaining - if (status == 1) 0 else 1).toLong()).toString() else ""
+        val claimed = NativeStore.prizeOn(app, captured.accountId, day.toString())
+        checkNative(identity, captured)
+        return json(JSONObject().put("count", count).put("tasks", tasks).put("integral", integral)
+            .put("claimed", claimed).put("blindExpectedDate", estimate).put("readAt", System.currentTimeMillis()))
     }
 
     private suspend fun taskAction(action: String, identity: SystemHostIdentity, args: JsonObject): JsonObject {

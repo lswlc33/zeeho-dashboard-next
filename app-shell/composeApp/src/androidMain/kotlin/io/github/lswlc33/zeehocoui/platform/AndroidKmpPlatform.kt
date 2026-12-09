@@ -617,7 +617,7 @@ public class AndroidKmpRuntime(
     public val platform = AndroidAppPlatform()
     public val transport = KtorAppTransport(
         HttpClient(OkHttp) { expectSuccess = false; followRedirects = false }, platform, generatedProtocolCredentials())
-    public val repository = AppRepository(secureStore, platform, transport)
+    public val repository = AppRepository(secureStore, platform, transport, snapshotDispatcher = Dispatchers.Default)
     public val files = AndroidPlatformFileExchange(activity)
     private val nativeSurfaces = AndroidPlatformSystemSurfaces(activity)
     public val surfaces = SystemSurfacesController(repository, nativeSurfaces, platform, generatedProtocolCredentials())

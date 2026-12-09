@@ -34,49 +34,59 @@ internal fun AndroidSystemTasksPage(state: AppState, onBack: () -> Unit, onOpen:
     val repository = session.port.repository
     val scope = rememberCoroutineScope()
     val native = "tasks_native" in session.port.capabilities
-    var cloud by remember { mutableStateOf(JsonObject(emptyMap())) }
+    var cloud by remember(session) { mutableStateOf(JsonObject(emptyMap())) }
     var busy by remember { mutableStateOf(false) }
-    var confirmation by remember { mutableStateOf("") }
+    var confirmation by remember(session) { mutableStateOf("") }
     var taskCode by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var ticket by remember { mutableStateOf<AppFeatureWriteTicket?>(null) }
-    var notes by remember { mutableStateOf(emptyList<String>()) }
-    val identity = repository?.captureFeatureIdentity()
+    var notes by remember(session) { mutableStateOf(emptyList<Pair<String, String>>()) }
+    val identity = AppFeatureIdentity(state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch)
+    fun log(lines: List<String>) {
+        if (repository?.featureIdentityCurrent(identity) != true) return
+        val time = formatHomeLocalDateTime(kotlin.time.Clock.System.now().toEpochMilliseconds(), "HH:mm:ss")
+        notes = (notes + lines.map { time to it }).takeLast(300)
+    }
     suspend fun loadCloud() {
         val repo = repository ?: return
-        val captured = identity ?: return
+        val captured = identity
         if (state.account == null) return
         val replies = listOf("signin_count", "integral_tasks", "integral_total").map { repo.callFeature(captured, it) }
         if (repo.featureIdentityCurrent(captured)) cloud = buildJsonObject {
             listOf("count", "tasks", "integral").forEachIndexed { index, key -> put(key, buildJsonObject {
-                put("ok", replies[index].ok); put("data", replies[index].data ?: JsonNull)
+                put("ok", replies[index].ok && !replies[index].auth); put("auth", replies[index].auth); put("data", replies[index].data ?: JsonNull)
             }) }
         }
     }
     fun refresh() {
-        if (native) session.refresh()
-        else scope.launch { session.protect { loadCloud() } }
+        if (busy || session.busy) return
+        scope.launch {
+            busy = true
+            try { session.protect { if (native) session.load() else loadCloud() } }
+            finally { busy = false }
+        }
     }
     LaunchedEffect(repository, state.accountEpoch, state.vehicleEpoch) { if (!native) session.protect { loadCloud() } }
     val pendingTicket = rememberUpdatedState(ticket)
     DisposableEffect(repository, identity) { onDispose { pendingTicket.value?.let { repository?.cancelFeatureWrite(it.id) } } }
     val data = if (native) session.data else cloud
-    val count = data.systemObject("count").takeIf { it.systemFlag("ok") }?.systemObject("data") ?: JsonObject(emptyMap())
-    val signed = count.systemText("signStatus").toIntOrNull() == 1
+    val snapshot = profileTaskSnapshot(data)
+    val signed = snapshot.signStatus == 1
+    LaunchedEffect(session, data) { if (data.isNotEmpty()) log(listOf(getString(Res.string.profile_feedback_task_read))) }
     val unknown = stringResource(Res.string.asp_cat_task_unknown)
     val defaultPost = stringResource(Res.string.asp_cat_task_default_post)
-    val tasks = data.systemObject("tasks").takeIf { it.systemFlag("ok") }?.systemObject("data")?.systemRows("ps0003_01_002_VOList").orEmpty()
-    val ready = state.account != null && !session.busy && !busy
+    val ready = state.account != null && repository?.featureIdentityCurrent(identity) == true && !session.busy && !busy && (if (native) session.loaded else cloud.isNotEmpty())
+    val (pulling, pullRefresh) = rememberCouiPullRefresh(busy || session.busy) { refresh() }
     fun cancel() { ticket?.let { repository?.cancelFeatureWrite(it.id) }; ticket = null; confirmation = "" }
     fun ask(action: String) {
         if (!ready) return
         if (native) confirmation = action
-        else if (action == "task.sign" && repository != null && identity != null) scope.launch {
+        else if (action == "task.sign" && repository != null) scope.launch {
             session.protect { ticket = repository.prepareFeatureWrite(identity, "signin"); confirmation = action }
         }
     }
     CouiPage(title = stringResource(Res.string.asp_cat_task_title), onBack = onBack, modifier = modifier,
-        snackbarHostState = feedback.snackbar, onRefresh = { refresh() }, actions = {
+        snackbarHostState = feedback.snackbar, refreshing = pulling, onRefresh = pullRefresh, actions = {
             if ("automation" in session.port.capabilities) IconButton(onClick = { onOpen("automation") }) { Icon(COUIIcons.Settings, stringResource(Res.string.asp_me_bg_tasks)) }
             if ("notifications" in session.port.capabilities) IconButton(onClick = { onOpen("notifications") }) { Icon(COUIIcons.Messages, stringResource(Res.string.asp_me_bg_notify)) }
         }, overlays = {
@@ -90,10 +100,11 @@ internal fun AndroidSystemTasksPage(state: AppState, onBack: () -> Unit, onOpen:
                     hint = defaultPost, maxCount = 2000, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
             }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { cancel() },
-                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) {
+                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm), enabled = ready) {
+                        if (!ready) return@DialogButtonBarAction
                         val action = confirmation; confirmation = ""
                         if (native) session.run(action, systemArgs("content" to JsonPrimitive(content.ifBlank { defaultPost }), "code" to JsonPrimitive(taskCode))) { result ->
-                            notes = (result["notes"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                            log((result["notes"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull })
                         } else {
                             val pending = ticket; ticket = null
                             if (pending != null && repository != null) scope.launch {
@@ -109,7 +120,7 @@ internal fun AndroidSystemTasksPage(state: AppState, onBack: () -> Unit, onOpen:
             ChipTabRow(tabs = state.accounts.map { it.name.ifBlank { it.confirmedName }.ifBlank { stringResource(Res.string.asp_cu_account) } },
                 selectedTabIndex = state.accounts.indexOfFirst { it.id == state.currentAccountId }.coerceAtLeast(0),
                 onTabSelected = { index -> state.accounts.getOrNull(index)?.let { account -> scope.launch { session.protect { repository?.selectAccount(account.id) } } } },
-                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
+                enabled = !busy && !session.busy, modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
         }
         item("signin") { Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -117,12 +128,13 @@ internal fun AndroidSystemTasksPage(state: AppState, onBack: () -> Unit, onOpen:
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(Res.string.asp_cat_task_sign_status), style = COUITheme.textStyles.headlineS)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (count.isEmpty()) unknown else stringResource(if (signed) Res.string.sys_task_complete else Res.string.sys_task_pending),
+                        Text(if (state.account == null) stringResource(Res.string.asp_cat_task_none_short) else if (snapshot.signStatus == null) unknown
+                            else stringResource(if (signed) Res.string.profile_feedback_signed else Res.string.profile_feedback_unsigned),
                             style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(stringResource(Res.string.asp_cat_task_continue, count.systemText("count").ifBlank { unknown }), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                    Text(stringResource(Res.string.asp_cat_task_integral, data.systemObject("integral").systemObject("data").systemText("totalIntegral").ifBlank { unknown }),
+                    Text(stringResource(Res.string.asp_cat_task_continue, snapshot.days?.toString() ?: "—"), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    Text(stringResource(Res.string.asp_cat_task_integral, snapshot.points),
                         style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                 }
                 LoadingButton(text = stringResource(Res.string.asp_ctp_sign), onClick = { ask("task.sign") }, isLoading = busy || session.busy, enabled = ready && !signed,
@@ -132,28 +144,63 @@ internal fun AndroidSystemTasksPage(state: AppState, onBack: () -> Unit, onOpen:
         } }
         item("blindbox") {
             PreferenceCategory(title = stringResource(Res.string.asp_cat_task_blind_title))
-            AndroidSystemCard {
-                item { BasicComponent(title = if (data.systemFlag("claimed")) stringResource(Res.string.sys_task_complete) else stringResource(Res.string.asp_cat_task_blind_unknown),
-                    summary = stringResource(Res.string.asp_cat_task_blind_unknown_hint)) }
-                if (native) item { BasicComponent(title = stringResource(Res.string.sys_task_claim), enabled = ready && !data.systemFlag("claimed"), onClick = { ask("task.claim") }) }
+            val title = when (snapshot.blind) {
+                ProfileBlindState.Unknown -> stringResource(Res.string.asp_cat_task_blind_unknown)
+                ProfileBlindState.Claimed -> stringResource(Res.string.profile_feedback_blind_claimed)
+                ProfileBlindState.Ready -> stringResource(Res.string.profile_feedback_blind_ready)
+                ProfileBlindState.Waiting -> stringResource(Res.string.profile_feedback_blind_remaining, snapshot.remaining ?: 30)
             }
+            val summary = when (snapshot.blind) {
+                ProfileBlindState.Unknown -> stringResource(Res.string.asp_cat_task_blind_unknown_hint)
+                ProfileBlindState.Claimed -> stringResource(Res.string.profile_feedback_blind_claimed_hint)
+                ProfileBlindState.Ready -> stringResource(Res.string.profile_feedback_blind_ready_hint)
+                ProfileBlindState.Waiting -> data.systemText("blindExpectedDate").takeIf(String::isNotBlank)?.let {
+                    stringResource(Res.string.profile_feedback_blind_estimate, snapshot.days ?: 0, it)
+                } ?: stringResource(Res.string.profile_feedback_blind_waiting_hint)
+            }
+            AndroidSystemCard { item { BasicComponent(title = title, summary = summary, endActions = {
+                if (native && snapshot.blind == ProfileBlindState.Ready) LoadingButton(text = stringResource(Res.string.sys_task_claim),
+                    onClick = { ask("task.claim") }, enabled = ready, isLoading = session.busy,
+                    colors = ButtonDefaults.textButtonColorsPrimary(), minWidth = ButtonDefaults.MinWidthSmall,
+                    minHeight = ButtonDefaults.MinHeightSmall, insideMargin = ButtonDefaults.InsideMarginSmall, textStyle = ButtonDefaults.textStyleSmall())
+            }) } }
         }
-        item("tasks_heading") { PreferenceCategory(title = stringResource(Res.string.asp_cat_task_list)) }
-        if (tasks.isEmpty()) item("tasks_empty") { EmptyState(title = stringResource(Res.string.asp_cat_task_empty), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
-        tasks.forEachIndexed { index, task -> item("task_" + index) {
-            val code = task.systemText("code")
-            val complete = task.systemText("completeFlag") == "0"
-            AndroidSystemCard { item { BasicComponent(title = task.systemText("name").ifBlank { task.systemText("taskName") }.ifBlank { code },
-                summary = listOf(task.systemText("description"), stringResource(if (complete) Res.string.sys_task_complete else Res.string.sys_task_pending)).filter(String::isNotBlank).joinToString(" · "),
-                enabled = native && ready && !complete && code in setOf("1023", "1024", "1026"),
-                onClick = { taskCode = code; ask("task.single") }) } }
+        if (snapshot.groups.all { it.isEmpty() }) item("tasks_empty") {
+            PreferenceCategory(title = stringResource(Res.string.asp_cat_task_list))
+            EmptyState(title = stringResource(Res.string.asp_cat_task_empty), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        }
+        val headings = listOf(Res.string.profile_feedback_active, Res.string.profile_feedback_active_done,
+            Res.string.profile_feedback_passive, Res.string.profile_feedback_passive_done)
+        snapshot.groups.forEachIndexed { groupIndex, rows -> if (rows.isNotEmpty()) item("tasks_$groupIndex") {
+            PreferenceCategory(title = stringResource(headings[groupIndex]))
+            AndroidSystemCard { rows.forEachIndexed { index, task -> item(key = index) {
+                val stateText = stringResource(if (task.complete) Res.string.sys_task_complete else Res.string.sys_task_pending)
+                val points = stringResource(Res.string.profile_feedback_points, task.points)
+                BasicComponent(title = task.name,
+                    titleColor = BasicComponentDefaults.titleColor(color = if (task.complete) COUITheme.colorScheme.labelTertiary else COUITheme.colorScheme.labelPrimary),
+                    summaryColor = BasicComponentDefaults.summaryColor(color = if (task.complete) COUITheme.colorScheme.labelTertiary else COUITheme.colorScheme.labelSecondary),
+                    summary = listOf(stateText, points, task.remarks).filter(String::isNotBlank).joinToString(" · "),
+                    endActions = {
+                        if (native && task.actionable && !task.complete) LoadingButton(text = stringResource(Res.string.profile_feedback_task_run),
+                            onClick = { taskCode = task.code; ask("task.single") }, enabled = ready, isLoading = session.busy && taskCode == task.code,
+                            colors = ButtonDefaults.textButtonColorsPrimary(), minWidth = ButtonDefaults.MinWidthSmall,
+                            minHeight = ButtonDefaults.MinHeightSmall, insideMargin = ButtonDefaults.InsideMarginSmall, textStyle = ButtonDefaults.textStyleSmall())
+                    })
+            } } }
         } }
         item("log") {
             if (native) LoadingButton(text = stringResource(Res.string.asp_cat_task_quick), onClick = { ask("task.quick") }, isLoading = session.busy, enabled = ready,
                 colors = ButtonDefaults.textButtonColorsPrimary(), materialBackdrop = false, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp))
             PreferenceCategory(title = stringResource(Res.string.asp_cat_task_log_title))
-            AndroidSystemCard { if (notes.isEmpty()) item { BasicComponent(summary = stringResource(Res.string.asp_cat_task_log_empty)) }
-                else notes.forEachIndexed { index, note -> item(key = index) { BasicComponent(summary = note) } } }
+            AndroidSystemCard {
+                if (notes.isEmpty()) item { BasicComponent(summary = stringResource(Res.string.asp_cat_task_log_empty)) }
+                else {
+                    notes.takeLast(60).asReversed().forEachIndexed { index, (time, note) -> item(key = index) {
+                        BasicComponent(title = note, endActions = { Text(time, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelTertiary) })
+                    } }
+                    item { BasicComponent(title = stringResource(Res.string.profile_feedback_log_clear), enabled = ready, onClick = { notes = emptyList() }) }
+                }
+            }
         }
     }
 }

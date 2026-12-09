@@ -199,22 +199,21 @@ internal fun SharedCommonTopBarSheets(
 }
 
 @Composable
-private fun SharedCommonTopBarAppSettingsSheet(
+internal fun SharedCommonTopBarAppSettingsSheet(
     show: Boolean,
     repository: AppRepository,
     state: AppState,
     onDismiss: () -> Unit,
     onOpen: (String) -> Unit,
-    onUnsupported: ((String) -> Unit)?,
-    onCopyToken: ((String) -> Unit)?,
-    nativeEntries: @Composable (onOpen: (String) -> Unit) -> Unit,
+    onUnsupported: ((String) -> Unit)? = null,
+    onCopyToken: ((String) -> Unit)? = null,
+    nativeEntries: @Composable (onOpen: (String) -> Unit) -> Unit = {},
+    onDismissFinished: (() -> Unit)? = null,
 ) {
     val task = rememberUiTask()
     val scope = rememberCoroutineScope()
     val feedback = LocalCouiAppFeedback.current
-    val host = io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort.current
     val clipboard = LocalClipboardManager.current
-    var exportLogs by remember { mutableStateOf(false) }
     val unavailable = stringResource(Res.string.secondary_unavailable)
     var detailAccountId by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<String?>(null) }
@@ -225,6 +224,9 @@ private fun SharedCommonTopBarAppSettingsSheet(
         else if (feedback != null) scope.launch { feedback.showSnackbar(unavailable) }
     }
     LaunchedEffect(state.accountEpoch) { detailAccountId = null; pendingDelete = null }
+    LaunchedEffect(show) {
+        if (!show) { detailAccountId = null; pendingDelete = null }
+    }
     CouiBottomSheet(
         show = show,
         title = stringResource(Res.string.secondary_home_topbar_settings),
@@ -232,6 +234,7 @@ private fun SharedCommonTopBarAppSettingsSheet(
         onDismissFinished = {
             val route = pendingRoute
             pendingRoute = null
+            onDismissFinished?.invoke()
             if (route != null) onOpen(route)
         },
     ) {
@@ -267,8 +270,6 @@ private fun SharedCommonTopBarAppSettingsSheet(
             CardListGroup {
                 item { VehicleDisplayModePreference(state) }
                 item { ParkingMapProviderPreference { unsupported("map_provider") } }
-                item { ArrowPreference(title = stringResource(Res.string.ios_accounts), onClick = { pendingRoute = "account_management"; onDismiss() }) }
-                if ("logs" in host.capabilities) item { BasicComponent(title = stringResource(Res.string.asp_cu_export), enabled = !task.busy, onClick = { exportLogs = true }) }
                 item { ArrowPreference(
                     title = stringResource(Res.string.secondary_cm_title),
                     onClick = { pendingRoute = "recovery"; onDismiss() },
@@ -318,15 +319,6 @@ private fun SharedCommonTopBarAppSettingsSheet(
                 }
             }
         }
-    }
-    CouiOverlayDialog(show = show && exportLogs, title = stringResource(Res.string.sys_panel_export_title),
-        summary = stringResource(Res.string.sys_panel_export_body), onDismissRequest = { exportLogs = false }) {
-        DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.ios_cancel)) { exportLogs = false },
-            positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm), recommended = true, enabled = !task.busy) {
-                exportLogs = false
-                val identity = io.github.lswlc33.zeehocoui.platform.SystemHostIdentity.capture(state)
-                task.run { host.perform("logs.export", identity) }
-            })
     }
     CouiOverlayDialog(
         show = pendingDelete != null,

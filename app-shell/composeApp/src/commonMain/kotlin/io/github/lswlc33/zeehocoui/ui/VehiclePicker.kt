@@ -45,7 +45,7 @@ internal fun VehiclePickerContent(state: AppState, busy: Boolean, onSelect: (App
             }
         }
         LoadingButton(text = stringResource(Res.string.ios_refresh), isLoading = busy || state.vehicleListRefreshing,
-            loadingText = stringResource(Res.string.ios_working), enabled = state.account != null && !busy,
+            loadingText = stringResource(Res.string.ios_working), enabled = state.account != null && !busy && !state.vehicleListRefreshing,
             onClick = onRefresh, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
             colors = ButtonDefaults.textButtonColorsPrimary())
         state.vehicle?.let { vehicle ->

@@ -242,7 +242,8 @@ fun HomeDashboardLocationCard(
                 Text(model.locationTitle ?: stringResource(Res.string.home_dashboard_location), Modifier.weight(1f), style = COUITheme.textStyles.bodyM,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (privacyAction != null) privacyAction()
-                else if (actions.onToggleLocation != null) IconButton(onClick = actions.onToggleLocation, modifier = Modifier.size(24.dp)) {
+                else if (actions.onToggleLocation != null) IconButton(onClick = actions.onToggleLocation, modifier = Modifier.size(24.dp),
+                    material = false, backgroundColor = Color.Transparent) {
                     Icon(if (model.vehicle.locationVisible) COUIIcons.Hide else COUIIcons.Show,
                         stringResource(if (model.vehicle.locationVisible) Res.string.home_dashboard_hide_location else Res.string.home_dashboard_show_location),
                         Modifier.size(18.dp))

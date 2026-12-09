@@ -104,7 +104,7 @@ internal fun SharedAndroidRoutePage(
         root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen)
         root == "app_settings" ->
             AndroidSecondaryAppSettingsPage(repository, state, onBack, onOpen, onUnsupported = onUnsupported,
-                nativeEntries = { SharedNativeSettingsEntries(surfaces?.state?.value?.supported == true, openCarPlay != null, onOpen) })
+                nativeEntries = { openAfterDismiss -> SharedNativeSettingsEntries(surfaces?.state?.value?.supported == true, openCarPlay != null, openAfterDismiss) })
         root == "carplay" -> SettingsPage(repository, state, onBack, { onOpen("capabilities") },
             onWidgets = if (surfaces?.state?.value?.supported == true) ({ onOpen("system_surfaces") }) else null, openCarPlay = openCarPlay)
         root in setOf("appearance", "theme") -> AppearancePage(preferences, onThemeChange, onBack, onOpen = onOpen)

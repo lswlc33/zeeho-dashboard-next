@@ -1,8 +1,9 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.*
 import io.github.lswlc33.zeehocoui.platform.SystemHostIdentity
 import kotlinx.serialization.json.*
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.AppFeatureWriteTicket
@@ -32,7 +35,10 @@ import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import org.jetbrains.compose.resources.stringResource
 
 public val androidSystemFeatureRoutes: Set<String> = setOf("messages", "services")
@@ -108,7 +114,7 @@ private fun AndroidSystemMessageInbox(state: AppState, show: Boolean, onDismiss:
     var readJob by remember { mutableStateOf<Job?>(null) }
     var ticket by remember { mutableStateOf<AppFeatureWriteTicket?>(null) }
     var detail by remember { mutableStateOf<AndroidSystemMessage?>(null) }
-    val scroll = rememberScrollState()
+    val listState = rememberLazyListState()
     fun current(): Boolean = active.value && identity != null && repository?.featureIdentityCurrent(identity) == true
     fun mark(ids: Set<String>) {
         if (!current()) return
@@ -165,9 +171,14 @@ private fun AndroidSystemMessageInbox(state: AppState, show: Boolean, onDismiss:
         if (show) { localReads = emptySet(); loaded = false; hasMore = true; nextPage = 1; fingerprints = emptySet(); rows = emptyList(); load(true) }
         else { readJob?.cancel(); ticket?.let { repository?.cancelFeatureWrite(it.id) }; ticket = null; detail = null }
     }
-    LaunchedEffect(show, identity, scroll) {
-        if (show) snapshotFlow { loaded && hasMore && !busy && issue == null && scroll.maxValue != Int.MAX_VALUE && scroll.value >= scroll.maxValue }
-            .collect { bottom -> if (bottom) load(false) }
+    LaunchedEffect(show, identity, listState) {
+        if (show) snapshotFlow {
+            val layout = listState.layoutInfo
+            // Wait for newly appended rows to be measured before accepting another bottom event.
+            val expectedItems = rows.size.coerceAtLeast(1) + 2 // section, rows or empty state, footer
+            loaded && hasMore && !busy && issue == null && layout.totalItemsCount == expectedItems &&
+                layout.visibleItemsInfo.lastOrNull()?.key == "messages_footer" && !listState.canScrollForward
+        }.collect { bottom -> if (bottom) load(false) }
     }
     val pending = rememberUpdatedState(ticket)
     DisposableEffect(repository, identity) {
@@ -175,42 +186,67 @@ private fun AndroidSystemMessageInbox(state: AppState, show: Boolean, onDismiss:
     }
     val read = storedReads + localReads
     val unread = systemMessageUnread(serverUnread, rows, read, loaded && !hasMore && issue == null)
+    val cardColors = CardDefaults.defaultColors()
     CouiBottomSheet(show = show, title = stringResource(Res.string.asp_cmi_title), heightFraction = 0.82f,
-        subtitle = unread?.let { stringResource(Res.string.asp_cmi_unread_total, it) } ?: stringResource(Res.string.asp_message_unread_unknown),
-        scrollContent = false, onDismiss = { if (detail != null) detail = null else close() }) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                IconButton(enabled = !busy && current() && state.account != null, onClick = {
-                    val repo = repository; val captured = identity
-                    if (repo != null && captured != null) { busy = true; scope.launch {
-                        try { ticket = repo.prepareFeatureWrite(captured, "msg_read_all") }
-                        catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { if (current()) issue = Res.string.sys_panel_message_failed }
-                        finally { busy = false }
-                    } }
-                }) { Icon(COUIIcons.Basic.Check, stringResource(Res.string.asp_cms_read_all), Modifier.size(24.dp)) }
-                IconButton(enabled = !busy, onClick = { load(true) }) {
-                    if (busy) CircularProgressIndicator(size = 24.dp)
-                    else Icon(COUIIcons.Refresh, stringResource(Res.string.asp_cms_refresh), Modifier.size(24.dp))
-                }
+        subtitle = unread?.let { stringResource(Res.string.asp_cmi_unread_total, it) },
+        scrollContent = false, onDismiss = { if (detail != null) detail = null else close() },
+        startAction = {
+            IconButton(enabled = !busy && current() && state.account != null, onClick = {
+                val repo = repository; val captured = identity
+                if (repo != null && captured != null) { busy = true; scope.launch {
+                    try { ticket = repo.prepareFeatureWrite(captured, "msg_read_all") }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { if (current()) issue = Res.string.sys_panel_message_failed }
+                    finally { busy = false }
+                } }
+            }) { Icon(COUIIcons.Basic.Check, stringResource(Res.string.asp_cms_read_all), Modifier.size(24.dp)) }
+        },
+        endAction = {
+            IconButton(enabled = !busy && current(), onClick = { load(true) }) {
+                if (busy) CircularProgressIndicator(size = 24.dp)
+                else Icon(COUIIcons.Refresh, stringResource(Res.string.asp_cms_refresh), Modifier.size(24.dp))
             }
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)) {
+        },
+    ) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+            item(key = "messages_header", contentType = "messages_header") {
                 PreferenceCategory(title = stringResource(Res.string.asp_cmi_vehicle_section))
-                if (rows.isEmpty()) Text(stringResource(if (loaded) Res.string.asp_home_msg_empty else Res.string.asp_home_msg_not_loaded),
+            }
+            if (rows.isEmpty()) item(key = "messages_empty", contentType = "messages_empty") {
+                Text(stringResource(if (loaded) Res.string.asp_home_msg_empty else Res.string.asp_home_msg_not_loaded),
                     style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(16.dp))
-                else AndroidSystemCard {
-                    rows.forEach { message -> item {
+            }
+            itemsIndexed(rows, key = { _, message ->
+                if (message.id.isNotBlank()) "message:id:" + message.id
+                else "message:content:" + message.title + "\n" + message.time + "\n" + message.body
+            }, contentType = { _, _ -> "message" }) { index, message ->
+                val top = if (index == 0) CardDefaults.CornerRadius else 0.dp
+                val bottom = if (index == rows.lastIndex) CardDefaults.CornerRadius else 0.dp
+                CompositionLocalProvider(LocalCardListPosition provides cardListPositionOf(index, rows.size),
+                    LocalContentColor provides cardColors.contentColor) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .semantics(mergeDescendants = false) { isTraversalGroup = true }
+                        .squircleSurface(color = cardColors.color, topStart = top, topEnd = top,
+                            bottomEnd = bottom, bottomStart = bottom, weight = COUIRoundCorner.Normal.Weight)) {
                         val pendingRead = message.unread && message.id !in read
                         BasicComponent(title = message.title.ifBlank { stringResource(Res.string.asp_home_msg_untitled) },
                             summary = listOf(stringResource(if (pendingRead) Res.string.asp_home_msg_unread_row else Res.string.asp_home_msg_read_row), message.time).filter(String::isNotBlank).joinToString(" · "),
                             startAction = { Icon(COUIIcons.Email, null, Modifier.size(24.dp), tint = if (pendingRead) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelTertiary) },
                             startBadge = pendingRead, endIcon = { Icon(COUIIcons.ChevronForward, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.labelTertiary) },
                             onClick = { if (current()) { mark(setOf(message.id)); detail = message } })
-                    } }
+                    }
                 }
-                issue?.let { error -> BasicComponent(title = stringResource(error), summary = stringResource(Res.string.sys_panel_message_retry), onClick = { load(true) }) }
-                if (issue == null && loaded && !hasMore) Text(stringResource(Res.string.sys_panel_message_end), style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(16.dp))
+            }
+            item(key = "messages_footer", contentType = "messages_footer") {
+                Column(Modifier.fillMaxWidth().padding(top = if (rows.isEmpty()) 0.dp else 16.dp)) {
+                    val error = issue
+                    when {
+                        error != null -> BasicComponent(title = stringResource(error), summary = stringResource(Res.string.sys_panel_message_retry), onClick = { load(true) })
+                        loaded && !hasMore -> Text(stringResource(Res.string.sys_panel_message_end), style = COUITheme.textStyles.bodyS,
+                            color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(16.dp))
+                        else -> Spacer(Modifier.height(1.dp))
+                    }
+                }
             }
         }
     }

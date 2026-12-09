@@ -10,7 +10,9 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -50,6 +52,88 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** All adjacent samples are retained; gaps and unknown speed keep the existing drawing semantics. */
+private class HistoryTrackDrawSegment(
+    val from: RideTrackSample,
+    val to: RideTrackSample,
+    val gradient: HistoryTrackGradient?,
+)
+
+/** A unit gradient is allocated once; only its reusable local matrix follows the viewport. */
+private class HistoryTrackGradient(edge: RideTrackSpeedEdge) {
+    private val stops = RideTrackPolicy.speedColorStops(edge)
+    // The native speed palette represents measured speed, independently of the app theme.
+    private val shader = android.graphics.LinearGradient(
+        0f, 0f, 1f, 0f,
+        IntArray(stops.size) { Color.hsv(stops[it].second, saturation = 0.48f, value = 0.94f).toArgb() },
+        FloatArray(stops.size) { stops[it].first },
+        android.graphics.Shader.TileMode.CLAMP,
+    )
+    private val matrix = android.graphics.Matrix()
+    private val values = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+    val brush = object : ShaderBrush() {
+        override fun createShader(size: androidx.compose.ui.geometry.Size): Shader = shader
+    }
+
+    fun place(from: Offset, to: Offset) {
+        val dx = to.x - from.x
+        val dy = to.y - from.y
+        // Maps the unit x-axis onto this exact projected segment, including reversed directions.
+        values[0] = dx; values[1] = -dy; values[2] = from.x
+        values[3] = dy; values[4] = dx; values[5] = from.y
+        matrix.setValues(values)
+        shader.setLocalMatrix(matrix)
+    }
+}
+
+@Composable
+private fun HistoryTrackRouteLayer(
+    track: RideTrack,
+    view: RideTrackViewport,
+    viewportSize: IntSize,
+    primary: Color,
+    secondary: Color,
+    isCurrent: () -> Boolean,
+    modifier: Modifier,
+) {
+    val segments = remember(track) {
+        buildList {
+            for (index in 1 until track.samples.size) {
+                val from = track.samples[index - 1]
+                val to = track.samples[index]
+                if (to.gapBefore) continue
+                val a = from.speedKmh
+                val b = to.speedKmh
+                add(HistoryTrackDrawSegment(from, to,
+                    if (a != null && b != null) HistoryTrackGradient(RideTrackSpeedEdge(a, b)) else null))
+            }
+        }
+    }
+    Canvas(modifier) {
+        if (!isCurrent()) return@Canvas
+        val scale = view.scale
+        val width = viewportSize.width / 2
+        val height = viewportSize.height / 2
+        val stroke = 3.dp.toPx()
+        fun project(sample: RideTrackSample) = Offset(
+            (width + (sample.x - view.x) * scale).toFloat(),
+            (height + (sample.y - view.y) * scale).toFloat(),
+        )
+        for (index in segments.indices) {
+            val segment = segments[index]
+            val from = project(segment.from)
+            val to = project(segment.to)
+            val gradient = segment.gradient
+            if (gradient != null && from != to) {
+                gradient.place(from, to)
+                drawLine(gradient.brush, from, to, strokeWidth = stroke, cap = StrokeCap.Round)
+            } else drawLine(primary, from, to, strokeWidth = stroke, cap = StrokeCap.Round)
+        }
+        track.samples.firstOrNull()?.let { drawCircle(primary, 5.dp.toPx(), project(it)) }
+        track.samples.lastOrNull()?.let { drawCircle(secondary, 5.dp.toPx(), project(it)) }
+    }
+}
 
 /** Reads the existing stores/calculator and map renderer. It never creates a CouiRepository or invokes a page. */
 class AndroidHistoryHostPort(context: Context, private val repository: AppRepository) : HistoryHostPort {
@@ -229,11 +313,25 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         }.getOrDefault(false)
     }
 
+    private val parkingAddresses = CouiParkingAddressResolver()
+
     override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? {
-        if (!current(identity) || !repository.state.value.mapVisible) return null
-        val result = CouiAmapRegeo.address(latitude, longitude)
-        currentCoroutineContext().ensureActive()
-        return result.takeIf { current(identity) && repository.state.value.mapVisible }
+        val caller = currentCoroutineContext()
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        caller.ensureActive()
+        if (!allowed()) return null
+        return parkingAddresses.resolve(identity, latitude, longitude, ::allowed,
+            primary = {
+                val result = CouiAmapRegeo.addressForSession(latitude, longitude, ::allowed)
+                if (BuildConfig.DEBUG) android.util.Log.d("COUI_MAP_ADDRESS", if (result.address != null) "AMAP_RESOLVED" else "AMAP_" + result.failure?.name.orEmpty())
+                result.address
+            },
+            fallback = {
+                val present = android.location.Geocoder.isPresent()
+                val result = parkingSystemAddress(context, latitude, longitude, ::allowed)
+                if (BuildConfig.DEBUG) android.util.Log.d("COUI_MAP_ADDRESS", if (result != null) "SYSTEM_RESOLVED" else if (!present) "SYSTEM_UNAVAILABLE" else "SYSTEM_NO_RESULT")
+                result
+            })
     }
 
     override fun navigate(identity: AppFeatureIdentity, latitude: Double, longitude: Double, address: String,
@@ -307,6 +405,8 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
             var locateError by remember { mutableStateOf<HistoryMapLocationError?>(null) }
             var handledLocate by remember { mutableIntStateOf(0) }
             var manualCamera by remember(request.mode) { mutableStateOf(false) }
+            var cameraPositionInitialized by remember(request.mode) { mutableStateOf(false) }
+            var locatedCamera by remember { mutableIntStateOf(0) }
             val scope = rememberCoroutineScope()
             val track = remember(request.track) {
                 var gapPending = false
@@ -324,6 +424,12 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
             val car = remember(request.latitude, request.longitude) {
                 val lat = request.latitude; val lon = request.longitude
                 if (lat != null && lon != null && historyMapValid(lat, lon)) HistoryMapPoint(lat, lon) else null
+            }
+            val hasCameraPosition = when (request.mode) {
+                HistoryMapMode.Me -> phone != null
+                HistoryMapMode.Both -> car != null || phone != null
+                HistoryMapMode.Vehicle -> car != null
+                null -> track.samples.isNotEmpty() || car != null
             }
             fun pointView(point: HistoryMapPoint, zoom: Double = request.zoom) =
                 RideTrackViewport(RideTrackPolicy.normX(point.longitude), RideTrackPolicy.normY(point.latitude), zoom.coerceIn(1.0, 20.0))
@@ -357,7 +463,10 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
                     val result = historyMapLocateOnce(context)
                     currentCoroutineContext().ensureActive()
                     if (isCurrent()) {
-                        if (result != null) { phone = result; manualCamera = false; if (request.mode == null) camera = pointView(result) }
+                        if (result != null) {
+                            phone = result; manualCamera = false
+                            if (latestRequest.value.mode == null) camera = pointView(result) else locatedCamera++
+                        }
                         else locateError = HistoryMapLocationError.Timeout
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -374,6 +483,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
                 if (!focusedSession) {
                     locateJob?.cancel(); locateJob = null
                     phone = null; camera = null; locating = false; locateError = null; manualCamera = false
+                    cameraPositionInitialized = false
                     if (identityCurrent()) latestRequest.value.onLocation?.invoke(HistoryMapLocationState())
                 } else if (isCurrent()) {
                     when (permissionResult) {
@@ -396,9 +506,21 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
             LaunchedEffect(phone, locating, permissionPending, locateError, focusedSession) {
                 if (isCurrent()) latestRequest.value.onLocation?.invoke(HistoryMapLocationState(phone, locating || permissionPending, locateError))
             }
-            LaunchedEffect(request.recenter) { manualCamera = false; if (size.width > 0 && size.height > 0 && isCurrent()) camera = fittedView() }
-            LaunchedEffect(track, size, request.mode, car, phone, request.zoom, focusedSession) {
-                if (!manualCamera && size.width > 0 && size.height > 0 && isCurrent()) camera = fittedView()
+            LaunchedEffect(request.recenter, request.mode, request.zoom, locatedCamera) {
+                manualCamera = false
+                if (size.width > 0 && size.height > 0 && isCurrent()) {
+                    camera = fittedView()
+                    cameraPositionInitialized = hasCameraPosition
+                }
+            }
+            LaunchedEffect(track, size, request.mode, car, phone, request.zoom, focusedSession, request.preserveViewportOnPositionUpdate, request.interactive) {
+                val followPositions = !request.preserveViewportOnPositionUpdate || !request.interactive
+                // A fallback world view must not consume the first valid position/size initialization.
+                if (!manualCamera && (followPositions || !cameraPositionInitialized) &&
+                    size.width > 0 && size.height > 0 && isCurrent()) {
+                    camera = fittedView()
+                    cameraPositionInitialized = hasCameraPosition
+                }
             }
             LaunchedEffect(request.viewportActionId) {
                 if (request.viewportActionId <= 0 || !isCurrent()) return@LaunchedEffect
@@ -411,6 +533,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
                     "recenter_me" -> phone?.let { pointView(it, kotlin.math.max(before.zoom, request.zoom)) } ?: before
                     else -> before
                 }
+                cameraPositionInitialized = cameraPositionInitialized || (hasCameraPosition && size.width > 0 && size.height > 0)
             }
             val bounds = remember(track) { RideTrackPolicy.bounds(track) }
             LaunchedEffect(request.playhead, request.followPlayhead) {
@@ -454,22 +577,12 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
                 val view = camera
                 if (view != null && isCurrent()) {
                     CouiRideTrackBasemap(view, size, isCurrent, Modifier.matchParentSize(), satellite = request.satellite, interactive = request.interactive)
+                    HistoryTrackRouteLayer(track, view, size, colors.primary, colors.labelSecondary, isCurrent, Modifier.matchParentSize())
+                    // Moving markers never rebuild the route's prepared speed segments or shaders.
                     Canvas(Modifier.matchParentSize()) {
                         if (!isCurrent()) return@Canvas
-                        fun point(x: Double, y: Double) = Offset((size.width / 2 + (x - view.x) * view.scale).toFloat(), (size.height / 2 + (y - view.y) * view.scale).toFloat())
-                        track.samples.zipWithNext().forEach { (a, b) -> if (!b.gapBefore) {
-                            val from = point(a.x, a.y); val to = point(b.x, b.y)
-                            val av = a.speedKmh; val bv = b.speedKmh
-                            if (av != null && bv != null && from != to) {
-                                // The native speed palette encodes a measured quantity, independently of the UI theme.
-                                val stops = RideTrackPolicy.speedColorStops(RideTrackSpeedEdge(av, bv)).map { (fraction, hue) ->
-                                    fraction to Color.hsv(hue, saturation = 0.48f, value = 0.94f)
-                                }.toTypedArray()
-                                drawLine(brush = Brush.linearGradient(*stops, start = from, end = to), start = from, end = to, strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-                            } else drawLine(color = colors.primary, start = from, end = to, strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
-                        } }
-                        track.samples.firstOrNull()?.let { drawCircle(colors.primary, 5.dp.toPx(), point(it.x, it.y)) }
-                        track.samples.lastOrNull()?.let { drawCircle(colors.labelSecondary, 5.dp.toPx(), point(it.x, it.y)) }
+                        val scale = view.scale
+                        fun point(x: Double, y: Double) = Offset((size.width / 2 + (x - view.x) * scale).toFloat(), (size.height / 2 + (y - view.y) * scale).toFloat())
                         if (request.interactive && track.samples.isEmpty() && request.mode != HistoryMapMode.Me) car?.let {
                             val p = point(RideTrackPolicy.normX(it.longitude), RideTrackPolicy.normY(it.latitude))
                             drawCircle(colors.card, 10.dp.toPx(), p); drawCircle(colors.primary, 7.dp.toPx(), p)

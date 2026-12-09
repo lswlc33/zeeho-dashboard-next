@@ -261,13 +261,16 @@ public final class RideService extends Service {
             if (selected.started) return START_NOT_STICKY;
             selected.started = true; selected.service = this; run = selected;
         }
+        Notification notification = null;
         try {
             if (!blePermission(this)) throw new SecurityException();
-            Notification notification = Notify.rideNotification(this, new JSONObject(selected.snapshot), selected.recordingId);
+            notification = Notify.rideNotification(this, new JSONObject(selected.snapshot), selected.recordingId);
             if (Build.VERSION.SDK_INT >= 29) startForeground(Notify.ID_RIDE, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
             else startForeground(Notify.ID_RIDE, notification);
             notificationActive = true;
+            Notify.foregroundResult(this, null, Notify.ID_RIDE, notification, true, "");
         } catch (Exception unavailable) {
+            Notify.foregroundResult(this, null, Notify.ID_RIDE, notification, false, unavailable.getClass().getSimpleName());
             requestEnd(selected, "error", "notification_start_failed"); return START_NOT_STICKY;
         }
         actor.post(this::initialize);
@@ -471,15 +474,19 @@ public final class RideService extends Service {
     }
     private boolean foregroundTypes(boolean location) {
         if (!owned() || !blePermission(this) || (location && !RideGps.permission(this))) return false;
+        Notification notification = null;
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
                 if (location) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
-                startForeground(Notify.ID_RIDE, Notify.rideNotification(this, new JSONObject(run.snapshot), run.recordingId), types);
+                notification = Notify.rideNotification(this, new JSONObject(run.snapshot), run.recordingId);
+                startForeground(Notify.ID_RIDE, notification, types);
+                Notify.foregroundResult(this, null, Notify.ID_RIDE, notification, true, "");
             }
             locationForeground = location;
             return true;
         } catch (Exception failed) {
+            Notify.foregroundResult(this, null, Notify.ID_RIDE, notification, false, failed.getClass().getSimpleName());
             if (location) locationForeground = false;
             return false;
         }

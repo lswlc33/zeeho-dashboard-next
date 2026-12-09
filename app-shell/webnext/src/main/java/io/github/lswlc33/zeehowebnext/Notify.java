@@ -182,7 +182,7 @@ final class Notify {
         if (when > 0) b.setWhen(when);
         // Do not add official message contents or text timestamps to diagnostic logs.
         return submitMonitor(c, scope, monitorMessageTag(ticket.accountKey, mid), MSG_ID, b.build(), "message",
-            c.getString(R.string.notify_message_title));
+            c.getString(R.string.notify_message_title), MonitorIdentity.session(ticket).token);
     }
 
     private static String monitorGroupFor(int id) {
@@ -200,7 +200,7 @@ final class Notify {
 
     /** Only called from a canonical commit with CARD_LOCK held. Disk log IO never runs in the gate. */
     private static boolean submitMonitor(Context c, AppLog.Scope scope, String tag, int id, Notification card,
-                                         String kind, String title) {
+                                         String kind, String title, String credential) {
         if (!NativeStore.notifyOn(c, monitorGroupFor(id))) return false;
         String reason = blockedReason(c, card.getChannelId());
         if (reason == null) try {
@@ -214,9 +214,11 @@ final class Notify {
         }
         String detail = "notificationId=" + id + ";tag=" + tag;
         String why = ok ? "" : reason;
+        // Freeze the exact built card and its submission time before the asynchronous disk write.
+        JSONObject content = AppNotificationHistory.capture(card, tag, id, credential);
         MONITOR_LOG.execute(() -> {
-            NotifyLog.trace(scope, kind, title, "attempt", "info", detail);
-            NotifyLog.record(c, scope, kind, title, "", ok, why, ok ? "submitted" : "failed", ok ? "ok" : "warn", detail);
+            NotifyLog.trace(scope, kind, kind, "attempt", "info", detail);
+            AppNotificationHistory.recordCaptured(c, scope, kind, content, ok, why);
         });
         return ok;
     }
@@ -397,7 +399,7 @@ final class Notify {
             signature = t.vehicleKey + ":" + t.selectionVersion + " | " + soc + " | " + content + " | " + owner + " | " + vehicle + " | promoted=" + promoted;
             if (Progress.seen(key, signature)) return true;
         } else b.setStyle(new Notification.BigTextStyle().bigText(content));
-        boolean submitted = submitMonitor(c, scope, tag, id, b.build(), kind, c.getString(title));
+        boolean submitted = submitMonitor(c, scope, tag, id, b.build(), kind, c.getString(title), MonitorIdentity.session(t).vehicleToken);
         if (submitted && signature != null) Progress.remember(key, signature);
         return submitted;
     }
@@ -539,8 +541,15 @@ final class Notify {
         if (!allowed(c, CH_SERVICE)) return false;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return false;
-        nm.notify(ID_SERVICE, serviceBuilder(c)
-            .setContentTitle(reading.getTitle()).setContentText(reading.getText()).build());
+        Notification notification = serviceBuilder(c)
+            .setContentTitle(reading.getTitle()).setContentText(reading.getText()).build();
+        try {
+            nm.notify(ID_SERVICE, notification);
+        } catch (RuntimeException failure) {
+            AppNotificationHistory.record(c, null, "service", null, ID_SERVICE, notification, false, failure.getClass().getSimpleName());
+            throw failure;
+        }
+        AppNotificationHistory.record(c, null, "service", null, ID_SERVICE, notification, true, "");
         return true;
     }
 
@@ -1689,42 +1698,41 @@ final class Notify {
 
     private static boolean notifyLogged(Context c, AppLog.Scope scope, String tag, int id, Notification n,
                                         String kind, String title, String text, String skipReason, String outcome) {
+        JSONObject content = AppNotificationHistory.capture(n, tag, id);
         String channel = n == null ? channelFor(id) : n.getChannelId();
         String metadata = "notificationId=" + id + (tag == null ? "" : "；tag=" + tag) + "；channel=" + channel
             + "；businessResult=" + (outcome == null ? "unspecified" : outcome);
-        NotifyLog.trace(scope, kind, title, "attempt", "info", metadata);
+        NotifyLog.trace(scope, kind, kind, "attempt", "info", metadata);
         if (skipReason == null && n != null) skipReason = blockedReason(c, channel);
         if (skipReason == null && n == null) skipReason = "通知内容未构建";
         if (skipReason != null) {
             String phase = skipReason.startsWith("系统") || skipReason.startsWith("通知许可") ? "blocked" : "suppressed";
-            NotifyLog.record(c, scope, kind, title, text, false, skipReason, phase, "warn", metadata);
+            NotifyLog.record(c, scope, kind, title, text, false, skipReason, phase, "warn", metadata, content);
             return false;
         }
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) {
-            NotifyLog.record(c, scope, kind, title, text, false, "系统通知服务不可用", "blocked", "warn", metadata);
+            NotifyLog.record(c, scope, kind, title, text, false, "系统通知服务不可用", "blocked", "warn", metadata, content);
             return false;
         }
         try {
             if (tag == null) nm.notify(id, n); else nm.notify(tag, id, n);
         } catch (RuntimeException failure) {
             NotifyLog.record(c, scope, kind, title, text, false,
-                "系统提交失败：" + failure.getClass().getSimpleName(), "failed", "err", metadata);
+                "系统提交失败：" + failure.getClass().getSimpleName(), "failed", "err", metadata, content);
             return false;
         }
         try { if (scope != null) SUBMITTED_SCOPES.put(notificationKey(tag, id), scope); } catch (Throwable ignored) { }
-        NotifyLog.record(c, scope, kind, title, text, true, "", "submitted", "ok", metadata);
+        NotifyLog.record(c, scope, kind, title, text, true, "", "submitted", "ok", metadata,
+            AppNotificationHistory.capture(n, tag, id));
         return true;
     }
 
     /** startForeground 的结果由真正调用它的服务提供，构建 Notification 不能冒充已经显示。 */
-    static void foregroundResult(Context c, AppLog.Scope scope, int id, boolean submitted, String reason) {
-        String kind = kindFor(id), title = c.getString(id == ID_SERVICE
-            ? R.string.cn_history_monitor : R.string.cn_history_capture);
-        NotifyLog.trace(scope, kind, title, "attempt", "info", "notificationId=" + id + "；channel=" + channelFor(id));
+    static void foregroundResult(Context c, AppLog.Scope scope, int id, Notification notification, boolean submitted, String reason) {
+        String kind = kindFor(id);
         try { if (submitted && scope != null) SUBMITTED_SCOPES.put(notificationKey(null, id), scope); } catch (Throwable ignored) { }
-        NotifyLog.record(c, scope, kind, title, "", submitted, reason,
-            submitted ? "submitted" : "failed", submitted ? "ok" : "err", "notificationId=" + id + "；channel=" + channelFor(id));
+        AppNotificationHistory.record(c, scope, kind, null, id, notification, submitted, reason);
     }
 
     private static void cancel(Context c, int id) {

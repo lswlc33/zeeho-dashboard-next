@@ -3,6 +3,9 @@ package io.github.lswlc33.zeehocoui.profile
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
+import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
+import kotlinx.coroutines.CancellationException
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -25,7 +28,7 @@ public fun SharedProfileHost(
     androidFeaturesAvailable: Boolean = true,
     iosDiagnosticsEnabled: Boolean = false,
     onOpenDiagnostics: (() -> Unit)? = null,
-    avatar: @Composable (Modifier) -> Unit = { ProfileAvatarPlaceholder(it) },
+    avatar: (@Composable (Modifier) -> Unit)? = null,
     updateModel: ProfileUpdateModel = ProfileUpdateModel(),
     updateActions: ProfileUpdateActions = ProfileUpdateActions(),
 ) {
@@ -44,12 +47,29 @@ public fun SharedProfileHost(
         formatHomeLocalDateTime(previewTime + 180L * 86_400_000L, "yyyy-MM-dd"),
         stringResource(Res.string.bsh_duration_hours_minutes, 7, 6),
     )
+    val port = LocalProfileHostPort.current
+    val repository = port.repository
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val localDate = formatHomeLocalDateTime(kotlin.time.Clock.System.now().toEpochMilliseconds(), "yyyy-MM-dd")
+    val identity = state.profileIdentity()
+    val month = localDate.take(7)
+    var profileRefreshGeneration by remember(repository, identity) { mutableIntStateOf(0) }
+    var profileRefreshing by remember(repository, identity) { mutableStateOf(false) }
+    LaunchedEffect(repository, identity, month, focused, profileRefreshGeneration) {
+        if (!focused || preview != null || account == null || repository?.featureIdentityCurrent(identity) != true) return@LaunchedEffect
+        profileRefreshing = true
+        try { repository.refreshProfile(month) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Individual unavailable readings stay unknown and can be retried. */ }
+        finally { profileRefreshing = false }
+    }
+    val model = preview ?: profileModelFromResponses(
+        state, label, credentialPresent = account?.token?.isNotBlank() == true,
+        credentialPresentLabel = stringResource(Res.string.profile_truth_credential_present), localDate = localDate,
+    )
+    val updates = rememberProfileUpdates(port, identity, focused)
     SharedProfilePage(
-        model = preview ?: profileModelFromResponses(
-            state, label,
-            credentialPresent = account?.token?.isNotBlank() == true,
-            credentialPresentLabel = stringResource(Res.string.profile_truth_credential_present),
-        ),
+        model = model,
         notices = { if (preview != null) HomeDashboardPreviewNotice(stringResource(Res.string.home_dashboard_preview_notice)) },
         batteryValues = { if (preview != null) ProfileFirstRunBatteryPair() else ProfileUnknownBatteryPair() },
         onOpen = onOpen,
@@ -61,8 +81,10 @@ public fun SharedProfileHost(
         iosDiagnosticsEnabled = iosDiagnosticsEnabled,
         onOpenDiagnostics = onOpenDiagnostics,
         modifier = modifier,
-        refreshing = refreshing,
-        onRefresh = onRefresh,
+        refreshing = refreshing || profileRefreshing,
+        onRefresh = if (onRefresh != null || repository != null) {
+            { profileRefreshGeneration++; onRefresh?.invoke() }
+        } else null,
         bottomBar = bottomBar,
         actions = actions,
         overlays = {
@@ -71,8 +93,8 @@ public fun SharedProfileHost(
                 SharedProfileSocialSheet(state = state, kind = kind, onDismiss = { socialKind = null })
             }
         },
-        avatar = avatar,
-        updateModel = updateModel,
-        updateActions = updateActions,
+        avatar = avatar ?: { avatarModifier -> ProfileRemoteAvatar(identity, account != null, model.user?.avatarUrl.orEmpty(), avatarModifier) },
+        updateModel = if (port.updatesAvailable) updates.model else updateModel,
+        updateActions = if (port.updatesAvailable) updates.actions else updateActions,
     )
 }

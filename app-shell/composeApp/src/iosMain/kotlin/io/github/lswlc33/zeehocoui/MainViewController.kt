@@ -40,7 +40,7 @@ private fun createMainViewController(
         val platform = remember { IosAppPlatform() }
         val client = remember { createIosHttpClient() }
         val transport = remember { KtorAppTransport(client, platform, generatedProtocolCredentials()) }
-        val repository = remember { AppRepository(KeychainAppStore(), platform, transport) }
+        val repository = remember { AppRepository(KeychainAppStore(), platform, transport, snapshotDispatcher = kotlinx.coroutines.Dispatchers.Default) }
         val files = remember { IosPlatformFileExchange { controller } }
         val scope = rememberCoroutineScope()
         val surfaces = remember(repository, delegate) { delegate?.let {

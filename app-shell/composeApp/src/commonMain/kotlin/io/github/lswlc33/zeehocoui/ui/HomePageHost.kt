@@ -38,6 +38,8 @@ internal fun HomePage(
     overlays: @Composable () -> Unit = {},
 ) {
     val task = rememberUiTask()
+    val controlTask = rememberUiTask()
+    val selectionTask = rememberUiTask()
     val previewMode = couiPreviewMode(state.accountsLoaded, state.accounts.size)
     val readOnlyPreview = previewMode == CouiPreviewMode.FirstRun
     var control by remember { mutableStateOf<AppControlTicket?>(null) }
@@ -105,7 +107,7 @@ internal fun HomePage(
             HomePageIdentity(state.currentAccountId, it.ownerAccountId, it.vin)
         },
         accountEpoch = state.accountEpoch, vehicleEpoch = state.vehicleEpoch,
-        busy = busy, readOnly = readOnlyPreview, locationVisible = !readOnlyPreview && state.mapVisible,
+        busy = controlTask.busy, readOnly = readOnlyPreview, locationVisible = !readOnlyPreview && state.mapVisible,
         onlineStatus = display.onlineStatus, chargeState = display.chargeState,
         headLock = display.headLock, seatLock = display.seatLock, soc = display.soc,
         primaryMetricTitle = stringResource(if (primaryMetric == "range") Res.string.home_dashboard_range else Res.string.home_dashboard_voltage),
@@ -131,14 +133,11 @@ internal fun HomePage(
         return HomeTireReading(row.number("tirePressure", "pressure") ?: return null,
             row.number("tireTemp", "temp", "temperature"), (row.number("warningType") ?: 0.0) >= 1.0)
     }
-    val charging = if (vehicleModel.charging) HomeChargingModel(
-        title = if (readOnlyPreview) stringResource(Res.string.home_dashboard_preview_eta, formatHomeLocalDateTime(previewStartedAt + 88 * 60_000L, "HH:mm"))
-            else stringResource(Res.string.home_dashboard_charging),
-        subtitle = if (readOnlyPreview) stringResource(Res.string.home_dashboard_charging_duration) else home?.text("chargeTimeString")?.takeIf { it.isNotBlank() },
-        powerW = if (readOnlyPreview) 702.0 else battery?.number("power") ?: home?.number("batteryPower"),
-        temperatureC = if (readOnlyPreview) 30.5 else display.temperatureC?.takeIf { it != 0.0 },
-        currentA = if (readOnlyPreview) 9.8 else battery?.number("current"),
-    ) else null
+    val charging = if (!vehicleModel.charging) null else if (readOnlyPreview) HomeChargingModel(
+        title = stringResource(Res.string.home_dashboard_preview_eta, formatHomeLocalDateTime(previewStartedAt + 88 * 60_000L, "HH:mm")),
+        subtitle = stringResource(Res.string.home_dashboard_charging_duration),
+        powerW = 702.0, temperatureC = 30.5, currentA = 9.8,
+    ) else rememberBatteryChargeHomeModel(repository, state)
     val dashboard = HomeDashboardModel(
         vehicle = vehicleModel, vehicleName = vehicleName,
         previewNotice = if (readOnlyPreview) stringResource(Res.string.home_dashboard_preview_notice) else null,
@@ -148,11 +147,11 @@ internal fun HomePage(
         locationText = locationText, locationMeta = locationMeta,
     )
     fun request(action: String) {
-        if (readOnlyPreview || busy) return
+        if (readOnlyPreview || controlTask.busy) return
         val capture = vehicleModel
         val identity = capture.identity ?: return
-        task.run {
-            val ticket = repository.prepareControl(action)
+        controlTask.run {
+            val ticket = repository.prepareControlForUser(action)
             val current = repository.state.value
             if (current.currentAccountId == identity.accountId &&
                 current.selectedVehicleAccountId == identity.vehicleOwnerAccountId && current.selectedVin == identity.vin &&
@@ -179,7 +178,7 @@ internal fun HomePage(
             if (readOnlyPreview) Box(Modifier.statusBarsPadding().height(56.dp).fillMaxWidth()
                 .padding(start = 22.dp, end = 160.dp).align(Alignment.TopStart), contentAlignment = Alignment.CenterStart) {
                 Text(vehicleName, style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.headlineS, maxLines = 1)
-            } else HomeVehicleSelector(vehicleName, enabled = state.account != null && !busy,
+            } else HomeVehicleSelector(vehicleName, enabled = true,
                 onClick = { vehiclePicker = true },
                 modifier = Modifier.statusBarsPadding().height(56.dp).fillMaxWidth()
                     .padding(start = 22.dp, end = 160.dp).align(Alignment.TopStart))
@@ -190,10 +189,10 @@ internal fun HomePage(
             overlays()
             HomeChargePanels(repository, state, chargeSheet && !readOnlyPreview, initialRecords = chargeRecords) { chargeSheet = false }
             CouiBottomSheet(show = vehiclePicker && !readOnlyPreview, title = stringResource(Res.string.ios_vehicles), onDismiss = { vehiclePicker = false }) {
-                VehiclePickerContent(state, busy, onSelect = { vehicle ->
+                VehiclePickerContent(state, selectionTask.busy, onSelect = { vehicle ->
                     vehiclePicker = false; control = null
                     if (vehicle.ownerAccountId != state.selectedVehicleAccountId || vehicle.vin != state.selectedVin)
-                        task.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin) }
+                        selectionTask.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin) }
                 }, onRefresh = { task.run { repository.refresh() } })
             }
             CouiOverlayDialog(show = currentTicket != null, title = stringResource(Res.string.ios_control_review),
@@ -204,7 +203,7 @@ internal fun HomePage(
                     positive = DialogButtonBarAction(stringResource(Res.string.ios_confirm), recommended = true) {
                         val ticket = currentTicket ?: return@DialogButtonBarAction
                         control = null; onDismissPending()
-                        task.run { repository.confirmControl(ticket.id) }
+                        controlTask.run { repository.confirmControl(ticket.id) }
                     },
                 )
             }
@@ -236,6 +235,6 @@ internal fun HomePage(
                 })) } }
             }
         }
-        item(key = "home_error") { OperationNotice(task.error.ifBlank { initialTask.error.ifBlank { state.error.ifBlank { surfaceError } } }, replies = state.responses) }
+        item(key = "home_error") { OperationNotice(controlTask.error.ifBlank { selectionTask.error.ifBlank { task.error.ifBlank { initialTask.error.ifBlank { state.error.ifBlank { surfaceError } } } } }, replies = state.responses) }
     }
 }

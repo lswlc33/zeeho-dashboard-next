@@ -10,6 +10,8 @@ import io.github.lswlc33.zeehocoui.battery.*
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.serialization.json.*
@@ -24,7 +26,8 @@ internal fun AndroidRideChargePage(source: AppState, onBack: () -> Unit, modifie
     var selectedKey by remember { mutableStateOf(initialSession.takeIf { it.isNotBlank() }) }
     val selected = batteryChargeSelected(sessions, selectedKey)
     AndroidRideScaffold(stringResource(Res.string.bsh_records), load.state, onBack, modifier, rememberAndroidRideFeedback(load), overlays = {
-        CouiBottomSheet(show = selectedKey != null, title = stringResource(Res.string.battery_parity_session), onDismiss = { selectedKey = null }) {
+        CouiBottomSheet(show = selectedKey != null, title = stringResource(Res.string.battery_parity_session),
+            onDismiss = { selectedKey = null }, startAction = { BatteryChargeBackToRecords { selectedKey = null } }) {
             if (selected != null) BatteryChargeSessionContent(selected)
             else BasicComponent(summary = stringResource(Res.string.battery_parity_missing_session))
         }
@@ -81,16 +84,23 @@ private fun BatteryChargeHistoryPanel(sessions: List<JsonObject>?, loading: Bool
     var selectedKey by remember(show) { mutableStateOf<String?>(null) }
     val selected = batteryChargeSelected(sessions, selectedKey)
     CouiBottomSheet(show = show, title = stringResource(if (selectedKey == null) Res.string.bsh_records else Res.string.battery_parity_session),
-        onDismiss = { if (selectedKey != null) selectedKey = null else onDismiss() }) {
+        onDismiss = onDismiss,
+        startAction = if (selectedKey == null) null else ({ BatteryChargeBackToRecords { selectedKey = null } })) {
         if (selectedKey == null) BatteryChargeRecords(sessions, loading, error) { selectedKey = androidRideSessionKey(it) }
         else {
-            TextButton(text = stringResource(Res.string.battery_parity_back_records), onClick = { selectedKey = null },
-                modifier = Modifier.padding(horizontal = 16.dp))
             key(selectedKey) {
                 if (selected != null) BatteryChargeSessionContent(selected)
                 else BasicComponent(summary = stringResource(Res.string.battery_parity_missing_session))
             }
         }
+    }
+}
+
+@Composable
+private fun BatteryChargeBackToRecords(onBack: () -> Unit) {
+    IconButton(onClick = onBack) {
+        Icon(COUIIcons.Back, contentDescription = stringResource(Res.string.battery_parity_back_records),
+            tint = COUITheme.colorScheme.labelPrimary)
     }
 }
 
@@ -122,43 +132,41 @@ private fun BatteryChargeRecords(sessions: List<JsonObject>?, loading: Boolean, 
 private fun BatteryChargeCurrent(current: JsonObject?, live: JsonObject?, onOpenHistory: () -> Unit) {
     val eta = current?.get("eta") as? JsonObject
     val minutes = eta?.number("minutes")
-    val span = androidRideMinutes(eta?.number("spanMinutes"))
-    val rate = androidRideNumber(eta?.number("ratePerHour")) + "%"
+    val span = batteryChargeDurationShort(eta?.number("spanMinutes"))
+    val rate = androidRideNumber(eta?.number("ratePerHour")) + " %"
     val samples = (current?.get("pts") as? JsonArray)?.size ?: 0
     val finish = eta?.number("at")?.toLong()
     val title = when {
         current == null -> stringResource(Res.string.battery_parity_no_current)
         eta == null -> stringResource(Res.string.battery_parity_not_enough)
         eta.text("stalled") == "true" -> stringResource(Res.string.battery_parity_stalled)
-        else -> stringResource(Res.string.battery_parity_remaining, androidRideMinutes(minutes))
+        else -> stringResource(Res.string.battery_parity_remaining, batteryChargeDuration(minutes))
     }
     val subtitle = when {
         current == null -> stringResource(Res.string.battery_parity_no_current_hint)
-        eta == null -> stringResource(Res.string.battery_parity_not_enough_hint, samples, androidRideMinutes(androidRideSessionMinutes(current)))
+        eta == null -> stringResource(Res.string.battery_parity_not_enough_hint, samples, batteryChargeDurationShort(androidRideSessionMinutes(current)))
         eta.text("stalled") == "true" -> stringResource(Res.string.battery_parity_stalled_hint, span, rate)
         finish == null -> stringResource(Res.string.battery_parity_remaining_hint, rate)
-        else -> {
-            val clock = formatHomeLocalDateTime(finish, "HH:mm")
-            val tomorrow = formatHomeLocalDateTime(finish, "yyyy-MM-dd") > formatHomeLocalDateTime(kotlin.time.Clock.System.now().toEpochMilliseconds(), "yyyy-MM-dd")
-            val whenFull = if (tomorrow) stringResource(Res.string.battery_parity_tomorrow, clock) else clock
-            stringResource(Res.string.battery_parity_finish_at, whenFull, rate, span, eta.number("samples")?.toInt() ?: samples)
-        }
+        else -> stringResource(Res.string.battery_parity_finish_at, batteryChargeClock(finish), rate, span, eta.number("samples")?.toInt() ?: samples)
     }
     BatteryCard { BatteryHeading(title, subtitle) }
     val last = (current?.get("pts") as? JsonArray)?.lastOrNull() as? JsonObject
     val soc = last?.number("soc")?.takeIf { it in 0.0..100.0 } ?: live?.number("soc")?.takeIf { it in 0.0..100.0 }
     val metrics = buildList {
         soc?.let { add(Triple(stringResource(Res.string.ride_parity_soc), androidRideNumber(it, 0), "%")) }
-        live?.number("chargedMinutes")?.takeIf { it > 0 }?.let { add(Triple(stringResource(Res.string.ride_parity_duration), androidRideMinutes(it), "")) }
-        live?.number("w")?.let { add(Triple(stringResource(Res.string.ride_parity_power), androidRideNumber(it, 0), "W")) }
-        live?.number("temp")?.let { add(Triple(stringResource(Res.string.ride_parity_temperature), androidRideNumber(it), "℃")) }
-        live?.number("a")?.let { add(Triple(stringResource(Res.string.ride_parity_current), androidRideNumber(it), "A")) }
+        live?.number("chargedMinutes")?.takeIf { it > 0 }?.let { add(Triple(stringResource(Res.string.battery_charge_duration), batteryChargeDuration(it), "")) }
+        // The host has already corrected and scaled these display readings; do not project again.
+        live?.number("w")?.let { add(Triple(stringResource(Res.string.home_dashboard_charge_power), androidRideNumber(it, 0), "W")) }
+        live?.number("temp")?.takeIf { it != 0.0 && it in -50.0..150.0 }?.let {
+            add(Triple(stringResource(Res.string.home_dashboard_temperature), androidRideNumber(it), "℃")) }
+        live?.number("a")?.let { add(Triple(stringResource(Res.string.home_dashboard_charge_current), androidRideNumber(it), "A")) }
     }
     if (metrics.isNotEmpty()) AndroidRideMetrics(metrics)
     if (current != null) {
         BatteryChargeCurve(current)
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) { BasicComponent(
-            title = stringResource(Res.string.ride_parity_samples), summary = samples.toString() + " · " + androidRideMinutes(androidRideSessionMinutes(current))) }
+            title = stringResource(Res.string.battery_charge_samples), summary = stringResource(Res.string.battery_charge_samples_value,
+                samples, batteryChargeDurationShort(androidRideSessionMinutes(current)))) }
     }
     Button(onClick = onOpenHistory, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), minHeight = 44.dp,
         colors = ButtonDefaults.buttonColors(color = COUITheme.colorScheme.secondaryButton, contentColor = COUITheme.colorScheme.labelPrimary)) {
@@ -197,7 +205,7 @@ private fun BatteryChargeCurve(session: JsonObject) {
     val available = metrics.filter { (id, _) -> androidRideSessionPoints(session, id).any { it.value != null } }
     var visible by remember(androidRideSessionKey(session)) { mutableStateOf(setOf("soc", "w")) }
     BatteryCard {
-        BatteryHeading(stringResource(Res.string.ride_parity_charge_curve))
+        BatteryHeading(stringResource(Res.string.battery_charge_curve))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             available.forEach { (id, label) -> Chip(label = stringResource(label), selected = id in visible,
                 onClick = { visible = if (id in visible) visible - id else visible + id }) }

@@ -26,7 +26,11 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: () -> Unit, modifier: Modifier) {
+internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: () -> Unit, modifier: Modifier, onOpen: (String) -> Unit = {}) {
+    if (route == "automation") {
+        AutomationSettingsPage(state, onBack, onOpen, modifier)
+        return
+    }
     val feedback = rememberAndroidSystemFeedback()
     val session = rememberAndroidSystemSession(route, state, feedback.snackbar)
     var search by remember { mutableStateOf("") }
@@ -38,7 +42,6 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
     var kind by remember { mutableIntStateOf(0) }
     var category by remember { mutableIntStateOf(0) }
     var currentSession by remember { mutableStateOf(false) }
-    var autoDraft by remember { mutableStateOf(JsonObject(emptyMap())) }
     var detail by remember { mutableStateOf<JsonObject?>(null) }
     val searchState = rememberToolbarSearchState()
     val title = stringResource(when (route) { "logs" -> Res.string.asp_cu_logs; "cache" -> Res.string.asp_cu_cache; else -> Res.string.asp_cu_automation })
@@ -50,7 +53,6 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                 else (logRows + page).distinctBy { it.systemText("id") }
             logGeneration = generation
         }
-        if (route == "automation") autoDraft = session.data
     }
     LaunchedEffect(search) { if (route == "logs") { delay(250); session.refresh(systemArgs("search" to JsonPrimitive(search))) } }
     fun refresh() { session.refresh(systemArgs("search" to JsonPrimitive(search))) }
@@ -75,7 +77,6 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
             CouiOverlayDialog(show = confirmation.isNotEmpty(), title = stringResource(Res.string.sys_confirm),
                 summary = stringResource(when (confirmation) {
                     "logs.detail" -> Res.string.sys_detail_confirm
-                    "automation.save" -> Res.string.asp_cu_auto_notice
                     else -> Res.string.sys_clear_body
                 }), onDismissRequest = { confirmation = "" }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { confirmation = "" },
@@ -84,7 +85,6 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                         val args = when (action) {
                             "cache.clear" -> systemArgs("ids" to JsonArray(selected.map(::JsonPrimitive)))
                             "logs.detail" -> systemArgs("enabled" to JsonPrimitive(true))
-                            "automation.save" -> autoDraft
                             else -> JsonObject(emptyMap())
                         }
                         session.run(action, args) { result ->
@@ -203,81 +203,11 @@ internal fun AndroidSystemUtilityPage(route: String, state: AppState, onBack: ()
                 item("cache_clear") { AndroidSystemCard { item { AndroidSystemAction(Res.string.asp_cu_cache_clear_selected,
                     { confirmation = "cache.clear" }, selected.isNotEmpty() && !session.busy) } } }
             }
-            "automation" -> item("automation_form") { AndroidAutomationForm(state, session, autoDraft, { autoDraft = it }, { confirmation = "automation.save" }) }
         }
     }
 }
 
-@Composable
-private fun AndroidAutomationForm(state: AppState, session: AndroidSystemSession, draft: JsonObject, onDraft: (JsonObject) -> Unit, onSave: () -> Unit) {
-    var selected by remember { mutableIntStateOf(0) }
-    fun patch(key: String, value: JsonElement) { onDraft(JsonObject(draft + (key to value))) }
-    val accounts = draft.systemRows("accounts")
-    fun accountPatch(id: String, key: String, value: JsonElement) {
-        patch("accounts", JsonArray(accounts.map { if (it.systemText("id") == id) JsonObject(it + (key to value)) else it }))
-    }
-    val labels = state.accounts.map { it.name.ifBlank { it.confirmedName }.ifBlank { stringResource(Res.string.asp_cu_account) } }
-    val ready = session.loaded && !session.busy
-    Column {
-        AndroidSystemCard { item { BasicComponent(summary = stringResource(Res.string.asp_cu_auto_notice)) } }
-        PreferenceCategory(title = stringResource(Res.string.asp_cu_auto_global))
-        AndroidSystemCard {
-            item { SwitchPreference(title = stringResource(Res.string.asp_cu_auto_enabled), summary = stringResource(Res.string.asp_cu_auto_enabled_hint), checked = draft.systemFlag("enabled"), enabled = ready,
-                onCheckedChange = { patch("enabled", JsonPrimitive(it)) }) }
-            item { InputPreference(value = draft.systemText("time"), onValueChange = { patch("time", JsonPrimitive(it.take(5))) },
-                title = stringResource(Res.string.asp_cu_auto_time), hint = stringResource(Res.string.asp_cu_auto_time_hint), maxCount = 5, enabled = ready) }
-            item { SwitchPreference(title = stringResource(Res.string.asp_cu_auto_random_enabled), checked = draft.systemFlag("random"), enabled = ready,
-                onCheckedChange = { patch("random", JsonPrimitive(it)) }) }
-            if (draft.systemFlag("random")) item { AndroidSystemDropdown(Res.string.asp_cu_auto_random_range,
-                listOf(stringResource(Res.string.asp_cu_auto_random_minutes, 30), stringResource(Res.string.asp_cu_auto_random_minutes, 60)),
-                if (draft.systemLong("range") == 60L) 1 else 0, { patch("range", JsonPrimitive(if (it == 1) 60 else 30)) }, ready) }
-        }
-        PreferenceCategory(title = stringResource(Res.string.asp_cu_auto_scope_title))
-        AndroidSystemHint(Res.string.asp_cu_auto_chip_hint)
-        AndroidSystemCard {
-            state.accounts.forEachIndexed { index, account -> item(key = account.id) {
-                val row = accounts.firstOrNull { it.systemText("id") == account.id }
-                BasicComponent(title = labels[index], summary = stringResource(when {
-                    row?.systemFlag("sign") == true && row.systemFlag("tasks") -> Res.string.asp_cu_auto_scope_both
-                    row?.systemFlag("sign") == true -> Res.string.asp_cu_auto_scope_sign
-                    row?.systemFlag("tasks") == true -> Res.string.asp_cu_auto_scope_tasks
-                    else -> Res.string.asp_cu_auto_scope_off
-                }), endActions = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Chip(selected = row?.systemFlag("sign") == true, label = stringResource(Res.string.asp_cu_auto_chip_sign), onClick = {
-                            if (ready && row?.systemFlag("available") == true) accountPatch(account.id, "sign", JsonPrimitive(!row.systemFlag("sign"))) })
-                        Chip(selected = row?.systemFlag("tasks") == true, label = stringResource(Res.string.asp_cu_auto_chip_tasks), onClick = {
-                            if (ready && row?.systemFlag("available") == true) accountPatch(account.id, "tasks", JsonPrimitive(!row.systemFlag("tasks"))) })
-                    }
-                })
-            } }
-            if (state.accounts.isEmpty()) item { BasicComponent(summary = stringResource(Res.string.asp_cu_need_account)) }
-            item { BasicComponent(summary = stringResource(Res.string.asp_cu_auto_tasks_hint)) }
-        }
-        PreferenceCategory(title = stringResource(Res.string.asp_cu_auto_background_section))
-        AndroidSystemCard { item { SwitchPreference(title = stringResource(Res.string.asp_cu_auto_background), summary = stringResource(Res.string.asp_cu_auto_background_hint),
-            checked = draft.systemFlag("background"), enabled = ready, onCheckedChange = { patch("background", JsonPrimitive(it)) }) } }
-        PreferenceCategory(title = stringResource(Res.string.asp_cu_auto_accounts))
-        val selectedAccount = state.accounts.getOrNull(selected)
-        val row = accounts.firstOrNull { it.systemText("id") == selectedAccount?.id }
-        AndroidSystemCard {
-            item { AndroidSystemDropdown(Res.string.asp_cu_auto_current_account, labels, selected, { selected = it }, ready && labels.isNotEmpty()) }
-            item { InputPreference(value = row?.systemText("content").orEmpty(), onValueChange = { selectedAccount?.let { account -> accountPatch(account.id, "content", JsonPrimitive(it.take(2000))) } },
-                title = stringResource(Res.string.asp_cu_auto_content), hint = stringResource(Res.string.asp_cu_auto_content_hint), maxCount = 2000, enabled = ready && row != null) }
-            item { SwitchPreference(title = stringResource(Res.string.asp_cu_auto_delete), checked = row?.systemFlag("delete") == true, enabled = ready && row != null,
-                onCheckedChange = { selectedAccount?.let { account -> accountPatch(account.id, "delete", JsonPrimitive(it)) } }) }
-            item { InputPreference(value = row?.systemText("gap").orEmpty(), onValueChange = { value -> selectedAccount?.let { account ->
-                accountPatch(account.id, "gap", JsonPrimitive(value.filter(Char::isDigit).take(5))) } },
-                title = stringResource(Res.string.asp_cu_auto_gap), hint = stringResource(Res.string.asp_cu_auto_gap_hint), maxCount = 5, enabled = ready && row != null) }
-            item { BasicComponent(summary = stringResource(Res.string.asp_cu_auto_scope_hint)) }
-        }
-        AndroidSystemCard {
-            item { AndroidSystemAction(Res.string.asp_cu_save, onSave, ready && Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]").matches(draft.systemText("time")) &&
-                accounts.all { it.systemText("gap").toIntOrNull()?.let { gap -> gap in 0..60000 } == true }) }
-            item { BasicComponent(title = stringResource(Res.string.asp_cu_auto_last), summary = systemTime(draft.systemLong("lastAt")) + "\n" + draft.systemText("lastResult")) }
-        }
-    }
-}
+
 
 @Composable
 private fun SystemLogDetailSection(title: String, raw: String, pretty: Boolean, truncated: Boolean = false, copyable: Boolean = false) {

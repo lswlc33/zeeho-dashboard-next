@@ -92,8 +92,53 @@ final class CouiNotifyLogDetailContract {
         check(!exported.contains("unstructured-tail"), "generic native response budget unchanged");
     }
 
+    private static void contentHistory(Context c) throws Exception {
+        android.app.Notification card = new android.app.Notification();
+        String expanded = "通知正文\n" + "完整文字😀".repeat(750) + "tail-marker";
+        card.extras.putCharSequence(android.app.Notification.EXTRA_TITLE, new StringBuilder("实际构建标题"));
+        card.extras.putCharSequence(android.app.Notification.EXTRA_TEXT, "短正文");
+        card.extras.putCharSequence(android.app.Notification.EXTRA_BIG_TEXT, expanded);
+        card.extras.putString(android.app.Notification.EXTRA_SUMMARY_TEXT, "实际摘要");
+        card.extras.putString(android.app.Notification.EXTRA_SUB_TEXT, "附加说明");
+        card.extras.putString(android.app.Notification.EXTRA_TEMPLATE, "android.app.Notification$BigTextStyle");
+        card.extras.putString("private-extra", "fixture-unrelated-secret");
+        JSONObject captured = AppNotificationHistory.capture(card, "fixture-tag", 1002);
+        check(captured.optInt("schema") == 2 && captured.optBoolean("contentCaptured"), "actual notification content captured");
+        check(captured.optString("title").equals("实际构建标题") && captured.optString("bigText").equals(expanded), "styled title and complete expanded text");
+        check(captured.optString("summary").equals("实际摘要") && captured.optString("style").endsWith("BigTextStyle"), "summary and style preserved");
+        check(!captured.toString().contains("fixture-unrelated-secret") && !captured.toString().contains("fixture-tag"), "unrelated extras and raw tag excluded");
+        check(captured.optString("notificationKey").equals(NotificationHistoryPolicy.key("fixture-tag", 1002))
+            && !captured.optString("notificationKey").equals(NotificationHistoryPolicy.key("different-tag", 1002)), "stable tag/id identity");
+        String safe = NotificationHistoryPolicy.safe("Authorization: Bearer bearer-fixture secret=secret-fixture password=pass-fixture token=token-fixture fixture-current-token fixture-vehicle-token raw-explicit-fixture END", "raw-explicit-fixture");
+        check(!safe.contains("bearer-fixture") && !safe.contains("secret-fixture") && !safe.contains("pass-fixture")
+            && !safe.contains("token-fixture") && !safe.contains("fixture-current-token") && !safe.contains("fixture-vehicle-token")
+            && !safe.contains("raw-explicit-fixture") && safe.endsWith("END"), "credentials masked without removing safe body");
+        AppNotificationHistory.recordCaptured(c, null, "charge_progress", captured, true, "");
+        JSONObject update = new JSONObject(captured.toString()).put("at", captured.optLong("at") + 1000).put("text", "更新正文");
+        AppNotificationHistory.recordCaptured(c, null, "charge_progress", update, true, "");
+        List<JSONObject> rows = NotifyLog.read(c);
+        check(rows.size() == 1 && rows.getFirst().optInt("updates") == 2 && rows.getFirst().optString("text").equals("更新正文"), "ongoing card replaces latest state");
+        check(rows.getFirst().optLong("firstAt") == captured.optLong("at") && rows.getFirst().optLong("at") == update.optLong("at"), "update timestamps preserved");
+        AppNotificationHistory.recordCaptured(c, null, "charge_start", captured, true, "");
+        AppNotificationHistory.recordCaptured(c, null, "charge_start", update, true, "");
+        check(NotifyLog.read(c).size() == 3, "important alerts remain separate events with same notification id");
+        AppNotificationHistory.recordCaptured(c, null, "charge_progress", update, false, "SyntheticReject");
+        AppNotificationHistory.recordCaptured(c, null, "charge_progress", new JSONObject(update.toString()).put("at", update.optLong("at") + 1), true, "");
+        check(NotifyLog.read(c).size() == 5 && !NotifyLog.read(c).get(1).optBoolean("ok"), "failure retained and splits state replacement");
+        JSONObject missing = NotificationHistoryPolicy.project(new JSONObject().put("kind", "message").put("title", "legacy"));
+        check(missing.optBoolean("legacyContentMissing") && missing.optString("text").isEmpty() && !missing.has("notificationId"), "legacy missing content is explicit without invented id or body");
+        JSONObject oldBody = NotificationHistoryPolicy.project(new JSONObject().put("text", "old actual content"));
+        check(!oldBody.optBoolean("legacyContentMissing") && oldBody.optString("text").equals("old actual content"), "old available content retained");
+        JSONObject projection = NotifyLog.readForHistory(c).getFirst();
+        check(projection.optString("bigText").equals(expanded) && projection.optInt("notificationId") == 1002
+            && !projection.has("detail") && projection.optBoolean("ok"), "safe projection keeps full contents and submission metadata only");
+        JSONObject empty = AppNotificationHistory.capture(null, null, 1000);
+        check(!empty.optBoolean("contentCaptured") && empty.optString("text").isEmpty(), "unbuilt attempts never fabricate notification text");
+    }
+
     public static void main(String[] args) throws Exception {
         history(new Context(new File(args[0], "history")));
+        contentHistory(new Context(new File(args[0], "content-history")));
         File journalDir = new File(args[0], "journal");
         check(journalDir.mkdir(), "synthetic journal directory created");
         journal(new Context(journalDir));

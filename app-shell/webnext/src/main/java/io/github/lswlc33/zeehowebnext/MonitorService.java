@@ -117,8 +117,8 @@ public final class MonitorService extends Service {
         catch (RuntimeException ignored) { }
     }
 
-    private void foregroundResult(boolean submitted, String reason) {
-        try { Notify.foregroundResult(this, serviceScope, Notify.ID_SERVICE, submitted, reason); }
+    private void foregroundResult(android.app.Notification notification, boolean submitted, String reason) {
+        try { Notify.foregroundResult(this, serviceScope, Notify.ID_SERVICE, notification, submitted, reason); }
         catch (RuntimeException ignored) { }
     }
 
@@ -137,21 +137,23 @@ public final class MonitorService extends Service {
     private boolean promoteForeground(boolean temporary) {
         if (foreground) return true;
         if (foregroundCoolingDown()) return false;
+        android.app.Notification notification = null;
         try {
             Notify.ensureChannels(this);
             synchronized (noticeLock) {
-                startForeground(Notify.ID_SERVICE, Notify.service(this));
+                notification = Notify.service(this);
+                startForeground(Notify.ID_SERVICE, notification);
                 lastNotice = null;
                 foreground = true;
             }
             // 仅履行系统时限、马上撤下的占位通知不算历史事件；失败仍须可诊断。
-            if (!temporary) foregroundResult(true, "");
+            if (!temporary) foregroundResult(notification, true, "");
             event("promoted", "ok", "foreground_started");
             return true;
         } catch (Exception e) {
             // 后台启动限制、类型/权限与配额异常都可能在提升时才抛，不能让主线程崩溃。
             foreground = false;
-            foregroundResult(false, e.getClass().getSimpleName());
+            foregroundResult(notification, false, e.getClass().getSimpleName());
             event("failed", "err", "foreground_rejected");
             foregroundRetryAfter = Math.max(foregroundRetryAfter, SystemClock.elapsedRealtime() + TICK_UNKNOWN_MS);
             Log.w(TAG, "promote monitor service failed, fall back to periodic job", e);

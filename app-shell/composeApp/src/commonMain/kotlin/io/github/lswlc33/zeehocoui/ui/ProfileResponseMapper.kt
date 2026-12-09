@@ -15,6 +15,7 @@ public fun profileModelFromResponses(
     fallbackAccountLabel: String,
     credentialPresent: Boolean = false,
     credentialPresentLabel: String = "",
+    localDate: String = "",
 ): ProfileModel {
     val account = state.account
     val accounts = ProfileAccountsModel(
@@ -22,21 +23,26 @@ public fun profileModelFromResponses(
         currentLabel = fallbackAccountLabel.takeIf { account != null }.orEmpty(),
     )
     if (account == null) return ProfileModel(accounts = accounts)
-    fun source(key: String): JsonObject = state.responses[key]
+    fun reply(key: String): AppReply? = if (key == "analyse")
+        state.responses["profile:analyse:" + localDate.take(7)]
+    else state.responses["profile:" + key] ?: state.responses[key]
+    fun source(key: String): JsonObject = reply(key)
         ?.takeIf { it.ok && !it.auth }?.obj() ?: JsonObject(emptyMap())
-    val profile = ownProfile(state.responses["user_info"], account.userid)
-    val statReply = state.responses["account_uid_like"]?.takeIf { it.ok && !it.auth }
+    val profile = ownProfile(reply("user_info"), account.userid)
+    val statReply = reply("account_uid_like")?.takeIf { it.ok && !it.auth }
     fun stat(key: String) = ownProfile(statReply?.copy(data = statReply.obj()[key]), account.userid)
     val statProfile = stat("ps0004_01_004_VO")
     val social = profile.takeIf { it.isNotEmpty() }
         ?: stat("ps0004_01_002_VO").takeIf { it.isNotEmpty() } ?: statProfile
     val integral = source("integral_total")
     val home = source("vehicle_home")
-    val ride = source("ride_home")
+    // homeRideInfo is a daily/home summary. The native Profile card uses monthly analyse.
+    val ride = source("analyse")
     val serviceVehicles = (source("service_recharge")["serviceRechargeVehicleList"] as? JsonArray)
         .orEmpty().mapNotNull { it as? JsonObject }
-    val service = serviceVehicles.firstOrNull { it.text("vinNo") == state.selectedVin }
-        ?: serviceVehicles.firstOrNull() ?: JsonObject(emptyMap())
+    val service = serviceVehicles.firstOrNull { state.selectedVin.isNotBlank() && it.text("vinNo") == state.selectedVin }
+        ?: JsonObject(emptyMap())
+    val endDate = service.text("rechargeEndDate", "rechargeEndTime").take(10)
     fun socialValue(vararg keys: String): String = social.text(*keys, fallback = "—").let {
         if (it == "—") statProfile.text(*keys, fallback = "—") else it
     }
@@ -49,13 +55,15 @@ public fun profileModelFromResponses(
                 .ifBlank { account.name.ifBlank { fallbackAccountLabel } },
             signature = social.text("signature").ifBlank { statProfile.text("signature") },
             avatarUrl = social.text("avatar").ifBlank { statProfile.text("avatar") },
-            serviceEndDate = service.text("rechargeEndDate", "rechargeEndTime").take(10),
-            // No clock or derived zero-day expiry. Missing server days remain unknown.
-            serviceDaysLeft = service.profileNumber("lastUseDate")?.toInt(),
+            serviceEndDate = endDate,
+            // Native falls back to the verified expiry date, using an explicitly supplied local day.
+            serviceDaysLeft = service.profileNumber("lastUseDate")?.takeIf { it % 1.0 == 0.0 && it in Int.MIN_VALUE.toDouble()..Int.MAX_VALUE.toDouble() }?.toInt()
+                ?: profileServiceDays(endDate, localDate),
             points = social.text("score").ifBlank {
                 integral.text("integralTotal", "availableIntegralTotal", fallback = "—")
             },
-            signDays = source("signin_count").text("signCount", "count", fallback = "—"),
+            signDays = source("signin_count").profileNumber("signCount", "count")
+                ?.takeIf { it >= 0 && it % 1.0 == 0.0 && it <= Int.MAX_VALUE }?.toInt()?.toString() ?: "—",
             green = home.text("greenContribution", "green", fallback = "—"),
             posts = socialValue("postsNum", "postCount"),
             follows = social.text("followCount", "followersNum", "attentionNum", fallback = "—").let {
@@ -66,7 +74,7 @@ public fun profileModelFromResponses(
             },
         ),
         ride = ProfileRideModel(
-            month = ride.text("month"),
+            month = ride.text("month").ifBlank { localDate.take(7).takeIf { ride.isNotEmpty() }.orEmpty() },
             mileage = ride.text("rideMileage", fallback = "—"),
             duration = minutes?.let(::profileDuration) ?: "—",
             maxSpeed = ride.text("maxSpeed", fallback = "—"),
@@ -140,6 +148,24 @@ private fun ownProfile(reply: AppReply?, expectedUid: String): JsonObject {
     }
     if (name != null) values["nickName"] = JsonPrimitive(name)
     return JsonObject(values)
+}
+
+/** Calendar subtraction only: absent/malformed dates never become a made-up zero. */
+internal fun profileServiceDays(endDate: String, today: String): Int? {
+    val end = profileDayNumber(endDate) ?: return null
+    val start = profileDayNumber(today) ?: return null
+    return end - start
+}
+
+private fun profileDayNumber(date: String): Int? {
+    if (!date.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) return null
+    val year = date.take(4).toInt(); val month = date.substring(5, 7).toInt(); val day = date.takeLast(2).toInt()
+    if (year !in 1..9999 || month !in 1..12) return null
+    val leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    val months = intArrayOf(31, if (leap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    if (day !in 1..months[month - 1]) return null
+    val previous = year - 1
+    return previous * 365 + previous / 4 - previous / 100 + previous / 400 + months.take(month - 1).sum() + day
 }
 
 private fun cleanProfileText(value: String): String? = value.trim().takeIf {

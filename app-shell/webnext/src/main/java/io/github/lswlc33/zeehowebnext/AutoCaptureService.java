@@ -37,9 +37,9 @@ public final class AutoCaptureService extends VpnService {
     private boolean foreground;
     private CaptureLog.Sink captureSink;
 
-    private void notificationResult(boolean submitted, String reason) {
+    private void notificationResult(android.app.Notification notification, boolean submitted, String reason) {
         Notify.foregroundResult(this, captureSink == null ? null : captureSink.scope,
-            Notify.ID_CAPTURE_WAIT, submitted, reason);
+            Notify.ID_CAPTURE_WAIT, notification, submitted, reason);
     }
 
     private final Runnable timeout = () ->
@@ -99,13 +99,15 @@ public final class AutoCaptureService extends VpnService {
         done.set(false);
 
         CaptureLog.add(this, "session", "capture service start (log 从点击按钮开始保留)");
+        android.app.Notification notification = null;
         try {
-            startForeground(Notify.ID_CAPTURE_WAIT, Notify.captureWaiting(this));
+            notification = Notify.captureWaiting(this);
+            startForeground(Notify.ID_CAPTURE_WAIT, notification);
             foreground = true;
-            notificationResult(true, "");
+            notificationResult(notification, true, "");
             CaptureLog.add(this, "service", "foreground waiting notification submitted to system");
         } catch (Exception e) {
-            notificationResult(false, e.getClass().getSimpleName());
+            notificationResult(notification, false, e.getClass().getSimpleName());
             Log.w(TAG, "capture foreground failed: " + e.getClass().getSimpleName());
             CaptureLog.add(this, "service", "foreground failed: " + e.getClass().getSimpleName());
             fail("无法显示抓取通知：" + e.getMessage());

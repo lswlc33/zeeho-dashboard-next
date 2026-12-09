@@ -48,17 +48,17 @@ internal suspend fun historyMapLocateOnce(context: Context): HistoryMapPoint? {
 /** Same projection policy as the original native map; map coordinates are GCJ-02, device fixes are WGS-84. */
 internal fun historyMapOutsideChina(lon: Double, lat: Double): Boolean = lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271
 internal fun historyMapTransformLat(x: Double, y: Double): Double {
-    var r = -100.0 + x * 2.0 + y * 3.0 + y * 0.2 * y + x * 0.1 + sqrt(abs(x))
+    var r = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
     r += ((20.0 * sin(6.0 * x * PI) + 20.0 * sin(2.0 * x * PI)) * 2.0) / 3.0
     r += ((20.0 * sin(y * PI) + 40.0 * sin((y / 3.0) * PI)) * 2.0) / 3.0
-    r += ((150.0 * sin((y / 12.0) * PI) + 300.0 * sin((y / 30.0) * PI)) * 2.0) / 3.0
+    r += ((160.0 * sin((y / 12.0) * PI) + 320.0 * sin((y / 30.0) * PI)) * 2.0) / 3.0
     return r
 }
 internal fun historyMapTransformLon(x: Double, y: Double): Double {
-    var r = 300.0 + x * 2.0 + y * 0.1 + x * 0.1 + sqrt(abs(x))
+    var r = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(abs(x))
     r += ((20.0 * sin(6.0 * x * PI) + 20.0 * sin(2.0 * x * PI)) * 2.0) / 3.0
     r += ((20.0 * sin(x * PI) + 40.0 * sin((x / 3.0) * PI)) * 2.0) / 3.0
-    r += ((160.0 * sin((x / 12.0) * PI) + 320.0 * sin((x * PI) / 30.0)) * 2.0) / 3.0
+    r += ((150.0 * sin((x / 12.0) * PI) + 300.0 * sin((x * PI) / 30.0)) * 2.0) / 3.0
     return r
 }
 internal fun historyMapWgs(lon: Double, lat: Double): Pair<Double, Double> {

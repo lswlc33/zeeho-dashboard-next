@@ -41,24 +41,35 @@ public fun ZeehoCouiApp(
     consumeHostControl: (PendingHostRequest, String) -> String? = { _, action -> action },
     onDismissHostRequest: (String) -> Unit = {},
     onBackHandler: (Boolean, () -> Unit) -> Unit = { _, _ -> },
+    onActiveRouteChanged: (String) -> Unit = {},
 ) {
     val state by repository.state.collectAsState()
     val surfaceTicket = if (surfaces != null) surfaces.pendingControl.collectAsState().value else null
     val surfaceError = if (surfaces != null) surfaces.state.collectAsState().value.errorCode else ""
     val initialTask = rememberUiTask()
     val stack = rememberAppBackStack()
+    SideEffect { onActiveRouteChanged((stack.lastOrNull() as? AppRoute)?.path.orEmpty()) }
     val themeStore = rememberCouiThemePreferenceStore()
     val preferences by themeStore.preferences.collectAsState()
     val theme = rememberSharedCouiThemeController(preferences)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var appSettingsModal by remember { mutableStateOf(false) }
+    var appSettingsVisible by remember { mutableStateOf(false) }
     var rideBackHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
     val registerRideBackHandler = remember { { handler: (() -> Unit)? -> rideBackHandler = handler } }
     fun back() {
+        if (appSettingsVisible) { appSettingsModal = false; return }
         val nestedBack = rideBackHandler
         if (nestedBack != null) nestedBack() else if (stack.size > 1) stack.removeLastOrNull()
     }
     fun open(route: AppRoute) {
+        // APP settings is always the originating surface's modal; never push a route and lose its scroll position.
+        if (route.path.substringBefore('/').substringBefore('?') == "app_settings") {
+            appSettingsVisible = true
+            appSettingsModal = true
+            return
+        }
         if (!sharedAndroidDestinationAvailable(route, capabilities)) return
         val current = stack.map { it as AppRoute }
         val next = openCouiRoute(current, route)
@@ -72,7 +83,7 @@ public fun ZeehoCouiApp(
     fun openPath(path: String) = open(parseCouiRoute(path))
     var hostBusy by remember { mutableStateOf(false) }
     var hostError by remember { mutableStateOf("") }
-    SideEffect { onBackHandler(hostRequest != null || rideBackHandler != null || stack.size > 1) {
+    SideEffect { onBackHandler(hostRequest != null || appSettingsVisible || rideBackHandler != null || stack.size > 1) {
         if (hostRequest != null) onDismissHostRequest(hostRequest.id) else back()
     } }
     LaunchedEffect(hostRequest?.id) {
@@ -135,6 +146,17 @@ public fun ZeehoCouiApp(
                         }
                     }
                     }
+                    SharedCommonTopBarAppSettingsSheet(
+                        show = appSettingsModal,
+                        repository = repository,
+                        state = state,
+                        onDismiss = { appSettingsModal = false },
+                        onDismissFinished = { appSettingsVisible = false },
+                        onOpen = ::openPath,
+                        nativeEntries = { openAfterDismiss ->
+                            SharedNativeSettingsEntries(capabilities.widgets, openCarPlay != null, openAfterDismiss)
+                        },
+                    )
                     val request = hostRequest
                     CouiOverlayDialog(
                         show = request != null && request.kind != AppHostRequestKind.OpenRoute,

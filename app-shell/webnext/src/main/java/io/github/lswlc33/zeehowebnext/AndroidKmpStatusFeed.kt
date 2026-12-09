@@ -18,11 +18,19 @@ import org.json.JSONObject
 internal class AndroidKmpStatusFeed(context: Context, private val repository: AppRepository) {
     private val app = context.applicationContext
     fun bind(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
+        var lastIdentity: io.github.lswlc33.zeehocoui.data.AppFeatureIdentity? = null
+        var lastHome: AppReply? = null
+        var lastBattery: AppReply? = null
+        var lastUnread: AppReply? = null
         repository.state.collect { state ->
             val active = state.account ?: return@collect
             val vehicle = state.vehicle ?: return@collect
             val owner = state.accounts.firstOrNull { it.id == vehicle.ownerAccountId } ?: return@collect
             val identity = repository.captureFeatureIdentity()
+            val home = state.responses["vehicle_home"]
+            val battery = state.responses["battery_info"]
+            val unread = state.responses["msg_unread"]
+            if (identity == lastIdentity && home === lastHome && battery === lastBattery && unread === lastUnread) return@collect
             try {
                 val native = NativeStore.snapshot(app)
                 fun current() = repository.featureIdentityCurrent(identity) && NativeStore.sameVehicle(app, native) &&
@@ -47,7 +55,10 @@ internal class AndroidKmpStatusFeed(context: Context, private val repository: Ap
                 val old = NativeStore.status(app)
                 val packet = Poller.packet(timed("vehicle_home"), timed("battery_info"), timed("msg_unread"),
                     vehicle.vin, old.updatedAt, old.batteryAt, old.msgAt)
-                if (current()) StatusFeed.apply(app, packet, native, AppState.foreground, false)
+                if (current()) {
+                    StatusFeed.apply(app, packet, native, AppState.foreground, false)
+                    lastIdentity = identity; lastHome = home; lastBattery = battery; lastUnread = unread
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Keep last accepted native observations; do not invent a sample. */ }
         }

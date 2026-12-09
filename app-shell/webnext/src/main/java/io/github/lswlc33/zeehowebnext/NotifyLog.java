@@ -100,11 +100,20 @@ final class NotifyLog {
     /** scope 在提交前冻结；旧历史判重不能吞掉 journal 的一次真实尝试/失败。 */
     static void record(Context c, AppLog.Scope scope, String kind, String title, String text,
                        boolean ok, String reason, String phase, String level, String detail) {
+        record(c, scope, kind, title, text, ok, reason, phase, level, detail, null);
+    }
+
+    static void record(Context c, AppLog.Scope scope, String kind, String title, String text,
+                       boolean ok, String reason, String phase, String level, String detail, JSONObject content) {
         if (c == null) return;
         try { if (scope != null && !AppLog.current(scope)) return; }
         catch (Throwable ignored) { return; }
-        trace(scope, kind, title, phase, level, (ok ? "已提交系统；" : "未提交系统；")
-            + "text=" + safeText(text) + "；reason=" + safeText(reason) + "；" + safeText(detail));
+        // Visible notification content belongs only in private history, not the diagnostic journal.
+        trace(scope, kind, kind, phase, level, (ok ? "已提交系统；" : "未提交系统；")
+            + "reason=" + safeText(reason) + "；" + safeText(detail));
+        if (content != null && content.optBoolean("contentCaptured")) {
+            title = content.optString("title"); text = content.optString("text");
+        }
         title = safeText(title); text = safeText(text); reason = safeText(reason);
         synchronized (LOCK) {
             try {
@@ -112,9 +121,8 @@ final class NotifyLog {
                 List<JSONObject> rows = readLocked(c);
                 String why = reason == null ? "" : reason;
                 // 发不出去的同类通知在窗口内只记一次（见 DEDUPE_MS 的注释）。
-                // **只对失败/未发送去重**：成功的那些本来就有调用方的"已提醒"标记闸住，
-                // 每一条都对应一次真实事件；对它们去重反而会把"15 分钟内拔了又插"这种真实事件并掉。
-                long now = System.currentTimeMillis();
+                // 失败按内容去重；成功告警仍是独立事件，只有下方明确列出的常驻状态允许替换。
+                long now = content == null ? System.currentTimeMillis() : content.optLong("at", System.currentTimeMillis());
                 if (!ok) {
                     for (JSONObject row : rows) {
                         if (now - row.optLong("at", 0) > DEDUPE_MS) break;   // 数组最新在前，更早的不用看
@@ -124,7 +132,11 @@ final class NotifyLog {
                             && eq(row.optString("text"), text)
                             && eq(row.optString("reason"), why)
                             && eq(row.optString("accountId"), scope == null ? "" : scope.accountId)
-                            && eq(row.optString("phase"), phase)) return;
+                            && eq(row.optString("phase"), phase)
+                            && (content == null || eq(row.optString("notificationKey"), content.optString("notificationKey"))
+                                && eq(row.optString("bigText"), content.optString("bigText"))
+                                && eq(row.optString("summary"), content.optString("summary"))
+                                && eq(row.optString("style"), content.optString("style")))) return;
                     }
                 }
                 JSONObject entry = new Entry(now, kind, title, text, ok, why).toJson();
@@ -132,8 +144,29 @@ final class NotifyLog {
                     if (scope != null) entry.put("account", scope.account).put("accountId", scope.accountId)
                         .put("source", scope.source).put("runId", scope.runId).put("sessionId", scope.sessionId)
                         .put("generation", scope.generation);
-                    entry.put("phase", phase).put("level", level).put("detail", safeText(detail)).put("journalMirrored", true);
+                    entry.put("phase", phase).put("level", level).put("detail", safeText(detail)).put("journalMirrored", true)
+                        .put("eventId", java.util.UUID.randomUUID().toString());
+                    if (content != null) {
+                        entry.put("schema", 2).put("notificationId", content.optInt("notificationId"))
+                            .put("notificationKey", content.optString("notificationKey"))
+                            .put("contentCaptured", content.optBoolean("contentCaptured"));
+                        for (String field : new String[]{"bigText", "bigTitle", "summary", "subText", "style", "channel"})
+                            entry.put(field, safeText(content.optString(field)));
+                    }
                 } catch (Throwable ignored) { }
+                // Only ongoing state cards replace their latest update. Alerts/messages/tasks remain events.
+                for (int i = 0; content != null && i < rows.size(); i++) {
+                    JSONObject previous = rows.get(i);
+                    if (!eq(previous.optString("notificationKey"), entry.optString("notificationKey"))
+                        || !eq(previous.optString("accountId"), entry.optString("accountId"))) continue;
+                    if (NotificationHistoryPolicy.replaceState(previous, entry)) {
+                        entry.put("firstAt", previous.optLong("firstAt", previous.optLong("at")))
+                            .put("updates", previous.optInt("updates", 1) + 1)
+                            .put("eventId", previous.optString("eventId"));
+                        rows.remove(i);
+                    }
+                    break; // A failed attempt is a boundary, even when an older success exists.
+                }
                 rows.add(0, entry);
                 if (rows.size() > MAX) rows = new ArrayList<>(rows.subList(0, MAX));
                 writeLocked(c, rows);
@@ -149,7 +182,7 @@ final class NotifyLog {
     }
 
     private static String safeText(String text) {
-        try { return AppLog.sanitize(text == null ? "" : text); }
+        try { return NotificationHistoryPolicy.safe(text); }
         catch (Throwable ignored) { return "[诊断文本不可用]"; }
     }
 
@@ -164,6 +197,16 @@ final class NotifyLog {
             rows = readLocked(c);
         }
         return compactHistory(c, rows);
+    }
+
+    /** Whitelist UI fields and redact current credentials again without diagnostic-preview clipping. */
+    static List<JSONObject> readForHistory(Context c, String... secrets) {
+        List<JSONObject> result = new ArrayList<>();
+        for (JSONObject row : read(c)) {
+            try { result.add(NotificationHistoryPolicy.project(row, secrets)); }
+            catch (Exception ignored) { }
+        }
+        return result;
     }
 
     private static final class LegacyGroup {

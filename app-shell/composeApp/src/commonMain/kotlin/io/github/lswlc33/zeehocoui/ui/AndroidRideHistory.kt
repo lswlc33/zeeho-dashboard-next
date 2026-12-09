@@ -3,7 +3,6 @@ package io.github.lswlc33.zeehocoui.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -156,29 +155,109 @@ private fun AndroidRideMonthDots(month: String, days: List<AndroidRideDay>, toda
     val count = androidRideMonthLength(month.take(4).toInt(), month.takeLast(2).toInt())
     val lead = androidRideWeekday(month + "-01"); val byDate = days.associateBy { it.date }
     val dayNums = buildList { repeat(lead) { add(0) }; addAll(1..count); while (size % 7 != 0) add(0) }
-    val primary = COUITheme.colorScheme.primary; val base = COUITheme.colorScheme.labelPrimary
+    val primary = COUITheme.colorScheme.primary
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(Res.string.android_ride_heat_less), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
-            listOf(0.30f, 0.52f, 0.76f, 1f).forEach { alpha -> Box(Modifier.size(9.dp).clip(androidx.compose.foundation.shape.CircleShape).background(primary.copy(alpha = alpha))) }
+            listOf(0.32f, 0.52f, 0.74f, 1f).forEach { alpha -> Box(Modifier.size(9.dp).clip(androidx.compose.foundation.shape.CircleShape).background(primary.copy(alpha = alpha))) }
             Text(stringResource(Res.string.android_ride_heat_more), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
         }
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             dayNums.chunked(7).forEach { week -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 week.forEach { day -> if (day == 0) Box(Modifier.weight(1f).aspectRatio(1f)) else {
-                    val date = month + "-" + day.toString().padStart(2, '0'); val row = byDate[date]; val km = row?.mileage
-                    val level = androidRideHeatLevel(km)
-                    val color = when {
-                        level >= 4 -> primary
-                        level in 1..3 -> primary.copy(alpha = listOf(0.30f, 0.52f, 0.76f)[level - 1])
-                        date > today -> base.copy(alpha = 0.06f)
-                        row != null && km != null -> base.copy(alpha = 0.18f)
-                        else -> base.copy(alpha = 0.11f)
+                    val date = month + "-" + day.toString().padStart(2, '0')
+                    val km = byDate[date]?.mileage
+                    val state = androidRideHeatState(date, today, km)
+                    val color = androidRideHeatColor(state)
+                    val label = androidRideHeatLabel(state)
+                    val description = stringResource(Res.string.ride_chart_day_readout, date,
+                        if (state == AndroidRideHeatState.Missing || state == AndroidRideHeatState.Future) label
+                        else stringResource(Res.string.ride_chart_day_distance, androidRideNumber(km), label))
+                    val outline = COUITheme.colorScheme.labelTertiary
+                    Canvas(Modifier.weight(1f).aspectRatio(1f).semantics { contentDescription = description }) {
+                        drawRideHeatCell(state, color, outline, Offset.Zero, size.minDimension, cornerFraction = 0.5f)
                     }
-                    Box(Modifier.weight(1f).aspectRatio(1f).clip(androidx.compose.foundation.shape.CircleShape).background(color)
-                        .semantics { contentDescription = date + ": " + androidRideNumber(km) + " km" })
                 } }
             } }
+        }
+    }
+}
+
+/** Presentation only: a missing observation is never the measured-zero colour. */
+internal enum class AndroidRideHeatState { Zero, UpTo25, UpTo50, UpTo100, Over100, Missing, Future }
+
+internal fun androidRideHeatState(date: String, today: String, km: Double?): AndroidRideHeatState = when {
+    date > today -> AndroidRideHeatState.Future
+    km == null || !km.isFinite() || km < 0.0 -> AndroidRideHeatState.Missing
+    km == 0.0 -> AndroidRideHeatState.Zero
+    else -> when (androidRideHeatLevel(km)) {
+        1 -> AndroidRideHeatState.UpTo25
+        2 -> AndroidRideHeatState.UpTo50
+        3 -> AndroidRideHeatState.UpTo100
+        else -> AndroidRideHeatState.Over100
+    }
+}
+
+@Composable
+private fun androidRideHeatColor(state: AndroidRideHeatState): androidx.compose.ui.graphics.Color = when (state) {
+    AndroidRideHeatState.Zero -> COUITheme.colorScheme.labelPrimary.copy(alpha = 0.10f)
+    AndroidRideHeatState.UpTo25 -> COUITheme.colorScheme.primary.copy(alpha = 0.32f)
+    AndroidRideHeatState.UpTo50 -> COUITheme.colorScheme.primary.copy(alpha = 0.52f)
+    AndroidRideHeatState.UpTo100 -> COUITheme.colorScheme.primary.copy(alpha = 0.74f)
+    AndroidRideHeatState.Over100 -> COUITheme.colorScheme.primary
+    AndroidRideHeatState.Missing -> androidx.compose.ui.graphics.Color.Transparent
+    AndroidRideHeatState.Future -> COUITheme.colorScheme.labelPrimary.copy(alpha = 0.035f)
+}
+
+@Composable
+private fun androidRideHeatLabel(state: AndroidRideHeatState): String = stringResource(when (state) {
+    AndroidRideHeatState.Zero -> Res.string.ride_chart_heat_zero
+    AndroidRideHeatState.UpTo25 -> Res.string.ride_chart_heat_up_to_25
+    AndroidRideHeatState.UpTo50 -> Res.string.ride_chart_heat_up_to_50
+    AndroidRideHeatState.UpTo100 -> Res.string.ride_chart_heat_up_to_100
+    AndroidRideHeatState.Over100 -> Res.string.ride_chart_heat_over_100
+    AndroidRideHeatState.Missing -> Res.string.ride_chart_heat_missing
+    AndroidRideHeatState.Future -> Res.string.ride_chart_heat_future
+})
+
+/** Use the same fill and outline for cells and their key, including dark themes. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRideHeatCell(
+    state: AndroidRideHeatState,
+    color: androidx.compose.ui.graphics.Color,
+    outline: androidx.compose.ui.graphics.Color,
+    point: Offset,
+    side: Float,
+    cornerFraction: Float = 0.32f,
+) {
+    val corner = CornerRadius(side * cornerFraction)
+    drawRoundRect(color, point, Size(side, side), corner)
+    if (state == AndroidRideHeatState.Missing) {
+        val stroke = (side * 0.12f).coerceAtMost(1.dp.toPx())
+        drawRoundRect(outline, point + Offset(stroke / 2, stroke / 2), Size(side - stroke, side - stroke),
+            corner, style = Stroke(stroke))
+    } else if (state == AndroidRideHeatState.Future) {
+        drawLine(outline, point + Offset(side * 0.25f, side * 0.75f),
+            point + Offset(side * 0.75f, side * 0.25f), (side * 0.10f).coerceAtMost(1.dp.toPx()))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AndroidRideHeatLegend() {
+    val outline = COUITheme.colorScheme.labelTertiary
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(Res.string.ride_chart_heat_key), style = COUITheme.textStyles.bodyXS,
+            color = COUITheme.colorScheme.labelSecondary)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AndroidRideHeatState.entries.forEach { state ->
+                val color = androidRideHeatColor(state)
+                val label = androidRideHeatLabel(state)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.semantics(mergeDescendants = true) { }) {
+                    Canvas(Modifier.size(12.dp)) { drawRideHeatCell(state, color, outline, Offset.Zero, size.minDimension) }
+                    Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                }
+            }
         }
     }
 }
@@ -188,7 +267,15 @@ private fun AndroidRideYearHeatmap(days: List<AndroidRideDay>, today: String) {
     val first = androidRideShiftDay(today, -364)
     val dates = remember(today) { (0..364).map { androidRideShiftDay(first, it) } }
     val byDate = days.associateBy { it.date }
-    val primary = COUITheme.colorScheme.primary; val neutral = COUITheme.colorScheme.labelPrimary
+    val outline = COUITheme.colorScheme.labelTertiary
+    val states = dates.map { androidRideHeatState(it, today, byDate[it]?.mileage) }
+    val colors = states.map { androidRideHeatColor(it) }
+    val readings = dates.mapIndexed { index, date ->
+        val label = androidRideHeatLabel(states[index])
+        stringResource(Res.string.ride_chart_day_readout, date,
+            if (states[index] == AndroidRideHeatState.Missing || states[index] == AndroidRideHeatState.Future) label
+            else stringResource(Res.string.ride_chart_day_distance, androidRideNumber(byDate[date]?.mileage), label))
+    }
     AndroidRideCard { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(Res.string.android_ride_year_heat), style = COUITheme.textStyles.bodyL)
         val columns = ceil(dates.size / 9.0).toInt()
@@ -203,24 +290,19 @@ private fun AndroidRideYearHeatmap(days: List<AndroidRideDay>, today: String) {
             val gridHeight = maxWidth / columns * 9
             Column {
                 AndroidRideYearMonthAxis(monthLabels, columns)
-                Canvas(Modifier.fillMaxWidth().height(gridHeight).semantics { contentDescription = dates.joinToString("; ") { it + ": " + androidRideNumber(byDate[it]?.mileage) } }) {
+                Canvas(Modifier.fillMaxWidth().height(gridHeight)
+                    .semantics { contentDescription = readings.joinToString("; ") }) {
                     val pitch = size.width / columns
                     val gap = 2.dp.toPx().coerceAtMost(pitch * 0.22f)
                     val cell = (pitch - gap).coerceAtLeast(1f)
-                    dates.forEachIndexed { index, date ->
-                        val km = byDate[date]?.mileage
+                    dates.indices.forEach { index ->
                         val point = Offset(index / 9 * pitch + gap / 2, index % 9 * pitch + gap / 2)
-                        val color = if (km == null || km <= 0) neutral.copy(alpha = if (km == null) 0.035f else 0.10f)
-                            else primary.copy(alpha = listOf(0f, 0.32f, 0.52f, 0.74f, 1f)[androidRideHeatLevel(km)])
-                        drawRoundRect(color, point, Size(cell, cell), CornerRadius(cell * 0.32f))
+                        drawRideHeatCell(states[index], colors[index], outline, point, cell)
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(stringResource(Res.string.android_ride_heat_less), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-            Text(stringResource(Res.string.android_ride_heat_more), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.primary)
-        }
+        AndroidRideHeatLegend()
     } }
 }
 

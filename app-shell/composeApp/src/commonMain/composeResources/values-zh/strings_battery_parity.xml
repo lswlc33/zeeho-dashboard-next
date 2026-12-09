@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="battery_parity_current">充电中</string>
-    <string name="battery_parity_open_records">查看充电记录</string>
+    <string name="battery_parity_open_records">查看完整充电记录</string>
     <string name="battery_parity_back_records">返回充电记录</string>
     <string name="battery_parity_session">单次充电</string>
-    <string name="battery_parity_no_current">暂无本段充电记录</string>
-    <string name="battery_parity_no_current_hint">开始记录充电采样后，这里会显示本段曲线。</string>
+    <string name="battery_parity_no_current">现在没有在充电</string>
+    <string name="battery_parity_no_current_hint">插上充电器、页面开着就会自动开始记录这一段。</string>
     <string name="battery_parity_not_enough">样本还不够</string>
     <string name="battery_parity_not_enough_hint">已记 %1$d 条 · 跨度 %2$s；至少 3 条、跨度 ≥ 4 分钟才能外推。</string>
     <string name="battery_parity_stalled">电量没在涨</string>
-    <string name="battery_parity_stalled_hint">近 %1$s 几乎持平（%2$s/小时）；请检查充电器，或电池已接近满电在涓流。</string>
+    <string name="battery_parity_stalled_hint">近 %1$s 几乎持平（%2$s/小时）——检查充电器是否插好，或者已接近满电在涓流。</string>
     <string name="battery_parity_remaining">还要 %1$s</string>
-    <string name="battery_parity_remaining_hint">按当前增速 %1$s/小时算的，超过 12 小时，仅供参考。</string>
+    <string name="battery_parity_remaining_hint">按当前增速 %1$s/小时 算的，超过 12 小时，仅供参考。</string>
     <string name="battery_parity_finish_at">约 %1$s 充满 · 增速 %2$s/小时（近 %3$s %4$d 条）</string>
     <string name="battery_parity_tomorrow">明天 %1$s</string>
     <string name="battery_parity_estimated_energy">估算电量</string>

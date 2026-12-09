@@ -88,7 +88,9 @@ match(adapters, /HomeVehicleHeroCard\(model/, 'Common/iOS adapter delegates its 
 match(adapters, /HomeControlEntryRow\(listOf\(/, 'Common/iOS adapter delegates controls');
 match(adapters, /onClick = \{ onRequest\("horn"\) \}, onLongClick = \{ onRequest\("loud"\) \}/, 'Common/iOS horn short and long press keep separate review actions');
 match(commonHome, /onHorn = if \(readOnlyPreview\) null else \(\{ request\("horn"\) \}\)[\s\S]*?onLoudHorn = if \(readOnlyPreview\) null else \(\{ request\("loud"\) \}\)/, 'Common/iOS separate short and long press prepare review requests');
-match(commonHome, /if \(readOnlyPreview \|\| busy\) return[\s\S]*?val capture = vehicleModel[\s\S]*?val identity = capture\.identity \?: return[\s\S]*?repository\.prepareControl\(action\)/, 'Common/iOS controls prepare a captured review ticket only for a real active identity');
+match(commonHome, /if \(readOnlyPreview \|\| controlTask\.busy\) return[\s\S]*?val capture = vehicleModel[\s\S]*?val identity = capture\.identity \?: return[\s\S]*?repository\.prepareControlForUser\(action\)/, 'Common/iOS controls are independent of background refresh and prepare an identity-verified review');
+match(commonHome, /busy = controlTask\.busy/, 'Only active command work gates the control buttons');
+match(commonHome, /HomeVehicleSelector\(vehicleName, enabled = true/, 'The garage remains reachable while data refreshes');
 match(commonHome, /current\.currentAccountId == identity\.accountId[\s\S]*?current\.selectedVehicleAccountId == identity\.vehicleOwnerAccountId[\s\S]*?current\.selectedVin == identity\.vin[\s\S]*?current\.accountEpoch == capture\.accountEpoch && current\.vehicleEpoch == capture\.vehicleEpoch/, 'Common/iOS discards tickets after account, owner, VIN or either epoch changes');
 match(commonHome, /repository\.confirmControl\(ticket\.id\)/, 'Common/iOS confirmation remains explicit');
 match(commonHome, /LaunchedEffect\(state\.accountEpoch, state\.vehicleEpoch\) \{ control = null; vehiclePicker = false \}/, 'Common/iOS clears captured controls on either epoch');
@@ -204,7 +206,7 @@ generated['CommonHomeRideRepository.kt'] = [
   'import kotlinx.coroutines.sync.Mutex', 'import kotlinx.coroutines.sync.withLock',
   'import kotlinx.serialization.json.*', 'import io.github.lswlc33.zeehocoui.ui.home.*',
   between(sharedTransport, 'public class AppRequest(', '/** No retry, redirect'),
-  'data class AppReply(val ok:Boolean=false,val code:String="",val auth:Boolean=false,val receivedAt:Long=0,val marker:String="")',
+  'data class AppReply(val ok:Boolean=false,val code:String="",val auth:Boolean=false,val receivedAt:Long=0,val marker:String="",val requestAt:Long=0)',
   'class AppFailure(val code:String):IllegalStateException(code)',
   'interface RetainedAccountSecureAppStore { suspend fun revokeVerifiedAccounts(accountIds:Set<String>) }',
   'data class ReviewAccount(val id:String="synthetic-owner",val token:String="synthetic-token",val userid:String="synthetic-id")',

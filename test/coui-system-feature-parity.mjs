@@ -13,6 +13,28 @@ assert.doesNotMatch(page + mapper, /CapabilitiesPage|import android\.|AppTranspo
 assert.doesNotMatch(mapper, /AppRepository|LaunchedEffect|DisposableEffect|SideEffect|produceState/, 'Response mapping stays pure');
 assert.match(page, /key\(state.currentAccountId, state.accountEpoch, state.selectedVin, state.vehicleEpoch\)/);
 assert.match(page, /CouiBottomSheet\(show = show/);
+const listStart = page.indexOf('LazyColumn(state = listState');
+assert.ok(listStart >= 0);
+const messageHeader = page.slice(page.indexOf('CouiBottomSheet(show = show'), listStart);
+const messageList = page.slice(listStart, page.indexOf('CouiOverlayDialog(show = show && ticket != null'));
+assert.match(messageHeader, /startAction = \{/);
+assert.match(messageHeader, /endAction = \{/);
+assert.doesNotMatch(messageHeader, /asp_message_unread_unknown|Arrangement.SpaceBetween/);
+assert.match(messageList, /itemsIndexed\(rows, key = \{ _, message ->/);
+assert.match(messageList, /"message:id:" \+ message.id/);
+assert.match(messageList, /"message:content:"/);
+assert.match(messageList, /contentType = \{ _, _ -> "message" \}/);
+assert.doesNotMatch(messageList, /rows.forEach|AndroidSystemCard|verticalScroll|CouiOverlayDialog|indexOf\(/);
+for (const slot of ['header', 'empty', 'footer']) {
+  assert.ok(messageList.includes('item(key = "messages_' + slot + '", contentType = "messages_' + slot + '")'));
+}
+assert.match(messageList, /LocalCardListPosition provides cardListPositionOf\(index, rows.size\)/);
+assert.match(messageList, /if \(index == 0\) CardDefaults.CornerRadius else 0.dp/);
+assert.match(messageList, /if \(index == rows.lastIndex\) CardDefaults.CornerRadius else 0.dp/);
+assert.match(page, /layout.totalItemsCount == expectedItems/);
+assert.match(page, /layout.visibleItemsInfo.lastOrNull\(\)\?\.key == "messages_footer" && !listState.canScrollForward/);
+assert.match(page, /collect \{ bottom -> if \(bottom\) load\(false\) \}/);
+assert.match(page, /"pageSize" to "20"/);
 assert.match(page, /repo.prepareFeatureWrite\(captured, "msg_read_all"\)/);
 assert.match(page, /CouiOverlayDialog\(show = show && ticket != null/);
 assert.match(page, /repo.confirmFeatureWrite\(confirmed.id\).ok/);

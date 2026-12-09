@@ -74,6 +74,8 @@ data class HistoryMapRequest(
     val viewportActionId: Int = 0,
     /** Explicit consent for this expanded ride; it never changes the Home privacy preference. */
     val rideVisible: Boolean = false,
+    /** Interactive parking keeps its viewport across position refreshes; previews still follow. */
+    val preserveViewportOnPositionUpdate: Boolean = false,
 )
 
 /** Implementations must revalidate both the shared capture and native storage receipt after IO. */

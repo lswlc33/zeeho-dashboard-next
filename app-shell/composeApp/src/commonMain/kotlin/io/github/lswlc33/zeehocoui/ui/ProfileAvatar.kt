@@ -1,0 +1,53 @@
+package io.github.lswlc33.zeehocoui.profile
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalWindowInfo
+import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
+import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
+import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
+import io.github.lswlc33.zeehocoui.ui.AndroidMediaPublicCloud
+import kotlinx.coroutines.CancellationException
+
+internal fun AppState.profileIdentity() = AppFeatureIdentity(currentAccountId, selectedVehicleAccountId,
+    selectedVin, accountEpoch, vehicleEpoch)
+
+/** The URL was projected from the verified own profile. Reuse the existing bounded media decoder. */
+@Composable
+internal fun ProfileRemoteAvatar(identity: AppFeatureIdentity, hasAccount: Boolean, url: String, modifier: Modifier = Modifier) {
+    val repository = LocalProfileHostPort.current.repository
+    val media = LocalMediaHostPort.current
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val active = rememberUpdatedState(focused && hasAccount && repository?.featureIdentityCurrent(identity) == true)
+    val client = remember(media) { media.createResourceClient() }
+    var image by remember(identity, url) { mutableStateOf<ImageBitmap?>(null) }
+    DisposableEffect(client) { onDispose { client?.close() } }
+    LaunchedEffect(identity, url, focused, client) {
+        image = null
+        if (!active.value || client == null || url.isBlank()) return@LaunchedEffect
+        fun current() = active.value && repository?.featureIdentityCurrent(identity) == true
+        try {
+            val cloud = AndroidMediaPublicCloud(client, ::current)
+            val safe = cloud.authorize(url) ?: return@LaunchedEffect
+            val bytes = cloud.asset(safe, 4 * 1024 * 1024)
+            try {
+                val decoded = media.decodeImage(bytes)
+                if (current()) image = decoded
+            } finally { bytes.fill(0) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { if (current()) image = null }
+    }
+    Box(modifier.clip(CircleShape)) {
+        val bitmap = image.takeIf { active.value }
+        if (bitmap == null) ProfileAvatarPlaceholder(Modifier.fillMaxSize())
+        else Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+    }
+}
