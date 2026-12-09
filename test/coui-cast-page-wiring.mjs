@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const read = path => readFileSync(new URL(`../app-shell/webnext/src/main/${path}`, import.meta.url), 'utf8');
 const page = read('java/io/github/lswlc33/zeehowebnext/CouiCastActivity.kt');
+const carLifePage = read('java/io/github/lswlc33/zeehowebnext/CouiCarLifeActivity.kt');
 function between(source, first, next) {
   const start = source.indexOf(first);
   const end = source.indexOf(next, start + first.length);
@@ -14,6 +15,8 @@ function between(source, first, next) {
 const wifi = between(page, 'item(key = "wifi")', 'item(key = "start")');
 const start = between(page, 'item(key = "start")', 'item(key = "diagnostics")');
 assert.doesNotMatch(page, /pairingText|InputPreference|cm_pairing_|cmc_load_profile|wifi-qr-profile-ready|forgetProfile/);
+assert.match(page, /val listState = remember \{ LazyListState\(\) \}[\s\S]*?CouiPage\([\s\S]*?listState = listState/);
+assert.match(carLifePage, /val listState = remember\(service != null\) \{ LazyListState\(\) \}[\s\S]*?CouiPage\([\s\S]*?listState = listState/);
 assert.doesNotMatch(page, /item\(key = "projection"\)|cmc_step_projection|cmc_projection_allow|cmc_projection_needed/);
 assert.match(wifi, /SegmentButton\([\s\S]+cmc_wifi_auto[\s\S]+cmc_wifi_manual/);
 const automatic = between(wifi, 'if (!manualMode)', '} else {');

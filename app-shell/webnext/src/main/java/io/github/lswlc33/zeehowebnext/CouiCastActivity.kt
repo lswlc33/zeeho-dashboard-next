@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -450,6 +451,7 @@ class CouiCastActivity : ComponentActivity() {
         var status by remember { mutableStateOf(CastService.statusSnapshot()) }
         var logText by remember { mutableStateOf("") }
         var tier by remember { mutableStateOf(CastTiers.COMPATIBILITY) }
+        val listState = remember { LazyListState() }
         val snackbar = remember { SnackbarHostState() }
         val notice = feedback
         LaunchedEffect(notice) {
@@ -508,6 +510,7 @@ class CouiCastActivity : ComponentActivity() {
         SideEffect { protectCredentials(manualMode && profile != null) }
         CouiPage(
             title = stringResource(R.string.cm_cast_title),
+            listState = listState,
             onBack = ::finish,
             snackbarHostState = snackbar,
             overlays = {

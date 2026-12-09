@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -101,6 +102,8 @@ class CouiCarLifeActivity : ComponentActivity() {
             )) {
                 val service = projection
                 val state = service?.state?.collectAsState()?.value ?: ProjectionState()
+                // 服务绑定后从首项开始，避免列表继续锚定加载时唯一的尾部占位项。
+                val listState = remember(service != null) { LazyListState() }
                 var settingsOpen by rememberSaveable { mutableStateOf(false) }
                 var fullScreen by rememberSaveable { mutableStateOf(false) }
                 val activity = LocalContext.current as ComponentActivity
@@ -134,6 +137,7 @@ class CouiCarLifeActivity : ComponentActivity() {
                 }
                 CouiPage(
                     title = stringResource(if (settingsOpen) R.string.cl_keys_settings else R.string.cl_title),
+                    listState = listState,
                     onBack = { if (settingsOpen) settingsOpen = false else finish() },
                     actions = {
                         if (!settingsOpen && state.highRateSupported) IconButton(onClick = { settingsOpen = true }) {
