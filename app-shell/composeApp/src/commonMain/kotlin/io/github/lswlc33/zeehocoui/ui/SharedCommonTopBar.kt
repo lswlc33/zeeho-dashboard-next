@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -72,11 +75,17 @@ internal fun rememberSharedCommonTopBarState(): SharedCommonTopBarState = rememb
 /** Optional original sheet controller for callers that put the sheets in their page overlay slot. */
 @Composable
 internal fun SharedCommonTopBarActions(bar: SharedCommonTopBarState, unread: Int? = null) {
+    val host = io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort.current
+    val currentState = host.repository?.state?.collectAsState()?.value
+    val localUnread = currentState?.let { frame ->
+        val inbox = androidSystemMessages(frame)
+        systemMessageUnread(inbox.unreadCount, inbox.rows, host.messageReadIds(io.github.lswlc33.zeehocoui.platform.SystemHostIdentity.capture(frame)), complete = false)
+    }
     SharedCommonTopBarActionButtons(
         onMessages = { bar.theme = false; bar.settings = false; bar.messages = true },
         onTheme = { bar.messages = false; bar.settings = false; bar.theme = true },
         onSettings = { bar.messages = false; bar.theme = false; bar.settings = true },
-        unread = unread,
+        unread = if (currentState != null) localUnread else unread,
     )
 }
 
@@ -119,10 +128,7 @@ internal fun SharedCommonTopBarSheets(
     nativeEntries: @Composable (onOpen: (String) -> Unit) -> Unit = {},
 ) {
     var pendingThemeRoute by remember { mutableStateOf<String?>(null) }
-    // The host owns the account/vehicle-scoped inbox and its readback contract.
-    LaunchedEffect(bar.messages) {
-        if (bar.messages) { bar.messages = false; onOpen("messages") }
-    }
+    AndroidSystemMessagesSheet(state, show = bar.messages, onDismiss = { bar.messages = false })
     CouiBottomSheet(
         show = bar.theme,
         title = stringResource(Res.string.secondary_home_topbar_theme),
@@ -193,19 +199,21 @@ internal fun SharedCommonTopBarSheets(
 }
 
 @Composable
-private fun SharedCommonTopBarAppSettingsSheet(
+internal fun SharedCommonTopBarAppSettingsSheet(
     show: Boolean,
     repository: AppRepository,
     state: AppState,
     onDismiss: () -> Unit,
     onOpen: (String) -> Unit,
-    onUnsupported: ((String) -> Unit)?,
-    onCopyToken: ((String) -> Unit)?,
-    nativeEntries: @Composable (onOpen: (String) -> Unit) -> Unit,
+    onUnsupported: ((String) -> Unit)? = null,
+    onCopyToken: ((String) -> Unit)? = null,
+    nativeEntries: @Composable (onOpen: (String) -> Unit) -> Unit = {},
+    onDismissFinished: (() -> Unit)? = null,
 ) {
     val task = rememberUiTask()
     val scope = rememberCoroutineScope()
     val feedback = LocalCouiAppFeedback.current
+    val clipboard = LocalClipboardManager.current
     val unavailable = stringResource(Res.string.secondary_unavailable)
     var detailAccountId by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<String?>(null) }
@@ -216,6 +224,9 @@ private fun SharedCommonTopBarAppSettingsSheet(
         else if (feedback != null) scope.launch { feedback.showSnackbar(unavailable) }
     }
     LaunchedEffect(state.accountEpoch) { detailAccountId = null; pendingDelete = null }
+    LaunchedEffect(show) {
+        if (!show) { detailAccountId = null; pendingDelete = null }
+    }
     CouiBottomSheet(
         show = show,
         title = stringResource(Res.string.secondary_home_topbar_settings),
@@ -223,6 +234,7 @@ private fun SharedCommonTopBarAppSettingsSheet(
         onDismissFinished = {
             val route = pendingRoute
             pendingRoute = null
+            onDismissFinished?.invoke()
             if (route != null) onOpen(route)
         },
     ) {
@@ -256,18 +268,8 @@ private fun SharedCommonTopBarAppSettingsSheet(
         }
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp)) {
             CardListGroup {
-                item { CouiOverlayLifetime { OverlayDropdownPreference(
-                    items = listOf(stringResource(Res.string.secondary_home_settings_mode_separate), stringResource(Res.string.secondary_home_settings_mode_aggregate)),
-                    selectedIndex = 0,
-                    title = stringResource(Res.string.secondary_home_settings_vehicle_display),
-                    onSelectedIndexChange = { unsupported("vehicle_display") },
-                ) } }
-                item { CouiOverlayLifetime { OverlayDropdownPreference(
-                    items = listOf(stringResource(Res.string.secondary_home_settings_map_amap), stringResource(Res.string.secondary_home_settings_map_amap2)),
-                    selectedIndex = 0,
-                    title = stringResource(Res.string.secondary_home_settings_map),
-                    onSelectedIndexChange = { unsupported("map_provider") },
-                ) } }
+                item { VehicleDisplayModePreference(state) }
+                item { ParkingMapProviderPreference { unsupported("map_provider") } }
                 item { ArrowPreference(
                     title = stringResource(Res.string.secondary_cm_title),
                     onClick = { pendingRoute = "recovery"; onDismiss() },
@@ -290,7 +292,7 @@ private fun SharedCommonTopBarAppSettingsSheet(
                         title = stringResource(Res.string.secondary_coui_login_credential),
                         summary = stringResource(Res.string.secondary_token_masked),
                         endActions = {
-                            Button(onClick = { if (onCopyToken != null) onCopyToken(shown.token) else unsupported("copy_token") },
+                            Button(onClick = { if (repository.state.value.accounts.any { it.id == shown.id && it.token == shown.token }) { if (onCopyToken != null) onCopyToken(shown.token) else clipboard.setText(AnnotatedString(shown.token)) } },
                                 colors = ButtonDefaults.buttonColorsPrimary()) {
                                 Text(stringResource(Res.string.secondary_coui_copy_token), style = COUITheme.textStyles.bodyS)
                             }
@@ -332,6 +334,28 @@ private fun SharedCommonTopBarAppSettingsSheet(
                 if (id != null) task.run { repository.removeAccount(id) }
             },
         )
+    }
+}
+
+/** Shared by the top-bar panel and its accessible settings route. */
+@Composable
+internal fun VehicleDisplayModePreference(state: AppState, modifier: Modifier = Modifier) {
+    val host = io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort.current
+    val aggregate = host.aggregateVehicles()
+    val task = rememberUiTask()
+    androidx.compose.foundation.layout.Column(modifier) {
+        CouiOverlayLifetime { OverlayDropdownPreference(
+            items = listOf(stringResource(Res.string.secondary_home_settings_mode_separate), stringResource(Res.string.secondary_home_settings_mode_aggregate)),
+            selectedIndex = if (aggregate) 1 else 0,
+            title = stringResource(Res.string.secondary_home_settings_vehicle_display), enabled = !task.busy && state.accountsLoaded,
+            onSelectedIndexChange = { index ->
+                if ((index == 1) != aggregate) {
+                    val identity = io.github.lswlc33.zeehocoui.platform.SystemHostIdentity.capture(state)
+                    task.run { check(host.saveAggregateVehicles(identity, index == 1)) }
+                }
+            },
+        ) }
+        OperationNotice(task.error)
     }
 }
 

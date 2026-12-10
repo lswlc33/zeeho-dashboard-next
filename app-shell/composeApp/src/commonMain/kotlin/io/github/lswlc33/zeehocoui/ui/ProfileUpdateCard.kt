@@ -40,7 +40,7 @@ internal fun ProfileUpdateCard(
     cardSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit,
 ) {
     val downloading = model.phase == ProfileUpdatePhase.DOWNLOADING
-    val available = model.phase == ProfileUpdatePhase.AVAILABLE && !readOnly
+    val available = model.phase == ProfileUpdatePhase.AVAILABLE && !readOnly && actions.download != null
     fun invoke(action: (() -> Unit)?) { if (action != null) action() else overlays.unavailable = true }
     Column {
         PreferenceCategory(title = stringResource(Res.string.profile_update_cuu_title))
@@ -51,7 +51,7 @@ internal fun ProfileUpdateCard(
                 item { ArrowPreference(
                     title = stringResource(Res.string.profile_update_cuu_source),
                     endActions = { ProfileTrailingValue(model.source?.let { profileUpdateSourceLabel(it) } ?: "—") },
-                    enabled = !readOnly && !model.busy,
+                    enabled = !readOnly && !model.busy && actions.selectSource != null,
                     onClick = { overlays.choosing = true },
                 ) }
                 item {

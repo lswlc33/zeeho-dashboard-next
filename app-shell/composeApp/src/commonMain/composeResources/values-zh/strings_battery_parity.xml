@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_parity_current">充电中</string>
+    <string name="battery_parity_open_records">查看完整充电记录</string>
+    <string name="battery_parity_back_records">返回充电记录</string>
+    <string name="battery_parity_session">单次充电</string>
+    <string name="battery_parity_no_current">现在没有在充电</string>
+    <string name="battery_parity_no_current_hint">插上充电器、页面开着就会自动开始记录这一段。</string>
+    <string name="battery_parity_not_enough">样本还不够</string>
+    <string name="battery_parity_not_enough_hint">已记 %1$d 条 · 跨度 %2$s；至少 3 条、跨度 ≥ 4 分钟才能外推。</string>
+    <string name="battery_parity_stalled">电量没在涨</string>
+    <string name="battery_parity_stalled_hint">近 %1$s 几乎持平（%2$s/小时）——检查充电器是否插好，或者已接近满电在涓流。</string>
+    <string name="battery_parity_remaining">还要 %1$s</string>
+    <string name="battery_parity_remaining_hint">按当前增速 %1$s/小时 算的，超过 12 小时，仅供参考。</string>
+    <string name="battery_parity_finish_at">约 %1$s 充满 · 增速 %2$s/小时（近 %3$s %4$d 条）</string>
+    <string name="battery_parity_tomorrow">明天 %1$s</string>
+    <string name="battery_parity_estimated_energy">估算电量</string>
+    <string name="battery_parity_total_energy">充电量合计</string>
+    <string name="battery_parity_repaired">含缺测补算，合计为估算值。</string>
+    <string name="battery_parity_coverage">实际覆盖 %1$s · 缺测 %2$s</string>
+    <string name="battery_parity_average">平均值</string>
+    <string name="battery_parity_average_of">平均%1$s</string>
+    <string name="battery_parity_range_source">续航来源</string>
+    <string name="battery_parity_range_default">APP 默认续航</string>
+    <string name="battery_parity_range_custom">自定义续航</string>
+    <string name="battery_parity_range_estimated">软件估算续航</string>
+    <string name="battery_parity_range_full">满电续航（km）</string>
+    <string name="battery_parity_range_full_hint">填写大于 0 且不超过 2000 的公里数</string>
+    <string name="battery_parity_range_save">保存续航设置</string>
+    <string name="battery_parity_range_failed">续航设置未保存，请重试。</string>
+    <string name="battery_parity_range_reserve">自定义和软件估算预留 5% 底电；到达保底线请尽快充电。</string>
+    <string name="battery_parity_range_previous">按上一完整充后周期估算</string>
+    <string name="battery_parity_range_current">按当前有效耗电窗口估算</string>
+    <string name="battery_parity_range_dynamic">按已记录骑行与有效耗电数据估算</string>
+    <string name="battery_parity_range_no_history">软件估算需要足够的有效骑行与耗电记录。</string>
+    <string name="battery_parity_range_unavailable">续航设置暂时无法读取。</string>
+    <string name="battery_parity_missing_session">该条充电记录暂不可用。</string>
+</resources>

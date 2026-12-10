@@ -65,9 +65,10 @@ internal suspend fun AndroidMediaSession.prepareWallpaper(spec:JsonObject,main:M
     val captured=checkNotNull(identity);check(host.wallpaper(captured,"prepare",spec,main,speed))
     return waitWallpaper(spec,"prepare").text("packageReady")=="true"
 }
-internal suspend fun AndroidMediaSession.offerWallpaperSend(title:String,summary:String,spec:JsonObject,wallpaperId:String="",manual:Boolean=false) {
+internal suspend fun AndroidMediaSession.offerWallpaperSend(title:String,summary:String,spec:JsonObject,wallpaperId:String="",manual:Boolean=false,stillPrepared:()->Boolean={ true }) {
     val captured=checkNotNull(identity)
     offer(title,summary) {
+        requireCurrent();check(stillPrepared()) { "WALLPAPER_PREPARATION_STALE" }
         if(spec.text("fileName")=="local-wallpaper.zip") check(host.wallpaper(captured,"confirm-preparation",spec))
         check(host.wallpaper(captured,"apply",spec,manual=manual))
         val status=waitWallpaper(spec,"apply")
@@ -101,15 +102,50 @@ internal fun AndroidMediaRemoteImage(session:AndroidMediaSession,url:String,labe
         image?.let { Image(it,label,modifier.fillMaxWidth().heightIn(max=360.dp),contentScale=ContentScale.Fit) }
     }
 }
+/** A prepared package is bound to one generation, including its confirmation callback. */
 @Stable
-internal class AndroidMediaLayerDraft {
-    var source by mutableStateOf<MediaAsset?>(null)
-    var output by mutableStateOf<MediaAsset?>(null)
-    var zoom by mutableStateOf(1f);var panX by mutableStateOf(0f);var panY by mutableStateOf(0f)
-    fun invalidate() { output=null }
+internal class AndroidMediaWallpaperPreparation {
+    class Ticket(val revision: Long, val spec: JsonObject)
+    var revision by mutableStateOf(0L); private set
+    var prepared by mutableStateOf<Ticket?>(null); private set
+    fun invalidate() { revision++;prepared = null }
+    fun complete(startedAt: Long, spec: JsonObject): Boolean {
+        if (startedAt != revision) return false
+        prepared = Ticket(startedAt, spec)
+        return true
+    }
+    fun current(ticket: Ticket): Boolean = ticket === prepared && ticket.revision == revision
+}
+
+@Stable
+internal class AndroidMediaLayerDraft(private val onChanged: () -> Unit = {}) {
+    private var inputSource by mutableStateOf<MediaAsset?>(null)
+    private var inputZoom by mutableStateOf(1f)
+    private var inputPanX by mutableStateOf(0f)
+    private var inputPanY by mutableStateOf(0f)
+    var revision by mutableStateOf(0L); private set
+    var output by mutableStateOf<MediaAsset?>(null); private set
+    var source: MediaAsset?
+        get() = inputSource
+        set(value) { if (inputSource !== value) { inputSource = value;invalidate() } }
+    var zoom: Float
+        get() = inputZoom
+        set(value) { if (inputZoom != value) { inputZoom = value;invalidate() } }
+    var panX: Float
+        get() = inputPanX
+        set(value) { if (inputPanX != value) { inputPanX = value;invalidate() } }
+    var panY: Float
+        get() = inputPanY
+        set(value) { if (inputPanY != value) { inputPanY = value;invalidate() } }
+    fun invalidate() { revision++;output = null;onChanged() }
     suspend fun render(session:AndroidMediaSession,width:Int,height:Int,png:Boolean):MediaAsset? {
         val asset=source ?: return null
-        return session.host.renderWallpaper(asset,MediaRasterSpec(width,height,png,zoom,panX,panY)).also { session.requireCurrent();output=it }
+        val captured=revision
+        val rendered=session.host.renderWallpaper(asset,MediaRasterSpec(width,height,png,zoom,panX,panY))
+        session.requireCurrent()
+        if (captured != revision) throw CancellationException("wallpaper_draft_changed")
+        output=rendered
+        return rendered
     }
 }
 @Composable
@@ -118,13 +154,13 @@ internal fun AndroidMediaLayerEditor(session:AndroidMediaSession,draft:AndroidMe
     AndroidMediaCard {
         item { ArrowPreference(title=label,summary=draft.source?.name ?: stringResource(Res.string.media_cwp_choose_crop),enabled=!session.busy,onClick={ session.launch {
             if(MediaCapability.Files !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
-            host.pick(MediaAssetKind.Image)?.let { requireCurrent();draft.source=it;draft.output=null;draft.zoom=1f;draft.panX=0f;draft.panY=0f;dismissReview() }
+            host.pick(MediaAssetKind.Image)?.let { requireCurrent();draft.source=it;draft.zoom=1f;draft.panX=0f;draft.panY=0f;dismissReview() }
         } }) }
         if(draft.source!=null) {
             item { AndroidMediaAssetPreview(draft.output ?: draft.source,label,Modifier.padding(16.dp)) }
-            item { SliderPreference(title=stringResource(Res.string.media_host_zoom),value=draft.zoom,valueRange=1f..4f,onValueChange={ draft.zoom=it;draft.invalidate();session.dismissReview() }) }
-            item { SliderPreference(title=stringResource(Res.string.media_host_pan_x),value=draft.panX,valueRange=-1f..1f,onValueChange={ draft.panX=it;draft.invalidate();session.dismissReview() }) }
-            item { SliderPreference(title=stringResource(Res.string.media_host_pan_y),value=draft.panY,valueRange=-1f..1f,onValueChange={ draft.panY=it;draft.invalidate();session.dismissReview() }) }
+            item { SliderPreference(title=stringResource(Res.string.media_host_zoom),value=draft.zoom,valueRange=1f..4f,enabled=!session.busy,onValueChange={ draft.zoom=it;session.dismissReview() }) }
+            item { SliderPreference(title=stringResource(Res.string.media_host_pan_x),value=draft.panX,valueRange=-1f..1f,enabled=!session.busy,onValueChange={ draft.panX=it;session.dismissReview() }) }
+            item { SliderPreference(title=stringResource(Res.string.media_host_pan_y),value=draft.panY,valueRange=-1f..1f,enabled=!session.busy,onValueChange={ draft.panY=it;session.dismissReview() }) }
             item { BasicComponent(title=stringResource(Res.string.media_cw_preview_title),enabled=!session.busy && width>0 && height>0,onClick={ session.launch { draft.render(this,width,height,png) } }) }
         }
     }

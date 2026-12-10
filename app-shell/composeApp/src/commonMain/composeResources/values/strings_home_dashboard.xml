@@ -25,4 +25,9 @@
     <string name="home_dashboard_preview_vehicle">Sample vehicle</string>
     <string name="home_dashboard_synced_at">Synced %1$s</string>
     <string name="home_dashboard_updated_at">%1$s updated</string>
+    <string name="home_dashboard_location_coordinates">Reported %1$s, %2$s</string>
+    <string name="home_dashboard_location_reported_at">Reported %1$s</string>
+    <string name="home_dashboard_location_altitude">Altitude %1$s m</string>
+    <string name="home_dashboard_location_missing_hint">The vehicle has not reported valid coordinates. Refresh to try again.</string>
+    <string name="home_dashboard_map_unavailable_hint">The map renderer is unavailable. The reported position remains below.</string>
 </resources>

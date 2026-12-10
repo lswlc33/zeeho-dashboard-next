@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.CouiTopBarStyle
+import io.github.lswlc33.zeehocoui.ui.LocalMediaRootWallpaper
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 
 /** Platform chrome is injected so Android retains wallpaper recording and overlay lifetimes. */
@@ -64,6 +65,7 @@ fun HomeSharedPage(
             topBarStyle = topBarStyle, wide = wide, actions = actions, topBarBottomContent = topBarBottomContent,
             snackbarHostState = snackbarHostState, bottomBar = bottomBar, listState = listState,
             refreshing = refreshing, onRefresh = onRefresh, overlays = overlays,
-            topBarContainer = topBarContainer, content = content)
+            topBarContainer = topBarContainer,
+            transparentBackground = transparentBackground || LocalMediaRootWallpaper.current, content = content)
     }
 }

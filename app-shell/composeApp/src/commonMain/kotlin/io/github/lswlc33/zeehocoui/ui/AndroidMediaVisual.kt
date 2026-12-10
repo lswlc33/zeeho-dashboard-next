@@ -1,13 +1,14 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehocoui.resources.*
-import io.github.lswlc33.zeehocoui.ui.home.HomeOriginalVehicleArtwork
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
@@ -25,7 +26,7 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
     val session=rememberAndroidMediaSession();val snapshot by session.host.snapshot.collectAsState()
     var tab by remember { mutableStateOf(0) };var editorOpen by remember { mutableStateOf(false) };var name by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<JsonObject?>(null) };var preparedSpec by remember { mutableStateOf<JsonObject?>(null) };var manual by remember { mutableStateOf(false) }
-    val main=remember { AndroidMediaLayerDraft() };val speed=remember { AndroidMediaLayerDraft() }
+    val main=remember(session) { AndroidMediaLayerDraft { session.dismissReview() } };val speed=remember(session) { AndroidMediaLayerDraft { session.dismissReview() } }
     val home=session.obj("vehicle_home").ifEmpty { androidMediaVehicleHome(state) };val canvas=mediaWallpaperCanvas(home,state)
     val rows=session.rows("wallpaper_page");val review=stringResource(Res.string.media_host_review);val writeNote=stringResource(Res.string.media_host_write_note)
     fun refresh() { session.launch { read("vehicle_home");read("vehicle_set_items");read("wallpaper_page",mapOf("pageNum" to "1","pageSize" to "50")) } }
@@ -120,10 +121,16 @@ internal fun AndroidMediaWallpaperConnection(session:AndroidMediaSession,home:Js
 @Composable
 internal fun AndroidMediaWallpaperExperimentalPage(state:AppState,onBack:()->Unit,modifier:Modifier) {
     val session=rememberAndroidMediaSession();val snapshot by session.host.snapshot.collectAsState()
-    val main=remember { AndroidMediaLayerDraft() };val speed=remember { AndroidMediaLayerDraft() };var manual by remember { mutableStateOf(false) };var prepared by remember { mutableStateOf<JsonObject?>(null) }
+    val preparation=remember(session) { AndroidMediaWallpaperPreparation() }
+    fun invalidatePrepared() { preparation.invalidate();session.dismissReview();session.host.discardWallpaperPreparation() }
+    val main=remember(session) { AndroidMediaLayerDraft { invalidatePrepared() } }
+    val speed=remember(session) { AndroidMediaLayerDraft { invalidatePrepared() } }
+    var manual by remember(session) { mutableStateOf(false) }
+    val prepared=preparation.prepared
     val home=session.obj("vehicle_home").ifEmpty { androidMediaVehicleHome(state) };val canvas=mediaWallpaperCanvas(home,state,true)
     val review=stringResource(Res.string.media_host_review);val note=stringResource(Res.string.media_host_write_note)
-    fun refresh() { session.launch { read("vehicle_home");prepared=null } }
+    fun refresh() { if(!session.busy) { invalidatePrepared();session.launch { read("vehicle_home") } } }
+    LaunchedEffect(session,home,canvas) { invalidatePrepared() }
     LaunchedEffect(session) { if(state.vehicle!=null) refresh() }
     CouiPage(title=stringResource(Res.string.media_cw_exp_title),modifier=modifier,onBack=onBack,
         actions={ IconButton(onClick=::refresh) { Icon(COUIIcons.Refresh,stringResource(Res.string.media_cw_exp_refresh)) } },overlays={ AndroidMediaSessionOverlays(session) }) {
@@ -131,23 +138,24 @@ internal fun AndroidMediaWallpaperExperimentalPage(state:AppState,onBack:()->Uni
         item("canvas") { AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_cwp_canvas),summary=canvas?.let { it.width.toString()+" × "+it.height } ?: stringResource(Res.string.media_cwp_experimental_canvas_unknown)) } } }
         item("main") { AndroidMediaLayerEditor(session,main,Res.string.media_cw_main_area,canvas?.width ?: 0,canvas?.height ?: 0,true) }
         item("speed") { AndroidMediaLayerEditor(session,speed,Res.string.media_cw_speed_area,canvas?.speed?.pixelWidth ?: 0,canvas?.speed?.pixelHeight ?: 0,true) }
-        item("align_speed") { AndroidMediaAction(stringResource(Res.string.media_cwp_align_speed),{ speed.source=main.source;speed.zoom=main.zoom;speed.panX=main.panX;speed.panY=main.panY;speed.invalidate();prepared=null },enabled=main.source!=null) }
+        item("align_speed") { AndroidMediaAction(stringResource(Res.string.media_cwp_align_speed),{ speed.source=main.source;speed.zoom=main.zoom;speed.panX=main.panX;speed.panY=main.panY;speed.invalidate() },enabled=main.source!=null && !session.busy) }
         item("package") { PreferenceCategory(title=stringResource(Res.string.media_cwt_step_prepare));AndroidMediaAction(stringResource(Res.string.media_cwt_build),{ session.launch {
             if(MediaCapability.WallpaperTransfer !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+            invalidatePrepared();val preparedRevision=preparation.revision
             val size=checkNotNull(canvas);val a=main.render(this,size.width,size.height,true);val b=speed.render(this,size.speed.pixelWidth,size.speed.pixelHeight,true)
             val spec=mediaWallpaperLocalSpec(home,state.selectedVin,a,b);host.wallpaper(checkNotNull(identity),"cancel",spec)
-            check(prepareWallpaper(spec,a,b));prepared=spec
+            check(prepareWallpaper(spec,a,b));check(preparation.complete(preparedRevision,spec))
         } },enabled=!session.busy && canvas!=null && (main.source!=null || speed.source!=null)) }
-        item("vehicle_connection") { PreferenceCategory(title=stringResource(Res.string.media_cwt_step_connect));AndroidMediaWallpaperConnection(session,home,manual,{ manual=it },prepared) }
-        item("send") { PreferenceCategory(title=stringResource(Res.string.media_cwt_step_send));AndroidMediaAction(stringResource(Res.string.media_cwt_send),{ session.launch { offerWallpaperSend(review,note,checkNotNull(prepared),manual=manual) } },enabled=!session.busy && prepared!=null) }
+        item("vehicle_connection") { PreferenceCategory(title=stringResource(Res.string.media_cwt_step_connect));AndroidMediaWallpaperConnection(session,home,manual,{ manual=it;session.dismissReview() },prepared?.spec) }
+        item("send") { PreferenceCategory(title=stringResource(Res.string.media_cwt_step_send));AndroidMediaAction(stringResource(Res.string.media_cwt_send),{ session.launch { val held=checkNotNull(preparation.prepared);offerWallpaperSend(review,note,held.spec,manual=manual,stillPrepared={ preparation.current(held) }) } },enabled=!session.busy && prepared!=null) }
         item("transfer_log") { AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_cwt_log),summary=snapshot.wallpaper.text("error","stage","status").ifBlank { stringResource(Res.string.media_cwt_log_empty) }) } } }
     }
 }
 
 @Composable
 internal fun AndroidMediaHomeWallpaperPage(onBack:()->Unit,modifier:Modifier) {
-    val session=rememberAndroidMediaSession();val snapshot by session.host.snapshot.collectAsState();val scope=rememberCoroutineScope()
-    var config by remember { mutableStateOf(MediaHomeAppearance()) };var pending by remember { mutableStateOf<MediaAsset?>(null) }
+    val session=rememberAndroidMediaSession();val snapshot by session.host.snapshot.collectAsState()
+    var config by remember(session) { mutableStateOf(MediaHomeAppearance()) }
     LaunchedEffect(session) { session.host.loadAppearance(session.identity);config=session.host.snapshot.value.home }
     fun save(value:MediaHomeAppearance,image:MediaAsset?=null,remove:Boolean=false) { session.launch {
         if(MediaCapability.HomeWallpaper !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
@@ -156,19 +164,18 @@ internal fun AndroidMediaHomeWallpaperPage(onBack:()->Unit,modifier:Modifier) {
     CouiPage(title=stringResource(Res.string.media_app_custom_wallpaper_title),modifier=modifier,onBack=onBack,overlays={ AndroidMediaSessionOverlays(session) }) {
         item("feedback") { AndroidMediaSessionNote(session) }
         item("home_wallpaper_controls") { AndroidMediaCard {
-            item { SwitchPreference(title=stringResource(Res.string.media_home_wallpaper_enabled),summary=stringResource(Res.string.media_home_wallpaper_enabled_summary),checked=config.enabled,onCheckedChange={ val next=config.copy(enabled=it);config=next;save(next) }) }
+            item { SwitchPreference(title=stringResource(Res.string.media_home_wallpaper_enabled),summary=stringResource(Res.string.media_home_wallpaper_enabled_summary),checked=config.enabled,enabled=!session.busy,onCheckedChange={ val next=config.copy(enabled=it);config=next;save(next) }) }
             item { ArrowPreference(title=stringResource(Res.string.media_home_wallpaper_choose),summary=config.imageName.ifBlank { stringResource(Res.string.media_home_wallpaper_no_image) },enabled=config.enabled && !session.busy,onClick={ session.launch {
                 if(MediaCapability.Files !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
                 val picked=host.pick(MediaAssetKind.Image) ?: return@launch;requireCurrent();if(!config.enabled) return@launch
-                check(host.saveHomeAppearance(config,picked));pending=picked;config=host.snapshot.value.home
+                check(host.saveHomeAppearance(config,picked));config=host.snapshot.value.home
             } }) }
-            item { SliderPreference(title=stringResource(Res.string.media_home_wallpaper_alpha),value=config.alpha,enabled=config.enabled,valueRange=0f..1f,onValueChange={ value ->
-                val next=config.copy(alpha=value);config=next;scope.launch { if(session.current()) session.host.saveHomeAppearance(next) }
-            }) }
-            item { SwitchPreference(title=stringResource(Res.string.media_home_wallpaper_blur),summary=stringResource(Res.string.media_home_wallpaper_blur_summary),checked=config.blur,enabled=config.enabled,onCheckedChange={ val next=config.copy(blur=it);config=next;save(next) }) }
-            if(config.imageName.isNotBlank()) item { BasicComponent(title=stringResource(Res.string.media_host_remove),onClick={ pending=null;save(config.copy(enabled=false),remove=true) }) }
+            item { SliderPreference(title=stringResource(Res.string.media_home_wallpaper_alpha),value=config.alpha,enabled=config.enabled && !session.busy,valueRange=0f..1f,
+                onValueChange={ value -> config=config.copy(alpha=value) },onValueChangeFinished={ save(config) }) }
+            item { SwitchPreference(title=stringResource(Res.string.media_home_wallpaper_blur),summary=stringResource(Res.string.media_home_wallpaper_blur_summary),checked=config.blur,enabled=config.enabled && !session.busy,onCheckedChange={ val next=config.copy(blur=it);config=next;save(next) }) }
+            if(config.imageName.isNotBlank()) item { BasicComponent(title=stringResource(Res.string.media_host_remove),enabled=!session.busy,onClick={ save(config.copy(enabled=false),remove=true) }) }
         } }
-        if(pending!=null) item("preview") { AndroidMediaAssetPreview(pending,stringResource(Res.string.media_app_custom_wallpaper_title),Modifier.padding(horizontal=16.dp)) }
+        snapshot.homeImage?.let { image -> item("preview") { Image(image,stringResource(Res.string.media_app_custom_wallpaper_title),Modifier.fillMaxWidth().heightIn(max=300.dp).padding(horizontal=16.dp),contentScale=ContentScale.Fit) } }
     }
 }
 
@@ -178,10 +185,10 @@ internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,modifie
     val home=androidMediaVehicleHome(state);val officialPic=androidMediaOfficialPic(home);val modelRaw=home.text("vehiclePic3dUrl").trim()
     val officialModel=modelRaw.takeIf { androidMediaUsableArtwork(it,model=true) }.orEmpty()
     var channel by remember { mutableStateOf(if(officialModel.isNotBlank()) 1 else 0) };var source by remember { mutableStateOf(0) }
-    var rows by remember { mutableStateOf<List<JsonObject>>(emptyList()) };var chosen by remember { mutableStateOf<MediaAsset?>(null) }
+    var rows by remember(session) { mutableStateOf<List<JsonObject>>(emptyList()) }
     LaunchedEffect(session) { session.host.loadAppearance(session.identity);channel=if(session.host.snapshot.value.artwork.channel3d) 1 else 0;source=when(session.host.snapshot.value.artwork.source) { "preset"->1;"custom"->2;else->0 } }
-    LaunchedEffect(session,channel,source) { rows=emptyList();chosen=null;if(source==1) session.launch { rows=checkNotNull(publicCloud).modelList(channel==1) } }
-    fun chooseOfficial(next:Int) { channel=next;source=0;session.launch {
+    LaunchedEffect(session,channel,source) { rows=emptyList();if(source==1) session.launch { rows=checkNotNull(publicCloud).modelList(channel==1) } }
+    fun chooseOfficial(next:Int) { if(session.busy) return;channel=next;source=0;session.launch {
         if(MediaCapability.VehicleArtwork !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
         check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel3d=next==1)))
     } }
@@ -200,13 +207,12 @@ internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,modifie
             }
         }
         item("channel") { PreferenceCategory(title=stringResource(Res.string.media_vm_style_title));TabRowWithContour(tabs=listOf(stringResource(Res.string.media_vm_style_pic),stringResource(Res.string.media_vm_style_3d)),selectedTabIndex=channel,onTabSelected=::chooseOfficial,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
-        item("kind") { PreferenceCategory(title=stringResource(Res.string.media_vm_source_title));TabRowWithContour(tabs=listOf(stringResource(Res.string.media_vm_source_official),stringResource(Res.string.media_vm_source_repo),stringResource(Res.string.media_vm_source_custom)),selectedTabIndex=source,onTabSelected={ if(it==0) chooseOfficial(channel) else source=it },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
+        item("kind") { PreferenceCategory(title=stringResource(Res.string.media_vm_source_title));TabRowWithContour(tabs=listOf(stringResource(Res.string.media_vm_source_official),stringResource(Res.string.media_vm_source_repo),stringResource(Res.string.media_vm_source_custom)),selectedTabIndex=source,onTabSelected={ if(!session.busy) { if(it==0) chooseOfficial(channel) else { source=it;if(it==2) session.launch { check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"custom"))) } } } },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
         item("current") { AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_vm_repo_current),summary=snapshot.artwork.name.ifBlank { stringResource(Res.string.media_vm_source_official) }) } } }
         item("preview") { Card(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=16.dp)) {
-            if(chosen!=null && channel==0) AndroidMediaAssetPreview(chosen,stringResource(Res.string.media_model_preview))
-            else if(officialPic.isNotBlank() && channel==0) AndroidMediaRemoteImage(session,officialPic,stringResource(Res.string.media_model_preview))
-            else Box(Modifier.fillMaxWidth().height(180.dp)) { HomeOriginalVehicleArtwork(contentDescription=stringResource(Res.string.media_model_preview)) }
-            BasicComponent(summary=stringResource(if(channel==1) Res.string.media_model_platform else Res.string.media_model_preview))
+            session.host.VehicleArtworkPreview(session.identity,Modifier.fillMaxWidth().height(220.dp)) { fallback ->
+                Box(fallback) { Text(stringResource(Res.string.media_vm_no_image),modifier=Modifier.padding(16.dp)) }
+            }
         } }
         if(source==1) {
             item("repo") { PreferenceCategory(title=stringResource(Res.string.media_vm_repo_title));if(rows.isEmpty()) AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_vm_repo_unavailable),onClick={ session.launch { rows=checkNotNull(publicCloud).modelList(channel==1) } }) } } }
@@ -214,13 +220,13 @@ internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,modifie
                 if(MediaCapability.VehicleArtwork !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
                 val cloud=checkNotNull(publicCloud);var asset:MediaAsset?=null;var sourceUrl=""
                 for(url in cloud.modelCandidates(row,channel==1)) { try { val bytes=cloud.asset(url,if(channel==1) 20*1024*1024 else 8*1024*1024);requireCurrent();asset=MediaAsset(row.text("file"),if(channel==1) "model/gltf-binary" else "image/jpeg",bytes);sourceUrl=url;break } catch(cancelled:CancellationException) { throw cancelled } catch(_:Exception) {} }
-                val file=checkNotNull(asset);check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"preset",mediaName(row),mediaId(row),row.text("file"),sourceUrl),file));chosen=file
+                val file=checkNotNull(asset);check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"preset",mediaName(row),mediaId(row),row.text("file"),sourceUrl),file))
             } }) } } } }
         }
         if(source==2) item("custom") { PreferenceCategory(title=stringResource(Res.string.media_vm_custom_title));AndroidMediaCard { item { ArrowPreference(title=stringResource(Res.string.media_vm_custom_pick),summary=snapshot.artwork.name.ifBlank { stringResource(Res.string.media_vm_custom_none) },enabled=!session.busy,onClick={ session.launch {
             if(MediaCapability.Files !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
             val asset=host.pick(if(channel==1) MediaAssetKind.Model else MediaAssetKind.Image) ?: return@launch;requireCurrent()
-            check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"custom",asset.name),asset));chosen=asset
+            check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"custom",asset.name),asset))
         } }) } };AndroidMediaNote(stringResource(if(channel==1) Res.string.media_vm_custom_hint_3d else Res.string.media_vm_custom_hint_pic)) }
         item("note") { AndroidMediaNote(stringResource(Res.string.media_vm_note)) }
     }

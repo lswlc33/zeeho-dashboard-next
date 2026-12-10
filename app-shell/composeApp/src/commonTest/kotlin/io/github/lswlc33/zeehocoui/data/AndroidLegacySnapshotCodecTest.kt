@@ -147,6 +147,22 @@ class AndroidLegacySnapshotCodecTest {
         assertTrue(state.mapVisible); assertEquals(syntheticB.id, state.vehicle?.ownerAccountId)
     }
 
+    @Test fun repositoryReencodeKeepsSourceDigestMarkerAndPreserveIsIdempotent() {
+        val archived = AndroidLegacySnapshotCodec.withSourceDigest(migrate(legacy()), sourceDigest)
+        val next = AppSnapshotCodec.encode(AppSnapshotCodec.decode(archived).copy(mapVisible = true))
+        assertFalse(AndroidLegacySnapshotCodec.SOURCE_DIGEST_KEY in AndroidLegacySnapshotCodec.snapshot(next))
+
+        val preserved = AndroidLegacySnapshotCodec.preserve(archived, next)
+        assertEquals(JsonPrimitive(sourceDigest), AndroidLegacySnapshotCodec.snapshot(preserved)[AndroidLegacySnapshotCodec.SOURCE_DIGEST_KEY])
+        assertEquals(preserved, AndroidLegacySnapshotCodec.preserve(preserved, next))
+
+        val conflicting = JsonObject(AndroidLegacySnapshotCodec.snapshot(next) +
+            (AndroidLegacySnapshotCodec.SOURCE_DIGEST_KEY to JsonPrimitive("0".repeat(64))))
+        assertEquals("LEGACY_DIGEST", assertFailsWith<AppFailure> {
+            AndroidLegacySnapshotCodec.preserve(archived, conflicting.toString())
+        }.code)
+    }
+
     @Test fun explicitRetentionRowsMergeAndConflictsAreRejected() {
         val old = AndroidLegacySnapshotCodec.snapshot(migrate(legacy()))
         val next = JsonObject(old + ("retired" to JsonArray(listOf(retired("0".repeat(32))))))
@@ -169,6 +185,26 @@ class AndroidLegacySnapshotCodecTest {
         assertTrue(AppSnapshotCodec.decode(removed).accounts.isEmpty())
         assertTrue(AppSnapshotCodec.decode(removed).vehicles.isEmpty()); assertFalse(AppSnapshotCodec.decode(removed).mapVisible)
         assertEquals(legacy()["retired"], AndroidLegacySnapshotCodec.snapshot(removed)["retired"])
+    }
+
+    @Test fun nativePreparedSlashEscapesMayReserializeWithoutChangingAnySnapshotContent() {
+        val opaque = buildJsonObject {
+            put("url", "https://synthetic.invalid/archive/entry")
+            put("nested", JsonArray(listOf(JsonPrimitive("a/b"), JsonNull, JsonPrimitive(7))))
+        }
+        val root = JsonObject(AndroidLegacySnapshotCodec.snapshot(migrate(legacy())) + ("syntheticWire" to opaque))
+        // Android org.json writes escaped slashes; the shared store writes Kotlin JSON.
+        val prepared = root.toString().replace("/", "\\/")
+        val durable = AndroidLegacySnapshotCodec.withoutVerificationClaims(prepared)
+        assertNotEquals(prepared, durable)
+        assertEquals(root, AndroidLegacySnapshotCodec.snapshot(durable))
+        AndroidLegacySnapshotCodec.validatePrepared(prepared, durable)
+
+        val changed = JsonObject(root + ("syntheticWire" to JsonObject(opaque + ("url" to JsonPrimitive("https://synthetic.invalid/changed")))))
+        assertEquals(AppSnapshotCodec.decode(durable), AppSnapshotCodec.decode(changed.toString()))
+        assertEquals("STORAGE_BRIDGE", assertFailsWith<AppFailure> {
+            AndroidLegacySnapshotCodec.validatePrepared(prepared, changed.toString())
+        }.code)
     }
 
     @Test fun preparedBridgeOutputCannotDropUnknownContentRetiredRowsOrChangeVisibleState() {

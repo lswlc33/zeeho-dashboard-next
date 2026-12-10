@@ -1,0 +1,4 @@
+<resources>
+    <string name="mall_host_readonly">可以浏览商城。当前平台暂不支持安全保存商城待核对操作，地址变更与下单暂不可用。</string>
+    <string name="mall_regions_unavailable">未能加载省、市、区县列表。现有地址的地区编码保持不变。</string>
+</resources>

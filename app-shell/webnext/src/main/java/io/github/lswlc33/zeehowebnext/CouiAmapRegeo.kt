@@ -8,6 +8,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -113,6 +117,31 @@ object CouiAmapRegeo {
         if (cached != null) return cached
         if (throttled) return null
         return request?.let { awaitQuietly(it) }
+    }
+
+    internal enum class AddressFailure { InactiveSession, InvalidCoordinates, BuildIdentityUnavailable, ProviderFailure }
+    internal class SessionAddressResult(val address: String?, val failure: AddressFailure? = null) {
+        override fun toString(): String = "SessionAddressResult(failure=$failure,redacted)"
+    }
+
+    /** The shared host owns its identity-scoped cache and the request's visible lifetime. */
+    internal suspend fun addressForSession(lat: Double, lng: Double, isCurrent: () -> Boolean): SessionAddressResult {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return SessionAddressResult(null, AddressFailure.InactiveSession)
+        if (locationText(lng, lat).isEmpty()) return SessionAddressResult(null, AddressFailure.InvalidCoordinates)
+        val who = readIdentity() ?: return SessionAddressResult(null, AddressFailure.BuildIdentityUnavailable)
+        val json = withContext(Dispatchers.IO) {
+            suspendCancellableCoroutine<JSONObject?> { continuation ->
+                val result = request(buildUrl(lng, lat, who), { continuation.isActive && isCurrent() }) { connection ->
+                    continuation.invokeOnCancellation { runCatching { connection.disconnect() } }
+                }
+                if (continuation.isActive) continuation.resume(result)
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return SessionAddressResult(null, AddressFailure.InactiveSession)
+        val address = json?.optJSONObject("regeocode")?.optString("formatted_address")?.trim()?.takeIf { it.isNotEmpty() }?.take(512)
+        return SessionAddressResult(address, if (address == null) AddressFailure.ProviderFailure else null)
     }
 
     /** 换车/换账号时调用：旧地址与旧身份都不能带到新车上，在途回执也不再写回缓存。 */
@@ -305,8 +334,9 @@ object CouiAmapRegeo {
      * 返回 null 表示网络/HTTP/业务任一层失败。这里绝不把异常原文（含 URL 里的 key/scode）
      * 抛给上层或写日志，失败就静默——地图页回退坐标即可。
      */
-    private fun request(address: String?): JSONObject? {
-        if (address == null) return null
+    private fun request(address: String?, isCurrent: () -> Boolean = { true },
+        onConnection: (HttpURLConnection) -> Unit = {}): JSONObject? {
+        if (address == null || !isCurrent()) return null
         return try {
             val connection = NetworkHttp.open(URL(address), "map_regeo").apply {
                 requestMethod = "GET"
@@ -316,6 +346,8 @@ object CouiAmapRegeo {
                 setRequestProperty("User-Agent", "okhttp/4.9.2")
             }
             try {
+                onConnection(connection)
+                if (!isCurrent()) return null
                 if (connection.responseCode != HttpURLConnection.HTTP_OK || connection.contentLengthLong > MAX_RESPONSE_BYTES) {
                     null
                 } else {
@@ -323,6 +355,7 @@ object CouiAmapRegeo {
                     connection.inputStream.use { input ->
                         val buffer = ByteArray(8192)
                         while (true) {
+                            if (!isCurrent()) return null
                             val count = input.read(buffer)
                             if (count < 0) break
                             if (bytes.size() + count > MAX_RESPONSE_BYTES) return null
@@ -332,7 +365,7 @@ object CouiAmapRegeo {
                     val text = bytes.toString(Charsets.UTF_8.name())
                     val json = JSONObject(text)
                     // status=1 + infocode=10000 才是业务成功；Key 过期/超额/签名错都落到这里。
-                    if (json.optString("status") == "1" && json.optString("infocode") == "10000") json else null
+                    if (isCurrent() && json.optString("status") == "1" && json.optString("infocode") == "10000") json else null
                 }
             } finally {
                 runCatching { connection.disconnect() }

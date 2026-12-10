@@ -15,6 +15,11 @@ on:
         required: true
         default: windows
         options: [windows, ubuntu]
+      acceptance_artifacts:
+        description: Build configured standard and isolated test APKs without publishing a release
+        type: boolean
+        required: false
+        default: false
   workflow_call:
     inputs:
       publish_release:
@@ -177,7 +182,22 @@ jobs:
         run: |
           set -euo pipefail
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify app-shell/webnext/build/outputs/apk/release/webnext-release.apk
+      - name: Build configured isolated acceptance APK
+        if: github.event_name == 'workflow_dispatch' && inputs.acceptance_artifacts
+        shell: bash
+        run: bash app-shell/gradlew -p app-shell :webnext:assembleDebug --console=plain --no-configuration-cache --no-build-cache
+      - name: Upload configured acceptance APKs
+        if: github.event_name == 'workflow_dispatch' && inputs.acceptance_artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-configured-acceptance
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            app-shell/webnext/build/outputs/apk/release/webnext-release.apk
+            app-shell/webnext/build/outputs/apk/debug/webnext-debug.apk
       - name: Create prerelease or release and upload APK
+        if: github.event_name != 'workflow_dispatch' || !inputs.acceptance_artifacts
         uses: actions/github-script@v8
         with:
           script: |

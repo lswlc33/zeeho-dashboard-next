@@ -53,7 +53,7 @@
     <string name="wallpaper_wait">继续等待</string>
     <string name="wallpaper_leave">中断并离开</string>
 
-    <string name="app_name">几何面板</string>
+    <string name="app_name" translatable="false">@string/app_name_variant</string>
     <string name="native_blindbox_points_name">积分盲盒</string>
     <string name="native_blindbox_prize_name">盲盒奖品</string>
     <string name="native_blindbox_already">盲盒已领取，本次未重复领取</string>

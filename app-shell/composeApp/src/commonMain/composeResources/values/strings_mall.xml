@@ -1,0 +1,4 @@
+<resources>
+    <string name="mall_host_readonly">Browsing is available. This platform cannot yet safely retain pending mall changes, so address changes and orders are unavailable.</string>
+    <string name="mall_regions_unavailable">The province, city and district list could not be loaded. Existing region codes are preserved.</string>
+</resources>

@@ -28,6 +28,7 @@ class CouiMainActivity : ComponentActivity() {
     private var canGoBack by mutableStateOf(false)
     private var sharedBack: () -> Unit = {}
     private var foregroundRefresh: Job? = null
+    private var foregroundRoute = ""
 
     override fun onStart() {
         super.onStart()
@@ -57,10 +58,11 @@ class CouiMainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (isActive) {
                     delay(30_000)
-                    if (runtime.repository.state.value.accountsLoaded && runtime.repository.state.value.account != null) {
-                        try { runtime.repository.refresh() }
+                    // Parking owns its focused 30-second position-only loop; avoid a competing whole-home refresh.
+                    if (foregroundRoute !in setOf("big_map", "location") && runtime.repository.state.value.accountsLoaded && runtime.repository.state.value.account != null) {
+                        try { runtime.repository.refreshForeground() }
                         catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { /* Shared repository publishes retryable failures. */ }
+                        catch (_: Exception) { /* Silent polling keeps existing UI state; explicit refresh exposes retry feedback. */ }
                     }
                 }
             }
@@ -68,6 +70,10 @@ class CouiMainActivity : ComponentActivity() {
         setContent {
             val device = rememberAndroidDeviceHostPort(runtime.repository)
             val media = rememberAndroidMediaHostPort(runtime.repository)
+            val mall = rememberAndroidMallHostPort()
+            val profile = rememberAndroidProfileHostPort(runtime.repository)
+            val phoneLogin = remember(runtime.repository) { AndroidPhoneLoginHostPort(this, runtime.repository) }
+            val vehicleSettings = rememberAndroidVehicleSettingsPlatformPort(runtime.repository)
             val history = remember(runtime.repository) { AndroidHistoryHostPort(this, runtime.repository) }
             val request = pendingHost
             LaunchedEffect(request?.id) {
@@ -83,6 +89,10 @@ class CouiMainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalDeviceHostPort provides device,
                 LocalMediaHostPort provides media,
+                LocalMallHostPort provides mall,
+                LocalProfileHostPort provides profile,
+                LocalPhoneLoginHostPort provides phoneLogin,
+                LocalVehicleSettingsPlatformPort provides vehicleSettings,
                 LocalSystemHostPort provides systemHost,
                 LocalHistoryHostPort provides history,
             ) {
@@ -92,6 +102,7 @@ class CouiMainActivity : ComponentActivity() {
                     iosDiagnosticsEnabled = false,
                     capabilities = AppHostCapabilities(androidSystem = true, widgets = true, androidProjection = true),
                     onDarkChanged = ::systemBars,
+                    onActiveRouteChanged = { foregroundRoute = it.substringBefore('/').substringBefore('?') },
                     hostRequest = pendingHost,
                     hostRequestCurrent = { intents.isCurrent(it, runtime.repository.state.value) },
                     consumeHostControl = { request, action -> intents.consumeShortcut(request, runtime.repository.state.value, action) },

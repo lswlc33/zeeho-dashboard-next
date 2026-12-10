@@ -17,6 +17,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @Composable
 internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, modifier: Modifier = Modifier) {
@@ -33,6 +37,33 @@ internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, m
     val voltageLabels = CouiVehicleSettingPolicy.ae4VoltageOptions.map { "$it V" }
     val currentLabels = CouiVehicleSettingPolicy.ae4CurrentOptions.map { it?.let { value -> "$value A" } ?: factory }
     val editable = androidDeviceOwnedMeter(state)
+    val session = LocalDeviceHostSession.current
+    // Restore only the existing read/connection flow. Permissions and all writes still require a click.
+    LaunchedEffect(session, host.foreground, editable) {
+        if (!host.foreground || !editable || session == null) return@LaunchedEffect
+        var attempts = 0
+        val retryable = setOf("no_devices", "scan_failed", "connect_failed", "connection_failed", "disconnected",
+            "connecting_timeout", "discovering_timeout", "discover_failed", "transport_busy")
+        val environment = setOf("permission_required", "bluetooth_disabled", "location_disabled")
+        while (currentCoroutineContext().isActive && session.state.value.foreground) {
+            val projection = session.state.value.controller
+            val stateName = projection.text("state")
+            val reason = projection.text("reason")
+            val shouldConnect = stateName.isBlank() || reason in environment || stateName == "error" && reason in retryable
+            if (shouldConnect && attempts < 3) {
+                if (attempts > 0) delay(1500)
+                val latest = session.state.value.controller
+                if (latest.text("state") !in setOf("ready", "done", "scanning", "connecting", "discovering", "writing")) {
+                    try {
+                        val response = session.perform(DeviceHostCommand(DeviceHostAction.ControllerConnect, mapOf("automatic" to "true")))
+                        if (response.code !in setOf("PERMISSION_REQUIRED", "BLUETOOTH_REQUIRED", "LOCATION_REQUIRED")) attempts++
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { break }
+                }
+            }
+            delay(1000)
+        }
+    }
     fun offer(v: Int = voltage, c: Int = current) {
         if (!ready || busy || !editable) return
         voltage = v; current = c
@@ -107,7 +138,16 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
     val busy = (data["busy"] as? JsonPrimitive)?.booleanOrNull == true
     val pairable = (data["canPair"] as? JsonPrimitive)?.booleanOrNull == true && host.foreground && !busy
     var confirm by remember { mutableStateOf(false) }
-    LaunchedEffect(host.foreground) { if (!host.foreground) confirm = false }
+    val session = LocalDeviceHostSession.current
+    val eligible = androidDeviceOwnedMeter(state)
+    LaunchedEffect(session, host.foreground, eligible) {
+        if (!host.foreground) { confirm = false; return@LaunchedEffect }
+        if (eligible && session != null) {
+            try { session.perform(DeviceHostCommand(DeviceHostAction.InductiveRefresh)) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { feedback.notice("DEVICE_REQUEST_FAILED") }
+        }
+    }
     CouiPage(title = stringResource(Res.string.device_parity_ciu_title), onBack = onBack, modifier = modifier,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar, overlays = {
             CouiOverlayDialog(show = confirm, title = stringResource(Res.string.device_parity_ciu_pair_step_pair),
@@ -129,7 +169,14 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
                     item { BasicComponent(title = stringResource(Res.string.device_parity_ciu_vehicle_label),
                         summary = state?.vehicle?.name?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.device_parity_ciu_no_vehicle)) }
                     item { BasicComponent(title = stringResource(Res.string.device_parity_ciu_version_label),
-                        summary = data.text("currentVersion").takeIf { it !in setOf("", "unknown") } ?: stringResource(Res.string.device_parity_ciu_status_unknown)) }
+                        summary = if (data["ownerVerified"] != JsonPrimitive(true)) stringResource(Res.string.device_parity_ciu_status_unknown)
+                        else when ((data["generation"] as? JsonPrimitive)?.intOrNull) {
+                            0 -> stringResource(Res.string.device_acceptance_ciu_state_off)
+                            1 -> "1.0"
+                            2 -> "2.0"
+                            3 -> "3.0"
+                            else -> stringResource(Res.string.device_parity_ciu_status_unknown)
+                        }) }
                     item { BasicComponent(title = stringResource(Res.string.device_parity_cap_refresh), enabled = androidDeviceOwnedMeter(state) && !busy && host.foreground,
                         summary = stringResource(deviceConnectionNotice(data.text("state"), data.text("reason"))),
                         onClick = { feedback.host(DeviceHostAction.InductiveRefresh, emptyMap()) }) }

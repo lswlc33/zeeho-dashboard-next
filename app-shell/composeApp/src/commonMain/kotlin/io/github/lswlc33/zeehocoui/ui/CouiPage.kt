@@ -20,12 +20,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
@@ -122,15 +127,18 @@ fun CouiPageScaffold(
     floatingActionButtonPosition: FabPosition = FabPosition.End,
     floatingToolbar: @Composable () -> Unit = {},
     floatingToolbarPosition: ToolbarPosition = ToolbarPosition.BottomCenter,
+    transparentBackground: Boolean = LocalMediaRootWallpaper.current,
     content: @Composable (CouiPageContentScope) -> Unit,
 ) {
-    val backdrop = rememberPageBackdrop()
+    var pageCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val underlay = if (transparentBackground) LocalMediaWallpaperBackdrop.current else null
+    val backdrop = rememberPageBackdrop(underlay) { pageCoordinates }
     val scrollBehavior = COUIScrollBehavior()
     val materialBackdrop = rememberMaterialBackdropProvider(backdrop)
     val popupBlur = rememberPopupMaterialBlur(backdrop)
     Scaffold(
         modifier = modifier,
-        containerColor = COUITheme.colorScheme.background,
+        containerColor = if (transparentBackground) Color.Transparent else COUITheme.colorScheme.background,
         topBar = {
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
@@ -183,7 +191,8 @@ fun CouiPageScaffold(
         val scope = remember(padding, scrollBehavior, backdrop) {
             CouiPageContentScope(padding, scrollBehavior, backdrop)
         }
-        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+        Box(Modifier.fillMaxSize().onGloballyPositioned { pageCoordinates = it }
+            .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
                 LocalMaterialBackdrop provides null,
@@ -239,6 +248,7 @@ fun CouiPage(
     onRefresh: (() -> Unit)? = null,
     overlays: @Composable () -> Unit = {},
     topBarContainer: @Composable (topBar: @Composable () -> Unit) -> Unit = { topBar -> topBar() },
+    transparentBackground: Boolean = LocalMediaRootWallpaper.current,
     content: LazyListScope.() -> Unit,
 ) {
     val bottomClearance = LocalCouiBottomBarClearance.current
@@ -255,6 +265,7 @@ fun CouiPage(
         topBarSearchState = topBarSearchState,
         snackbarHostState = snackbarHostState,
         bottomBar = bottomBar,
+        transparentBackground = transparentBackground,
     ) { scope ->
         Box(Modifier.fillMaxSize()) {
             val listContent: @Composable () -> Unit = {
@@ -277,7 +288,11 @@ fun CouiPage(
             }
             if (onRefresh == null) listContent()
             else CouiPullToRefresh(refreshing, onRefresh, scope.contentPadding, listContent)
-            overlays()
+            CompositionLocalProvider(
+                LocalMediaRootWallpaper provides false,
+                LocalMediaHomeSurface provides io.github.lswlc33.zeehocoui.platform.MediaHomeAppearance(),
+                LocalMediaWallpaperBackdrop provides null,
+            ) { overlays() }
         }
     }
 }

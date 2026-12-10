@@ -22,7 +22,8 @@ public val LocalDeviceHostSession = staticCompositionLocalOf<DeviceHostSession?>
 
 public enum class DeviceHostAction {
     ControllerConnect, ControllerSelect, ControllerWrite,
-    ExternalScan, ExternalStopScan, ExternalConnect, ExternalDisconnect, ExternalRetry, ExternalForget,
+    ExternalScan, ExternalStopScan, ExternalConnect, ExternalDisconnect, ExternalRetry, ExternalForget, ExternalPermissionSettings,
+    FirmwareCatalog,
     GaugeConnect, GaugeDisconnect, GaugeFormula, GaugeGps,
     InductiveRefresh, InductivePair,
     MeterDetect, MeterPickPackage, MeterScan, MeterStop, MeterConnect, MeterFlash, MeterPhoneOta,
@@ -45,6 +46,9 @@ public data class DeviceExternalSnapshot(
     val voltage: Double? = null, val current: Double? = null, val power: Double? = null,
     val deltaVoltage: Double? = null, val temperature: Double? = null, val chargeState: String = "",
     val error: String = "",
+    val telemetryDevice: DeviceExternalDevice? = null, val connection: String = "DISCONNECTED",
+    val vehicleAvailable: Boolean = false, val bluetoothSupported: Boolean = false, val locationRequired: Boolean = false,
+    val stale: Boolean = false, val lastDataAtMs: Long = 0, val lastDataLabel: String = "",
 )
 
 public data class DeviceHostSnapshot(
@@ -53,5 +57,5 @@ public data class DeviceHostSnapshot(
     val external: DeviceExternalSnapshot = DeviceExternalSnapshot(),
     val meter: JsonObject = JsonObject(emptyMap()),
     val powerFormula: String = "", val useGpsAbove45: Boolean = false,
-    val foreground: Boolean = true,
+    val foreground: Boolean = true, val gpsPermissionDenied: Boolean = false,
 )

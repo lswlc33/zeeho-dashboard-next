@@ -11,7 +11,7 @@ fun main() {
     fun ProfileModel.knownUser(): ProfileUserModel = requireNotNull(user)
     val account = AppAccount("fixture-account", "fixture-private-token", "fixture-user", name = "Local name")
     val base = AppState(accounts = listOf(account), currentAccountId = account.id, selectedVin = "fixture-vin")
-    fun map(vararg replies: Pair<String, AppReply>) = profileModelFromResponses(base.copy(responses = mapOf(*replies)), "Display label")
+    fun map(vararg replies: Pair<String, AppReply>) = profileModelFromResponses(base.copy(responses = mapOf(*replies)), "Display label", localDate = "2026-11-01")
     val empty = profileModelFromResponses(AppState(), "No account")
     expect(empty == ProfileModel(), "Fresh install has no account, readings or sample data")
     val noCurrent = profileModelFromResponses(base.copy(currentAccountId = "missing", responses = mapOf("user_info" to reply("""{"nickName":"stale"}"""))), "No account")
@@ -26,13 +26,13 @@ fun main() {
         "user_info" to reply("""{"uid":"fixture-user","nickName":"Remote name","avatar":"fixture-avatar","signature":"signature","score":12,"postsNum":3,"followCount":4,"fansCount":5}"""),
         "integral_total" to reply("""{"integralTotal":99}"""),
         "vehicle_home" to reply("""{"greenContribution":2.5}"""),
-        "ride_home" to reply("""{"month":"2026-11","rideMileage":82.5,"ridingTimeUnitMinute":90,"maxSpeed":60,"accelerationTimes":2,"brakesTimes":3,"extremeSpeedNumber":1}"""),
+        "profile:analyse:2026-11" to reply("""{"month":"2026-11","rideMileage":82.5,"ridingTimeUnitMinute":90,"maxSpeed":60,"accelerationTimes":2,"brakesTimes":3,"extremeSpeedNumber":1}"""),
     )
     expect(full.knownUser().nickname == "Remote name" && full.knownUser().signature == "signature" && full.knownUser().avatarUrl == "fixture-avatar", "User metadata comes from successful user_info")
     expect(full.knownUser().points == "12", "Profile score wins over integral total exactly as Android")
     expect(full.knownUser().posts == "3" && full.knownUser().follows == "4" && full.knownUser().fans == "5", "Primary social keys map")
     expect(full.knownUser().green == "2.5", "Green contribution comes from vehicle_home")
-    expect(full.ride == ProfileRideModel("2026-11", "82.5", "1h30m", "60", "2", "3", "1"), "Current Android ride field names map from shared ride_home")
+    expect(full.ride == ProfileRideModel("2026-11", "82.5", "1h30m", "60", "2", "3", "1"), "Current Android ride fields map from the requested monthly analyse")
     for (name in listOf("nickName", "nickname", "userName", "username")) {
         val value = map("user_info" to reply("""{"data":{"userInfo":{"$name":"  Alias name  "}}}"""))
         expect(value.knownUser().nickname == "Alias name", "Supported Android name alias: $name")
@@ -51,7 +51,7 @@ fun main() {
     val sanitized = map("user_info" to reply("""{"nickname":7,"avatar":123,"signature":false,"postsNum":8,"data":{"nickName":"NULL","signature":"bad\u0001text"}}"""))
     expect(sanitized.knownUser().nickname == "Local name" && sanitized.knownUser().avatarUrl == "" && sanitized.knownUser().signature == "", "Text profile fields reject booleans, numeric text aliases, null and control characters")
     expect(sanitized.knownUser().posts == "8", "Numeric social metadata remains usable")
-    for (id in listOf("user_info", "integral_total", "vehicle_home", "ride_home", "signin_count", "service_recharge", "account_uid_like")) {
+    for (id in listOf("user_info", "integral_total", "vehicle_home", "profile:analyse:2026-11", "signin_count", "service_recharge", "account_uid_like")) {
         val data = reply("""{"nickName":"Rejected","score":99,"integralTotal":99,"greenContribution":99,"rideMileage":99,"signCount":99,"serviceRechargeVehicleList":[{"lastUseDate":99}],"ps0004_01_004_VO":{"score":99}}""")
         expect(map(id to data.copy(ok = false)) == missing, "Rejected response is not displayed: $id")
         expect(map(id to data.copy(auth = true)) == missing, "Authentication-failed response is not displayed: $id")
@@ -72,15 +72,15 @@ fun main() {
     val service = map("service_recharge" to reply("""{"serviceRechargeVehicleList":[{"vinNo":"another-vin","rechargeEndDate":"2027-01-01","lastUseDate":9},{"vinNo":"fixture-vin","rechargeEndTime":"2027-02-03T12:30:00","lastUseDate":"12"}]}"""))
     expect(service.knownUser().serviceEndDate == "2027-02-03" && service.knownUser().serviceDaysLeft == 12, "Service selects VIN, uses date alias and explicit remaining days")
     val serviceFirst = map("service_recharge" to reply("""{"serviceRechargeVehicleList":[{"vinNo":"another-vin","rechargeEndDate":"2027-01-01"}]}"""))
-    expect(serviceFirst.knownUser().serviceEndDate == "2027-01-01" && serviceFirst.knownUser().serviceDaysLeft == null, "First service fallback does not invent missing days from a clock")
+    expect(serviceFirst.knownUser().serviceEndDate == "" && serviceFirst.knownUser().serviceDaysLeft == null, "A different vehicle never supplies the selected vehicle service")
     for ((minutes, expected) in listOf("35.9" to "35m", "60" to "1h", "61" to "1h1m", "0" to "—", "-1" to "—", "NaN" to "—", "Infinity" to "—")) {
-        expect(map("ride_home" to reply("""{"ridingTime":"$minutes"}""")).ride.duration == expected, "Minute duration mapping: $minutes")
+        expect(map("profile:analyse:2026-11" to reply("""{"ridingTime":"$minutes"}""")).ride.duration == expected, "Minute duration mapping: $minutes")
     }
-    expect(map("ride_home" to reply("""{"ridingTimeUnitMinute":"bad","ridingTime":9}""")).ride.duration == "9m", "Invalid primary duration uses Android ridingTime fallback")
-    expect(map("ride_home" to reply("""{"brakesTimes":0,"extremeSpeedNumber":-1}""")).ride.let { it.brakes == null && it.overspeed == null }, "Optional nonpositive ride metrics remain absent")
-    expect(map("ride_home" to reply("""{"brakesTimes":"NaN","extremeSpeedNumber":"Infinity"}""")).ride.let { it.brakes == null && it.overspeed == null }, "Optional nonfinite ride metrics remain absent")
-    val unrelated = map("user_info" to reply("""{"points":55,"post":55,"followers":55}"""), "ride_home" to reply("""{"mileage":55,"duration":55,"topSpeed":55}"""))
-    expect(unrelated.knownUser().points == "—" && unrelated.knownUser().posts == "—" && unrelated.knownUser().follows == "—" && unrelated.ride == ProfileRideModel(), "Do not guess new keys from similar labels")
+    expect(map("profile:analyse:2026-11" to reply("""{"ridingTimeUnitMinute":"bad","ridingTime":9}""")).ride.duration == "9m", "Invalid primary duration uses Android ridingTime fallback")
+    expect(map("profile:analyse:2026-11" to reply("""{"brakesTimes":0,"extremeSpeedNumber":-1}""")).ride.let { it.brakes == null && it.overspeed == null }, "Optional nonpositive ride metrics remain absent")
+    expect(map("profile:analyse:2026-11" to reply("""{"brakesTimes":"NaN","extremeSpeedNumber":"Infinity"}""")).ride.let { it.brakes == null && it.overspeed == null }, "Optional nonfinite ride metrics remain absent")
+    val unrelated = map("user_info" to reply("""{"points":55,"post":55,"followers":55}"""), "profile:analyse:2026-11" to reply("""{"mileage":55,"duration":55,"topSpeed":55}"""))
+    expect(unrelated.knownUser().points == "—" && unrelated.knownUser().posts == "—" && unrelated.knownUser().follows == "—" && unrelated.ride == ProfileRideModel(month = "2026-11"), "Unknown fields do not become readings; requested month remains known")
     expect(!full.toString().contains("fixture-private-token") && !full.toString().contains("fixture-user"), "Mapper diagnostics do not expose native credentials or UID")
     val vehicle = AppVehicle("fixture-vin", "Vehicle label", account.id)
     val vehicleBase = base.copy(vehicles = listOf(vehicle), selectedVehicleAccountId = account.id)
@@ -95,6 +95,25 @@ fun main() {
     expect(profileModelFromResponses(vehicleBase.copy(selectedVehicleAccountId = "different-owner", responses = mapOf("vehicle_home" to vehicleHome)), "Display label").vehicle == ProfileVehicleModel(), "Wrong-owner same-VIN membership never populates the profile")
     expect(profileModelFromResponses(vehicleBase.copy(currentAccountId = "missing", responses = mapOf("vehicle_home" to vehicleHome)), "Display label").vehicle == ProfileVehicleModel(), "No account cannot borrow a retained vehicle response")
     expect(!withVehicle.toString().contains("fixture-vin") && !withVehicle.toString().contains("Vehicle label"), "Vehicle profile diagnostics redact VIN and name")
+    val unnamed = base.copy(accounts = listOf(account.copy(name = "", confirmedName = "")))
+    val ownReply = reply("""{"uid":"fixture-user","data":{"userInfo":{"nickname":"Verified name"}}}""")
+    val signedIn = profileModelFromResponses(unnamed.copy(responses = mapOf("user_info" to ownReply)),
+        "Current account", credentialPresent = true, credentialPresentLabel = "Set")
+    expect(signedIn.accounts.currentLabel == "Verified name", "Account card uses the same verified nickname as the profile header")
+    expect(signedIn.accounts.credentialSummary == "Set", "A present credential cannot render the missing fallback")
+    expect(!signedIn.accounts.credentialSummary.contains(account.token), "Credential content is never projected")
+    expect(profileModelFromResponses(unnamed, "Current account", false, "Set").accounts.credentialSummary.isEmpty(),
+        "Absent credentials retain the missing fallback")
+    expect(profileModelFromResponses(AppState(), "Current account", true, "Set") == ProfileModel(),
+        "No current account cannot borrow credential presence")
+    for (rejected in listOf(ownReply.copy(ok = false), ownReply.copy(auth = true),
+        reply("""{"uid":"another-user","nickName":"Other name"}"""))) {
+        expect(profileModelFromResponses(unnamed.copy(responses = mapOf("user_info" to rejected)),
+            "Current account").accounts.currentLabel == "Current account",
+            "Rejected profile names cannot enter the account card")
+    }
+    expect(full.accounts.currentLabel == "Remote name" && vo.accounts.currentLabel == "Primary VO",
+        "Account card uses verified user_info and supported social fallback names")
     expect(base.responses.isEmpty(), "Projection never mutates repository state")
     println("PASS production profile response mapper: $checks field/alias/identity/unknown/success-only assertions")
 }

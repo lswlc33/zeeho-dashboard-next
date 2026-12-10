@@ -28,9 +28,18 @@ public final class MeterPackVerify {
     private static final String SCRIPT_NAME = "main update script";
     private static final String EMPTY_MD5 = "d41d8cd98f00b204e9800998ecf8427e";
 
+    /**
+     * 已确认的整包档案。2026-12-10 起**不再按唯一字节数放行**：AE4 与 AE5 同一平台、
+     * 逻辑一致，不同版本或不同人编译出的包体大小会有差异，只要落在区间内即可；
+     * 真正的完整性由分区表 / 脚本 / payload 结构检查判定，超出全部区间即视为截断或拼接。
+     */
     public static final class PackProfile {
 
-        public final long packSize;
+        /** 区间下界（含）。 */
+        public final long minBytes;
+
+        /** 区间上界（含）。 */
+        public final long maxBytes;
 
         public final int partitions;
 
@@ -38,39 +47,61 @@ public final class MeterPackVerify {
 
         public final String label;
 
-        PackProfile(long packSize, int partitions, int md5Points, String label) {
-            this.packSize = packSize;
+        PackProfile(long minBytes, long maxBytes, int partitions, int md5Points, String label) {
+            this.minBytes = minBytes;
+            this.maxBytes = maxBytes;
             this.partitions = partitions;
             this.md5Points = md5Points;
             this.label = label;
         }
+
+        /** 包体字节数是否落在此档案区间内。 */
+        public boolean covers(long size) {
+            return size >= minBytes && size <= maxBytes;
+        }
+
+        public String range() {
+            return minBytes + "–" + maxBytes + " B";
+        }
     }
 
+    /** 实测过的整包字节数，保留给回归引用与人工比对（不再作为放行条件）。 */
     static final long AE5I_PACK_SIZE = 128094208L;
-    static final long AE7_10061_SIZE = 126369792L;
+    static final long AE7_10061_SIZE = 126369792L; // 126369792 落在宽档内，靠 payload 结构判定
+    static final long AE7_10048_SIZE = 132042752L;
 
+    /** 平台下界：低于 80 MiB 视为截断/拼接或半包，直接拒绝。 */
+    static final long MIN_PACK_BYTES = 80L * 1024 * 1024;
+
+    /**
+     * 档案按顺序匹配，区间互不重叠：AE4/AE5 平台在最宽档内（AE7 用同一族整包但 md5 校验点不同，
+     * 由上界更大的一档覆盖），结构不符时后续检查会给出具体哪一项不行。
+     */
     private static final PackProfile[] KNOWN_PACK_PROFILES = {
-            new PackProfile(AE5I_PACK_SIZE, 19, 74, "AE5i 整车包（SW.1.00.56 / 1.01.15 档）"),
-            new PackProfile(132042752L, 19, 75, "AE7 整车包（SW.1.00.48 原厂实测档）"),
-            new PackProfile(AE7_10061_SIZE, 19, 73, "AE7 FB70 整车包（SW.1.00.61 档）"),
+            new PackProfile(MIN_PACK_BYTES, 135L * 1024 * 1024, 19, 74,
+                    "AE4/AE5 平台整车包（AE5i SW.1.00.56 / 1.01.15 档，≥80 MiB）"),
+            new PackProfile(135L * 1024 * 1024 + 1L, 143L * 1024 * 1024, 19, 75,
+                    "AE7 整车包（SW.1.00.48 原厂实测档）"),
     };
 
+    /** 命中任一档案区间即表示尺寸合理；字节数不再要求与某次实测完全相等。 */
     public static PackProfile profileForSize(long size) {
         for (PackProfile p : KNOWN_PACK_PROFILES) {
-            if (p.packSize == size) {
+            if (p.covers(size)) {
                 return p;
             }
         }
         return null;
     }
 
-    private static String knownProfileSizes() {
+    /** 尺寸判定失败时的说明：列平台区间与下界，不再罗列唯一字节数。 */
+    private static String knownProfileRanges() {
         StringBuilder sb = new StringBuilder();
         for (PackProfile p : KNOWN_PACK_PROFILES) {
             if (sb.length() > 0) {
-                sb.append(" / ");
+                sb.append("；");
             }
-            sb.append(p.packSize);
+            sb.append(p.label).append(" ").append(p.range());
         }
         return sb.toString();
     }
@@ -234,9 +265,11 @@ public final class MeterPackVerify {
             }
             if (profileForSize(pack.getSize()) == null) {
                 throw new IllegalArgumentException("内层 GEMINI_PACK.BIN 是 " + pack.getSize()
-                        + " 字节，不在已知整车包档案（" + knownProfileSizes()
-                        + "）—— 包被截断/拼接，或是未建档的新版本；"
-                        + "确认合法后请在 KNOWN_PACK_PROFILES 加档");
+                        + " 字节，超出已确认的整包区间（" + knownProfileRanges() + "）—— "
+                        + (pack.getSize() < MIN_PACK_BYTES
+                                ? "低于 " + (MIN_PACK_BYTES / (1024 * 1024)) + " MiB，包被截断或拼接；"
+                                : "高于已确认上界，可能是别的平台或未被确认的新版本；")
+                        + "确认合法后请在 KNOWN_PACK_PROFILES 补区间");
             }
             File out = File.createTempFile("ota_pack_", ".bin");
             InputStream in = zf.getInputStream(pack);
@@ -267,9 +300,11 @@ public final class MeterPackVerify {
         PackProfile profile = profileForSize(r.packSize);
         if (profile == null) {
             throw new IllegalArgumentException("内层 GEMINI_PACK.BIN 是 " + r.packSize
-                    + " 字节，不在已知整车包档案（" + knownProfileSizes()
-                    + "）—— 包被截断/拼接，或是未建档的新版本；"
-                    + "确认合法后请在 KNOWN_PACK_PROFILES 加档");
+                    + " 字节，超出已确认的整包区间（" + knownProfileRanges() + "）—— "
+                    + (r.packSize < MIN_PACK_BYTES
+                            ? "低于 " + (MIN_PACK_BYTES / (1024 * 1024)) + " MiB，包被截断或拼接；"
+                            : "高于已确认上界，可能是别的平台或未被确认的新版本；")
+                    + "确认合法后请在 KNOWN_PACK_PROFILES 补区间");
         }
         r.profileLabel = profile.label;
         java.io.RandomAccessFile f = new java.io.RandomAccessFile(pack, "r");

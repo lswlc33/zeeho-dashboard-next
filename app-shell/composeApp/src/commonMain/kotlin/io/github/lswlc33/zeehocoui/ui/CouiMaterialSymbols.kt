@@ -3,19 +3,72 @@ package io.github.lswlc33.zeehocoui.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.group
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
  * Material Symbols（Outlined 风格）按名直转的 Compose 图标；路径取自官方
  * google/material-design-icons symbols/web/<name>/materialsymbolsoutlined/<name>_24px.svg
  * （2026-11-28 版本），逐字节未改写，只把「0 -960 960 960」视口整组平移进 ImageVector
- * 的 0..960 视口。颜色由调用方 tint 注入，这里不给默认语义色。
+ * 的 0..960 视口。VehicleScooter 是单独绘制的固定 24dp 车辆侧影。
+ * 颜色由调用方 tint 注入，这里不给默认语义色。
  */
 public object CouiMaterialSymbols {
     private const val VIEWPORT = 960f
+
+    /** Seated electric scooter: equal wheels, low footboard, seat, fork and handlebar. */
+    val VehicleScooter: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "CouiMaterialSymbols.VehicleScooter",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // Both wheels have radius 2.6; fixed cubic coordinates avoid SVG parsing.
+                moveTo(7.6f, 17.5f)
+                curveTo(7.6f, 18.936f, 6.436f, 20.1f, 5f, 20.1f)
+                curveTo(3.564f, 20.1f, 2.4f, 18.936f, 2.4f, 17.5f)
+                curveTo(2.4f, 16.064f, 3.564f, 14.9f, 5f, 14.9f)
+                curveTo(6.436f, 14.9f, 7.6f, 16.064f, 7.6f, 17.5f)
+                close()
+                moveTo(21.6f, 17.5f)
+                curveTo(21.6f, 18.936f, 20.436f, 20.1f, 19f, 20.1f)
+                curveTo(17.564f, 20.1f, 16.4f, 18.936f, 16.4f, 17.5f)
+                curveTo(16.4f, 16.064f, 17.564f, 14.9f, 19f, 14.9f)
+                curveTo(20.436f, 14.9f, 21.6f, 16.064f, 21.6f, 17.5f)
+                close()
+
+                // Rear body drops into the footboard, leaving the step-through opening clear.
+                moveTo(2.9f, 14f)
+                curveTo(3.6f, 12.5f, 4.8f, 11.75f, 6.3f, 11.75f)
+                horizontalLineTo(8.75f)
+                lineTo(10.25f, 15.25f)
+                horizontalLineTo(14.5f)
+                lineTo(17.3f, 9.25f)
+                moveTo(3.75f, 9.75f)
+                horizontalLineTo(9.5f)
+                moveTo(6.5f, 9.75f)
+                verticalLineTo(11.75f)
+
+                moveTo(14f, 5.5f)
+                horizontalLineTo(16.5f)
+                lineTo(19f, 17.5f)
+            }
+        }.build()
+    }
 
     private fun symbol(name: String, vararg paths: String): ImageVector = ImageVector.Builder(
         name = "CouiMaterialSymbols.$name",

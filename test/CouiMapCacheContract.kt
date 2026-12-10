@@ -11,6 +11,7 @@ fun main() = runBlocking {
     testMapViewport()
     testInertia()
     testTileQueue()
+    testParkingAddress()
     val calls = AtomicInteger()
     var imageSuccess = true
     var lastImageProvider = ""
@@ -28,7 +29,7 @@ fun main() = runBlocking {
     URL.setURLStreamHandlerFactory { protocol -> if (protocol != "https") null else object: URLStreamHandler() {
         override fun openConnection(url: URL) = object: HttpURLConnection(url) {
             override fun connect() {}
-            override fun disconnect() { if (url.path.contains("regeo")) addressConnectionsClosed++ }
+            override fun disconnect() { if (url.path.contains("regeo")) { addressConnectionsClosed++; block?.countDown() } }
             override fun usingProxy() = false
             override fun getResponseCode(): Int {
                 if (url.path.contains("staticmap") || url.path.contains("appmaptile")) {
@@ -111,6 +112,27 @@ fun main() = runBlocking {
     check(CouiAmapRegeo.address(31.2,121.4) == "fixture-address"); settle()
     check(addressRedirects == false) { "Signed address requests must not follow redirects" }
     println("PASS address HTTP bounds: header rejection, unknown-length cap, exact limit, closed resources and no redirect (fake HTTPS)")
+    val noRequest = calls.get()
+    check(CouiAmapRegeo.addressForSession(31.2, 121.4, { false }).failure == CouiAmapRegeo.AddressFailure.InactiveSession)
+    check(CouiAmapRegeo.addressForSession(Double.NaN, 121.4, { true }).failure == CouiAmapRegeo.AddressFailure.InvalidCoordinates)
+    AmapIdentity.available = false
+    check(CouiAmapRegeo.addressForSession(31.2, 121.4, { true }).failure == CouiAmapRegeo.AddressFailure.BuildIdentityUnavailable)
+    check(calls.get() == noRequest) { "Hidden/invalid/missing identity sent an HTTP request" }
+    AmapIdentity.available = true; success = false
+    check(CouiAmapRegeo.addressForSession(31.2, 121.4, { true }).failure == CouiAmapRegeo.AddressFailure.ProviderFailure)
+    success = true; responseJson = normalJson; responseLength = -1L
+    val successful = CouiAmapRegeo.addressForSession(31.2, 121.4, { true })
+    check(successful.address == "fixture-address" && successful.failure == null)
+    check(!successful.toString().contains("fixture-address"))
+    block = CountDownLatch(1)
+    val startedAt = calls.get(); val closedAt = addressConnectionsClosed
+    val cancelled = async(Dispatchers.Default) { CouiAmapRegeo.addressForSession(31.3, 121.5, { true }) }
+    withTimeout(3000) { while (calls.get() == startedAt) delay(2) }
+    cancelled.cancelAndJoin()
+    check(cancelled.isCancelled && addressConnectionsClosed > closedAt) { "Session cancellation did not disconnect HTTPS" }
+    block = null
+    check(CouiAmapRegeo.addressForSession(31.3, 121.5, { true }).address == "fixture-address")
+    println("PASS AMAP session: distinct missing build identity/provider failure, no hidden/invalid request, redacted status and canceled HTTPS disconnect (fake HTTPS)")
 }
 
 private fun testInertia() {

@@ -29,9 +29,37 @@ const put = (name, text) => {
 const javaPackage = 'package io.github.lswlc33.zeehowebnext;';
 const mocks = {
   ...jsonStubs,
+  'android/os/Bundle.java': `package android.os; public class Bundle {
+    private final java.util.Map<String,Object> values = new java.util.HashMap<>();
+    public Object get(String key) { return values.get(key); }
+    public void putString(String key,String value) { values.put(key,value); }
+    public void putCharSequence(String key,CharSequence value) { values.put(key,value); }
+  }`,
+  'android/app/Notification.java': `package android.app; public class Notification {
+    public static final String EXTRA_TITLE="android.title", EXTRA_TEXT="android.text", EXTRA_BIG_TEXT="android.bigText",
+      EXTRA_TITLE_BIG="android.title.big", EXTRA_SUMMARY_TEXT="android.summaryText", EXTRA_SUB_TEXT="android.subText", EXTRA_TEMPLATE="android.template";
+    public android.os.Bundle extras = new android.os.Bundle();
+    public String getChannelId() { return "synthetic-channel"; }
+  }`,
+  'android/content/SharedPreferences.java': `package android.content;
+    public class SharedPreferences {
+      private final java.util.Map<String,Long> values = new java.util.HashMap<>();
+      public synchronized long getLong(String key,long fallback) { return values.getOrDefault(key,fallback); }
+      public Editor edit() { return new Editor(); }
+      public class Editor {
+        private final java.util.Map<String,Long> changes = new java.util.HashMap<>();
+        public Editor putLong(String key,long value) { changes.put(key,value); return this; }
+        public void apply() { synchronized(SharedPreferences.this) { values.putAll(changes); } }
+        public boolean commit() { apply(); return true; }
+      }
+    }`,
   'android/content/Context.java': `package android.content;
     public class Context {
       private final java.io.File dir;
+      private static final java.util.Map<String,SharedPreferences> preferences = new java.util.HashMap<>();
+      public SharedPreferences getSharedPreferences(String name,int mode) {
+        synchronized(preferences) { return preferences.computeIfAbsent(dir.getAbsolutePath()+"/"+name,key->new SharedPreferences()); }
+      }
       public Context(java.io.File dir) { this.dir=dir; }
       public Context getApplicationContext() { return this; }
       public java.io.File getFilesDir() { return dir; }
@@ -65,7 +93,8 @@ const mocks = {
     static void redactLegacyDiag(android.content.Context c) {} static void clearLegacyDiag(android.content.Context c) {} }`,
   [`${pkg}/NativeStore.java`]: `${javaPackage} import android.content.Context;
     final class NativeStore {
-      static class Session { String accountId="synthetic-user"; }
+      static class Session { String accountId="synthetic-user", token="fixture-current-token", vehicleToken="fixture-vehicle-token"; }
+       static Session receiptSnapshot() { return new Session(); }
       static Session snapshot(Context c) { return new Session(); }
       static AppLog.Scope journalScope(Context c,Session s,String src) { return AppLog.scope(c,s,src); }
       static void journal(AppLog.Scope s,String k,String t,String p,String l,String d) { AppLog.event(s,k,t,p,l,d); }
@@ -92,7 +121,8 @@ try {
   mkdirSync(fixtures);
   run('javac', ['-J-Dstdout.encoding=UTF-8', '-J-Dstderr.encoding=UTF-8', '-encoding', 'UTF-8', '-cp', [gson, android].join(delimiter), '-d', classes,
     ...Object.entries(mocks).map(([file, contents]) => put(file, contents)),
-    join(source, 'AppLog.java'), join(source, 'NotifyLog.java'), join(root, 'test/CouiNotifyLogDetailContract.java')]);
+    join(source, 'AppLog.java'), join(source, 'NotifyLog.java'), join(source, 'NotificationHistoryPolicy.java'),
+    join(source, 'AppNotificationHistory.java'), join(root, 'test/CouiNotifyLogDetailContract.java')]);
   run('java', ['-Dfile.encoding=UTF-8', '-cp', [classes, gson].join(delimiter),
     'io.github.lswlc33.zeehowebnext.CouiNotifyLogDetailContract', fixtures]);
 } finally {

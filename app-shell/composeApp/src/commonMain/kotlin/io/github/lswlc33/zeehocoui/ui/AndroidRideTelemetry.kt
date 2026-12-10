@@ -15,10 +15,12 @@ internal fun AndroidRideTelemetryPage(source: AppState, onBack: () -> Unit, modi
     var showVoltage by remember { mutableStateOf(true) }
     var showTemperature by remember { mutableStateOf(true) }
     val load = rememberAndroidRideLoad(source, listOf(AndroidRideRequest("battery_info", "battery_info")),
-        range = listOf("24h", "3d", "7d")[range])
+        range = listOf("24h", "3d", "7d")[range], telemetryOnly = true)
     val state = load.state
-    val now = state.updatedAt.takeIf { it > 0 } ?: kotlin.time.Clock.System.now().toEpochMilliseconds()
-    val rows = androidRideHistory(state).filter { it.timeMs in (now - listOf(1L, 3L, 7L)[range] * 86_400_000L)..now }
+    val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+    val rows = remember(state.history, range, now) {
+        batteryTelemetryWindow(state.history, listOf(1L, 3L, 7L)[range], now)
+    }
     val voltage = rows.map { AndroidRidePoint(it.timeMs, it.voltage?.takeIf { v -> v.isFinite() && v > 0 }) }
     val temperature = rows.map { AndroidRidePoint(it.timeMs, it.temperatureC?.takeIf(Double::isFinite)) }
     AndroidRideScaffold(stringResource(Res.string.ride_parity_telemetry), state, onBack, modifier, rememberAndroidRideFeedback(load)) {

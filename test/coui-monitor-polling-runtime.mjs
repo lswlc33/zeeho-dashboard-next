@@ -18,8 +18,8 @@ try {
   if(n.endsWith('SharedPreferences.java'))t=t.replace('public Editor edit()', 'public synchronized int getInt(String k,int d){return (Integer)values.getOrDefault(k,d);} public Editor edit()').replace('public Editor putLong(', 'public Editor putInt(String k,int v){changes.put(k,v);return this;} public Editor putLong(');
   inputs.push(put(n,t));
  }
- for(const n of ['MonitorQueue.java','MonitorPolling.java','MonitorService.java'])inputs.push(path.join(src,n));
+ for(const n of ['MonitorQueue.java','MonitorPolling.java','MonitorService.java','MonitorWake.java','MonitorAlarm.java'])inputs.push(path.join(src,n));
  for(const n of ['PollingBoundaries.java','PollingTest.java'])inputs.push(path.join(root,'test/monitor',n));
- run('javac',['--release','17','-encoding','UTF-8','-classpath',gson,'-d',classes,...inputs]);
+ run('javac',['-J-Dstdout.encoding=UTF-8','-J-Dstderr.encoding=UTF-8','--release','17','-encoding','UTF-8','-classpath',gson,'-d',classes,...inputs]);
  run('java',['-classpath',[classes,gson].join(path.delimiter),'io.github.lswlc33.zeehowebnext.PollingTest']);
 }finally{rmSync(temp,{recursive:true,force:true});}

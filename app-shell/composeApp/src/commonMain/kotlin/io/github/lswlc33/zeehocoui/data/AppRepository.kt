@@ -12,6 +12,7 @@ import kotlinx.serialization.json.*
 /** StateFlow is the sole published state. No constructor/load method sends requests or imports accounts. */
 public class AppRepository(
     private val store: SecureAppStore, private val platform: AppPlatform, private val transport: AppTransport,
+    private val snapshotDispatcher: CoroutineDispatcher? = null,
 ) {
     private val mutex = Mutex()
     private val authentication = Mutex()
@@ -22,6 +23,11 @@ public class AppRepository(
     private var refreshSequence = 0L
     private var featureAttempts: Set<String> = emptySet()
     private var homeRideSequence = 0L
+    private var profileSequence = 0L
+    private var parkingSequence = 0L
+    // Hiding is a session privacy deny, even when durable storage is slow or unavailable.
+    private data class MapDisplayIntent(val version: Long = 0L, val hidden: Boolean = false)
+    private val mapDisplayIntent = MutableStateFlow(MapDisplayIntent())
     private val verifiedRoutes = mutableSetOf<String>()
     private val imports = mutableMapOf<String, PendingImport>()
     private val controls = mutableMapOf<String, Pair<AppControlTicket, Frame>>()
@@ -57,7 +63,7 @@ public class AppRepository(
                 val raw = store.read()
                 val restored = if (raw == null) AppState(accountsLoaded=true) else AppSnapshotCodec.decode(raw)
                 val attempts=AppFeatureUploadJournal.decode(raw)
-                mutableState.value = restored.copy(accountEpoch=state.value.accountEpoch+1,vehicleEpoch=state.value.vehicleEpoch+1)
+                mutableState.value = restored.copy(accountEpoch=state.value.accountEpoch+1,vehicleEpoch=state.value.vehicleEpoch+1, mapVisible=restored.mapVisible && !mapDisplayIntent.value.hidden)
                 featureAttempts=attempts
                 storageBroken = false; initialized = true
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -341,20 +347,27 @@ public class AppRepository(
         }
     }
 
-    /** Caller holds mutex. NonCancellable makes a successful platform write and state publication one commit. */
-    private suspend fun commitLocked(next: AppState, verifiedAccountIds: Set<String> = emptySet(), attempts: Set<String> = featureAttempts) {
+    /** Caller holds mutex. Only an explicit, durably saved show can lift the session privacy deny. */
+    private suspend fun commitLocked(next: AppState, verifiedAccountIds: Set<String> = emptySet(), attempts: Set<String> = featureAttempts,
+        showMapVersion: Long? = null) {
         currentCoroutineContext().ensureActive()
-        val text=AppFeatureUploadJournal.encode(AppSnapshotCodec.encode(next),attempts)
+        val showing = showMapVersion != null && showMapVersion == mapDisplayIntent.value.version
+        val candidate = if (mapDisplayIntent.value.hidden && !showing) next.copy(mapVisible = false) else next
+        // Platform roots provide Default; keeping the optional seam preserves deterministic offline hosts.
+        val encode = { AppFeatureUploadJournal.encode(AppSnapshotCodec.encode(candidate), attempts) }
+        val text = snapshotDispatcher?.let { withContext(it) { encode() } } ?: encode()
+        currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
             try {
                 if (verifiedAccountIds.isNotEmpty() && store is VerifiedSecureAppStore) store.writeVerified(text, verifiedAccountIds)
                 else store.write(text)
             } catch (_: Exception) { fail("STORAGE_WRITE") }
             featureAttempts=attempts
-            mutableState.value=next
+            if (showing) mapDisplayIntent.update { intent -> if (intent.version == showMapVersion) intent.copy(hidden = false) else intent }
+            mutableState.value=if (mapDisplayIntent.value.hidden) candidate.copy(mapVisible = false) else candidate
         }
     }
-    private fun advanced(s: AppState): AppState = s.copy(accountEpoch=state.value.accountEpoch+1,
+    private fun advanced(s: AppState): AppState = s.copy(mapVisible=s.mapVisible && !mapDisplayIntent.value.hidden, accountEpoch=state.value.accountEpoch+1,
         vehicleEpoch=state.value.vehicleEpoch+1,responses=emptyMap(),status=null,control=null,busy=false,
         vehicleListRefreshing=false,error="",failedAccountIds=emptySet())
     private fun clearAccountWork() { clearFeatureWrites(); verifiedRoutes.clear(); settingsRouteState.value=emptySet(); imports.clear(); controls.clear(); refreshSequence++ }
@@ -400,8 +413,19 @@ public class AppRepository(
         }
     }
 
-    public suspend fun setMapVisible(visible: Boolean) = operation {
-        ensureLoaded(); mutex.withLock { if (state.value.mapVisible!=visible) commitLocked(state.value.copy(mapVisible=visible,error="")) }
+    public suspend fun setMapVisible(visible: Boolean) {
+        val version = mapDisplayIntent.updateAndGet { it.copy(version = it.version + 1, hidden = if (visible) it.hidden else true) }.version
+        if (!visible) {
+            mutableState.update { it.copy(mapVisible = false) }
+        }
+        operation {
+            ensureLoaded()
+            mutex.withLock {
+                if (version != mapDisplayIntent.value.version) return@withLock
+                // A repeated hide must still retry persistence after an earlier storage failure.
+                commitLocked(state.value.copy(mapVisible = visible, error = ""), showMapVersion = if (visible) version else null)
+            }
+        }
     }
 
     public suspend fun exportAccounts(): String = operation {
@@ -533,7 +557,7 @@ public class AppRepository(
                     }
                     val readIds=buildList {
                         if (nextFrame.account!=null) { add("user_info"); add("integral_total") }
-                        if (nextFrame.vehicle!=null && nextFrame.owner?.id in verifiedRoutes) { add("vehicle_home"); add("battery_info"); add("vehicle_set_info"); add("ride_home"); add("ota_records") }
+                        if (nextFrame.vehicle!=null && nextFrame.owner?.id in verifiedRoutes) { add("vehicle_home"); add("battery_info"); add("vehicle_set_info"); add("ride_home"); add("ota_records"); add("tire_monitor") }
                     }
                     val details=coroutineScope { readIds.map { id -> async {
                         val endpoint=AppEndpoints.all.getValue(id)
@@ -551,7 +575,7 @@ public class AppRepository(
                         val status=if (battery==null && home==null) null else status(home,battery,at)
                         val history=appendHistory(s,nextFrame,home,battery,homeAt,batteryAt)
                         val error=s.error.ifEmpty { details.values.firstOrNull { !it.ok }?.let { if (it.auth) "AUTH_EXPIRED" else it.code.ifEmpty { "READ_FAILED" } }.orEmpty() }
-                        commitLocked(s.copy(responses=details,status=status,history=history,updatedAt=at,busy=false,error=error))
+                        commitLocked(s.copy(responses=s.responses.filterKeys { it.startsWith("profile:") } + details,status=status,history=history,updatedAt=at,busy=false,error=error))
                     }
                 }
             } finally {
@@ -562,6 +586,105 @@ public class AppRepository(
         }
     }
 
+    /** Foreground status polling never reloads the garage or replaces successful unrelated responses. */
+    public suspend fun refreshForeground() {
+        ensureLoaded()
+        val (frame, serial) = mutex.withLock {
+            val capture = frameLocked()
+            if (state.value.busy || state.value.vehicleListRefreshing || capture.vehicle == null || capture.owner?.id !in verifiedRoutes) return
+            capture to refreshSequence
+        }
+        fun guard() { requireCurrent(frame); if (serial != refreshSequence) fail("STALE_RESULT") }
+        try {
+            val replies = coroutineScope {
+                listOf("vehicle_home", "battery_info", "tire_monitor", "ride_home").map { id -> async {
+                    id to request(id, frame.owner!!.token, frame, guard = ::guard)
+                } }.awaitAll().toMap()
+            }
+            mutex.withLock {
+                guard(); currentCoroutineContext().ensureActive()
+                if (state.value.busy || state.value.vehicleListRefreshing) return
+                val before = state.value
+                val successful = replies.filter { (id, reply) ->
+                    reply.ok && !reply.auth && freshObservation(reply, before.responses[id])
+                }
+                if (successful.isEmpty()) return
+                val responses = before.responses + successful
+                val home = successful["vehicle_home"]?.obj()
+                val battery = successful["battery_info"]?.obj()
+                val homeAt = successful["vehicle_home"]?.receivedAt?.takeIf { it > 0 }
+                val batteryAt = successful["battery_info"]?.receivedAt?.takeIf { it > 0 }
+                val at = (listOfNotNull(homeAt, batteryAt).maxOrNull() ?: before.updatedAt).coerceAtLeast(before.updatedAt)
+                val nextStatus = if (home != null || battery != null) status(
+                    responses["vehicle_home"]?.takeIf { it.ok }?.obj(), responses["battery_info"]?.takeIf { it.ok }?.obj(), at)
+                    else before.status
+                commitLocked(before.copy(responses = responses, status = nextStatus, updatedAt = at,
+                    history = appendHistory(before, frame, home, battery, homeAt, batteryAt)))
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Failed background reads retain the last accepted values without UI state changes. */ }
+    }
+
+    /** Profile reads publish independently and never borrow another month or identity's responses. */
+    public suspend fun refreshProfile(localMonth: String) {
+        if (!Regex("[0-9]{4}-(0[1-9]|1[0-2])").matches(localMonth)) fail("MONTH_REQUIRED")
+        ensureLoaded()
+        val (frame, sequence) = mutex.withLock {
+            val captured = frameLocked()
+            if (captured.account == null) return
+            captured to ++profileSequence
+        }
+        fun guard() { requireCurrent(frame); if (sequence != profileSequence) fail("STALE_RESULT") }
+        val ids = buildList {
+            addAll(listOf("user_info", "account_uid_like", "integral_total", "signin_count"))
+            if (frame.vehicle != null && frame.owner != null) addAll(listOf("vehicle_home", "service_recharge", "analyse"))
+        }
+        coroutineScope {
+            ids.map { id -> launch {
+                val account = if (AppEndpoints.all.getValue(id).vehicle) frame.owner else frame.account
+                val reply = request(id, account?.token ?: fail("NO_ACCOUNT"), frame, guard = ::guard,
+                    queryOverride = if (id == "analyse") mapOf("month" to localMonth.replace('-', '.')) else emptyMap())
+                mutex.withLock {
+                    guard(); currentCoroutineContext().ensureActive()
+                    val key = if (id == "analyse") "profile:analyse:" + localMonth else "profile:" + id
+                    mutableState.value = state.value.copy(responses = state.value.responses + (key to reply))
+                }
+            } }.joinAll()
+        }
+    }
+
+    /** A visible parking page refreshes only its owner's position; failures keep the current point. */
+    public suspend fun refreshParkingPosition(identity: AppFeatureIdentity) {
+        ensureLoaded()
+        val (frame, sequence) = mutex.withLock {
+            if (!featureIdentityCurrent(identity) || !state.value.mapVisible) return
+            val captured = frameLocked()
+            if (captured.vehicle == null || captured.owner == null) return
+            captured to ++parkingSequence
+        }
+        fun guard() {
+            requireCurrent(frame)
+            if (sequence != parkingSequence || !featureIdentityCurrent(identity) || !state.value.mapVisible) fail("STALE_RESULT")
+        }
+        try {
+            val reply = request("vehicle_home", frame.owner!!.token, frame, guard = ::guard)
+            if (!reply.ok || reply.auth || reply.data !is JsonObject) return
+            mutex.withLock {
+                guard(); currentCoroutineContext().ensureActive()
+                val previous = state.value
+                val existing = previous.responses["vehicle_home"]
+                if (!freshObservation(reply, existing)) return
+                val at = reply.receivedAt.takeIf { it > 0 } ?: platform.nowMillis()
+                val battery = previous.responses["battery_info"]?.takeIf { it.ok }?.obj()
+                val next = previous.copy(responses = previous.responses + ("vehicle_home" to reply),
+                    status = status(reply.obj(), battery, at), updatedAt = at,
+                    history = appendHistory(previous, frame, reply.obj(), null, at, null))
+                commitLocked(next)
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* A silent refresh never replaces a verified point or creates an error banner. */ }
+    }
+
     /** The Home host supplies its local date; only the months intersecting those seven days are read. */
     public suspend fun refreshHomeRideMonths(today: String) {
         val months = homeRideRequiredMonths(today)
@@ -570,6 +693,10 @@ public class AppRepository(
         val (frame, serial, rideSerial) = mutex.withLock {
             val frame = frameLocked()
             if (frame.vehicle == null || frame.owner?.id !in verifiedRoutes) return
+            val now = platform.nowMillis()
+            if (months.all { month -> state.value.responses[homeRideMonthResponseKey(month)]?.let {
+                it.ok && !it.auth && it.receivedAt > 0 && now - it.receivedAt in 0 until 300_000L
+            } == true }) return
             Triple(frame, refreshSequence, ++homeRideSequence)
         }
         fun guard() { if (serial != refreshSequence || rideSerial != homeRideSequence) fail("STALE_RESULT") }
@@ -644,6 +771,33 @@ public class AppRepository(
                 http=listed.http,auth=listed.auth,requestAt=deleted.requestAt,receivedAt=listed.receivedAt)
             else deleted
         }
+    }
+
+    /** An explicit click verifies only the selected owner's membership if this session has no proof yet. */
+    public suspend fun prepareControlForUser(action: String): AppControlTicket {
+        ensureLoaded()
+        if (action !in setOf("horn", "seat", "loud", "lock", "unlock")) fail("UNSUPPORTED_ACTION")
+        val frame = mutex.withLock {
+            val captured = frameLocked()
+            if (captured.vehicle == null) fail("NO_VEHICLE")
+            val owner = captured.owner ?: fail("VEHICLE_OWNER_MISSING")
+            if (owner.id in verifiedRoutes) null else captured
+        }
+        if (frame != null) {
+            val owner = frame.owner ?: fail("VEHICLE_OWNER_MISSING")
+            val reply = request("vehicle_list", owner.token, frame)
+            mutex.withLock {
+                requireCurrent(frame); currentCoroutineContext().ensureActive()
+                if (!reply.ok || reply.auth || reply.data !is JsonArray) fail(if (reply.auth) "AUTH_EXPIRED" else "VEHICLE_VERIFICATION_REQUIRED")
+                val members = parseVehicles(reply.data, owner.id)
+                if (members.none { it.ownerAccountId == owner.id && it.vin == frame.vehicle?.vin }) fail("VEHICLE_VERIFICATION_REQUIRED")
+                val current = state.value
+                commitLocked(current.copy(vehicles = current.vehicles.filterNot { it.ownerAccountId == owner.id } + members), setOf(owner.id))
+                verifiedRoutes += owner.id
+                settingsRouteState.value = verifiedRoutes.toSet()
+            }
+        }
+        return prepareControl(action)
     }
 
     /** Only known command bodies below are supported; no general arbitrary write API exists. */
@@ -766,8 +920,9 @@ public class AppRepository(
         mutex.withLock { requireCurrent(f); guard(); currentCoroutineContext().ensureActive() }
         val path=endpoint.path.replace("{vin}",f.vehicle?.vin.orEmpty()).replace("{uid}",encodePath(f.account?.userid.orEmpty()))
         val query=when (id) {
-            "ride_home", "ota_records" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
-            "ride_month" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")),
+            "ride_home", "ota_records", "service_recharge" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            "tire_monitor" -> mapOf("sensorType" to "EXTERNAL", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
+            "ride_month", "analyse" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")),
                 "month" to (queryOverride["month"] ?: fail("MONTH_REQUIRED")))
             "vehicle_set_items" -> mapOf("homepageInvoke" to "1", "vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")))
             "custom_audio_list" -> mapOf("vinNo" to (f.vehicle?.vin ?: fail("NO_VEHICLE")),
@@ -778,6 +933,14 @@ public class AppRepository(
         }
         fun currentGuard() { requireCurrent(f); guard() }
         return executeCaptured(AppRequest(id,path,token,query,endpoint.method,body,endpoint.h5,guard=::currentGuard),f,::currentGuard,onDispatch)
+    }
+
+    /** An older request cannot replace a newer accepted observation just because its batch completed later. */
+    private fun freshObservation(incoming: AppReply, current: AppReply?): Boolean {
+        if (current == null || !current.ok || current.auth) return true
+        if (incoming.requestAt > 0 && current.requestAt > 0 && incoming.requestAt != current.requestAt)
+            return incoming.requestAt > current.requestAt
+        return current.receivedAt <= 0 || incoming.receivedAt >= current.receivedAt
     }
 
     private suspend fun executeCaptured(request: AppRequest, f: Frame, guard: () -> Unit = {}, onDispatch: () -> Unit = {}): AppReply {
@@ -809,10 +972,34 @@ public class AppRepository(
     public fun vehicleSettingsPort(scope: CoroutineScope, onOpen: (String) -> Unit): VehicleSettingsPort {
         val repository=this
         return object : VehicleSettingsPort {
-            override val state: StateFlow<VehicleSettingsState> = combine(repository.state, settingsRouteState) { current, routes ->
-                current to routes
-            }.map { (current, routes) -> settingsState(current, routes) }
-                .stateIn(scope, SharingStarted.Eagerly, settingsState(repository.state.value, settingsRouteState.value))
+            private var platformSession: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession? = null
+            private var platformJob: Job? = null
+            private val platformReadback = MutableStateFlow(io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot())
+            override val state: StateFlow<VehicleSettingsState> = combine(repository.state, settingsRouteState, platformReadback) { current, routes, readback ->
+                val base = settingsState(current, routes)
+                val live = readback.currentFor(base.identity)
+                base.copy(platform = live, local = if (live.localPreferencesSupported)
+                    live.local + ("capability.localPreferences" to "supported") else base.local)
+            }.stateIn(scope, SharingStarted.Eagerly, settingsState(repository.state.value, settingsRouteState.value))
+
+            override fun attachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {
+                if (session.identity != settingsIdentity(repository.state.value)) return
+                platformJob?.cancel()
+                platformSession = session
+                platformReadback.value = session.state.value.currentFor(session.identity)
+                platformJob = scope.launch {
+                    session.state.collect { readback ->
+                        if (platformSession === session && settingsIdentity(repository.state.value) == session.identity)
+                            platformReadback.value = readback.currentFor(session.identity)
+                    }
+                }
+            }
+
+            override fun detachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {
+                if (platformSession !== session) return
+                platformJob?.cancel(); platformJob = null; platformSession = null
+                platformReadback.value = io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot()
+            }
 
             override suspend fun captureReceipt(identity: VehicleSettingsIdentity): VehicleSettingsReceipt? {
                 currentCoroutineContext().ensureActive()
@@ -882,9 +1069,20 @@ public class AppRepository(
                 key: String, value: String, identity: VehicleSettingsIdentity, receipt: VehicleSettingsReceipt,
             ): Boolean {
                 currentCoroutineContext().ensureActive()
-                // SecureAppStore has no settings preference contract. Do not pretend a volatile value was saved.
-                if (!validSettingsReceipt(identity,receipt)) return false
-                return false
+                val session = platformSession ?: return false
+                val registered = CouiVehicleSettingCatalog.entries.any {
+                    it.kind == VehicleEntryKind.LocalSetting && it.actionRef.localKey == key
+                }
+                fun current() = platformSession === session && session.identity == identity &&
+                    validSettingsReceipt(identity, receipt)
+                if (!registered || !current()) return false
+                val saved = session.setLocal(key, value, ::current)
+                currentCoroutineContext().ensureActive()
+                if (!current()) return false
+                // The adapter publishes only the durable preference readback, never the requested value.
+                val readback = session.state.value.currentFor(identity)
+                platformReadback.value = readback
+                return saved && readback.localPreferencesSupported && readback.local[key] == value
             }
         }
     }
@@ -945,7 +1143,8 @@ public class AppRepository(
     }
     // Match the production Android dashboard fields; never derive capacity or fill missing readings.
     private fun status(home: JsonObject?, battery: JsonObject?, at: Long): AppVehicleStatus = AppVehicleStatus(at,
-        soc=listOfNotNull(home?.number("bmssoc"), battery?.let { batteryNumber(it,"soc") }).firstOrNull { it in 0.0..100.0 },
+        soc=listOfNotNull(home?.number("bmssoc"), battery?.number("bmssoc"),
+            battery?.let { batteryNumber(it,"soc") }).firstOrNull { it in 0.0..100.0 },
         voltage=listOfNotNull(battery?.number("voltage","bmsVoltage"),
             home?.number("voltage","bmsVoltage"), battery?.let { batteryNumber(it,"voltage") }).firstOrNull { it > 0.0 && it <= 300.0 },
         temperatureC=listOfNotNull(battery?.let { batteryNumber(it,"batteryTemp") }, battery?.number("temp"),

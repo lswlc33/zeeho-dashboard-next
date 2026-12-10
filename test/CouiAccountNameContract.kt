@@ -233,8 +233,14 @@ fun main(args: Array<String>) = runBlocking {
         for (value in listOf<Any?>(null, JSONObject.NULL, "", "  ", "null", "NULL", 42, true, JSONObject(), JSONArray(), "坏\n名字")) {
             eq(CouiAccountNamePolicy.username(profile(viewer.userid, value), viewer.userid), "", "无效用户名不变字符串占位")
         }
+        for (key in listOf("uid", "userId", "userid")) {
+            eq(CouiAccountNamePolicy.username(CouiReply(ok = true, data = JSONObject().put(key, owner.userid)
+                .put("data", JSONObject().put("uid", viewer.userid).put("nickname", "别人的名字"))), viewer.userid), "", "外层已知UID别名冲突同样拒绝: $key")
+        }
         eq(CouiAccountNamePolicy.username(CouiReply(ok = true, data = JSONObject().put("id", owner.userid)
-            .put("data", JSONObject().put("uid", viewer.userid).put("nickname", "别人的名字"))), viewer.userid), "", "外层身份冲突同样拒绝")
+            .put("data", JSONObject().put("uid", viewer.userid).put("nickname", "本人的名字"))), viewer.userid), "本人的名字", "普通记录id不充当UID也不否决匹配档案")
+        eq(CouiAccountNamePolicy.username(CouiReply(ok = true, data = JSONObject().put("id", viewer.userid)
+            .put("data", JSONObject().put("uid", owner.userid).put("nickname", "别人的名字"))), viewer.userid), "", "匹配的记录id不能覆盖真实UID冲突")
     }
     scenario("显示名按来源更新，明确备注与未知旧备注保留") {
         val auto = CouiAccountNamePolicy.confirm(viewer, "真名一")

@@ -107,6 +107,8 @@ import java.io.*;import java.nio.file.*;
 public class AtomicFile {
  public static String failStartName="",failStartAfterName=""; public static int failedStarts; public static Runnable failureObserver;
  private final File file;public AtomicFile(File file){this.file=file;}
+ public File getBaseFile(){return file;}
+ public void delete(){try{Files.deleteIfExists(file.toPath());Files.deleteIfExists(new File(file+".bak").toPath());}catch(IOException e){throw new RuntimeException(e);}}
  public FileInputStream openRead()throws IOException{return new FileInputStream(file);}
  public FileOutputStream startWrite()throws IOException{
   if(file.getName().equals(failStartName)){failStartName=failStartAfterName;failStartAfterName="";failedStarts++;if(failureObserver!=null)failureObserver.run();throw new IOException("SYNTHETIC_ATOMIC_START_FAILURE");}
@@ -147,15 +149,21 @@ public class BatteryHistory {
  put(pkg+'/AppState.java',readFileSync(path.join(source,'AppState.java'),'utf8'));
  put(pkg+'/NativeStore.java',String.raw`package io.github.lswlc33.zeehowebnext;
 public class NativeStore {
+ public static final Object LOCK=new Object();
  static class Session {
   public String accountId,token,uid,vin,name,vehicleAccountId,vehicleToken,vehicleUid; public long epoch,vehicleEpoch;
   Session(String a,String b,String c,String d,String e,String f,String g,String h,long i,long j){
    accountId=a;token=b;uid=c;vin=d;name=e;vehicleAccountId=f;vehicleToken=g;vehicleUid=h;epoch=i;vehicleEpoch=j;
   }
+  public boolean vehicleReady(){return vin!=null&&!vin.isEmpty()&&vehicleToken!=null&&!vehicleToken.isEmpty()&&vehicleUid!=null&&!vehicleUid.isEmpty();}
  }
  private static final java.util.Map<android.content.Context,Session> sessions=new java.util.IdentityHashMap<>();
  public static void setVehicleSession(android.content.Context c,Session s){sessions.put(c,s);}
  public static Session vehicleSession(android.content.Context c,String vin){return sessions.get(c);}
+ // No desktop widget is registered by these migration fixtures.
+ public static int[] widgetIds(android.content.Context c){return new int[0];}
+ public static String widgetEffectiveVin(android.content.Context c,int id){return "";}
+ public static Session snapshot(android.content.Context c){return sessions.getOrDefault(c,new Session("","","","","","","","",0,0));}
  public static boolean backgroundEnabled(android.content.Context c){return c.getSharedPreferences("webnext_native",0).getBoolean("background",true);}
  // No foreground UI receipt is published by this migration-only harness.
  public static Session receiptSnapshot(){return null;}
@@ -172,7 +180,7 @@ public class NativeStore {
 }
 `);
  run(javac,['-encoding','UTF-8','-cp',[gson,sdk].join(separator),'-d',classes,...sources]);
- const kotlin=['CouiModels.kt', 'CouiRangePolicy.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','MonitorIdentity.kt','CouiMigrationStore.kt','CouiFullMigration.kt'].map(name=>path.join(source,name));
+ const kotlin=['CouiModels.kt', 'CouiRangePolicy.kt','CouiCredentials.kt','CouiAccountStorage.kt','CouiAccountRetention.kt','AndroidKmpNativeAuth.kt','MonitorIdentity.kt','CouiMigrationStore.kt','CouiFullMigration.kt'].map(name=>path.join(source,name));
  run(java,['-cp',compiler.join(separator),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',[classes,gson,sdk,std].join(separator),'-d',classes,...kotlin,path.join(root,'test/CouiMigrationContract.kt')]);
  run(java,['-cp',[classes,gson,std].join(separator),'io.github.lswlc33.zeehowebnext.CouiMigrationContractKt',path.join(temp,'fixtures')]);
 } finally {

@@ -182,7 +182,8 @@ internal fun CouiMeterOtaPage(repository: CouiRepository, onBack: () -> Unit, mo
                 val result = withContext(Dispatchers.IO) { MeterPackVerify.verifyAny(checked.second) { } }
                 zip = checked.second
                 packReady = result.allOk()
-                ae5iPack = packReady && result.packSize == MeterPackVerify.AE5I_PACK_SIZE
+                // AE4 与 AE5 同平台：包体只判尺寸区间，平台与结构由分区表/脚本自检确认。
+                ae5iPack = packReady && MeterPackVerify.profileForSize(result.packSize) != null
                 verdict = if (packReady) R.string.cmota_ok else R.string.cmota_bad
                 if (!packReady) append("✖ " + result.failedCount())
             } catch (t: Throwable) {

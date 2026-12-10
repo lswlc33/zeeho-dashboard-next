@@ -77,9 +77,10 @@ internal fun DashboardPage(
         CompositionLocalProvider(LocalCouiBottomBarClearance provides 86.dp) {
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), key = { it }) { page ->
                 val bar = rememberSharedCommonTopBarState()
+                val emptyAccount = state.accountsLoaded && state.accounts.isEmpty()
                 val header: @Composable RowScope.() -> Unit = {
-                    if (state.accountsLoaded && state.accounts.isEmpty()) {
-                        IconButton(onClick = { open("accounts") }) {
+                    if (emptyAccount) {
+                        IconButton(onClick = { open("app_settings") }) {
                             Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
                         }
                     } else SharedCommonTopBarActions(bar)
@@ -88,11 +89,33 @@ internal fun DashboardPage(
                     SharedCommonTopBarSheets(repository, state, bar, preferences, onThemeChange, ::open,
                         nativeEntries = { openAfterDismiss -> SharedNativeSettingsEntries(widgetsAvailable, openCarPlay != null, openAfterDismiss) })
                 }
-                when (page) {
-                    0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
+                when {
+                    // A fresh install has no account data. Keep first-run fixtures out of all production root tabs.
+                    emptyAccount -> {
+                        val title = when (page) {
+                            0 -> Res.string.ios_home
+                            1 -> Res.string.ios_vehicle_settings
+                            else -> Res.string.ios_profile
+                        }
+                        CouiPage(title = stringResource(title), modifier = Modifier.fillMaxSize(),
+                            actions = header, overlays = overlays) {
+                            item(key = "home_no_accounts") {
+                                EmptyState(title = stringResource(Res.string.dashboard_empty_no_accounts),
+                                    subtitle = stringResource(Res.string.dashboard_empty_no_accounts_hint),
+                                    actionText = stringResource(Res.string.ios_accounts), onActionClick = { open("accounts") },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp).padding(horizontal = 16.dp))
+                            }
+                            item(key = "home_empty_settings") {
+                                RowsCard { item { BasicComponent(title = stringResource(Res.string.dashboard_empty_settings),
+                                    summary = stringResource(Res.string.dashboard_empty_settings_hint),
+                                    onClick = { open("app_settings") }) } }
+                            }
+                        }
+                    }
+                    page == 0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
                         modifier = Modifier.fillMaxSize(), onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled,
                         actions = header, overlays = overlays)
-                    1 -> VehicleSettingsPage(settingsPort, modifier = Modifier.fillMaxSize(), actions = header,
+                    page == 1 -> VehicleSettingsPage(settingsPort, modifier = Modifier.fillMaxSize(), actions = header,
                         onOpen = ::open, overlays = overlays)
                     else -> SharedProfileHost(state = state, onOpen = ::open, modifier = Modifier.fillMaxSize(),
                         refreshing = task.busy || state.busy,

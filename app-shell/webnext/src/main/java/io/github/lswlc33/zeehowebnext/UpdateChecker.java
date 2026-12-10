@@ -118,6 +118,9 @@ public final class UpdateChecker {
             this.code = code; this.name = name; this.notes = notes; this.line = line; this.epoch = epoch;
         }
         static Metadata parse(String body, String line, long epoch) throws Exception {
+            return parse(body, line, epoch, BuildConfig.APPLICATION_ID, false);
+        }
+        private static Metadata parse(String body, String line, long epoch, String expectedPackage, boolean requirePackage) throws Exception {
             JSONObject json = new JSONObject(body);
             Object value = json.opt("versionCode");
             String text = String.valueOf(value);
@@ -129,7 +132,7 @@ public final class UpdateChecker {
                 throw new IOException("invalid versionName");
             Object notes = json.opt("notes");
             if (notes != null && notes != JSONObject.NULL && !(notes instanceof String)) throw new IOException("invalid notes");
-            if (json.has("packageName") && !BuildConfig.APPLICATION_ID.equals(json.optString("packageName")))
+            if ((requirePackage || json.has("packageName")) && !expectedPackage.equals(json.optString("packageName")))
                 throw new IOException("wrong update package");
             Metadata result = new Metadata(code, (String) name, notes instanceof String ? (String) notes : "", line, epoch);
             if (json.has("sha256")) {
@@ -341,6 +344,71 @@ public final class UpdateChecker {
     static String queryNativeCard(Activity activity) {
         synchronized (STATE_LOCK) { nativeManualHost = activity; }
         return query(activity);
+    }
+
+    /**
+     * Shared Profile reads the official manifest even from the isolated .test application.
+     * Require the production package explicitly. Never publish installable metadata, reserve a
+     * download ticket, enqueue a dialog, or hand a URL/APK to the shared UI from this entry.
+     */
+    private enum ProfileQueryReason {
+        QUERY_CF, QUERY_GITHUB, MANIFEST_ACCEPTED, MANIFEST_REJECTED, QUERY_OK,
+        CANCELLED, LINE_CHANGED, TLS_FAILURE, DNS_FAILURE, TIMEOUT, TRANSPORT_FAILURE,
+        JSON_FAILURE, INTERNAL_FAILURE
+    }
+
+    private static void profileQueryDiagnostic(ProfileQueryReason reason) {
+        if (BuildConfig.DEBUG) Log.w("COUI_UPDATE_PROFILE", reason.name());
+    }
+
+    private static ProfileQueryReason profileQueryFailure(Exception failure, RequestToken token, boolean rejected) {
+        if (token.cancelled.get() || Thread.currentThread().isInterrupted()) return ProfileQueryReason.CANCELLED;
+        if (!token.current()) return ProfileQueryReason.LINE_CHANGED;
+        if (rejected) return ProfileQueryReason.MANIFEST_REJECTED;
+        Throwable cause = failure;
+        for (int depth = 0; cause != null && depth < 5; depth++, cause = cause.getCause()) {
+            if (cause instanceof javax.net.ssl.SSLException || cause instanceof java.security.cert.CertificateException)
+                return ProfileQueryReason.TLS_FAILURE;
+            if (cause instanceof java.net.UnknownHostException) return ProfileQueryReason.DNS_FAILURE;
+            if (cause instanceof java.net.SocketTimeoutException) return ProfileQueryReason.TIMEOUT;
+            if (cause instanceof org.json.JSONException) return ProfileQueryReason.JSON_FAILURE;
+        }
+        return failure instanceof IOException ? ProfileQueryReason.TRANSPORT_FAILURE : ProfileQueryReason.INTERNAL_FAILURE;
+    }
+
+    static String queryProfileCard(Activity activity) {
+        final String officialPackage = "io.github.lswlc33.zeehocoui";
+        RequestToken token = new RequestToken(activity);
+        token.thread = Thread.currentThread();
+        JSONObject out = new JSONObject();
+        AtomicBoolean rejected = new AtomicBoolean();
+        profileQueryDiagnostic("cf".equals(token.line) ? ProfileQueryReason.QUERY_CF : ProfileQueryReason.QUERY_GITHUB);
+        try {
+            token.check();
+            String body = RemoteSources.fetchTextRace(token.line, root(token.line), MANIFEST_REL, MAX_MANIFEST,
+                value -> {
+                    try { Metadata.parse(value, token.line, token.epoch, officialPackage, true); return true; }
+                    catch (Exception invalid) {
+                        rejected.set(true);
+                        profileQueryDiagnostic(ProfileQueryReason.MANIFEST_REJECTED);
+                        return false;
+                    }
+                }, token.manifestConnections);
+            profileQueryDiagnostic(ProfileQueryReason.MANIFEST_ACCEPTED);
+            token.check();
+            Metadata metadata = Metadata.parse(body, token.line, token.epoch, officialPackage, true);
+            token.check();
+            out.put("ok", true).put("currentCode", currentVersionCode(activity)).put("currentName", versionName(activity))
+                .put("latestCode", metadata.code).put("latestName", metadata.name).put("notes", metadata.notes)
+                .put("hasUpdate", metadata.code > currentVersionCode(activity)).put("line", metadata.line).put("epoch", metadata.epoch)
+                .put("packageName", officialPackage).put("samePackage", officialPackage.equals(activity.getPackageName()));
+            profileQueryDiagnostic(ProfileQueryReason.QUERY_OK);
+        } catch (Exception failure) {
+            ProfileQueryReason reason = profileQueryFailure(failure, token, rejected.get());
+            profileQueryDiagnostic(reason);
+            try { out.put("ok", false).put("reason", reason.name()); } catch (Exception ignored) { }
+        }
+        return out.toString();
     }
 
     /** 首页静默检测不抢手动查询的票据，也不进入原生更新弹窗队列。 */

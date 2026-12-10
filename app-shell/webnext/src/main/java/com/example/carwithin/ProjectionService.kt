@@ -337,8 +337,14 @@ class ProjectionService : Service() {
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "停止", stop).build())
             .build()
-        startForeground(1, notification)
+        try {
+            startForeground(1, notification)
+        } catch (failure: RuntimeException) {
+            io.github.lswlc33.zeehowebnext.AppNotificationHistory.record(this, null, "carlife", null, 1, notification, false, failure.javaClass.simpleName)
+            throw failure
+        }
         foreground = true
+        io.github.lswlc33.zeehowebnext.AppNotificationHistory.record(this, null, "carlife", null, 1, notification, true, "")
     }
 
     private fun releaseForegroundIfIdle() {

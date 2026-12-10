@@ -54,16 +54,32 @@ test('feature catalogue retains Android groups, display order and display summar
   assert.match(source, /takeUnless \{ it.trim\(\) == title.trim\(\) \}/);
 });
 
-test('login and account actions keep real empty state and explicit mutations', () => {
+test('login and account actions keep real empty state and explicit mutations', async () => {
+  const phoneForm = await readFile(new URL('PhoneLoginForm.kt', ui), 'utf8');
+  const phoneSession = await readFile(new URL('PhoneLoginSession.kt', ui), 'utf8');
+  assert.match(phoneForm, /KeyboardType.Phone/);
+  assert.match(phoneForm, /onClick = session::fetchCaptcha/);
+  assert.match(phoneForm, /PhoneLoginCaptchaWidget\(picture, session.port, !session.busy, session::sendSms\)/);
+  assert.match(phoneForm, /onClick = session::login/);
+  assert.match(phoneSession, /pageActive && !disposed && run == generation && phone == capturedPhone/);
+  assert.match(phoneSession, /localCurrent\(\) && identityCurrent\(identity\)/);
+  assert.match(phoneSession, /request\?\.cancel\(\)/);
   const login = pages['AndroidSecondaryAccountPage.kt'];
-  const settings = pages['AndroidSecondaryAppSettingsPage.kt'];
+  const settings = pages['SharedCommonTopBar.kt'];
   assert.match(login, /TabRowWithContour\(/);
-  assert.match(login, /KeyboardType.Phone/);
-  assert.match(login, /onGetCaptcha = \{ unsupported\("phone_login"\) \}/);
-  assert.match(login, /task.cancel\(\); tab = it/);
+  assert.match(login, /rememberPhoneLoginSession\(repository\)/);
+  assert.match(login, /PhoneLoginForm\(phoneLogin\)/);
+  assert.match(login, /task.cancel\(\); phoneLogin.setActive\(it == 1\); tab = it/);
+  assert.doesNotMatch(login, /unsupported\("phone_login"\)/, 'Phone login is backed by the cancellable platform port');
   assert.match(login, /withTimeout\(20_000\)/);
   assert.match(settings, /state.accounts.isEmpty\(\)/);
   assert.match(settings, /MarkWithDividerPreference\(/);
+  assert.match(settings, /state\.accounts\.forEach \{ account ->/);
+  assert.match(settings, /secondary_home_settings_add_account/);
+  assert.match(settings, /VehicleDisplayModePreference\(state\)/);
+  assert.match(settings, /ParkingMapProviderPreference/);
+  assert.match(settings, /pendingRoute = "recovery"; onDismiss\(\)/);
+  assert.doesNotMatch(settings, /pendingRoute = "(?:account_management|catalog)"|asp_cu_export|exportLogs|logs\.export/);
   assert.match(settings, /show = pendingDelete != null/);
   assert.match(settings, /secondary_token_masked/);
   assert.match(settings, /onCopyToken\(shown.token\)/);
@@ -112,20 +128,35 @@ test('native host entries dismiss the app-settings sheet before navigation', asy
   const page = pages['AndroidSecondaryAppSettingsPage.kt'];
   const sheets = pages['SharedCommonTopBar.kt'];
   const dashboard = await readFile(new URL('DashboardPages.kt', ui), 'utf8');
-  assert.match(page, /nativeEntries: @Composable \(\) -> Unit = \{\}/);
+  assert.match(page, /nativeEntries: @Composable \(onOpen: \(String\) -> Unit\) -> Unit = \{\}/);
   assert.match(sheets, /nativeEntries: @Composable \(onOpen: \(String\) -> Unit\) -> Unit = \{\}/);
-  assert.ok(page.indexOf('app_settings_native_entries') > page.indexOf('app_settings_preferences'));
-  assert.match(page, /item\(key = "app_settings_native_entries"\) \{ nativeEntries\(\) \}/);
+  assert.match(page, /SharedCommonTopBarAppSettingsSheet\(/);
+  assert.doesNotMatch(page, /CouiPage\(|RowsCard\(/);
+  assert.match(page, /onDismiss = \{ show = false \}/);
+  assert.match(page, /onDismissFinished = \{ onBack\?\.invoke\(\) \}/);
   assert.match(sheets, /nativeEntries = nativeEntries,/);
   assert.match(sheets, /onDismiss = \{ bar.settings = false \}/);
-  const settings = sheets.slice(sheets.indexOf('private fun SharedCommonTopBarAppSettingsSheet('));
+  const settings = sheets.slice(sheets.indexOf('internal fun SharedCommonTopBarAppSettingsSheet('));
   const nativeAction = 'nativeEntries { route -> pendingRoute = route; onDismiss() }';
   assert.ok(settings.includes(nativeAction), 'Native entries must queue the route and dismiss, without opening it immediately');
   assert.ok(settings.indexOf(nativeAction) > settings.indexOf('pendingRoute = "recovery"'));
   assert.ok(settings.indexOf(nativeAction) < settings.indexOf('show = shown != null'));
-  assert.match(settings, /onDismissFinished = \{\s*val route = pendingRoute\s*pendingRoute = null\s*if \(route != null\) onOpen\(route\)/);
+  assert.match(settings, /onDismissFinished = \{\s*val route = pendingRoute\s*pendingRoute = null\s*onDismissFinished\?\.invoke\(\)\s*if \(route != null\) onOpen\(route\)/);
   assert.match(dashboard, /nativeEntries = \{ openAfterDismiss -> SharedNativeSettingsEntries\(widgetsAvailable, openCarPlay != null, openAfterDismiss\) \}/);
   assert.doesNotMatch(dashboard, /nativeEntries = \{[^\n]*::open/);
+  assert.match(dashboard, /onAppSettings = \{ bar.settings = true \}/);
+  assert.match(dashboard, /FloatingNavigationBarItem\(tab == 0, \{ tab = 0 \}, CouiMaterialSymbols\.VehicleScooter,/);
+  assert.match(dashboard, /selectedColor = COUITheme\.colorScheme\.primary/);
+  const entries = await readFile(new URL('SharedNativeSettingsEntries.kt', ui), 'utf8');
+  assert.doesNotMatch(entries, /RowsCard\(/);
+  assert.match(entries, /padding\(horizontal = 12.dp\)/);
+  const root = await readFile(new URL('ZeehoCouiApp.kt', ui), 'utf8');
+  const modalOpen = root.slice(root.indexOf('if (route.path.substringBefore'), root.indexOf('val current = stack.map'));
+  assert.match(modalOpen, /appSettingsVisible = true/);
+  assert.match(modalOpen, /appSettingsModal = true/);
+  assert.doesNotMatch(modalOpen, /stack\.(clear|add|remove)/);
+  assert.match(root, /if \(appSettingsVisible\) \{ appSettingsModal = false; return \}/);
+  assert.match(root, /onDismissFinished = \{ appSettingsVisible = false \}/);
 });
 
 test('catalogue search retains Android capsule transitions and displayed-text results', async () => {

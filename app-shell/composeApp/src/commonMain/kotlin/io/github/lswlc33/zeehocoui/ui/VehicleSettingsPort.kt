@@ -25,6 +25,7 @@ data class VehicleSettingsState(
     val noVehicleConfirmed: Boolean = false,
     val battery: JsonObject? = null,
     val local: Map<String, String> = emptyMap(),
+    val platform: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot = io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot(),
 )
 
 data class VehicleSettingsReply(
@@ -39,6 +40,8 @@ interface VehicleSettingsReceipt
 
 interface VehicleSettingsPort {
     val state: StateFlow<VehicleSettingsState>
+    fun attachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {}
+    fun detachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {}
     suspend fun captureReceipt(identity: VehicleSettingsIdentity): VehicleSettingsReceipt?
     fun validReceipt(identity: VehicleSettingsIdentity, receipt: VehicleSettingsReceipt): Boolean
     suspend fun call(

@@ -38,7 +38,7 @@
     <string name="ios_token_placeholder">Paste token or login JSON</string>
     <string name="ios_verify_save">Verify and save</string>
     <string name="ios_import_accounts">Import account JSON</string>
-    <string name="ios_import_hint">Choose an account-only JSON exported by the previous app. ZIP archives and direct access to another app are not supported on iOS.</string>
+    <string name="ios_import_hint">Choose an account-only JSON exported by the previous app. This account import entry accepts JSON files.</string>
     <string name="ios_import_review">Import accounts?</string>
     <string name="ios_import_review_body">The file contains %1$d account entries. Confirm to verify them online and save the whole batch atomically. A failure leaves existing accounts unchanged.</string>
     <string name="ios_export_accounts">Export accounts</string>
@@ -47,7 +47,7 @@
     <string name="ios_remove_account">Remove account</string>
     <string name="ios_remove_review">Remove this account?</string>
     <string name="ios_remove_review_body">This removes the account and its local observations from this app. It does not delete the server account.</string>
-    <string name="ios_token_login_only">Token login and account JSON import are available. Phone/SMS login is not connected in this iOS version.</string>
+    <string name="ios_token_login_only">Add an account with a verified token, or import an account JSON backup.</string>
     <string name="ios_health_capacity">Health / capacity (Ah)</string>
     <string name="ios_health_unknown">Insufficient supported history. SOC and server SOH are not a local capacity calculation.</string>
     <string name="ios_cycle_history">Cycle history</string>

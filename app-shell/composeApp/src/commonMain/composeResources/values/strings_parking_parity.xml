@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="parking_title">Parking location</string>
+    <string name="parking_back">Back</string>
+    <string name="parking_mode_car">Vehicle</string>
+    <string name="parking_mode_me">My location</string>
+    <string name="parking_mode_both">Both</string>
+    <string name="parking_show">Show location</string>
+    <string name="parking_hide">Hide location</string>
+    <string name="parking_hidden">Location hidden</string>
+    <string name="parking_hidden_hint">Show location to view the map and addresses.</string>
+    <string name="parking_no_points">No vehicle location has been reported.</string>
+    <string name="parking_address_missing">Address unavailable</string>
+    <string name="parking_coordinates">Longitude %1$s · Latitude %2$s</string>
+    <string name="parking_recenter_car">Recenter on vehicle</string>
+    <string name="parking_recenter_me">Recenter on my location</string>
+    <string name="parking_locate">Locate again</string>
+    <string name="parking_locating">Finding your location…</string>
+    <string name="parking_location_permission">Allow precise location in app settings, then retry.</string>
+    <string name="parking_location_no_service">Turn on location services, then retry.</string>
+    <string name="parking_location_timeout">Location timed out. Please retry.</string>
+    <string name="parking_location_unsupported">Location is unavailable on this device.</string>
+    <string name="parking_location_failed">Could not obtain your location. Please retry.</string>
+    <string name="parking_settings">Open settings</string>
+    <string name="parking_distance_m">%1$s m from vehicle</string>
+    <string name="parking_distance_km">%1$s km from vehicle</string>
+    <string name="parking_distance_unknown">Distance unavailable</string>
+    <string name="parking_navigate">Navigate</string>
+    <string name="parking_navigation_title">Choose a navigation app</string>
+    <string name="parking_nav_amap">AMap</string>
+    <string name="parking_nav_baidu">Baidu Maps</string>
+    <string name="parking_nav_tencent">Tencent Maps</string>
+    <string name="parking_nav_google">Google Maps</string>
+    <string name="parking_navigation_unavailable">Could not open navigation.</string>
+    <string name="parking_layers">Map layers</string>
+    <string name="parking_standard">Standard</string>
+    <string name="parking_satellite">Satellite</string>
+    <string name="parking_map_source">Map source</string>
+    <string name="parking_source_amap">AMap tiles</string>
+    <string name="parking_source_amap2">AMap static map</string>
+    <string name="parking_refresh">Refresh vehicle location</string>
+    <string name="parking_map_description">Vehicle and current location map</string>
+    <string name="parking_return_vehicle">Return to vehicle location</string>
+</resources>

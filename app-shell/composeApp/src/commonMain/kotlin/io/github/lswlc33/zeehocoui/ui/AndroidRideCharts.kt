@@ -1,104 +1,236 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 
-/** Android's paired speed/SOC and charge curves share the real sample-time axis. */
+/** One real millisecond axis for both traces and a timestamp-synchronized touch readout. */
 @Composable
-internal fun AndroidRideDualChart(
-    title: String,
-    first: List<AndroidRidePoint>,
-    second: List<AndroidRidePoint>,
-    firstLabel: String,
-    firstUnit: String,
-    secondLabel: String,
-    secondUnit: String,
-) {
-    val left = first.filter { it.value?.isFinite() == true }
-    val right = second.filter { it.value?.isFinite() == true }
-    val primary = COUITheme.colorScheme.primary
-    val secondary = COUITheme.colorScheme.labelSecondary
-    val grid = COUITheme.colorScheme.divider
-    val all = (first + second).sortedBy { it.timeMs }
-    val description = title + ": " + firstLabel + " " + left.size + "; " + secondLabel + " " + right.size
+internal fun AndroidRideDualChart(title: String, first: List<AndroidRidePoint>, second: List<AndroidRidePoint>,
+    firstLabel: String, firstUnit: String, secondLabel: String, secondUnit: String, bounds: LongRange? = null) {
+    val a = androidRideChartWindowRows(androidRideChartRows(first, if (firstUnit == "A") -Double.MAX_VALUE else 0.0,
+        if (firstUnit == "%") 100.0 else Double.MAX_VALUE), bounds, interpolateBoundaries = firstUnit == "%")
+    val b = androidRideChartWindowRows(androidRideChartRows(second, if (secondUnit == "A") -Double.MAX_VALUE else 0.0,
+        if (secondUnit == "%") 100.0 else Double.MAX_VALUE), bounds, interpolateBoundaries = secondUnit == "%")
+    val times = androidRideChartTimes(a, b).filter { bounds == null || it in bounds }
+    val from = bounds?.first ?: times.firstOrNull(); val to = bounds?.last ?: times.lastOrNull()
+    var selected by remember(a, b, bounds) { mutableStateOf<Long?>(null) }
+    var width by remember { mutableFloatStateOf(1f) }
+    val primary = COUITheme.colorScheme.primary; val secondary = COUITheme.colorScheme.labelSecondary; val grid = COUITheme.colorScheme.divider
+    fun select(x: Float) {
+        if (from == null || to == null || times.isEmpty()) return
+        val target = from + ((x / width).coerceIn(0f, 1f) * (to - from)).toLong()
+        selected = times.minByOrNull { abs(it - target) }
+    }
+    fun readout(rows: List<AndroidRidePoint>, unit: String): String = selected?.let { androidRideNumber(androidRideChartValueAt(rows, it)) + " " + unit }
+        ?: rows.mapNotNull { it.value }.let { values -> if (values.isEmpty()) "—" else androidRideNumber(values.min()) + "–" + androidRideNumber(values.max()) + " " + unit }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = COUITheme.textStyles.headlineXS)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(firstLabel + " · " + androidRideRange(left, firstUnit), style = COUITheme.textStyles.bodyS, color = primary, modifier = Modifier.weight(1f))
-            Text(secondLabel + " · " + androidRideRange(right, secondUnit), style = COUITheme.textStyles.bodyS, color = secondary, modifier = Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(firstLabel + " · " + readout(a, firstUnit), style = COUITheme.textStyles.bodyS, color = primary, modifier = Modifier.weight(1f))
+            Text(secondLabel + " · " + readout(b, secondUnit), style = COUITheme.textStyles.bodyS, color = secondary, modifier = Modifier.weight(1f))
         }
-        if (left.isEmpty() && right.isEmpty()) Text(stringResource(Res.string.ride_parity_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
+        if (from == null || to == null || (a + b).none { it.value != null }) Text(stringResource(Res.string.ride_parity_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
         else {
-            Canvas(Modifier.fillMaxWidth().height(180.dp).semantics { contentDescription = description }) {
-                val start = all.first().timeMs
-                val span = (all.last().timeMs - start).coerceAtLeast(1L).toDouble()
-                val pad = 8.dp.toPx()
-                fun line(points: List<AndroidRidePoint>, color: Color, fixedSoc: Boolean) {
-                    val valid = points.filter { it.value?.isFinite() == true }
-                    if (valid.isEmpty()) return
-                    val min = if (fixedSoc) 0.0 else valid.minOf { it.value!! }
-                    val max = if (fixedSoc) 100.0 else valid.maxOf { it.value!! }
-                    val range = (max - min).takeIf { it > 0 } ?: 1.0
-                    fun at(p: AndroidRidePoint) = Offset(((p.timeMs - start) / span * size.width).toFloat(),
-                        (size.height - pad - (p.value!! - min) / range * (size.height - 2 * pad)).toFloat())
-                    points.zipWithNext().forEach { (a, b) ->
-                        if (a.value?.isFinite() == true && b.value?.isFinite() == true && b.timeMs - a.timeMs in 1..900_000L)
-                            drawLine(color, at(a), at(b), 2.dp.toPx(), StrokeCap.Round)
+            val description = title + ": " + a.count { it.value != null } + "; " + b.count { it.value != null }
+            Canvas(Modifier.fillMaxWidth().height(180.dp).onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
+                .semantics { contentDescription = description }
+                .pointerInput(a, b, bounds) { detectTapGestures { select(it.x) } }
+                .pointerInput(a, b, bounds) { detectDragGestures(onDragStart = { select(it.x) }) { change, _ -> select(change.position.x); change.consume() } }) {
+                val span = (to - from).coerceAtLeast(1L).toDouble(); val pad = 8.dp.toPx()
+                fun line(rows: List<AndroidRidePoint>, color: Color, soc: Boolean) {
+                    val valid = rows.filter { it.value != null }; if (valid.isEmpty()) return
+                    val minimum = if (soc) 0.0 else minOf(0.0, valid.minOf { it.value!! })
+                    val maximum = if (soc) 100.0 else valid.maxOf { it.value!! }.coerceAtLeast(1.0)
+                    fun at(p: AndroidRidePoint) = Offset(((p.timeMs - from) / span * size.width).toFloat(),
+                        (size.height - pad - (p.value!! - minimum) / (maximum - minimum).coerceAtLeast(1.0) * (size.height - 2 * pad)).toFloat())
+                    androidRideChartSegments(rows).forEach { segment ->
+                        segment.zipWithNext().forEach { (a, b) -> drawLine(color, at(a), at(b), 2.dp.toPx(), StrokeCap.Round) }
+                        segment.forEach { if (it.timeMs in from..to) drawCircle(color, 2.dp.toPx(), at(it)) }
                     }
-                    valid.forEach { drawCircle(color, 2.dp.toPx(), at(it)) }
+                    selected?.let { t -> rows.firstOrNull { it.timeMs == t && it.value != null }?.let { drawCircle(color, 4.dp.toPx(), at(it)) } }
                 }
                 repeat(3) { n -> val y = pad + (size.height - 2 * pad) * n / 2; drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()) }
-                line(first, primary, firstUnit == "%")
-                line(second, secondary, secondUnit == "%")
+                clipRect { line(a, primary, firstUnit == "%"); line(b, secondary, secondUnit == "%") }
+                selected?.let { t -> val x = ((t - from) / span * size.width).toFloat(); drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx()) }
             }
-            Text(androidRideTime(all.first().timeMs) + " – " + androidRideTime(all.last().timeMs), style = COUITheme.textStyles.bodyXS, color = secondary)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatHomeLocalDateTime(from, "HH:mm:ss"), style = COUITheme.textStyles.bodyXS, color = secondary)
+                if (selected != null) Text(formatHomeLocalDateTime(selected!!, "HH:mm:ss"), style = COUITheme.textStyles.bodyXS, color = primary)
+                Text(formatHomeLocalDateTime(to, "HH:mm:ss"), style = COUITheme.textStyles.bodyXS, color = secondary)
+            }
         }
     }
 }
 
-private fun androidRideRange(points: List<AndroidRidePoint>, unit: String): String =
-    if (points.isEmpty()) "—" else androidRideNumber(points.minOf { it.value!! }) + "–" + androidRideNumber(points.maxOf { it.value!! }) + " " + unit
+/** Calendar labels are keys, never positions or timestamps in a guessed time zone. */
+internal fun androidRideMonthBars(values: List<Pair<String, Double?>>): List<Pair<String, Double?>> =
+    values.filter { (month, _) -> month.length == 7 && androidRideDate(month + "-01") == month + "-01" }
+        .distinctBy { it.first }.sortedBy { it.first }
+        .map { (month, value) -> month to value?.takeIf { it.isFinite() && it >= 0.0 } }
 
-/** Null observations stay absent, including in the accessibility summary. */
+/** Native CouiHistoryPage's 1/2/5/10 step selection, with finite UI bounds. */
+internal fun androidRideMonthBarTop(peak: Double): Double {
+    if (!peak.isFinite() || peak <= 0.0) return 1.0
+    val rough = peak / 3.0
+    if (rough <= 0.0) return peak
+    val power = 10.0.pow(floor(log10(rough)))
+    val step = listOf(1.0, 2.0, 5.0, 10.0).firstOrNull { it * power >= rough }?.times(power)
+        ?.takeIf { it.isFinite() && it > 0.0 } ?: return peak
+    return (ceil(peak / step) * step).takeIf { it.isFinite() && it >= peak } ?: peak
+}
+
 @Composable
-internal fun AndroidRideDistribution(values: List<Pair<String, Double?>>, unit: String) {
-    val color = COUITheme.colorScheme.primary
-    val outline = COUITheme.colorScheme.divider
+internal fun AndroidRideDistribution(
+    values: List<Pair<String, Double?>>,
+    unit: String,
+    modifier: Modifier = Modifier,
+    onPick: ((String) -> Unit)? = null,
+) {
+    val bars = remember(values) { androidRideMonthBars(values) }
+    var selectedMonth by remember(values) { mutableStateOf(bars.lastOrNull()?.first) }
+    val primary = COUITheme.colorScheme.primary
     val secondary = COUITheme.colorScheme.labelSecondary
-    val finite = values.mapNotNull { it.second?.takeIf(Double::isFinite) }
-    val description = values.joinToString("; ") { it.first + ": " + androidRideNumber(it.second) + " " + unit }
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (finite.isEmpty()) Text(stringResource(Res.string.ride_parity_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
-        else {
-            Text(androidRideNumber(finite.max()) + " " + unit, style = COUITheme.textStyles.bodyS, color = secondary)
-            Canvas(Modifier.fillMaxWidth().height(140.dp).semantics { contentDescription = description }) {
-                val maximum = finite.max().coerceAtLeast(1.0)
-                val step = size.width / values.size.coerceAtLeast(1)
-                drawLine(outline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-                values.forEachIndexed { index, (_, value) ->
-                    if (value?.isFinite() == true && value >= 0) {
-                        val height = (value / maximum * (size.height - 4.dp.toPx())).toFloat()
-                        val x = (index + 0.5f) * step
-                        if (value > 0) drawLine(color, Offset(x, size.height), Offset(x, size.height - height), (step * 0.6f).coerceAtLeast(1f), StrokeCap.Round)
-                        else drawCircle(color, 1.5.dp.toPx(), Offset(x, size.height - 1.5.dp.toPx()))
+    val grid = COUITheme.colorScheme.divider
+    val noReport = stringResource(Res.string.ride_chart_not_reported)
+    val showValue = stringResource(Res.string.ride_chart_show_value)
+    val openMonth = stringResource(Res.string.ride_chart_open_month)
+    val top = androidRideMonthBarTop(bars.mapNotNull { it.second }.maxOrNull() ?: 0.0)
+    val ticks = listOf(top, top * (2.0 / 3.0), top / 3.0, 0.0)
+    val monthLabels = bars.map { (month, _) ->
+        stringResource(Res.string.android_ride_month_label, month.take(4).toInt(), month.takeLast(2).toInt())
+    }
+    val readings = bars.mapIndexed { index, (_, value) ->
+        stringResource(Res.string.ride_chart_month_readout, monthLabels[index],
+            value?.let { androidRideNumber(it) + " " + unit } ?: noReport)
+    }
+    val selectedIndex = bars.indexOfFirst { it.first == selectedMonth }.takeIf { it >= 0 } ?: bars.lastIndex
+    val years = bars.groupBy { it.first.take(4) }
+    val haptic = rememberCouiHaptic()
+    Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (bars.isEmpty()) {
+            Text(stringResource(Res.string.ride_parity_no_samples), style = COUITheme.textStyles.bodyS, color = secondary)
+        } else {
+            Text(readings[selectedIndex], style = COUITheme.textStyles.headlineXS, color = primary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Text(stringResource(Res.string.ride_chart_distance_axis, unit),
+                style = COUITheme.textStyles.bodyXS, color = secondary)
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AndroidRideMonthValueAxis(ticks, Modifier.height(140.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.fillMaxWidth().height(140.dp)) {
+                        Canvas(Modifier.matchParentSize()) {
+                            ticks.indices.forEach { index ->
+                                val y = size.height * index / ticks.lastIndex
+                                drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                            }
+                        }
+                        Row(Modifier.fillMaxSize()) {
+                            bars.forEachIndexed { index, (month, value) ->
+                                val active = month == bars[selectedIndex].first
+                                Box(
+                                    Modifier.weight(1f).fillMaxHeight()
+                                        .semantics {
+                                            contentDescription = readings[index]
+                                            selected = active
+                                        }
+                                        // One gesture owner suppresses click after a recognized long press.
+                                        .combinedClickable(
+                                            role = Role.Button,
+                                            onClickLabel = if (onPick == null) showValue else openMonth,
+                                            onLongClickLabel = showValue,
+                                            onClick = { selectedMonth = month; onPick?.invoke(month) },
+                                            onLongClick = { selectedMonth = month; haptic(CouiHapticEffect.Switch) },
+                                        ),
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    if (value == null) {
+                                        Text("—", style = COUITheme.textStyles.bodyXS, color = secondary,
+                                            modifier = Modifier.clearAndSetSemantics { })
+                                    } else {
+                                        val fraction = (value / top).toFloat().coerceIn(0f, 1f)
+                                            .coerceAtLeast(if (value > 0.0) 0.02f else 0f)
+                                        val barHeight = if (value == 0.0) Modifier.height(2.dp) else Modifier.fillMaxHeight(fraction)
+                                        Box(Modifier.fillMaxWidth(0.74f).then(barHeight)
+                                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                            .background(primary.copy(alpha = if (active) 1f else 0.68f)))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        bars.forEachIndexed { index, (month, _) ->
+                            Text(month.takeLast(2).toInt().toString(), Modifier.weight(1f).clearAndSetSemantics { },
+                                style = COUITheme.textStyles.bodyXS, textAlign = TextAlign.Center,
+                                color = if (index == selectedIndex) primary else secondary, maxLines = 1)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        years.forEach { (year, entries) ->
+                            Text(year, Modifier.weight(entries.size.toFloat()), style = COUITheme.textStyles.bodyXS,
+                                color = secondary, textAlign = TextAlign.Center, maxLines = 1)
+                        }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(values.firstOrNull()?.first.orEmpty(), style = COUITheme.textStyles.bodyXS, color = secondary)
-                Text(values.lastOrNull()?.first.orEmpty(), style = COUITheme.textStyles.bodyXS, color = secondary)
+            Text(stringResource(if (onPick == null) Res.string.ride_chart_read_hint else Res.string.ride_chart_month_hint),
+                style = COUITheme.textStyles.bodyXS, color = secondary)
+        }
+    }
+}
+
+/** Tick centres share the plot's exact y positions, independently of font scale. */
+@Composable
+private fun AndroidRideMonthValueAxis(ticks: List<Double>, modifier: Modifier = Modifier) {
+    Layout(content = {
+        ticks.forEach { tick ->
+            Text(androidRideNumber(tick), style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelTertiary, maxLines = 1, softWrap = false)
+        }
+    }, modifier = modifier) { children, constraints ->
+        val labels = children.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val width = labels.maxOfOrNull { it.width } ?: 0
+        val height = constraints.maxHeight
+        layout(width, height) {
+            labels.forEachIndexed { index, label ->
+                val y = (height * index.toFloat() / ticks.lastIndex.coerceAtLeast(1)).toInt()
+                label.placeRelative(width - label.width, y - label.height / 2)
             }
         }
     }

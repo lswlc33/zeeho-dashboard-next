@@ -38,7 +38,7 @@
     <string name="ios_token_placeholder">粘贴 Token 或登录 JSON</string>
     <string name="ios_verify_save">验证并保存</string>
     <string name="ios_import_accounts">导入账号 JSON</string>
-    <string name="ios_import_hint">请选择旧版主动导出的纯账号 JSON。iOS 暂不支持完整 ZIP 或直接读取其他应用数据。</string>
+    <string name="ios_import_hint">请选择旧版主动导出的纯账号 JSON；此账号导入入口仅接收 JSON 文件。</string>
     <string name="ios_import_review">确认导入账号？</string>
     <string name="ios_import_review_body">文件包含 %1$d 个账号。确认后将联网逐一验证，并整批原子保存；失败不会覆盖已有账号。</string>
     <string name="ios_export_accounts">导出账号</string>
@@ -47,7 +47,7 @@
     <string name="ios_remove_account">移除账号</string>
     <string name="ios_remove_review">移除此账号？</string>
     <string name="ios_remove_review_body">仅移除此应用中的账号及其本地采样，不会注销服务端账号。</string>
-    <string name="ios_token_login_only">此 iOS 版本支持 Token 登录与账号 JSON 导入，尚未接入手机号与短信登录。</string>
+    <string name="ios_token_login_only">可使用验证后的 Token 添加账号，也可导入已有的账号 JSON 备份。</string>
     <string name="ios_health_capacity">健康 / 容量（Ah）</string>
     <string name="ios_health_unknown">缺少可用历史，不会将 SOC 或服务端 SOH 作为本机容量反解。</string>
     <string name="ios_cycle_history">周期历史</string>

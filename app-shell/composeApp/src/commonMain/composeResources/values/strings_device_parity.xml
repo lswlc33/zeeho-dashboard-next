@@ -77,7 +77,7 @@
     <string name="device_parity_cmota_carinfo">Meter info</string>
     <string name="device_parity_cmota_copy">Copy</string>
     <string name="device_parity_cmota_device">Device</string>
-    <string name="device_parity_cmota_flash">Flash offline package (10086)</string>
+    <string name="device_parity_cmota_flash">Flash full offline package (use this by default)</string>
     <string name="device_parity_cmota_link">Connect</string>
     <string name="device_parity_cmota_link_none">Not connected</string>
     <string name="device_parity_cmota_log">Run log</string>
@@ -85,22 +85,19 @@
     <string name="device_parity_cmota_pack">Choose OTA pack</string>
     <string name="device_parity_cmota_peer_none">No devices; make sure the meter is in OTA Update</string>
     <string name="device_parity_cmota_pick">Choose file</string>
-    <string name="device_parity_cmota_push_only">Push only</string>
-    <string name="device_parity_cmota_push_only_hint">On: pack only; off: flashing starts after transfer (irreversible)</string>
     <string name="device_parity_cmota_ready">Ready</string>
     <string name="device_parity_cmota_role">Local role</string>
     <string name="device_parity_cmota_scan">Scan meters</string>
-    <string name="device_parity_cmota_settings">OTA push settings</string>
     <string name="device_parity_cmota_stop_connect">Stop connecting</string>
     <string name="device_parity_cmota_title">OTA push</string>
-    <string name="device_parity_cmota_warn_lines" formatted="false">- Gemini platform meters only.\n- Enter OTA Update mode — flashing is irreversible.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready.\n- Confirm the pack source; firmware from unknown sources may brick the meter.</string>
+    <string name="device_parity_cmota_warn_lines" formatted="false">- Enter the meter update mode: hold DOWN, then hold SET/Enter for about 10 seconds until the screen shows OTA Update. Reversing the order enters BT960 update mode.\n- Join the meter Wi-Fi from this phone, or scan and connect to the meter on this page.\n- Push &amp; flash needs battery ≥25%, not charging, not Ready. Flashing is irreversible — keep the meter powered.\n- Confirm the firmware pack source; firmware from unknown sources may brick the meter.</string>
     <string name="device_parity_cmota_warn_title">Dangerous — use with care</string>
     <string name="device_parity_cvs_ae4_current">Bus current</string>
     <string name="device_parity_cvs_ae4_factory">Factory</string>
     <string name="device_parity_cvs_ae4_voltage">Voltage platform</string>
     <string name="device_parity_firmware_title">Firmware update</string>
     <string name="device_parity_firmware_unchecked">Not checked</string>
-    <string name="device_parity_fwc_advanced">OTA push settings</string>
+    <string name="device_parity_fwc_advanced">Local OTA push</string>
     <string name="device_parity_fwc_check">Check for updates</string>
     <string name="device_parity_list_unread">List not loaded</string>
     <string name="device_parity_tire_title">Tire pressure</string>
@@ -125,7 +122,7 @@
     <string name="device_parity_cap_nfc_default_name">NFC card key %1$s</string>
     <string name="device_parity_cap_nfc_slot">Slot %1$s</string>
     <string name="device_parity_cap_nfc_created">Added</string>
-    <string name="device_parity_cmota_phone_ota">Phone OTA (10950)</string>
+    <string name="device_parity_cmota_phone_ota">Phone OTA (factory package)</string>
     <string name="device_parity_cext_family_unknown">Unknown / select manually</string>
     <string name="device_parity_cext_family_ant">ANT</string>
     <string name="device_parity_cext_family_yanyang">Yanyang</string>

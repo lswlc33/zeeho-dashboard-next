@@ -38,7 +38,7 @@ public fun AndroidDevicePage(
                 "gauge_settings" -> AndroidDeviceGaugeSettingsPage(onBack, onOpen, modifier)
                 "vehicle_share" -> AndroidDeviceSharePage(observed, onBack, modifier)
                 "vehicle_nfc" -> AndroidDeviceNfcPage(observed, onBack, modifier)
-                "ota" -> AndroidDeviceFirmwarePage(onBack, onOpen, modifier)
+                "ota" -> AndroidDeviceFirmwarePage(onBack, onOpen, modifier, observed)
                 "ota_push" -> AndroidDeviceOtaPushPage(onBack, onOpen, modifier, observed)
                 // 2026-12-09：「仅推包」设置页已下线；旧路由或旧深链统一回到推送页。
                 "ota_settings" -> AndroidDeviceOtaPushPage(onBack, onOpen, modifier, observed)

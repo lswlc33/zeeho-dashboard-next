@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sys_panel_message_failed">Could not load messages. Check your connection and retry.</string>
+    <string name="sys_panel_message_retry">Tap to retry.</string>
+    <string name="sys_panel_message_repeated">The server repeated a message page. Refresh to try again.</string>
+    <string name="sys_panel_message_end">You are all caught up.</string>
+    <string name="sys_panel_export_title">Export application logs</string>
+    <string name="sys_panel_export_body">Logs are sanitized before export and may still contain personal information. Review the file before sharing.</string>
+    <string name="sys_panel_preview_sample">Example widget preview</string>
+    <string name="sys_panel_preview_snapshot">Current cached widget snapshot</string>
+    <string name="sys_panel_preview_at">Snapshot time: %1$s</string>
+    <string name="sys_panel_unavailable_vehicle">Unavailable vehicle (%1$s)</string>
+    <string name="sys_panel_reset_instance">Restore this widget instance defaults</string>
+    <string name="sys_panel_log_detail">Log details</string>
+    <string name="sys_panel_log_pretty">Format JSON</string>
+    <string name="sys_panel_log_headers">Request headers</string>
+    <string name="sys_panel_log_status">HTTP status: %1$s</string>
+    <string name="sys_panel_log_code">Code: %1$s</string>
+    <string name="sys_panel_log_request_info">Request information</string>
+    <string name="sys_panel_log_response_info">Response information</string>
+    <string name="sys_panel_log_request_body">Request body</string>
+    <string name="sys_panel_log_response_body">Response body</string>
+    <string name="sys_panel_log_result">Result</string>
+    <string name="sys_panel_log_empty">The response body is empty.</string>
+    <string name="sys_panel_log_metadata_only">Response body was omitted from the log.</string>
+    <string name="sys_panel_log_truncated">The stored log body is truncated.</string>
+    <string name="sys_panel_log_copy">Copy</string>
+    <string name="sys_panel_restore_preview">%1$d accounts · %2$d samples · %3$d charges · %4$d settings · %5$d rides · %6$d images · %7$d retained records · %8$d inductive records</string>
+    <string name="sys_panel_restore_account_only">This is an account-only backup. No history or settings will be imported.</string>
+    <string name="sys_panel_restore_full">Review the imported counts and ownership bindings before confirming.</string>
+</resources>

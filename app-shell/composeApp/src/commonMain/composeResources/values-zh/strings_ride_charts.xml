@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ride_chart_heat_key">每格为本地日期的一天 · 里程单位 km</string>
+    <string name="ride_chart_heat_zero">0 km · 无骑行</string>
+    <string name="ride_chart_heat_up_to_25">少量 · 0 &lt; km ≤ 25</string>
+    <string name="ride_chart_heat_up_to_50">中等 · 25 &lt; km ≤ 50</string>
+    <string name="ride_chart_heat_up_to_100">较多 · 50 &lt; km ≤ 100</string>
+    <string name="ride_chart_heat_over_100">大量 · &gt;100 km</string>
+    <string name="ride_chart_heat_missing">空心 · 未报</string>
+    <string name="ride_chart_heat_future">斜线 · 未来日期</string>
+    <string name="ride_chart_day_readout">%1$s：%2$s</string>
+    <string name="ride_chart_day_distance">%1$s km · %2$s</string>
+    <string name="ride_chart_not_reported">未报</string>
+    <string name="ride_chart_month_readout">%1$s · %2$s</string>
+    <string name="ride_chart_distance_axis">里程（%1$s）</string>
+    <string name="ride_chart_show_value">显示当月具体里程</string>
+    <string name="ride_chart_open_month">打开该月骑行记录</string>
+    <string name="ride_chart_month_hint">长按柱子查看具体里程，点击进入该月。— 表示未报。</string>
+    <string name="ride_chart_read_hint">点击或长按柱子查看具体里程。— 表示未报。</string>
+</resources>

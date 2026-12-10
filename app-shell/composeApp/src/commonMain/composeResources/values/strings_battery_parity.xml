@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_parity_current">Charging</string>
+    <string name="battery_parity_open_records">Open full charging history</string>
+    <string name="battery_parity_back_records">Back to charging history</string>
+    <string name="battery_parity_session">Charging session</string>
+    <string name="battery_parity_no_current">Not charging now</string>
+    <string name="battery_parity_no_current_hint">Keep this page open while charging and the session is recorded automatically.</string>
+    <string name="battery_parity_not_enough">Not enough samples</string>
+    <string name="battery_parity_not_enough_hint">%1$d samples · %2$s span; at least 3 samples over 4 minutes are needed to extrapolate.</string>
+    <string name="battery_parity_stalled">Charge level is not rising</string>
+    <string name="battery_parity_stalled_hint">Almost flat for the last %1$s (%2$s/hour) — check the charger, or it is already near full and trickling.</string>
+    <string name="battery_parity_remaining">%1$s left</string>
+    <string name="battery_parity_remaining_hint">Based on %1$s/hour; over 12 hours, for reference only.</string>
+    <string name="battery_parity_finish_at">Full around %1$s · %2$s/hour (%3$s, %4$d samples)</string>
+    <string name="battery_parity_tomorrow">Tomorrow at %1$s</string>
+    <string name="battery_parity_estimated_energy">Estimated energy</string>
+    <string name="battery_parity_total_energy">Total energy</string>
+    <string name="battery_parity_repaired">Includes estimates for missing samples; the total is an estimate.</string>
+    <string name="battery_parity_coverage">Observed %1$s · Missing %2$s</string>
+    <string name="battery_parity_average">Average</string>
+    <string name="battery_parity_average_of">Average %1$s</string>
+    <string name="battery_parity_range_source">Range source</string>
+    <string name="battery_parity_range_default">App default range</string>
+    <string name="battery_parity_range_custom">Custom range</string>
+    <string name="battery_parity_range_estimated">Software range estimate</string>
+    <string name="battery_parity_range_full">Full charge range (km)</string>
+    <string name="battery_parity_range_full_hint">Enter more than 0 and at most 2000 km</string>
+    <string name="battery_parity_range_save">Save range settings</string>
+    <string name="battery_parity_range_failed">Range settings were not saved. Try again.</string>
+    <string name="battery_parity_range_reserve">Custom and estimated range reserve 5% charge. Charge soon when the reserve is reached.</string>
+    <string name="battery_parity_range_previous">Based on the previous complete discharge period</string>
+    <string name="battery_parity_range_current">Based on the current valid discharge window</string>
+    <string name="battery_parity_range_dynamic">Based on recorded rides and valid discharge observations</string>
+    <string name="battery_parity_range_no_history">Not enough valid recorded discharge data to estimate range.</string>
+    <string name="battery_parity_range_unavailable">Range settings could not be read.</string>
+    <string name="battery_parity_missing_session">This charging session is unavailable.</string>
+</resources>

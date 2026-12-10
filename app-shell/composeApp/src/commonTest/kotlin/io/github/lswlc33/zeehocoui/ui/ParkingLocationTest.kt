@@ -1,0 +1,82 @@
+package io.github.lswlc33.zeehocoui.ui
+
+import kotlinx.serialization.json.*
+import kotlin.test.*
+import io.github.lswlc33.zeehocoui.data.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class ParkingLocationTest {
+    private fun home(lat: JsonElement = JsonPrimitive(30.25), lon: JsonElement = JsonPrimitive(120.125)) = buildJsonObject {
+        put("location", buildJsonObject {
+            put("latitude",lat); put("longitude",lon); put("locationAddress","Synthetic parking address")
+            put("locationTime","2026-12-08 18:20:00"); put("altitude",0)
+        })
+    }
+    @Test fun hiddenLocationNeverProducesPositionOrMetadata() {
+        assertNull(parkingPositionForDisplay(false,home()))
+        assertNull(parkingPositionForDisplay(false,buildJsonObject { put("location",JsonPrimitive("not a location")) }))
+    }
+    @Test fun nestedPositionPreservesReportedAddressTimeAndSeaLevel() {
+        val p=assertNotNull(parkingPositionForDisplay(true,home()))
+        assertEquals(30.25,p.latitude); assertEquals(120.125,p.longitude)
+        assertEquals("Synthetic parking address",p.address)
+        assertEquals("2026-12-08 18:20:00",p.reportedAt); assertEquals(0.0,p.altitudeMeters)
+    }
+    @Test fun supportsReportedAliasesWithoutInventingAnAddress() {
+        val p=assertNotNull(parkingPositionForDisplay(true,buildJsonObject { put("lat","30.25");put("lng","120.125") }))
+        assertEquals("",p.address); assertNull(p.reportedAt);assertNull(p.altitudeMeters)
+    }
+    @Test fun currentGeocodeWinsAndReportedAddressRemainsFallback() {
+        assertEquals("Current address",parkingDisplayAddress(" Current address ","Older address"))
+        assertEquals("Reported address",parkingDisplayAddress(" "," Reported address "))
+    }
+    @Test fun distanceUsesBothRealPointsAndDoesNotInventMissingPositions() {
+        val a=HistoryMapPoint(30.25,120.125)
+        assertEquals(0.0,parkingDistanceMeters(a,a),0.0001)
+        assertTrue(parkingDistanceMeters(a,HistoryMapPoint(30.251,120.125)) in 110.0..112.0)
+    }
+    @Test fun hideStopsDisplayBeforeSlowDurableWriteAndRemainsHiddenAfterFailure() = runTest {
+        val initial=syntheticState(false).copy(mapVisible=true)
+        val original=AppSnapshotCodec.encode(initial)
+        val store=SyntheticStore(original)
+        val platform=SyntheticPlatform()
+        val repository=AppRepository(store,platform,SyntheticTransport(platform))
+        repository.load()
+        val entered=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
+        store.beforeWrite={entered.complete(Unit);release.await()}
+        store.failWrite=true
+        val task=launch { assertFailsWith<AppFailure> { repository.setMapVisible(false) } }
+        entered.await()
+        assertFalse(repository.state.value.mapVisible)
+        assertEquals(original,store.value)
+        release.complete(Unit);task.join()
+        assertFalse(repository.state.value.mapVisible)
+        assertEquals("STORAGE_WRITE",repository.state.value.error)
+    }
+    @Test fun aLateShowWriteCannotLiftNewerHideConsent() = runTest {
+        val platform=SyntheticPlatform()
+        val store=SyntheticStore(AppSnapshotCodec.encode(syntheticState(false)))
+        val repository=AppRepository(store,platform,SyntheticTransport(platform));repository.load()
+        val entered=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
+        store.beforeWrite={entered.complete(Unit);release.await()}
+        val show=launch {repository.setMapVisible(true)}
+        entered.await()
+        val hide=launch {repository.setMapVisible(false)}
+        runCurrent()
+        assertFalse(repository.state.value.mapVisible)
+        release.complete(Unit);show.join();hide.join()
+        assertFalse(repository.state.value.mapVisible)
+        assertFalse(AppSnapshotCodec.decode(checkNotNull(store.value)).mapVisible)
+    }
+    @Test fun rejectsAbsentInvalidAndNullIslandCoordinates() {
+        assertNull(parkingPositionForDisplay(true,null))
+        assertNull(parkingPositionForDisplay(true,home(JsonNull)))
+        assertNull(parkingPositionForDisplay(true,home(JsonPrimitive(86))))
+        assertNull(parkingPositionForDisplay(true,home(lon=JsonPrimitive(181))))
+        assertNull(parkingPositionForDisplay(true,home(JsonPrimitive(0),JsonPrimitive(0))))
+    }
+}

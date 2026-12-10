@@ -64,7 +64,9 @@ for (const source of ['SharedProfilePage(', 'CouiBatteryHealthPair(repository, s
   assert.ok(android.includes(source), 'Android adapter lost production behavior: ' + source);
 }
 assert.ok(sharedHost.includes('SharedProfileHost('), 'The iOS/common host must use the complete shared profile');
-assert.ok(host.includes('profileModelFromResponses(state, label)'));
+assert.ok(host.includes('profileModelFromResponses('));
+assert.ok(host.includes('credentialPresent = account?.token?.isNotBlank() == true'));
+assert.ok(host.includes('credentialPresentLabel = stringResource(Res.string.profile_truth_credential_present)'));
 assert.ok(host.includes('SharedProfilePage('));
 assert.ok(host.includes('onAppSettings: () -> Unit = { onOpen("app_settings") }'),
   'Default APP settings action must open local application settings');

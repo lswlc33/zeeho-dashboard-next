@@ -16,7 +16,9 @@ internal data class AndroidRideDay(val date: String, val row: JsonObject) {
     val minutes: Double? get() = row.number("ridingTimeDayUnitMinute")?.takeIf { it >= 0 }
     val maxSpeed: Double? get() = row.number("maxSpeed")?.takeIf { it >= 0 }
 }
-internal data class AndroidRidePoint(val timeMs: Long, val value: Double?)
+internal data class AndroidRidePoint(
+    val timeMs: Long, val value: Double?, val gapBefore: Boolean = false, val hardGapBefore: Boolean = true,
+)
 internal data class AndroidRideTrackPoint(
     val longitude: Double, val latitude: Double, val timeMs: Long?,
     val speed: Double?, val distanceMeters: Double?, val gapBefore: Boolean,
@@ -92,13 +94,7 @@ internal fun androidRideHistory(state: AppState): List<AppHistorySample> {
 internal fun androidRidePosition(state: AppState): AndroidRidePosition? {
     if (!state.mapVisible) return null
     val home = androidRideReply(state, "vehicle_home")?.obj() ?: return null
-    val location = home["location"] as? JsonObject ?: return null
-    val latitude = location.number("latitude", "lat") ?: return null
-    val longitude = location.number("longitude", "lon", "lng") ?: return null
-    if (latitude !in -85.05112878..85.05112878 || longitude !in -180.0..180.0 ||
-        latitude == 0.0 && longitude == 0.0) return null
-    return AndroidRidePosition(latitude, longitude,
-        home.text("address").ifBlank { location.text("address", "locationAddress", "addressName") }.take(512))
+    return parkingPositionForDisplay(true, home)?.let { AndroidRidePosition(it.latitude, it.longitude, it.address) }
 }
 
 internal fun androidRideTrack(text: String): List<AndroidRideTrackPoint> {
@@ -155,11 +151,20 @@ internal fun androidRideSessionMinutes(row: JsonObject): Double? = row.number("d
         val to = androidRideMillis(row.text("to")) ?: return@run null
         ((to - from) / 60_000.0).takeIf { it >= 0 }
     }
-internal fun androidRideSessionPoints(row: JsonObject?, metric: String): List<AndroidRidePoint> =
-    (row?.get("pts") as? JsonArray).orEmpty().take(20_000).filterIsInstance<JsonObject>()
-        .mapNotNull { point -> androidRideMillis(point.text("t", "at", "time"))?.let {
-            AndroidRidePoint(it, point.number(metric)?.takeIf { value -> metric != "soc" || value in 0.0..100.0 })
-        } }.distinctBy { it.timeMs }.sortedBy { it.timeMs }
+internal fun androidRideSessionPoints(row: JsonObject?, metric: String): List<AndroidRidePoint> {
+    var skipped = false
+    return (row?.get("pts") as? JsonArray).orEmpty().take(20_000).mapNotNull { element ->
+        val point = element as? JsonObject
+        val time = point?.let { androidRideMillis(it.text("t", "at", "time")) }
+        if (point == null || time == null) { skipped = true; return@mapNotNull null }
+        val value = point.number(metric)?.takeIf { metric != "soc" || it in 0.0..100.0 }
+        val gap = skipped || point.text("gap") == "true" || point.text("healthGap") == "true"
+        val softGap = value != null && point.text("gapReason") == "sample-gap"
+        val hardGap = skipped || value == null || gap && !softGap
+        skipped = value == null
+        AndroidRidePoint(time, value, gapBefore = gap, hardGapBefore = hardGap)
+    }.let { androidRideChartRows(it, -Double.MAX_VALUE) }
+}
 
 internal fun androidRideSum(values: List<Double?>): Double? =
     if (values.any { it == null }) null else values.sumOf { it!! }
@@ -189,8 +194,10 @@ internal fun androidRideMillis(raw: String?): Long? {
 internal fun androidRideTime(ms: Long?): String = ms?.let {
     runCatching { Instant.fromEpochMilliseconds(it).toString().take(16).replace('T', ' ') + " UTC" }.getOrNull()
 } ?: "—"
-internal fun androidRideToday(state: AppState): String =
-    Instant.fromEpochMilliseconds(state.updatedAt.takeIf { it > 0 } ?: Clock.System.now().toEpochMilliseconds()).toString().take(10)
+/** Calendar selection follows the current local day, independently of cached telemetry timestamps. */
+@Suppress("UNUSED_PARAMETER")
+internal fun androidRideToday(state: AppState, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String =
+    formatHomeLocalDateTime(nowMillis, "yyyy-MM-dd")
 internal fun androidRideDate(text: String): String? {
     val date = text.take(10).replace('.', '-')
     if (date.length != 10 || date[4] != '-' || date[7] != '-') return null

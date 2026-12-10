@@ -7,7 +7,9 @@ const source = relative => fileURLToPath(new URL('../' + relative, import.meta.u
 const mapper = 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfileResponseMapper.kt';
 const text = readFileSync(source(mapper), 'utf8');
 assert.doesNotMatch(text, /import (?:android|java)|AppRepository|AppTransport|suspend |\.token\b|\.accountEpoch\b|\.vehicleEpoch\b/);
-assert.match(text, /public fun profileModelFromResponses\(state: AppState, fallbackAccountLabel: String\): ProfileModel/);
+assert.ok(text.includes('public fun profileModelFromResponses('));
+assert.ok(text.includes('credentialPresent: Boolean = false'));
+assert.ok(text.includes('credentialPresentLabel: String = ""'));
 const runner = compileKotlinOffline({
   sources: [source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/data/AppModels.kt'),
     source('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfileModels.kt'),

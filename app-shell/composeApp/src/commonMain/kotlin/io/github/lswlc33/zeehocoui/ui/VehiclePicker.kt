@@ -17,7 +17,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun VehiclePickerContent(state: AppState, busy: Boolean, onSelect: (AppVehicle) -> Unit,
     onRefresh: () -> Unit, modifier: Modifier = Modifier,
 ) {
-    val vehicles = state.vehiclePickerVehicles(aggregate = false)
+    val vehicles = state.vehiclePickerVehicles(aggregate = io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort.current.aggregateVehicles())
     Column(modifier.fillMaxWidth()) {
         if (vehicles.isEmpty()) {
             EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),
@@ -45,7 +45,7 @@ internal fun VehiclePickerContent(state: AppState, busy: Boolean, onSelect: (App
             }
         }
         LoadingButton(text = stringResource(Res.string.ios_refresh), isLoading = busy || state.vehicleListRefreshing,
-            loadingText = stringResource(Res.string.ios_working), enabled = state.account != null && !busy,
+            loadingText = stringResource(Res.string.ios_working), enabled = state.account != null && !busy && !state.vehicleListRefreshing,
             onClick = onRefresh, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
             colors = ButtonDefaults.textButtonColorsPrimary())
         state.vehicle?.let { vehicle ->

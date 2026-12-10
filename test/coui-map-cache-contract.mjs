@@ -65,10 +65,40 @@ object BitmapFactory {
 `);
 const identity = put('IdentityBoundary.kt',String.raw`package io.github.lswlc33.zeehowebnext
 fun mapDarkenedCopy(src:android.graphics.Bitmap)=android.graphics.Bitmap(src.width,src.height)
-object AmapIdentity { @JvmStatic fun read()="""{"ok":true,"key":"fixture-key","identity":"fixture-identity"}""" }
+object AmapIdentity { var available=true; @JvmStatic fun read()=if(available) """{"ok":true,"key":"fixture-key","identity":"fixture-identity"}""" else """{"ok":false,"key":"","identity":"","error":"unavailable"}""" }
 `);
 const sourceDir = path.join(root,'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
 const source = process.env.COUI_MAP_SOURCE || path.join(sourceDir,'CouiAmapRegeo.kt');
+const contextBoundary = put('ContextBoundary.kt', 'package android.content\nopen class Context { val applicationContext:Context get()=this }');
+const buildBoundary = put('BuildBoundary.kt', 'package android.os\nobject Build { object VERSION { var SDK_INT:Int=33 } }');
+const geocoderBoundary = put('GeocoderBoundary.kt',String.raw`package android.location
+import android.content.Context
+import java.util.Locale
+open class Address(val locale:Locale) {
+    private val lines=mutableMapOf<Int,String>()
+    val maxAddressLineIndex:Int get()=lines.keys.maxOrNull()?:-1
+    fun getAddressLine(index:Int):String?=lines[index]
+    fun setAddressLine(index:Int,line:String) { lines[index]=line }
+}
+class Geocoder(context:Context, locale:Locale) {
+    interface GeocodeListener { fun onGeocode(addresses:MutableList<Address>); fun onError(errorMessage:String?) {} }
+    fun getFromLocation(lat:Double,lon:Double,maxResults:Int,callback:GeocodeListener) {
+        calls++; latitude=lat; longitude=lon; listener=callback
+        if (completeImmediately) callback.onGeocode(reply.toMutableList())
+    }
+    fun getFromLocation(lat:Double,lon:Double,maxResults:Int):MutableList<Address> {
+        calls++; latitude=lat; longitude=lon; return reply.toMutableList()
+    }
+    companion object {
+        var present=true; var calls=0; var latitude=0.0; var longitude=0.0
+        var completeImmediately=true; var listener:GeocodeListener?=null; var reply:List<Address> = emptyList()
+        @JvmStatic fun isPresent()=present
+    }
+}
+`);
+const locationSource=readFileSync(path.join(sourceDir,'AndroidHistoryMapLocation.kt'),'utf8').replace(/\r\n/g, '\n');
+const parkingCoordinates=put('ParkingCoordinates.kt','package io.github.lswlc33.zeehowebnext\nimport kotlin.math.*\ndata class HistoryMapPoint(val latitude:Double,val longitude:Double)\n'+locationSource.slice(locationSource.indexOf('internal fun historyMapOutsideChina')));
+
 const map = readFileSync(path.join(sourceDir, 'CouiBigMapPage.kt'), 'utf8').replace(/\r\n/g, '\n');
 const canvas = map.slice(map.indexOf('private fun MapCanvas('), map.indexOf('private fun MapMarker('));
 assert.doesNotMatch(canvas, /staticShot|AmapStaticMap|STATIC_DEBOUNCE/);
@@ -144,7 +174,9 @@ try {
     path.join(root,'test/CouiKotlinHttpLogStub.java'),path.join(sourceDir,'NetworkHttp.java')]);
   const runtime=[classes,std,annotations,coroutines,gson].join(path.delimiter);
   run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',runtime,'-d',classes,
-    source,images,identity,geometry,provider,path.join(sourceDir,'CouiMapTileGeometry.kt'),path.join(sourceDir,'CouiMapInertia.kt'),path.join(sourceDir,'CouiMapTileSource.kt'),path.join(sourceDir,'CouiMapTileQueue.kt'),
+    source,images,identity,geometry,provider,contextBoundary,buildBoundary,geocoderBoundary,parkingCoordinates,
+    path.join(sourceDir,'CouiParkingAddressResolver.kt'),path.join(sourceDir,'AndroidParkingGeocoder.kt'),
+    path.join(root,'test/CouiParkingAddressContract.kt'),path.join(sourceDir,'CouiMapTileGeometry.kt'),path.join(sourceDir,'CouiMapInertia.kt'),path.join(sourceDir,'CouiMapTileSource.kt'),path.join(sourceDir,'CouiMapTileQueue.kt'),
     ...(existsSync(path.join(sourceDir,'CouiMapImage.kt')) ? [path.join(sourceDir,'CouiMapImage.kt')] : []),
     path.join(root,'test/CouiMapCacheContract.kt'),path.join(root,'test/CouiMapImageContract.kt')]);
   run(java,['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiMapCacheContractKt']);

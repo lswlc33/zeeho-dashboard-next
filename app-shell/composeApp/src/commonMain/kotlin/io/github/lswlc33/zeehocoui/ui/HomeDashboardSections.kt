@@ -14,12 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -28,6 +23,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.CouiMaterialSymbols
+import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard as Card
+import io.github.lswlc33.zeehocoui.ui.mediaHomeSurfaceBackground
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
@@ -40,14 +37,14 @@ import kotlin.math.round
 class HomeDashboardPlatformSlots(
     val cardSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content -> Card(m) { content() } },
     val controlSurface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content ->
-        Box(m.clip(RoundedCornerShape(18.dp)).background(COUITheme.colorScheme.cardBackground), contentAlignment = Alignment.Center) { content() }
+        Box(m.mediaHomeSurfaceBackground(RoundedCornerShape(18.dp), COUITheme.colorScheme.cardBackground), contentAlignment = Alignment.Center) { content() }
     },
     val compactSurface: @Composable (Modifier, (() -> Unit)?, @Composable () -> Unit) -> Unit = { m, click, content ->
         Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = 18.dp,
             insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
     },
-    val previewBackground: @Composable (Modifier) -> Modifier = { it.clip(RoundedCornerShape(16.dp)).background(COUITheme.colorScheme.container8) },
-    val tireBackground: @Composable (Modifier) -> Modifier = { it.clip(RoundedCornerShape(11.dp)).background(COUITheme.colorScheme.container8) },
+    val previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
+    val tireBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(11.dp), COUITheme.colorScheme.container8) },
     val privacyAction: (@Composable () -> Unit)? = null,
     val afterHero: LazyListScope.() -> Unit = {},
     val afterControls: LazyListScope.() -> Unit = {},
@@ -112,7 +109,7 @@ fun HomeDashboardHero(
     heroStageHeight: Dp = 136.dp,
     surface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content -> Card(m) { content() } },
     heroArt: @Composable BoxScope.() -> Unit = { HomeOriginalVehicleArtwork(contentDescription = model.vehicleName) },
-    tireBackground: @Composable (Modifier) -> Modifier = { it.clip(RoundedCornerShape(11.dp)).background(COUITheme.colorScheme.container8) },
+    tireBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(11.dp), COUITheme.colorScheme.container8) },
 ) {
     val fontScale = LocalDensity.current.fontScale
     val layout = HomeDashboardLayout.hero(model.frontTire != null || model.rearTire != null, fontScale)
@@ -139,7 +136,7 @@ fun HomeDashboardControlRow(
     actions: HomeDashboardActions,
     modifier: Modifier = Modifier,
     surface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content ->
-        Box(m.clip(RoundedCornerShape(18.dp)).background(COUITheme.colorScheme.cardBackground),
+        Box(m.mediaHomeSurfaceBackground(RoundedCornerShape(18.dp), COUITheme.colorScheme.cardBackground),
             contentAlignment = Alignment.Center) { content() }
     },
 ) {
@@ -206,7 +203,7 @@ fun HomeDashboardDuo(
         Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = 18.dp, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
     },
     privacyAction: (@Composable () -> Unit)? = null,
-    previewBackground: @Composable (Modifier) -> Modifier = { it.clip(RoundedCornerShape(16.dp)).background(COUITheme.colorScheme.container8) },
+    previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
 ) {
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
         val cardWidth = ((maxWidth - 12.dp) / 2).coerceAtLeast(0.dp)
@@ -219,7 +216,7 @@ fun HomeDashboardDuo(
     }
 }
 
-/** Android location card: header, remaining-height preview, address fade and one metadata line. */
+/** Android location card: header, remaining-height preview, two-line address and one metadata line. */
 @Composable
 fun HomeDashboardLocationCard(
     model: HomeDashboardModel,
@@ -230,7 +227,7 @@ fun HomeDashboardLocationCard(
         Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = 18.dp, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
     },
     privacyAction: (@Composable () -> Unit)? = null,
-    previewBackground: @Composable (Modifier) -> Modifier = { it.clip(RoundedCornerShape(16.dp)).background(COUITheme.colorScheme.container8) },
+    previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
 ) {
     surface(modifier.fillMaxHeight(), actions.onLocation) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -240,7 +237,8 @@ fun HomeDashboardLocationCard(
                 Text(model.locationTitle ?: stringResource(Res.string.home_dashboard_location), Modifier.weight(1f), style = COUITheme.textStyles.bodyM,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (privacyAction != null) privacyAction()
-                else if (actions.onToggleLocation != null) IconButton(onClick = actions.onToggleLocation, modifier = Modifier.size(24.dp)) {
+                else if (actions.onToggleLocation != null) IconButton(onClick = actions.onToggleLocation, modifier = Modifier.size(24.dp),
+                    material = false, backgroundColor = Color.Transparent) {
                     Icon(if (model.vehicle.locationVisible) COUIIcons.Hide else COUIIcons.Show,
                         stringResource(if (model.vehicle.locationVisible) Res.string.home_dashboard_hide_location else Res.string.home_dashboard_show_location),
                         Modifier.size(18.dp))
@@ -264,20 +262,13 @@ fun HomeDashboardLocationCard(
 
 @Composable
 private fun HomeDashboardTrailingAddress(address: String) {
-    BoxWithConstraints(Modifier.fillMaxWidth().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), endX = 18.dp.toPx()), blendMode = BlendMode.DstIn)
-        }.clipToBounds()) {
-        Text(address, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-            maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
-            modifier = Modifier.wrapContentWidth(Alignment.End, unbounded = true).align(Alignment.CenterEnd))
-    }
+    Text(address, Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+        textAlign = TextAlign.Start, maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
 fun HomeDashboardTireBubble(reading: HomeTireReading, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
-    background: @Composable (Modifier) -> Modifier = { it.clip(RoundedCornerShape(11.dp)).background(COUITheme.colorScheme.container8) },
+    background: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(11.dp), COUITheme.colorScheme.container8) },
 ) {
     val colors = COUITheme.colorScheme
     Row(background(modifier)

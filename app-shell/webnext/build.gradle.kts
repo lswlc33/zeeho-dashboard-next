@@ -1,3 +1,4 @@
+import com.android.build.api.variant.ResValue
 import org.gradle.api.tasks.compile.JavaCompile
 import java.io.File
 import java.util.Properties
@@ -64,6 +65,7 @@ android {
     compileSdk { version = release(37) }
     defaultConfig {
         applicationId = "io.github.lswlc33.zeehocoui"
+        resValue("string", "app_name_variant", "几何面板")
         minSdk = 26
         targetSdk = 35
         versionCode = appVersionCode
@@ -72,7 +74,7 @@ android {
         buildConfigField("String", "AMAP_APP_IDENTITY", javaString(amapIdentity))
         buildConfigField("String", "AMAP_PACKAGE_NAME", javaString(amapPackage))
     }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures { compose = true; buildConfig = true; resValues = true }
     signingConfigs {
         create("release") {
             if (hasSigning) {
@@ -85,8 +87,11 @@ android {
         }
     }
     buildTypes {
-        // 标准 Debug 保持可调试；验证包的源集和包名须由显式 -I 接入。
-        debug { }
+        // KMP 真实账号测试包与标准发布包并存；仍使用生产代码，不接入演示或探针源集。
+        debug {
+            applicationIdSuffix = ".test"
+            resValue("string", "app_name_variant", "几何面板 KMP Test")
+        }
         // 交付包：AGP 对 debuggable=true 的包禁用 R8 优化与混淆，只剩一半收益（20 MB → 10 MB）。
         // 因此单独用不可调试、debug 签名的 ship 变体拿完整 R8（→ 4 MB），包名/签名与已装版本一致，
         // 可直接覆盖升级；不接入验证源集。
@@ -112,11 +117,9 @@ android {
     packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
 }
 
-// 普通 debug 包与交付包一样保持空账号且不带探针；显式 init 脚本须先设置隔离包名后缀。
+// 标准 Debug 始终禁用本地调试源集；测试包名后缀不构成启用探针或演示数据的条件。
 androidComponents.finalizeDsl { dsl ->
-    if (dsl.buildTypes.getByName("debug").applicationIdSuffix.isNullOrBlank()) {
-        dsl.sourceSets.getByName("debug").setRoot("src/isolated-debug-disabled")
-    }
+    dsl.sourceSets.getByName("debug").setRoot("src/isolated-debug-disabled")
 }
 
 /** Keep default Chinese as the single source, but also declare it to Android's locale matcher. */
@@ -180,6 +183,11 @@ val chineseResources = tasks.register<GenerateChineseLocaleResources>("generateC
 }
 
 androidComponents.onVariants { variant ->
+    // XML 资源不会展开 manifest placeholder；快捷方式按最终 applicationId 指向本变体。
+    variant.resValues.put(
+        variant.makeResValueKey("string", "app_package_name"),
+        variant.applicationId.map { ResValue(it, "Application ID for launcher shortcuts") }
+    )
     variant.sources.res?.addGeneratedSourceDirectory(
         chineseResources, GenerateChineseLocaleResources::outputDirectory
     )

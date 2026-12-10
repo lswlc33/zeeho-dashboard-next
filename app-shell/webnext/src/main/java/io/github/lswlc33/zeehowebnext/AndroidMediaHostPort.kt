@@ -18,6 +18,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import com.example.carwithin.CarLifeKeyAction
+import com.example.carwithin.CarLifeKeyBinding
+import io.github.lswlc33.zeehocoui.ui.MediaHomeWallpaperHost
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -31,6 +41,8 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -205,13 +217,89 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     override suspend fun audioCatalog(): String? = withContext(Dispatchers.IO) {
         app.assets.open("coui_audio_market.json").use { it.takeBoundedBytes(2*1024*1024).toString(Charsets.UTF_8) }
     }
-    override suspend fun loadAppearance(identity: AppFeatureIdentity?) {
-        val home=withContext(Dispatchers.IO) { CouiHomeWallpaperStore.load(app) to CouiHomeWallpaperStore.imageFile(app)?.name.orEmpty() }
-        val choice=if(identity!=null && current(identity)) withContext(Dispatchers.IO) { CouiVehicleStyle.read(app,identity.vin) } else null
-        if(identity!=null && !current(identity)) return
-        mutable.update { it.copy(home=MediaHomeAppearance(home.first.enabled,home.first.alpha,home.first.blur,home.second),artwork=choice?.let { c ->
-            MediaArtworkChoice(c.channel==CouiVehicleStyle.Channel.Model3d,c.kind.wire,c.customName.ifBlank { c.presetName },c.presetId,c.presetFile,c.presetUrl)
-        } ?: MediaArtworkChoice()) }
+    private val appearanceMutex = Mutex()
+    override suspend fun loadAppearance(identity: AppFeatureIdentity?) = appearanceMutex.withLock {
+        val previous = mutable.value
+        val home = withContext(Dispatchers.IO) {
+            val config = CouiHomeWallpaperStore.load(app)
+            val file = CouiHomeWallpaperStore.imageFile(app)
+            val revision = app.getSharedPreferences("coui_ui", Context.MODE_PRIVATE).getLong(HOME_WALLPAPER_REVISION_KEY, 0)
+            val bitmap = if (!config.enabled || file == null) null else if (
+                previous.homeRevision == revision && previous.home.imageName == file.name && previous.homeImage != null
+            ) previous.homeImage else try { file.inputStream().use { decodeImage(it.takeBoundedBytes(24 * 1024 * 1024)) } }
+                catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+            Triple(MediaHomeAppearance(config.enabled, config.alpha, config.blur, file?.name.orEmpty()), bitmap, revision)
+        }
+        val choice = if (identity != null && current(identity)) withContext(Dispatchers.IO) {
+            val saved = CouiVehicleStyle.read(app, identity.vin)
+            if (saved.kind == CouiVehicleStyle.Kind.Custom && saved.customName.isBlank()) saved.copy(
+                customName = CouiVehicleArtStore.read(app, identity.vin, saved.channel != CouiVehicleStyle.Channel.Pic)?.fileName.orEmpty(),
+            ) else saved
+        } else null
+        if (identity != repository.captureFeatureIdentity()) return@withLock
+        val rawHome = repository.state.value.responses["vehicle_home"]?.data as? JsonObject
+        val official3d = rawHome?.get("vehiclePic3dUrl")?.let { (it as? JsonPrimitive)?.content }.orEmpty()
+        mutable.update { old -> old.copy(home = home.first, homeImage = home.second, homeRevision = home.third,
+            artwork = choice?.let { c -> MediaArtworkChoice(
+                c.channel == CouiVehicleStyle.Channel.Model3d || c.channel == CouiVehicleStyle.Channel.Auto && CouiVehicleStyle.usableModelAddress(official3d),
+                c.kind.wire, c.customName.ifBlank { c.presetName }, c.presetId, c.presetFile, c.presetUrl,
+            ) } ?: MediaArtworkChoice(), artworkRevision = old.artworkRevision + 1) }
+    }
+
+    @Composable
+    override fun HomeWallpaper(modifier: Modifier, content: @Composable () -> Unit) {
+        val state by repository.state.collectAsState()
+        val appearance by snapshot.collectAsState()
+        val identity = repository.captureFeatureIdentity()
+        LaunchedEffect(state.accountEpoch, state.vehicleEpoch) { loadAppearance(identity) }
+        MediaHomeWallpaperHost(appearance.home, appearance.homeImage, modifier, content)
+    }
+
+    @Composable
+    override fun VehicleArtwork(identity: AppFeatureIdentity?, modifier: Modifier, fallback: @Composable (Modifier) -> Unit) {
+        RenderArtwork(identity, modifier, hero = true, fallback = fallback)
+    }
+
+    @Composable
+    override fun VehicleArtworkPreview(identity: AppFeatureIdentity?, modifier: Modifier, fallback: @Composable (Modifier) -> Unit) {
+        RenderArtwork(identity, modifier, hero = false, fallback = fallback)
+    }
+
+    @Composable
+    private fun RenderArtwork(identity: AppFeatureIdentity?, modifier: Modifier, hero: Boolean,
+        fallback: @Composable (Modifier) -> Unit) {
+        val state by repository.state.collectAsState()
+        val appearance by snapshot.collectAsState()
+        val live = identity != null && current(identity)
+        val home = (state.responses["vehicle_home"]?.data as? JsonObject)?.takeIf {
+            val vin = (it["vinNo"] as? JsonPrimitive)?.content ?: (it["vin"] as? JsonPrimitive)?.content
+            vin == identity?.vin
+        } ?: state.vehicle?.raw ?: JsonObject(emptyMap())
+        LaunchedEffect(identity) { loadAppearance(identity) }
+        val style = remember(identity, home, appearance.artworkRevision, live) {
+            if (live) CouiVehicleStyle.resolve(app, requireNotNull(identity).vin, JSONObject(home.toString())) else null
+        }
+        key(identity, appearance.artworkRevision) {
+            if (!live || style == null || !style.hasVisual) fallback(modifier)
+            else CouiVehicleArtStage(style, requireNotNull(identity).vin, modifier,
+                contentDescription = style.name, showStatusOverlay = !hero,
+                emptyContent = { fallback(Modifier.fillMaxSize()) },
+                framing = if (hero) VehicleArtFraming.Hero else VehicleArtFraming.Centered,
+                active = foreground && live)
+        }
+    }
+
+    @Composable
+    override fun CarLifePreview(identity: AppFeatureIdentity?, modifier: Modifier) {
+        val status by snapshot.collectAsState()
+        val held = projection
+        val active = identity != null && current(identity) && carLifeOwner == identity &&
+            (status.carLife["carLifeRunning"] as? JsonPrimitive)?.booleanOrNull == true
+        key(identity, held, active) {
+            if (active && held != null) AndroidView(modifier = modifier,
+                factory = { SharedCarLifePreview(it, held) { foreground && current(requireNotNull(identity)) } })
+            else Box(modifier)
+        }
     }
     override suspend fun saveHomeAppearance(value: MediaHomeAppearance, image: MediaAsset?, remove: Boolean): Boolean {
         val serial=generation.incrementAndGet()
@@ -361,6 +449,12 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                     put("connected",state.connected);put("connecting",state.connecting);put("carLifeRunning",state.carLifeRunning)
                     put("outputRunning",state.outputRunning);put("testPattern",state.testPattern);put("width",state.width);put("height",state.height)
                     put("fps",state.fps);put("highRateSupported",state.highRateSupported)
+                    put("outputWidth",state.model.profile.width());put("outputHeight",state.model.profile.height())
+                    put("minAreaSize",DisplayArea.MIN_SIZE);put("modelTitle",state.model.title)
+                    put("rotation",state.model.profile.rotation());put("scale",state.model.profile.scale().name)
+                    put("keyActions",buildJsonObject { CarLifeKeyBinding.entries.forEach { binding ->
+                        put(binding.name,(state.keyActions[binding] ?: binding.defaultAction).name)
+                    } })
                     put("left",state.displayArea.left());put("right",state.displayArea.right());put("top",state.displayArea.top());put("bottom",state.displayArea.bottom())
                     put("peers",JsonArray(state.peers.filter { state.model.matches(it.deviceName) }.map { device -> buildJsonObject { put("name",device.deviceName.orEmpty());put("address",device.deviceAddress.orEmpty()) } }))
                     put("logs",JsonArray(state.logs.takeLast(30).map { JsonPrimitive(it) }))
@@ -378,31 +472,55 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }
     override suspend fun carLife(identity:AppFeatureIdentity,action:String,args:JsonObject):Boolean {
         val held=projectionService(identity)
+        check(current(identity) && foreground)
         when(action) {
+            "status" -> Unit // Bind and restore local settings without scanning or starting output.
             "scan","connect" -> {
                 val permissions=if(Build.VERSION.SDK_INT>=33) arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION)
                 check(requestPermissions(permissions));check(current(identity))
                 if(action=="scan") held.scan() else held.state.value.peers.singleOrNull { it.deviceAddress==(args["address"] as? JsonPrimitive)?.content }?.let(held::connect) ?: return false
             }
             "disconnect" -> held.disconnect()
-            "source" -> { held.startCarLife(withInstrument=true,canReconnect=true)
+            "source" -> {
+                val permission=if(Build.VERSION.SDK_INT>=33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+                held.startCarLife(withInstrument=true,canReconnect=context.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED)
                 val carPlus="com.oplus.ocar";val intent=Intent().setComponent(ComponentName(carPlus,carPlus+".CarlifeActivity"))
                 if(runCatching { context.startActivity(intent) }.isFailure) context.packageManager.getLaunchIntentForPackage(carPlus)?.let(context::startActivity)
             }
             "stop-source" -> held.stopCarLife()
-            "output" -> held.startOutput(false)
-            "test" -> held.startOutput(true)
+            "output" -> { check(held.state.value.connected && held.state.value.carLifeRunning && !held.state.value.outputRunning);held.startOutput(false) }
+            "test" -> { check(held.state.value.connected && !held.state.value.outputRunning);held.startOutput(true) }
             "stop-output" -> held.pauseOutput()
-            "fps" -> held.selectFps((args["fps"] as? JsonPrimitive)?.intOrNull ?: 20)
-            "area" -> { fun value(key:String)=((args[key] as? JsonPrimitive)?.floatOrNull ?: 0f).coerceIn(0f,0.4f)
+            "fps" -> {
+                val fps=(args["fps"] as? JsonPrimitive)?.intOrNull ?: return false
+                check(!held.state.value.carLifeRunning && !held.state.value.outputRunning)
+                require(fps in listOf(20,25,30,60) && (fps!=60 || held.state.value.highRateSupported))
+                held.selectFps(fps)
+            }
+            "key-action" -> {
+                val binding=CarLifeKeyBinding.entries.firstOrNull { it.name==(args["binding"] as? JsonPrimitive)?.content } ?: return false
+                val actionValue=CarLifeKeyAction.entries.firstOrNull { it.name==(args["action"] as? JsonPrimitive)?.content } ?: return false
+                held.selectKeyAction(binding,actionValue)
+            }
+            "area" -> {
+                check(!held.state.value.outputRunning)
+                fun value(key:String)=checkNotNull((args[key] as? JsonPrimitive)?.intOrNull).also { require(it>=0) }
+                val left=value("left");val right=value("right");val top=value("top");val bottom=value("bottom")
                 val profile=held.state.value.model.profile
-                held.setDisplayArea(DisplayArea((value("left")*profile.width()).toInt(),(value("right")*profile.width()).toInt(),(value("top")*profile.height()).toInt(),(value("bottom")*profile.height()).toInt())) }
+                require(left.toLong()+right<=maxOf(0,profile.width()-DisplayArea.MIN_SIZE) &&
+                    top.toLong()+bottom<=maxOf(0,profile.height()-DisplayArea.MIN_SIZE))
+                held.setDisplayArea(DisplayArea(left,right,top,bottom))
+            }
             else -> return false
         }
         return current(identity)
     }
+    override fun discardWallpaperPreparation() {
+        wallpaperJobs?.close();wallpaperJobs=null;wallpaperTicket="";wallpaperIdentity=null
+        mutable.update { it.copy(wallpaper=JsonObject(emptyMap())) }
+    }
     override suspend fun wallpaper(identity:AppFeatureIdentity,action:String,spec:JsonObject,main:MediaAsset?,speed:MediaAsset?,manual:Boolean):Boolean {
-        if(action=="cancel") { wallpaperJobs?.close();wallpaperJobs=null;wallpaperTicket="";wallpaperIdentity=null;return true }
+        if(action=="cancel") { discardWallpaperPreparation();return true }
         check(current(identity));val frame=native(identity)
         if(wallpaperIdentity!=identity || wallpaperJobs==null) {
             wallpaperJobs?.close();wallpaperTicket="";wallpaperIdentity=identity
@@ -453,5 +571,67 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     fun dispose() {
         cancel();identityWatcher.cancel();projectionCollection?.cancel();projectionCollection=null
         if(bound) { runCatching { context.unbindService(connection) };bound=false };projection=null
+    }
+}
+
+/** Native decoded source and touch bridge; the shared page owns every control and its layout. */
+private class SharedCarLifePreview(
+    context: Context,
+    private val service: ProjectionService,
+    private val current: () -> Boolean,
+) : SurfaceView(context), SurfaceHolder.Callback {
+    private var surface: android.view.Surface? = null
+    private var dragging = false
+    private var lastX = 0f
+    private var lastY = 0f
+
+    init {
+        holder.addCallback(this)
+        contentDescription = context.getString(R.string.cl_touch)
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        if (!current()) return
+        surface = holder.surface
+        service.attachPreview(holder.surface)
+    }
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+    override fun surfaceDestroyed(holder: SurfaceHolder) { releasePreview() }
+    override fun onDetachedFromWindow() { releasePreview();super.onDetachedFromWindow() }
+
+    private fun releasePreview() {
+        cancelTouch()
+        surface?.let(service::detachPreview)
+        surface = null
+    }
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!current()) { cancelTouch();return false }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dragging = send(event, MotionEvent.ACTION_DOWN)
+                if (dragging) parent?.requestDisallowInterceptTouchEvent(true)
+                return dragging
+            }
+            MotionEvent.ACTION_MOVE -> if (dragging) send(event, MotionEvent.ACTION_MOVE)
+            MotionEvent.ACTION_UP -> {
+                if (!dragging) return false
+                send(event, MotionEvent.ACTION_UP);dragging = false
+                parent?.requestDisallowInterceptTouchEvent(false);performClick();return true
+            }
+            MotionEvent.ACTION_CANCEL -> { cancelTouch();return true }
+        }
+        return dragging
+    }
+    override fun performClick(): Boolean = super.performClick()
+    private fun send(event: MotionEvent, action: Int): Boolean {
+        if (width <= 0 || height <= 0 || !current()) return false
+        lastX = (event.x / width).coerceIn(0f, 1f);lastY = (event.y / height).coerceIn(0f, 1f)
+        return service.touch(action, lastX, lastY)
+    }
+    private fun cancelTouch() {
+        if (dragging) {
+            service.touch(MotionEvent.ACTION_UP, lastX, lastY)
+            parent?.requestDisallowInterceptTouchEvent(false);dragging = false
+        }
     }
 }

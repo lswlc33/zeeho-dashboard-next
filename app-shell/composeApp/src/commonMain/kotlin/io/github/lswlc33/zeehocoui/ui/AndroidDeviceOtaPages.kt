@@ -23,36 +23,54 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Link
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
 
+private data class DeviceFirmwareMetadata(
+    val infoFailed: Boolean,
+    val info: JsonObject?,
+    val instrumentPackages: List<AndroidDeviceFirmwarePackage>,
+    val contentFailed: Boolean,
+    val officialPackages: List<AndroidDeviceFirmwarePackage>,
+)
+
 @Composable
-internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier, state: AppState? = null) {
     val feedback = rememberDevicePageFeedback()
     val handle = LocalAndroidDeviceCloud.current
+    val model = androidDeviceMeterModel(state)
+    val ae3 = model in setOf("AE3", "AE3PRO", "AE3I", "AE3IPRO")
+    val catalogModel = when (model) {
+        "AE3", "AE3PRO", "AE3I", "AE3IPRO" -> "ae3"
+        "AE5", "AE5I", "AE5IPRO" -> "ae5"
+        else -> null
+    }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("idle") }
-    var info by remember { mutableStateOf<JsonObject?>(null) }
-    var packages by remember { mutableStateOf<List<AndroidDeviceFirmwarePackage>?>(null) }
-    var partial by remember { mutableStateOf(false) }
+    var metadata by remember { mutableStateOf<DeviceFirmwareMetadata?>(null) }
     fun check() {
         val page = handle ?: return
         if (busy || !page.active()) return
-        busy = true; result = "checking"; info = null; packages = null; partial = false
+        busy = true; result = "checking"; metadata = null
         page.scope.launch {
             try {
                 val replies = coroutineScope {
                     suspend fun read(id: String) = try { page.read(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-                    val metadata = async { read("ota_info") }; val content = async { read("ota_content") }
-                    metadata.await() to content.await()
+                    val info = async { read("ota_info") }; val content = async { read("ota_content") }
+                    info.await() to content.await()
                 }
                 if (!page.active()) return@launch
-                val metadata = replies.first?.let { androidDevicePayload(it.data) }
-                info = metadata
-                packages = replies.second?.let { androidDeviceFirmwarePackages(it.data) }
-                partial = replies.first == null || replies.second == null
-                val version = metadata?.text("softwareVersion", "currentVersion").orEmpty()
-                result = when {
+                val info = replies.first?.let { androidDevicePayload(it.data) }
+                metadata = DeviceFirmwareMetadata(
+                    replies.first == null, info,
+                    replies.first?.let { androidDeviceFirmwarePackages(it.data, "fileInfo", "otaFileInfo", "fileInfoList") }.orEmpty(),
+                    replies.second == null,
+                    replies.second?.let { androidDeviceFirmwarePackages(it.data, "fileInfoList") }.orEmpty(),
+                )
+                val version = info?.text("softwareVersion", "currentVersion").orEmpty()
+                val checked = when {
                     replies.first == null -> "failed"
                     version.isBlank() -> "unknown"
                     else -> when ((page.read("ota_check_version", mapOf("targetVersion" to version)).data as? JsonPrimitive)?.booleanOrNull) {
@@ -61,49 +79,59 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
                         else -> "unknown"
                     }
                 }
+                if (page.active()) result = checked
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { if (page.active()) { result = "failed"; feedback.notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED") } }
             finally { if (page.active()) busy = false }
         }
     }
+    val message = when {
+        handle == null -> Res.string.device_acceptance_fwc_no_vehicle
+        result == "checking" -> Res.string.device_acceptance_fwc_checking
+        result == "available" -> Res.string.device_acceptance_fwc_available
+        result == "current" -> Res.string.device_acceptance_fwc_current
+        result == "unknown" -> Res.string.device_acceptance_fwc_unknown
+        result == "failed" -> Res.string.device_acceptance_fwc_failed
+        else -> Res.string.device_acceptance_fwc_hint
+    }
+    val metadataLines = metadata?.let { value -> buildList {
+        if (value.infoFailed) add(stringResource(Res.string.device_acceptance_fwc_info_failed))
+        else if (value.info.isNullOrEmpty()) add(stringResource(Res.string.device_acceptance_fwc_info_missing))
+        value.info?.let { info ->
+            info.text("softwareVersion", "currentVersion").takeIf(String::isNotBlank)?.let { add(stringResource(Res.string.device_acceptance_fwc_cloud_version, it)) }
+            info.text("otaVersion", "targetVersion").takeIf(String::isNotBlank)?.let { add(stringResource(Res.string.device_acceptance_fwc_target_version, it)) }
+            info.text("upgradeStatus", "status").takeIf(String::isNotBlank)?.let { add(stringResource(Res.string.device_acceptance_fwc_upgrade_status, it)) }
+        }
+        value.instrumentPackages.forEach { add(stringResource(Res.string.device_acceptance_fwc_instrument_package, it.name, it.sizeBytes?.let { bytes -> " · $bytes B" }.orEmpty())) }
+        if (value.contentFailed) add(stringResource(Res.string.device_acceptance_fwc_content_failed))
+        else if (value.officialPackages.isEmpty()) add(stringResource(Res.string.device_acceptance_fwc_no_official_packages))
+        value.officialPackages.forEach { add(stringResource(Res.string.device_acceptance_fwc_official_package, it.name, it.sizeBytes?.let { bytes -> " · $bytes B" }.orEmpty())) }
+        if (value.officialPackages.isNotEmpty()) add(stringResource(Res.string.device_acceptance_fwc_package_scope))
+    }.joinToString("\n") }.orEmpty()
     CouiPage(title = stringResource(Res.string.device_parity_firmware_title), onBack = onBack, modifier = modifier,
         snackbarHostState = feedback.snackbar, actions = {
-            IconButton(onClick = { onOpen("ota_push") }) {
+            catalogModel?.let { catalog -> IconButton(onClick = { feedback.host(DeviceHostAction.FirmwareCatalog, mapOf("model" to catalog)) }) {
+                Icon(COUIIcons.Link, stringResource(Res.string.device_acceptance_fwc_catalog), Modifier.size(22.dp))
+            } }
+            if (!ae3 || androidDeviceOwnedMeter(state)) IconButton(onClick = { onOpen("ota_push") }) {
                 Icon(CouiMaterialSymbols.Settings, stringResource(Res.string.device_parity_fwc_advanced), Modifier.size(22.dp))
             }
         }) {
         item("firmware_check_result") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup {
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_fwc_check), summary = stringResource(when (result) {
-                        "checking" -> Res.string.device_wiring_loading
-                        "available" -> Res.string.device_wiring_check_available
-                        "current" -> Res.string.device_wiring_check_current
-                        "unknown" -> Res.string.device_wiring_check_unknown
-                        "failed" -> Res.string.device_wiring_failed
-                        else -> Res.string.device_wiring_check_idle
-                    })) }
-                    if (partial) item { BasicComponent(summary = stringResource(Res.string.device_wiring_partial)) }
-                    info?.let { metadata ->
-                        item { BasicComponent(title = stringResource(Res.string.device_wiring_software), summary = metadata.text("softwareVersion", "currentVersion").ifBlank { "—" }) }
-                        item { BasicComponent(title = stringResource(Res.string.device_wiring_target), summary = metadata.text("otaVersion", "targetVersion").ifBlank { "—" }) }
-                        item { BasicComponent(title = stringResource(Res.string.device_wiring_upgrade_status), summary = metadata.text("upgradeStatus", "status").ifBlank { "—" }) }
-                    }
-                }
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+                BasicComponent(title = stringResource(Res.string.device_parity_fwc_check), summary = stringResource(message))
             }
         }
-        packages?.let { list -> item("packages") {
-            PreferenceCategory(title = stringResource(Res.string.device_wiring_packages))
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup {
-                    if (list.isEmpty()) item { BasicComponent(summary = stringResource(Res.string.device_wiring_no_packages)) }
-                    list.forEach { pack -> item { BasicComponent(title = pack.name, summary = pack.sizeBytes?.let { it.toString() + " B" }) } }
-                }
+        if (metadataLines.isNotEmpty()) item("firmware_cloud_metadata") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+                BasicComponent(title = stringResource(Res.string.device_acceptance_fwc_cloud_info), summary = metadataLines)
             }
-        } }
+        }
         item("firmware_check_action") {
             Button(onClick = ::check, enabled = handle != null && !busy, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) { Text(stringResource(Res.string.device_parity_fwc_check)) }
+                colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
+                Text(stringResource(if (busy) Res.string.device_acceptance_fwc_checking else Res.string.device_parity_fwc_check))
+            }
         }
     }
 }
@@ -138,7 +166,6 @@ internal fun AndroidDeviceOtaPushPage(onBack: () -> Unit, onOpen: (String) -> Un
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_confirm), recommended = true) { leave = false; onBack() })
             }
         }, actions = {
-            IconButton(onClick = { onOpen("ota_settings") }, enabled = !busy) { Icon(CouiMaterialSymbols.Settings, stringResource(Res.string.device_parity_cmota_settings), Modifier.size(22.dp)) }
         }) {
         item("warn") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -157,20 +184,58 @@ internal fun AndroidDeviceOtaPushPage(onBack: () -> Unit, onOpen: (String) -> Un
             }
         }
         if (!ae3) item("connection") {
+            val scanning = meter["scanning"] == JsonPrimitive(true)
+            val linked = meter["connected"] == JsonPrimitive(true)
+            val peers = (meter["peers"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             PreferenceCategory(title = stringResource(Res.string.device_parity_cmota_link))
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
-                    item { BasicComponent(title = stringResource(if (meter["scanning"] == JsonPrimitive(true)) Res.string.device_wiring_stop_scan else Res.string.device_parity_cmota_scan), enabled = owned && !busy && !connecting,
-                        onClick = { feedback.host(DeviceHostAction.MeterScan, emptyMap()) }) }
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cmota_stop_connect), enabled = !busy,
-                        onClick = { feedback.host(DeviceHostAction.MeterStop, emptyMap()) }) }
-                    val peers = (meter["peers"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-                    if (peers.isEmpty()) item { BasicComponent(summary = stringResource(Res.string.device_parity_cmota_peer_none)) }
-                    peers.forEach { peer -> item { BasicComponent(title = peer.text("name").ifBlank { peer.text("id") }, summary = peer.text("id"), enabled = !busy && !connecting,
-                        onClick = { feedback.host(DeviceHostAction.MeterConnect, mapOf("id" to peer.text("id"))) }) } }
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cmota_device), summary = meter.text("peerName").ifBlank { "—" }) }
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cmota_owner_addr), summary = meter.text("groupOwner").ifBlank { "—" }) }
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cmota_role), summary = stringResource(if (meter["connected"] == JsonPrimitive(true)) Res.string.device_wiring_client else Res.string.device_parity_cmota_link_none)) }
+                    item { Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { feedback.host(DeviceHostAction.MeterScan, emptyMap()) }, enabled = owned && !busy && !connecting,
+                            modifier = Modifier.weight(1f), minWidth = 0.dp, colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
+                            Text(stringResource(if (scanning) Res.string.device_wiring_stop_scan else Res.string.device_parity_cmota_scan))
+                        }
+                        Button(onClick = { feedback.host(DeviceHostAction.MeterStop, emptyMap()) }, enabled = !busy && (connecting || linked || scanning),
+                            modifier = Modifier.weight(1f), minWidth = 0.dp, materialBackdrop = false) { Text(stringResource(Res.string.device_parity_cmota_stop_connect)) }
+                    } }
+                    peers.forEach { peer -> item {
+                        val connectedThis = peer["connected"] == JsonPrimitive(true)
+                        val connectingThis = peer["connecting"] == JsonPrimitive(true)
+                        BasicComponent(title = peer.text("name").ifBlank { peer.text("id") },
+                            summary = peer.text("id") + " · " + stringResource(when {
+                                connectedThis -> Res.string.device_acceptance_cmota_peer_connected
+                                connectingThis -> Res.string.device_acceptance_cmota_peer_connecting
+                                peer["preferred"] == JsonPrimitive(true) -> Res.string.device_acceptance_cmota_peer_car
+                                else -> Res.string.device_acceptance_cmota_peer_avail
+                            }), endActions = {
+                                Button(onClick = {
+                                    if (connectedThis || connectingThis) feedback.host(DeviceHostAction.MeterStop, emptyMap())
+                                    else feedback.host(DeviceHostAction.MeterConnect, mapOf("id" to peer.text("id")))
+                                }, enabled = owned && !busy, minWidth = 0.dp, materialBackdrop = false,
+                                    colors = if (connectedThis || connectingThis) ButtonDefaults.buttonColors() else ButtonDefaults.buttonColorsPrimary()) {
+                                    Text(stringResource(when {
+                                        connectedThis -> Res.string.device_acceptance_disconnect
+                                        connectingThis -> Res.string.device_parity_cmota_stop_connect
+                                        peer["selected"] == JsonPrimitive(true) -> Res.string.device_acceptance_cmota_peer_connect
+                                        else -> Res.string.device_acceptance_cmota_peer_pick
+                                    }))
+                                }
+                            })
+                    } }
+                    item { BasicComponent(summary = if (peers.isNotEmpty()) stringResource(Res.string.device_acceptance_cmota_peer_found, peers.size) else stringResource(when {
+                        connecting -> Res.string.device_acceptance_cmota_peer_connecting
+                        scanning -> Res.string.device_acceptance_cmota_peer_scanning
+                        else -> Res.string.device_parity_cmota_peer_none
+                    })) }
+                }
+            }
+            PreferenceCategory(title = stringResource(Res.string.device_parity_cmota_carinfo))
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item { BasicComponent(title = stringResource(Res.string.device_parity_cmota_device), summary = if (linked) meter.text("peerName").ifBlank { "—" } else "—") }
+                    item { BasicComponent(title = stringResource(Res.string.device_parity_cmota_owner_addr), summary = if (linked) meter.text("groupOwner").ifBlank { "—" } else "—") }
+                    item { BasicComponent(title = stringResource(Res.string.device_parity_cmota_role), summary = if (linked) stringResource(Res.string.device_acceptance_cmota_role_client) else "—") }
+                    item { BasicComponent(summary = stringResource(if (linked) Res.string.device_acceptance_cmota_link_ok else Res.string.device_parity_cmota_link_none)) }
                 }
             }
         }
@@ -180,13 +245,19 @@ internal fun AndroidDeviceOtaPushPage(onBack: () -> Unit, onOpen: (String) -> Un
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     val percent = (meter["progress"] as? JsonPrimitive)?.intOrNull?.coerceIn(0, 100) ?: 0
-                    Text(stringResource(when {
-                        meter.text("result") == "outcome_unknown" -> Res.string.device_wiring_transfer_unknown
-                        meter.text("error").isNotBlank() -> deviceNotice(meter.text("error"))
-                        meter.text("result") == "transferred" -> Res.string.device_wiring_transfer_complete
-                        busy -> Res.string.device_wiring_busy
-                        else -> Res.string.device_parity_cmota_ready
-                    }))
+                    Text(when {
+                        busy -> when (meter.text("phase")) {
+                            "verify" -> stringResource(Res.string.device_acceptance_cmota_phase_verify)
+                            "port_wait" -> stringResource(Res.string.device_acceptance_cmota_phase_port_wait)
+                            "data" -> stringResource(Res.string.device_acceptance_cmota_phase_data, "$percent%")
+                            "wait" -> stringResource(Res.string.device_acceptance_cmota_phase_wait)
+                            else -> stringResource(Res.string.device_acceptance_cmota_phase_connect)
+                        }
+                        meter.text("result") == "outcome_unknown" -> stringResource(Res.string.device_wiring_transfer_unknown)
+                        meter.text("error").isNotBlank() -> stringResource(deviceNotice(meter.text("error")))
+                        meter.text("result") == "transferred" -> stringResource(Res.string.device_wiring_transfer_complete)
+                        else -> stringResource(Res.string.device_parity_cmota_ready)
+                    })
                     LinearProgressIndicator(progress = percent / 100f, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
                     Text("$percent%", style = COUITheme.textStyles.bodyS)
                     if (meter.text("installedVersion").isNotBlank()) BasicComponent(title = stringResource(Res.string.device_wiring_software), summary = meter.text("installedVersion"))
@@ -211,4 +282,3 @@ internal fun AndroidDeviceOtaPushPage(onBack: () -> Unit, onOpen: (String) -> Un
         }
     }
 }
-

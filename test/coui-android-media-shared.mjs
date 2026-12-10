@@ -11,7 +11,8 @@ const names = ['AndroidMediaPages.kt', 'AndroidMediaData.kt', 'AndroidMediaWallp
 const pages = Object.fromEntries(await Promise.all(names.map(async name => [name, await readFile(new URL(name, ui), 'utf8')])));
 const strings = xml => new Map([...xml.matchAll(/<string\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/string>/g)].map(([, key, value]) => [key, value]));
 const resources = async folder => {
-  const xml = await readFile(new URL('composeResources/' + folder + '/strings_media_parity.xml', shared), 'utf8');
+  const files = ['strings_media_parity.xml', 'strings_media_host.xml', 'strings_media_acceptance.xml', 'strings_mall.xml'];
+  const xml = (await Promise.all(files.map(name => readFile(new URL('composeResources/' + folder + '/' + name, shared), 'utf8')))).join('\n');
   const keys = [...xml.matchAll(/<string\s+name="([^"]+)"/g)].map(([, key]) => key);
   assert.equal(new Set(keys).size, keys.length, 'Duplicate media resource in ' + folder);
   assert.doesNotMatch(xml, /&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/, 'Unescaped XML entity');
@@ -20,7 +21,7 @@ const resources = async folder => {
 const [en, zh] = await Promise.all(['values', 'values-zh'].map(resources));
 const custom = new Set(['action_unavailable', 'file_unavailable', 'audio_unavailable', 'transport_unavailable',
   'cast_unavailable', 'cloud_unavailable', 'store_unavailable', 'market_unavailable', 'mall_unavailable',
-  'draft_note', 'no_verified_records', 'connection_unknown', 'model_preview', 'model_platform', 'clip_no_source']);
+  'draft_note', 'no_verified_records', 'connection_unknown', 'model_preview', 'model_platform', 'clip_no_source', 'cwp_crop_zoom', 'cwp_crop_horizontal', 'cwp_crop_vertical']);
 
 test('media pages resolve all controls through equal bilingual resource keys', () => {
   assert.deepEqual([...en.keys()].sort(), [...zh.keys()].sort());
@@ -35,7 +36,9 @@ test('media resource content is copied verbatim from original Android locales', 
     const directory = new URL('res/' + folder + '/', android);
     const originals = new Map((await Promise.all((await readdir(directory)).filter(name => name.endsWith('.xml')).map(async name =>
       [...strings(await readFile(new URL(name, directory), 'utf8'))]))).flat());
-    for (const [key, text] of transplanted) {
+    // Verbatim parity applies to transplanted Android keys; added host/mall copy is covered by bilingual key resolution.
+    const parity = strings(await readFile(new URL('composeResources/' + (folder === 'values' ? 'values-zh' : 'values') + '/strings_media_parity.xml', shared), 'utf8'));
+    for (const [key, text] of parity) {
       const original = key.slice('media_'.length);
       if (custom.has(original)) continue;
       assert.equal(text, originals.get(original), key + ' must retain Android resource content');
@@ -78,21 +81,26 @@ test('wallpaper and mall retain original floating capsules and transfer hierarch
   const visual = pages['AndroidMediaVisual.kt'];
   const mall = pages['AndroidMediaMall.kt'];
   for (const source of [visual, mall]) {
-    assert.ok(source.includes('AndroidMediaFloatingPage('));
-    assert.ok(source.includes('FloatingEditToolbar(visible = true, materialEffect = true)'));
+    assert.match(source, /(?:AndroidMediaFloatingPage|CouiPageScaffold)\(/);
+    assert.match(source, /FloatingEditToolbar\(visible\s*=\s*true,\s*materialEffect\s*=\s*true\)/);
     assert.doesNotMatch(source, /bottomBar\s*=/);
-    assert.doesNotMatch(source, /FloatingEditToolbar\([^]*?\)\s*\{\s*Row\(/);
+    assert.doesNotMatch(source, /FloatingEditToolbar\([^)]*\)\s*\{\s*Row\(/);
   }
   const transfer = visual.slice(visual.indexOf('internal fun AndroidMediaWallpaperExperimentalPage'), visual.indexOf('internal fun AndroidMediaHomeWallpaperPage'));
   const ordered = ['media_cwp_canvas', 'item("main")', 'item("speed")', 'item("align_speed")', 'media_cwt_step_prepare', 'media_cwt_step_connect', 'media_cwt_step_send', 'media_cwt_log_empty'];
   let previous = -1;
   for (const token of ordered) { const next = transfer.indexOf(token); assert.ok(next > previous, token + ' must keep original Android order'); previous = next; }
-  for (const token of ['media_cwt_auto', 'media_cwt_manual', 'media_cwt_ssid', 'media_cwt_password', 'media_cwt_wifi_settings', 'media_cwt_connect_now']) assert.ok(transfer.includes(token), token);
-  assert.ok(visual.includes('val home = androidMediaVehicleHome(state)'));
+  const connection = visual.slice(visual.indexOf('internal fun AndroidMediaWallpaperConnection'), visual.indexOf('internal fun AndroidMediaWallpaperExperimentalPage'));
+  assert.match(transfer, /AndroidMediaWallpaperConnection\(/);
+  for (const token of ['media_cwt_auto', 'media_cwt_manual', 'media_cwt_ssid', 'media_cwt_password', 'media_cwt_wifi_settings', 'media_cwt_connect_now']) assert.ok(connection.includes(token), token);
+  assert.match(transfer, /preparation.complete\(preparedRevision,spec\)/);
+  assert.match(transfer, /stillPrepared=\{ preparation.current\(held\) \}/);
+  assert.match(visual, /androidMediaVehicleHome\(state\)/);
   assert.ok(!visual.includes('state.obj("home")'));
-  assert.ok(visual.includes('HomeOriginalVehicleArtwork(contentDescription = stringResource(Res.string.media_model_preview))'));
-  assert.ok(visual.includes('officialModel.isNotBlank() -> Res.string.media_vm_support'));
-  assert.ok(visual.includes('modelRaw.isNotBlank() -> Res.string.media_vm_missing_bad_url'));
+  assert.match(visual, /session\.host\.VehicleArtworkPreview\(session\.identity,/,  'The model screen invokes the real platform artwork renderer');
+  assert.match(mall, /DisposableEffect\(session\) \{ onDispose \{ session.close\(\) \} \}/);
+  assert.match(visual, /officialModel.isNotBlank\(\)\s*->\s*Res.string.media_vm_support/);
+  assert.match(visual, /modelRaw.isNotBlank\(\)\s*->\s*Res.string.media_vm_missing_bad_url/);
   assert.ok(pages['AndroidMediaPages.kt'].includes('negative = DialogButtonBarAction(stringResource(Res.string.media_cm_cancel))'));
 });
 

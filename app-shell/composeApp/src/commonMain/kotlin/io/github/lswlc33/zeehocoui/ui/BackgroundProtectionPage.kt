@@ -1,0 +1,383 @@
+package io.github.lswlc33.zeehocoui.ui
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort
+import io.github.lswlc33.zeehocoui.platform.SystemHostIdentity
+import io.github.lswlc33.zeehocoui.resources.*
+import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.preference.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
+
+/** The page reads facts only; every permission, service and ROOT action remains a user action. */
+@Composable
+internal fun BackgroundProtectionPage(
+    state: AppState,
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val feedback = rememberAndroidSystemFeedback()
+    val port = LocalSystemHostPort.current
+    val identity = SystemHostIdentity.capture(state)
+    val scope = rememberCoroutineScope()
+    val session = remember(port, identity, scope, feedback.snackbar) {
+        AndroidSystemSession(port, identity, "background", scope, feedback.snackbar)
+    }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    var readFailed by remember(session) { mutableStateOf(false) }
+    var reading by remember(session) { mutableStateOf(false) }
+    // Reuses the session identity/generation checks and post-action readback, without the shared
+    // unconditional poll. Losing focus or leaving this page cancels this read-only loop.
+    LaunchedEffect(session, focused) {
+        if (!focused) return@LaunchedEffect
+        while (isActive) {
+            if (!session.busy && !reading) {
+                try { session.load(); readFailed = false }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { readFailed = true }
+            }
+            delay(3_000)
+        }
+    }
+    val data = session.data
+    val facts = remember(data) { backgroundProtectionFacts(data) }
+    var confirmation by remember(session) { mutableStateOf("") }
+    var recentsHelp by remember(session) { mutableStateOf(false) }
+    var advanced by remember { mutableStateOf(false) }
+    val ready = session.loaded && !session.busy && !readFailed && focused
+    val checkStatus: () -> Unit = {
+        if (!session.busy && !reading && focused) scope.launch {
+            reading = true
+            try { session.load(); readFailed = false }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { readFailed = true }
+            finally { reading = false }
+        }
+        Unit
+    }
+    CouiPage(
+        title = stringResource(Res.string.bg_feedback_title),
+        modifier = modifier,
+        onBack = onBack,
+        snackbarHostState = feedback.snackbar,
+        refreshing = reading,
+        onRefresh = checkStatus,
+        overlays = {
+            CouiOverlayDialog(
+                show = recentsHelp,
+                title = stringResource(Res.string.bg_feedback_recents),
+                summary = stringResource(Res.string.asp_cbg_recents_body),
+                onDismissRequest = { recentsHelp = false },
+            ) {
+                DialogButtonBar(negative = null, positive = DialogButtonBarAction(
+                    stringResource(Res.string.asp_cs_confirm),
+                ) { recentsHelp = false })
+            }
+            CouiOverlayDialog(
+                show = confirmation.isNotEmpty(),
+                title = stringResource(when (confirmation) {
+                    "root.request" -> Res.string.asp_crp_confirm
+                    "overlay.set" -> Res.string.bg_feedback_overlay
+                    else -> Res.string.bg_feedback_restart_confirm
+                }),
+                summary = stringResource(when (confirmation) {
+                    "root.request" -> Res.string.asp_crp_confirm_body
+                    "overlay.set" -> Res.string.asp_cbg_overlay_hint
+                    else -> Res.string.bg_feedback_restart_body
+                }),
+                onDismissRequest = { confirmation = "" },
+            ) {
+                DialogButtonBar(
+                    negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { confirmation = "" },
+                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) {
+                        val action = confirmation
+                        confirmation = ""
+                        if (action.isNotEmpty() && ready) session.run(action, systemArgs("enabled" to JsonPrimitive(true)))
+                    },
+                )
+            }
+        },
+    ) {
+        item("background_current") {
+            PreferenceCategory(title = stringResource(Res.string.bg_feedback_current))
+            AndroidSystemCard {
+                item {
+                    BasicComponent(
+                        title = stringResource(when {
+                            readFailed -> Res.string.bg_feedback_read_failed
+                            !session.loaded -> Res.string.bg_feedback_loading
+                            else -> backgroundSyncTitle(facts.syncState)
+                        }),
+                        summary = when {
+                            readFailed -> stringResource(Res.string.bg_feedback_read_failed_detail,
+                                systemTime(facts.observedAt ?: 0))
+                            !session.loaded -> null
+                            else -> backgroundSyncDetail(facts)
+                        },
+                    )
+                }
+                item {
+                    BackgroundFactRow(
+                        Res.string.bg_feedback_last_success,
+                        backgroundElapsed(facts.lastSuccess, facts.observedAt),
+                        Res.string.bg_feedback_last_success_purpose,
+                    )
+                }
+                if (facts.needsAccount) item {
+                    BackgroundActionRow(
+                        Res.string.bg_feedback_accounts,
+                        if ((facts.authenticationRequired ?: 0) > 0) stringResource(Res.string.bg_feedback_auth_required, facts.authenticationRequired!!.toInt())
+                        else stringResource(Res.string.bg_feedback_needs_account),
+                        Res.string.bg_feedback_accounts_purpose, Res.string.bg_feedback_open_accounts, ready,
+                    ) { onOpen("account_management") }
+                }
+                if ((facts.retrying ?: 0) > 0) item {
+                    BackgroundActionRow(
+                        Res.string.bg_feedback_retry,
+                        stringResource(Res.string.bg_feedback_retry_count, facts.retrying!!.toInt()),
+                        Res.string.bg_feedback_retry_purpose, Res.string.bg_feedback_check, ready,
+                        checkStatus,
+                    )
+                }
+                item { BasicComponent(title = stringResource(Res.string.bg_feedback_check), enabled = !reading && !session.busy && focused, onClick = checkStatus) }
+            }
+        }
+        item("background_daily") {
+            PreferenceCategory(title = stringResource(Res.string.bg_feedback_daily))
+            AndroidSystemCard {
+                item {
+                    SwitchPreference(
+                        title = backgroundTitle(Res.string.bg_feedback_sync_switch,
+                            backgroundBoolean(facts.enabled, Res.string.bg_feedback_enabled, Res.string.bg_feedback_disabled)),
+                        summary = stringResource(Res.string.bg_feedback_sync_purpose),
+                        checked = facts.enabled == true,
+                        enabled = ready && facts.enabled != null,
+                        onCheckedChange = {
+                            if (it) confirmation = "background.set"
+                            else session.run("background.set", systemArgs("enabled" to JsonPrimitive(false)))
+                        },
+                    )
+                }
+                if (facts.enabled == true || facts.scheduled == true) item {
+                    BackgroundFactRow(Res.string.bg_feedback_plan,
+                        backgroundBoolean(facts.scheduled, Res.string.bg_feedback_scheduled, Res.string.bg_feedback_not_scheduled),
+                        Res.string.bg_feedback_plan_purpose)
+                }
+                if (facts.canRetryService) item {
+                    BasicComponent(title = stringResource(Res.string.bg_feedback_restart),
+                        summary = stringResource(Res.string.bg_feedback_restart_purpose), enabled = ready,
+                        onClick = { confirmation = "background.set" })
+                }
+                if (facts.syncState == BackgroundSyncState.DisabledServiceRunning) item {
+                    BasicComponent(title = stringResource(Res.string.bg_feedback_stop),
+                        summary = stringResource(Res.string.bg_feedback_stop_purpose), enabled = ready,
+                        onClick = { session.run("background.set", systemArgs("enabled" to JsonPrimitive(false))) })
+                }
+            }
+        }
+        if (facts.showSystemItems) item("background_system") {
+            PreferenceCategory(title = stringResource(Res.string.bg_feedback_system))
+            AndroidSystemCard {
+                if (facts.showBattery) item {
+                    BackgroundActionRow(Res.string.bg_feedback_battery,
+                        backgroundBoolean(facts.batteryIgnoring, Res.string.bg_feedback_allowed, Res.string.bg_feedback_battery_restricted),
+                        Res.string.bg_feedback_battery_purpose, Res.string.bg_feedback_open_battery, ready,
+                    ) { session.run("settings.battery") }
+                }
+                if (facts.showNotifications) item {
+                    val status = when {
+                        facts.notificationsAllowed == false -> Res.string.bg_feedback_notification_blocked
+                        facts.serviceNotificationsAllowed == false -> Res.string.bg_feedback_channel_blocked
+                        else -> Res.string.bg_feedback_unknown
+                    }
+                    BackgroundActionRow(Res.string.bg_feedback_notifications, stringResource(status),
+                        Res.string.bg_feedback_notifications_purpose, Res.string.bg_feedback_open_notifications, ready,
+                    ) { session.run("settings.notifications") }
+                }
+                if (facts.showOverlay) item {
+                    SwitchPreference(
+                        title = backgroundTitle(Res.string.bg_feedback_overlay, backgroundOverlayState(facts)),
+                        summary = stringResource(Res.string.bg_feedback_overlay_purpose),
+                        checked = facts.overlayEnabled == true, enabled = ready && facts.overlayEnabled != null,
+                        onCheckedChange = {
+                            if (it) confirmation = "overlay.set"
+                            else session.run("overlay.set", systemArgs("enabled" to JsonPrimitive(false)))
+                        },
+                    )
+                }
+                if (facts.overlayEnabled == true && facts.overlayGranted != true) item {
+                    BackgroundActionRow(Res.string.bg_feedback_overlay_permission,
+                        backgroundBoolean(facts.overlayGranted, Res.string.bg_feedback_allowed, Res.string.bg_feedback_not_allowed),
+                        Res.string.bg_feedback_overlay_permission_purpose, Res.string.bg_feedback_open_overlay, ready,
+                    ) { session.run("settings.overlay") }
+                }
+                if (facts.overlayEnabled == true && facts.overlayGranted == true && facts.enabled == true && facts.overlayAttached == false) item {
+                    BasicComponent(title = stringResource(Res.string.bg_feedback_overlay_retry),
+                        summary = stringResource(Res.string.bg_feedback_overlay_retry_purpose), enabled = ready,
+                        onClick = { session.run("background.refresh") })
+                }
+                if (facts.showSystemHelp) {
+                    item {
+                        BackgroundActionRow(Res.string.bg_feedback_system_help, stringResource(Res.string.bg_feedback_unknown),
+                            Res.string.bg_feedback_system_help_purpose, Res.string.bg_feedback_open_autostart, ready,
+                        ) { session.run("settings.autostart") }
+                    }
+                    item {
+                        BackgroundActionRow(Res.string.bg_feedback_recents, stringResource(Res.string.bg_feedback_unknown),
+                            Res.string.bg_feedback_recents_purpose, Res.string.bg_feedback_recents_action, ready,
+                        ) { recentsHelp = true }
+                    }
+                }
+            }
+        }
+        item("background_advanced") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                CardListGroup {
+                    item {
+                        BasicComponent(
+                            title = backgroundTitle(Res.string.bg_feedback_root, backgroundRootSummary(facts.rootSummary)),
+                            summary = stringResource(Res.string.bg_feedback_purpose_action,
+                                stringResource(Res.string.bg_feedback_root_purpose),
+                                stringResource(if (advanced) Res.string.bg_feedback_collapse else Res.string.bg_feedback_expand)),
+                            onClick = { advanced = !advanced },
+                        )
+                    }
+                }
+                ExpandableGroupContent(expanded = advanced) {
+                    if (advanced) CardListGroup {
+                        item {
+                            BackgroundActionRow(Res.string.bg_feedback_root_permission,
+                                backgroundBoolean(facts.rootGranted, Res.string.bg_feedback_allowed, Res.string.bg_feedback_root_not_granted),
+                                Res.string.bg_feedback_root_permission_purpose, Res.string.bg_feedback_root_request, ready,
+                            ) { confirmation = "root.request" }
+                        }
+                        item {
+                            BackgroundFactRow(Res.string.bg_feedback_supervisor,
+                                backgroundBoolean(facts.supervisorConnected, Res.string.bg_feedback_connected, Res.string.bg_feedback_not_connected),
+                                Res.string.bg_feedback_supervisor_purpose)
+                        }
+                        item { BackgroundFactRow(Res.string.bg_feedback_watch, backgroundWatchState(facts), Res.string.bg_feedback_watch_purpose) }
+                        item {
+                            BackgroundFactRow(Res.string.bg_feedback_heartbeat,
+                                backgroundElapsed(facts.heartbeat, facts.observedAt), Res.string.bg_feedback_heartbeat_purpose)
+                        }
+                        item { BasicComponent(title = stringResource(Res.string.bg_feedback_check), enabled = ready, onClick = checkStatus) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundFactRow(title: StringResource, status: String, purpose: StringResource) {
+    BasicComponent(title = backgroundTitle(title, status), summary = stringResource(purpose))
+}
+
+@Composable
+private fun BackgroundActionRow(
+    title: StringResource,
+    status: String,
+    purpose: StringResource,
+    action: StringResource,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    BasicComponent(title = backgroundTitle(title, status), enabled = enabled, onClick = onClick,
+        summary = stringResource(Res.string.bg_feedback_purpose_action, stringResource(purpose), stringResource(action)))
+}
+
+@Composable
+private fun backgroundTitle(title: StringResource, status: String): String =
+    stringResource(Res.string.bg_feedback_title_state, stringResource(title), status)
+
+@Composable
+private fun backgroundBoolean(value: Boolean?, yes: StringResource, no: StringResource): String =
+    stringResource(when (value) { true -> yes; false -> no; null -> Res.string.bg_feedback_unknown })
+
+private fun backgroundSyncTitle(state: BackgroundSyncState): StringResource = when (state) {
+    BackgroundSyncState.Unknown -> Res.string.bg_feedback_unknown
+    BackgroundSyncState.Disabled -> Res.string.bg_feedback_off
+    BackgroundSyncState.DisabledServiceRunning -> Res.string.bg_feedback_off_running
+    BackgroundSyncState.NeedsAccount -> Res.string.bg_feedback_needs_account
+    BackgroundSyncState.EnabledServiceRunning -> Res.string.bg_feedback_on_running
+    BackgroundSyncState.EnabledServiceStopped -> Res.string.bg_feedback_on_stopped
+}
+
+@Composable
+private fun backgroundSyncDetail(facts: BackgroundProtectionFacts): String = stringResource(when (facts.syncState) {
+    BackgroundSyncState.Disabled -> Res.string.bg_feedback_off_detail
+    BackgroundSyncState.DisabledServiceRunning -> Res.string.bg_feedback_off_running_detail
+    BackgroundSyncState.NeedsAccount -> Res.string.bg_feedback_needs_account_detail
+    BackgroundSyncState.EnabledServiceRunning -> when (facts.foreground) {
+        true -> Res.string.bg_feedback_service_foreground
+        false -> Res.string.bg_feedback_service_background
+        null -> Res.string.bg_feedback_service_unknown
+    }
+    BackgroundSyncState.EnabledServiceStopped -> Res.string.bg_feedback_on_stopped_detail
+    BackgroundSyncState.Unknown -> Res.string.bg_feedback_unknown
+})
+
+@Composable
+private fun backgroundOverlayState(facts: BackgroundProtectionFacts): String = stringResource(when {
+    facts.overlayEnabled == null -> Res.string.bg_feedback_unknown
+    facts.overlayEnabled == false -> Res.string.bg_feedback_overlay_off
+    facts.enabled == false -> Res.string.bg_feedback_overlay_paused
+    facts.overlayGranted == false -> Res.string.bg_feedback_overlay_wait_permission
+    facts.configured == false -> Res.string.bg_feedback_overlay_unconfigured
+    facts.overlayState == "failed" -> Res.string.bg_feedback_overlay_failed
+    facts.overlayAttached == true -> Res.string.bg_feedback_overlay_attached
+    facts.overlayAttached == false -> Res.string.bg_feedback_overlay_detached
+    else -> Res.string.bg_feedback_unknown
+})
+
+@Composable
+private fun backgroundRootSummary(state: BackgroundRootState): String = stringResource(when (state) {
+    BackgroundRootState.Unknown -> Res.string.bg_feedback_unknown
+    BackgroundRootState.Checking -> Res.string.bg_feedback_root_checking
+    BackgroundRootState.NotGranted -> Res.string.bg_feedback_root_not_granted
+    BackgroundRootState.Disconnected -> Res.string.bg_feedback_root_disconnected
+    BackgroundRootState.CoolingDown -> Res.string.bg_feedback_root_cooldown
+    BackgroundRootState.Watching -> Res.string.bg_feedback_root_watching
+    BackgroundRootState.Paused -> Res.string.bg_feedback_root_paused
+})
+
+@Composable
+private fun backgroundWatchState(facts: BackgroundProtectionFacts): String = stringResource(when {
+    facts.rootCoolingDown == true -> Res.string.bg_feedback_watch_cooldown
+    facts.rootWatching == true -> Res.string.bg_feedback_watch_active
+    facts.rootReason == "background_disabled" -> Res.string.bg_feedback_watch_background_off
+    facts.rootReason == "unconfigured" -> Res.string.bg_feedback_watch_unconfigured
+    facts.rootReason == "legacy_module" -> Res.string.bg_feedback_watch_legacy
+    facts.rootState == "failed" -> Res.string.bg_feedback_watch_failed
+    facts.rootWatching == false -> Res.string.bg_feedback_watch_paused
+    else -> Res.string.bg_feedback_unknown
+})
+
+@Composable
+private fun backgroundElapsed(at: Long?, observedAt: Long?): String {
+    if (at == null) return stringResource(Res.string.bg_feedback_unknown)
+    if (at == 0L) return stringResource(Res.string.bg_feedback_none_recorded)
+    if (observedAt == null || observedAt < at) return stringResource(Res.string.bg_feedback_time_unverified)
+    val minutes = (observedAt - at) / 60_000
+    return when {
+        minutes < 1 -> stringResource(Res.string.bg_feedback_just_now)
+        minutes < 60 -> stringResource(Res.string.bg_feedback_minutes_ago, minutes.toInt())
+        minutes < 1_440 -> stringResource(Res.string.bg_feedback_hours_ago, (minutes / 60).toInt())
+        else -> stringResource(Res.string.bg_feedback_days_ago, (minutes / 1_440).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+    }
+}

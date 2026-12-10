@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehowebnext
 
+import androidx.compose.runtime.*
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.AtomicFile
@@ -45,6 +46,48 @@ public class AndroidSystemHostPort(
     private val archiveBridge: AndroidSystemArchiveBridge,
 ) : SystemHostPort, AutoCloseable {
     private val app = activity.applicationContext
+    private val uiPreferences = app.getSharedPreferences("coui_ui", 0)
+    private val messagePreferences = app.getSharedPreferences("coui_message_reads", 0)
+
+    @Composable
+    private fun <T> preference(prefs: SharedPreferences, key: String, read: () -> T): T {
+        var value by remember(prefs, key) { mutableStateOf(read()) }
+        DisposableEffect(prefs, key) {
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+                if (changed == null || changed == key) value = read()
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            value = read()
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+        return value
+    }
+
+    @Composable
+    override fun aggregateVehicles(): Boolean = preference(uiPreferences, "acc_mode") {
+        uiPreferences.getString("acc_mode", "separate") == "aggregate"
+    }
+
+    override suspend fun saveAggregateVehicles(identity: SystemHostIdentity, aggregate: Boolean): Boolean = withContext(Dispatchers.IO) {
+        check(identity)
+        uiPreferences.edit().putString("acc_mode", if (aggregate) "aggregate" else "separate").commit().also { check(identity) }
+    }
+
+    @Composable
+    override fun messageReadIds(identity: SystemHostIdentity): Set<String> {
+        if (!current(identity)) return emptySet()
+        val key = repository.state.value.account?.userid?.takeIf(String::isNotBlank) ?: return emptySet()
+        return preference(messagePreferences, key) { messagePreferences.getStringSet(key, emptySet())?.toSet().orEmpty() }
+    }
+
+    override fun markMessagesRead(identity: SystemHostIdentity, ids: Set<String>) {
+        if (!current(identity)) return
+        val key = repository.state.value.account?.userid?.takeIf(String::isNotBlank) ?: return
+        val accepted = ids.filter { it.isNotBlank() && it.length <= 256 }
+        if (accepted.isEmpty()) return
+        val next = (messagePreferences.getStringSet(key, emptySet()).orEmpty() + accepted).toList().takeLast(1024).toSet()
+        messagePreferences.edit().putStringSet(key, next).apply()
+    }
     override val capabilities: Set<String> = setOf(
         "background", "notifications", "notification_history", "widgets", "logs", "cache", "automation",
         "tasks", "tasks_native", "capture", "capture_manual", "messages", "services", "recovery",
@@ -100,6 +143,10 @@ public class AndroidSystemHostPort(
                 val summary = MonitorSummary.read(app)
                 json(JSONObject().put("background", NativeStore.backgroundEnabled(app))
                     .put("running", MonitorService.isRunning()).put("foreground", MonitorService.isForeground())
+                    .put("configured", NativeStore.monitorConfigured(app))
+                    .put("notificationsAllowed", Notify.allowed(app))
+                    .put("serviceNotificationsAllowed", Notify.allowed(app, Notify.CH_SERVICE))
+                    .put("observedAt", System.currentTimeMillis())
                     .put("scheduled", MonitorScheduler.isScheduled(app)).put("overlay", overlay.enabled)
                     .put("overlayGranted", overlay.granted).put("overlayAttached", overlay.attached)
                     .put("overlayState", overlay.state).put("root", JSONObject(RootSupervisor.status(app)))
@@ -115,7 +162,8 @@ public class AndroidSystemHostPort(
             }
             "notifications" -> json(JSONObject().put("allowed", Notify.allowed(app)).put("groups",
                 JSONObject().also { groups -> NativeStore.notifyGroupIds().forEach { groups.put(it, NativeStore.notifyOn(app, it)) } }))
-            "notification_history" -> json(JSONObject().put("rows", JSONArray(NotifyLog.read(app))))
+            "notification_history" -> json(JSONObject().put("rows", JSONArray(NotifyLog.readForHistory(app,
+                *repository.state.value.accounts.map { it.token }.toTypedArray()))))
             "widgets" -> synchronized(NativeStore.LOCK) {
                 val rows = JSONArray()
                 (listOf(0) + NativeStore.widgetIds(app).toList()).forEach { id ->
@@ -384,7 +432,12 @@ public class AndroidSystemHostPort(
                     val captured = repository.captureFeatureIdentity()
                     repository.applyExternalSnapshot(captured) { before ->
                         // Store transaction owns categories, canonical/native authority and rollback.
-                        val next = withContext(Dispatchers.IO) { archiveBridge.arm(backup.plan, before) }
+                        val next = withContext(Dispatchers.IO) {
+                            // Finish first-run legacy/source reconciliation before the archive bridge is armed.
+                            // transaction() loads its before-image again; that load must not consume this import.
+                            secureStore.read()
+                            archiveBridge.arm(backup.plan, before)
+                        }
                         try { AppSnapshotCodec.decode(secureStore.transaction(AppSnapshotCodec.encode(next))) }
                         finally { archiveBridge.disarm() }
                     }
@@ -489,11 +542,21 @@ public class AndroidSystemHostPort(
             if (!current(identity) || !NativeStore.sameAccount(app, captured) || !NativeStore.sameVehicle(app, captured)) {
                 reply.discard("stale_identity"); error("SYSTEM_STALE_IDENTITY")
             }
-            return JSONObject().put("ok", reply.ok).put("data", reply.data ?: JSONObject.NULL)
+            return JSONObject().put("ok", reply.ok && !reply.auth).put("auth", reply.auth).put("data", reply.data ?: JSONObject.NULL)
         }
-        return json(JSONObject().put("count", call { api.signinCount() }).put("tasks", call { api.integralTasks(captured.uid) })
-            .put("integral", call { api.integralTotal(captured.uid) })
-            .put("claimed", NativeStore.prizeOn(app, captured.accountId, AutoTaskRunner.beijingDay(System.currentTimeMillis()))))
+        val count = call { api.signinCount() }
+        val tasks = call { api.integralTasks(captured.uid) }
+        val integral = call { api.integralTotal(captured.uid) }
+        val day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+        val sign = count.optJSONObject("data").takeIf { count.optBoolean("ok") }
+        val days = ApiClient.nonNegativeInt(sign, "count")
+        val status = ApiClient.nonNegativeInt(sign, "signStatus").takeIf { it in 0..9 }
+        val remaining = if (days > 0 && days % 30 != 0) 30 - days % 30 else 30
+        val estimate = if (days >= 0 && status != null) day.plusDays((remaining - if (status == 1) 0 else 1).toLong()).toString() else ""
+        val claimed = NativeStore.prizeOn(app, captured.accountId, day.toString())
+        checkNative(identity, captured)
+        return json(JSONObject().put("count", count).put("tasks", tasks).put("integral", integral)
+            .put("claimed", claimed).put("blindExpectedDate", estimate).put("readAt", System.currentTimeMillis()))
     }
 
     private suspend fun taskAction(action: String, identity: SystemHostIdentity, args: JsonObject): JsonObject {
@@ -716,10 +779,18 @@ public class AndroidSystemArchiveBridge(context: Context, private val delegate: 
 
     override fun commit(transactionId: String, nextSnapshot: String) = synchronized(lock) {
         val journal = readJournal(transactionId)
-        delegate.commit(transactionId, nextSnapshot)
+        // The shared snapshot already passed durable readback. Canonical validation must precede
+        // native projection, whose readback consults the recovery gate.
+        io.github.lswlc33.zeehocoui.data.publishAndroidRecovery(
+            recoveryRequired = journal != null,
+            restoreBeforePublication = {},
+            validateCanonicalAndReopen = { CouiAccountRetention.completeRecovery(app) },
+            reblock = { CouiAccountRetention.beginRecovery(app) },
+        ) {
+            delegate.commit(transactionId, nextSnapshot)
+            if (journal != null) atomicText(File(stage, "committed"), transactionId)
+        }
         if (journal != null) {
-            atomicText(File(stage, "committed"), transactionId)
-            CouiAccountRetention.completeRecovery(app)
             // Once committed, cleanup failure must not turn successful imports into a replay.
             runCatching { deleteStage() }
         }
@@ -727,35 +798,43 @@ public class AndroidSystemArchiveBridge(context: Context, private val delegate: 
 
     override fun rollback(transactionId: String, previousSnapshot: String?) = synchronized(lock) {
         val journal = readJournal(transactionId)
-        if (journal != null) {
-            CouiAccountRetention.beginRecovery(app)
-            BatteryHistory.migrationLocked { ChargeLog.migrationLocked { RideStore.migrationLocked {
-                // Recover an interrupted inner category transaction first, then restore the outer baseline.
-                CouiMigrationStore.recover(app)
-                val files = journal.getJSONArray("files")
-                for (i in 0 until files.length()) {
-                    val row = files.getJSONObject(i); val target = target(row.getString("path"))
-                    if (row.getBoolean("present")) {
-                        val copy = File(stage, "before-" + i)
-                        check(copy.isFile && FullMigrationArchive.sha(copy) == row.getString("sha")) { "SYSTEM_ARCHIVE_RECOVERY_REQUIRED" }
-                        copyAtomic(target, copy)
-                    } else {
-                        Files.deleteIfExists(target.toPath())
-                        Files.deleteIfExists(File(target.path + ".bak").toPath())
-                        Files.deleteIfExists(File(target.path + ".new").toPath())
-                    }
+        io.github.lswlc33.zeehocoui.data.publishAndroidRecovery(
+            recoveryRequired = journal != null,
+            restoreBeforePublication = {
+                if (journal != null) {
+                    CouiAccountRetention.beginRecovery(app)
+                    BatteryHistory.migrationLocked { ChargeLog.migrationLocked { RideStore.migrationLocked {
+                        // Recover the interrupted inner transaction, then restore the complete outer baseline.
+                        CouiMigrationStore.recover(app)
+                        CouiAccountRetention.beginRecovery(app)
+                        val files = journal.getJSONArray("files")
+                        for (i in 0 until files.length()) {
+                            val row = files.getJSONObject(i); val target = target(row.getString("path"))
+                            if (row.getBoolean("present")) {
+                                val copy = File(stage, "before-" + i)
+                                check(copy.isFile && FullMigrationArchive.sha(copy) == row.getString("sha")) { "SYSTEM_ARCHIVE_RECOVERY_REQUIRED" }
+                                copyAtomic(target, copy)
+                            } else {
+                                Files.deleteIfExists(target.toPath())
+                                Files.deleteIfExists(File(target.path + ".bak").toPath())
+                                Files.deleteIfExists(File(target.path + ".new").toPath())
+                            }
+                        }
+                        val before = journal.getJSONObject("panel")
+                        val now = JSONObject(PanelStore.all(app))
+                        val removes = JSONArray(now.keys().asSequence().filter { !before.has(it) }.toList())
+                        check(PanelStore.commit(app, JSONObject().put("puts", before).put("removes", removes).toString()))
+                        val prefs = journal.getJSONObject("prefs")
+                        for (name in prefsNames) restorePreferences(app.getSharedPreferences(name, 0), prefs.getJSONObject(name))
+                    } } }
                 }
-                val before = journal.getJSONObject("panel")
-                val now = JSONObject(PanelStore.all(app))
-                val removes = JSONArray(now.keys().asSequence().filter { !before.has(it) }.toList())
-                check(PanelStore.commit(app, JSONObject().put("puts", before).put("removes", removes).toString()))
-                val prefs = journal.getJSONObject("prefs")
-                for (name in prefsNames) restorePreferences(app.getSharedPreferences(name, 0), prefs.getJSONObject(name))
-            } } }
+            },
+            validateCanonicalAndReopen = { CouiAccountRetention.completeRecovery(app) },
+            reblock = { CouiAccountRetention.beginRecovery(app) },
+        ) {
+            delegate.rollback(transactionId, previousSnapshot)
+            if (stage.exists()) deleteStage()
         }
-        delegate.rollback(transactionId, previousSnapshot)
-        if (journal != null) CouiAccountRetention.completeRecovery(app)
-        if (stage.exists()) deleteStage()
     }
 
     private fun readJournal(id: String): JSONObject? {

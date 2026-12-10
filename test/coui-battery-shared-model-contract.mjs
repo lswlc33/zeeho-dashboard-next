@@ -59,8 +59,14 @@ const readoutFixture = readFileSync(new URL('../app-shell/composeApp/src/commonT
   .replace('import kotlin.test.Test\n', '').replaceAll('@Test\n', '');
 const port = fileURLToPath(new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/BatteryHistoryPort.kt', import.meta.url));
 const runner = compileKotlinOffline({
-  sources: [source, port, readout],
+  sources: [source, port, readout, ...['data/AppModels.kt', 'data/AppFeatureModels.kt', 'ui/HistoryHostPort.kt'].map(file =>
+    fileURLToPath(new URL('../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/' + file, import.meta.url)))],
   generated: {
+    // Unrelated Compose registration and range-preference types are the platform boundary.
+    // AppState, HistoryHostReadout, historyIdentity and the snapshot projection compile unchanged.
+    'ComposeBoundary.kt': 'package androidx.compose.runtime\n@Target(AnnotationTarget.FUNCTION, AnnotationTarget.TYPE) annotation class Composable\nclass ProvidableCompositionLocal<T>(val factory: () -> T)\nfun <T> staticCompositionLocalOf(factory: () -> T) = ProvidableCompositionLocal(factory)',
+    'ModifierBoundary.kt': 'package androidx.compose.ui\ninterface Modifier { companion object : Modifier }',
+    'RangeBoundary.kt': 'package io.github.lswlc33.zeehocoui.ui\nclass BatteryRangeReadout\nclass BatteryRangePreferences',
     'BatteryAnalysisContractTest.kt': fixture,
     'BatteryHistoryReadoutTest.kt': readoutFixture,
     'BatteryAnalysisContractMain.kt': `package io.github.lswlc33.zeehoshared

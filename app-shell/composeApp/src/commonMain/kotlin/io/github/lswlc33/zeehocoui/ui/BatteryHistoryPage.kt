@@ -225,8 +225,19 @@ internal fun BatteryHeading(title: String, subtitle: String = "") {
 internal fun BatteryStat(label: String, value: String, unit: String = "", modifier: Modifier = Modifier, tooltip: String? = null) {
     // Keep the caller's weight on the direct child of its row, including when a value is missing.
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-            maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                modifier = Modifier.weight(1f, false), maxLines = 1, softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (tooltip != null && value.isNotBlank() && value != "—") {
+                val info = rememberTooltipState()
+                val scope = rememberCoroutineScope()
+                TooltipBox(state = info, tooltip = { Tooltip(text = tooltip, mode = TooltipMode.Info) }, enableUserInput = false) {
+                    Icon(COUIIcons.Info, tooltip, Modifier.size(16.dp).clickable { scope.launch { info.show() } },
+                        tint = COUITheme.colorScheme.labelTertiary)
+                }
+            }
+        }
         if (value.isBlank() || value == "—") {
             io.github.lswlc33.zeehocoui.ui.MissingValueTooltip(
                 reason = tooltip ?: stringResource(Res.string.bsh_value_unavailable),

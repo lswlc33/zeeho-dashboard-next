@@ -109,6 +109,18 @@ public object AndroidLegacySnapshotCodec {
         return JsonObject(root + ("proofs" to JsonArray(proofs))).toString().also { snapshot(it) }
     }
 
+    /** Native JSON serializers may rewrite numeric spellings (48.0 -> 48) or lose opaque precision.
+     * Merge only native-owned metadata into the strict requested tree; never round-trip its fields through org.json. */
+    public fun enrichPreparedSnapshot(requested: String, retiredJson: String, proofsJson: String): String {
+        val candidate = withoutVerificationClaims(requested)
+        val root = snapshot(candidate)
+        val retired = StrictJson.parse(retiredJson, AppSnapshotCodec.MAX_BYTES) as? JsonArray ?: fail("RETENTION_FIELDS")
+        val proofs = StrictJson.parse(proofsJson, AppSnapshotCodec.MAX_BYTES) as? JsonArray ?: fail("RETENTION_FIELDS")
+        val prepared = JsonObject(root + mapOf("retired" to retired, "proofs" to proofs)).toString()
+        validatePrepared(candidate, prepared)
+        return prepared
+    }
+
     /** A participant may enrich retention metadata without changing the requested state or dropping content. */
     public fun validatePrepared(candidate: String, prepared: String) {
         val before = snapshot(candidate); val after = snapshot(prepared)
@@ -132,7 +144,11 @@ public object AndroidLegacySnapshotCodec {
                 JsonObject(before + row) else row
         }
         if (SOURCE_DIGEST_KEY in old && SOURCE_DIGEST_KEY in incoming && old[SOURCE_DIGEST_KEY] != incoming[SOURCE_DIGEST_KEY]) fail("LEGACY_DIGEST")
-        val result = JsonObject(old.filterKeys { it !in managed } + incoming + retention(old, incoming) + ("accounts" to JsonArray(accounts)))
+        // AppSnapshotCodec.encode omits this managed marker; keep it from the archive on ordinary writes.
+        val sourceDigestFallback = if (SOURCE_DIGEST_KEY in incoming) emptyMap<String, JsonElement>()
+            else old[SOURCE_DIGEST_KEY]?.let { mapOf(SOURCE_DIGEST_KEY to it) } ?: emptyMap()
+        val result = JsonObject(old.filterKeys { it !in managed } + incoming + retention(old, incoming) +
+            ("accounts" to JsonArray(accounts)) + sourceDigestFallback)
         snapshot(result.toString())
         return result.toString()
     }

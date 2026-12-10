@@ -90,7 +90,8 @@ internal fun SharedAndroidRoutePage(
     val currentOpen by rememberUpdatedState(onOpen)
     val settingsPort = remember(repository, scope) { repository.vehicleSettingsPort(scope) { currentOpen(it) } }
     val path = route.path
-    val root = path.substringBefore('/')
+    // Route parameters stay in the path for destination pages; dispatch by the root before either slash or query.
+    val root = path.substringBefore('/').substringBefore('?')
     if (!sharedAndroidDestinationAvailable(route, LocalAppHostCapabilities.current)) {
         SharedUnregisteredRoutePage(onBack)
         return
@@ -103,7 +104,7 @@ internal fun SharedAndroidRoutePage(
         root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen)
         root == "app_settings" ->
             AndroidSecondaryAppSettingsPage(repository, state, onBack, onOpen, onUnsupported = onUnsupported,
-                nativeEntries = { SharedNativeSettingsEntries(surfaces?.state?.value?.supported == true, openCarPlay != null, onOpen) })
+                nativeEntries = { openAfterDismiss -> SharedNativeSettingsEntries(surfaces?.state?.value?.supported == true, openCarPlay != null, openAfterDismiss) })
         root == "carplay" -> SettingsPage(repository, state, onBack, { onOpen("capabilities") },
             onWidgets = if (surfaces?.state?.value?.supported == true) ({ onOpen("system_surfaces") }) else null, openCarPlay = openCarPlay)
         root in setOf("appearance", "theme") -> AppearancePage(preferences, onThemeChange, onBack, onOpen = onOpen)

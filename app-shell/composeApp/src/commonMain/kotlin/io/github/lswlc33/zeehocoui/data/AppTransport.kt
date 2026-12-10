@@ -21,7 +21,6 @@ public class AppRequest(
 
 public fun interface AppTransport { public suspend fun execute(request: AppRequest): AppReply }
 
-
 /** No retry, redirect, cookie or cache plugin belongs on the injected client. The iOS factory
  * also disables NSURLSession cookies/cache. Only server envelope code 10000 is success. */
 public class KtorAppTransport(

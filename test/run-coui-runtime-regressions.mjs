@@ -44,6 +44,7 @@ function run(executable, args) {
   if (result.status !== 0) throw Error(result.stderr || '退出码 ' + result.status);
 }
 const stubs = {
+  "org/json/JSONException.java": String.raw`package org.json; public class JSONException extends RuntimeException { public JSONException(String message){super(message);} public JSONException(Throwable cause){super(cause);} }`,
   "android/content/SharedPreferences.java": String.raw`package android.content;
 import java.util.*;
 public class SharedPreferences {
@@ -178,6 +179,7 @@ public class Activity extends android.content.Context {
     public boolean isDestroyed() { return destroyed; }
     public void runOnUiThread(Runnable work) { work.run(); }
 }`,
+  "android/app/Notification.java": String.raw`package android.app; public class Notification {}` ,
   "android/app/Service.java": String.raw`package android.app;
 import android.content.*; import android.os.*;
 public class Service extends Context {
@@ -277,7 +279,7 @@ public class Toast { public static final int LENGTH_LONG=1; public static Toast 
 import android.app.*; import android.content.*; import android.net.Uri; import android.os.Handler;
 import java.io.*; import java.net.*; import java.util.*; import java.util.concurrent.CopyOnWriteArrayList; import java.util.function.*;
 class CouiMainActivity extends Activity {}
-class BuildConfig { static final String APPLICATION_ID="io.github.lswlc33.zeehocoui"; }
+class BuildConfig { static final boolean DEBUG=true; static final String APPLICATION_ID="io.github.lswlc33.zeehocoui"; }
 class NativeStore {
     static final Object LOCK=new Object(); static final String N_SERVICE="service";
     static volatile Session now=new Session("A",1); static volatile boolean background=true,configured=true,failSnapshot;
@@ -311,8 +313,8 @@ class Notify {
     static final List<CouiMonitorNotification.Content> readings=new CopyOnWriteArrayList<>();
     static boolean serviceOn(Context context) { return enabled; }
     static boolean updateServiceReading(Context context,CouiMonitorNotification.Content reading) { readings.add(reading); return true; }
-    static void ensureChannels(Context context) {} static Object service(Context context) { return new Object(); }
-    static void cancelService(Context context) {} static void foregroundResult(Context context,AppLog.Scope scope,int id,boolean submitted,String reason) {}
+    static void ensureChannels(Context context) {} static Notification service(Context context) { return new Notification(); }
+    static void cancelService(Context context) {} static void foregroundResult(Context context,AppLog.Scope scope,int id,Notification notification,boolean submitted,String reason) {}
 }
 class CouiMonitorNotification {
     record Content(String id,long at) {}
@@ -791,7 +793,7 @@ try {
   const production = ['MonitorService.java', 'MonitorWake.java', 'MonitorAlarm.java', 'UpdateChecker.java', 'DialogCoordinator.java']
     .map(name => path.join(source, name));
   for (const file of production) assert.ok(existsSync(file), '缺少生产源码：' + file);
-  run(javac, ['-encoding', 'UTF-8', '-classpath', gson, '-d', classes, ...production, ...sources]);
+  run(javac, ['-J-Dstdout.encoding=UTF-8', '-J-Dstderr.encoding=UTF-8', '-encoding', 'UTF-8', '-classpath', gson, '-d', classes, ...production, ...sources]);
   run(java, ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', [classes, gson].join(path.delimiter), 'io.github.lswlc33.zeehowebnext.RuntimeRegressions', group]);
 } finally {
   const resolved = path.resolve(temp);

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dashboard_empty_no_accounts">尚未添加账号</string>
+    <string name="dashboard_empty_no_accounts_hint">添加或导入自己的账号后查看车辆；当前暂无可用的车辆状态和测量数据。</string>
+    <string name="dashboard_empty_settings">应用设置</string>
+    <string name="dashboard_empty_settings_hint">前往设置使用备份与迁移。</string>
+</resources>

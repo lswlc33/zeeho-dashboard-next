@@ -1683,9 +1683,11 @@ public final class CastService extends Service implements
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
+            io.github.lswlc33.zeehowebnext.AppNotificationHistory.record(this, journalScope, "cast", null, NOTIFICATION_ID, notification, true, "");
             journalRun("notification", "投屏常驻通知", "submitted", "ok", "已提交系统；notificationId=" + NOTIFICATION_ID + "；channel=" + CHANNEL_ID);
             return true;
         } catch (RuntimeException error) {
+            io.github.lswlc33.zeehowebnext.AppNotificationHistory.record(this, journalScope, "cast", null, NOTIFICATION_ID, notification, false, error.getClass().getSimpleName());
             journalRun("notification", "投屏常驻通知", "failed", "err", "notificationId=" + NOTIFICATION_ID + "；error=" + error.getClass().getSimpleName());
             recordRun("foreground-rejected", payload("message", error.getClass().getSimpleName()));
             return false;
@@ -1709,18 +1711,22 @@ public final class CastService extends Service implements
         NotificationManager manager = (NotificationManager)
                 getSystemService(Context.NOTIFICATION_SERVICE);
         journalRun("notification", "投屏通知更新", "attempt", "info", "notificationId=" + NOTIFICATION_ID + "；phase=" + phase);
+        Notification notification = null;
         if (manager != null) {
             try {
-                manager.notify(NOTIFICATION_ID, buildNotification(text));
+                notification = buildNotification(text);
+                manager.notify(NOTIFICATION_ID, notification);
                 String blocked = null;
                 try {
                     if (!manager.areNotificationsEnabled()) blocked = "应用通知被系统关闭";
                     NotificationChannel channel = Build.VERSION.SDK_INT >= 26 ? manager.getNotificationChannel(CHANNEL_ID) : null;
                     if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) blocked = "投屏渠道被系统关闭";
                 } catch (RuntimeException ignored) { blocked = "通知许可检查不可用"; }
+                io.github.lswlc33.zeehowebnext.AppNotificationHistory.record(this, journalScope, "cast", null, NOTIFICATION_ID, notification, blocked == null, blocked);
                 journalRun("notification", "投屏通知更新", blocked == null ? "submitted" : "blocked",
                     blocked == null ? "ok" : "warn", blocked == null ? "已提交系统；不代表已送达" : blocked);
             } catch (RuntimeException failure) {
+                io.github.lswlc33.zeehowebnext.AppNotificationHistory.record(this, journalScope, "cast", null, NOTIFICATION_ID, notification, false, failure.getClass().getSimpleName());
                 journalRun("notification", "投屏通知更新", "failed", "err", failure.getClass().getSimpleName());
             }
         } else journalRun("notification", "投屏通知更新", "blocked", "warn", "系统通知服务不可用");
