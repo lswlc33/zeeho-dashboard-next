@@ -182,7 +182,7 @@ internal object RideTrackPolicy {
     /** Geometry alone is reduced; every accepted millisecond sample stays in the replay timeline. */
     private fun geometry(samples: List<RideTrackSample>, checkActive: () -> Unit): List<RideTrackVertex> {
         if (samples.size <= MAX_GEOMETRY) return samples.mapIndexed { i, p -> RideTrackVertex(p.x, p.y, i, p.gapBefore) }
-        val indices = sortedSetOf(0, samples.lastIndex)
+        val indices = mutableSetOf(0, samples.lastIndex)
         val bucket = ceil(samples.size.toDouble() / (MAX_GEOMETRY / 6 - 1)).toInt()
         for (start in samples.indices step bucket) {
             checkActive()
@@ -194,7 +194,7 @@ internal object RideTrackPolicy {
         }
         val result = ArrayList<RideTrackVertex>(indices.size)
         var previous = -1
-        for (index in indices) {
+        for (index in indices.sorted()) {
             // A missing section is never accidentally joined by downsampling over its boundary.
             val gap = (previous + 1..index).any { samples[it].gapBefore }
             val point = samples[index]
