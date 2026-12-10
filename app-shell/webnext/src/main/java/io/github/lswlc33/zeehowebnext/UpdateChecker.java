@@ -10,6 +10,11 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import io.github.lswlc33.zeehocoui.updates.CiReleaseCandidate;
+import io.github.lswlc33.zeehocoui.updates.CiReleasePolicy;
+import io.github.lswlc33.zeehocoui.updates.CiUpdatePlatform;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -30,7 +35,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** 普通版本清单驱动的 APK 更新；来源由用户选择，Android 安装器仍负责包签名校验。 */
+/** Repository manifests keep their routes; CI prereleases use the fixed Android release feed. */
 public final class UpdateChecker {
     private static final String TAG = "ZeehoWebNext";
     private static final String PROD_ROOT = "https://lswlc33.github.io/zeeho-3d-models/";
@@ -39,6 +44,8 @@ public final class UpdateChecker {
     static final String APK_REL = "app/zhbnext.apk";
     private static final String MIME_APK = "application/vnd.android.package-archive";
     private static final int MAX_MANIFEST = 64 * 1024;
+    private static final int MAX_CI_PAGE = 2 * 1024 * 1024, MAX_CI_PAGES = 10, CI_PAGE_SIZE = 100;
+    private static final String OFFICIAL_PACKAGE = "io.github.lswlc33.zeehocoui", CI_SOURCE = "ci";
     static final long MAX_APK_BYTES = 30L * 1024 * 1024;
     private static final long CHECK_TTL_MS = 30 * 60_000L;
     private static final long BG_CHECK_INTERVAL_MS = 30 * 60_000L;
@@ -68,16 +75,19 @@ public final class UpdateChecker {
     private UpdateChecker() { }
 
     /** 软件与网页使用同一个产物线路键；这不是账号 API 的 transport。 */
-    public static String softwareLine(Context context) { return WebCache.panelLine(context); }
+    static boolean isCiChannel() { return "ci".equals(BuildConfig.UPDATE_CHANNEL); }
+    public static String softwareLine(Context context) { return isCiChannel() ? CI_SOURCE : WebCache.panelLine(context); }
 
     /** Both native update surfaces use the same validated APK route; the manifest line stays independent. */
     static String preferredApkSource(Context context) {
+        if (isCiChannel()) return CI_SOURCE;
         String source = context.getApplicationContext().getSharedPreferences("coui_update", Context.MODE_PRIVATE)
             .getString("apk_source", "cf");
         return RemoteSources.apkSourceIndex(source) >= 0 ? source : "cf";
     }
 
     static boolean setPreferredApkSource(Context context, String sourceId) {
+        if (isCiChannel()) return false;
         if (RemoteSources.apkSourceIndex(sourceId) < 0) return false;
         context.getApplicationContext().getSharedPreferences("coui_update", Context.MODE_PRIVATE)
             .edit().putString("apk_source", sourceId).apply();
@@ -90,7 +100,7 @@ public final class UpdateChecker {
      * 这里只改共享选择和更新票据，不触碰网页快照、导航或账号资源。
      */
     public static boolean setSoftwareLine(Activity activity, String line) {
-        if (activity == null || Looper.myLooper() == Looper.getMainLooper()
+        if (isCiChannel() || activity == null || Looper.myLooper() == Looper.getMainLooper()
                 || !("github".equals(line) || "cf".equals(line))) return false;
         Context app = activity.getApplicationContext();
         synchronized (SOFTWARE_LINE_LOCK) {
@@ -112,10 +122,14 @@ public final class UpdateChecker {
     static final class Metadata {
         final long code, epoch;
         final String name, notes, line;
+        final CiReleaseCandidate ci;
         String sha256 = "";
         long bytes;
         Metadata(long code, String name, String notes, String line, long epoch) {
-            this.code = code; this.name = name; this.notes = notes; this.line = line; this.epoch = epoch;
+            this(code, name, notes, line, epoch, null);
+        }
+        private Metadata(long code, String name, String notes, String line, long epoch, CiReleaseCandidate ci) {
+            this.code = code; this.name = name; this.notes = notes; this.line = line; this.epoch = epoch; this.ci = ci;
         }
         static Metadata parse(String body, String line, long epoch) throws Exception {
             return parse(body, line, epoch, BuildConfig.APPLICATION_ID, false);
@@ -148,7 +162,7 @@ public final class UpdateChecker {
             }
             return result;
         }
-        boolean current(Context c) { return epoch == RemoteSources.lineEpoch() && line.equals(WebCache.panelLine(c)); }
+        boolean current(Context c) { return epoch == RemoteSources.lineEpoch() && line.equals(softwareLine(c)); }
     }
 
     private static class RequestToken {
@@ -162,10 +176,10 @@ public final class UpdateChecker {
         volatile HttpURLConnection connection;
         RequestToken(Context c) {
             context = c.getApplicationContext(); host = c instanceof Activity ? (Activity) c : null;
-            line = WebCache.panelLine(c); epoch = RemoteSources.lineEpoch();
+            line = softwareLine(c); epoch = RemoteSources.lineEpoch();
         }
         boolean current() {
-            return !cancelled.get() && epoch == RemoteSources.lineEpoch() && line.equals(WebCache.panelLine(context));
+            return !cancelled.get() && epoch == RemoteSources.lineEpoch() && line.equals(softwareLine(context));
         }
         void check() throws IOException { if (!current() || Thread.currentThread().isInterrupted()) throw new IOException("cancelled"); }
         synchronized void bind(HttpURLConnection c) throws IOException {
@@ -250,12 +264,77 @@ public final class UpdateChecker {
     }
     private static Metadata fetchMetadata(RequestToken token, String override) throws Exception {
         token.check();
+        if (isCiChannel()) return fetchCiMetadata(token);
         if (override != null && !RemoteSources.manifestOverrideAllowed(token.line, override)) throw new IOException("invalid manifest source");
         String body = override == null
             ? RemoteSources.fetchTextRace(token.line, root(token.line), MANIFEST_REL, MAX_MANIFEST, UpdateChecker::manifestValid, token.manifestConnections)
             : RemoteSources.fetchTextOnce(override, MAX_MANIFEST, 15000, null, token.manifestConnections, 0, "cf".equals(token.line));
         token.check(); return Metadata.parse(body, token.line, token.epoch);
     }
+    /** Fixed API, bounded pages, no mirror fallback and no redirects for release metadata. */
+    private static Metadata fetchCiMetadata(RequestToken token) throws Exception {
+        CiReleaseCandidate best = null;
+        for (int page = 1; page <= MAX_CI_PAGES; page++) {
+            token.check();
+            String body = fetchCiPage(token, page);
+            CiReleaseCandidate candidate = CiReleasePolicy.INSTANCE.select(body, CiUpdatePlatform.ANDROID);
+            // A malformed envelope fails the entire check, including any earlier candidate.
+            int count = new JSONArray(body).length();
+            if (count > CI_PAGE_SIZE) throw new IOException("invalid CI page size");
+            if (candidate != null && (best == null || CiReleasePolicy.INSTANCE.isNewer(candidate,
+                    best.getVersionCode(), best.getRunId(), best.getRunAttempt()))) best = candidate;
+            if (count < CI_PAGE_SIZE) break;
+        }
+        token.check();
+        if (best == null) return new Metadata(currentVersionCode(token.context), versionName(token.context), "", token.line, token.epoch);
+        if (best.getVersionCode() <= 0 || best.getVersionCode() > 2_100_000_000L || best.getSizeBytes() <= 0
+                || best.getSizeBytes() > MAX_APK_BYTES || !best.getSha256().matches("[0-9a-f]{64}"))
+            throw new IOException("invalid CI APK metadata");
+        Metadata metadata = new Metadata(best.getVersionCode(), best.getVersionName(), best.getNotes(), token.line, token.epoch, best);
+        metadata.sha256 = best.getSha256(); metadata.bytes = best.getSizeBytes();
+        return metadata;
+    }
+    private static String fetchCiPage(RequestToken token, int page) throws Exception {
+        token.check();
+        HttpURLConnection connection = NetworkHttp.open(new URL(CiReleasePolicy.API_URL + "?per_page=" + CI_PAGE_SIZE + "&page=" + page), "app_update");
+        try {
+            token.bind(connection);
+            connection.setConnectTimeout(15000); connection.setReadTimeout(15000); connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+            connection.setRequestProperty("User-Agent", "ZeehoWebNext/" + BuildConfig.VERSION_NAME);
+            connection.setRequestProperty("Accept-Encoding", "identity");
+            connection.setRequestProperty("Cache-Control", "no-cache");
+            token.check();
+            if (connection.getResponseCode() != 200) throw new IOException("CI release HTTP failure");
+            if (connection.getContentLengthLong() > MAX_CI_PAGE) throw new IOException("CI page too large");
+            java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+            try (InputStream input = connection.getInputStream()) {
+                byte[] buffer = new byte[8192];
+                while (true) {
+                    token.check(); int count = input.read(buffer); token.check();
+                    if (count < 0) break;
+                    if (output.size() + count > MAX_CI_PAGE) throw new IOException("CI page too large");
+                    output.write(buffer, 0, count);
+                }
+            }
+            token.check();
+            return java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                .decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString();
+        } finally { connection.disconnect(); }
+    }
+    private static boolean newer(Metadata metadata, Context context) {
+        if (isCiChannel()) return metadata.ci != null && CiReleasePolicy.INSTANCE.isNewer(metadata.ci,
+            currentVersionCode(context), BuildConfig.CI_RUN_ID, BuildConfig.CI_RUN_ATTEMPT);
+        return metadata.code > currentVersionCode(context);
+    }
+    private static int compare(Metadata a, Metadata b) {
+        int order = Long.compare(a.code, b.code);
+        if (order != 0 || a.ci == null || b.ci == null) return order;
+        order = Long.compare(a.ci.getRunId(), b.ci.getRunId());
+        return order != 0 ? order : Integer.compare(a.ci.getRunAttempt(), b.ci.getRunAttempt());
+    }
+    static String releasePage(Metadata metadata) { return metadata == null || metadata.ci == null ? "" : metadata.ci.getReleaseUrl(); }
     private static boolean fresh() {
         Metadata m = latestMetadata;
         return m != null && m.epoch == RemoteSources.lineEpoch() && checkedAt > 0 && System.currentTimeMillis() - checkedAt < CHECK_TTL_MS;
@@ -277,7 +356,7 @@ public final class UpdateChecker {
                 synchronized (STATE_LOCK) {
                     if (automatic != token || !token.current()) return;
                     publish(metadata, token.context);
-                    if (metadata.code > currentVersionCode(token.context)) {
+                    if (newer(metadata, token.context)) {
                         pendingRemote = new PendingDialog(metadata); UI.post(DialogCoordinator::wake);
                     }
                 }
@@ -295,7 +374,7 @@ public final class UpdateChecker {
     private static void publish(Metadata metadata, Context c) {
         latestMetadata = metadata; checkedAt = System.currentTimeMillis();
         lastKnownCode = metadata.code; lastKnownName = metadata.name;
-        lastState = metadata.code > currentVersionCode(c) ? "update" : "latest";
+        lastState = newer(metadata, c) ? "update" : "latest";
     }
     static void backgroundTick(Context c) {
         if (AppState.foreground) return;
@@ -321,7 +400,7 @@ public final class UpdateChecker {
                 publish(metadata, activity);
                 out.put("ok", true).put("currentCode", currentVersionCode(activity)).put("currentName", versionName(activity))
                     .put("latestCode", metadata.code).put("latestName", metadata.name).put("notes", metadata.notes)
-                    .put("hasUpdate", metadata.code > currentVersionCode(activity)).put("line", metadata.line).put("epoch", metadata.epoch);
+                    .put("hasUpdate", newer(metadata, activity)).put("line", metadata.line).put("epoch", metadata.epoch);
             }
         } catch (Exception failure) {
             try { out.put("ok", false).put("error", token.current() ? activity.getString(R.string.update_check_failed) : activity.getString(R.string.update_line_changed)); }
@@ -352,7 +431,7 @@ public final class UpdateChecker {
      * download ticket, enqueue a dialog, or hand a URL/APK to the shared UI from this entry.
      */
     private enum ProfileQueryReason {
-        QUERY_CF, QUERY_GITHUB, MANIFEST_ACCEPTED, MANIFEST_REJECTED, QUERY_OK,
+        QUERY_CF, QUERY_GITHUB, QUERY_CI, MANIFEST_ACCEPTED, MANIFEST_REJECTED, QUERY_OK,
         CANCELLED, LINE_CHANGED, TLS_FAILURE, DNS_FAILURE, TIMEOUT, TRANSPORT_FAILURE,
         JSON_FAILURE, INTERNAL_FAILURE
     }
@@ -382,26 +461,32 @@ public final class UpdateChecker {
         token.thread = Thread.currentThread();
         JSONObject out = new JSONObject();
         AtomicBoolean rejected = new AtomicBoolean();
-        profileQueryDiagnostic("cf".equals(token.line) ? ProfileQueryReason.QUERY_CF : ProfileQueryReason.QUERY_GITHUB);
+        profileQueryDiagnostic(isCiChannel() ? ProfileQueryReason.QUERY_CI
+            : "cf".equals(token.line) ? ProfileQueryReason.QUERY_CF : ProfileQueryReason.QUERY_GITHUB);
         try {
             token.check();
-            String body = RemoteSources.fetchTextRace(token.line, root(token.line), MANIFEST_REL, MAX_MANIFEST,
-                value -> {
-                    try { Metadata.parse(value, token.line, token.epoch, officialPackage, true); return true; }
-                    catch (Exception invalid) {
-                        rejected.set(true);
-                        profileQueryDiagnostic(ProfileQueryReason.MANIFEST_REJECTED);
-                        return false;
-                    }
-                }, token.manifestConnections);
-            profileQueryDiagnostic(ProfileQueryReason.MANIFEST_ACCEPTED);
-            token.check();
-            Metadata metadata = Metadata.parse(body, token.line, token.epoch, officialPackage, true);
+            final Metadata metadata;
+            if (isCiChannel()) metadata = fetchCiMetadata(token);
+            else {
+                String body = RemoteSources.fetchTextRace(token.line, root(token.line), MANIFEST_REL, MAX_MANIFEST,
+                    value -> {
+                        try { Metadata.parse(value, token.line, token.epoch, officialPackage, true); return true; }
+                        catch (Exception invalid) {
+                            rejected.set(true);
+                            profileQueryDiagnostic(ProfileQueryReason.MANIFEST_REJECTED);
+                            return false;
+                        }
+                    }, token.manifestConnections);
+                profileQueryDiagnostic(ProfileQueryReason.MANIFEST_ACCEPTED);
+                token.check();
+                metadata = Metadata.parse(body, token.line, token.epoch, officialPackage, true);
+            }
             token.check();
             out.put("ok", true).put("currentCode", currentVersionCode(activity)).put("currentName", versionName(activity))
                 .put("latestCode", metadata.code).put("latestName", metadata.name).put("notes", metadata.notes)
-                .put("hasUpdate", metadata.code > currentVersionCode(activity)).put("line", metadata.line).put("epoch", metadata.epoch)
-                .put("packageName", officialPackage).put("samePackage", officialPackage.equals(activity.getPackageName()));
+                .put("hasUpdate", newer(metadata, activity)).put("line", metadata.line).put("epoch", metadata.epoch)
+                .put("packageName", officialPackage).put("samePackage", officialPackage.equals(activity.getPackageName()))
+                .put("ciChannel", isCiChannel()).put("releasePage", releasePage(metadata));
             profileQueryDiagnostic(ProfileQueryReason.QUERY_OK);
         } catch (Exception failure) {
             ProfileQueryReason reason = profileQueryFailure(failure, token, rejected.get());
@@ -418,7 +503,7 @@ public final class UpdateChecker {
         try {
             Metadata metadata = fetchMetadata(token, null);
             token.check();
-            return metadata.code > currentVersionCode(token.context) ? metadata : null;
+            return newer(metadata, token.context) ? metadata : null;
         } catch (Exception unavailable) {
             return null;
         }
@@ -430,17 +515,20 @@ public final class UpdateChecker {
     }
 
     static boolean composeUpdateAvailable(Activity activity, Metadata metadata) {
-        return metadata != null && alive(activity) && metadata.current(activity) && metadata.code > currentVersionCode(activity);
+        return metadata != null && alive(activity) && metadata.current(activity) && newer(metadata, activity)
+            && (!isCiChannel() || OFFICIAL_PACKAGE.equals(activity.getPackageName()));
     }
 
     static boolean hasUpdateSource(Metadata metadata, String sourceId) {
-        return RemoteSources.apkSourceIndex(sourceId) >= 0;
+        return isCiChannel() ? metadata != null && metadata.ci != null && CI_SOURCE.equals(sourceId)
+            : RemoteSources.apkSourceIndex(sourceId) >= 0;
     }
 
     static void composeSelectSource(Activity activity, Metadata metadata, String sourceId, boolean copy) {
         if (!composeUpdateAvailable(activity, metadata) || downloading) return;
-        if (RemoteSources.apkSourceIndex(sourceId) < 0) return;
-        String url = RemoteSources.apkSourceUrl(metadata.line, sourceId, root(metadata.line), APK_REL);
+        if (!hasUpdateSource(metadata, sourceId)) return;
+        String url = isCiChannel() ? metadata.ci.getAssetUrl()
+            : RemoteSources.apkSourceUrl(metadata.line, sourceId, root(metadata.line), APK_REL);
         if (copy) copyDownloadLink(activity, url);
         else download(activity, metadata, sourceId, url, null);
     }
@@ -530,7 +618,7 @@ public final class UpdateChecker {
         PendingDialog background = metadata == null && !(activity instanceof CouiMainActivity) ? pendingRemote : null;
         if (metadata == null && background != null) metadata = background.metadata;
         if (metadata == null) return;
-        if (!metadata.current(activity) || metadata.code <= currentVersionCode(activity)) {
+        if (!metadata.current(activity) || !newer(metadata, activity)) {
             if (nativeRemote == metadata) nativeRemote = null;
             if (background != null && pendingRemote == background) pendingRemote = null;
             return;
@@ -540,7 +628,7 @@ public final class UpdateChecker {
             if (nativeRemote == metadata) nativeRemote = null;
             PendingDialog pending = pendingRemote;
             if (pending != null && pending.metadata.epoch == metadata.epoch && pending.metadata.line.equals(metadata.line)
-                    && pending.metadata.code <= metadata.code && pendingRemote == pending) pendingRemote = null;
+                    && compare(pending.metadata, metadata) <= 0 && pendingRemote == pending) pendingRemote = null;
         }
     }
     private static DialogCoordinator.Ticket acquireUpdate(Activity activity, String kind, DialogCoordinator.Interrupted interrupted) {
@@ -577,13 +665,14 @@ public final class UpdateChecker {
         final Metadata metadata = latestMetadata;
         activity.runOnUiThread(() -> {
             if (metadata == null || !metadata.current(activity)) { beginQuery(activity); toast(activity, activity.getString(R.string.update_check_first)); return; }
-            if (metadata.code <= currentVersionCode(activity)) { toast(activity, activity.getString(R.string.update_no_update)); return; }
+            if (!newer(metadata, activity)) { toast(activity, activity.getString(R.string.update_no_update)); return; }
             showDialog(activity, metadata);
         });
     }
     static String sourcesJson(Context c) {
         RequestToken token = new RequestToken(c); JSONArray items = new JSONArray();
         try {
+            if (isCiChannel()) return new JSONObject().put("line", token.line).put("epoch", token.epoch).put("sources", items).toString();
             for (int i = 0; i < RemoteSources.count(token.line); i++) items.put(new JSONObject()
                 .put("id", RemoteSources.sourceId(token.line, i)).put("name", RemoteSources.sourceName(token.line, i)));
             return new JSONObject().put("line", token.line).put("epoch", token.epoch).put("sources", items).toString();
@@ -609,6 +698,7 @@ public final class UpdateChecker {
     }
     /** 保留旧调用形状；地址参数不可信，下载始终按捕获线路和 sourceId 拼出。 */
     static void queueDialog(Context c, String name, long code, String url, String notes) {
+        if (isCiChannel()) return;
         synchronized (STATE_LOCK) {
             Metadata metadata = new Metadata(code, name, notes, WebCache.panelLine(c), RemoteSources.lineEpoch());
             pendingRemote = new PendingDialog(metadata);
@@ -630,7 +720,7 @@ public final class UpdateChecker {
         }
         PendingDialog pending = pendingRemote;
         if (pending == null) return;
-        if (!pending.metadata.current(activity) || pending.metadata.code <= currentVersionCode(activity)) { if (pendingRemote == pending) pendingRemote = null; return; }
+        if (!pending.metadata.current(activity) || !newer(pending.metadata, activity)) { if (pendingRemote == pending) pendingRemote = null; return; }
         if (showDialog(activity, pending.metadata) && pendingRemote == pending) pendingRemote = null;
     }
     private static boolean showDialog(Activity activity, Metadata metadata) {
@@ -663,6 +753,7 @@ public final class UpdateChecker {
     /** 下载与复制共用单选窗口；点行只选择，执行时仍校验当前窗口和线路。 */
     private static void showSourcePicker(Activity activity, Metadata metadata, DialogCoordinator.Ticket parent) {
         if (!composeUpdateAvailable(activity, metadata) || downloading) return;
+        if (isCiChannel()) { download(activity, metadata, CI_SOURCE, metadata.ci.getAssetUrl(), parent); return; }
         DialogCoordinator.Interrupted interrupted = ticket -> { if (dialogTicket == ticket) { dialogTicket = null; dialogWindow = null; } };
         DialogCoordinator.Ticket child = DialogCoordinator.transfer(activity, parent, "update-source", interrupted);
         if (child == null) return;
@@ -750,7 +841,7 @@ public final class UpdateChecker {
         dialogTicket = ticket;
         try {
             AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(R.string.update_failed).setMessage(error.error)
-                .setPositiveButton(R.string.update_reselect_source, (d, which) -> {
+                .setPositiveButton(isCiChannel() ? R.string.update_action_download : R.string.update_reselect_source, (d, which) -> {
                     if (((AlertDialog) d).isShowing()) showSourcePicker(activity, error.metadata, ticket);
                 }).setNegativeButton(android.R.string.cancel, null).create();
             attachWindow(ticket, dialog); dialog.show(); return true;
@@ -759,7 +850,8 @@ public final class UpdateChecker {
     private static void download(Activity activity, Metadata metadata, String sourceId, String url, DialogCoordinator.Ticket parent) {
         final DownloadToken token;
         synchronized (STATE_LOCK) {
-            if (downloading || !metadata.current(activity) || RemoteSources.apkSourceIndex(sourceId) < 0) return;
+            if (downloading || !composeUpdateAvailable(activity, metadata) || !hasUpdateSource(metadata, sourceId)) return;
+            if (isCiChannel() && !metadata.ci.getAssetUrl().equals(url)) return;
             if (pendingInstall != null && !pendingInstall.handedOff) pendingInstall.cancel();
             pendingApk = null; pendingInstall = null;
             token = new DownloadToken(activity, metadata, sourceId, url); activeDownload = token; downloading = true;
@@ -855,7 +947,9 @@ public final class UpdateChecker {
                     boolean cfOnly = token instanceof DownloadToken
                         ? "cf".equals(((DownloadToken) token).sourceId)
                         : "cf".equals(token.line);
-                    target = RemoteSources.redirectTarget(target, connection.getHeaderField("Location"), cfOnly);
+                    target = token instanceof DownloadToken && ((DownloadToken) token).metadata.ci != null
+                        ? ciRedirectTarget(target, connection.getHeaderField("Location"))
+                        : RemoteSources.redirectTarget(target, connection.getHeaderField("Location"), cfOnly);
                     connection.disconnect(); token.check(); continue;
                 }
                 break;
@@ -897,6 +991,26 @@ public final class UpdateChecker {
             throw failure;
         } finally { if (connection != null) connection.disconnect(); }
     }
+    /** GitHub may redirect the selected release asset to its signed asset CDN, never old mirrors. */
+    static String ciRedirectTarget(String current, String location) throws IOException {
+        try {
+            java.net.URI from = new java.net.URI(current);
+            if (location == null || location.isEmpty() || !ciAssetHost(from)) throw new IOException("invalid CI redirect");
+            java.net.URI target = from.resolve(new java.net.URI(location));
+            if (!ciAssetHost(target)) throw new IOException("invalid CI redirect");
+            return target.toString();
+        } catch (java.net.URISyntaxException invalid) { throw new IOException("invalid CI redirect", invalid); }
+    }
+    private static boolean ciAssetHost(java.net.URI uri) {
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || (uri.getPort() != -1 && uri.getPort() != 443)
+                || uri.getRawUserInfo() != null || uri.getRawFragment() != null) return false;
+        String host = uri.getHost(), path = uri.getRawPath();
+        if (host == null || path == null || path.indexOf('%') >= 0 || path.indexOf('\\') >= 0) return false;
+        for (String part : path.split("/", -1)) if (".".equals(part) || "..".equals(part)) return false;
+        if ("github.com".equalsIgnoreCase(host)) return path.startsWith("/lswlc33/zeeho-dashboard-next/releases/download/");
+        return ("release-assets.githubusercontent.com".equalsIgnoreCase(host) || "objects.githubusercontent.com".equalsIgnoreCase(host))
+            && (path.startsWith("/github-production-release-asset/") || path.startsWith("/github-production-release-asset-"));
+    }
     private static String verify(Activity activity, File apk, Metadata metadata) {
         try {
             if (metadata.bytes > 0 && apk.length() != metadata.bytes) return activity.getString(R.string.update_verify_failed);
@@ -910,12 +1024,24 @@ public final class UpdateChecker {
                 for (byte value : digest.digest()) hash.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));
                 if (!metadata.sha256.contentEquals(hash)) return activity.getString(R.string.update_verify_failed);
             }
-            // 包名、版本、字节校验先完成；覆盖安装签名关系继续由 Android 安装器强制执行。
-            PackageInfo info = activity.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), 0);
+            int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+            PackageInfo info = activity.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), flags);
             if (info == null || !activity.getPackageName().equals(info.packageName) || versionCode(info) != metadata.code
-                || !metadata.name.equals(info.versionName) || versionCode(info) <= currentVersionCode(activity)) return activity.getString(R.string.update_verify_failed);
+                || !metadata.name.equals(info.versionName) || !newer(metadata, activity)
+                || !sameSigners(activity.getPackageManager().getPackageInfo(activity.getPackageName(), flags), info))
+                return activity.getString(R.string.update_verify_failed);
             return null;
         } catch (Exception failure) { return activity.getString(R.string.update_verify_failed); }
+    }
+    private static boolean sameSigners(PackageInfo installed, PackageInfo archive) {
+        Signature[] expected = Build.VERSION.SDK_INT >= 28
+            ? installed.signingInfo == null ? null : installed.signingInfo.getApkContentsSigners() : installed.signatures;
+        Signature[] actual = Build.VERSION.SDK_INT >= 28
+            ? archive.signingInfo == null ? null : archive.signingInfo.getApkContentsSigners() : archive.signatures;
+        if (expected == null || actual == null || expected.length == 0 || expected.length != actual.length) return false;
+        java.util.Set<Signature> expectedSet = new java.util.HashSet<>(java.util.Arrays.asList(expected));
+        java.util.Set<Signature> actualSet = new java.util.HashSet<>(java.util.Arrays.asList(actual));
+        return expectedSet.size() == expected.length && expectedSet.equals(actualSet);
     }
     private static void cleanupCache(Context c) {
         DownloadToken download = activeDownload, install = pendingInstall;

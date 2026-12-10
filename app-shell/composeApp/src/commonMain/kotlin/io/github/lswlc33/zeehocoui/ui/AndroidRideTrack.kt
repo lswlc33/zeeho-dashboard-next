@@ -19,13 +19,14 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
-import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.SliderPreference
+import io.github.suqi8.coui.kmp.popup.OverlayDropdownPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -63,10 +64,11 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
     var rate by remember(track) { mutableDoubleStateOf(1.0) }
     var epoch by remember(track) { mutableIntStateOf(0) }
     var follow by remember(track) { mutableStateOf(true) }
+    var ratePicker by remember(track) { mutableStateOf(false) }
     var viewportAction by remember(track) { mutableStateOf("") }
     var viewportActionId by remember(track) { mutableIntStateOf(0) }
     val currentActive = rememberUpdatedState(active)
-    LaunchedEffect(active) { if (!active) { playing = false; epoch++ } }
+    LaunchedEffect(active) { if (!active) { playing = false; epoch++; ratePicker = false } }
     val capturedRate = rate; val capturedEpoch = epoch
     LaunchedEffect(track, playing, capturedRate, capturedEpoch, active) {
         fun ownsClock() = isActive && playing && currentActive.value && epoch == capturedEpoch && rate == capturedRate
@@ -87,7 +89,8 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
     fun command(action: String) { viewportAction = action; viewportActionId++ }
     CouiPageScaffold(stringResource(Res.string.android_ride_track_title), modifier.fillMaxSize(), onBack = onBack, topBarStyle = CouiTopBarStyle.Small) { page ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(page.contentPadding)) {
-            val side = maxWidth >= 700.dp && maxWidth > maxHeight
+            val side = androidRideTrackSideBySide(maxWidth, maxHeight)
+            val panelMaxHeight = androidRideTrackPanelMaxHeight(maxHeight, side)
             AndroidRideTrackLayout(side, map = {
                 Card(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize()) {
@@ -104,34 +107,48 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
                 }
             }, panel = {
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                AndroidRideMetricValue(stringResource(Res.string.ride_parity_speed), androidRideNumber(frame?.speedKmh), "km/h", Modifier.weight(1f))
-                                AndroidRideMetricValue(stringResource(Res.string.android_ride_track_clock), frame?.let { formatHomeLocalDateTime(it.timeMs, "HH:mm:ss") } ?: "—", "", Modifier.weight(1f))
-                                AndroidRideMetricValue(stringResource(Res.string.android_ride_track_distance), androidRideNumber(frame?.distanceMeters, 0), "m", Modifier.weight(1f))
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                AndroidRideMetricValue(stringResource(Res.string.android_ride_track_accel), androidRideNumber(frame?.dynamics?.accelerationMps2, 2), "m/s²", Modifier.weight(1f))
-                                AndroidRideMetricValue(stringResource(Res.string.android_ride_track_longitude), frame?.x?.let { trackCoordinate(RideTrackPolicy.longitude(it)) } ?: "—", "", Modifier.weight(1f))
-                                AndroidRideMetricValue(stringResource(Res.string.android_ride_track_latitude), frame?.y?.let { trackCoordinate(RideTrackPolicy.latitude(it)) } ?: "—", "", Modifier.weight(1f))
-                            }
+                    Column(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight).verticalScroll(rememberScrollState())) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AndroidRideTrackMetric(stringResource(Res.string.ride_parity_speed), frame?.speedKmh?.let { androidRideNumber(it, 1) + " km/h" } ?: "—", Modifier.weight(1f))
+                            AndroidRideTrackMetric(stringResource(Res.string.android_ride_track_clock), frame?.let { formatHomeLocalDateTime(it.timeMs, "HH:mm:ss") } ?: "—", Modifier.weight(1f))
+                            AndroidRideTrackMetric(stringResource(Res.string.android_ride_track_distance), frame?.distanceMeters?.let { androidRideNumber(it, 0) + " m" } ?: "—", Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AndroidRideTrackMetric(stringResource(Res.string.android_ride_track_accel), frame?.dynamics?.accelerationMps2?.let { (if (it >= 0.0) "+" else "") + androidRideNumber(it, 2) + " m/s²" } ?: "—", Modifier.weight(1f))
+                            AndroidRideTrackMetric(stringResource(Res.string.android_ride_track_longitude), frame?.x?.let { trackCoordinate(RideTrackPolicy.longitude(it)) } ?: "—", Modifier.weight(1f))
+                            AndroidRideTrackMetric(stringResource(Res.string.android_ride_track_latitude), frame?.y?.let { trackCoordinate(RideTrackPolicy.latitude(it)) } ?: "—", Modifier.weight(1f))
                         }
                         SliderPreference(value = progress, onValueChange = { if (active && track.playable) { epoch++; playing = false; cursor = RideTrackPolicy.seek(track, it) } },
                             title = stringResource(Res.string.android_ride_track_progress), valueText = trackElapsed(cursor - track.startMs) + " / " + trackElapsed(track.durationMs),
                             valueRange = 0f..1f, enabled = active && track.playable)
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(text = stringResource(Res.string.android_ride_track_restart), onClick = { epoch++; cursor = track.startMs; playing = true }, modifier = Modifier.weight(1f), enabled = active && track.playable)
-                            Button(onClick = {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AndroidRideTrackButton(stringResource(Res.string.android_ride_track_restart), onClick = { epoch++; cursor = track.startMs; playing = true }, modifier = Modifier.weight(1f), enabled = active && track.playable)
+                            AndroidRideTrackButton(stringResource(if (playing) Res.string.android_ride_track_pause else Res.string.android_ride_track_play), onClick = {
                                 epoch++; if (!playing && cursor >= track.endMs) cursor = track.startMs; playing = !playing
-                            }, modifier = Modifier.weight(1f), enabled = active && track.playable) {
-                                Text(stringResource(if (playing) Res.string.android_ride_track_pause else Res.string.android_ride_track_play))
+                            }, modifier = Modifier.weight(1.35f), enabled = active && track.playable, primary = true)
+                            Box(Modifier.weight(1f)) {
+                                CouiOverlayLifetime {
+                                    AndroidRideTrackButton(androidRideNumber(rate) + "×", onClick = { if (active && track.playable) ratePicker = true },
+                                        modifier = Modifier.fillMaxWidth(), enabled = active && track.playable)
+                                    OverlayDropdownPopup(
+                                        entry = DropdownEntry(items = RideTrackPolicy.rates.map { option ->
+                                            DropdownItem(text = androidRideNumber(option) + "×", selected = rate == option, onClick = {
+                                                if (active && track.playable) { epoch++; rate = option }
+                                                ratePicker = false
+                                            })
+                                        }),
+                                        show = ratePicker && active,
+                                        onDismiss = { ratePicker = false },
+                                        onDismissFinished = {},
+                                        maxHeight = 360.dp,
+                                        dropdownColors = DropdownDefaults.dropdownColors(),
+                                        renderInRootScaffold = true,
+                                        collapseOnSelection = true,
+                                    )
+                                }
                             }
                         }
                         CardListGroup {
-                            item { CouiOverlayLifetime { OverlayDropdownPreference(title = stringResource(Res.string.android_ride_track_rate),
-                                items = RideTrackPolicy.rates.map { androidRideNumber(it) + "×" }, selectedIndex = RideTrackPolicy.rates.indexOf(rate),
-                                onSelectedIndexChange = { epoch++; rate = RideTrackPolicy.rates[it] }, enabled = active && track.playable) } }
                             item { io.github.suqi8.coui.kmp.preference.SwitchPreference(title = stringResource(Res.string.android_ride_track_follow), checked = follow, onCheckedChange = { follow = it }) }
                         }
                         if (!track.playable || track.incomplete || track.truncated) Text(stringResource(if (!track.playable) Res.string.android_ride_track_no_timeline else Res.string.android_ride_track_gap),
@@ -140,6 +157,30 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
                 }
             })
         }
+    }
+}
+
+// Native reference: CouiRideTrackPlayer.kt:197-198; keep the same adaptive panel bounds.
+internal fun androidRideTrackSideBySide(maxWidth: Dp, maxHeight: Dp): Boolean = maxWidth >= 600.dp && maxWidth > maxHeight
+
+internal fun androidRideTrackPanelMaxHeight(maxHeight: Dp, sideBySide: Boolean): Dp =
+    if (sideBySide) (maxHeight - 16.dp).coerceAtLeast(0.dp) else maxHeight * 0.48f
+
+@Composable
+private fun AndroidRideTrackMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+        Text(value, style = COUITheme.textStyles.bodyL, color = COUITheme.colorScheme.labelPrimary)
+    }
+}
+
+@Composable
+private fun AndroidRideTrackButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false) {
+    Button(onClick = onClick, modifier = modifier, enabled = enabled, minWidth = 0.dp, minHeight = 40.dp,
+        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+        colors = if (primary) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(
+            color = COUITheme.colorScheme.secondaryButton, contentColor = COUITheme.colorScheme.labelPrimary)) {
+        Text(text, style = COUITheme.textStyles.bodyS)
     }
 }
 
@@ -155,7 +196,7 @@ private fun AndroidRideTrackLayout(side: Boolean, map: @Composable () -> Unit, p
         val margin = 16.dp.roundToPx(); val gap = 12.dp.roundToPx(); val width = constraints.maxWidth; val height = constraints.maxHeight
         val inner = (width - margin * 2).coerceAtLeast(0)
         val panelWidth = if (side) (inner * 0.42f).toInt().coerceIn(minOf(280.dp.roundToPx(), inner), minOf(360.dp.roundToPx(), inner)) else inner
-        val panelLimit = if (side) (height - margin).coerceAtLeast(0) else (height * 0.5f).toInt()
+        val panelLimit = if (side) (height - margin).coerceAtLeast(0) else (height * 0.48f).toInt()
         val controls = children[1].measure(Constraints(maxWidth = panelWidth, minWidth = panelWidth, maxHeight = panelLimit))
         val mapWidth = if (side) (inner - panelWidth - gap).coerceAtLeast(0) else inner
         val mapHeight = if (side) (height - margin).coerceAtLeast(0) else (height - controls.height - gap - margin).coerceAtLeast(0)

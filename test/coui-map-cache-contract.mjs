@@ -142,8 +142,8 @@ internal fun testMapViewport() {
     check(!mapStaticCovers(-8, 0, 1080, 1800, 1080f, 1800f))
     check(!mapStaticCovers(0, -8, 1080, 1800, 1080f, 1800f))
     for (source in listOf("amap", "amap2")) {
-        check(CouiMapTileGeometry.zoom(source, 20f) == if(source == "amap2") 17 else 18)
-        check(CouiMapTileGeometry.zoom(source, 1f) == 3)
+        check(CouiMapTileGeometry.zoom(source, 20f) == 18)
+        check(CouiMapTileGeometry.zoom(source, 1f) == if(source == "amap2") 4 else 3)
         val z=CouiMapTileGeometry.zoom(source,17f)
         val n=1 shl z; val x=n/2+170; val y=n/2-93
         val tileCenter=CouiMapTileGeometry.center(z,x,y)

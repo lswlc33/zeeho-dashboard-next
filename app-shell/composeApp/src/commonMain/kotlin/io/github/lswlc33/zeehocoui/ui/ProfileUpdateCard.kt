@@ -48,7 +48,10 @@ internal fun ProfileUpdateCard(
             CardListGroup {
                 item { BasicComponent(title = stringResource(Res.string.profile_update_cuu_current),
                     endActions = { ProfileTrailingValue(model.currentVersion.ifBlank { "—" }) }) }
-                item { ArrowPreference(
+                if (model.ciChannel) item { BasicComponent(
+                    title = stringResource(Res.string.profile_update_cuu_source),
+                    summary = stringResource(Res.string.profile_update_ci_source),
+                ) } else item { ArrowPreference(
                     title = stringResource(Res.string.profile_update_cuu_source),
                     endActions = { ProfileTrailingValue(model.source?.let { profileUpdateSourceLabel(it) } ?: "—") },
                     enabled = !readOnly && !model.busy && actions.selectSource != null,
@@ -79,7 +82,8 @@ internal fun ProfileUpdateCard(
                                 Text(stringResource(Res.string.profile_update_cuu_cancel_download))
                             }
                         } else LoadingButton(
-                            text = stringResource(if (available) Res.string.profile_update_cuu_download else Res.string.profile_update_cuu_check),
+                            text = stringResource(if (available && model.ciChannel) Res.string.profile_update_ci_open
+                                else if (available) Res.string.profile_update_cuu_download else Res.string.profile_update_cuu_check),
                             onClick = { invoke(if (available) actions.download else actions.check) },
                             modifier = Modifier.fillMaxWidth(),
                             isLoading = model.phase == ProfileUpdatePhase.CHECKING,
@@ -108,8 +112,8 @@ internal fun ProfileUpdateOverlays(
     readOnly: Boolean,
     state: ProfileUpdateOverlayState,
 ) {
-    LaunchedEffect(readOnly, model.busy) { if (readOnly || model.busy) state.choosing = false }
-    CouiOverlayDialog(show = state.choosing && !readOnly && !model.busy,
+    LaunchedEffect(readOnly, model.busy, model.ciChannel) { if (readOnly || model.busy || model.ciChannel) state.choosing = false }
+    CouiOverlayDialog(show = state.choosing && !readOnly && !model.busy && !model.ciChannel,
         title = stringResource(Res.string.profile_update_cuu_source),
         onDismissRequest = { state.choosing = false },
         customContent = {

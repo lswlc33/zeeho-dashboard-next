@@ -15,6 +15,7 @@ fun main() = runBlocking {
     val calls = AtomicInteger()
     var imageSuccess = true
     var lastImageProvider = ""
+    var lastImageZoom = -1
     var imageCalls = 0
     var success = true
     val normalJson = """{"status":"1","infocode":"10000","regeocode":{"formatted_address":"fixture-address"}}""".toByteArray()
@@ -35,7 +36,10 @@ fun main() = runBlocking {
                 if (url.path.contains("staticmap") || url.path.contains("appmaptile")) {
                     imageCalls++
                     lastImageProvider=if(url.path.contains("staticmap")) "amap2" else "amap"
-                    if(lastImageProvider == "amap2") { check(url.query.contains("size=256*256") || url.query.contains("size=256%2A256")); check(url.query.contains("scale=2")) }
+                    if(lastImageProvider == "amap2") {
+                        check(url.query.contains("size=256*256") || url.query.contains("size=256%2A256")); check(url.query.contains("scale=2"))
+                        lastImageZoom = Regex("(?:^|&)zoom=(\\d+)(?:&|$)").find(url.query)?.groupValues?.get(1)?.toInt() ?: -1
+                    }
                     return if(imageSuccess) 200 else 503
                 }
                 addressRedirects = instanceFollowRedirects
@@ -60,6 +64,7 @@ fun main() = runBlocking {
     val base = CouiMapTileRequest("amap",15,27446,13401,false)
     check(couiMapSourceTile(base)?.width==256 && lastImageProvider=="amap")
     check(couiMapSourceTile(base.copy(provider="amap2"))?.width==512 && lastImageProvider=="amap2")
+    check(lastImageZoom==14 && lastImageZoom==CouiMapTileGeometry.staticZoom(base.z))
     imageSuccess=false
     val failedImageCalls=imageCalls
     check(couiMapSourceTile(base.copy(provider="amap2"))==null)

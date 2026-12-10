@@ -70,8 +70,12 @@ assert.match(trip, /androidRideHistory\(span\.state\).map/);
 assert.match(trip, /androidRideChartEdgeSamples\(all, bounds\)/);
 assert.match(data, /it.accountId == state.currentAccountId && it.ownerAccountId == vehicle.ownerAccountId/);
 assert.match(data, /it.vin == vehicle.vin && it.timeMs > 0/);
-assert.match(charts, /p.timeMs - from\) \/ span \* size.width/);
-assert.match(charts, /androidRideChartSegments\(rows\)/);
+assert.match(charts, /fun x\(timeMs: Long\).*size\.width/);
+assert.match(charts, /val aSegments = remember\(a\) \{ androidRideChartSegments\(a\) \}/);
+assert.match(charts, /val bSegments = remember\(b\) \{ androidRideChartSegments\(b\) \}/);
+assert.match(charts, /selected = target/);
+assert.doesNotMatch(charts, /selected = times\.minByOrNull/);
+assert.match(chartPolicy, /androidRideChartFitControlValue/);
 assert.match(chartPolicy, /point.gapBefore \|\| \(current.lastOrNull\(\)\?\.let \{ point.timeMs - it.timeMs > maxGapMs \}/);
 assert.match(charts, /if \(soc\) 0.0/);
 assert.match(charts, /if \(soc\) 100.0/);
@@ -143,11 +147,17 @@ const helpers = [
   '  check(androidRideChartSegments(broken).map { it.size } == listOf(1, 1))',
   '  check(androidRideChartSegments(listOf(points[0], AndroidRidePoint(t+1, 80.0, gapBefore=true))).size == 2)',
   '  check(androidRideChartSegments(listOf(points[0], AndroidRidePoint(t+600001, 80.0))).size == 2)',
-  '  check(androidRideChartValueAt(points, t+500) == null)',
+  '  val interpolated = androidRideChartProbeAt(points, t+500)',
+  '  check(interpolated?.interpolated == true && interpolated.value == 81.25)',
+  '  check(androidRideChartProbeAt(broken, t+500) == null)',
+  '  val fitRows = listOf(AndroidRidePoint(t, 0.0), AndroidRidePoint(t+60000, 100.0), AndroidRidePoint(t+120000, 80.0), AndroidRidePoint(t+180000, 250.0))',
+  '  val fitted = androidRideChartProbeAt(fitRows, t+30000)',
+  '  check(fitted?.interpolated == true && fitted.value in 57.49..57.51)',
+  '  check(androidRideChartProbeAt(fitRows, t+60000)?.interpolated == false)',
   '  val opaque = "ride/日期:key +%?"',
   '  check(!androidRideEncode(opaque).contains("/") && androidRideDecode(androidRideEncode(opaque)) == opaque)',
   '  check(androidRideDecode("%GG") == "%GG")',
-  '  println("PASS shared ride production helper fixtures: dates, null measurements, track/chart gaps, exact-time readouts, speed privacy, route encoding")',
+  '  println("PASS shared ride production helper fixtures: dates, null measurements, fitted chart probes, track/chart gaps, speed privacy, route encoding")',
   '}',
 ].join('\n');
 const cache = path.join(process.env.GRADLE_USER_HOME || path.join(homedir(), '.gradle'), 'caches/modules-2/files-2.1');

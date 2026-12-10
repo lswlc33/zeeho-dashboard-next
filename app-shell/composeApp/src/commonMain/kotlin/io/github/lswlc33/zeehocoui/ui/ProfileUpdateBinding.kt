@@ -32,5 +32,18 @@ internal fun rememberProfileUpdates(port: ProfileHostPort, identity: AppFeatureI
             catch (_: Exception) { if (current()) model = model.copy(phase = ProfileUpdatePhase.FAILED) }
         }
     }
-    return ProfileUpdateBinding(model, ProfileUpdateActions(check = { run(true) }, selectSource = { run(false, it) }))
+    fun openRelease() {
+        if (!current() || !model.ciChannel || model.releasePage.isBlank() || request?.isActive == true) return
+        request = scope.launch {
+            try {
+                if (!port.openUpdateRelease() && current()) model = model.copy(phase = ProfileUpdatePhase.FAILED)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (current()) model = model.copy(phase = ProfileUpdatePhase.FAILED) }
+        }
+    }
+    return ProfileUpdateBinding(model, ProfileUpdateActions(
+        check = { run(true) },
+        selectSource = if (model.ciChannel) null else { source -> run(false, source) },
+        download = if (model.ciChannel && model.releasePage.isNotBlank()) ::openRelease else null,
+    ))
 }

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import jsonStubs from './CouiMigrationJsonStubs.mjs';
+import { applyCiUpdateStubs } from './CiUpdateTestStubs.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = process.env.COUI_RUNTIME_SOURCE_DIR || path.join(root, 'app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext');
@@ -781,6 +782,8 @@ public final class RuntimeRegressions {
 `,
 
 };
+
+applyCiUpdateStubs(stubs);
 
 try {
   mkdirSync(classes);

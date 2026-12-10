@@ -9,6 +9,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
+internal const val PROFILE_SOCIAL_PAGE_SIZE = 20
+
+internal fun profileSocialResponseKey(state: AppState, kind: String, page: Int): String =
+    "profile:social:${state.accountEpoch}:${state.vehicleEpoch}:$kind:$page"
+
+private fun profileSocialResponsePrefix(accountEpoch: Long, vehicleEpoch: Long, kind: String): String =
+    "profile:social:$accountEpoch:$vehicleEpoch:$kind:"
+
 /** StateFlow is the sole published state. No constructor/load method sends requests or imports accounts. */
 public class AppRepository(
     private val store: SecureAppStore, private val platform: AppPlatform, private val transport: AppTransport,
@@ -24,6 +32,7 @@ public class AppRepository(
     private var featureAttempts: Set<String> = emptySet()
     private var homeRideSequence = 0L
     private var profileSequence = 0L
+    private var profileSocialSequence = 0L
     private var parkingSequence = 0L
     // Hiding is a session privacy deny, even when durable storage is slow or unavailable.
     private data class MapDisplayIntent(val version: Long = 0L, val hidden: Boolean = false)
@@ -567,15 +576,27 @@ public class AppRepository(
                     mutex.withLock {
                         requireCurrent(nextFrame); if (serial!=refreshSequence) fail("STALE_RESULT")
                         val s=state.value
-                        val battery=details["battery_info"]?.takeIf { it.ok }?.obj()
-                        val home=details["vehicle_home"]?.takeIf { it.ok }?.obj()
-                        val homeAt=details["vehicle_home"]?.takeIf { it.ok }?.receivedAt?.takeIf { it>0 }
-                        val batteryAt=details["battery_info"]?.takeIf { it.ok }?.receivedAt?.takeIf { it>0 }
-                        val at=listOfNotNull(homeAt,batteryAt).maxOrNull() ?: platform.nowMillis()
-                        val status=if (battery==null && home==null) null else status(home,battery,at)
-                        val history=appendHistory(s,nextFrame,home,battery,homeAt,batteryAt)
-                        val error=s.error.ifEmpty { details.values.firstOrNull { !it.ok }?.let { if (it.auth) "AUTH_EXPIRED" else it.code.ifEmpty { "READ_FAILED" } }.orEmpty() }
-                        commitLocked(s.copy(responses=s.responses.filterKeys { it.startsWith("profile:") } + details,status=status,history=history,updatedAt=at,busy=false,error=error))
+                        val freshHome=details["vehicle_home"]?.takeIf { it.ok && !it.auth && it.data is JsonObject }?.obj()
+                        val freshBattery=details["battery_info"]?.takeIf { it.ok && !it.auth }?.obj()
+                        val homeAt=details["vehicle_home"]?.takeIf { it.ok && !it.auth && it.data is JsonObject }?.receivedAt?.takeIf { it>0 }
+                        val batteryAt=details["battery_info"]?.takeIf { it.ok && !it.auth }?.receivedAt?.takeIf { it>0 }
+                        val at=listOfNotNull(homeAt,batteryAt).maxOrNull()
+                            ?: s.updatedAt.takeIf { it>0 }
+                            ?: platform.nowMillis()
+                        val accepted=details.mapNotNull { (key,reply) ->
+                            val usable=reply.ok && !reply.auth && (key!="vehicle_home" || reply.data is JsonObject)
+                            if (usable) key to reply
+                            else key to (s.responses[key]?.takeIf { it.ok && !it.auth } ?: reply)
+                        }.toMap()
+                        val responses=s.responses+accepted
+                        val home=freshHome ?: responses["vehicle_home"]?.takeIf { it.ok && !it.auth }?.obj()
+                        val battery=freshBattery ?: responses["battery_info"]?.takeIf { it.ok && !it.auth }?.obj()
+                        val status=if (home==null && battery==null) s.status else status(home,battery,at)
+                        val history=appendHistory(s,nextFrame,freshHome,freshBattery,homeAt,batteryAt)
+                        val readFailure=details.values.firstOrNull { !it.ok }
+                        val malformedHome=details["vehicle_home"]?.let { it.ok && !it.auth && it.data !is JsonObject } == true
+                        val error=s.error.ifEmpty { readFailure?.let { if (it.auth) "AUTH_EXPIRED" else it.code.ifEmpty { "READ_FAILED" } } ?: if (malformedHome) "READ_FAILED" else "" }
+                        commitLocked(s.copy(responses=responses,status=status,history=history,updatedAt=at,busy=false,error=error))
                     }
                 }
             } finally {
@@ -651,6 +672,61 @@ public class AppRepository(
                 }
             } }.joinAll()
         }
+    }
+
+    /** Loads one page only while its social sheet is open. Replies are scoped to both identity epochs. */
+    public suspend fun refreshProfileSocial(kind: String, page: Int = 1, cursor: String = ""): AppReply {
+        ensureLoaded()
+        if (kind !in setOf("posts", "fans", "follows") || page !in 1..10000) fail("PROFILE_SOCIAL_REQUEST_INVALID")
+        val endpointId = when (kind) {
+            "posts" -> if (page == 1) "mine_article" else "mine_article_more"
+            "fans" -> "mine_fans"
+            else -> "mine_follows"
+        }
+        if ((kind == "posts" && ((page == 1 && cursor.isNotEmpty()) || (page > 1 && cursor.isBlank()))) ||
+            (kind != "posts" && cursor.isNotEmpty()) || cursor.length > 256 || cursor.any { it.code < 32 || it.code == 127 }) {
+            fail("PROFILE_SOCIAL_REQUEST_INVALID")
+        }
+        val params = when (kind) {
+            "posts" -> if (page == 1) emptyMap() else mapOf("cursor" to cursor)
+            else -> mapOf("page" to page.toString(), "pageSize" to PROFILE_SOCIAL_PAGE_SIZE.toString())
+        }
+        val (frame, sequence, token) = mutex.withLock {
+            val captured = frameLocked()
+            val account = captured.account ?: fail("NO_ACCOUNT")
+            if (account.token.isBlank()) fail("NO_ACCOUNT")
+            if (profileSocialSequence == Long.MAX_VALUE) fail("SEQUENCE_EXHAUSTED")
+            val serial = ++profileSocialSequence
+            if (page == 1) {
+                val current = state.value
+                val prefix = profileSocialResponsePrefix(captured.accountEpoch, captured.vehicleEpoch, kind)
+                mutableState.value = current.copy(responses = current.responses.filterKeys { !it.startsWith(prefix) })
+            }
+            Triple(captured, serial, account.token)
+        }
+        fun guard() {
+            requireCurrent(frame)
+            if (sequence != profileSocialSequence) fail("STALE_RESULT")
+        }
+        val endpoint = AppFeatureEndpoints.byId[endpointId] ?: fail("ENDPOINT_UNKNOWN")
+        if (endpoint.method != "GET" || endpoint.write || endpoint.vehicle) fail("PROFILE_SOCIAL_ENDPOINT_INVALID")
+        val spec = mutex.withLock {
+            guard()
+            currentCoroutineContext().ensureActive()
+            appFeatureRequestSpec(endpoint, params, null, state.value, platform.nowMillis())
+        }
+        val reply = executeCaptured(
+            AppRequest(endpoint.id, spec.path, token, spec.query, endpoint.method, spec.body, endpoint.h5, guard = ::guard),
+            frame, ::guard,
+        )
+        mutex.withLock {
+            guard()
+            currentCoroutineContext().ensureActive()
+            val current = state.value
+            val key = profileSocialResponseKey(current, kind, page)
+            mutableState.value = current.copy(responses = current.responses + (key to reply))
+        }
+        return reply
     }
 
     /** A visible parking page refreshes only its owner's position; failures keep the current point. */

@@ -48,6 +48,8 @@ public data class ProfileUpdateModel(
     val error: String = "",
     val releaseNotes: String? = null,
     val downloadProgress: Float? = null,
+    val ciChannel: Boolean = false,
+    val releasePage: String = "",
 ) {
     val busy: Boolean get() = phase == ProfileUpdatePhase.CHECKING || phase == ProfileUpdatePhase.DOWNLOADING
     val progressFraction: Float? get() = downloadProgress?.takeIf { it.isFinite() && it >= 0f }?.coerceIn(0f, 1f)

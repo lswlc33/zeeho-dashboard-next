@@ -37,6 +37,36 @@ bash "$repository_root/ios-shell/scripts/build-ios.sh" \
     --signing unsigned
 
 [[ -d "$app" ]] || fail "Expected Xcode app is missing: $app."
+
+# Only the GitHub Actions prerelease channel carries CI identity. Local builds and formal
+# releases keep the repository plist untouched and therefore retain the original behavior.
+if [[ "${GITHUB_ACTIONS:-false}" == "true" && "${RELEASE_CHANNEL:-}" == "prerelease" ]]; then
+    plist="$app/Info.plist"
+    [[ -f "$plist" ]] || fail "Built app plist is missing: $plist."
+    version_name="$(sed -n 's/^webnext.versionName=//p' "$repository_root/app-shell/gradle.properties" | head -n 1)"
+    version_code="$(sed -n 's/^webnext.versionCode=//p' "$repository_root/app-shell/gradle.properties" | head -n 1)"
+    run_id="${GITHUB_RUN_ID:-}"
+    run_attempt="${GITHUB_RUN_ATTEMPT:-}"
+    commit="${GITHUB_SHA:-}"
+    [[ "$version_name" =~ ^[0-9][A-Za-z0-9._+-]{0,79}$ ]] || fail "Invalid iOS version name in app-shell/gradle.properties."
+    [[ "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] || fail "Invalid iOS version code in app-shell/gradle.properties."
+    (( 10#$version_code <= 2100000000 )) || fail "iOS version code exceeds the supported update metadata range."
+    [[ "$run_id" =~ ^[1-9][0-9]{0,18}$ ]] || fail "GITHUB_RUN_ID is missing or invalid."
+    [[ "$run_attempt" =~ ^[1-9][0-9]{0,8}$ ]] || fail "GITHUB_RUN_ATTEMPT is missing or invalid."
+    [[ "$commit" =~ ^[a-f0-9]{40}$ ]] || fail "GITHUB_SHA is missing or invalid."
+    plist_set() {
+        local key="$1" value="$2"
+        /usr/libexec/PlistBuddy -c "Delete :$key" "$plist" >/dev/null 2>&1 || true
+        /usr/libexec/PlistBuddy -c "Add :$key string $value" "$plist" >/dev/null
+    }
+    plist_set ZeehoUpdateChannel prerelease
+    plist_set ZeehoCiRunId "$run_id"
+    plist_set ZeehoCiRunAttempt "$run_attempt"
+    plist_set ZeehoCiCommit "$commit"
+    plist_set ZeehoCiVersionCode "$version_code"
+    plist_set ZeehoCiVersionName "$version_name"
+fi
+
 mkdir -p "$output_directory/Payload"
 ditto "$app" "$output_directory/Payload/ZeehoCouiApp.app"
 (

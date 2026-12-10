@@ -13,7 +13,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -33,7 +35,6 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log10
@@ -47,6 +48,12 @@ internal fun AndroidRideDualChart(title: String, first: List<AndroidRidePoint>, 
         if (firstUnit == "%") 100.0 else Double.MAX_VALUE), bounds, interpolateBoundaries = firstUnit == "%")
     val b = androidRideChartWindowRows(androidRideChartRows(second, if (secondUnit == "A") -Double.MAX_VALUE else 0.0,
         if (secondUnit == "%") 100.0 else Double.MAX_VALUE), bounds, interpolateBoundaries = secondUnit == "%")
+    val aSegments = remember(a) { androidRideChartSegments(a) }
+    val bSegments = remember(b) { androidRideChartSegments(b) }
+    val aValid = remember(a) { a.filter { it.value?.isFinite() == true } }
+    val bValid = remember(b) { b.filter { it.value?.isFinite() == true } }
+    val aPath = remember { Path() }
+    val bPath = remember { Path() }
     val times = androidRideChartTimes(a, b).filter { bounds == null || it in bounds }
     val from = bounds?.first ?: times.firstOrNull(); val to = bounds?.last ?: times.lastOrNull()
     var selected by remember(a, b, bounds) { mutableStateOf<Long?>(null) }
@@ -55,10 +62,18 @@ internal fun AndroidRideDualChart(title: String, first: List<AndroidRidePoint>, 
     fun select(x: Float) {
         if (from == null || to == null || times.isEmpty()) return
         val target = from + ((x / width).coerceIn(0f, 1f) * (to - from)).toLong()
-        selected = times.minByOrNull { abs(it - target) }
+        selected = target
     }
-    fun readout(rows: List<AndroidRidePoint>, unit: String): String = selected?.let { androidRideNumber(androidRideChartValueAt(rows, it)) + " " + unit }
-        ?: rows.mapNotNull { it.value }.let { values -> if (values.isEmpty()) "—" else androidRideNumber(values.min()) + "–" + androidRideNumber(values.max()) + " " + unit }
+    fun readout(rows: List<AndroidRidePoint>, unit: String): String {
+        val time = selected
+        if (time != null) {
+            val probe = androidRideChartProbeAt(rows, time)
+            val value = probe?.let { (if (it.interpolated) "~" else "") + androidRideNumber(it.value) } ?: "—"
+            return "$value $unit"
+        }
+        val values = rows.mapNotNull { it.value?.takeIf { value -> value.isFinite() } }
+        return if (values.isEmpty()) "—" else androidRideNumber(values.min()) + "–" + androidRideNumber(values.max()) + " " + unit
+    }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = COUITheme.textStyles.headlineXS)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -73,20 +88,59 @@ internal fun AndroidRideDualChart(title: String, first: List<AndroidRidePoint>, 
                 .pointerInput(a, b, bounds) { detectTapGestures { select(it.x) } }
                 .pointerInput(a, b, bounds) { detectDragGestures(onDragStart = { select(it.x) }) { change, _ -> select(change.position.x); change.consume() } }) {
                 val span = (to - from).coerceAtLeast(1L).toDouble(); val pad = 8.dp.toPx()
-                fun line(rows: List<AndroidRidePoint>, color: Color, soc: Boolean) {
-                    val valid = rows.filter { it.value != null }; if (valid.isEmpty()) return
+                fun line(
+                    rows: List<AndroidRidePoint>,
+                    segments: List<List<AndroidRidePoint>>,
+                    valid: List<AndroidRidePoint>,
+                    color: Color,
+                    soc: Boolean,
+                    path: Path,
+                ) {
+                    if (valid.isEmpty()) return
                     val minimum = if (soc) 0.0 else minOf(0.0, valid.minOf { it.value!! })
                     val maximum = if (soc) 100.0 else valid.maxOf { it.value!! }.coerceAtLeast(1.0)
-                    fun at(p: AndroidRidePoint) = Offset(((p.timeMs - from) / span * size.width).toFloat(),
-                        (size.height - pad - (p.value!! - minimum) / (maximum - minimum).coerceAtLeast(1.0) * (size.height - 2 * pad)).toFloat())
-                    androidRideChartSegments(rows).forEach { segment ->
-                        segment.zipWithNext().forEach { (a, b) -> drawLine(color, at(a), at(b), 2.dp.toPx(), StrokeCap.Round) }
-                        segment.forEach { if (it.timeMs in from..to) drawCircle(color, 2.dp.toPx(), at(it)) }
+                    fun x(timeMs: Long) = ((timeMs - from) / span * size.width).toFloat()
+                    fun y(value: Double) = (size.height - pad - (value - minimum) / (maximum - minimum).coerceAtLeast(1.0) * (size.height - 2 * pad)).toFloat()
+                    fun at(timeMs: Long, value: Double) = Offset(x(timeMs), y(value))
+                    path.rewind()
+                    for (segmentIndex in segments.indices) {
+                        val segment = segments[segmentIndex]
+                        if (segment.isEmpty()) continue
+                        val firstValue = segment[0].value ?: continue
+                        path.moveTo(x(segment[0].timeMs), y(firstValue))
+                        for (index in 0 until segment.lastIndex) {
+                            val start = segment[index]
+                            val end = segment[index + 1]
+                            val startValue = start.value ?: continue
+                            val endValue = end.value ?: continue
+                            val controlStart = androidRideChartFitControlValue(
+                                segment.getOrNull(index - 1), start, end, segment.getOrNull(index + 2), controlAtStart = true,
+                            )
+                            val controlEnd = androidRideChartFitControlValue(
+                                segment.getOrNull(index - 1), start, end, segment.getOrNull(index + 2), controlAtStart = false,
+                            )
+                            val leftX = x(start.timeMs)
+                            val rightX = x(end.timeMs)
+                            val third = (rightX - leftX) / 3f
+                            path.cubicTo(leftX + third, y(controlStart), rightX - third, y(controlEnd), rightX, y(endValue))
+                        }
+                        for (index in segment.indices) {
+                            val point = segment[index]
+                            if (point.timeMs in from..to) drawCircle(color, 2.dp.toPx(), at(point.timeMs, point.value!!))
+                        }
                     }
-                    selected?.let { t -> rows.firstOrNull { it.timeMs == t && it.value != null }?.let { drawCircle(color, 4.dp.toPx(), at(it)) } }
+                    drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+                    selected?.let { time ->
+                        androidRideChartProbeAt(rows, time)?.let { probe ->
+                            drawCircle(color, 4.dp.toPx(), at(time, probe.value))
+                        }
+                    }
                 }
                 repeat(3) { n -> val y = pad + (size.height - 2 * pad) * n / 2; drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx()) }
-                clipRect { line(a, primary, firstUnit == "%"); line(b, secondary, secondUnit == "%") }
+                clipRect {
+                    line(a, aSegments, aValid, primary, firstUnit == "%", aPath)
+                    line(b, bSegments, bValid, secondary, secondUnit == "%", bPath)
+                }
                 selected?.let { t -> val x = ((t - from) / span * size.width).toFloat(); drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx()) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

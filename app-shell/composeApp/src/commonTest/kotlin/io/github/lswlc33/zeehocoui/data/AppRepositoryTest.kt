@@ -7,6 +7,57 @@ import kotlin.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppRepositoryTest {
+    @Test fun profileSocialReadsUseNativeGetRoutesAndIdentityScopedReplies() = runTest {
+        val platform = SyntheticPlatform()
+        val wire = SyntheticTransport(platform)
+        val repository = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState())), platform, wire)
+        repository.load()
+
+        repository.refreshProfileSocial("fans")
+        val fans = wire.requests.last()
+        assertEquals("mine_fans", fans.endpointId)
+        assertEquals(SYNTHETIC_TOKEN_A, fans.token)
+        assertEquals(SYNTHETIC_UID_A, fans.query["userId"])
+        assertEquals("1", fans.query["page"])
+        assertEquals("20", fans.query["pageSize"])
+        assertTrue(repository.state.value.responses[profileSocialResponseKey(repository.state.value, "fans", 1)]?.ok == true)
+        assertFalse(repository.state.value.responses.containsKey("mine_fans"))
+
+        repository.refreshProfileSocial("follows", page = 2)
+        assertEquals("mine_follows", wire.requests.last().endpointId)
+        assertEquals("2", wire.requests.last().query["page"])
+        assertEquals("20", wire.requests.last().query["pageSize"])
+
+        repository.refreshProfileSocial("posts", page = 2, cursor = "synthetic-cursor")
+        assertEquals("mine_article_more", wire.requests.last().endpointId)
+        assertEquals("synthetic-cursor", wire.requests.last().query["dateTime"])
+        assertEquals(SYNTHETIC_UID_A, wire.requests.last().query["userId"])
+        assertTrue(repository.state.value.responses.containsKey(profileSocialResponseKey(repository.state.value, "posts", 2)))
+    }
+
+    @Test fun profileSocialLateReplyIsDiscardedOnAccountSwitch() = runTest {
+        val platform = SyntheticPlatform()
+        val wire = SyntheticTransport(platform)
+        val repository = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState())), platform, wire)
+        repository.load()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        wire.handler = { request ->
+            if (request.endpointId == "mine_fans") {
+                entered.complete(Unit)
+                release.await()
+            }
+            wire.reply(request)
+        }
+        val pending = async { runCatching { repository.refreshProfileSocial("fans") } }
+        entered.await()
+        repository.selectAccount(syntheticB.id)
+        release.complete(Unit)
+        assertEquals("STALE_RESULT", (pending.await().exceptionOrNull() as? AppFailure)?.code)
+        assertEquals(syntheticB.id, repository.state.value.currentAccountId)
+        assertTrue(repository.state.value.responses.keys.none { it.startsWith("profile:social:") })
+    }
+
     @Test fun firstLoadIsEmptyAndDoesNotContactServer() = runTest {
         val p=SyntheticPlatform(); val store=SyntheticStore(); val wire=SyntheticTransport(p)
         val repo=AppRepository(store,p,wire)

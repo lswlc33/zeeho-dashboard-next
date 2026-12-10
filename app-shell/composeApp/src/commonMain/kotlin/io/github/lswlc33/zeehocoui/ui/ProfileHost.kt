@@ -55,6 +55,10 @@ public fun SharedProfileHost(
     val month = localDate.take(7)
     var profileRefreshGeneration by remember(repository, identity) { mutableIntStateOf(0) }
     var profileRefreshing by remember(repository, identity) { mutableStateOf(false) }
+    var socialPageRequest by remember(repository, identity, socialKind) { mutableStateOf(ProfileSocialPageRequest(1)) }
+    var socialRequestGeneration by remember(repository, identity, socialKind) { mutableIntStateOf(0) }
+    var socialRequestLoading by remember(repository, identity, socialKind) { mutableStateOf(false) }
+    var socialRequestFailed by remember(repository, identity, socialKind) { mutableStateOf(false) }
     LaunchedEffect(repository, identity, month, focused, profileRefreshGeneration) {
         if (!focused || preview != null || account == null || repository?.featureIdentityCurrent(identity) != true) return@LaunchedEffect
         profileRefreshing = true
@@ -62,6 +66,37 @@ public fun SharedProfileHost(
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Individual unavailable readings stay unknown and can be retried. */ }
         finally { profileRefreshing = false }
+    }
+    LaunchedEffect(repository, identity, socialKind, socialRequestGeneration) {
+        val kind = socialKind ?: return@LaunchedEffect
+        if (kind !in setOf("posts", "fans", "follows") || preview != null || account == null) return@LaunchedEffect
+        val activeRepository = repository ?: return@LaunchedEffect
+        if (!activeRepository.featureIdentityCurrent(identity)) return@LaunchedEffect
+        val generation = socialRequestGeneration
+        val request = socialPageRequest
+        socialRequestLoading = true
+        socialRequestFailed = false
+        try {
+            activeRepository.refreshProfileSocial(kind, request.page, request.cursor)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
+                socialRequestFailed = true
+            }
+        } finally {
+            if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
+                socialRequestLoading = false
+            }
+        }
+    }
+    val requestSocialPage: (Int, String) -> Unit = { page, cursor ->
+        if (!socialRequestLoading && repository != null && account != null && preview == null) {
+            socialPageRequest = ProfileSocialPageRequest(page, cursor)
+            socialRequestFailed = false
+            socialRequestLoading = true
+            socialRequestGeneration++
+        }
     }
     val model = preview ?: profileModelFromResponses(
         state, label, credentialPresent = account?.token?.isNotBlank() == true,
@@ -90,7 +125,19 @@ public fun SharedProfileHost(
         overlays = {
             overlays()
             socialKind?.let { kind ->
-                SharedProfileSocialSheet(state = state, kind = kind, onDismiss = { socialKind = null })
+                val canRequestSocial = repository != null && account != null && preview == null &&
+                    repository.featureIdentityCurrent(identity)
+                SharedProfileSocialSheet(
+                    state = state,
+                    kind = kind,
+                    onDismiss = { socialKind = null },
+                    loading = socialRequestLoading,
+                    requestFailed = socialRequestFailed,
+                    onRetry = if (canRequestSocial && kind in setOf("posts", "fans", "follows")) {
+                        { requestSocialPage(1, "") }
+                    } else null,
+                    onLoadMore = if (canRequestSocial) { page, cursor -> requestSocialPage(page, cursor) } else null,
+                )
             }
         },
         avatar = avatar ?: { avatarModifier -> ProfileRemoteAvatar(identity, account != null, model.user?.avatarUrl.orEmpty(), avatarModifier) },

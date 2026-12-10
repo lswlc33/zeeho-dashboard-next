@@ -8,9 +8,12 @@ internal data class CouiMapTileCenter(val lat: Double, val lon: Double)
 internal data class CouiMapTilePlacement(val request: CouiMapTileRequest, val left: Int, val top: Int, val width: Int, val height: Int)
 
 internal object CouiMapTileGeometry {
-    fun zoom(provider: String, zoom: Float): Int = zoom.roundToInt().coerceIn(3, if (provider == "amap2") 17 else 18)
+    fun zoom(provider: String, zoom: Float): Int = zoom.roundToInt().coerceIn(if (provider == "amap2") 4 else 3, 18)
 
-    /** A static image size=256*256, scale=2 covers exactly one XYZ tile, at double density. */
+    /** Measured AMap Static REST alignment: an XYZ tile at z uses static-map zoom z - 1. */
+    fun staticZoom(tileZoom: Int): Int? = (tileZoom - 1).takeIf { it in 3..17 }
+
+    /** AMap Static REST scale=2 is one XYZ zoom higher; staticZoom compensates before drawing one tile. */
     fun center(z: Int, x: Int, y: Int): CouiMapTileCenter {
         val count = 2.0.pow(z)
         return CouiMapTileCenter(atan(sinh(PI * (1.0 - 2.0 * (y + 0.5) / count))) * 180.0 / PI,

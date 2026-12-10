@@ -2,6 +2,7 @@
 
 package io.github.lswlc33.zeehocoui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -13,7 +14,9 @@ import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.KtorAppTransport
 import io.github.lswlc33.zeehocoui.data.generatedProtocolCredentials
 import io.github.lswlc33.zeehocoui.platform.IosAppPlatform
+import io.github.lswlc33.zeehocoui.platform.IosProfileHostPort
 import io.github.lswlc33.zeehocoui.platform.IosPlatformFileExchange
+import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import io.github.lswlc33.zeehocoui.platform.KeychainAppStore
 import io.github.lswlc33.zeehocoui.platform.createIosHttpClient
 import io.github.lswlc33.zeehocoui.ui.ZeehoCouiApp
@@ -42,6 +45,7 @@ private fun createMainViewController(
         val transport = remember { KtorAppTransport(client, platform, generatedProtocolCredentials()) }
         val repository = remember { AppRepository(KeychainAppStore(), platform, transport, snapshotDispatcher = kotlinx.coroutines.Dispatchers.Default) }
         val files = remember { IosPlatformFileExchange { controller } }
+        val profilePort = remember(repository, client) { IosProfileHostPort(repository, client) }
         val scope = rememberCoroutineScope()
         val surfaces = remember(repository, delegate) { delegate?.let {
             SystemSurfacesController(repository, IosPlatformSystemSurfaces(it), platform, generatedProtocolCredentials())
@@ -50,10 +54,12 @@ private fun createMainViewController(
             surfaces?.start(scope)
             onDispose { surfaces?.stop(); transport.close(); client.close() }
         }
-        ZeehoCouiApp(repository, files, surfaces = surfaces, openCarPlay = carPlay?.let { it::openCarPlay },
-            iosDiagnosticsEnabled = true,
-            capabilities = io.github.lswlc33.zeehocoui.platform.AppHostCapabilities(
-                diagnostics = true, widgets = surfaces != null, carPlay = carPlay != null))
+        CompositionLocalProvider(LocalProfileHostPort provides profilePort) {
+            ZeehoCouiApp(repository, files, surfaces = surfaces, openCarPlay = carPlay?.let { it::openCarPlay },
+                iosDiagnosticsEnabled = true,
+                capabilities = io.github.lswlc33.zeehocoui.platform.AppHostCapabilities(
+                    diagnostics = true, widgets = surfaces != null, carPlay = carPlay != null))
+        }
     }
     controller = compose
     return compose

@@ -114,6 +114,11 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
     fun confirm(candidate: Choice) {
         if (notes !== candidate) return
         if (!UpdateChecker.composeUpdateAvailable(host, candidate.metadata)) { dispose(); return }
+        if (UpdateChecker.isCiChannel()) {
+            dispose()
+            startFromSelectedSource(candidate.metadata)
+            return
+        }
         ticket = DialogCoordinator.transfer(host, ticket, "update-source", { dispose() }) ?: return
         notes = null
         choice = Choice(candidate.metadata)
@@ -165,7 +170,7 @@ internal class CouiUpdateDialogsState(private val host: Activity) {
 
     fun retry() {
         error = ""
-        lastDownload?.let { open(it, sourcePicker = true) }
+        lastDownload?.let { open(it, sourcePicker = !UpdateChecker.isCiChannel()) }
     }
 
     fun poll() {
@@ -259,7 +264,8 @@ internal fun CouiSystemDialogs(updates: CouiUpdateDialogsState?, foregroundOpen:
             CouiDownloadDialog(updates.progress, onCancel = updates::cancel)
             if (updates.error.isNotEmpty()) CouiChoiceDialog(
                 title = stringResource(R.string.update_failed), summary = updates.error,
-                items = listOf(ListDialogItem(stringResource(R.string.update_reselect_source))),
+                items = listOf(ListDialogItem(stringResource(if (UpdateChecker.isCiChannel())
+                    R.string.update_action_download else R.string.update_reselect_source))),
                 onSelect = { updates.retry() }, onDismiss = { updates.error = "" },
             )
         }

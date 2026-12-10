@@ -64,6 +64,7 @@ assert.match(source('RecoveryActivity.java'),/UpdateChecker\.checkNative\(/);
 let runner=readFileSync(path.join(root,'test/run-coui-runtime-regressions.mjs'),'utf8');
 function replace(before,after) { assert.ok(runner.includes(before),'fixture anchor missing: '+before); runner=runner.replace(before,after); }
 replace("import jsonStubs from './CouiMigrationJsonStubs.mjs';",'import jsonStubs from '+JSON.stringify(new URL('./CouiMigrationJsonStubs.mjs',import.meta.url).href)+';');
+replace("import { applyCiUpdateStubs } from './CiUpdateTestStubs.mjs';",'import { applyCiUpdateStubs } from '+JSON.stringify(new URL('./CiUpdateTestStubs.mjs',import.meta.url).href)+';');
 replace("const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');",'const root = '+JSON.stringify(root)+';');
 replace('    private DialogInterface.OnDismissListener dismiss;',String.raw
 `    public DialogInterface.OnClickListener positive, negative, selection;

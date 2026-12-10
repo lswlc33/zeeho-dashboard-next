@@ -27,6 +27,12 @@ plugins {
 // 版本单源；构建配置优先读取环境变量，再读取仓库根的私有配置。
 val appVersionCode = providers.gradleProperty("webnext.versionCode").get().toInt()
 val appVersionName = providers.gradleProperty("webnext.versionName").get()
+// Only Actions prereleases follow CI releases; local/manual regular builds retain the repository channel.
+val ciUpdates = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true" &&
+    providers.environmentVariable("RELEASE_CHANNEL").orNull == "prerelease"
+val ciRunId = providers.environmentVariable("GITHUB_RUN_ID").orNull?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+val ciRunAttempt = providers.environmentVariable("GITHUB_RUN_ATTEMPT").orNull?.toIntOrNull()?.takeIf { it > 0 } ?: 0
+val ciCommit = providers.environmentVariable("GITHUB_SHA").orNull.orEmpty()
 val localBuildFile = rootProject.file("../.env.build.local")
 val localBuildValues = Properties().apply {
     if (localBuildFile.isFile) localBuildFile.reader(Charsets.UTF_8).use { load(it) }
@@ -70,6 +76,10 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("String", "UPDATE_CHANNEL", javaString(if (ciUpdates) "ci" else "repository"))
+        buildConfigField("long", "CI_RUN_ID", "${if (ciUpdates) ciRunId else 0L}L")
+        buildConfigField("int", "CI_RUN_ATTEMPT", "${if (ciUpdates) ciRunAttempt else 0}")
+        buildConfigField("String", "CI_COMMIT", javaString(if (ciUpdates) ciCommit else ""))
         buildConfigField("String", "AMAP_API_KEY", javaString(amapKey))
         buildConfigField("String", "AMAP_APP_IDENTITY", javaString(amapIdentity))
         buildConfigField("String", "AMAP_PACKAGE_NAME", javaString(amapPackage))

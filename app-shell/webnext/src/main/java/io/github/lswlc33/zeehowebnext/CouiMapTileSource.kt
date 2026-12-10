@@ -17,9 +17,9 @@ internal suspend fun couiMapSourceTile(request: CouiMapTileRequest, satellite: B
         val result = withContext(Dispatchers.IO) {
             val raw = (if (request.provider == CouiMapProvider.AMAP2 && !satellite) {
                 val center = CouiMapTileGeometry.center(request.z, request.x, request.y)
-                // The static service supports only z3..17; callers choose tileZoom before layout.
-                if (request.z !in 3..17) return@withContext null
-                CouiAmapRegeo.staticMap(center.lat, center.lon, request.z, 256, 256)
+                // Static zoom is measured one level below XYZ for size=256, scale=2.
+                val staticZoom = CouiMapTileGeometry.staticZoom(request.z) ?: return@withContext null
+                CouiAmapRegeo.staticMap(center.lat, center.lon, staticZoom, 256, 256)
             } else {
                 suspendCancellableCoroutine { continuation ->
                     var connection: HttpURLConnection? = null

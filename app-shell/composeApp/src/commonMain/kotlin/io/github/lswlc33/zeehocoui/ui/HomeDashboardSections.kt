@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.CouiMaterialSymbols
+import io.github.lswlc33.zeehocoui.ui.ParkingAddressLine
 import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard as Card
 import io.github.lswlc33.zeehocoui.ui.mediaHomeSurfaceBackground
 import io.github.suqi8.coui.kmp.basic.*
@@ -216,7 +217,7 @@ fun HomeDashboardDuo(
     }
 }
 
-/** Android location card: header, remaining-height preview, two-line address and one metadata line. */
+/** Android location card: header, remaining-height preview, one-line address and one metadata line. */
 @Composable
 fun HomeDashboardLocationCard(
     model: HomeDashboardModel,
@@ -253,17 +254,17 @@ fun HomeDashboardLocationCard(
                     color = if (model.nearbyPresent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
                     maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
-            if (model.vehicle.locationVisible) HomeDashboardTrailingAddress(model.locationText)
-            if (!model.locationMeta.isNullOrBlank() && model.vehicle.locationVisible) Text(model.locationMeta,
-                style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            HomeDashboardTrailingAddress(model.locationText.takeIf { model.vehicle.locationVisible }.orEmpty())
+            Text(model.locationMeta?.takeIf { model.vehicle.locationVisible && it.isNotBlank() } ?: " ",
+                Modifier.fillMaxWidth().heightIn(min = 16.dp), style = COUITheme.textStyles.bodyXS,
+                color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
 private fun HomeDashboardTrailingAddress(address: String) {
-    Text(address, Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
-        textAlign = TextAlign.Start, maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis)
+    ParkingAddressLine(address, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
 }
 
 @Composable

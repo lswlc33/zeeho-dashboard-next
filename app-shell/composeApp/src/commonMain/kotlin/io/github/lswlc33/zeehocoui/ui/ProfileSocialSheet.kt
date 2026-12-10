@@ -19,7 +19,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.AppReply
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.PROFILE_SOCIAL_PAGE_SIZE
+import io.github.lswlc33.zeehocoui.data.profileSocialResponseKey
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.CouiBottomSheet
@@ -32,6 +35,7 @@ import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import kotlinx.serialization.json.*
+import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
 
 // Pure social projection. Keep requests, mutation and platform image loaders outside this file.
@@ -39,6 +43,8 @@ internal data class ProfileSigninDay(val day: String, val date: String, val stat
 internal data class ProfileSigninMonth(
     val signed: Int, val gift: Int, val supplement: Int, val missed: Int, val points: Int,
 )
+internal enum class ProfileSocialFeedState { Unknown, Loading, AuthenticationRequired, Error, Empty, Content }
+
 internal data class ProfileSocialSnapshot(
     val hasAccount: Boolean = false,
     val available: Boolean = false,
@@ -48,28 +54,29 @@ internal data class ProfileSocialSnapshot(
     val days: List<ProfileSigninDay> = emptyList(),
     val green: String = "—",
     val rows: List<JsonObject> = emptyList(),
+    val feedState: ProfileSocialFeedState = ProfileSocialFeedState.Unknown,
+    val canLoadMore: Boolean = false,
+    val nextPage: Int = 2,
+    val nextCursor: String = "",
+    val moreFailed: Boolean = false,
 )
+
+internal data class ProfileSocialPageRequest(val page: Int, val cursor: String = "")
 
 internal fun isProfileSocialKind(kind: String): Boolean =
     kind in setOf("signin", "green", "posts", "likes", "fans", "follows")
 
 /** Only successful replies in the current repository snapshot may enter the presentation. */
-internal fun profileSocialFromResponses(state: AppState, kind: String): ProfileSocialSnapshot {
+internal fun profileSocialFromResponses(
+    state: AppState,
+    kind: String,
+    loading: Boolean = false,
+    requestFailed: Boolean = false,
+): ProfileSocialSnapshot {
     val account = state.account ?: return ProfileSocialSnapshot()
     fun source(id: String): JsonElement? {
-        val reply = state.responses[id]?.takeIf { it.ok && !it.auth } ?: return null
-        val root = reply.data?.takeUnless { it is JsonNull } ?: return null
-        val objectRoot = root as? JsonObject
-        val data = objectRoot?.get("data") as? JsonObject
-        // Explicit owner evidence must agree; person/post row IDs describe other people or posts.
-        if (listOfNotNull(objectRoot, data).any { layer ->
-            listOf("uid", "userId", "userid").any { key ->
-                layer[key]?.takeUnless { it is JsonNull }?.let { value ->
-                    (value as? JsonPrimitive)?.content != account.userid
-                } == true
-            }
-        }) return null
-        return data ?: root
+        val reply = (state.responses["profile:$id"] ?: state.responses[id])?.takeIf { it.ok && !it.auth } ?: return null
+        return profileSocialPayload(reply.data, account.userid)
     }
     return when (kind) {
         "signin" -> {
@@ -102,22 +109,107 @@ internal fun profileSocialFromResponses(state: AppState, kind: String): ProfileS
                 "follows" -> "mine_follows"
                 else -> return ProfileSocialSnapshot(hasAccount = true)
             }
-            val data = source(id)
-            val first = profileSocialRows(kind, data)
-            val more = if (kind == "posts" && data != null) profileSocialRows(kind, source("mine_article_more")) else emptyList()
+            val initialReply = if (kind == "likes") source(id)?.let { AppReply(ok = true, data = it) }
+                else state.responses[profileSocialResponseKey(state, kind, 1)]
+            if (initialReply == null) return ProfileSocialSnapshot(
+                hasAccount = true,
+                feedState = when {
+                    loading -> ProfileSocialFeedState.Loading
+                    requestFailed -> ProfileSocialFeedState.Error
+                    else -> ProfileSocialFeedState.Unknown
+                },
+            )
+            if (initialReply.auth) return ProfileSocialSnapshot(hasAccount = true, feedState = ProfileSocialFeedState.AuthenticationRequired)
+            if (!initialReply.ok) return ProfileSocialSnapshot(hasAccount = true, feedState = ProfileSocialFeedState.Error)
+            val data = profileSocialPayload(initialReply.data, account.userid)
+                ?: return ProfileSocialSnapshot(hasAccount = true, feedState = ProfileSocialFeedState.Error)
+            if (!profileSocialHasRows(kind, data)) return ProfileSocialSnapshot(hasAccount = true, feedState = ProfileSocialFeedState.Error)
+
+            val rows = mutableListOf<JsonObject>()
             val seen = mutableSetOf<String>()
-            val rows = (first + more).filter { row ->
-                val key = row.text("tuuid", "uuid", "postId", "articleId", "fansId", "followerId", "id")
-                key.isBlank() || key == "—" || seen.add(key)
+            fun append(items: List<JsonObject>) {
+                items.forEach { row ->
+                    val key = row.text("tuuid", "uuid", "postId", "articleId", "fansId", "followerId", "id")
+                    if (key.isBlank() || key == "—" || seen.add(key)) rows += row
+                }
             }
-            val feedRoot = data as? JsonObject
-            val likeRoot = feedRoot?.get("ps0004_02_002_VO") as? JsonObject
-            val available = data is JsonArray || listOf("list", "rows", "records", "data", "tzList").any { key ->
-                feedRoot?.get(key) is JsonArray || (kind == "likes" && likeRoot?.get(key) is JsonArray)
+            var pageRows = profileSocialRows(kind, data)
+            append(pageRows)
+            var page = 1
+            var cursor = profileSocialCursor(pageRows)
+            var canLoadMore = profileSocialHasMore(kind, pageRows, cursor)
+            var moreFailed = false
+            while (canLoadMore && page < 10000) {
+                val nextPage = page + 1
+                val next = state.responses[profileSocialResponseKey(state, kind, nextPage)] ?: break
+                if (next.auth || !next.ok) {
+                    moreFailed = true
+                    break
+                }
+                val nextData = profileSocialPayload(next.data, account.userid)
+                if (nextData == null || !profileSocialHasRows(kind, nextData)) {
+                    moreFailed = true
+                    break
+                }
+                pageRows = profileSocialRows(kind, nextData)
+                append(pageRows)
+                page = nextPage
+                cursor = profileSocialCursor(pageRows)
+                canLoadMore = profileSocialHasMore(kind, pageRows, cursor)
             }
-            ProfileSocialSnapshot(hasAccount = true, available = available, rows = rows)
+            ProfileSocialSnapshot(
+                hasAccount = true,
+                available = true,
+                rows = rows,
+                feedState = if (rows.isEmpty()) ProfileSocialFeedState.Empty else ProfileSocialFeedState.Content,
+                canLoadMore = canLoadMore,
+                nextPage = page + 1,
+                nextCursor = cursor,
+                moreFailed = moreFailed,
+            )
         }
     }
+}
+
+private fun profileSocialPayload(data: JsonElement?, expectedUid: String): JsonElement? {
+    if (expectedUid.isBlank()) return null
+    var current = data?.takeUnless { it is JsonNull } ?: return null
+    val owners = mutableListOf<JsonObject>()
+    var depth = 0
+    while (depth++ < 4) {
+        val layer = current as? JsonObject ?: break
+        owners += layer
+        val nested = layer["data"]?.takeUnless { it is JsonNull } ?: break
+        if (nested !is JsonObject && nested !is JsonArray) break
+        current = nested
+    }
+    val identityMismatch = owners.any { layer ->
+        listOf("uid", "userId", "userid").any { key ->
+            layer[key]?.takeUnless { it is JsonNull }?.let { value ->
+                (value as? JsonPrimitive)?.content != expectedUid
+            } == true
+        }
+    }
+    return current.takeUnless { identityMismatch }
+}
+
+private fun profileSocialHasRows(kind: String, data: JsonElement): Boolean {
+    if (data is JsonArray) return true
+    val root = data as? JsonObject ?: return false
+    if (kind == "likes") {
+        val vo = root["ps0004_02_002_VO"] as? JsonObject
+        if (vo?.get("tzList") is JsonArray || vo?.get("list") is JsonArray) return true
+    }
+    return listOf("list", "rows", "records", "data", "tzList").any { root[it] is JsonArray }
+}
+
+private fun profileSocialCursor(rows: List<JsonObject>): String =
+    rows.lastOrNull()?.text("createDate", "publishDate", "showDate")?.takeUnless { it == "—" }.orEmpty()
+
+private fun profileSocialHasMore(kind: String, rows: List<JsonObject>, cursor: String): Boolean = when (kind) {
+    "posts" -> rows.size >= PROFILE_SOCIAL_PAGE_SIZE && cursor.isNotBlank()
+    "fans", "follows" -> rows.size >= PROFILE_SOCIAL_PAGE_SIZE
+    else -> false
 }
 
 internal fun profileSocialRows(kind: String, data: JsonElement?): List<JsonObject> {
@@ -197,12 +289,18 @@ public fun SharedProfileSocialSheet(
     kind: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
+    requestFailed: Boolean = false,
+    onRetry: (() -> Unit)? = null,
+    onLoadMore: ((Int, String) -> Unit)? = null,
 ) {
     val identity = listOf(state.currentAccountId, state.selectedVin, state.selectedVehicleAccountId,
         state.accountEpoch, state.vehicleEpoch, kind)
     key(identity) {
         var shown by remember { mutableStateOf(true) }
-        val snapshot = remember(state, kind) { profileSocialFromResponses(state, kind) }
+        val snapshot = remember(state, kind, loading, requestFailed) {
+            profileSocialFromResponses(state, kind, loading, requestFailed)
+        }
         val feed = kind in setOf("posts", "likes", "fans", "follows")
         val title = when (kind) {
             "signin" -> Res.string.profile_social_signin
@@ -214,8 +312,15 @@ public fun SharedProfileSocialSheet(
         }
         val subtitle = when {
             !snapshot.hasAccount -> stringResource(Res.string.profile_social_no_account)
+            feed -> stringResource(when (snapshot.feedState) {
+                ProfileSocialFeedState.Loading -> Res.string.profile_social_loading
+                ProfileSocialFeedState.AuthenticationRequired -> Res.string.profile_social_auth_required
+                ProfileSocialFeedState.Error -> Res.string.profile_social_error
+                ProfileSocialFeedState.Unknown -> Res.string.profile_social_missing
+                ProfileSocialFeedState.Empty -> Res.string.profile_social_no_data
+                ProfileSocialFeedState.Content -> Res.string.profile_social_row_count
+            }, snapshot.rows.size)
             !snapshot.available -> stringResource(Res.string.profile_social_missing)
-            feed && snapshot.rows.isNotEmpty() -> stringResource(Res.string.profile_social_row_count, snapshot.rows.size)
             else -> stringResource(Res.string.profile_social_readonly)
         }
         CouiBottomSheet(
@@ -233,7 +338,7 @@ public fun SharedProfileSocialSheet(
                     Modifier.fillMaxWidth().padding(20.dp), style = COUITheme.textStyles.bodyM)
                 kind == "signin" -> ProfileSigninSection(snapshot)
                 kind == "green" -> ProfileGreenSection(snapshot)
-                else -> ProfileSocialFeed(state, kind, snapshot)
+                else -> ProfileSocialFeed(state, kind, snapshot, loading, onRetry, onLoadMore)
             }
         }
     }
@@ -391,25 +496,73 @@ private fun ProfileGreenSection(snapshot: ProfileSocialSnapshot) {
 }
 
 @Composable
-private fun ProfileSocialFeed(state: AppState, kind: String, snapshot: ProfileSocialSnapshot) {
+private fun ProfileSocialFeed(
+    state: AppState,
+    kind: String,
+    snapshot: ProfileSocialSnapshot,
+    loading: Boolean,
+    onRetry: (() -> Unit)?,
+    onLoadMore: ((Int, String) -> Unit)?,
+) {
     val rows = snapshot.rows
     val listState = rememberLazyListState()
+    val loadingMore = loading && rows.isNotEmpty()
+    val requestMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(listState, rows.size, snapshot.canLoadMore, loadingMore) {
+        if (snapshot.canLoadMore && !loadingMore && requestMore != null) {
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .first { it >= (rows.size - 3).coerceAtLeast(0) }
+            requestMore?.invoke(snapshot.nextPage, snapshot.nextCursor)
+        }
+    }
     LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
-        if (rows.isEmpty()) item(key = "empty") {
-            Text(stringResource(Res.string.profile_social_no_data), Modifier.fillMaxWidth().padding(20.dp),
-                style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-        } else {
-            if (kind == "likes") item(key = "account") { ProfileSocialAccountCard(state) }
-            itemsIndexed(rows, key = { index, _ -> "social_row:" + index }) { index, row ->
-                ProfileSocialFeedRow(index, rows.size) {
-                    if (kind == "posts" || kind == "likes") ProfileSocialPostRow(row, kind == "posts")
-                    else ProfileSocialPersonRow(row)
+        when (snapshot.feedState) {
+            ProfileSocialFeedState.Unknown -> item(key = "unknown") {
+                ProfileSocialHint(stringResource(Res.string.profile_social_missing))
+                if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
+            }
+            ProfileSocialFeedState.Loading -> item(key = "loading") {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                ProfileSocialHint(stringResource(Res.string.profile_social_loading))
+            }
+            ProfileSocialFeedState.AuthenticationRequired -> item(key = "auth") {
+                ProfileSocialHint(stringResource(Res.string.profile_social_auth_required))
+            }
+            ProfileSocialFeedState.Error -> item(key = "error") {
+                ProfileSocialHint(stringResource(Res.string.profile_social_error))
+                if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
+            }
+            ProfileSocialFeedState.Empty -> item(key = "empty") {
+                ProfileSocialHint(stringResource(Res.string.profile_social_no_data))
+                if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
+            }
+            ProfileSocialFeedState.Content -> {
+                if (kind == "likes") item(key = "account") { ProfileSocialAccountCard(state) }
+                itemsIndexed(rows, key = { index, row ->
+                    val id = row.text("tuuid", "uuid", "postId", "articleId", "fansId", "followerId", "id")
+                    if (id.isBlank() || id == "—") "social_row:$index" else "social_row:$id"
+                }) { index, row ->
+                    ProfileSocialFeedRow(index, rows.size) {
+                        if (kind == "posts" || kind == "likes") ProfileSocialPostRow(row, kind == "posts")
+                        else ProfileSocialPersonRow(row)
+                    }
+                }
+                if (loadingMore) item(key = "loading_more") {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                    ProfileSocialHint(stringResource(Res.string.profile_social_loading_more))
+                }
+                if (snapshot.moreFailed && !loadingMore) item(key = "more_error") {
+                    ProfileSocialHint(stringResource(Res.string.profile_social_more_error))
+                    if (onLoadMore != null) BasicComponent(
+                        title = stringResource(Res.string.profile_social_retry),
+                        onClick = { onLoadMore(snapshot.nextPage, snapshot.nextCursor) },
+                    )
+                }
+                item(key = "unavailable") {
+                    ProfileSocialHint(stringResource(if (kind == "posts" || kind == "likes")
+                        Res.string.profile_social_posts_unavailable else Res.string.profile_social_people_unavailable))
                 }
             }
-        }
-        item(key = "unavailable") {
-            ProfileSocialHint(stringResource(if (kind == "posts" || kind == "likes")
-                Res.string.profile_social_posts_unavailable else Res.string.profile_social_people_unavailable))
         }
     }
 }

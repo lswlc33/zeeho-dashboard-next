@@ -11,12 +11,16 @@ import io.github.lswlc33.zeehocoui.data.number
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 @Composable
 internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
@@ -62,12 +66,18 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
         if (record != null) {
             item("ride_speed") { AndroidRideCard {
                 AndroidRideDualChart(stringResource(Res.string.ride_parity_speed_soc), speed, soc, stringResource(Res.string.ride_parity_speed), "km/h", stringResource(Res.string.ride_parity_soc), "%", bounds = bounds)
-                CardListGroup {
-                    item { BasicComponent(title = stringResource(Res.string.ride_parity_average_speed), summary = androidRideNumber(average) + " km/h") }
-                    item { BasicComponent(title = stringResource(Res.string.android_ride_energy), summary = "—", endActions = {
-                        MissingValueTooltip(reason = stringResource(Res.string.android_ride_energy_hint))
-                    }) }
-                    if (used != null) item { BasicComponent(title = stringResource(Res.string.ride_parity_trip_energy), summary = androidRideNumber(used, 0) + "%") }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(Res.string.ride_parity_average_speed), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        Text(androidRideNumber(average) + " km/h", style = COUITheme.textStyles.headlineS)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(Res.string.ride_parity_trip_energy), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        Text(if (used == null) "—" else androidRideNumber(used, 0) + "%", style = COUITheme.textStyles.headlineS)
+                    }
                 }
             } }
             item("ride_track") { AndroidRideCard {
@@ -79,8 +89,8 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                         AndroidRideTripPreview(record.text("trajectory"), state, Modifier.fillMaxWidth().height(220.dp).clickable { trackOpen = true })
                         CardListGroup {
                             item { BasicComponent(summary = stringResource(Res.string.android_ride_track_hint), onClick = { trackOpen = true }) }
-                            item { BasicComponent(title = stringResource(Res.string.ride_parity_start), summary = record.text("startAddr").ifBlank { "—" }) }
-                            item { BasicComponent(title = stringResource(Res.string.ride_parity_end), summary = record.text("endAddr").ifBlank { "—" }) }
+                            item { BasicComponent(title = stringResource(Res.string.ride_parity_start), summary = androidRideTripPlaceLabel(record.text("startAddr"))) }
+                            item { BasicComponent(title = stringResource(Res.string.ride_parity_end), summary = androidRideTripPlaceLabel(record.text("endAddr"))) }
                         }
                     }
                 }
@@ -91,6 +101,21 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
             } }
         }
     }
+}
+
+/** Read only a human place label from the native address JSON contract. */
+internal fun androidRideTripPlaceLabel(raw: String?): String {
+    val address = raw?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
+        runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+    } ?: return "—"
+
+    fun textField(name: String): String? {
+        val value = address[name] as? JsonPrimitive ?: return null
+        val text = value.takeIf { it.isString }?.contentOrNull?.trim().orEmpty()
+        return text.takeIf { it.isNotEmpty() && !it.startsWith("{") && !it.startsWith("[") }
+    }
+
+    return textField("name") ?: textField("address") ?: "—"
 }
 
 /** Parsing scalar speed/time never inspects coordinates or requests location content. */

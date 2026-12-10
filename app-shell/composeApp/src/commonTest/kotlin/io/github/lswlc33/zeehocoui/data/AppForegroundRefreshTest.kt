@@ -44,6 +44,35 @@ class AppForegroundRefreshTest {
         p.now += 300_000; repo.refreshHomeRideMonths("2026-12-10")
         assertEquals(2, wire.requests.count { it.endpointId == "ride_month" })
     }
+    @Test fun transientFullRefreshFailureKeepsLastKnownParkingPositionAndTimestamp() = runTest {
+        val p = SyntheticPlatform(); val wire = SyntheticTransport(p)
+        val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState(false).copy(mapVisible = true))), p, wire)
+        repo.load(); repo.refresh()
+        wire.handler = { request ->
+            if (request.endpointId == "vehicle_home") AppReply(ok=true,code="10000",http=200,requestAt=p.now,receivedAt=p.now,
+                data=kotlinx.serialization.json.buildJsonObject { put("location",kotlinx.serialization.json.buildJsonObject { put("longitude",kotlinx.serialization.json.JsonPrimitive(120.0)); put("latitude",kotlinx.serialization.json.JsonPrimitive(31.0)) }) })
+            else wire.reply(request)
+        }
+        repo.refresh()
+        val before = repo.state.value
+        assertTrue(before.responses["vehicle_home"]?.ok == true)
+        assertTrue(io.github.lswlc33.zeehocoui.ui.parkingPositionForDisplay(true,before.responses["vehicle_home"]?.obj()) != null)
+        val acceptedAt = before.updatedAt
+        val acceptedStatus = before.status
+        wire.handler = { request ->
+            if (request.endpointId == "vehicle_home" || request.endpointId == "battery_info") AppReply(ok=false,code="TIMEOUT",receivedAt=p.now)
+            else wire.reply(request)
+        }
+        p.now += 30_000
+        repo.refresh()
+        val after = repo.state.value
+        assertEquals(before.responses["vehicle_home"],after.responses["vehicle_home"])
+        assertTrue(io.github.lswlc33.zeehocoui.ui.parkingPositionForDisplay(true,after.responses["vehicle_home"]?.obj()) != null)
+        assertEquals(acceptedAt,after.updatedAt)
+        assertEquals(acceptedStatus,after.status)
+        assertEquals("TIMEOUT",after.error)
+    }
+
     @Test fun delayedForegroundBatchCannotOverwriteNewerParkingObservation() = runTest {
         val p = SyntheticPlatform(); val wire = SyntheticTransport(p)
         val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState(false).copy(mapVisible = true))), p, wire)

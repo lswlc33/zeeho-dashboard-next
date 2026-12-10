@@ -11,7 +11,7 @@ internal fun androidRideChartRows(points: List<AndroidRidePoint>, minimum: Doubl
     }.sortedBy { it.timeMs }
 
 /** Break before drawing/downsampling so even a one-point gap cannot be hidden in a dense bucket. */
-internal fun androidRideChartSegments(rows: List<AndroidRidePoint>, maxGapMs: Long = 10 * 60_000L): List<List<AndroidRidePoint>> {
+internal fun androidRideChartSegments(rows: List<AndroidRidePoint>, maxGapMs: Long = ANDROID_RIDE_CHART_MAX_GAP_MS): List<List<AndroidRidePoint>> {
     val segments = mutableListOf<List<AndroidRidePoint>>()
     var current = mutableListOf<AndroidRidePoint>()
     rows.forEach { point ->
@@ -30,6 +30,40 @@ internal fun androidRideChartSegments(rows: List<AndroidRidePoint>, maxGapMs: Lo
     return segments
 }
 
+/** Visual controls only: fit sampled points without introducing measurements or exceeding adjacent bounds. */
+internal fun androidRideChartFitControlValue(
+    previous: AndroidRidePoint?,
+    start: AndroidRidePoint,
+    end: AndroidRidePoint,
+    next: AndroidRidePoint?,
+    controlAtStart: Boolean,
+    maxGapMs: Long = ANDROID_RIDE_CHART_MAX_GAP_MS,
+): Double {
+    val startValue = start.value?.takeIf { it.isFinite() } ?: return Double.NaN
+    val endValue = end.value?.takeIf { it.isFinite() } ?: return Double.NaN
+    val interval = end.timeMs - start.timeMs
+    if (interval <= 0L) return if (controlAtStart) startValue else endValue
+
+    val secant = (endValue - startValue) / interval.toDouble()
+    val tangent = if (controlAtStart) {
+        val before = previous
+        val beforeValue = before?.value?.takeIf { it.isFinite() }
+        val beforeSpan = before?.let { start.timeMs - it.timeMs }
+        if (before != null && beforeValue != null && beforeSpan != null && beforeSpan in 1..maxGapMs && !start.gapBefore) {
+            (endValue - beforeValue) / (end.timeMs - before.timeMs).toDouble()
+        } else secant
+    } else {
+        val after = next
+        val afterValue = after?.value?.takeIf { it.isFinite() }
+        val afterSpan = after?.let { it.timeMs - end.timeMs }
+        if (after != null && afterValue != null && afterSpan != null && afterSpan in 1..maxGapMs && !after.gapBefore) {
+            (afterValue - startValue) / (after.timeMs - start.timeMs).toDouble()
+        } else secant
+    }
+    val control = if (controlAtStart) startValue + tangent * interval / 3.0 else endValue - tangent * interval / 3.0
+    return control.coerceIn(minOf(startValue, endValue), maxOf(startValue, endValue))
+}
+
 /** Both traces use this union and the same timestamp fraction, including SOC-only or speed-only histories. */
 internal fun androidRideChartTimes(speed: List<AndroidRidePoint>, soc: List<AndroidRidePoint>): List<Long> =
     (speed + soc).map { it.timeMs }.distinct().sorted()
@@ -37,9 +71,44 @@ internal fun androidRideChartTimes(speed: List<AndroidRidePoint>, soc: List<Andr
 internal fun androidRideChartTimeFraction(timeMs: Long, from: Long, to: Long): Double =
     if (from == to) 0.5 else (timeMs - from).toDouble() / (to - from).toDouble()
 
-/** Exact timestamp lookup: missing observations remain unknown in synchronized probe readouts. */
+/** A cursor readout is either a recorded value or a visibly marked, bounded preview. */
+internal data class AndroidRideChartProbe(val value: Double, val interpolated: Boolean)
+
+/** Interpolate only between adjacent valid samples; a null row, gap, or long interval stays unknown. */
+internal fun androidRideChartProbeAt(
+    rows: List<AndroidRidePoint>,
+    timeMs: Long,
+    maxGapMs: Long = ANDROID_RIDE_CHART_MAX_GAP_MS,
+): AndroidRideChartProbe? {
+    val exactIndex = rows.binarySearchBy(timeMs) { it.timeMs }
+    if (exactIndex >= 0) {
+        val value = rows[exactIndex].value?.takeIf { it.isFinite() } ?: return null
+        return AndroidRideChartProbe(value, interpolated = false)
+    }
+
+    val rightIndex = -exactIndex - 1
+    val left = rows.getOrNull(rightIndex - 1) ?: return null
+    val right = rows.getOrNull(rightIndex) ?: return null
+    val leftValue = left.value?.takeIf { it.isFinite() } ?: return null
+    val rightValue = right.value?.takeIf { it.isFinite() } ?: return null
+    val span = right.timeMs - left.timeMs
+    if (span !in 1..maxGapMs || right.gapBefore) return null
+
+    val fraction = (timeMs - left.timeMs).toDouble() / span.toDouble()
+    val previous = rows.getOrNull(rightIndex - 2)
+    val next = rows.getOrNull(rightIndex + 1)
+    val controlStart = androidRideChartFitControlValue(previous, left, right, next, controlAtStart = true, maxGapMs)
+    val controlEnd = androidRideChartFitControlValue(previous, left, right, next, controlAtStart = false, maxGapMs)
+    val inverse = 1.0 - fraction
+    val value = inverse * inverse * inverse * leftValue +
+        3.0 * inverse * inverse * fraction * controlStart +
+        3.0 * inverse * fraction * fraction * controlEnd +
+        fraction * fraction * fraction * rightValue
+    return AndroidRideChartProbe(value, interpolated = true)
+}
+
 internal fun androidRideChartValueAt(rows: List<AndroidRidePoint>, timeMs: Long): Double? =
-    rows.firstOrNull { it.timeMs == timeMs }?.value?.takeIf { it.isFinite() }
+    androidRideChartProbeAt(rows, timeMs)?.value
 
 internal fun androidRideChartEdgeSamples(rows: List<AndroidRidePoint>, trip: LongRange): List<AndroidRidePoint> {
     if (trip.last < trip.first) return emptyList()
@@ -78,37 +147,15 @@ internal fun androidRideChartWindowRows(
 }
 
 /** 端点两侧最近的采样最多相隔 10 分钟，超过就不再认为这段补间可信。 */
-internal const val ANDROID_RIDE_CHART_BOUNDARY_MS = 10 * 60_000L
+internal const val ANDROID_RIDE_CHART_MAX_GAP_MS = 10 * 60_000L
+internal const val ANDROID_RIDE_CHART_BOUNDARY_MS = ANDROID_RIDE_CHART_MAX_GAP_MS
 
-/**
- * 某个瞬时时刻的电量：优先取同一毫秒的原始采样，否则由两侧最近的采样线性补间。
- * 采样本身是分钟级的，行程端点几乎不会正好落在采样上；中间断了多久不影响端点值。
- */
+/** SOC at a trip boundary requires an exact sample or two-sided interpolation in one segment. */
 internal fun androidRideChartSocAt(
     rows: List<AndroidRidePoint>,
     timeMs: Long,
     bracketMs: Long = ANDROID_RIDE_CHART_BOUNDARY_MS,
-): Double? {
-    var before: AndroidRidePoint? = null
-    var after: AndroidRidePoint? = null
-    for (row in rows) {
-        val value = row.value?.takeIf { it.isFinite() } ?: continue
-        if (row.timeMs == timeMs) return value
-        if (row.timeMs < timeMs) before = row else { after = row; break }
-    }
-    val left = before
-    val right = after
-    if (left != null && right != null) {
-        val span = right.timeMs - left.timeMs
-        // 跨过已知断点（充电、时间缺失）时不能用直线补间，那是编出来的电量。
-        val broken = rows.any { it.gapBefore && it.timeMs > left.timeMs && it.timeMs <= right.timeMs }
-        if (span <= 0L || span > bracketMs || broken) return null
-        val ratio = (timeMs - left.timeMs).toDouble() / span.toDouble()
-        return left.value!! + (right.value!! - left.value!!) * ratio
-    }
-    val single = left ?: right ?: return null
-    return single.value!!.takeIf { kotlin.math.abs(timeMs - single.timeMs) <= bracketMs }
-}
+): Double? = androidRideChartProbeAt(rows, timeMs, bracketMs)?.value
 
 /** 行程消耗的百分比只取决于首尾两个瞬时电量；中间采样断档不影响，结果取整。 */
 internal fun androidRideChartEnergyUsed(rows: List<AndroidRidePoint>, trip: LongRange): Double? {

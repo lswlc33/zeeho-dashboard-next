@@ -65,7 +65,9 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier, checkOnly: Boolean = 
     var metadata by remember { mutableStateOf<UpdateChecker.Metadata?>(null) }
     var choosing by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf("") }
-    val routeIds = remember(line) { (0 until RemoteSources.apkSourceCount()).map { RemoteSources.apkSourceId(it) } }
+    val ciChannel = UpdateChecker.isCiChannel()
+    val routeIds = remember(line) { if (ciChannel) listOf("ci")
+        else (0 until RemoteSources.apkSourceCount()).map { RemoteSources.apkSourceId(it) } }
     val selectedSourceId = sourceId.takeIf { it in routeIds } ?: "cf"
     val labels = routeIds.map { updateSourceLabel(it) }
     val selectedIndex = routeIds.indexOf(selectedSourceId)
@@ -125,7 +127,7 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier, checkOnly: Boolean = 
         }
     }
     fun action() { if (available && !checkOnly) beginDownload() else check() }
-    if (choosing && !checkOnly) {
+    if (choosing && !checkOnly && !ciChannel) {
         CouiUpdateLineDialog(items = labels.map { ListDialogItem(it) }, selectedIndex = selectedIndex,
             onDismiss = { choosing = false },
             onSelect = select@ { index ->
@@ -143,7 +145,7 @@ internal fun CouiUpdateCard(modifier: Modifier = Modifier, checkOnly: Boolean = 
             CardListGroup {
                 item { BasicComponent(title = stringResource(R.string.cuu_current),
                     endActions = { CouiTrailingValue(current.ifBlank { BuildConfig.VERSION_NAME }) }) }
-                item { ArrowPreference(
+                if (!ciChannel) item { ArrowPreference(
                     title = stringResource(R.string.cuu_source), endActions = { CouiTrailingValue(selectedLabel) },
                     enabled = !checkOnly && !busy && !downloading, onClick = { choosing = true },
                 ) }

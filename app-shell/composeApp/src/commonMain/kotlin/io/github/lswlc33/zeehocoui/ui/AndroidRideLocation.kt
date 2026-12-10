@@ -10,9 +10,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,6 +39,55 @@ import kotlin.math.roundToInt
 import kotlin.time.Clock
 
 private data class ParkingNavigationTarget(val identity: AppFeatureIdentity, val point: HistoryMapPoint, val address: String)
+
+internal const val PARKING_ADDRESS_LINE_MIN_HEIGHT_DP = 24f
+
+internal data class ParkingAddressPresentation(
+    val maxLines: Int,
+    val textAlign: TextAlign,
+    val softWrap: Boolean,
+    val leadingFade: Boolean,
+)
+
+internal fun parkingAddressPresentation(hasVisualOverflow: Boolean): ParkingAddressPresentation =
+    ParkingAddressPresentation(maxLines = 1, textAlign = TextAlign.End, softWrap = false, leadingFade = hasVisualOverflow)
+
+internal fun parkingAddressLeadingFadeWidth(widthPx: Float, requestedPx: Float): Float =
+    if (!widthPx.isFinite() || !requestedPx.isFinite() || widthPx <= 0f || requestedPx <= 0f) 0f
+    else minOf(widthPx, requestedPx)
+
+@Composable
+internal fun ParkingAddressLine(
+    address: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+) {
+    var hasVisualOverflow by remember(address) { mutableStateOf(false) }
+    val presentation = parkingAddressPresentation(hasVisualOverflow)
+    val fadeWidthPx = with(LocalDensity.current) { 18.dp.toPx() }
+    val fade = if (presentation.leadingFade) {
+        Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+            drawContent()
+            val fadeEnd = parkingAddressLeadingFadeWidth(size.width, fadeWidthPx)
+            if (fadeEnd > 0f) drawRect(
+                brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = fadeEnd),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    } else Modifier
+    Text(
+        address,
+        modifier = modifier.fillMaxWidth().heightIn(min = PARKING_ADDRESS_LINE_MIN_HEIGHT_DP.dp).then(fade),
+        style = style,
+        color = color,
+        textAlign = presentation.textAlign,
+        maxLines = presentation.maxLines,
+        softWrap = presentation.softWrap,
+        overflow = TextOverflow.Clip,
+        onTextLayout = { hasVisualOverflow = it.hasVisualOverflow },
+    )
+}
 
 /** Same parking content as the native root; only map rendering and OS intents cross the host port. */
 @Composable
@@ -206,8 +263,7 @@ private fun ParkingPositionPanel(label: String, address: String, detail: String,
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(label, Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary,
                     textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(address, Modifier.fillMaxWidth(), style = COUITheme.textStyles.headlineXS,
-                    textAlign = TextAlign.Start, maxLines = 2, softWrap = true, overflow = TextOverflow.Ellipsis)
+                ParkingAddressLine(address, style = COUITheme.textStyles.headlineXS, modifier = Modifier.fillMaxWidth())
                 Text(detail, Modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary,
                     textAlign = TextAlign.Start, softWrap = true)
             }
