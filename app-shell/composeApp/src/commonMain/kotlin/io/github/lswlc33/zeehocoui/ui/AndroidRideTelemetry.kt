@@ -24,7 +24,12 @@ internal fun AndroidRideTelemetryPage(source: AppState, onBack: () -> Unit, modi
     val voltage = rows.map { AndroidRidePoint(it.timeMs, it.voltage?.takeIf { v -> v.isFinite() && v > 0 }) }
     val temperature = rows.map { AndroidRidePoint(it.timeMs, it.temperatureC?.takeIf(Double::isFinite)) }
     AndroidRideScaffold(stringResource(Res.string.ride_parity_telemetry), state, onBack, modifier, rememberAndroidRideFeedback(load)) {
-        item("hint") { AndroidRideNotice(stringResource(Res.string.ride_parity_telemetry_hint), stringResource(Res.string.ride_parity_samples_local)) }
+        item("hint") { AndroidRideCard { CardListGroup { item {
+            BasicComponent(title = stringResource(Res.string.ride_parity_telemetry_hint), endActions = {
+                CouiInfoTooltip(stringResource(Res.string.ride_parity_telemetry_hint),
+                    stringResource(Res.string.ride_parity_samples_local) + "\n\n" + stringResource(Res.string.explanations_telemetry_values))
+            })
+        } } } }
         item("chart") {
             AndroidRideCard {
                 ChipTabRow(tabs = listOf(stringResource(Res.string.ride_parity_24h), stringResource(Res.string.ride_parity_3d), stringResource(Res.string.ride_parity_7d)),

@@ -9,6 +9,15 @@ import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
+import io.ktor.http.Url
+import io.ktor.http.URLProtocol
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import io.github.lswlc33.zeehocoui.profile.ProfileSocialAvatarHost
+import io.github.lswlc33.zeehocoui.profile.profileSocialAvatarUrlAllowed
+import org.jetbrains.skia.Codec
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.Image
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.profile.ProfileUpdateModel
 import io.github.lswlc33.zeehocoui.profile.ProfileUpdatePhase
@@ -39,7 +48,7 @@ public class IosProfileHostPort(
     private val appRepository: AppRepository,
     private val client: HttpClient,
     private val bundle: NSBundle = NSBundle.mainBundle,
-) : ProfileHostPort {
+) : ProfileHostPort, ProfileSocialAvatarHost {
     private data class CiMetadata(
         val runId: Long,
         val runAttempt: Int,
@@ -51,8 +60,51 @@ public class IosProfileHostPort(
     private val metadata: CiMetadata? = readMetadata()
     private var latestCandidate: CiReleaseCandidate? = null
 
-    override val repository: AppRepository? get() = appRepository.takeIf { metadata != null }
+    override val repository: AppRepository get() = appRepository
     override val updatesAvailable: Boolean get() = metadata != null
+
+    /** Only response-projected HTTPS images; this client sends no app bearer token, cookies or redirects. */
+    override suspend fun loadProfileSocialAvatar(url: String): ImageBitmap? {
+        if (!profileSocialAvatarUrlAllowed(url) || appRepository.state.value.account == null) return null
+        val target = runCatching { Url(url) }.getOrNull() ?: return null
+        if (target.protocol != URLProtocol.HTTPS || target.port != 443 || !target.user.isNullOrEmpty() ||
+            !target.password.isNullOrEmpty() || target.fragment.isNotEmpty()) return null
+        val identity = appRepository.captureFeatureIdentity()
+        fun current() = appRepository.featureIdentityCurrent(identity)
+        return try {
+            currentCoroutineContext().ensureActive()
+            if (!current()) return null
+            client.prepareGet(target) {
+                header(HttpHeaders.Accept, "image/png,image/jpeg,image/webp,image/gif")
+            }.execute { response ->
+                if (response.status.value != 200 || !iosProfileSocialAvatarMimeAllowed(
+                        response.headers[HttpHeaders.ContentType].orEmpty())) return@execute null
+                val channel = response.bodyAsChannel()
+                val bytes = readIosProfileSocialAvatar(response.headers[HttpHeaders.ContentLength]?.toLongOrNull(), ::current) { buffer ->
+                    channel.readAvailable(buffer, 0, buffer.size)
+                }
+                try {
+                    val decoded = withContext(Dispatchers.Default) {
+                        currentCoroutineContext().ensureActive()
+                        if (!current()) throw CancellationException("PROFILE_AVATAR_STALE")
+                        Data.makeFromBytes(bytes).use { data ->
+                            Codec.makeFromData(data).use { codec ->
+                                if (!iosProfileSocialAvatarDimensionsAllowed(codec.imageInfo.width, codec.imageInfo.height)) return@withContext null
+                                Image.makeFromEncoded(bytes).toComposeImageBitmap()
+                            }
+                        }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    decoded.takeIf { current() }
+                } finally { bytes.fill(0) }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+    }
 
     private val currentVersion: String
         get() = metadata?.let { "${it.versionName} (${it.versionCode})" }.orEmpty()
@@ -175,5 +227,47 @@ public class IosProfileHostPort(
         const val PAGE_SIZE = 100
         const val MAX_PAGE_BYTES = 2 * 1024 * 1024
         val COMMIT_PATTERN = Regex("^[a-f0-9]{40}$")
+    }
+}
+
+// Avatar byte boundary. Kept pure so offline tests execute production streaming and allocation limits.
+internal const val IOS_PROFILE_AVATAR_MAX_BYTES = 3 * 1024 * 1024
+
+internal fun iosProfileSocialAvatarMimeAllowed(raw: String): Boolean =
+    raw.substringBefore(';').trim().lowercase() in setOf("image/png", "image/jpeg", "image/webp", "image/gif")
+
+internal fun iosProfileSocialAvatarDimensionsAllowed(width: Int, height: Int): Boolean =
+    width in 1..4096 && height in 1..4096 && width.toLong() * height <= 4_000_000L
+
+internal suspend fun readIosProfileSocialAvatar(
+    declaredLength: Long?,
+    current: () -> Boolean,
+    read: suspend (ByteArray) -> Int,
+): ByteArray {
+    require(declaredLength == null || declaredLength in 1..IOS_PROFILE_AVATAR_MAX_BYTES.toLong()) { "PROFILE_AVATAR_SIZE" }
+    val buffer = ByteArray(8192)
+    val chunks = mutableListOf<ByteArray>()
+    var total = 0
+    try {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (!current()) throw CancellationException("PROFILE_AVATAR_STALE")
+            val count = read(buffer)
+            if (count < 0) break
+            if (count == 0) { yield(); continue }
+            require(count <= buffer.size && count <= IOS_PROFILE_AVATAR_MAX_BYTES - total) { "PROFILE_AVATAR_SIZE" }
+            chunks += buffer.copyOf(count)
+            total += count
+        }
+        require(total > 0 && (declaredLength == null || total.toLong() == declaredLength)) { "PROFILE_AVATAR_SIZE" }
+        currentCoroutineContext().ensureActive()
+        if (!current()) throw CancellationException("PROFILE_AVATAR_STALE")
+        return ByteArray(total).also { output ->
+            var offset = 0
+            for (chunk in chunks) { chunk.copyInto(output, offset); offset += chunk.size }
+        }
+    } finally {
+        buffer.fill(0)
+        chunks.forEach { it.fill(0) }
     }
 }

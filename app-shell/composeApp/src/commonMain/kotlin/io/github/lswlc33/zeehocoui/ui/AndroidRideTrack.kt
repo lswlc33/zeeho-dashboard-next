@@ -214,6 +214,8 @@ internal fun AndroidRideTrackOffline(track: RideTrack, playhead: HistoryMapPoint
     var size by remember(track) { mutableStateOf(IntSize.Zero) }
     var view by remember(track) { mutableStateOf<RideTrackViewport?>(null) }
     val primary = COUITheme.colorScheme.primary; val secondary = COUITheme.colorScheme.labelSecondary
+    val dayOutline = COUITheme.colorScheme.labelPrimary.copy(alpha = 0.88f)
+    val showOutline = !COUITheme.colorScheme.isDark
     LaunchedEffect(track, size) { if (size.width > 0 && size.height > 0) view = RideTrackPolicy.fit(track, size.width, size.height) }
     LaunchedEffect(commandId) { view?.let { current -> view = when(command) {
         "fit" -> RideTrackPolicy.fit(track, size.width, size.height)
@@ -228,6 +230,9 @@ internal fun AndroidRideTrackOffline(track: RideTrack, playhead: HistoryMapPoint
         }) {
             val current = view ?: return@Canvas
             fun at(x: Double, y: Double) = Offset((size.width / 2 + (x - current.x) * current.scale).toFloat(), (size.height / 2 + (y - current.y) * current.scale).toFloat())
+            if (showOutline) track.geometry.zipWithNext().forEach { (a, b) -> if (!b.gapBefore) {
+                drawLine(dayOutline, at(a.x, a.y), at(b.x, b.y), 6.dp.toPx(), StrokeCap.Round)
+            } }
             track.geometry.zipWithNext().forEach { (a, b) -> if (!b.gapBefore) {
                 val start = at(a.x, a.y); val end = at(b.x, b.y); val edge = RideTrackPolicy.speedEdge(track, a, b)
                 if (edge != null && start != end) drawLine(Brush.linearGradient(*RideTrackPolicy.speedColorStops(edge).map { (fraction, hue) -> fraction to Color.hsv(hue, 0.8f, 0.85f) }.toTypedArray(), start = start, end = end), start, end, 3.dp.toPx(), StrokeCap.Round)

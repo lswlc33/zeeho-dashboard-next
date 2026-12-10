@@ -40,6 +40,12 @@ interface VehicleSettingsReceipt
 
 interface VehicleSettingsPort {
     val state: StateFlow<VehicleSettingsState>
+    /** Last successful read for this exact identity; may be shown while an expired read refreshes. */
+    fun cachedRead(identity: VehicleSettingsIdentity): VehicleSettingsRead? = null
+    fun cachedPlatformReadback(identity: VehicleSettingsIdentity): io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot = state.value.platform.currentFor(identity)
+    fun cachePlatformReadback(snapshot: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot) {}
+    suspend fun read(identity: VehicleSettingsIdentity, force: Boolean = false): VehicleSettingsRead =
+        CouiVehicleSettingsLoader.load { action, values -> call(action, identity, null, values) }
     fun attachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {}
     fun detachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {}
     suspend fun captureReceipt(identity: VehicleSettingsIdentity): VehicleSettingsReceipt?

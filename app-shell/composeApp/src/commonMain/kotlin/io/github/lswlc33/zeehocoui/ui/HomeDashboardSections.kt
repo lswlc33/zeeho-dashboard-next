@@ -118,15 +118,18 @@ fun HomeDashboardHero(
     HomeVehicleHeroCard(model.vehicle, modifier = modifier, hideSeatStatus = model.hideSeatStatus,
         anomalyLabel = model.anomalyLabel, onAnomalyClick = actions.onAnomaly,
         onPrimaryMetricClick = actions.onPrimaryMetric, stageHeight = stageHeight,
-        readoutHeight = layout.readoutHeight.dp, surface = surface) {
+        readoutHeight = layout.readoutHeight.dp, contentGap = layout.contentGap.dp, surface = surface) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(stageHeight).clipToBounds()) {
-            Box(Modifier.align(Alignment.TopCenter).height(layout.artHeight.dp + 4.dp)
+            // Readings and tires never participate in artwork measurement. Both tires overlay its wheel area.
+            Box(Modifier.align(Alignment.Center).height(stageHeight)
                 .fillMaxWidth(HomeDashboardLayout.artWidthFraction(maxWidth.value, fontScale)),
-                contentAlignment = Alignment.Center, content = heroArt)
-            model.frontTire?.let { HomeDashboardTireBubble(it,
-                Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp), actions.onTire, tireBackground) }
-            model.rearTire?.let { HomeDashboardTireBubble(it,
-                Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp), actions.onTire, tireBackground) }
+                contentAlignment = Alignment.Center) {
+                heroArt()
+                model.frontTire?.let { HomeDashboardTireBubble(it,
+                    Modifier.align(Alignment.BottomStart), actions.onTire, tireBackground) }
+                model.rearTire?.let { HomeDashboardTireBubble(it,
+                    Modifier.align(Alignment.BottomEnd), actions.onTire, tireBackground) }
+            }
         }
     }
 }
@@ -257,10 +260,12 @@ fun HomeDashboardLocationCard(
                     maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
             if (model.vehicle.locationVisible) {
-                HomeDashboardTrailingAddress(model.locationText)
-                Text(model.locationMeta?.takeIf { it.isNotBlank() } ?: " ",
-                    Modifier.fillMaxWidth().heightIn(min = 16.dp), style = COUITheme.textStyles.bodyXS,
-                    color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(HomeDashboardLayout.locationTextGap.dp)) {
+                    HomeDashboardTrailingAddress(model.locationText)
+                    Text(model.locationMeta?.takeIf { it.isNotBlank() } ?: " ",
+                        Modifier.fillMaxWidth().heightIn(min = 16.dp), style = COUITheme.textStyles.bodyXS,
+                        color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }

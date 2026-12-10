@@ -23,6 +23,7 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
     var data by remember(identity, show) { mutableStateOf<BatteryRangeReadout?>(null) }
     var mode by remember(identity, show) { mutableStateOf("default") }
     var fullKm by remember(identity, show) { mutableStateOf("") }
+    var draftInitialized by remember(identity, show) { mutableStateOf(false) }
     var loading by remember(identity, show) { mutableStateOf(false) }
     var saving by remember(identity, show) { mutableStateOf(false) }
     var failed by remember(identity, show) { mutableStateOf(false) }
@@ -37,8 +38,14 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
         try {
             val value = host.batteryRange(capture)
             if (active.value && repository.featureIdentityCurrent(capture)) {
-                if (value?.identity == capture) data = value
-                if (data != null) { mode = data!!.preferences.mode; fullKm = data!!.preferences.fullKm?.toString().orEmpty() }
+                if (value?.identity == capture) {
+                    data = value
+                    if (!draftInitialized) {
+                        mode = value.preferences.mode
+                        fullKm = value.preferences.fullKm?.toString().orEmpty()
+                        draftInitialized = true
+                    }
+                }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { if (active.value && repository.featureIdentityCurrent(capture)) failed = true }
@@ -66,7 +73,7 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) { CardListGroup {
         if (data == null && !loading) item { BasicComponent(title = stringResource(Res.string.battery_parity_range_source),
             summary = stringResource(Res.string.battery_parity_range_unavailable)) }
-        else item { CouiOverlayLifetime { OverlayDropdownPreference(title = stringResource(Res.string.battery_parity_range_source),
+        else item { CouiOverlayLifetime { Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { OverlayDropdownPreference(modifier = Modifier.weight(1f), title = stringResource(Res.string.battery_parity_range_source),
             items = listOf(stringResource(Res.string.battery_parity_range_default), stringResource(Res.string.battery_parity_range_custom), stringResource(Res.string.battery_parity_range_estimated)),
             selectedIndex = listOf("default", "custom", "estimated").indexOf(mode).coerceAtLeast(0), enabled = !loading && !saving,
             onSelectedIndexChange = { index ->
@@ -74,8 +81,11 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
                     mode = listOf("default", "custom", "estimated")[index]
                     if (mode != "custom" || data?.preferences?.fullKm != null) save(mode)
                 }
-            }) } }
-        if (data != null && mode != "default") item { BasicComponent(title = stringResource(Res.string.battery_parity_range_reserve),
+            })
+            CouiInfoTooltip(stringResource(Res.string.battery_parity_range_source), stringResource(Res.string.explanations_range_source))
+        } } }
+        if (data != null && mode != "default") item { BasicComponent(title = stringResource(Res.string.explanations_range_reserve),
+            endActions = { CouiInfoTooltip(stringResource(Res.string.explanations_range_reserve), stringResource(Res.string.battery_parity_range_reserve)) },
             summary = if (mode != "estimated") null else stringResource(when {
                 data?.reason?.isNotBlank() == true -> Res.string.battery_parity_range_no_history
                 data?.basis == "previous" -> Res.string.battery_parity_range_previous

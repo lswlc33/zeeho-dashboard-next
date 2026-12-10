@@ -2,9 +2,13 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.*
@@ -13,6 +17,7 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
 import io.github.suqi8.coui.kmp.preference.*
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -66,7 +71,7 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
             selected!=null -> {
                 val row=checkNotNull(selected)
                 item("detail") { AndroidMediaCard {
-                    item { AndroidMediaRemoteImage(session,mediaWallpaperThumbnail(row),mediaName(row),Modifier.padding(16.dp)) }
+                    item { AndroidMediaRemoteImage(session,mediaWallpaperThumbnail(row),mediaName(row),Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(CardDefaults.CornerRadius)),contentScale=ContentScale.Crop) }
                     item { BasicComponent(title=mediaName(row),summary=row.text("reason")) }
                 } }
                 item("prepare") { AndroidMediaAction(stringResource(Res.string.media_cwt_build),{ session.launch {
@@ -88,12 +93,51 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
                 if(state.vehicle==null) item("missing") { AndroidMediaCard { item { BasicComponent(summary=stringResource(Res.string.media_cw_no_vehicle)) } } }
                 item("grid_head") { AndroidMediaNote(stringResource(Res.string.media_cw_count,rows.size)) }
                 if(rows.isEmpty()) item("empty") { AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_cw_empty),onClick=::refresh) } } }
-                rows.chunked(3).forEachIndexed { index,group -> item("wall-grid:"+index) { Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    group.forEach { row -> Card(Modifier.weight(1f),onClick={ session.launch { selected=mediaDetail(read("wallpaper_detail",mapOf("wallpaperId" to mediaId(row))).data);preparedSpec=null } }) {
-                        AndroidMediaRemoteImage(session,mediaWallpaperThumbnail(row),mediaName(row),Modifier.aspectRatio(16f/9f))
-                        BasicComponent(title=mediaName(row),summary=row.text("reason"))
-                    } };repeat(3-group.size) { Spacer(Modifier.weight(1f)) }
-                } } }
+                items(count=(rows.size+2)/3,key={ rowIndex -> "wall-grid:"+mediaId(rows[rowIndex*3]) },contentType={ "wallpaper-grid-row" }) { rowIndex ->
+                    val group=rows.subList(rowIndex*3,minOf(rowIndex*3+3,rows.size))
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        group.forEach { row ->
+                            AndroidMediaWallpaperGridTile(session,mediaWallpaperThumbnail(row),mediaName(row),onClick={ session.launch { selected=mediaDetail(read("wallpaper_detail",mapOf("wallpaperId" to mediaId(row))).data);preparedSpec=null } },modifier=Modifier.weight(1f),enabled=!session.busy) {
+                                Text(row.text("reason"),style=COUITheme.textStyles.bodyXS,color=COUITheme.colorScheme.labelSecondary,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            }
+                        }
+                        repeat(3-group.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** All wallpaper tiles reserve the same bounds before image loading and for long metadata. */
+internal object AndroidMediaWallpaperGridDefaults {
+    val TileHeight=180.dp
+    val PreviewHeight=80.dp
+}
+
+@Composable
+internal fun AndroidMediaWallpaperGridTile(
+    session:AndroidMediaSession,
+    url:String,
+    title:String,
+    onClick:()->Unit,
+    modifier:Modifier=Modifier,
+    previewAspectRatio:Float=16f/9f,
+    enabled:Boolean=true,
+    metadata:@Composable ColumnScope.()->Unit,
+) {
+    Card(modifier=modifier.height(AndroidMediaWallpaperGridDefaults.TileHeight),insideMargin=PaddingValues(0.dp),onClick=onClick.takeIf { enabled }) {
+        Column(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val previewHeight=minOf(maxWidth/previewAspectRatio,AndroidMediaWallpaperGridDefaults.PreviewHeight)
+                Box(Modifier.fillMaxWidth().height(previewHeight)
+                    .clip(RoundedCornerShape(topStart=CardDefaults.CornerRadius,topEnd=CardDefaults.CornerRadius))) {
+                    AndroidMediaRemoteImage(session,url,title,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+                }
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp)) {
+                Text(title.ifBlank { stringResource(Res.string.media_cw_unnamed) },modifier=Modifier.fillMaxWidth().height(36.dp),style=COUITheme.textStyles.bodyS,maxLines=2,overflow=TextOverflow.Ellipsis)
+                metadata()
             }
         }
     }

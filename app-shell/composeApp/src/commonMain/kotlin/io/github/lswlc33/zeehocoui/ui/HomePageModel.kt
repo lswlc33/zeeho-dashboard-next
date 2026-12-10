@@ -121,3 +121,30 @@ data class HomePageModel(
         identity != null && identity == captured.identity &&
             accountEpoch == captured.accountEpoch && vehicleEpoch == captured.vehicleEpoch
 }
+
+/** Reserve title width from the real window/container and the measured top-bar actions. */
+internal fun homeVehicleHeaderTitleWidthPx(
+    availableWidthPx: Int,
+    windowWidthPx: Int,
+    actionWidthPx: Int,
+    startInsetPx: Int,
+    actionGapPx: Int,
+): Int {
+    val available = availableWidthPx.coerceAtLeast(0)
+    val window = windowWidthPx.takeIf { it > 0 } ?: available
+    return (minOf(available, window) - actionWidthPx.coerceAtLeast(0) -
+        startInsetPx.coerceAtLeast(0) - actionGapPx.coerceAtLeast(0)).coerceAtLeast(0)
+}
+
+/** Single taps never navigate; a double tap opens Gauge only while its captured identity is current. */
+internal fun <Identity> homeGaugeArtDoubleTapAllowed(
+    isDoubleTap: Boolean,
+    capturedIdentity: Identity?,
+    currentIdentity: Identity?,
+    active: Boolean,
+    busy: Boolean,
+    currentBusy: Boolean,
+    demo: Boolean,
+    readOnly: Boolean,
+): Boolean = isDoubleTap && active && !busy && !currentBusy && !demo && !readOnly &&
+    capturedIdentity != null && capturedIdentity == currentIdentity

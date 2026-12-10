@@ -48,6 +48,32 @@ internal fun DashboardPage(
     val settingsPort = remember(repository, scope) {
         repository.vehicleSettingsPort(scope) { currentOpen(parseCouiRoute(it)) }
     }
+    val settingsState by settingsPort.state.collectAsState()
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    val platformSettings = io.github.lswlc33.zeehocoui.platform.LocalVehicleSettingsPlatformPort.current
+    val prefetchReady = windowFocused && state.accountsLoaded && state.account != null && state.vehicle != null &&
+        !state.busy && !state.vehicleListRefreshing && !initialTask.busy && !task.busy && pendingControl == null &&
+        tab == 0 && !pagerState.isScrollInProgress && settingsState.model.isNotBlank()
+    val currentPrefetchReady by rememberUpdatedState(prefetchReady)
+    LaunchedEffect(settingsPort, platformSettings, settingsState.identity, settingsState.model, prefetchReady) {
+        if (!prefetchReady) return@LaunchedEffect
+        kotlinx.coroutines.delay(450)
+        try {
+            settingsPort.read(settingsState.identity)
+            if (currentPrefetchReady && !settingsPort.cachedPlatformReadback(settingsState.identity).localPreferencesSupported) {
+                val identity = settingsState.identity
+                val model = settingsState.model
+                val native = platformSettings?.open(identity, model) { currentPrefetchReady && settingsPort.state.value.identity == identity }
+                try {
+                    native?.refresh()
+                    native?.state?.value?.let(settingsPort::cachePlatformReadback)
+                } finally { native?.close() }
+            }
+        }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Page entry can retry; prefetch never changes the current screen. */ }
+    }
+
     fun open(path: String) = onOpen(parseCouiRoute(path))
     LaunchedEffect(pendingControl?.id) { if (pendingControl != null) tab = 0 }
     LaunchedEffect(tab) {
@@ -66,7 +92,7 @@ internal fun DashboardPage(
     CouiNavigationMaterialHost(navigationBar = {
         val colors = FloatingNavigationBarDefaults.itemColors(selectedColor = COUITheme.colorScheme.primary)
         FloatingNavigationBar(Modifier.align(Alignment.BottomCenter)) {
-            FloatingNavigationBarItem(tab == 0, { tab = 0 }, CouiMaterialSymbols.BikeScooter,
+            FloatingNavigationBarItem(tab == 0, { tab = 0 }, CouiMaterialSymbols.VehicleScooter,
                 stringResource(Res.string.ios_home), colors = colors)
             FloatingNavigationBarItem(tab == 1, { tab = 1 }, CouiMaterialSymbols.Settings,
                 stringResource(Res.string.ios_vehicle_settings), colors = colors)
@@ -80,7 +106,7 @@ internal fun DashboardPage(
                 val emptyAccount = state.accountsLoaded && state.accounts.isEmpty()
                 val header: @Composable RowScope.() -> Unit = {
                     if (emptyAccount) {
-                        IconButton(onClick = { open("app_settings") }) {
+                        IconButton(onClick = { bar.settings = true }) {
                             Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
                         }
                     } else SharedCommonTopBarActions(bar)
@@ -108,7 +134,7 @@ internal fun DashboardPage(
                             item(key = "home_empty_settings") {
                                 RowsCard { item { BasicComponent(title = stringResource(Res.string.dashboard_empty_settings),
                                     summary = stringResource(Res.string.dashboard_empty_settings_hint),
-                                    onClick = { open("app_settings") }) } }
+                                    onClick = { bar.settings = true }) } }
                             }
                         }
                     }
@@ -116,11 +142,12 @@ internal fun DashboardPage(
                         modifier = Modifier.fillMaxSize(), onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled,
                         actions = header, overlays = overlays)
                     page == 1 -> VehicleSettingsPage(settingsPort, modifier = Modifier.fillMaxSize(), actions = header,
+                        pageActive = tab == 1 && pagerState.currentPage == 1 && pagerState.settledPage == 1 && !pagerState.isScrollInProgress,
                         onOpen = ::open, overlays = overlays)
                     else -> SharedProfileHost(state = state, onOpen = ::open, modifier = Modifier.fillMaxSize(),
                         refreshing = task.busy || state.busy,
                         onRefresh = { task.run { repository.refresh() } }, actions = header, overlays = overlays,
-                        onAppSettings = { open("app_settings") },
+                        onAppSettings = { bar.settings = true },
                         androidFeaturesAvailable = androidFeaturesAvailable,
                         iosDiagnosticsEnabled = iosDiagnosticsEnabled,
                         onOpenDiagnostics = { onOpen(AppRoute.IosDiagnostics) })

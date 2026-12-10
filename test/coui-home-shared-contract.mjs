@@ -102,7 +102,7 @@ for (const name of ['HomeDashboardChargingCard(', 'HomeDashboardLocationCard(', 
 match(androidHome, /mapPreview = if \(visibility\.shown && latLng != null\)/, 'Android injects real map tiles only after location is shown');
 match(androidHome, /surface = \{ cardModifier, click, content -> HomeCardBox\(cardModifier, click, content\) \}/, 'Android keeps wallpaper-aware card surfaces');
 match(androidHome, /previewBackground = \{ it\.homeSurfaceBackground/, 'Android map preview keeps its original wallpaper material');
-match(sections, /if \(model\.vehicle\.locationVisible && mapPreview != null\) mapPreview\(\)/, 'Shared hidden location does not invoke a platform map');
+match(sections, /if \(!model\.vehicle\.locationVisible\) [\s\S]*?else if \(mapPreview != null\) mapPreview\(\)/, 'Shared hidden location does not invoke a platform map');
 for (const source of [androidHome, commonHome]) {
   match(source, /responses\["vehicle_home"\]\?\.takeIf \{ it\.ok \}/, 'Only successful production home responses project into shared UI');
   match(source, /responses\["ride_home"\]\?\.takeIf \{ it\.ok \}/, 'Only successful production ride responses project into shared UI');

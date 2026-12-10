@@ -1,6 +1,7 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,8 @@ internal fun AutomationSettingsPage(
             identity.matches(latestState) && (port.repository?.state?.value?.let(identity::matches) != false)
         }
     }
+    val listState = remember(model) { LazyListState() }
+    val initialScrollPolicy = remember(model) { AutomationSettingsInitialScrollPolicy() }
     val scope = rememberCoroutineScope()
     var confirmation by remember(model) { mutableStateOf("") }
     var destination by remember(model) { mutableStateOf("") }
@@ -73,6 +76,9 @@ internal fun AutomationSettingsPage(
     }
     val (refreshing, onRefresh) = rememberCouiPullRefresh(model.busy, ::refresh)
     val data = model.draft
+    LaunchedEffect(model, data != null) {
+        if (initialScrollPolicy.shouldScrollToTop(data != null)) listState.scrollToItem(0)
+    }
     val ready = data != null && !model.busy && model.pendingReadback == null
     val notice = when (model.outcome) {
         AutomationSettingsOutcome.ReadFailed -> Res.string.automation_read_failed
@@ -94,6 +100,7 @@ internal fun AutomationSettingsPage(
     CouiPage(
         title = stringResource(Res.string.asp_cu_automation),
         modifier = modifier,
+        listState = listState,
         onBack = { requestLeave("back") },
         actions = {
             LoadingButton(text = stringResource(Res.string.asp_cu_save), enabled = model.canSave, isLoading = false,
@@ -275,6 +282,16 @@ internal fun AutomationSettingsPage(
                 }
             }
         }
+    }
+}
+
+internal class AutomationSettingsInitialScrollPolicy {
+    private var initialSnapshotHandled = false
+
+    fun shouldScrollToTop(hasSnapshot: Boolean): Boolean {
+        if (!hasSnapshot || initialSnapshotHandled) return false
+        initialSnapshotHandled = true
+        return true
     }
 }
 

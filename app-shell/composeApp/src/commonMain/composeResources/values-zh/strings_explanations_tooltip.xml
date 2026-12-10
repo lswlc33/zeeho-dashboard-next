@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="explanations_tooltip_info">了解%1$s</string>
+    <string name="explanations_range_source">默认使用车辆续航；自定义使用你填写的满电续航；软件估算根据已有的本地骑行与充电历史计算，当前估算依据仍显示在下方。</string>
+    <string name="explanations_range_reserve">预留 5% 底电，请及时充电</string>
+    <string name="explanations_telemetry_values">电压仅使用大于零的有限测量值，温度仅使用有限测量值；缺失测量保持未知，不用电量百分比补齐。</string>
+</resources>

@@ -19,7 +19,8 @@ concurrency:
 jobs:
   build-ios:
     name: Release iphoneos (unsigned)
-    runs-on: macos-15
+    # Pin the documented Intel pool; ARM hosted capacity repeatedly failed before allocating a runner.
+    runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       # Compose UIKit native code references iOS 26 SDK symbols.

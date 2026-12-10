@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="explanations_tooltip_info">About %1$s</string>
+    <string name="explanations_range_source">Default uses the vehicle range. Custom uses the full-charge range you enter. Estimated uses available local riding and charge history; its current basis remains shown below.</string>
+    <string name="explanations_range_reserve">Reserve 5% charge; charge soon</string>
+    <string name="explanations_telemetry_values">Voltage measurements must be finite and greater than zero; temperature measurements must be finite. Missing measurements stay unknown and are not replaced by charge percentage.</string>
+</resources>

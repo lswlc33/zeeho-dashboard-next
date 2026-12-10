@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.ui.CouiPage
+import io.github.lswlc33.zeehocoui.ui.CouiInfoTooltip
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -135,8 +136,14 @@ fun VehicleSettingsRow(
         }
         val hint = optionalVehicleSettingsSummary(vehicleEntryHint(row.definition.id)?.let { string(it) })
         val open = { row.definition.destination?.let(onOpen) ?: onBrowse() }
-        if (row.definition.id in vehicleEntryBetaIds) VehicleBetaEntry(title, hint, true, text, open)
-        else ArrowPreference(title = title, summary = hint, enabled = true, onClick = open)
+        if (row.definition.id in vehicleEntryBetaIds) {
+            if (hint == null) VehicleBetaEntry(title, null, true, text, open)
+            else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { VehicleBetaEntry(title, null, true, text, open) }
+                CouiInfoTooltip(title, hint)
+            }
+        } else ArrowPreference(title = title, enabled = true, onClick = open,
+            endActions = { if (hint != null) CouiInfoTooltip(title, hint) })
         return
     }
     val spec = setting.spec
@@ -165,14 +172,17 @@ fun VehicleSettingsRow(
         spec.control == VehicleControl.Slider -> {
             val power = spec.bodyKind == "chargePower"
             val current = if (power) spec.options.indexOfFirst { it.first == raw }.takeIf { it >= 0 }?.toFloat() else raw.toFloatOrNull()
-            var draft by remember(spec.rowKey, raw, spec.options) { mutableStateOf(current ?: spec.range.start) }
+            var editing by remember(spec.rowKey) { mutableStateOf(false) }
+            var draft by remember(spec.rowKey) { mutableStateOf(current ?: spec.range.start) }
+            LaunchedEffect(current, spec.options, editing) { if (!editing) draft = current ?: spec.range.start }
             if (current == null || current !in spec.range) BasicComponent(title = title, summary = summary, enabled = false)
-            else SliderPreference(value = draft, onValueChange = { draft = it }, title = title, summary = summary,
+            else SliderPreference(value = draft, onValueChange = { editing = true; draft = it }, title = title, summary = summary,
                 valueText = if (power) spec.options.getOrNull(draft.roundToInt())?.first?.let { settingValueLabel(spec,it,text) }.orEmpty() else "${draft.roundToInt()}%",
                 enabled = row.canOpen || browseOnly, valueRange = spec.range, steps = spec.steps, onValueChangeFinished = {
                     val value = if (power) CouiVehicleSettingPolicy.chargePowerWriteValue(draft.roundToInt(),spec.options.mapNotNull { it.first.toIntOrNull() })
                         else { val step = if (spec.key == "soundEffectSetting.soundSize") 10 else 5; ((draft/step).roundToInt()*step).toString() }
                     if (value != null && value != raw) onOffer(spec,value)
+                    editing = false
                     draft = current
                 })
         }

@@ -94,12 +94,12 @@ internal fun AndroidMediaAssetPreview(asset:MediaAsset?,label:String,modifier:Mo
     }
 }
 @Composable
-internal fun AndroidMediaRemoteImage(session:AndroidMediaSession,url:String,label:String,modifier:Modifier=Modifier) {
+internal fun AndroidMediaRemoteImage(session:AndroidMediaSession,url:String,label:String,modifier:Modifier=Modifier,contentScale:ContentScale=ContentScale.Fit) {
     key(session,url) { var image by remember { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(url) { try { val cloud=session.publicCloud ?: return@LaunchedEffect;val safe=cloud.authorize(url) ?: return@LaunchedEffect
             val bytes=cloud.asset(safe,8*1024*1024);session.requireCurrent();image=session.host.decodeImage(bytes)
         } catch(cancelled:CancellationException) { throw cancelled } catch(_:Exception) {} }
-        image?.let { Image(it,label,modifier.fillMaxWidth().heightIn(max=360.dp),contentScale=ContentScale.Fit) }
+        image?.let { Image(it,label,modifier.fillMaxWidth().heightIn(max=360.dp),contentScale=contentScale) }
     }
 }
 /** A prepared package is bound to one generation, including its confirmation callback. */

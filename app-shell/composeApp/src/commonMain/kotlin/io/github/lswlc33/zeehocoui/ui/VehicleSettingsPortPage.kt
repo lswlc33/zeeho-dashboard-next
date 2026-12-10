@@ -24,6 +24,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.stringResource
 
+internal fun vehicleSettingsPageSessionActive(
+    hasVehicle: Boolean, preview: Boolean, demo: Boolean, focused: Boolean, pageActive: Boolean,
+): Boolean = hasVehicle && !preview && !demo && focused && pageActive
+
 internal fun vehicleSettingsDisplaySnapshot(
     live: VehicleSettingsPlatformSnapshot,
     retained: VehicleSettingsPlatformSnapshot,
@@ -31,6 +35,18 @@ internal fun vehicleSettingsDisplaySnapshot(
     liveReadComplete: Boolean,
 ): VehicleSettingsPlatformSnapshot =
     if (liveReadComplete && live.identity == identity) live else retained.currentFor(identity)
+
+internal fun vehicleSettingsReadSnapshot(
+    read: VehicleSettingsRead?, identity: VehicleSettingsIdentity,
+    previous: VehicleSettingsSnapshot = VehicleSettingsSnapshot(inductiveGeneration = -1),
+): VehicleSettingsSnapshot {
+    if (read == null || !read.items.ok || read.items.data !is JsonArray || !read.info.ok || read.info.data !is JsonObject) return previous
+    val home = (read.home.data as? JsonObject)?.takeIf { read.home.ok && it.optString("vinNo") == identity.vin }
+    val generation = vehicleSettingsInductiveGeneration(home, read.info.data)
+    return previous.copy(values = read.info.data, capabilities = read.items.data.couiObjects(),
+        powers = CouiVehicleSettingResolver.parseChargePowerOptions(read.powers.data.takeIf { read.powers.ok }),
+        inductiveGeneration = generation.takeIf { it >= 0 } ?: previous.inductiveGeneration, speedReadValid = true)
+}
 
 /** Port-backed host. Android can supply native row/overlay slots to the model overload. */
 @Composable
@@ -42,9 +58,11 @@ fun VehicleSettingsPage(
     actions: @Composable RowScope.() -> Unit = {},
     onOpen: (String) -> Unit = port::open,
     overlays: @Composable () -> Unit = {},
+    pageActive: Boolean = true,
 ) {
     val state by port.state.collectAsState()
     val identity = state.identity
+    val model = state.model
     // Resource templates are resolved in composition so locale changes also update resolver labels.
     val templates = vehicleSettingsResourceKeys.associateWith { stringResource(vehicleSettingsResource(it)) }
     val text: (Int, List<Any>) -> String = remember(templates) {
@@ -55,25 +73,24 @@ fun VehicleSettingsPage(
     val window = LocalWindowInfo.current
     val focused = window.isWindowFocused
     val parentScope = rememberCoroutineScope()
-    val scope = remember(port, identity, focused) { CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job])) }
+    val scope = remember(port, identity, model, focused, pageActive) { CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job])) }
     DisposableEffect(scope) { onDispose { scope.cancel() } }
     val snackbar = remember { SnackbarHostState() }
-    var snapshot by remember(port, identity) { mutableStateOf(VehicleSettingsSnapshot(inductiveGeneration = -1)) }
-    var loading by remember(port, identity) { mutableStateOf(false) }
-    var writingKey by remember(port, identity) { mutableStateOf<String?>(null) }
-    var status by remember(port, identity) { mutableStateOf("") }
-    var reload by remember(port, identity) { mutableStateOf(0) }
+    var snapshot by remember(port, identity, model) { mutableStateOf(vehicleSettingsReadSnapshot(port.cachedRead(identity), identity)) }
+    var loading by remember(port, identity, model) { mutableStateOf(false) }
+    var writingKey by remember(port, identity, model) { mutableStateOf<String?>(null) }
+    var status by remember(port, identity, model) { mutableStateOf("") }
+    var reload by remember(port, identity, model) { mutableStateOf(0) }
     var showUnavailable by remember(port) { mutableStateOf(false) }
-    var pending by remember(port, identity) { mutableStateOf<PendingVehicleWrite?>(null) }
-    var editor by remember(port, identity) { mutableStateOf<VehicleSetting?>(null) }
-    var editorOpen by remember(port, identity) { mutableStateOf(false) }
-    var editorChoice by remember(port, identity) { mutableStateOf<Pair<VehicleSetting, String>?>(null) }
+    var pending by remember(port, identity, model) { mutableStateOf<PendingVehicleWrite?>(null) }
+    var editor by remember(port, identity, model) { mutableStateOf<VehicleSetting?>(null) }
+    var editorOpen by remember(port, identity, model) { mutableStateOf(false) }
+    var editorChoice by remember(port, identity, model) { mutableStateOf<Pair<VehicleSetting, String>?>(null) }
     val preview = CouiVehicleSettingPreview.required(state.preview, state.accountsLoaded, state.noVehicleConfirmed)
     val hasVehicle = state.accountsLoaded && identity.vin.isNotBlank()
     // Platform port resolves only current identity-bound model evidence.
-    val model = state.model
     val host = LocalVehicleSettingsPlatformPort.current
-    val active = hasVehicle && !preview && !state.demo && focused
+    val active = vehicleSettingsPageSessionActive(hasVehicle, preview, state.demo, focused, pageActive)
     val latestActive by rememberUpdatedState(active)
     val platform = remember(port, host, identity, model, active) {
         if (active) host?.open(identity, model) { latestActive && port.state.value.identity == identity && port.state.value.model == model } else null
@@ -82,10 +99,10 @@ fun VehicleSettingsPage(
         platform?.let(port::attachPlatform)
         onDispose { platform?.let { port.detachPlatform(it); it.close() } }
     }
-    var retainedPlatformSnapshot by remember(port, identity) {
-        mutableStateOf(VehicleSettingsPlatformSnapshot(identity = identity))
+    var retainedPlatformSnapshot by remember(port, identity, model) {
+        mutableStateOf(port.cachedPlatformReadback(identity))
     }
-    var platformSnapshotLoaded by remember(port, identity, platform) { mutableStateOf(false) }
+    var platformSnapshotLoaded by remember(port, identity, model, platform) { mutableStateOf(false) }
     val livePlatformSnapshot = if (platformSnapshotLoaded && platform != null)
         platform.state.value.currentFor(identity) else state.platform
     val native = vehicleSettingsDisplaySnapshot(
@@ -94,16 +111,16 @@ fun VehicleSettingsPage(
         if (platformSnapshotLoaded && livePlatformSnapshot.identity == identity)
             retainedPlatformSnapshot = livePlatformSnapshot
     }
-    var localSaving by remember(port, identity) { mutableStateOf(false) }
-    var platformSaving by remember(port, identity) { mutableStateOf(false) }
-    var seatOpen by remember(port, identity) { mutableStateOf(false) }
-    var seatDraft by remember(port, identity) { mutableStateOf<CouiVehicleSettingPolicy.SeatVisibility?>(null) }
-    var tireOpen by remember(port, identity) { mutableStateOf(false) }
-    var tireDraft by remember(port, identity) { mutableStateOf<VehicleSettingsTireDraft?>(null) }
-    var tireError by remember(port, identity) { mutableStateOf<VehicleSettingsPlatformResult?>(null) }
-    var tireOpening by remember(port, identity) { mutableStateOf(false) }
-    var meterDraft by remember(port, identity) { mutableStateOf<VehicleSettingsMeterBattery?>(null) }
-    var batteryOpen by remember(port, identity) { mutableStateOf(false) }
+    var localSaving by remember(port, identity, model) { mutableStateOf(false) }
+    var platformSaving by remember(port, identity, model) { mutableStateOf(false) }
+    var seatOpen by remember(port, identity, model) { mutableStateOf(false) }
+    var seatDraft by remember(port, identity, model) { mutableStateOf<CouiVehicleSettingPolicy.SeatVisibility?>(null) }
+    var tireOpen by remember(port, identity, model) { mutableStateOf(false) }
+    var tireDraft by remember(port, identity, model) { mutableStateOf<VehicleSettingsTireDraft?>(null) }
+    var tireError by remember(port, identity, model) { mutableStateOf<VehicleSettingsPlatformResult?>(null) }
+    var tireOpening by remember(port, identity, model) { mutableStateOf(false) }
+    var meterDraft by remember(port, identity, model) { mutableStateOf<VehicleSettingsMeterBattery?>(null) }
+    var batteryOpen by remember(port, identity, model) { mutableStateOf(false) }
     val localSupported = native.localPreferencesSupported
     val seat = CouiVehicleSettingPolicy.SeatVisibility.entries.firstOrNull { it.key == native.local["local-seat-visibility"] }
     val writing = writingKey != null || localSaving || platformSaving || native.saving
@@ -146,22 +163,17 @@ fun VehicleSettingsPage(
     LaunchedEffect(status, writingKey) {
         if (status.isNotBlank() && writingKey == null) snackbar.showSnackbar(status)
     }
-    LaunchedEffect(port, identity, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, focused, reload) {
+    LaunchedEffect(port, identity, model, pageActive, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, focused, reload) {
         if (!active) return@LaunchedEffect
-        loading = true
+        loading = port.cachedRead(identity) == null
         try {
-            val read = CouiVehicleSettingsLoader.load { action, values ->
-                port.call(action, identity, null, values, isCurrent = { port.state.value.identity == identity })
-            }
+            val read = port.read(identity, force = reload > 0)
             if (port.state.value.identity != identity || port.state.value.preview || port.state.value.demo) return@LaunchedEffect
             val home = (read.home.data as? JsonObject)?.takeIf { read.home.ok && it.optString("vinNo") == identity.vin }
             if (!read.items.ok || read.items.data !is JsonArray || !read.info.ok || read.info.data !is JsonObject) {
                 status = latestText(VehicleSettingsText.cv_read_error, emptyList())
             } else {
-                val generation = vehicleSettingsInductiveGeneration(home, read.info.data)
-                snapshot = snapshot.copy(values = read.info.data, capabilities = read.items.data.couiObjects(),
-                    powers = CouiVehicleSettingResolver.parseChargePowerOptions(read.powers.data.takeIf { read.powers.ok }),
-                    inductiveGeneration = generation.takeIf { it >= 0 } ?: snapshot.inductiveGeneration, speedReadValid = true)
+                snapshot = vehicleSettingsReadSnapshot(read, identity, snapshot)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { if (port.state.value.identity == identity) status = latestText(VehicleSettingsText.cv_read_error, emptyList()) }

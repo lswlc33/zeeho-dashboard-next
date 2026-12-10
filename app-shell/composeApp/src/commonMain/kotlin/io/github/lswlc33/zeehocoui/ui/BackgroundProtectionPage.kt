@@ -2,15 +2,21 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort
 import io.github.lswlc33.zeehocoui.platform.SystemHostIdentity
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Info
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.*
@@ -261,9 +267,8 @@ internal fun BackgroundProtectionPage(
                     item {
                         BasicComponent(
                             title = backgroundTitle(Res.string.bg_feedback_root, backgroundRootSummary(facts.rootSummary)),
-                            summary = stringResource(Res.string.bg_feedback_purpose_action,
-                                stringResource(Res.string.bg_feedback_root_purpose),
-                                stringResource(if (advanced) Res.string.bg_feedback_collapse else Res.string.bg_feedback_expand)),
+                            summary = stringResource(if (advanced) Res.string.bg_feedback_collapse else Res.string.bg_feedback_expand),
+                            endActions = { BackgroundInfoTooltip(Res.string.bg_feedback_root_purpose) },
                             onClick = { advanced = !advanced },
                         )
                     }
@@ -301,7 +306,8 @@ internal fun BackgroundProtectionPage(
 
 @Composable
 private fun BackgroundFactRow(title: StringResource, status: String, purpose: StringResource) {
-    BasicComponent(title = backgroundTitle(title, status), summary = stringResource(purpose))
+    BasicComponent(title = backgroundTitle(title, status),
+        endActions = { BackgroundInfoTooltip(purpose) })
 }
 
 @Composable
@@ -314,7 +320,25 @@ private fun BackgroundActionRow(
     onClick: () -> Unit,
 ) {
     BasicComponent(title = backgroundTitle(title, status), enabled = enabled, onClick = onClick,
-        summary = stringResource(Res.string.bg_feedback_purpose_action, stringResource(purpose), stringResource(action)))
+        summary = stringResource(action), endActions = { BackgroundInfoTooltip(purpose) })
+}
+
+@Composable
+private fun BackgroundInfoTooltip(help: StringResource) {
+    val state = rememberTooltipState()
+    val scope = rememberCoroutineScope()
+    val description = stringResource(Res.string.bg_status_info)
+    TooltipBox(
+        state = state,
+        tooltip = { Tooltip(text = stringResource(help), mode = TooltipMode.Info) },
+        dismissOnTouchOutside = true,
+        enableUserInput = true,
+    ) {
+        IconButton(onClick = { scope.launch { state.show() } },
+            modifier = Modifier.semantics { contentDescription = description }) {
+            Icon(COUIIcons.Info, null, Modifier.size(20.dp), tint = COUITheme.colorScheme.labelSecondary)
+        }
+    }
 }
 
 @Composable

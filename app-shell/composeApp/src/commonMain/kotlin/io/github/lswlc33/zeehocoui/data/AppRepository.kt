@@ -81,6 +81,11 @@ public class AppRepository(
     private val controls = mutableMapOf<String, Pair<AppControlTicket, Frame>>()
     // Proof is in-memory only. A restored empty vehicle cache is not a successful live empty list.
     private val settingsRouteState = MutableStateFlow<Set<String>>(emptySet())
+    private data class SettingsReadCache(
+        val identity: VehicleSettingsIdentity, val model: String, val capturedAt: Long, val read: VehicleSettingsRead,
+    )
+    private val settingsReadCache = MutableStateFlow<SettingsReadCache?>(null)
+    private val settingsReadMutex = Mutex()
     private class SettingsReceipt(
         val repository: AppRepository, val frame: Frame, val identity: VehicleSettingsIdentity,
         val capturedAt: Long, val expiresAt: Long,
@@ -1089,6 +1094,8 @@ public class AppRepository(
             private var platformSession: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession? = null
             private var platformJob: Job? = null
             private val platformReadback = MutableStateFlow(io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot())
+            private var displayPlatformReadback = io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot()
+            private var displayPlatformModel = ""
             override val state: StateFlow<VehicleSettingsState> = combine(repository.state, settingsRouteState, platformReadback) { current, routes, readback ->
                 val base = settingsState(current, routes)
                 val live = readback.currentFor(base.identity)
@@ -1096,15 +1103,64 @@ public class AppRepository(
                     live.local + ("capability.localPreferences" to "supported") else base.local)
             }.stateIn(scope, SharingStarted.Eagerly, settingsState(repository.state.value, settingsRouteState.value))
 
+            override fun cachedRead(identity: VehicleSettingsIdentity): VehicleSettingsRead? {
+                val current = repository.state.value
+                val cached = settingsReadCache.value ?: return null
+                return cached.read.takeIf { current.accountsLoaded && current.vehicle != null &&
+                    settingsIdentity(current) == identity && cached.identity == identity &&
+                    cached.model == appVehicleSettingsModel(current) }
+            }
+
+            override suspend fun read(identity: VehicleSettingsIdentity, force: Boolean): VehicleSettingsRead = settingsReadMutex.withLock {
+                currentCoroutineContext().ensureActive()
+                val current = repository.state.value
+                if (!current.accountsLoaded || current.vehicle == null || settingsIdentity(current) != identity) fail("STALE_RESULT")
+                val model = appVehicleSettingsModel(current)
+                val cached = settingsReadCache.value
+                val now = platform.nowMillis()
+                if (!force && cached != null && cached.identity == identity && cached.model == model &&
+                    now >= cached.capturedAt && now - cached.capturedAt < 300_000L) return@withLock cached.read
+                val read = CouiVehicleSettingsLoader.load { action, values ->
+                    call(action, identity, null, values, isCurrent = { settingsIdentity(repository.state.value) == identity })
+                }
+                currentCoroutineContext().ensureActive()
+                mutex.withLock {
+                    if (settingsIdentity(repository.state.value) != identity || appVehicleSettingsModel(repository.state.value) != model) fail("STALE_RESULT")
+                    if (read.items.ok && !read.items.auth && read.items.data is JsonArray &&
+                        read.info.ok && !read.info.auth && read.info.data is JsonObject) {
+                        settingsReadCache.value = SettingsReadCache(identity, model, platform.nowMillis(), read)
+                    }
+                }
+                read
+            }
+
+            override fun cachedPlatformReadback(identity: VehicleSettingsIdentity): io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot {
+                val current = repository.state.value
+                return if (settingsIdentity(current) == identity && displayPlatformModel == appVehicleSettingsModel(current))
+                    displayPlatformReadback.currentFor(identity) else io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot(identity = identity)
+            }
+
+            override fun cachePlatformReadback(snapshot: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot) {
+                val current = repository.state.value
+                if (snapshot.identity == settingsIdentity(current)) {
+                    displayPlatformReadback = snapshot
+                    displayPlatformModel = appVehicleSettingsModel(current)
+                    platformReadback.value = snapshot
+                }
+            }
+
             override fun attachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {
                 if (session.identity != settingsIdentity(repository.state.value)) return
                 platformJob?.cancel()
                 platformSession = session
-                platformReadback.value = session.state.value.currentFor(session.identity)
+                val first = session.state.value.currentFor(session.identity)
+                if (first.localPreferencesSupported) cachePlatformReadback(first)
+                else platformReadback.value = cachedPlatformReadback(session.identity)
                 platformJob = scope.launch {
                     session.state.collect { readback ->
-                        if (platformSession === session && settingsIdentity(repository.state.value) == session.identity)
-                            platformReadback.value = readback.currentFor(session.identity)
+                        if (platformSession === session && settingsIdentity(repository.state.value) == session.identity &&
+                            (readback.localPreferencesSupported || readback.tires != null || readback.tireResult != null || readback.meterBattery != null))
+                            cachePlatformReadback(readback.currentFor(session.identity))
                     }
                 }
             }
@@ -1112,6 +1168,7 @@ public class AppRepository(
             override fun detachPlatform(session: io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSession) {
                 if (platformSession !== session) return
                 platformJob?.cancel(); platformJob = null; platformSession = null
+                // Display cache survives, but a detached session has no active platform capability.
                 platformReadback.value = io.github.lswlc33.zeehocoui.platform.VehicleSettingsPlatformSnapshot()
             }
 
@@ -1165,8 +1222,12 @@ public class AppRepository(
                     if (!isCurrent() || settingsIdentity(repository.state.value)!=identity) fail("STALE_RESULT")
                     if (!reply.auth) guard()
                     // Publish only fresh reads. A write acknowledgement is never a fabricated readback.
-                    if (!write) mutableState.value=repository.state.value.copy(
-                        responses=repository.state.value.responses+(action to reply))
+                    if (write && reply.ok) settingsReadCache.value = null
+                    if (!write) {
+                        val before = repository.state.value
+                        val accepted = if (!reply.ok && !reply.auth) before.responses[action]?.takeIf { it.ok } ?: reply else reply
+                        mutableState.value = before.copy(responses = before.responses + (action to accepted))
+                    }
                 }
                 return VehicleSettingsReply(reply.ok,reply.data,reply.code,reply.auth)
             }

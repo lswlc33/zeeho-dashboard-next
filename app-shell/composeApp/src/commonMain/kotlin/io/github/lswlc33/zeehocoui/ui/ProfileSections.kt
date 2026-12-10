@@ -122,7 +122,7 @@ internal fun ProfileBackgroundCard(model: ProfileBackgroundModel, onOpen: (Strin
             CardListGroup {
                 item { ProfileBackgroundPreference(stringResource(Res.string.profile_shared_guard),
                     profileGuardDetail(model), ProfileBackgroundSync, model.guard, !readOnly,
-                    if (model.rootEnhanced) "ROOT" else if (model.guard == ProfileBackgroundIndicator.UNKNOWN)
+                    if (model.guard == ProfileBackgroundIndicator.UNKNOWN)
                         stringResource(Res.string.profile_shared_guard_unknown) else null) { onOpen("background") } }
                 item { ProfileBackgroundPreference(stringResource(Res.string.profile_shared_daily_tasks),
                     profileTaskDetail(model), COUIIcons.Tasks, model.tasks, !readOnly) { onOpen("automation") } }
@@ -165,11 +165,15 @@ private fun ProfileBackgroundStatus(status: ProfileBackgroundIndicator, label: S
 }
 
 @Composable
-private fun profileGuardDetail(model: ProfileBackgroundModel): String? = when {
-    model.protectionTotal == 0 || model.protectionUnknown == model.protectionTotal -> null
-    model.protectionUnknown > 0 -> stringResource(Res.string.profile_shared_protections_unknown,
-        model.optimized, model.protectionTotal, model.protectionUnknown)
-    else -> stringResource(Res.string.profile_shared_protections, model.optimized, model.protectionTotal)
+private fun profileGuardDetail(model: ProfileBackgroundModel): String? {
+    val protections = when {
+        model.protectionTotal == 0 || model.protectionUnknown == model.protectionTotal -> null
+        model.protectionUnknown > 0 -> stringResource(Res.string.profile_shared_protections_unknown,
+            model.optimized, model.protectionTotal, model.protectionUnknown)
+        else -> stringResource(Res.string.profile_shared_protections, model.optimized, model.protectionTotal)
+    }
+    val root = if (model.rootEnhanced) stringResource(Res.string.bg_status_root_active) else null
+    return listOfNotNull(protections, root).joinToString(" · ").takeIf { it.isNotBlank() }
 }
 
 @Composable

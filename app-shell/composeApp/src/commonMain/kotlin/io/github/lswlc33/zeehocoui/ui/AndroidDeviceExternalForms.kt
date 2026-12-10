@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
@@ -27,6 +28,22 @@ internal typealias AndroidDeviceExternalRow = DeviceExternalDevice
 internal typealias AndroidDeviceExternalSnapshot = DeviceExternalSnapshot
 internal fun androidDeviceExternalSecretValid(secret: String): Boolean =
     secret.trim().replace(" ", "").let { it.matches(Regex("[0-9]{6}")) || it.matches(Regex("[0-9a-fA-F]{12}")) }
+
+@Composable
+private fun AndroidDeviceExternalActionButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        minWidth = 0.dp,
+        minHeight = 32.dp,
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        colors = ButtonDefaults.buttonColors(
+            color = COUITheme.colorScheme.secondaryButton,
+            contentColor = COUITheme.colorScheme.labelPrimary,
+        ),
+    ) { Text(text, style = COUITheme.textStyles.bodyS, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+}
 
 private fun externalFamilyLabel(family: AndroidDeviceExternalFamily): StringResource = when (family) {
     AndroidDeviceExternalFamily.UNKNOWN -> Res.string.device_parity_cext_family_unknown
@@ -78,7 +95,7 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
     var family by remember { mutableStateOf(AndroidDeviceExternalFamily.UNKNOWN) }
     var secret by remember { mutableStateOf("") }
     fun dismiss() { candidate = null; secret = "" }
-    LaunchedEffect(snapshot.vehicleAvailable, host.foreground) { if (!snapshot.vehicleAvailable || !host.foreground) { dismiss(); forget = null } }
+    LaunchedEffect(snapshot.vehicleAvailable) { if (!snapshot.vehicleAvailable) { dismiss(); forget = null } }
     CouiPage(title = stringResource(Res.string.device_parity_cext_title), onBack = onBack, modifier = modifier,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar, overlays = {
             CouiOverlayDialog(show = candidate != null && snapshot.vehicleAvailable, title = stringResource(Res.string.device_parity_cext_connect_title),
@@ -111,17 +128,27 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                         enabled = host.foreground && snapshot.vehicleAvailable && snapshot.permissionGranted && snapshot.bluetoothSupported && snapshot.bluetoothEnabled &&
                             candidate?.let { chosen -> snapshot.devices.any { it.id == chosen.id } } == true && family.supportsConnection &&
                             (family != AndroidDeviceExternalFamily.LANBAO || androidDeviceExternalSecretValid(secret))) {
-                        val chosen = candidate
-                        val parameters = mapOf("id" to chosen?.id.orEmpty(), "family" to family.name, "secret" to secret)
-                        dismiss(); if (chosen != null) feedback.host(DeviceHostAction.ExternalConnect, parameters)
+                        val chosen = candidate?.takeIf { current ->
+                            host.foreground && snapshot.vehicleAvailable && snapshot.permissionGranted && snapshot.bluetoothSupported &&
+                                snapshot.bluetoothEnabled && snapshot.devices.any { it.id == current.id } && family.supportsConnection &&
+                                (family != AndroidDeviceExternalFamily.LANBAO || androidDeviceExternalSecretValid(secret))
+                        }
+                        if (chosen != null) {
+                            val parameters = mapOf("id" to chosen.id, "family" to family.name, "secret" to secret)
+                            dismiss()
+                            feedback.host(DeviceHostAction.ExternalConnect, parameters)
+                        }
                     })
             }
             CouiOverlayDialog(show = forget != null && forget == snapshot.remembered?.id && snapshot.vehicleAvailable,
                 title = stringResource(Res.string.device_parity_cext_forget_title), summary = stringResource(Res.string.device_parity_cext_forget_body), onDismissRequest = { forget = null }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_keep)) { forget = null },
-                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_forget), recommended = true) {
+                    positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cext_forget),
+                        enabled = host.foreground && snapshot.vehicleAvailable && forget == snapshot.remembered?.id, recommended = true) {
                         val id = forget; forget = null
-                        if (id != null) feedback.host(DeviceHostAction.ExternalForget, mapOf("id" to id))
+                        if (host.foreground && snapshot.vehicleAvailable && id != null && snapshot.remembered?.id == id) {
+                            feedback.host(DeviceHostAction.ExternalForget, mapOf("id" to id))
+                        }
                     })
             }
         }) {
@@ -138,9 +165,20 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                             ?: stringResource(Res.string.device_parity_cext_remembered_hint), endActions = {
                             snapshot.remembered?.let { remembered -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 val disconnected = snapshot.connection in setOf("DISCONNECTED", "RECONNECTING")
-                                TextButton(text = stringResource(if (disconnected) Res.string.device_parity_cext_retry_short else Res.string.device_parity_cext_disconnect_short), onClick = {
-                                    feedback.host(if (disconnected) DeviceHostAction.ExternalRetry else DeviceHostAction.ExternalDisconnect, emptyMap()) })
-                                TextButton(text = stringResource(Res.string.device_parity_cext_forget_short), onClick = { forget = remembered.id })
+                                AndroidDeviceExternalActionButton(
+                                    text = stringResource(if (disconnected) Res.string.device_parity_cext_retry_short else Res.string.device_parity_cext_disconnect_short),
+                                    enabled = host.foreground && snapshot.vehicleAvailable && snapshot.remembered?.id == remembered.id,
+                                    onClick = {
+                                        if (host.foreground && snapshot.vehicleAvailable && snapshot.remembered?.id == remembered.id) {
+                                            feedback.host(if (disconnected) DeviceHostAction.ExternalRetry else DeviceHostAction.ExternalDisconnect, emptyMap())
+                                        }
+                                    },
+                                )
+                                AndroidDeviceExternalActionButton(
+                                    text = stringResource(Res.string.device_parity_cext_forget_short),
+                                    enabled = host.foreground && snapshot.vehicleAvailable && snapshot.remembered?.id == remembered.id,
+                                    onClick = { if (host.foreground && snapshot.vehicleAvailable && snapshot.remembered?.id == remembered.id) forget = remembered.id },
+                                )
                             } }
                         })
                 } } }
@@ -161,12 +199,19 @@ internal fun AndroidDeviceExternalContent(onBack: () -> Unit, modifier: Modifier
                                 !snapshot.permissionGranted -> Res.string.device_acceptance_cext_permission_hint
                                 snapshot.locationRequired && !snapshot.locationEnabled -> Res.string.device_acceptance_cext_location_hint
                                 else -> Res.string.device_parity_cext_scan_hint
-                            }), endActions = { TextButton(text = stringResource(label), enabled = snapshot.bluetoothSupported && host.foreground,
-                                onClick = { feedback.host(if (snapshot.scanning) DeviceHostAction.ExternalStopScan else DeviceHostAction.ExternalScan, emptyMap()) }) })
+                            }), endActions = { AndroidDeviceExternalActionButton(
+                                text = stringResource(label), enabled = snapshot.bluetoothSupported && host.foreground,
+                                onClick = {
+                                    if (host.foreground && snapshot.bluetoothSupported) {
+                                        feedback.host(if (snapshot.scanning) DeviceHostAction.ExternalStopScan else DeviceHostAction.ExternalScan, emptyMap())
+                                    }
+                                },
+                            ) })
                     }
                     if (snapshot.error.isNotBlank()) item { BasicComponent(title = stringResource(Res.string.device_acceptance_cext_error_title), summary = stringResource(externalErrorLabel(snapshot.error))) }
-                    if (!snapshot.permissionGranted && snapshot.bluetoothSupported) item { BasicComponent(title = stringResource(Res.string.device_acceptance_cext_permission_settings),
-                        onClick = { feedback.host(DeviceHostAction.ExternalPermissionSettings, emptyMap()) }) }
+                    if (!snapshot.permissionGranted && snapshot.bluetoothSupported) item { BasicComponent(
+                        title = stringResource(Res.string.device_acceptance_cext_permission_settings), enabled = host.foreground,
+                        onClick = { if (host.foreground) feedback.host(DeviceHostAction.ExternalPermissionSettings, emptyMap()) }) }
                 } }
             }
             if (snapshot.devices.isEmpty()) item("empty") {
@@ -217,12 +262,13 @@ internal fun AndroidDeviceExternalTelemetry(snapshot: DeviceExternalSnapshot) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 Text(device.name.ifBlank { stringResource(Res.string.device_parity_cext_unnamed_device) }, Modifier.weight(1f), style = COUITheme.textStyles.bodyM, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(externalConnectionLabel(snapshot.connection)), Modifier.weight(1f), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                Text(stringResource(externalConnectionLabel(snapshot.connection)), Modifier.weight(1f), style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelSecondary, textAlign = TextAlign.End, maxLines = 2)
             }
             Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 values.chunked(3).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { (label, value) -> Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(stringResource(label), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+                        Text(stringResource(label), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
                         Text(value, style = COUITheme.textStyles.headlineXS, color = if (snapshot.stale) COUITheme.colorScheme.labelTertiary else COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     } }
                 } }
@@ -231,8 +277,8 @@ internal fun AndroidDeviceExternalTelemetry(snapshot: DeviceExternalSnapshot) {
                 snapshot.lastDataAtMs <= 0 -> stringResource(Res.string.device_acceptance_cext_no_data)
                 snapshot.stale -> stringResource(Res.string.device_acceptance_cext_stale)
                 else -> stringResource(Res.string.device_acceptance_cext_last_data, snapshot.lastDataLabel)
-            }, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-            Text(stringResource(Res.string.device_acceptance_cext_sign_note), Modifier.padding(top = 4.dp), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelTertiary)
+            }, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+            Text(stringResource(Res.string.device_acceptance_cext_sign_note), Modifier.padding(top = 4.dp), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
         }
     }
 }

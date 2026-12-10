@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.platform.ProfileHostPort
@@ -39,7 +41,17 @@ private fun profileActivity(context: Context): Activity? {
     return null
 }
 
-private class AndroidProfileHostPort(private val activity: Activity?, override val repository: AppRepository) : ProfileHostPort {
+private class AndroidProfileHostPort(private val activity: Activity?, override val repository: AppRepository) : ProfileHostPort, ProfileSocialAvatarHost {
+    override suspend fun loadProfileSocialAvatar(url: String): ImageBitmap? {
+        val host = activity ?: return null
+        if (!updatesAvailable) return null
+        val identity = repository.captureFeatureIdentity()
+        return withContext(Dispatchers.IO) {
+            if (!repository.featureIdentityCurrent(identity) || VehicleAssetUrls.parse(url) == null) return@withContext null
+            val bitmap = HomeVehicleImageCache.loadAvatar(host, url)?.asImageBitmap()
+            bitmap.takeIf { repository.featureIdentityCurrent(identity) && updatesAvailable }
+        }
+    }
     private var checkedReleasePage = ""
     private var checkedReleaseEpoch = -1L
     override val updatesAvailable: Boolean get() = activity?.let { !it.isFinishing && !it.isDestroyed } == true

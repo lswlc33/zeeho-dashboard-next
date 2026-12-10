@@ -49,11 +49,15 @@ class HomeDashboardActions(
 object HomeDashboardLayout {
     data class Hero(val readoutHeight: Float, val artHeight: Float, val tireReserve: Float) {
         val stageHeight get() = artHeight + tireReserve
+        val contentGap get() = 6f
     }
+    val locationTextGap = 2f
     private fun scale(value: Float) = value.takeIf { it.isFinite() }?.coerceIn(1f, 2f) ?: 1f
+    @Suppress("UNUSED_PARAMETER")
     fun hero(hasTires: Boolean, fontScale: Float): Hero {
         val scale = scale(fontScale)
-        return Hero(108f + (scale - 1f) * 77f, 132f + (scale - 1f) * 90f, if (hasTires) 22f * scale else 0f)
+        // Tire bubbles overlay the fixed artwork stage; telemetry presence never changes card geometry.
+        return Hero(108f + (scale - 1f) * 77f, 132f + (scale - 1f) * 90f, tireReserve = 0f)
     }
     fun artWidthFraction(width: Float, fontScale: Float): Float = when {
         width / scale(fontScale) >= 300f -> 0.64f

@@ -12,6 +12,12 @@ import io.github.lswlc33.zeehocoui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import io.github.lswlc33.zeehocoui.ui.formatHomeLocalDateTime
 import io.github.lswlc33.zeehocoui.ui.home.HomeDashboardPreviewNotice
+import androidx.compose.ui.graphics.ImageBitmap
+
+/** Optional native image acquisition; shared social UI owns identity and presentation. */
+public interface ProfileSocialAvatarHost {
+    suspend fun loadProfileSocialAvatar(url: String): ImageBitmap?
+}
 
 /** Complete Android profile hierarchy for a host that only owns state and navigation. */
 @Composable
@@ -123,7 +129,7 @@ public fun SharedProfileHost(
     )
     val updates = rememberProfileUpdates(port, identity, focused)
     SharedProfilePage(
-        model = model,
+        model = if (preview != null) model else model.copy(background = rememberProfileBackgroundModel(state)),
         notices = { if (preview != null) HomeDashboardPreviewNotice(stringResource(Res.string.home_dashboard_preview_notice)) },
         batteryValues = {
             if (preview != null) ProfileFirstRunBatteryPair()

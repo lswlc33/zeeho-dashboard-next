@@ -110,6 +110,8 @@ private fun HistoryTrackRouteLayer(
             }
         }
     }
+    val dayOutline = COUITheme.colorScheme.labelPrimary.copy(alpha = 0.88f)
+    val showOutline = !COUITheme.colorScheme.isDark
     Canvas(modifier) {
         if (!isCurrent()) return@Canvas
         val scale = view.scale
@@ -120,6 +122,11 @@ private fun HistoryTrackRouteLayer(
             (width + (sample.x - view.x) * scale).toFloat(),
             (height + (sample.y - view.y) * scale).toFloat(),
         )
+        // A dark casing separates speed colours from light roads without changing the night palette.
+        if (showOutline) for (index in segments.indices) {
+            val segment = segments[index]
+            drawLine(dayOutline, project(segment.from), project(segment.to), strokeWidth = stroke + 3.dp.toPx(), cap = StrokeCap.Round)
+        }
         for (index in segments.indices) {
             val segment = segments[index]
             val from = project(segment.from)

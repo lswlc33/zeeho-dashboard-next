@@ -1,5 +1,6 @@
 package io.github.lswlc33.zeehocoui.profile
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -9,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.draw.clip
@@ -25,6 +28,7 @@ import io.github.lswlc33.zeehocoui.data.PROFILE_SOCIAL_PAGE_SIZE
 import io.github.lswlc33.zeehocoui.data.profileSocialResponseKey
 import io.github.lswlc33.zeehocoui.data.text
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import io.github.lswlc33.zeehocoui.ui.CouiBottomSheet
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -34,6 +38,7 @@ import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -306,6 +311,45 @@ internal fun profileSocialPictures(row: JsonObject): List<String> {
 
 private fun String.profileSocialHttpUrl(): Boolean = startsWith("https://") || startsWith("http://")
 
+/** Same profile image fields as the read-only native social sheet; downloads stay in the Android host. */
+internal fun profileSocialAvatar(row: JsonObject): String {
+    val keys = listOf("avatar", "headImg", "headImgUrl", "headUrl", "picUrl", "userImg", "userImgUrl", "portrait", "imgUrl")
+    for (key in keys) {
+        val value = (row[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim() ?: continue
+        if (profileSocialAvatarUrlAllowed(value)) return value
+    }
+    return ""
+}
+
+/** Structural allow-list; Android revalidates DNS/IP, scheme, port, user-info and fragment at the asset boundary. */
+internal fun profileSocialAvatarUrlAllowed(raw: String): Boolean {
+    if (raw.length !in 1..16_384 || raw.any { it.code !in 33..126 } ||
+        !raw.startsWith("https://", ignoreCase = true) || '#' in raw) return false
+    val authority = raw.substring(8).substringBefore('/').substringBefore('?')
+    if (authority.isBlank() || '@' in authority || '%' in authority || authority.startsWith('[')) return false
+    val colon = authority.lastIndexOf(':')
+    val host = if (colon >= 0) {
+        if (authority.substring(colon + 1) != "443") return false
+        authority.substring(0, colon)
+    } else authority
+    val normalizedHost = host.lowercase()
+    if (normalizedHost.length > 253 || normalizedHost.endsWith('.') || normalizedHost == "localhost" ||
+        normalizedHost.endsWith(".localhost") || normalizedHost.endsWith(".local") ||
+        normalizedHost.all { it.isDigit() || it == '.' }) return false
+    val labels = normalizedHost.split('.')
+    return labels.size >= 2 && labels.all { label ->
+        label.length in 1..63 && label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
+            label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+    }
+}
+
+internal data class ProfileSocialAvatarPolicy(val shouldDisplay: Boolean, val shouldRequest: Boolean)
+
+internal fun profileSocialAvatarPolicy(active: Boolean, focused: Boolean, identityCurrent: Boolean, url: String): ProfileSocialAvatarPolicy {
+    val display = active && identityCurrent && profileSocialAvatarUrlAllowed(url)
+    return ProfileSocialAvatarPolicy(shouldDisplay = display, shouldRequest = display && focused)
+}
+
 // Shared UI: Android CouiSocialSheet card/section order, dimensions and row presentation.
 /** Embed in the profile page's overlays slot. Dismiss removes it only after the sheet exit. */
 @Composable
@@ -372,7 +416,7 @@ public fun SharedProfileSocialSheet(
                     Modifier.fillMaxWidth().padding(20.dp), style = COUITheme.textStyles.bodyM)
                 kind == "signin" -> ProfileSigninSection(snapshot)
                 kind == "green" -> ProfileGreenSection(snapshot)
-                else -> ProfileSocialFeed(state, kind, snapshot, loading, loadingPage, onRetry, onLoadMore)
+                else -> ProfileSocialFeed(state, kind, snapshot, loading, loadingPage, onRetry, onLoadMore, shown)
             }
         }
     }
@@ -538,6 +582,7 @@ private fun ProfileSocialFeed(
     loadingPage: Int?,
     onRetry: (() -> Unit)?,
     onLoadMore: ((Int, String) -> Unit)?,
+    active: Boolean,
 ) {
     val rows = snapshot.rows
     val loadingFirst = loading && loadingPage == 1 && rows.isNotEmpty()
@@ -570,11 +615,11 @@ private fun ProfileSocialFeed(
                     ProfileSocialHint(stringResource(Res.string.feedback_profile_social_request_failed))
                     if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
                 }
-                if (kind == "likes") ProfileSocialAccountCard(state)
+                if (kind == "likes") ProfileSocialAccountCard(state, active)
                 rows.forEachIndexed { index, row ->
                     ProfileSocialFeedRow(index, rows.size) {
-                        if (kind == "posts" || kind == "likes") ProfileSocialPostRow(row, kind == "posts")
-                        else ProfileSocialPersonRow(row)
+                        if (kind == "posts" || kind == "likes") ProfileSocialPostRow(row, kind == "posts", state, active)
+                        else ProfileSocialPersonRow(row, state, active)
                     }
                 }
                 when {
@@ -592,7 +637,7 @@ private fun ProfileSocialFeed(
                     )
                 }
                 ProfileSocialHint(stringResource(if (kind == "posts" || kind == "likes")
-                    Res.string.profile_social_posts_unavailable else Res.string.profile_social_people_unavailable))
+                    Res.string.profile_social_posts_unavailable else Res.string.profile_social_readonly))
             }
         }
     }
@@ -622,7 +667,7 @@ private fun ProfileSocialFeedRow(index: Int, count: Int, content: @Composable ()
 }
 
 @Composable
-private fun ProfileSocialPersonRow(row: JsonObject) {
+private fun ProfileSocialPersonRow(row: JsonObject, state: AppState, active: Boolean) {
     val nick = row.text("nickName", "memoName", "name", fallback = stringResource(Res.string.profile_social_no_data))
     val memo = row.text("memoName").trim()
     val signature = row.text("signature", "signContent").trim()
@@ -635,7 +680,7 @@ private fun ProfileSocialPersonRow(row: JsonObject) {
         level.isNotBlank() && level != "—" -> stringResource(Res.string.profile_social_level_value, level)
         else -> null
     }
-    BasicComponent(title = nick, summary = summary, startAction = { ProfileSocialAvatar(44.dp) }, endActions = {
+    BasicComponent(title = nick, summary = summary, startAction = { ProfileSocialAvatar(state, profileSocialAvatar(row), 44.dp, active) }, endActions = {
         val label = when {
             profileSocialFlag(row, "mutual", "bothFollow", "isMutualFollow") -> Res.string.profile_social_mutual_follow
             profileSocialFlag(row, "isFollow", "followStatus", "followed") -> Res.string.profile_social_followed
@@ -647,57 +692,88 @@ private fun ProfileSocialPersonRow(row: JsonObject) {
 }
 
 @Composable
-private fun ProfileSocialPostRow(row: JsonObject, deletable: Boolean) {
+private fun ProfileSocialPostRow(row: JsonObject, deletable: Boolean, state: AppState, active: Boolean) {
     val pictures = profileSocialPictures(row)
     val text = profileSocialPostText(row)
     val title = row.text("ttitle", "title", "postTitle").takeUnless { it == "—" }.orEmpty()
     val time = row.text("showDate", "publishDate", "createDate", "date").takeUnless { it == "—" }.orEmpty()
-    BasicComponent(startAction = { ProfileSocialAvatar(40.dp) }, endActions = {
-        if (deletable) IconButton(onClick = {}, enabled = false) {
-            Icon(COUIIcons.Delete, stringResource(Res.string.profile_social_delete_unavailable), Modifier.size(20.dp),
-                tint = COUITheme.colorScheme.labelSecondary)
-        }
-    }, content = {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (title.isNotBlank() && title != text) Text(title, style = COUITheme.textStyles.bodyM,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (text.isNotBlank()) Text(text, style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (pictures.isNotEmpty()) {
-                LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(pictures, key = { index, _ -> "image:" + index }) { index, _ ->
-                        val description = stringResource(Res.string.profile_social_image_unavailable, index + 1, pictures.size)
-                        Box(Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)).background(COUITheme.colorScheme.container8)
-                            .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-                            Icon(COUIIcons.Contacts, null, Modifier.size(20.dp), tint = COUITheme.colorScheme.labelTertiary)
+    BasicComponent(content = {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProfileSocialAvatar(state, profileSocialAvatar(row), 40.dp, active, Modifier.align(Alignment.Top))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (title.isNotBlank() && title != text) Text(title, style = COUITheme.textStyles.bodyM,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (text.isNotBlank()) Text(text, style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (pictures.isNotEmpty()) {
+                    LazyRow(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(pictures, key = { index, _ -> "image:" + index }) { index, _ ->
+                            val description = stringResource(Res.string.profile_social_image_unavailable, index + 1, pictures.size)
+                            Box(Modifier.size(72.dp).clip(RoundedCornerShape(12.dp)).background(COUITheme.colorScheme.container8)
+                                .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+                                Icon(COUIIcons.Contacts, null, Modifier.size(20.dp), tint = COUITheme.colorScheme.labelTertiary)
+                            }
                         }
                     }
                 }
+                if (time.isNotBlank()) Text(time, style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelTertiary, maxLines = 1)
             }
-            if (time.isNotBlank()) Text(time, style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelTertiary, maxLines = 1)
+            if (deletable) IconButton(onClick = {}, enabled = false, modifier = Modifier.align(Alignment.Top)) {
+                Icon(COUIIcons.Delete, stringResource(Res.string.profile_social_delete_unavailable), Modifier.size(20.dp),
+                    tint = COUITheme.colorScheme.labelSecondary)
+            }
         }
     })
 }
 
 @Composable
-private fun ProfileSocialAvatar(size: Dp) {
-    val description = stringResource(Res.string.profile_social_avatar_unavailable)
-    Box(Modifier.size(size).clip(CircleShape).background(COUITheme.colorScheme.container8)
-        .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        Icon(COUIIcons.Contacts, null, Modifier.size(size / 2.4f), tint = COUITheme.colorScheme.labelSecondary)
+private fun ProfileSocialAvatar(state: AppState, url: String, size: Dp, active: Boolean, modifier: Modifier = Modifier) {
+    val port = LocalProfileHostPort.current
+    val avatarHost = port as? ProfileSocialAvatarHost
+    val repository = port.repository
+    val identity = state.profileIdentity()
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val identityCurrent = rememberUpdatedState(repository?.featureIdentityCurrent(identity) == true)
+    val policy = profileSocialAvatarPolicy(active && state.account != null, focused, identityCurrent.value, url)
+    val displayActive = rememberUpdatedState(policy.shouldDisplay)
+    val requestActive = rememberUpdatedState(policy.shouldRequest)
+    var bitmap by remember(identity, url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(identity, url, active, focused, avatarHost, repository) {
+        if (!displayActive.value || avatarHost == null) {
+            bitmap = null
+            return@LaunchedEffect
+        }
+        if (!requestActive.value || bitmap != null) return@LaunchedEffect
+        fun current() = requestActive.value && repository?.featureIdentityCurrent(identity) == true
+        try {
+            val loaded = avatarHost.loadProfileSocialAvatar(url)
+            if (current()) bitmap = loaded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (current()) bitmap = null
+        }
+    }
+    val visible = bitmap.takeIf { displayActive.value }
+    val description = if (visible == null) stringResource(Res.string.profile_social_avatar_unavailable) else null
+    Box(modifier.size(size).clip(CircleShape).background(COUITheme.colorScheme.container8)
+        .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
+        contentAlignment = Alignment.Center) {
+        if (visible != null) Image(visible, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(COUIIcons.Contacts, null, Modifier.size(size / 2.4f), tint = COUITheme.colorScheme.labelSecondary)
     }
 }
 
 @Composable
-private fun ProfileSocialAccountCard(state: AppState) {
+private fun ProfileSocialAccountCard(state: AppState, active: Boolean) {
     val user = profileModelFromResponses(state, "").user ?: return
     if (user.nickname.isBlank() && user.avatarUrl.isBlank()) return
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         CardListGroup {
             item { BasicComponent(title = user.nickname.ifBlank { stringResource(Res.string.profile_social_profile) },
                 summary = user.signature.takeIf { it.isNotBlank() && it != "—" },
-                startAction = { ProfileSocialAvatar(44.dp) }) }
+                startAction = { ProfileSocialAvatar(state, user.avatarUrl, 44.dp, active) }) }
         }
     }
 }

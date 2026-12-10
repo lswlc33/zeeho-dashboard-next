@@ -5,10 +5,12 @@ package io.github.lswlc33.zeehocoui.ui.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -20,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.pointer.pointerInput
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -135,15 +138,16 @@ fun HomeVehicleHeroCard(
     onPrimaryMetricClick: (() -> Unit)? = null,
     stageHeight: Dp = 136.dp,
     readoutHeight: Dp = 108.dp,
+    contentGap: Dp = 6.dp,
     surface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content -> Card(m) { content() } },
     platformMedia: @Composable BoxScope.() -> Unit = {},
 ) {
     surface(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(contentGap)) {
             HomeVehicleStatusRow(model, hideSeatStatus = hideSeatStatus, anomalyLabel = anomalyLabel, onAnomalyClick = onAnomalyClick)
             Box(Modifier.fillMaxWidth().height(stageHeight)) {
                 platformMedia()
-                HomeVehicleReadouts(model, Modifier.align(Alignment.TopCenter).height(readoutHeight), onPrimaryMetricClick)
+                HomeVehicleReadouts(model, Modifier.align(Alignment.Center).height(readoutHeight), onPrimaryMetricClick)
             }
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
                 model.validSoc?.let { soc ->
@@ -162,7 +166,8 @@ fun HomeVehicleMeta(model: HomePageModel, modifier: Modifier = Modifier) {
     val mileage = stringResource(Res.string.home_shared_total_mileage)
     val signal = stringResource(Res.string.home_shared_signal)
     val meta = listOfNotNull(mileage + " " + model.totalMileage, model.signal?.let { signal + " " + it }, model.syncedAt)
-    Text(meta.joinToString("  ·  "), modifier = modifier, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+    Text(meta.joinToString("  ·  "), modifier = modifier.fillMaxWidth(), style = COUITheme.textStyles.bodyS,
+        color = COUITheme.colorScheme.labelSecondary, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
 }
 
 data class HomeControlAction(val title: String, val icon: ImageVector, val enabled: Boolean,
@@ -260,4 +265,14 @@ private fun homeSharedNumber(value: Double?): String {
     if (value == null || !value.isFinite()) return "—"
     val rounded = round(value * 10.0) / 10.0
     return if (rounded % 1.0 == 0.0) rounded.toLong().toString() else rounded.toString()
+}
+
+/** Attach a no-op single tap and a current-callback double tap to an artwork box only. */
+@Composable
+internal fun Modifier.homeArtworkDoubleTap(identity: Any?, onDoubleTap: (() -> Unit)?): Modifier {
+    if (onDoubleTap == null) return this
+    val latest = rememberUpdatedState(onDoubleTap)
+    return pointerInput(identity) {
+        detectTapGestures(onDoubleTap = { latest.value?.invoke() })
+    }
 }

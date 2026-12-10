@@ -149,6 +149,51 @@ public class AndroidSystemHostPort(
         }
     }
 
+    /** Read existing permission and channels only; opening a summary never creates a channel. */
+    private fun notificationReadback(): JsonObject {
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        val allowed: Boolean? = runCatching { if (manager == null) null else Notify.allowed(app) }.getOrNull()
+        fun channelAllowed(id: String): Boolean? = try {
+            if (manager == null) null
+            else if (Build.VERSION.SDK_INT < 26) true
+            else {
+                val channel = manager.getNotificationChannel(id)
+                when {
+                    channel == null -> null
+                    channel.importance == android.app.NotificationManager.IMPORTANCE_NONE -> false
+                    Build.VERSION.SDK_INT >= 28 && channel.group != null &&
+                        manager.getNotificationChannelGroup(channel.group)?.isBlocked == true -> false
+                    else -> true
+                }
+            }
+        } catch (_: RuntimeException) { null }
+        fun channelsFor(group: String): List<String> = when (group) {
+            NativeStore.N_SERVICE -> listOf(Notify.CH_SERVICE)
+            NativeStore.N_MESSAGE, NativeStore.N_AUTH -> listOf(Notify.CH_MSG)
+            NativeStore.N_CHARGE_START, NativeStore.N_CHARGE_PROGRESS -> listOf(Notify.CH_CHARGE)
+            NativeStore.N_CHARGE_FULL, NativeStore.N_CHARGE_STOP -> listOf(Notify.CH_CHARGE_EVENT)
+            NativeStore.N_TASK -> listOf(Notify.CH_TASK)
+            NativeStore.N_LOW, NativeStore.N_OFFLINE, NativeStore.N_TIRE -> listOf(Notify.CH_ALERTS)
+            NativeStore.N_CAPTURE -> listOf(Notify.CH_CAPTURE_WAIT, Notify.CH_CAPTURE_DONE)
+            NativeStore.N_ACTION -> listOf(Notify.CH_ACTION)
+            else -> emptyList()
+        }
+        val groups = JSONObject()
+        val channels = JSONObject()
+        NativeStore.notifyGroupIds().forEach { group ->
+            groups.put(group, NativeStore.notifyOn(app, group))
+            val values = channelsFor(group).map(::channelAllowed)
+            val available = when {
+                values.isEmpty() -> null
+                values.any { it == false } -> false
+                values.any { it == null } -> null
+                else -> true
+            }
+            channels.put(group, available ?: JSONObject.NULL)
+        }
+        return json(JSONObject().put("allowed", allowed ?: JSONObject.NULL).put("groups", groups).put("channels", channels))
+    }
+
     override suspend fun read(section: String, identity: SystemHostIdentity, args: JsonObject): JsonObject = withContext(Dispatchers.IO) {
         check(identity)
         val result = when (section) {
@@ -172,15 +217,14 @@ public class AndroidSystemHostPort(
                     .put("heartbeat", app.getSharedPreferences("webnext_keepalive", 0).getLong(Poller.NO_SECRET_HEARTBEAT, 0))
                     .put("lastPoll", NativeStore.lastPoll(app)).put("updatedAt", status.updatedAt)
                     .put("widgetBound", WidgetProviders.anyBound(app))
-                    .put("batteryIgnoring", app.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(app.packageName) == true)
+                    .put("batteryIgnoring", app.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(app.packageName) ?: JSONObject.NULL)
                     .put("exactAlarm", AlarmScheduler.exactAllowed(app))
                     .put("currentVehicles", summary.currentVehicles).put("retainedAccounts", summary.retainedAccounts)
                     .put("retainedVehicles", summary.retainedVehicles).put("queued", summary.queued)
                     .put("runningCount", summary.running).put("retrying", summary.retrying).put("auth", summary.auth)
                     .put("lastSuccess", summary.lastSuccess).put("nextRetry", summary.nextRetry))
             }
-            "notifications" -> json(JSONObject().put("allowed", Notify.allowed(app)).put("groups",
-                JSONObject().also { groups -> NativeStore.notifyGroupIds().forEach { groups.put(it, NativeStore.notifyOn(app, it)) } }))
+            "notifications" -> notificationReadback()
             "notification_history" -> json(JSONObject().put("rows", JSONArray(NotifyLog.readForHistory(app,
                 *repository.state.value.accounts.map { it.token }.toTypedArray()))))
             "widgets" -> synchronized(NativeStore.LOCK) {

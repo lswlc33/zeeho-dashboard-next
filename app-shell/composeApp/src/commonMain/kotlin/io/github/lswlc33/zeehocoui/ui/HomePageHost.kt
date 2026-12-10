@@ -4,7 +4,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.navigation.CouiRoute as AppRoute
@@ -15,11 +22,22 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.icon.extended.Location
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import kotlin.time.Clock
 import org.jetbrains.compose.resources.stringResource
+
+/** Use the selected local range readout only for its captured account, owner, VIN and epochs. */
+internal fun homeRangeKmForHero(readout: BatteryRangeReadout?, identity: AppFeatureIdentity?): Double? {
+    if (identity == null || readout == null || readout.identity != identity || !readout.preferences.valid) return null
+    return readout.remainingKm?.takeIf { it.isFinite() && it >= 0.0 }
+}
 
 /** Shared host wiring; preview values never enter repository state or persistent history. */
 @Composable
@@ -62,10 +80,30 @@ internal fun HomePage(
     val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
     val historyHost = LocalHistoryHostPort.current
     val parkingIdentity = state.historyIdentity()
+    val homeWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val latestHomeState = rememberUpdatedState(state)
+    var heroRangeReadout by remember(parkingIdentity) { mutableStateOf<BatteryRangeReadout?>(null) }
+    LaunchedEffect(repository, historyHost, parkingIdentity, state.updatedAt, homeWindowFocused, primaryMetric, readOnlyPreview) {
+        val capture = parkingIdentity ?: return@LaunchedEffect
+        if (primaryMetric != "range" || readOnlyPreview || !homeWindowFocused || historyHost == null ||
+            !repository.featureIdentityCurrent(capture)) return@LaunchedEffect
+        val updatedAt = state.updatedAt
+        try {
+            val read = historyHost.batteryRange(capture)
+            currentCoroutineContext().ensureActive()
+            val current = repository.state.value
+            if (repository.featureIdentityCurrent(capture) && current.historyIdentity() == capture &&
+                current.updatedAt == updatedAt && latestHomeState.value.historyIdentity() == capture &&
+                latestHomeState.value.updatedAt == updatedAt) {
+                heroRangeReadout = read?.takeIf { it.identity == capture }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Missing or insufficient local range remains unknown. */ }
+    }
     val parkingSession = parkingSessionPolicy(
         mapVisible = !readOnlyPreview && state.mapVisible,
         identityCurrent = parkingIdentity != null && repository.featureIdentityCurrent(parkingIdentity),
-        windowFocused = LocalWindowInfo.current.isWindowFocused,
+        windowFocused = homeWindowFocused,
     )
     val parkingDisplay = parkingSession.display
     val parking = parkingPositionForDisplay(parkingDisplay, home)
@@ -103,7 +141,7 @@ internal fun HomePage(
     val voltage = if (readOnlyPreview) 71.6 else battery?.number("voltage", "bmsVoltage")?.takeIf { it > 0 }
         ?: home?.number("voltage", "bmsVoltage")?.takeIf { it > 0 } ?: display.voltage
     val shownPrimary = if (primaryMetric == "range") {
-        if (readOnlyPreview) 76.0 else home?.number("remainingMileage", "remainingRange", "range")
+        if (readOnlyPreview) null else homeRangeKmForHero(heroRangeReadout, parkingIdentity)
     } else voltage
     val vehicleName = if (readOnlyPreview) stringResource(Res.string.home_dashboard_preview_vehicle)
         else state.vehicle?.name?.ifBlank { null } ?: stringResource(Res.string.ios_no_vehicle)
@@ -116,7 +154,7 @@ internal fun HomePage(
         onlineStatus = display.onlineStatus, chargeState = display.chargeState,
         headLock = display.headLock, seatLock = display.seatLock, soc = display.soc,
         primaryMetricTitle = stringResource(if (primaryMetric == "range") Res.string.home_dashboard_range else Res.string.home_dashboard_voltage),
-        primaryMetricValue = if (readOnlyPreview) "76" else reading(shownPrimary), primaryMetricUnit = if (shownPrimary == null) "" else if (primaryMetric == "range") "km" else "V",
+        primaryMetricValue = reading(shownPrimary), primaryMetricUnit = if (primaryMetric == "range") "km" else if (shownPrimary == null) "" else "V",
         primaryMetricHidden = primaryMetric == "hidden", primaryMetricKnown = shownPrimary != null,
         totalMileage = if (readOnlyPreview) "1,286.4 km" else reading(display.mileageKm, " km"),
         syncedAt = updatedClock?.let { stringResource(Res.string.home_dashboard_synced_at, it) }, signal = home?.text("signalLevel", "signal")?.takeIf { it.isNotBlank() },
@@ -176,19 +214,80 @@ internal fun HomePage(
         onCharging = if (readOnlyPreview) null else ({ chargeRecords = false; chargeSheet = true }),
         onTire = if (readOnlyPreview) null else ({ onOpen(AppRoute.Tire) }),
     )
+    val latestArtActive = rememberUpdatedState(homeWindowFocused && !readOnlyPreview &&
+        parkingIdentity != null && repository.featureIdentityCurrent(parkingIdentity))
+    val latestArtBusy = rememberUpdatedState(busy || selectionTask.busy || controlTask.busy)
+    val latestArtReadOnly = rememberUpdatedState(readOnlyPreview)
+    val haptic = rememberCouiHaptic()
+    val homeArtGestureIdentity = listOf(parkingIdentity, state.accountEpoch, state.vehicleEpoch)
+    val openGaugeFromArt: (() -> Unit)? = if (latestArtActive.value && !latestArtBusy.value && state.vehicle != null) {
+        {
+            val current = repository.state.value
+            if (homeGaugeArtDoubleTapAllowed(
+                    isDoubleTap = true, capturedIdentity = parkingIdentity, currentIdentity = current.historyIdentity(),
+                    active = latestArtActive.value, busy = latestArtBusy.value, currentBusy = current.busy,
+                    demo = couiPreviewMode(current.accountsLoaded, current.accounts.size) == CouiPreviewMode.FirstRun, readOnly = latestArtReadOnly.value,
+                )) {
+                haptic(CouiHapticEffect.Switch)
+                onOpen(AppRoute.Gauge)
+            }
+        }
+    } else null
+    var topBarActionsWidthPx by remember { mutableIntStateOf(0) }
+    var topBarActionsHeightPx by remember { mutableIntStateOf(0) }
+    var topBarActionsLeftPx by remember { mutableIntStateOf(0) }
+    var topBarActionsTopPx by remember { mutableIntStateOf(0) }
+    var topBarLeftPx by remember { mutableIntStateOf(0) }
+    var topBarTopPx by remember { mutableIntStateOf(0) }
+    var topBarActionsMeasured by remember { mutableStateOf(false) }
     HomeSharedPage(
         title = "", modifier = modifier, topBarStyle = CouiTopBarStyle.Small,
-        topBarContainer = { topBar -> Box(Modifier.fillMaxWidth()) {
+        topBarContainer = { topBar -> BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { coordinates ->
+            val origin = coordinates.positionInRoot()
+            topBarLeftPx = origin.x.roundToInt()
+            topBarTopPx = origin.y.roundToInt()
+        }) {
             topBar()
-            if (readOnlyPreview) Box(Modifier.statusBarsPadding().height(56.dp).fillMaxWidth()
-                .padding(start = 22.dp, end = 160.dp).align(Alignment.TopStart), contentAlignment = Alignment.CenterStart) {
-                Text(vehicleName, style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.headlineS, maxLines = 1)
-            } else HomeVehicleSelector(vehicleName, enabled = true,
-                onClick = { vehiclePicker = true },
-                modifier = Modifier.statusBarsPadding().height(56.dp).fillMaxWidth()
-                    .padding(start = 22.dp, end = 160.dp).align(Alignment.TopStart))
+            val density = LocalDensity.current
+            val startInsetPx = with(density) { 22.dp.roundToPx() }
+            val actionGapPx = with(density) { 8.dp.roundToPx() }
+            val availableWidthPx = with(density) { maxWidth.roundToPx() }
+            val actionReservedWidthPx = maxOf(topBarActionsWidthPx,
+                availableWidthPx - (topBarActionsLeftPx - topBarLeftPx))
+            val titleContentWidthPx = if (topBarActionsMeasured) homeVehicleHeaderTitleWidthPx(
+                availableWidthPx = availableWidthPx,
+                windowWidthPx = LocalWindowInfo.current.containerSize.width,
+                actionWidthPx = actionReservedWidthPx,
+                startInsetPx = startInsetPx,
+                actionGapPx = actionGapPx,
+            ) else 0
+            val titleWidth = with(density) { (titleContentWidthPx + startInsetPx).toDp() }
+            val titleHeight = with(density) { topBarActionsHeightPx.toDp() }
+            // Match-parent overlay cannot increase bar height; its title follows the action row's real position.
+            Box(Modifier.matchParentSize()) {
+                if (topBarActionsMeasured && titleContentWidthPx >= with(density) { 24.dp.roundToPx() }) {
+                    val titleModifier = Modifier.offset {
+                        IntOffset(0, (topBarActionsTopPx - topBarTopPx).coerceAtLeast(0))
+                    }.height(titleHeight).widthIn(max = titleWidth).fillMaxWidth().padding(start = 22.dp)
+                    if (readOnlyPreview) Box(titleModifier, contentAlignment = Alignment.CenterStart) {
+                        Text(vehicleName, style = COUITheme.textStyles.headlineS, maxLines = 1,
+                            softWrap = false, overflow = TextOverflow.Ellipsis)
+                    } else HomeVehicleSelector(vehicleName, enabled = true,
+                        onClick = { vehiclePicker = true }, modifier = titleModifier)
+                }
+            }
         } },
-        actions = { actions() }, bottomBar = bottomBar,
+        actions = {
+            Row(Modifier.onSizeChanged { size ->
+                topBarActionsWidthPx = size.width
+                topBarActionsHeightPx = size.height
+            }.onGloballyPositioned { coordinates ->
+                val origin = coordinates.positionInRoot()
+                topBarActionsLeftPx = origin.x.roundToInt()
+                topBarActionsTopPx = origin.y.roundToInt()
+                topBarActionsMeasured = true
+            }, verticalAlignment = Alignment.CenterVertically) { actions() }
+        }, bottomBar = bottomBar,
         refreshing = pulling && !readOnlyPreview, onRefresh = pull.takeUnless { readOnlyPreview },
         overlays = {
             overlays()
@@ -224,7 +323,7 @@ internal fun HomePage(
                 modifier = Modifier.fillMaxWidth().height(220.dp).padding(horizontal = 16.dp))
         } else HomeDashboardSections(dashboard, dashboardActions, mapPreview = parkingPreview, heroArt = {
             io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.VehicleArtwork(
-                state.historyIdentity(), Modifier.fillMaxSize(),
+                parkingIdentity, Modifier.fillMaxSize().homeArtworkDoubleTap(homeArtGestureIdentity, openGaugeFromArt),
             ) { fallback -> HomeOriginalVehicleArtwork(fallback, contentDescription = dashboard.vehicleName) }
         }, platform = HomeDashboardPlatformSlots(afterDuo = {
             if (!readOnlyPreview && !vehicleModel.charging && state.vehicle != null) item(key = "last_charge") {

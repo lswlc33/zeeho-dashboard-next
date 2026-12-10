@@ -1,0 +1,4 @@
+<resources>
+    <string name="bg_status_info">About this status</string>
+    <string name="bg_status_root_active">ROOT supervisor connected and watching</string>
+</resources>

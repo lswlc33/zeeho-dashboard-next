@@ -225,7 +225,7 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                                     Text(mallPrice(detail.product.price), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.primary)
                                 }
                             } }
-                            items(detail.images, key = { it }) { image -> MallImage(image, detail.product.name, session, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), height = null, crop = false) }
+                            items(detail.images, key = { it }) { image -> MallImage(image, detail.product.name, session, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), height = null) }
                         }
                         MallScreen.Cart -> {
                             val rows = session.cart
@@ -344,7 +344,7 @@ private fun mallFailure(reason: String): StringResource = when (reason) {
 
 @Composable
 private fun MallImage(url: String, name: String, session: MallSession, modifier: Modifier = Modifier,
-    height: Dp? = 148.dp, crop: Boolean = true, thumbnail: Boolean = false) {
+    height: Dp? = 148.dp, thumbnail: Boolean = false) {
     var bitmap by remember(session, url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(session, url) {
         bitmap = try { if (url.isBlank()) null else session.image(url) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
@@ -353,17 +353,17 @@ private fun MallImage(url: String, name: String, session: MallSession, modifier:
     val ratio = picture?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }?.takeIf { it > 0.02f }
     val dimensions = if (thumbnail) Modifier else Modifier.fillMaxWidth().then(when { height != null -> Modifier.height(height); ratio != null -> Modifier.aspectRatio(ratio); else -> Modifier.height(240.dp) })
     Box(modifier.then(dimensions).clip(RoundedCornerShape(COUIRoundCorner.Normal.L)).background(COUITheme.colorScheme.backgroundWithCard), contentAlignment = Alignment.Center) {
-        if (picture != null) Image(picture, name, Modifier.fillMaxSize(), contentScale = if (crop) ContentScale.Crop else ContentScale.FillBounds)
+        if (picture != null) Image(picture, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else if (!thumbnail) Text(stringResource(Res.string.media_cmall_image_unavailable), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
     }
 }
 @Composable
 private fun MallProductTile(product: MallProduct, session: MallSession, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
-    Card(modifier.heightIn(min = 244.dp).clickable(enabled = enabled, onClick = onClick)) {
+    Card(modifier.height(244.dp).clickable(enabled = enabled, onClick = onClick)) {
         Column(Modifier.padding(10.dp).fillMaxWidth()) {
             MallImage(product.image, product.name, session)
             Text(product.name, style = COUITheme.textStyles.bodyM, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-            Text(mallPrice(product.price), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(mallPrice(product.price), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

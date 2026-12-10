@@ -90,6 +90,8 @@ class VehicleSettingsPlatformPortTest {
         session.state.value = session.state.value.copy(local = mapOf("ck_mode" to "combo")); runCurrent()
         assertEquals("unsupported", f.port.state.value.local["capability.localPreferences"])
         assertNull(f.port.state.value.local["ck_mode"])
+        assertEquals("independent", f.port.cachedPlatformReadback(identity).local["ck_mode"])
+        assertTrue(f.port.cachedPlatformReadback(identity.copy(vehicleEpoch = identity.vehicleEpoch + 1)).local.isEmpty())
     }
 
     @Test fun mismatchedIdentityCannotAttachAndEpochsDiscardAllPlatformEvidence() = runTest {
