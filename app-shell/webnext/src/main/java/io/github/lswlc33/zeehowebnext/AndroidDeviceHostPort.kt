@@ -477,14 +477,20 @@ private class AndroidDeviceHostSession(
         val speed = try { exchange { MeterDisplayWire.exchange(it, vehicleModel, null) } } catch (cancelled: CancellationException) { throw cancelled } catch (_: IOException) { null }
         val audioVersion = try { exchange { MeterDisplayWire.probeAudio(it, vehicleModel) } } catch (cancelled: CancellationException) { throw cancelled } catch (_: IOException) { null }
         val version = speed?.version() ?: audioVersion ?: throw AppFailure("DEVICE_REQUEST_FAILED")
-        val card = if (speed != null && MeterDisplayWire.supportsCards(version) && !MeterDisplayWire.isAe3Model(vehicleModel))
-            exchange { MeterDisplayWire.exchangeCard(it, vehicleModel, version, MeterDisplayWire.CardRequest('?', 0)) } else null
-        val key = if (MeterDisplayWire.supportsKey(version)) exchange { MeterDisplayWire.exchangeKey(it, vehicleModel, version, null) } else null
+        val card = if (speed != null && MeterDisplayWire.supportsCards(version) && !MeterDisplayWire.isAe3Model(vehicleModel)) {
+            try { exchange { MeterDisplayWire.exchangeCard(it, vehicleModel, version, MeterDisplayWire.CardRequest('?', 0)) } }
+            catch (_: IOException) { null }
+        } else null
+        val key = if (MeterDisplayWire.supportsKey(version)) {
+            try { exchange { MeterDisplayWire.exchangeKey(it, vehicleModel, version, null) } }
+            catch (_: IOException) { null }
+        } else null
+        val confirmedAudio = audioVersion?.takeIf { speed == null || it == version }
         requireCurrent(true)
         publishMeterLink()
         if (revision != state.value.meter.text("revision")) throw AppFailure("STALE_RESULT")
         meter("version" to JsonPrimitive(version), "actualSpeed" to (speed?.actual()?.let(::JsonPrimitive) ?: JsonNull),
-            "audioVersion" to (audioVersion?.let(::JsonPrimitive) ?: JsonNull), "cardCount" to (card?.count()?.let(::JsonPrimitive) ?: JsonNull),
+            "audioVersion" to (confirmedAudio?.let(::JsonPrimitive) ?: JsonNull), "cardCount" to (card?.count()?.let(::JsonPrimitive) ?: JsonNull),
             "opacity" to (card?.opacity()?.let(::JsonPrimitive) ?: JsonNull), "key" to (key?.let { buildJsonObject {
                 put("enabled", it.enabled()); put("single", it.single()); put("twice", it.twice()); put("hold", it.hold()); put("gapMs", it.gapMs()); put("holdMs", it.holdMs())
             } } ?: JsonNull))
@@ -495,7 +501,10 @@ private class AndroidDeviceHostSession(
         val fresh = exchange { MeterDisplayWire.exchange(it, vehicleModel, null) }
         if (fresh.version() != version) throw AppFailure("STALE_RESULT")
         when (command.action) {
-            DeviceHostAction.MeterActualSpeed -> exchange { MeterDisplayWire.exchange(it, vehicleModel, p["enabled"] == "true") }
+            DeviceHostAction.MeterActualSpeed -> {
+                if (!MeterDisplayWire.supportsSpeed(version)) throw AppFailure("DEVICE_REQUEST_FAILED")
+                exchange { MeterDisplayWire.exchange(it, vehicleModel, p["enabled"] == "true") }
+            }
             DeviceHostAction.MeterCardCount -> exchange { MeterDisplayWire.exchangeCard(it, vehicleModel, version, MeterDisplayWire.CardRequest('C', p["count"]?.toIntOrNull() ?: -1)) }
             DeviceHostAction.MeterOpacity -> exchange { MeterDisplayWire.exchangeCard(it, vehicleModel, version, MeterDisplayWire.CardRequest('O', p["opacity"]?.toIntOrNull() ?: -1)) }
             DeviceHostAction.MeterKey -> exchange { MeterDisplayWire.exchangeKey(it, vehicleModel, version, MeterDisplayWire.KeySettings(

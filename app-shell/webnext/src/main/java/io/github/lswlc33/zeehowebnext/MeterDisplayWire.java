@@ -57,7 +57,7 @@ final class MeterDisplayWire {
         return model != null && model.matches("AE3(?:PRO|I(?:PRO)?)?");
     }
 
-    private static final String LEGACY_VERSION = "WS.1.99";
+    static boolean supportsSpeed(String version) { return atLeast(version, 1, 99); }
 
     record Speed(String version, boolean actual) { }
     record Card(int opacity, int count) { }
@@ -161,7 +161,7 @@ final class MeterDisplayWire {
             .matcher(exchangeLine(socket, "ZHSPD1" + action));
         if (!match.matches()) throw new IOException("仪表车型或装机版本不匹配");
         String version = match.group(1);
-        if (!supportsCards(version) && !LEGACY_VERSION.equals(version))
+        if (parseVersion(version) == null)
             throw new IOException("仪表车型或装机版本不匹配");
         boolean actual = "1".equals(match.group(2));
         if (requested != null && actual != requested) throw new IOException("仪表未确认新的表显状态");

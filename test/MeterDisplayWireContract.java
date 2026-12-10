@@ -150,6 +150,10 @@ public final class MeterDisplayWireContract {
             check(!MeterDisplayWire.supportsCards(invalid) && !MeterDisplayWire.supportsKey(invalid)
                 && !MeterDisplayWire.supportsSpeedGesture(invalid) && !MeterDisplayWire.supportsAudio(invalid), label);
         }
+        check(exchange(bytes("\u00ac\u00edZHSPD1?\n"), "AE5I WS.1.98 0\n",
+            s -> MeterDisplayWire.exchange(s, null)).version().equals("WS.1.98"), "Identify WS independently of feature support");
+        check(!MeterDisplayWire.supportsSpeed("WS.1.98") && MeterDisplayWire.supportsSpeed("WS.1.99"),
+            "Speed control version floor");
         check(exchange(bytes("\u00ac\u00edZHSPD1?\n"), "AE5I WS.2.33 0\n",
             s -> MeterDisplayWire.exchange(s, null)).version().equals("WS.2.33"), "WS.2.33 display detected");
         check(exchange(bytes("\u00ac\u00edZHSPD11\n"), "AE5I WS.2.100 1\n",
