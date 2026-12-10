@@ -243,7 +243,8 @@ internal fun CouiAe5iMeterControls(
             val settings = if (MeterDisplayWire.supportsCards(detected.version())) runCatching {
                 exchange { MeterDisplayWire.exchangeCard(it, model, detected.version(), MeterDisplayWire.CardRequest('?', 0)) }
             }.getOrNull() else null
-            val audio = (detected.version() == MeterDisplayWire.AUDIO_VERSION || MeterDisplayWire.supportsKey(detected.version())) &&
+            // 离线音效自 WS.2.02 起可用，WS.2.33 及以后同样可用；AUDIO_VERSION 只作引入版本记录。
+            val audio = MeterDisplayWire.supportsAudio(detected.version()) &&
                 runCatching { exchange { MeterDisplayWire.probeAudio(it, model) == detected.version() } }.getOrDefault(false)
             Triple(detected, settings, audio)
         }

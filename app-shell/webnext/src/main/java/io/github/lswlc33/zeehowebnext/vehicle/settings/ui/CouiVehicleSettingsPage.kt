@@ -361,7 +361,8 @@ fun CouiVehicleSettingsPage(
                         val version = openMeterSocket(context, "", "").use {
                             MeterDisplayWire.exchange(it, null).version()
                         }
-                        if (version == "WS.2.04") openMeterSocket(context, "", "").use {
+                        // 切回原车按键属于动作码 4/5/6 一档能力，自 WS.2.04 起可用，按数字比较而非等值匹配。
+                        if (MeterDisplayWire.atLeast(version, 2, 4)) openMeterSocket(context, "", "").use {
                             MeterDisplayWire.exchangeOemKey(it)
                         }
                     }

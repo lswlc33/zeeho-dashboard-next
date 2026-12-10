@@ -22,6 +22,18 @@ internal data class AndroidDeviceMeterSnapshot(
     val opacity: Int? = null, val audioVersion: String? = null, val key: AndroidDeviceMeterKeyDraft? = null,
 )
 internal data class AndroidDeviceMeterReview(val title: StringResource, val command: DeviceHostCommand, val summary: StringResource)
+
+/**
+ * 仪表固件版本按数字比较：只接受完整的 `WS.<数字>.<数字>`，与 Android 端 MeterDisplayWire.atLeast 同规则。
+ * 缺失或非法版本一律按不支持处理，不抛异常；WS.2.33 之后的版本继承更低版本的能力。
+ */
+internal fun meterVersionAtLeast(version: String?, major: Int, minor: Int): Boolean {
+    val match = version?.let { Regex("WS\\.([0-9]+)\\.([0-9]+)").matchEntire(it) } ?: return false
+    val actualMajor = match.groupValues[1].toIntOrNull() ?: return false
+    val actualMinor = match.groupValues[2].toIntOrNull() ?: return false
+    return actualMajor > major || (actualMajor == major && actualMinor >= minor)
+}
+
 internal fun androidDeviceMeterReadout(raw: JsonObject): AndroidDeviceMeterSnapshot {
     fun int(key: String) = (raw[key] as? JsonPrimitive)?.intOrNull
     val key = raw["key"] as? JsonObject
@@ -97,7 +109,7 @@ internal fun AndroidDeviceMeterControls(onReview: (AndroidDeviceMeterReview) -> 
     key?.let { draft ->
         val actions = buildList {
             addAll(listOf(Res.string.device_parity_meter_key_none, Res.string.device_parity_meter_key_group, Res.string.device_parity_meter_key_mute, Res.string.device_parity_meter_key_quieter))
-            if (snapshot.version == "WS.2.04") addAll(listOf(Res.string.device_parity_meter_key_speed, Res.string.device_parity_meter_key_hello, Res.string.device_parity_meter_key_unlock_seat))
+            if (meterVersionAtLeast(snapshot.version, 2, 4)) addAll(listOf(Res.string.device_parity_meter_key_speed, Res.string.device_parity_meter_key_hello, Res.string.device_parity_meter_key_unlock_seat))
         }.map { stringResource(it) }
         PreferenceCategory(title = stringResource(Res.string.device_parity_meter_key_title))
         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
