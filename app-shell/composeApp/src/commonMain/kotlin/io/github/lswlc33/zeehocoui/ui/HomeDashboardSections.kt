@@ -121,14 +121,18 @@ fun HomeDashboardHero(
         readoutHeight = layout.readoutHeight.dp, contentGap = layout.contentGap.dp, surface = surface) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(stageHeight).clipToBounds()) {
             // Readings and tires never participate in artwork measurement. Both tires overlay its wheel area.
-            Box(Modifier.align(Alignment.Center).height(stageHeight)
+            val compactTires = maxWidth < 300.dp
+            BoxWithConstraints(Modifier.align(Alignment.Center).height(stageHeight)
                 .fillMaxWidth(HomeDashboardLayout.artWidthFraction(maxWidth.value, fontScale)),
                 contentAlignment = Alignment.Center) {
                 heroArt()
+                val tireWidth = (maxWidth / 2 - 4.dp).coerceAtLeast(0.dp)
                 model.frontTire?.let { HomeDashboardTireBubble(it,
-                    Modifier.align(Alignment.BottomStart), actions.onTire, tireBackground) }
+                    Modifier.align(Alignment.BottomStart).widthIn(max = tireWidth)
+                        .offset(y = -(stageHeight * 0.38f)), actions.onTire, tireBackground, compactTires) }
                 model.rearTire?.let { HomeDashboardTireBubble(it,
-                    Modifier.align(Alignment.BottomEnd), actions.onTire, tireBackground) }
+                    Modifier.align(Alignment.BottomEnd).widthIn(max = tireWidth)
+                        .offset(y = -(stageHeight * 0.38f)), actions.onTire, tireBackground, compactTires) }
             }
         }
     }
@@ -279,16 +283,21 @@ private fun HomeDashboardTrailingAddress(address: String) {
 @Composable
 fun HomeDashboardTireBubble(reading: HomeTireReading, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
     background: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(11.dp), COUITheme.colorScheme.container8) },
+    compact: Boolean = false,
 ) {
     val colors = COUITheme.colorScheme
-    Row(background(modifier)
+    Column(background(modifier)
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-        .padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(homeDashboardNumber(reading.pressure, fixedOneDecimal = true), style = COUITheme.textStyles.bodyM,
-            color = if (reading.warning) colors.error else colors.primary)
-        Text("bar", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
-        reading.temperature?.let { Text(homeDashboardNumber(it, 0) + "°", style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary) }
+        .padding(horizontal = if (compact) 4.dp else 9.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(homeDashboardNumber(reading.pressure, fixedOneDecimal = true),
+                style = if (compact) COUITheme.textStyles.bodyS else COUITheme.textStyles.bodyM,
+                color = if (reading.warning) colors.error else colors.primary, maxLines = 1)
+            Text("bar", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, maxLines = 1)
+            if (!compact) reading.temperature?.let { Text(homeDashboardNumber(it, 0) + "°", style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary, maxLines = 1) }
+        }
+        if (compact) reading.temperature?.let { Text(homeDashboardNumber(it, 0) + "°", style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary, maxLines = 1) }
     }
 }
 

@@ -42,7 +42,8 @@ assert.ok(!host.includes('heroRangeReadout = null'), 'Losing window focus must n
 match(host, /val titleHeight = with\(density\) \{ topBarActionsHeightPx\.toDp\(\) \}[\s\S]*height\(titleHeight\)/, 'Title height follows the measured action row');
 match(dashboardModel, /tireReserve = 0f/, 'Tire data reserves no extra Hero height');
 match(sections, /BoxWithConstraints\(Modifier\.fillMaxWidth\(\)\.height\(stageHeight\)\.clipToBounds\(\)\)/, 'Artwork/tire stage is fixed');
-match(sections, /Box\(Modifier\.align\(Alignment\.Center\)\.height\(stageHeight\)[\s\S]*heroArt\(\)[\s\S]*model\.frontTire/, 'Tires overlay the fixed center artwork box');
+match(sections, /BoxWithConstraints\(Modifier\.align\(Alignment\.Center\)\.height\(stageHeight\)[\s\S]*heroArt\(\)[\s\S]*model\.frontTire/, 'Tires overlay the fixed center artwork box');
+match(sections, /widthIn\(max = tireWidth\)/, 'Both pressure overlays fit within separate halves of the artwork');
 match(sections, /model\.frontTire\?\.let[\s\S]*Alignment\.BottomStart[\s\S]*model\.rearTire\?\.let[\s\S]*Alignment\.BottomEnd/, 'Pressure overlays front/rear wheel areas');
 match(components, /HomeVehicleReadouts\(model, Modifier\.align\(Alignment\.Center\)\.height\(readoutHeight\)/, 'Both readouts are centered in the fixed stage');
 match(components, /Column\(Modifier\.align\(Alignment\.CenterStart\)/, 'Battery column is vertically centered');
@@ -54,7 +55,8 @@ match(components, /HomeVehicleMeta\(model\)[\s\S]*maxLines = 1, softWrap = false
 match(components, /detectTapGestures\(onDoubleTap = \{ latest\.value\?\.invoke\(\) \}\)/, 'Artwork listens only for double tap');
 noMatch(components, /detectTapGestures\([^)]*onTap\s*=/, 'Single tap is a no-op');
 match(host, /homeArtGestureIdentity = listOf\(parkingIdentity, state\.accountEpoch, state\.vehicleEpoch\)/, 'Gesture key includes account and vehicle epochs');
-match(host, /VehicleArtwork\(\s*parkingIdentity, Modifier\.fillMaxSize\(\)\.homeArtworkDoubleTap\(homeArtGestureIdentity, openGaugeFromArt\)/, 'Gesture modifier reaches the image/fallback artwork');
+match(host, /VehicleArtwork\(\s*parkingIdentity, Modifier\.fillMaxSize\(\), onDoubleTap = openGaugeFromArt/, 'Guarded callback reaches the native art viewer');
+match(host, /fallback\.homeArtworkDoubleTap\(homeArtGestureIdentity, openGaugeFromArt\)/, 'Fallback artwork retains the same double-tap gesture');
 match(host, /homeGaugeArtDoubleTapAllowed\([\s\S]*currentIdentity = current\.historyIdentity\(\)/, 'Gauge navigation rechecks live identity and busy state');
 match(host, /haptic\(CouiHapticEffect\.Switch\)[\s\S]*onOpen\(AppRoute\.Gauge\)/, 'Valid double tap haptics then routes to Gauge');
 const gauge = between(host, 'val openGaugeFromArt', 'var topBarActionsWidthPx');

@@ -76,11 +76,11 @@ interface MediaHostPort {
     @Composable
     fun HomeWallpaper(modifier: Modifier, content: @Composable () -> Unit) { Box(modifier) { content() } }
     @Composable
-    fun VehicleArtwork(identity: AppFeatureIdentity?, modifier: Modifier, fallback: @Composable (Modifier) -> Unit) { fallback(modifier) }
+    fun VehicleArtwork(identity: AppFeatureIdentity?, modifier: Modifier, onDoubleTap: (() -> Unit)? = null, fallback: @Composable (Modifier) -> Unit) { fallback(modifier) }
     /** Same native renderer as the home hero; settings retain their own shared page and controls. */
     @Composable
     fun VehicleArtworkPreview(identity: AppFeatureIdentity?, modifier: Modifier, fallback: @Composable (Modifier) -> Unit) {
-        VehicleArtwork(identity, modifier, fallback)
+        VehicleArtwork(identity, modifier, fallback = fallback)
     }
     /** Live decoded source surface and touch bridge only; settings/layout remain in common UI. */
     @Composable

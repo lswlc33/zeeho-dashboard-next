@@ -712,7 +712,9 @@ public class AppRepository(
                 mutex.withLock {
                     guard(); currentCoroutineContext().ensureActive()
                     val key = if (id == "analyse") "profile:analyse:" + localMonth else "profile:" + id
-                    mutableState.value = state.value.copy(responses = state.value.responses + (key to reply))
+                    val before = state.value
+                    val accepted = if (!reply.ok && !reply.auth) before.responses[key]?.takeIf { it.ok } ?: reply else reply
+                    mutableState.value = before.copy(responses = before.responses + (key to accepted))
                 }
             } }.joinAll()
         }

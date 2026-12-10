@@ -323,8 +323,9 @@ internal fun HomePage(
                 modifier = Modifier.fillMaxWidth().height(220.dp).padding(horizontal = 16.dp))
         } else HomeDashboardSections(dashboard, dashboardActions, mapPreview = parkingPreview, heroArt = {
             io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.VehicleArtwork(
-                parkingIdentity, Modifier.fillMaxSize().homeArtworkDoubleTap(homeArtGestureIdentity, openGaugeFromArt),
-            ) { fallback -> HomeOriginalVehicleArtwork(fallback, contentDescription = dashboard.vehicleName) }
+                parkingIdentity, Modifier.fillMaxSize(), onDoubleTap = openGaugeFromArt,
+            ) { fallback -> HomeOriginalVehicleArtwork(
+                fallback.homeArtworkDoubleTap(homeArtGestureIdentity, openGaugeFromArt), contentDescription = dashboard.vehicleName) }
         }, platform = HomeDashboardPlatformSlots(afterDuo = {
             if (!readOnlyPreview && !vehicleModel.charging && state.vehicle != null) item(key = "last_charge") {
                 HomeRecentChargeCard(repository, state, onOpenHistory = { chargeRecords = true; chargeSheet = true })

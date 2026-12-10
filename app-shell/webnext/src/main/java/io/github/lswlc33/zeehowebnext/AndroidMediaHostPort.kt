@@ -256,8 +256,8 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }
 
     @Composable
-    override fun VehicleArtwork(identity: AppFeatureIdentity?, modifier: Modifier, fallback: @Composable (Modifier) -> Unit) {
-        RenderArtwork(identity, modifier, hero = true, fallback = fallback)
+    override fun VehicleArtwork(identity: AppFeatureIdentity?, modifier: Modifier, onDoubleTap: (() -> Unit)?, fallback: @Composable (Modifier) -> Unit) {
+        RenderArtwork(identity, modifier, hero = true, onDoubleTap = onDoubleTap, fallback = fallback)
     }
 
     @Composable
@@ -266,7 +266,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }
 
     @Composable
-    private fun RenderArtwork(identity: AppFeatureIdentity?, modifier: Modifier, hero: Boolean,
+    private fun RenderArtwork(identity: AppFeatureIdentity?, modifier: Modifier, hero: Boolean, onDoubleTap: (() -> Unit)? = null,
         fallback: @Composable (Modifier) -> Unit) {
         val state by repository.state.collectAsState()
         val appearance by snapshot.collectAsState()
@@ -285,6 +285,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 contentDescription = style.name, showStatusOverlay = !hero,
                 emptyContent = { fallback(Modifier.fillMaxSize()) },
                 framing = if (hero) VehicleArtFraming.Hero else VehicleArtFraming.Centered,
+                doubleTapIdentity = identity, onDoubleTap = onDoubleTap.takeIf { hero },
                 active = foreground && live)
         }
     }

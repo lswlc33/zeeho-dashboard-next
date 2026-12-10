@@ -25,6 +25,32 @@ class AppFeedbackLoadingTest {
         assertTrue(repo.state.value.responses.getValue("profile:analyse:2026-12").ok)
     }
 
+    @Test fun transientProfileFailureRetainsAcceptedSummaryAndSuccessfulRetryReplacesIt() = runTest {
+        val clock = SyntheticPlatform(); val wire = SyntheticTransport(clock)
+        val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState(false))), clock, wire)
+        var phase = 0
+        wire.handler = { request -> if (request.endpointId == "integral_total") {
+            if (phase == 1) AppReply(code = "TIMEOUT")
+            else wire.reply(request).copy(data = buildJsonObject { put("total", if (phase == 0) 12 else 34) })
+        } else wire.reply(request) }
+        repo.load(); repo.refreshProfile("2026-12")
+        val accepted = repo.state.value.responses.getValue("profile:integral_total")
+        assertTrue(accepted.ok)
+        phase = 1; repo.refreshProfile("2026-12")
+        assertSame(accepted, repo.state.value.responses["profile:integral_total"])
+        phase = 2; repo.refreshProfile("2026-12")
+        assertEquals(JsonPrimitive(34), repo.state.value.responses.getValue("profile:integral_total").obj()["total"])
+    }
+
+    @Test fun firstProfileFailureRemainsUnknownInsteadOfManufacturingSuccess() = runTest {
+        val clock = SyntheticPlatform(); val wire = SyntheticTransport(clock)
+        wire.handler = { request -> if (request.endpointId == "integral_total") AppReply(code = "TIMEOUT") else wire.reply(request) }
+        val repo = AppRepository(SyntheticStore(AppSnapshotCodec.encode(syntheticState(false))), clock, wire)
+        repo.load(); repo.refreshProfile("2026-12")
+        val failed = repo.state.value.responses.getValue("profile:integral_total")
+        assertFalse(failed.ok); assertNull(failed.data)
+    }
+
     @Test fun slowProfileMetricDoesNotDelayOtherCardsOrBlockHome() = runTest {
         val clock = SyntheticPlatform(); val wire = SyntheticTransport(clock)
         val release = CompletableDeferred<Unit>()
