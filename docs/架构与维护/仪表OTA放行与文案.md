@@ -38,17 +38,26 @@
 - 仍然保留一次不可逆确认框（`cmota_confirm_flash`），点按钮先确认再传输；这是对刷写的唯一人工确认，不要因为「默认刷写」而删除。
 - 传输完成后的结果文案仍由 `cmota_done_flash` / `cmota_done_fail` 给出；`cmota_done_push`（未触发刷写）在固定刷写后不可达，保留作防御分支。
 
+## 整包尺寸判定（2026-12-10 起）
+
+- AE4 与 AE5 是同一平台、逻辑一致，不同版本或不同人编译出的整包字节数会有差异，**不再按唯一字节数放行**。
+- `MeterPackVerify.MIN_PACK_BYTES = 80 MiB`：低于此值视为截断、拼接或半包，直接拒绝。
+- `KNOWN_PACK_PROFILES` 改为**互不重叠的区间**：`80 MiB–135 MiB` 覆盖 AE4/AE5 平台整包，`135 MiB+1–143 MiB` 覆盖 AE7 较大档；命中任一区间即通过尺寸判定，真正的完整性由分区表 / 脚本 / payload 结构检查判定。
+- 手机 OTA 与离线整包刷写都只调用 `profileForSize(...) != null`，型号判断走 `MeterOtaPolicy`；AE3 走自己的 `Ae3MeterPackage` 校验，不含 80 MiB 下界。
+- 超出全部区间时错误信息会区分「低于下界（截断/拼接）」与「高于上界（别的平台或未确认的新版本）」。
+
 ## 已知边界
 
-- `MeterPackVerify.KNOWN_PACK_PROFILES` 仍是 AE5i 与 AE7 的整包大小档案；AE4 仪表若使用不同的整包大小，选包自检会按「未建档的新版本」拒绝，需要先补档案再放行刷写。
-- 手机 OTA 按钮仍要求内层包大小等于 `AE5I_PACK_SIZE`（`ae5iPack`），这是包匹配判断，不是车型判断。
-- 真实仪表刷写、AE4 实车 OTA 与整包档案均未验证；本页改动只按源码与离线契约核对。
+- 区间上界（135 / 143 MiB）目前是按两份实测包外推的保守值；出现更大或更小的合法整包时按上面的注释补区间，不要恢复成唯一字节数比较。
+- 真实仪表刷写、AE4 实车 OTA 均未验证；本页改动只按源码与离线契约核对。
 
 ## 回归入口
 
 ```bash
 # 车型放行策略 + 文案与「仅推包」移除的源码约定
 node test/coui-meter-ota-policy-contract.mjs
+# 整包尺寸区间（合成字节数，不需要真实整包）
+node test/coui-meter-pack-profile-contract.mjs
 # OTA 页接线、路由、包校验与协议边界
 node test/coui-detail-presentation-contract.mjs
 # 手机 OTA 本地 TCP 日志边界（固定元数据，不落包内容）
