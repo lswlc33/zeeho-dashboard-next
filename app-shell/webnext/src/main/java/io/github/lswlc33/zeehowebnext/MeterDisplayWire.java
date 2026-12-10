@@ -10,14 +10,44 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 final class MeterDisplayWire {
-    static boolean supportsCards(String version) {
-        return "WS.2.00".equals(version) || "WS.2.01".equals(version) || "WS.2.02".equals(version) || supportsKey(version);
-    }
-    static boolean supportsKey(String version) {
-        return "WS.2.03".equals(version) || supportsSpeedGesture(version);
+    /** 仪表回执里的固件版本号，例如 WS.2.33；次版本允许超过两位（WS.2.100），不被固定宽度卡住。 */
+    private static final Pattern VERSION_PATTERN = Pattern.compile("WS\\.([0-9]+)\\.([0-9]+)");
+    /** 单条回执的缓冲上限，只用于限制内存；真正的帧校验仍是「读完一条回执后连接结束」。 */
+    private static final int MAX_REPLY_LENGTH = 128;
+
+    /**
+     * 解析仪表固件版本为 {主版本, 次版本}。只接受完整的 {@code WS.<数字>.<数字>}；
+     * null、空串、"2.33"、"WS.2"、超出 int 的数字等一律返回 null，绝不抛出异常。
+     */
+    private static int[] parseVersion(String version) {
+        if (version == null) return null;
+        var matcher = VERSION_PATTERN.matcher(version);
+        if (!matcher.matches()) return null;
+        try {
+            return new int[] { Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)) };
+        } catch (NumberFormatException overflow) {
+            return null;
+        }
     }
 
-    static boolean supportsSpeedGesture(String version) { return "WS.2.04".equals(version); }
+    /** 仪表版本是否不低于 major.minor；无法解析的版本按不支持处理。 */
+    static boolean atLeast(String version, int major, int minor) {
+        int[] parsed = parseVersion(version);
+        if (parsed == null) return false;
+        return parsed[0] > major || (parsed[0] == major && parsed[1] >= minor);
+    }
+
+    /** 速度卡自 WS.2.00 起可用，WS.2.33 及以后版本同样可用。 */
+    static boolean supportsCards(String version) { return atLeast(version, 2, 0); }
+
+    /** 自定义键（动作码 0–3）自 WS.2.03 起可用。 */
+    static boolean supportsKey(String version) { return atLeast(version, 2, 3); }
+
+    /** 解速／限速表显等动作码 4/5/6 自 WS.2.04 起可用，WS.2.05–WS.2.33 继承。 */
+    static boolean supportsSpeedGesture(String version) { return atLeast(version, 2, 4); }
+
+    /** 离线音效自 WS.2.02 起可用。 */
+    static boolean supportsAudio(String version) { return atLeast(version, 2, 2); }
 
     static boolean supportsModel(String model) {
         return "AE5I".equals(model) || model != null && model.matches("AE3(?:PRO|I(?:PRO)?)?");
@@ -27,7 +57,7 @@ final class MeterDisplayWire {
         return model != null && model.matches("AE3(?:PRO|I(?:PRO)?)?");
     }
 
-    private static final String LEGACY_VERSION = "WS.1.99";
+    static boolean supportsSpeed(String version) { return atLeast(version, 1, 99); }
 
     record Speed(String version, boolean actual) { }
     record Card(int opacity, int count) { }
@@ -69,10 +99,11 @@ final class MeterDisplayWire {
         if (requested != null && !requested.command().matches(pattern))
             throw new IOException("仪表版本不支持所选动作");
         String prefix = model + " " + version + " KEY ";
-        String reply = exchange(socket, "ZHKEY1" + (requested == null ? "?" : requested.command()), prefix.length() + 13);
-        String value = reply.substring(prefix.length(), reply.length() - 1);
-        if (!reply.startsWith(prefix) || !reply.endsWith("\n") || !value.matches(pattern))
+        String reply = exchangeLine(socket, "ZHKEY1" + (requested == null ? "?" : requested.command()));
+        if (!reply.startsWith(prefix) || !reply.endsWith("\n"))
             throw new IOException("仪表自定义键回执无效");
+        String value = reply.substring(prefix.length(), reply.length() - 1);
+        if (!value.matches(pattern)) throw new IOException("仪表自定义键回执无效");
         try {
             KeySettings stored = new KeySettings(value.charAt(0) == '1', value.charAt(1) - '0',
                 value.charAt(2) - '0', value.charAt(3) - '0',
@@ -84,12 +115,19 @@ final class MeterDisplayWire {
         }
     }
 
+    /** 原车按键回执不绑固定版本：AE5I WS.2.04 / WS.2.33 / WS.2.100 都合法。 */
+    private static final Pattern OEM_KEY_REPLY = Pattern.compile("AE5I WS\\.[0-9]+\\.[0-9]+ KEY OEM\\n");
+
     static void exchangeOemKey(Socket socket) throws IOException {
-        String reply = exchange(socket, "ZHKEY1O", 21);
-        if (!reply.matches("AE5I WS\\.2\\.04 KEY OEM\\n")) throw new IOException("仪表未确认切回原车按键");
+        if (!OEM_KEY_REPLY.matcher(exchangeLine(socket, "ZHKEY1O")).matches())
+            throw new IOException("仪表未确认切回原车按键");
     }
 
-    private static String exchange(Socket socket, String command, int responseLength) throws IOException {
+    /**
+     * 发送一条命令，读取一条以 \n 结束的回执。回执长度按内容判定，不再按版本号宽度预设，
+     * 因此 WS.2.100 这类更长的版本号不会被截断；读完回执仍要求连接结束，保持原有帧校验强度。
+     */
+    private static String exchangeLine(Socket socket, String command) throws IOException {
         socket.setSoTimeout(2500);
         byte[] ascii = (command + '\n').getBytes(StandardCharsets.US_ASCII);
         byte[] request = new byte[ascii.length + 2];
@@ -98,14 +136,18 @@ final class MeterDisplayWire {
         System.arraycopy(ascii, 0, request, 2, ascii.length);
         socket.getOutputStream().write(request);
         InputStream input = socket.getInputStream();
-        byte[] reply = new byte[responseLength];
-        for (int index = 0; index < reply.length; index++) {
+        byte[] reply = new byte[MAX_REPLY_LENGTH];
+        int length = 0;
+        while (true) {
             int value = input.read();
             if (value < 0 || value > 127) throw new IOException("仪表回执不完整");
-            reply[index] = (byte) value;
+            if (value == '\n') break;
+            if (length == reply.length) throw new IOException("仪表回执长度无效");
+            reply[length++] = (byte) value;
         }
+        reply[length++] = (byte) '\n';
         if (input.read() != -1) throw new IOException("仪表回执长度无效");
-        return new String(reply, StandardCharsets.US_ASCII);
+        return new String(reply, 0, length, StandardCharsets.US_ASCII);
     }
 
     static Speed exchange(Socket socket, Boolean requested) throws IOException {
@@ -115,13 +157,13 @@ final class MeterDisplayWire {
     static Speed exchange(Socket socket, String model, Boolean requested) throws IOException {
         if (!supportsModel(model)) throw new IOException("Unsupported instrument model");
         char action = requested == null ? '?' : requested ? '1' : '0';
-        String reply = exchange(socket, "ZHSPD1" + action, (model + " WS.2.00 0\n").length());
-        if (!reply.matches(Pattern.quote(model) + " WS\\.\\d+\\.\\d+ [01]\\n"))
+        var match = Pattern.compile(Pattern.quote(model) + " (WS\\.[0-9]+\\.[0-9]+) ([01])\\n")
+            .matcher(exchangeLine(socket, "ZHSPD1" + action));
+        if (!match.matches()) throw new IOException("仪表车型或装机版本不匹配");
+        String version = match.group(1);
+        if (parseVersion(version) == null)
             throw new IOException("仪表车型或装机版本不匹配");
-        String version = reply.substring(model.length() + 1, model.length() + 8);
-        if (!supportsCards(version) && !LEGACY_VERSION.equals(version))
-            throw new IOException("仪表车型或装机版本不匹配");
-        boolean actual = reply.equals(model + " " + version + " 1\n");
+        boolean actual = "1".equals(match.group(2));
         if (requested != null && actual != requested) throw new IOException("仪表未确认新的表显状态");
         return new Speed(version, actual);
     }
@@ -134,7 +176,7 @@ final class MeterDisplayWire {
         if (!supportsModel(model)) throw new IOException("Unsupported instrument model");
         if (!supportsCards(version)) throw new IOException("仪表版本不支持速度卡设置");
         String prefix = model + " " + version + " CARD ";
-        String reply = exchange(socket, "ZHCAR1" + requested.command(), prefix.length() + 6);
+        String reply = exchangeLine(socket, "ZHCAR1" + requested.command());
         if (!reply.startsWith(prefix) || !reply.substring(prefix.length()).matches("[0-9]{3} [12]\\n"))
             throw new IOException("仪表速度卡回执无效");
         int opacity = Integer.parseInt(reply.substring(prefix.length(), prefix.length() + 3));

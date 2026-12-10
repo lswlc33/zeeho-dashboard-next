@@ -118,6 +118,72 @@ public final class MeterDisplayWireContract {
                 s -> MeterDisplayWire.exchangeKey(s, "WS.2.03", null));
             throw new AssertionError("Speed gesture accepted on WS.2.03");
         } catch (IOException expected) { }
+        // 2026-12-10：能力门控从等值匹配改成按版本号大小比较，WS.2.33 及以后继承 WS.2.00/2.03/2.04 的能力。
+        for (String newer : new String[] {"WS.2.33", "WS.2.34", "WS.2.100"}) {
+            check(MeterDisplayWire.supportsCards(newer), newer + " supports speed cards");
+            check(MeterDisplayWire.supportsKey(newer), newer + " supports custom keys");
+            check(MeterDisplayWire.supportsSpeedGesture(newer), newer + " supports speed display gestures");
+            check(MeterDisplayWire.supportsAudio(newer), newer + " supports offline audio");
+        }
+        for (String introduced : new String[] {"WS.2.00", "WS.2.01", "WS.2.02", "WS.2.03", "WS.2.04", "WS.2.05", "WS.2.32"}) {
+            check(MeterDisplayWire.supportsCards(introduced), introduced + " keeps speed cards");
+            check(MeterDisplayWire.supportsAudio(introduced) == MeterDisplayWire.atLeast(introduced, 2, 2), introduced + " audio threshold");
+            check(MeterDisplayWire.supportsKey(introduced) == MeterDisplayWire.atLeast(introduced, 2, 3), introduced + " key threshold");
+            check(MeterDisplayWire.supportsSpeedGesture(introduced) == MeterDisplayWire.atLeast(introduced, 2, 4), introduced + " gesture threshold");
+        }
+        check(MeterDisplayWire.supportsCards("WS.2.99"), "Late minor version keeps speed cards");
+        check(MeterDisplayWire.supportsKey("WS.2.03") && !MeterDisplayWire.supportsSpeedGesture("WS.2.03"),
+            "WS.2.03 has custom keys without speed display gestures");
+        check(!MeterDisplayWire.supportsKey("WS.2.02") && !MeterDisplayWire.supportsSpeedGesture("WS.2.02") && MeterDisplayWire.supportsAudio("WS.2.02"),
+            "WS.2.02 has offline audio only");
+        check(!MeterDisplayWire.supportsCards("WS.1.99") && !MeterDisplayWire.supportsKey("WS.1.99")
+            && !MeterDisplayWire.supportsSpeedGesture("WS.1.99") && !MeterDisplayWire.supportsAudio("WS.1.99"),
+            "Legacy version keeps its separate display allowance");
+        check(MeterDisplayWire.atLeast("WS.3.00", 2, 100) && !MeterDisplayWire.atLeast("WS.2.99", 2, 100),
+            "Major version dominates the minor version");
+        check(MeterDisplayWire.atLeast(MeterDisplayWire.AUDIO_VERSION, 2, 2), "Offline audio introduction version");
+        for (String invalid : new String[] {null, "", "WS.2", "2.33", "WS.2.", "WS.x.yy", "ws.2.33", " WS.2.33", "WS.2.33 ", "WS.2.33\n",
+            "AE5I WS.2.33", "WS.99999999999999999999.1"}) {
+            String label = "Version must stay unsupported and silent: " + invalid;
+            check(!MeterDisplayWire.atLeast(invalid, 2, 0), label);
+            check(!MeterDisplayWire.atLeast(invalid, 0, 0), label);
+            check(!MeterDisplayWire.supportsCards(invalid) && !MeterDisplayWire.supportsKey(invalid)
+                && !MeterDisplayWire.supportsSpeedGesture(invalid) && !MeterDisplayWire.supportsAudio(invalid), label);
+        }
+        check(exchange(bytes("\u00ac\u00edZHSPD1?\n"), "AE5I WS.1.98 0\n",
+            s -> MeterDisplayWire.exchange(s, null)).version().equals("WS.1.98"), "Identify WS independently of feature support");
+        check(!MeterDisplayWire.supportsSpeed("WS.1.98") && MeterDisplayWire.supportsSpeed("WS.1.99"),
+            "Speed control version floor");
+        check(exchange(bytes("\u00ac\u00edZHSPD1?\n"), "AE5I WS.2.33 0\n",
+            s -> MeterDisplayWire.exchange(s, null)).version().equals("WS.2.33"), "WS.2.33 display detected");
+        check(exchange(bytes("\u00ac\u00edZHSPD11\n"), "AE5I WS.2.100 1\n",
+            s -> MeterDisplayWire.exchange(s, true)).actual(), "Three-digit minor version detected");
+        check(exchange(bytes("\u00ac\u00edZHCAR1O045\n"), "AE5I WS.2.33 CARD 045 1\n",
+            s -> MeterDisplayWire.exchangeCard(s, "WS.2.33", new MeterDisplayWire.CardRequest('O', 45))).opacity() == 45,
+            "WS.2.33 speed card");
+        var newerGestures = new MeterDisplayWire.KeySettings(true, 4, 5, 6, 350, 800);
+        check(exchange(bytes("\u00ac\u00edZHKEY1145603500800\n"), "AE5I WS.2.33 KEY 145603500800\n",
+            s -> MeterDisplayWire.exchangeKey(s, "WS.2.33", newerGestures)).equals(newerGestures), "WS.2.33 gesture actions 4-6");
+        var wideMinorGestures = new MeterDisplayWire.KeySettings(true, 5, 6, 4, 350, 800);
+        check(exchange(bytes("\u00ac\u00edZHKEY1156403500800\n"), "AE5I WS.2.100 KEY 156403500800\n",
+            s -> MeterDisplayWire.exchangeKey(s, "WS.2.100", wideMinorGestures)).equals(wideMinorGestures),
+            "WS.2.100 gesture actions");
+        check(exchange(bytes("\u00ac\u00edZHKEY1O\n"), "AE5I WS.2.33 KEY OEM\n", s -> {
+            MeterDisplayWire.exchangeOemKey(s); return true;
+        }), "Return button ownership to OEM on WS.2.33");
+        check(exchange(bytes("\u00ac\u00edZHKEY1O\n"), "AE5I WS.2.100 KEY OEM\n", s -> {
+            MeterDisplayWire.exchangeOemKey(s); return true;
+        }), "Return button ownership to OEM on WS.2.100");
+        try {
+            exchange(bytes("\u00ac\u00edZHKEY1O\n"), "AE5I WS.2.33 KEY 112303500800\n", s -> {
+                MeterDisplayWire.exchangeOemKey(s); return true;
+            });
+            throw new AssertionError("Stored key reply accepted as OEM confirmation");
+        } catch (IOException expected) { }
+        try {
+            exchange(bytes("\u00ac\u00edZHSPD1?\n"), "AE3 WS.2.33 0\n", s -> MeterDisplayWire.exchange(s, "AE5I", null));
+            throw new AssertionError("Wrong display model accepted on WS.2.33");
+        } catch (IOException expected) { }
         String battery = "AE5I WS.2.08 BATTERY ";
         byte[] readBattery = httpRequest("battery/read", new byte[0]);
         String setting = MeterDisplayWire.batterySetting(72, 120);

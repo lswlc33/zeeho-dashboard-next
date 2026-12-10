@@ -92,7 +92,10 @@ test('real list rows and hardware capability forms retain conditional controls',
   const external = pages['AndroidDeviceExternalForms.kt'];
   for (const token of ['snapshot.devices.any', 'PasswordVisualTransformation()', 'showPasswordToggle = true', 'take(12)', 'device_parity_cext_forget_body', 'family.supportsConnection']) assert.ok(external.includes(token), token);
   const meter = pages['AndroidDeviceMeterControls.kt'];
-  for (const token of ['snapshot.actualSpeed?.let', 'snapshot.audioVersion != null', 'key?.let', 'valueRange = 150f..700f', 'valueRange = 400f..4000f', '"WS.2.04"']) assert.ok(meter.includes(token), token);
+  for (const token of ['snapshot.actualSpeed?.let', 'if (ws || snapshot.audioVersion != null)', 'if (ws && key == null)', 'enabled = cardReady', 'index < 4 || advanced', 'key?.let', 'valueRange = 150f..700f', 'valueRange = 400f..4000f', 'meterVersionAtLeast(snapshot.version, 2, 4)']) assert.ok(meter.includes(token), token);
+  // 2026-12-10：固件能力门控按版本号大小比较，共享页不得再用等值匹配。
+  assert.match(meter, /internal fun meterVersionAtLeast\(version: String\?, major: Int, minor: Int\): Boolean/);
+  assert.doesNotMatch(meter, /== "WS\.2\./, '仪表版本能力门控必须按数字比较');
   assert.match(pages['AndroidDeviceConnectionPages.kt'], /deviceHostSnapshot\(\)/);
   assert.match(pages['AndroidDeviceOtaPages.kt'], /owned && \(ae3 \|\| model == "AE5I"\)/);
 });

@@ -31,6 +31,8 @@ import io.github.lswlc33.zeehowebnext.CouiWallpaperManualRoute.WifiRouteCompatib
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.DropdownEntry
+import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
@@ -243,7 +245,8 @@ internal fun CouiAe5iMeterControls(
             val settings = if (MeterDisplayWire.supportsCards(detected.version())) runCatching {
                 exchange { MeterDisplayWire.exchangeCard(it, model, detected.version(), MeterDisplayWire.CardRequest('?', 0)) }
             }.getOrNull() else null
-            val audio = (detected.version() == MeterDisplayWire.AUDIO_VERSION || MeterDisplayWire.supportsKey(detected.version())) &&
+            // 离线音效自 WS.2.02 起可用，WS.2.33 及以后同样可用；AUDIO_VERSION 只作引入版本记录。
+            val audio = MeterDisplayWire.supportsAudio(detected.version()) &&
                 runCatching { exchange { MeterDisplayWire.probeAudio(it, model) == detected.version() } }.getOrDefault(false)
             Triple(detected, settings, audio)
         }
@@ -262,6 +265,9 @@ internal fun CouiAe5iMeterControls(
         }
     }
 
+    val ws = MeterDisplayWire.atLeast(speed?.version(), 0, 0)
+    val cardReady = enabled && !busy && card != null
+    val audioReady = enabled && !busy && audioVersion != null
     PreferenceCategory(title = stringResource(if (audioOnly) R.string.ae5i_audio_send else R.string.ae5i_instrument))
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         CardListGroup {
@@ -276,7 +282,7 @@ internal fun CouiAe5iMeterControls(
             if (!audioOnly) speed?.let { detected -> item {
                 val title = if (detected.actual()) R.string.ae5i_restore_speed else R.string.ae5i_actual_speed
                 BasicComponent(title = stringResource(title),
-                    enabled = enabled && !busy,
+                    enabled = enabled && !busy && MeterDisplayWire.supportsSpeed(detected.version()),
                     onClick = { pending = title to suspend {
                         val reply = withContext(Dispatchers.IO) {
                             val checked = exchange { MeterDisplayWire.exchange(it, model, null) }
@@ -288,24 +294,31 @@ internal fun CouiAe5iMeterControls(
                         speed = reply
                     } })
             } }
-            if (!audioOnly) card?.let { current ->
+            if (!audioOnly && ws) {
+                val current = card
                 item {
-                    val title = if (current.count() == 1) R.string.ae5i_two_cards else R.string.ae5i_one_card
-                    BasicComponent(title = stringResource(title), enabled = enabled && !busy,
-                        onClick = { setCard(title, 'C', if (current.count() == 1) 2 else 1) })
+                    val title = if (current?.count() == 1) R.string.ae5i_two_cards else R.string.ae5i_one_card
+                    BasicComponent(title = stringResource(title), enabled = cardReady,
+                        onClick = { setCard(title, 'C', if (current?.count() == 1) 2 else 1) })
                 }
                 item { SliderPreference(title = stringResource(R.string.ae5i_opacity), value = opacity.toFloat(),
-                    onValueChange = { opacity = it.roundToInt() }, valueRange = 0f..100f, valueText = "$opacity%", enabled = enabled && !busy) }
+                    onValueChange = { opacity = it.roundToInt() }, valueRange = 0f..100f, valueText = if (current != null) "$opacity%" else "", enabled = cardReady) }
                 item { BasicComponent(title = stringResource(R.string.ae5i_apply_opacity),
-                    enabled = enabled && !busy && opacity != current.opacity(), onClick = { setCard(R.string.ae5i_apply_opacity, 'O', opacity) }) }
+                    enabled = cardReady && opacity != current?.opacity(), onClick = { setCard(R.string.ae5i_apply_opacity, 'O', opacity) }) }
             }
-            if (audioVersion != null) {
+            if (ws || audioVersion != null) {
                 item { SliderPreference(title = stringResource(R.string.ae5i_slot), value = slot.toFloat(),
-                    onValueChange = { slot = it.roundToInt() }, valueRange = 1f..5f, valueText = "000$slot", enabled = enabled && !busy) }
-                item { BasicComponent(title = stringResource(R.string.ae5i_choose_audio), enabled = enabled && !busy,
+                    onValueChange = { slot = it.roundToInt() }, valueRange = 1f..5f, valueText = "000$slot", enabled = audioReady) }
+                item { BasicComponent(title = stringResource(R.string.ae5i_choose_audio), enabled = audioReady,
                     onClick = { picker.launch("audio/mpeg") }) }
             }
         }
+    }
+    if (ws) PreferenceCategory(title = stringResource(R.string.meter_key_title))
+    if (ws && draftKey == null) Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        CardListGroup { item {
+            BasicComponent(title = stringResource(R.string.meter_key_enable), enabled = false)
+        } }
     }
     draftKey?.let { draft ->
         val editable = enabled && !busy
@@ -313,24 +326,25 @@ internal fun CouiAe5iMeterControls(
                      hold: Int = draft.hold(), gapMs: Int = draft.gapMs(), holdMs: Int = draft.holdMs()) {
             draftKey = MeterDisplayWire.KeySettings(active, single, twice, hold, gapMs, holdMs)
         }
-        val actions = buildList {
-            addAll(listOf(R.string.meter_key_none, R.string.meter_key_group, R.string.meter_key_mute, R.string.meter_key_quieter))
-            if (MeterDisplayWire.supportsSpeedGesture(speed?.version())) {
-                addAll(listOf(R.string.meter_key_speed, R.string.meter_key_hello, R.string.meter_key_unlock_seat))
-            }
-        }.map { stringResource(it) }
-        PreferenceCategory(title = stringResource(R.string.meter_key_title))
+        val actions = listOf(R.string.meter_key_none, R.string.meter_key_group, R.string.meter_key_mute,
+            R.string.meter_key_quieter, R.string.meter_key_speed, R.string.meter_key_hello, R.string.meter_key_unlock_seat)
+            .map { stringResource(it) }
+        val advanced = MeterDisplayWire.supportsSpeedGesture(speed?.version())
+        fun choices(selected: Int, onSelect: (Int) -> Unit) = DropdownEntry(actions.mapIndexed { index, label ->
+            DropdownItem(text = label, selected = index == selected, enabled = index < 4 || advanced,
+                onClick = { onSelect(index) })
+        })
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {
                 item { SwitchPreference(title = stringResource(R.string.meter_key_enable),
                     checked = draft.enabled(),
                     enabled = editable, onCheckedChange = { setDraft(active = it) }) }
-                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_single), items = actions,
-                    selectedIndex = draft.single(), enabled = editable, onSelectedIndexChange = { setDraft(single = it) }) }
-                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_double), items = actions,
-                    selectedIndex = draft.twice(), enabled = editable, onSelectedIndexChange = { setDraft(twice = it) }) }
-                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_long), items = actions,
-                    selectedIndex = draft.hold(), enabled = editable, onSelectedIndexChange = { setDraft(hold = it) }) }
+                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_single), enabled = editable,
+                    entry = choices(draft.single()) { setDraft(single = it) }) }
+                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_double), enabled = editable,
+                    entry = choices(draft.twice()) { setDraft(twice = it) }) }
+                item { OverlayDropdownPreference(title = stringResource(R.string.meter_key_long), enabled = editable,
+                    entry = choices(draft.hold()) { setDraft(hold = it) }) }
                 item { SliderPreference(title = stringResource(R.string.meter_key_gap), value = draft.gapMs().toFloat(),
                     valueRange = 150f..700f, valueText = "${draft.gapMs()} ms", enabled = editable,
                     onValueChange = { setDraft(gapMs = it.roundToInt()) }) }
