@@ -25,6 +25,8 @@ assert.match(load, /readIosProfileSocialAvatar/);
 assert.match(load, /iosProfileSocialAvatarDimensionsAllowed\(codec.imageInfo.width, codec.imageInfo.height\)/);
 assert.match(load, /Codec.makeFromData[\s\S]*Image.makeFromEncoded\(bytes\).toComposeImageBitmap\(\)/);
 assert.match(load, /finally \{ bytes.fill\(0\) \}/);
+assert.doesNotMatch(load, /(?:Data\.makeFromBytes\(bytes\)|Codec\.makeFromData\(data\))\.use/);
+assert.ok(load.includes('finally { codec.close() }') && load.includes('finally { data.close() }'), 'Native Skia resources close explicitly');
 assert.match(load, /catch \(cancelled: CancellationException\) \{\s*throw cancelled/);
 const avatar = shared.slice(shared.indexOf('private fun ProfileSocialAvatar(state:'), shared.indexOf('private fun ProfileSocialAccountCard'));
 assert.match(avatar, /var bitmap by remember\(identity, url\)/);

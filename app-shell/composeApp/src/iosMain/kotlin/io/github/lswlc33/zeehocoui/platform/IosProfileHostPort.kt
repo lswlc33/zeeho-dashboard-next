@@ -87,12 +87,14 @@ public class IosProfileHostPort(
                     val decoded = withContext(Dispatchers.Default) {
                         currentCoroutineContext().ensureActive()
                         if (!current()) throw CancellationException("PROFILE_AVATAR_STALE")
-                        Data.makeFromBytes(bytes).use { data ->
-                            Codec.makeFromData(data).use { codec ->
+                        val data = Data.makeFromBytes(bytes)
+                        try {
+                            val codec = Codec.makeFromData(data)
+                            try {
                                 if (!iosProfileSocialAvatarDimensionsAllowed(codec.imageInfo.width, codec.imageInfo.height)) return@withContext null
                                 Image.makeFromEncoded(bytes).toComposeImageBitmap()
-                            }
-                        }
+                            } finally { codec.close() }
+                        } finally { data.close() }
                     }
                     currentCoroutineContext().ensureActive()
                     decoded.takeIf { current() }
