@@ -1,0 +1,8 @@
+<resources>
+    <string name="feedback_system_status_reading">正在读取当前后台状态…</string>
+    <string name="feedback_system_status_waiting_focus">应用获得焦点后读取状态。</string>
+    <string name="feedback_system_status_unreadable">应用无法读取此系统设置</string>
+    <string name="feedback_system_status_schedule_read_error">Android 无法读取已排程的后台监控任务。</string>
+    <string name="feedback_system_status_root_read_error">无法读取守护状态</string>
+    <string name="feedback_system_status_root_read_error_detail">当前无法读取 ROOT 授权、已验证连接和监视策略；状态读取成功后再显示。</string>
+</resources>

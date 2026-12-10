@@ -55,7 +55,7 @@ assert.match(host,/delegate\.commit\(transactionId, nextSnapshot\)/);
 assert.match(host,/previewDelegate\.isInitialized/);
 assert.match(host,/"widget_preview" -> readWidgetPreview/);
 for(const [name,source] of pages) assert.doesNotMatch(source,/feedback\.draft\(|feedback\.unavailable\(\)/,name+' still contains a draft action');
-assert.match(pages.find(([n])=>n==='AndroidSystemFeaturePages.kt')[1],/prepareFeatureWrite\(identity, "msg_read_all"\)/);
+  assert.match(pages.find(([n])=>n==='AndroidSystemFeaturePages.kt')[1],/prepareFeatureWrite\(captured, "msg_read_all"\)/);
 assert.match(pages.find(([n])=>n==='AndroidSystemFeaturePages.kt')[1],/confirmFeatureWrite\(confirmed\.id\)/);
 assert.match(pages.find(([n])=>n==='AndroidSystemFeatureData.kt')[1],/state\.mapVisible/);
 

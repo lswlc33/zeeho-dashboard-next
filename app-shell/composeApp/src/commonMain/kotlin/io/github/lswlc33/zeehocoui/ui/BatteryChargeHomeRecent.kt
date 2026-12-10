@@ -23,6 +23,8 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
@@ -42,22 +44,26 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
     LaunchedEffect(repository, host, identity, state.updatedAt, focused) {
         val capture = identity ?: return@LaunchedEffect
         if (!focused || host == null || !repository.featureIdentityCurrent(capture)) return@LaunchedEffect
+        val updatedAt = state.updatedAt
         try {
             val read = host.batteryRange(capture)
-            if (repository.featureIdentityCurrent(capture) && currentState.value.historyIdentity() == capture)
-                range = read?.takeIf { it.identity == capture }
+            currentCoroutineContext().ensureActive()
+            if (repository.featureIdentityCurrent(capture) && currentState.value.historyIdentity() == capture &&
+                currentState.value.updatedAt == updatedAt && read?.identity == capture) range = read
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (repository.featureIdentityCurrent(capture)) range = null }
+        catch (_: Exception) { /* Keep the successful same-identity range while this read is unavailable. */ }
     }
     LaunchedEffect(repository, host, identity, state.updatedAt, focused, expanded) {
         val capture = identity ?: return@LaunchedEffect
         if (!expanded || !focused || host == null || !repository.featureIdentityCurrent(capture)) return@LaunchedEffect
+        val updatedAt = state.updatedAt
         loading = true; failed = false
         try {
             val read = host.read(HistoryReadRequest(capture, includeAnalysis = true))
-            if (repository.featureIdentityCurrent(capture) && currentState.value.historyIdentity() == capture) {
-                detail = read?.takeIf { it.identity == capture }
-                failed = read == null || read.error
+            currentCoroutineContext().ensureActive()
+            if (repository.featureIdentityCurrent(capture) && currentState.value.historyIdentity() == capture && currentState.value.updatedAt == updatedAt) {
+                if (read != null && read.identity == capture && !read.error) detail = read
+                failed = read == null || read.error || read.identity != capture
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { if (repository.featureIdentityCurrent(capture)) failed = true }
@@ -85,6 +91,7 @@ internal fun HomeRecentChargeCard(repository: AppRepository, state: AppState, on
                         (row["pts"] as? JsonArray)?.size?.let { it >= 2 } == true && from != null && to != null && to > from && to <= now
                     }
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (loading) CircularProgressIndicator()
                     if (last == null) Text(stringResource(when {
                         loading -> Res.string.bsh_loading
                         failed -> Res.string.bsh_read_error

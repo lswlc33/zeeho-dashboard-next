@@ -134,6 +134,21 @@ public class AndroidSystemHostPort(
     private fun JsonObject.number(key: String) = text(key).toIntOrNull() ?: 0
     private fun safe(text: String) = CouiLogReader.safeText(app, text, repository.state.value.accounts.map { it.token })
 
+    private data class MonitorScheduleRead(val scheduled: Boolean?, val failed: Boolean)
+
+    private fun monitorScheduleRead(): MonitorScheduleRead {
+        val scheduler = app.getSystemService(android.app.job.JobScheduler::class.java)
+            ?: return MonitorScheduleRead(null, true)
+        return try {
+            MonitorScheduleRead(
+                scheduler.allPendingJobs.any { it.service?.className == MonitorJobService::class.java.name },
+                false,
+            )
+        } catch (_: Exception) {
+            MonitorScheduleRead(null, true)
+        }
+    }
+
     override suspend fun read(section: String, identity: SystemHostIdentity, args: JsonObject): JsonObject = withContext(Dispatchers.IO) {
         check(identity)
         val result = when (section) {
@@ -141,15 +156,19 @@ public class AndroidSystemHostPort(
                 val status = NativeStore.status(app)
                 val overlay = BackgroundProtection.snapshot(app)
                 val summary = MonitorSummary.read(app)
+                val schedule = monitorScheduleRead()
+                val rootStatus = runCatching { JSONObject(RootSupervisor.status(app)) }.getOrElse { JSONObject() }
+                val rootReadError = !rootStatus.has("rootGranted") || !rootStatus.has("running") || !rootStatus.has("active")
                 json(JSONObject().put("background", NativeStore.backgroundEnabled(app))
                     .put("running", MonitorService.isRunning()).put("foreground", MonitorService.isForeground())
                     .put("configured", NativeStore.monitorConfigured(app))
                     .put("notificationsAllowed", Notify.allowed(app))
                     .put("serviceNotificationsAllowed", Notify.allowed(app, Notify.CH_SERVICE))
                     .put("observedAt", System.currentTimeMillis())
-                    .put("scheduled", MonitorScheduler.isScheduled(app)).put("overlay", overlay.enabled)
+                    .put("scheduled", schedule.scheduled ?: JSONObject.NULL).put("scheduleReadError", schedule.failed)
+                    .put("overlay", overlay.enabled)
                     .put("overlayGranted", overlay.granted).put("overlayAttached", overlay.attached)
-                    .put("overlayState", overlay.state).put("root", JSONObject(RootSupervisor.status(app)))
+                    .put("overlayState", overlay.state).put("root", rootStatus).put("rootReadError", rootReadError)
                     .put("heartbeat", app.getSharedPreferences("webnext_keepalive", 0).getLong(Poller.NO_SECRET_HEARTBEAT, 0))
                     .put("lastPoll", NativeStore.lastPoll(app)).put("updatedAt", status.updatedAt)
                     .put("widgetBound", WidgetProviders.anyBound(app))

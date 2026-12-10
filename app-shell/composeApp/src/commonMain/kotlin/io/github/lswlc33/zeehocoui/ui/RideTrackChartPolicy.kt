@@ -110,6 +110,82 @@ internal fun androidRideChartProbeAt(
 internal fun androidRideChartValueAt(rows: List<AndroidRidePoint>, timeMs: Long): Double? =
     androidRideChartProbeAt(rows, timeMs)?.value
 
+internal data class AndroidRideChartSelectionTrack(
+    val rows: List<AndroidRidePoint>,
+    val minimum: Double,
+    val maximum: Double,
+    val rangeFloor: Double = 1.0,
+    val maxGapMs: Long = ANDROID_RIDE_CHART_MAX_GAP_MS,
+    val linear: Boolean = false,
+)
+
+/** Linear preview for the existing straight-segment telemetry chart. */
+internal fun androidRideChartLinearProbeAt(
+    rows: List<AndroidRidePoint>, timeMs: Long, maxGapMs: Long = ANDROID_RIDE_CHART_MAX_GAP_MS,
+): AndroidRideChartProbe? {
+    val exactIndex = rows.binarySearchBy(timeMs) { it.timeMs }
+    if (exactIndex >= 0) {
+        val value = rows[exactIndex].value?.takeIf { it.isFinite() } ?: return null
+        return AndroidRideChartProbe(value, interpolated = false)
+    }
+    val rightIndex = -exactIndex - 1
+    val left = rows.getOrNull(rightIndex - 1) ?: return null
+    val right = rows.getOrNull(rightIndex) ?: return null
+    val leftValue = left.value?.takeIf { it.isFinite() } ?: return null
+    val rightValue = right.value?.takeIf { it.isFinite() } ?: return null
+    val span = right.timeMs - left.timeMs
+    if (span !in 1..maxGapMs || right.gapBefore) return null
+    val fraction = (timeMs - left.timeMs).toDouble() / span
+    return AndroidRideChartProbe(leftValue + (rightValue - leftValue) * fraction, interpolated = true)
+}
+
+/** Select only where a bounded real or interpolated trace is drawn; blank space clears the cursor. */
+internal fun androidRideChartSelectionTimeAt(
+    xFraction: Double,
+    yFraction: Double,
+    from: Long,
+    to: Long,
+    tracks: List<AndroidRideChartSelectionTrack>,
+    hitToleranceFraction: Double = 0.14,
+    verticalPaddingFraction: Double = 8.0 / 180.0,
+): Long? {
+    if (from > to || !xFraction.isFinite() || !yFraction.isFinite() || yFraction !in 0.0..1.0 ||
+        !hitToleranceFraction.isFinite() || hitToleranceFraction < 0.0) return null
+    val time = from + ((to - from).toDouble() * xFraction.coerceIn(0.0, 1.0)).toLong()
+    val padding = verticalPaddingFraction.coerceIn(0.0, 0.49)
+    return time.takeIf {
+        tracks.any { track ->
+            val probe = if (track.linear) androidRideChartLinearProbeAt(track.rows, time, track.maxGapMs)
+                else androidRideChartProbeAt(track.rows, time, track.maxGapMs)
+            val value = probe?.value ?: return@any false
+            val range = if (track.rangeFloor > 0.0) (track.maximum - track.minimum).coerceAtLeast(track.rangeFloor)
+                else (track.maximum - track.minimum).takeIf { it > 0.0 } ?: 1.0
+            val fraction = ((value - track.minimum) / range).coerceIn(0.0, 1.0)
+            val expectedY = padding + (1.0 - 2.0 * padding) * (1.0 - fraction)
+            kotlin.math.abs(yFraction - expectedY) <= hitToleranceFraction
+        }
+    }
+}
+
+internal fun androidRideMonthBarIndexAt(xFraction: Double, count: Int): Int? {
+    if (count <= 0 || !xFraction.isFinite() || xFraction !in 0.0..1.0) return null
+    return (xFraction.coerceAtMost(0.999999999) * count).toInt().coerceIn(0, count - 1)
+}
+
+internal fun androidRideMonthBarHitIndexAt(
+    xFraction: Double, yFraction: Double, values: List<Pair<String, Double?>>, top: Double,
+    barWidthFraction: Double = 0.74, minimumBarHeightFraction: Double = 2.0 / 140.0,
+): Int? {
+    if (values.isEmpty() || !top.isFinite() || top <= 0.0 || !yFraction.isFinite() || yFraction !in 0.0..1.0 ||
+        !barWidthFraction.isFinite() || barWidthFraction !in 0.0..1.0) return null
+    val index = androidRideMonthBarIndexAt(xFraction, values.size) ?: return null
+    val slot = xFraction * values.size - index
+    if (kotlin.math.abs(slot - 0.5) > barWidthFraction / 2.0) return null
+    val value = values[index].second?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
+    val height = if (value == 0.0) minimumBarHeightFraction else (value / top).coerceIn(minimumBarHeightFraction, 1.0)
+    return index.takeIf { yFraction >= 1.0 - height }
+}
+
 internal fun androidRideChartEdgeSamples(rows: List<AndroidRidePoint>, trip: LongRange): List<AndroidRidePoint> {
     if (trip.last < trip.first) return emptyList()
     val bounded = rows.filter { it.timeMs >= trip.first - ANDROID_RIDE_CHART_BOUNDARY_MS &&

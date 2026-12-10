@@ -53,7 +53,7 @@ fun BatteryHistorySections(
 ) {
     key(state.identity) {
         Column(modifier) {
-            if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            if (state.loading) CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
             if (state.readOnly) BatteryNotice(stringResource(Res.string.bsh_demo))
             if (state.error) BatteryNotice(stringResource(Res.string.bsh_read_error))
             BatteryHealthSection(state.analysis, localAnalysisAvailable = state.localAnalysisAvailable)
@@ -137,7 +137,7 @@ fun BatteryHistorySection(analysis: BatteryAnalysis, range: String, loading: Boo
         }
         val points = remember(analysis, metric) { analysis.historyPoints(metric) }
         if (!loading && points.none { it.value != null }) Text(stringResource(Res.string.bsh_no_history), style = COUITheme.textStyles.bodyS)
-        else BatteryHistoryChart(points, selected.unit, metric == "soc", formatTime, stringResource(selected.title),
+        BatteryHistoryChart(points, selected.unit, metric == "soc", formatTime, stringResource(selected.title),
             connectSamples = localAnalysisAvailable)
         val summary = analysis.historySummary
         if (summary != null && (summary.batteryNumber("sampleCount") ?: 0.0) > 0.0) {

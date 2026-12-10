@@ -20,20 +20,34 @@ import kotlinx.coroutines.CancellationException
 internal fun AppState.profileIdentity() = AppFeatureIdentity(currentAccountId, selectedVehicleAccountId,
     selectedVin, accountEpoch, vehicleEpoch)
 
+internal data class ProfileAvatarPolicy(val shouldDisplay: Boolean, val shouldRequest: Boolean)
+
+internal fun profileAvatarPolicy(
+    hasImage: Boolean,
+    focused: Boolean,
+    identityCurrent: Boolean,
+    url: String,
+): ProfileAvatarPolicy = ProfileAvatarPolicy(
+    shouldDisplay = hasImage && identityCurrent,
+    shouldRequest = !hasImage && focused && identityCurrent && url.isNotBlank(),
+)
+
 /** The URL was projected from the verified own profile. Reuse the existing bounded media decoder. */
 @Composable
 internal fun ProfileRemoteAvatar(identity: AppFeatureIdentity, hasAccount: Boolean, url: String, modifier: Modifier = Modifier) {
     val repository = LocalProfileHostPort.current.repository
     val media = LocalMediaHostPort.current
     val focused = LocalWindowInfo.current.isWindowFocused
-    val active = rememberUpdatedState(focused && hasAccount && repository?.featureIdentityCurrent(identity) == true)
+    val identityCurrent = rememberUpdatedState(hasAccount && repository?.featureIdentityCurrent(identity) == true)
+    val requestActive = rememberUpdatedState(focused && identityCurrent.value)
     val client = remember(media) { media.createResourceClient() }
     var image by remember(identity, url) { mutableStateOf<ImageBitmap?>(null) }
+    val policy = profileAvatarPolicy(image != null, focused, identityCurrent.value, url)
     DisposableEffect(client) { onDispose { client?.close() } }
     LaunchedEffect(identity, url, focused, client) {
-        image = null
-        if (!active.value || client == null || url.isBlank()) return@LaunchedEffect
-        fun current() = active.value && repository?.featureIdentityCurrent(identity) == true
+        val requestPolicy = profileAvatarPolicy(image != null, focused, identityCurrent.value, url)
+        if (!requestPolicy.shouldRequest || client == null) return@LaunchedEffect
+        fun current() = requestActive.value && repository?.featureIdentityCurrent(identity) == true
         try {
             val cloud = AndroidMediaPublicCloud(client, ::current)
             val safe = cloud.authorize(url) ?: return@LaunchedEffect
@@ -46,7 +60,7 @@ internal fun ProfileRemoteAvatar(identity: AppFeatureIdentity, hasAccount: Boole
         catch (_: Exception) { if (current()) image = null }
     }
     Box(modifier.clip(CircleShape)) {
-        val bitmap = image.takeIf { active.value }
+        val bitmap = image.takeIf { policy.shouldDisplay }
         if (bitmap == null) ProfileAvatarPlaceholder(Modifier.fillMaxSize())
         else Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }

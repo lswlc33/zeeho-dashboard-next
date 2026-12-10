@@ -19,7 +19,8 @@ internal data class CouiAccount(val id: String, val token: String = "fixture-tok
 internal data class CouiVehicle(val vin: String, val ownerAccountId: String)
 internal data class CouiState(val account: CouiAccount? = null, val vehicle: CouiVehicle? = null,
     val accounts: List<CouiAccount> = emptyList(), val vehicles: List<CouiVehicle> = emptyList(),
-    val accountEpoch: Long = 1, val vehicleEpoch: Long = 1, val updatedAt: Long = 0, val demo: Boolean = false) {
+    val accountEpoch: Long = 1, val vehicleEpoch: Long = 1, val updatedAt: Long = 0, val demo: Boolean = false,
+    val dischargeTrips: List<CouiDischargeTrip> = emptyList()) {
     val currentAccountId get() = account?.id.orEmpty()
     val selectedVin get() = vehicle?.vin.orEmpty()
 }
@@ -29,8 +30,18 @@ internal object CouiAccountNamePolicy {
 internal data class ChargeSession(val id: String, val ended: Boolean = true, val truncated: Boolean = false,
     val points: List<JSONObject> = listOf(JSONObject().put("t", 1).put("soc", 30)))
 internal data class ChargeLedger(val sessions: List<ChargeSession> = emptyList())
+internal data class CouiDischargeTrip(val startAt: Long = 0, val endAt: Long = 0)
+internal data class CouiRangePreferences(val mode: String = "default")
+internal object CouiRangeStore {
+    fun read(c: Context, captured: NativeStore.Session) = CouiRangePreferences()
+}
+internal object CouiDynamicRideHistory {
+    suspend fun load(c: Context, state: CouiState, captured: NativeStore.Session, now: Long,
+        call: suspend (String, Map<String, String>, () -> Boolean) -> Any): List<CouiDischargeTrip> = emptyList()
+}
 internal object NativeStore {
     data class Session(val accountId: String = "account-a", val vehicleAccountId: String = "owner-a",
+        val vehicleUid: String = "fixture-user", val vehicleToken: String = "fixture-token",
         val vin: String = "fixture-vin", val epoch: Long = 1, val vehicleEpoch: Long = 1) {
         fun vehicleReady() = accountId.isNotBlank() && vehicleAccountId.isNotBlank() && vin.isNotBlank()
     }
@@ -38,6 +49,8 @@ internal object NativeStore {
     @Volatile var snapshotHook: (() -> Unit)? = null
     fun snapshot(c: Context): Session { snapshotHook?.invoke(); return current }
     fun receiptState(s: Session) = if (s == current) 1 else -1
+    fun sameVehicle(c: Context, s: Session) = current.vehicleAccountId == s.vehicleAccountId &&
+        current.vehicleUid == s.vehicleUid && current.vehicleToken == s.vehicleToken && current.vin == s.vin
     fun withVehicle(c: Context, s: Session, action: () -> Unit): Boolean {
         if (receiptState(s) != 1) return false
         action(); return true
@@ -45,8 +58,8 @@ internal object NativeStore {
 }
 internal object CouiNativeFeed {
     var calls = 0
-    suspend fun apply(c: Context, state: CouiState, captured: NativeStore.Session) {
-        if (NativeStore.receiptState(captured) == 1) calls++
+    suspend fun apply(c: Context, state: CouiState, captured: NativeStore.Session, trips: List<CouiDischargeTrip> = state.dischargeTrips) {
+        if (NativeStore.receiptState(captured) == 1 && NativeStore.sameVehicle(c, captured)) calls++
     }
 }
 internal object PanelStore {
@@ -67,6 +80,7 @@ internal object CouiAccountRetention { fun vehicleKey(c: Context, vin: String): 
 internal object ShellBridge { fun refreshNativeBatteryDisplay(c: Context) = Unit }
 internal fun historyNumber(v: Any?) = (v as? Number)?.toDouble()
 internal fun readChargeLedger(c: Context) = ChargeLedger(listOf(ChargeSession("one"), ChargeSession("two")))
+internal suspend fun call(id: String, values: Map<String, String>, vin: String?, current: () -> Boolean): Any = Unit
 internal const val couiBatteryAlgorithmSource = "true"
 
 private fun latchAwait(latch: CountDownLatch, label: String) = check(latch.await(5, TimeUnit.SECONDS)) { label }

@@ -49,7 +49,7 @@ fun MediaHomeWallpaperHost(
         Box(modifier.fillMaxSize()) {
             if (active) Box(Modifier.matchParentSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                .background(COUITheme.colorScheme.background)) {
+                .background(COUITheme.colorScheme.backgroundWithCard)) {
                 Image(requireNotNull(image), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             content()
@@ -73,7 +73,7 @@ internal fun Modifier.mediaHomeSurfaceBackground(
             mixColor = Color.Transparent, blendColor = Color.Transparent),
     ) else Modifier
     // Resolve translucent dark-theme tints before replacing their opacity.
-    val surface = defaultColor.compositeOver(COUITheme.colorScheme.background)
+    val surface = defaultColor.compositeOver(COUITheme.colorScheme.backgroundWithCard)
     return clip(shape).then(material).background(surface.copy(alpha = alpha), shape)
 }
 

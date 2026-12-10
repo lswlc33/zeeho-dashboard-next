@@ -2,15 +2,15 @@ package io.github.lswlc33.zeehocoui.profile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -35,7 +35,6 @@ import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import kotlinx.serialization.json.*
-import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
 
 // Pure social projection. Keep requests, mutation and platform image loaders outside this file.
@@ -59,6 +58,9 @@ internal data class ProfileSocialSnapshot(
     val nextPage: Int = 2,
     val nextCursor: String = "",
     val moreFailed: Boolean = false,
+    val requestFailed: Boolean = false,
+    val failedPage: Int? = null,
+    val failedCursor: String = "",
 )
 
 internal data class ProfileSocialPageRequest(val page: Int, val cursor: String = "")
@@ -66,12 +68,20 @@ internal data class ProfileSocialPageRequest(val page: Int, val cursor: String =
 internal fun isProfileSocialKind(kind: String): Boolean =
     kind in setOf("signin", "green", "posts", "likes", "fans", "follows")
 
+internal fun profileSocialRequestAllowed(focused: Boolean, sheetActive: Boolean, identityCurrent: Boolean): Boolean =
+    focused && sheetActive && identityCurrent
+
+internal fun profileSocialSheetMaxHeight(windowHeight: Dp): Dp = windowHeight * 0.75f
+
 /** Only successful replies in the current repository snapshot may enter the presentation. */
 internal fun profileSocialFromResponses(
     state: AppState,
     kind: String,
     loading: Boolean = false,
     requestFailed: Boolean = false,
+    requestAuthRequired: Boolean = false,
+    failedPage: Int? = null,
+    failedCursor: String = "",
 ): ProfileSocialSnapshot {
     val account = state.account ?: return ProfileSocialSnapshot()
     fun source(id: String): JsonElement? {
@@ -114,12 +124,16 @@ internal fun profileSocialFromResponses(
             if (initialReply == null) return ProfileSocialSnapshot(
                 hasAccount = true,
                 feedState = when {
+                    requestAuthRequired -> ProfileSocialFeedState.AuthenticationRequired
                     loading -> ProfileSocialFeedState.Loading
                     requestFailed -> ProfileSocialFeedState.Error
                     else -> ProfileSocialFeedState.Unknown
                 },
+                requestFailed = requestFailed,
+                failedPage = failedPage,
+                failedCursor = failedCursor,
             )
-            if (initialReply.auth) return ProfileSocialSnapshot(hasAccount = true, feedState = ProfileSocialFeedState.AuthenticationRequired)
+            if (requestAuthRequired || initialReply.auth) return ProfileSocialSnapshot(hasAccount = true, feedState = ProfileSocialFeedState.AuthenticationRequired)
             if (!initialReply.ok) return ProfileSocialSnapshot(hasAccount = true, feedState = ProfileSocialFeedState.Error)
             val data = profileSocialPayload(initialReply.data, account.userid)
                 ?: return ProfileSocialSnapshot(hasAccount = true, feedState = ProfileSocialFeedState.Error)
@@ -141,7 +155,11 @@ internal fun profileSocialFromResponses(
             var moreFailed = false
             while (canLoadMore && page < 10000) {
                 val nextPage = page + 1
-                val next = state.responses[profileSocialResponseKey(state, kind, nextPage)] ?: break
+                val next = state.responses[profileSocialResponseKey(state, kind, nextPage)]
+                if (next == null) {
+                    moreFailed = failedPage == nextPage
+                    break
+                }
                 if (next.auth || !next.ok) {
                     moreFailed = true
                     break
@@ -156,6 +174,10 @@ internal fun profileSocialFromResponses(
                 page = nextPage
                 cursor = profileSocialCursor(pageRows)
                 canLoadMore = profileSocialHasMore(kind, pageRows, cursor)
+                if (failedPage == page) {
+                    moreFailed = true
+                    break
+                }
             }
             ProfileSocialSnapshot(
                 hasAccount = true,
@@ -163,9 +185,12 @@ internal fun profileSocialFromResponses(
                 rows = rows,
                 feedState = if (rows.isEmpty()) ProfileSocialFeedState.Empty else ProfileSocialFeedState.Content,
                 canLoadMore = canLoadMore,
-                nextPage = page + 1,
-                nextCursor = cursor,
-                moreFailed = moreFailed,
+                nextPage = failedPage?.takeIf { it > 1 } ?: page + 1,
+                nextCursor = failedPage?.takeIf { it > 1 }?.let { failedCursor } ?: cursor,
+                moreFailed = moreFailed || failedPage == page || failedPage == page + 1,
+                requestFailed = failedPage == 1,
+                failedPage = failedPage,
+                failedCursor = failedCursor,
             )
         }
     }
@@ -289,8 +314,13 @@ public fun SharedProfileSocialSheet(
     kind: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissStarted: (() -> Unit)? = null,
     loading: Boolean = false,
+    loadingPage: Int? = null,
     requestFailed: Boolean = false,
+    failedPage: Int? = null,
+    failedCursor: String = "",
+    requestAuthRequired: Boolean = false,
     onRetry: (() -> Unit)? = null,
     onLoadMore: ((Int, String) -> Unit)? = null,
 ) {
@@ -298,8 +328,8 @@ public fun SharedProfileSocialSheet(
         state.accountEpoch, state.vehicleEpoch, kind)
     key(identity) {
         var shown by remember { mutableStateOf(true) }
-        val snapshot = remember(state, kind, loading, requestFailed) {
-            profileSocialFromResponses(state, kind, loading, requestFailed)
+        val snapshot = remember(state, kind, loading, requestFailed, requestAuthRequired, failedPage, failedCursor) {
+            profileSocialFromResponses(state, kind, loading, requestFailed, requestAuthRequired, failedPage, failedCursor)
         }
         val feed = kind in setOf("posts", "likes", "fans", "follows")
         val title = when (kind) {
@@ -323,14 +353,18 @@ public fun SharedProfileSocialSheet(
             !snapshot.available -> stringResource(Res.string.profile_social_missing)
             else -> stringResource(Res.string.profile_social_readonly)
         }
+        val windowHeightPx = LocalWindowInfo.current.containerSize.height
+        val sheetModifier = modifier.then(
+            if (windowHeightPx > 0) Modifier.heightIn(max = with(LocalDensity.current) {
+                profileSocialSheetMaxHeight(windowHeightPx.toDp())
+            }) else Modifier,
+        )
         CouiBottomSheet(
             show = shown,
-            onDismiss = { shown = false },
-            modifier = modifier,
+            onDismiss = { shown = false; onDismissStarted?.invoke() },
+            modifier = sheetModifier,
             title = stringResource(title),
             subtitle = subtitle,
-            heightFraction = if (feed) 0.85f else null,
-            scrollContent = !feed,
             onDismissFinished = onDismiss,
         ) {
             when {
@@ -338,7 +372,7 @@ public fun SharedProfileSocialSheet(
                     Modifier.fillMaxWidth().padding(20.dp), style = COUITheme.textStyles.bodyM)
                 kind == "signin" -> ProfileSigninSection(snapshot)
                 kind == "green" -> ProfileGreenSection(snapshot)
-                else -> ProfileSocialFeed(state, kind, snapshot, loading, onRetry, onLoadMore)
+                else -> ProfileSocialFeed(state, kind, snapshot, loading, loadingPage, onRetry, onLoadMore)
             }
         }
     }
@@ -346,7 +380,7 @@ public fun SharedProfileSocialSheet(
 
 @Composable
 private fun ProfileSigninSection(snapshot: ProfileSocialSnapshot) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 560.dp).padding(bottom = 16.dp),
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {
@@ -472,7 +506,7 @@ private fun ProfileSigninLegend(status: Int?, label: String) {
 
 @Composable
 private fun ProfileGreenSection(snapshot: ProfileSocialSnapshot) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(horizontal = 12.dp).padding(bottom = 16.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
@@ -501,69 +535,75 @@ private fun ProfileSocialFeed(
     kind: String,
     snapshot: ProfileSocialSnapshot,
     loading: Boolean,
+    loadingPage: Int?,
     onRetry: (() -> Unit)?,
     onLoadMore: ((Int, String) -> Unit)?,
 ) {
     val rows = snapshot.rows
-    val listState = rememberLazyListState()
-    val loadingMore = loading && rows.isNotEmpty()
-    val requestMore by rememberUpdatedState(onLoadMore)
-    LaunchedEffect(listState, rows.size, snapshot.canLoadMore, loadingMore) {
-        if (snapshot.canLoadMore && !loadingMore && requestMore != null) {
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                .first { it >= (rows.size - 3).coerceAtLeast(0) }
-            requestMore?.invoke(snapshot.nextPage, snapshot.nextCursor)
-        }
-    }
-    LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+    val loadingFirst = loading && loadingPage == 1 && rows.isNotEmpty()
+    val loadingMore = loading && loadingPage != null && loadingPage > 1 && rows.isNotEmpty()
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         when (snapshot.feedState) {
-            ProfileSocialFeedState.Unknown -> item(key = "unknown") {
+            ProfileSocialFeedState.Unknown -> {
                 ProfileSocialHint(stringResource(Res.string.profile_social_missing))
                 if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
             }
-            ProfileSocialFeedState.Loading -> item(key = "loading") {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            ProfileSocialFeedState.Loading -> {
+                Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(24.dp))
+                }
                 ProfileSocialHint(stringResource(Res.string.profile_social_loading))
             }
-            ProfileSocialFeedState.AuthenticationRequired -> item(key = "auth") {
+            ProfileSocialFeedState.AuthenticationRequired ->
                 ProfileSocialHint(stringResource(Res.string.profile_social_auth_required))
-            }
-            ProfileSocialFeedState.Error -> item(key = "error") {
+            ProfileSocialFeedState.Error -> {
                 ProfileSocialHint(stringResource(Res.string.profile_social_error))
                 if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
             }
-            ProfileSocialFeedState.Empty -> item(key = "empty") {
+            ProfileSocialFeedState.Empty -> {
                 ProfileSocialHint(stringResource(Res.string.profile_social_no_data))
                 if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
             }
             ProfileSocialFeedState.Content -> {
-                if (kind == "likes") item(key = "account") { ProfileSocialAccountCard(state) }
-                itemsIndexed(rows, key = { index, row ->
-                    val id = row.text("tuuid", "uuid", "postId", "articleId", "fansId", "followerId", "id")
-                    if (id.isBlank() || id == "—") "social_row:$index" else "social_row:$id"
-                }) { index, row ->
+                if (loadingFirst) ProfileSocialLoading(stringResource(Res.string.profile_social_loading))
+                if (snapshot.requestFailed) {
+                    ProfileSocialHint(stringResource(Res.string.feedback_profile_social_request_failed))
+                    if (onRetry != null) BasicComponent(title = stringResource(Res.string.profile_social_retry), onClick = onRetry)
+                }
+                if (kind == "likes") ProfileSocialAccountCard(state)
+                rows.forEachIndexed { index, row ->
                     ProfileSocialFeedRow(index, rows.size) {
                         if (kind == "posts" || kind == "likes") ProfileSocialPostRow(row, kind == "posts")
                         else ProfileSocialPersonRow(row)
                     }
                 }
-                if (loadingMore) item(key = "loading_more") {
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                    ProfileSocialHint(stringResource(Res.string.profile_social_loading_more))
-                }
-                if (snapshot.moreFailed && !loadingMore) item(key = "more_error") {
-                    ProfileSocialHint(stringResource(Res.string.profile_social_more_error))
-                    if (onLoadMore != null) BasicComponent(
-                        title = stringResource(Res.string.profile_social_retry),
+                when {
+                    loadingMore -> ProfileSocialLoading(stringResource(Res.string.profile_social_loading_more))
+                    snapshot.moreFailed -> {
+                        ProfileSocialHint(stringResource(Res.string.profile_social_more_error))
+                        if (onLoadMore != null) BasicComponent(
+                            title = stringResource(Res.string.profile_social_retry),
+                            onClick = { onLoadMore(snapshot.nextPage, snapshot.nextCursor) },
+                        )
+                    }
+                    snapshot.canLoadMore && onLoadMore != null -> BasicComponent(
+                        title = stringResource(Res.string.feedback_profile_load_more),
                         onClick = { onLoadMore(snapshot.nextPage, snapshot.nextCursor) },
                     )
                 }
-                item(key = "unavailable") {
-                    ProfileSocialHint(stringResource(if (kind == "posts" || kind == "likes")
-                        Res.string.profile_social_posts_unavailable else Res.string.profile_social_people_unavailable))
-                }
+                ProfileSocialHint(stringResource(if (kind == "posts" || kind == "likes")
+                    Res.string.profile_social_posts_unavailable else Res.string.profile_social_people_unavailable))
             }
         }
+    }
+}
+
+@Composable
+private fun ProfileSocialLoading(label: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        CircularProgressIndicator(Modifier.size(24.dp))
+        ProfileSocialHint(label)
     }
 }
 

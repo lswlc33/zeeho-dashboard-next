@@ -482,9 +482,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
             LaunchedEffect(focusedSession, permissionResult) {
                 if (!focusedSession) {
                     locateJob?.cancel(); locateJob = null
-                    phone = null; camera = null; locating = false; locateError = null; manualCamera = false
-                    cameraPositionInitialized = false
-                    if (identityCurrent()) latestRequest.value.onLocation?.invoke(HistoryMapLocationState())
+                    locating = false
                 } else if (isCurrent()) {
                     when (permissionResult) {
                         true -> { permissionResult = null; locateJob = scope.launch { locateOnce() } }
@@ -575,12 +573,13 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
             } else Modifier
             Box(modifier.onSizeChanged { size = it }.clipToBounds().then(gestures)) {
                 val view = camera
-                if (view != null && isCurrent()) {
-                    CouiRideTrackBasemap(view, size, isCurrent, Modifier.matchParentSize(), satellite = request.satellite, interactive = request.interactive)
-                    HistoryTrackRouteLayer(track, view, size, colors.primary, colors.labelSecondary, isCurrent, Modifier.matchParentSize())
+                if (view != null && identityCurrent()) {
+                    CouiRideTrackBasemap(view, size, isCurrent, Modifier.matchParentSize(), satellite = request.satellite,
+                        interactive = request.interactive, requestsActive = focusedSession)
+                    HistoryTrackRouteLayer(track, view, size, colors.primary, colors.labelSecondary, identityCurrent, Modifier.matchParentSize())
                     // Moving markers never rebuild the route's prepared speed segments or shaders.
                     Canvas(Modifier.matchParentSize()) {
-                        if (!isCurrent()) return@Canvas
+                        if (!identityCurrent()) return@Canvas
                         val scale = view.scale
                         fun point(x: Double, y: Double) = Offset((size.width / 2 + (x - view.x) * scale).toFloat(), (size.height / 2 + (y - view.y) * scale).toFloat())
                         if (request.interactive && track.samples.isEmpty() && request.mode != HistoryMapMode.Me) car?.let {

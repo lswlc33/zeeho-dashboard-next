@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalWindowInfo
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
+import io.github.lswlc33.zeehoshared.BatteryAnalysis
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.home.HomeChargingModel
 import kotlinx.coroutines.CancellationException
@@ -12,6 +14,46 @@ import kotlinx.coroutines.ensureActive
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
 
+/** A successful local analysis belongs to one account/vehicle frame and source observation time. */
+internal data class BatteryMeasuredSnapshot(val identity: AppFeatureIdentity, val updatedAt: Long, val readout: HistoryHostReadout)
+
+/** Reject late or report-only results. Focus is deliberately absent: it controls work, never displayed facts. */
+internal fun batteryMeasuredSnapshot(
+    previous: BatteryMeasuredSnapshot?, identity: AppFeatureIdentity, updatedAt: Long, readout: HistoryHostReadout?,
+): BatteryMeasuredSnapshot? = when {
+    readout != null && readout.identity == identity && readout.localAnalysisAvailable &&
+        (!readout.error || readout.analysis.capacityAh != null || readout.analysis.healthPercent != null) ->
+        BatteryMeasuredSnapshot(identity, updatedAt, readout)
+    else -> previous?.takeIf { it.identity == identity }
+}
+
+/** Same local calculator and identity/time capture as battery detail; never derives health from live SOC/SOH. */
+@Composable
+internal fun rememberBatteryHealthAnalysis(repository: AppRepository?, state: AppState): BatteryAnalysis {
+    val identity = state.historyIdentity()
+    val host = LocalHistoryHostPort.current
+    val focused = LocalWindowInfo.current.isWindowFocused
+    val latestState = rememberUpdatedState(state)
+    var snapshot by remember(repository, host, identity) { mutableStateOf<BatteryMeasuredSnapshot?>(null) }
+    LaunchedEffect(repository, host, identity, state.updatedAt, focused) {
+        val capture = identity ?: return@LaunchedEffect
+        val activeRepository = repository ?: return@LaunchedEffect
+        if (!focused || host == null || !activeRepository.featureIdentityCurrent(capture)) return@LaunchedEffect
+        val updatedAt = state.updatedAt
+        val current = {
+            activeRepository.featureIdentityCurrent(capture) && latestState.value.historyIdentity() == capture &&
+                latestState.value.updatedAt == updatedAt
+        }
+        try {
+            val read = host.read(HistoryReadRequest(capture, includeAnalysis = true))
+            currentCoroutineContext().ensureActive()
+            if (current()) snapshot = batteryMeasuredSnapshot(snapshot, capture, updatedAt, read)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Preserve the last successful reading for this identity and its original time. */ }
+    }
+    return snapshot?.takeIf { it.identity == identity }?.readout?.analysis ?: BatteryAnalysis()
+}
+
 /** Home and the current-charge sheet use native chargeWatt/Amp semantics, without rescaling host live data. */
 @Composable
 internal fun rememberBatteryChargeHomeModel(repository: AppRepository, state: AppState): HomeChargingModel {
@@ -19,7 +61,7 @@ internal fun rememberBatteryChargeHomeModel(repository: AppRepository, state: Ap
     val host = LocalHistoryHostPort.current
     val focused = LocalWindowInfo.current.isWindowFocused
     val latestState = rememberUpdatedState(state)
-    var detail by remember(repository, host, identity, focused) { mutableStateOf<HistoryHostReadout?>(null) }
+    var detail by remember(repository, host, identity) { mutableStateOf<HistoryHostReadout?>(null) }
     LaunchedEffect(repository, host, identity, state.updatedAt, focused) {
         val capture = identity ?: return@LaunchedEffect
         if (!focused || host == null || !repository.featureIdentityCurrent(capture)) return@LaunchedEffect
@@ -32,9 +74,9 @@ internal fun rememberBatteryChargeHomeModel(repository: AppRepository, state: Ap
             // Reuse the local ledger's ETA and the configured battery display scale, never request cloud data here.
             val read = host.read(HistoryReadRequest(capture, includeAnalysis = true))
             currentCoroutineContext().ensureActive()
-            if (current()) detail = read?.takeIf { it.identity == capture }
+            if (current() && read != null && read.identity == capture && !read.error) detail = read
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (current()) detail = null }
+        catch (_: Exception) { /* A temporary read failure must not erase the visible same-identity snapshot. */ }
     }
     val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
     val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj()

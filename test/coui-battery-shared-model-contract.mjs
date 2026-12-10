@@ -48,7 +48,7 @@ for (const locale of ['values', 'values-zh']) {
 }
 assert.match(sharedCharts, /batteryHistoryReadout\(points, selected\)/);
 assert.match(sharedCharts, /readout.timeMs\?\.let\(formatTime\)/);
-assert.match(sharedCharts, /if \(connectSamples\) Res.string.bsh_chart_average else Res.string.bsh_observation_average/);
+assert.match(sharedCharts, /batteryHistoryRange\(points\)/);
 for (const locale of ['values', 'values-zh']) {
   const resources = readFileSync(new URL('../app-shell/composeApp/src/commonMain/composeResources/' + locale + '/strings_battery_shared.xml', import.meta.url), 'utf8');
   for (const key of ['bsh_chart_average', 'bsh_observation_average'])

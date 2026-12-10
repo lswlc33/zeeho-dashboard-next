@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.number
@@ -28,7 +27,6 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
     val state = load.state; val key = androidRideDecode(rawKey)
     val record = androidRideDate(date)?.let { androidRideTrips(state, it).firstOrNull { row -> androidRideTripKey(row) == key } }
     val miles = record?.number("rideMileage")?.takeIf { it >= 0 }; val minutes = record?.number("ridingTimeUnitMinute")?.takeIf { it >= 0 }
-    val average = if (minutes != null && minutes > 0 && miles != null) miles / (minutes / 60) else null
     val speed = remember(record) { androidRideUiSpeed(record) }
     val bounds = remember(record) { androidRideTripBounds(record) }
     val span = rememberAndroidRideLoad(state, range = if (bounds != null) "30d" else null, fromMs = bounds?.first?.minus(600_000L), toMs = bounds?.last?.plus(600_000L))
@@ -46,7 +44,6 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
         if (registered) registerBack { closeReplay.value() }
         onDispose { if (registered) registerBack(null) }
     }
-    val focused = LocalWindowInfo.current.isWindowFocused
     val historyHost = LocalHistoryHostPort.current
     val title = if (record == null) stringResource(Res.string.ride_parity_trip) else {
         val start = record.text("startTime"); val end = record.text("endTime")
@@ -60,8 +57,7 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
         item("ride_stats") { AndroidRideMetrics(listOf(
             Triple(stringResource(Res.string.ride_parity_mileage), androidRideNumber(miles), "km"),
             Triple(stringResource(Res.string.ride_parity_duration), androidRideMinutes(minutes), ""),
-            Triple(stringResource(Res.string.ride_parity_max_speed), androidRideNumber(record?.number("maxSpeed")), "km/h"),
-            Triple(stringResource(Res.string.ride_parity_average_speed), androidRideNumber(average), "km/h"))) }
+            Triple(stringResource(Res.string.ride_parity_max_speed), androidRideNumber(record?.number("maxSpeed")), "km/h"))) }
         if (record == null) item("ride_missing") { AndroidRideNotice(stringResource(Res.string.ride_parity_no_trip)) }
         if (record != null) {
             item("ride_speed") { AndroidRideCard {
@@ -71,8 +67,8 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(Res.string.ride_parity_average_speed), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                        Text(androidRideNumber(average) + " km/h", style = COUITheme.textStyles.headlineS)
+                        Text(stringResource(Res.string.feedback_ride_records_carbon), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                        Text(record.number("greenContribution")?.takeIf { it >= 0.0 }?.let { androidRideNumber(it) + " kg" } ?: "—", style = COUITheme.textStyles.headlineS)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(stringResource(Res.string.ride_parity_trip_energy), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
@@ -85,7 +81,7 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                     summary = stringResource(if (trackExpanded) Res.string.ride_parity_collapse else Res.string.ride_parity_expand_track),
                     onClick = { trackOpen = false; trackExpanded = !trackExpanded }) } }
                 ExpandableGroupContent(expanded = trackExpanded) {
-                    if (trackExpanded && focused) {
+                    if (trackExpanded) {
                         AndroidRideTripPreview(record.text("trajectory"), state, Modifier.fillMaxWidth().height(220.dp).clickable { trackOpen = true })
                         CardListGroup {
                             item { BasicComponent(summary = stringResource(Res.string.android_ride_track_hint), onClick = { trackOpen = true }) }
@@ -96,8 +92,7 @@ internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState,
                 }
             } }
             item("ride_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) {
-                AndroidRideDrivingStats(listOf(record))
-                CardListGroup { item { BasicComponent(title = stringResource(Res.string.android_ride_carbon), summary = androidRideNumber(record.number("greenContribution")) + " kg") } }
+                AndroidRideDrivingStatsOneRow(listOf(record))
             } }
         }
     }

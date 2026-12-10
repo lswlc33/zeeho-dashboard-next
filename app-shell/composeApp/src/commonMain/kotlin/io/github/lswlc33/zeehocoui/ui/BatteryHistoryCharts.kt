@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.battery
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -17,12 +18,15 @@ import io.github.lswlc33.zeehoshared.BatteryOcvPoint
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
+import io.github.lswlc33.zeehocoui.ui.batteryChartHitIndex
 import io.github.lswlc33.zeehocoui.resources.Res
+import io.github.lswlc33.zeehocoui.resources.feedback_battery_measured_range
+import io.github.lswlc33.zeehocoui.resources.feedback_battery_range_value
+import io.github.lswlc33.zeehocoui.resources.bsh_soc
+import io.github.lswlc33.zeehocoui.resources.bsh_voltage
 import io.github.lswlc33.zeehocoui.resources.bsh_ocv_cell
-import io.github.lswlc33.zeehocoui.resources.bsh_ocv_probe
+import io.github.lswlc33.zeehocoui.resources.feedback_battery_selected_sample
 import io.github.lswlc33.zeehocoui.resources.bsh_ocv_soc_axis
-import io.github.lswlc33.zeehocoui.resources.bsh_chart_average
-import io.github.lswlc33.zeehocoui.resources.bsh_observation_average
 import kotlin.math.max
 import kotlin.math.min
 
@@ -30,8 +34,13 @@ import kotlin.math.min
 internal fun BatteryHistoryChart(points: List<BatteryHistoryPoint>, unit: String, fixedSoc: Boolean, formatTime: (Long) -> String,
     title: String, connectSamples: Boolean = true) {
     val colors = COUITheme.colorScheme
-    val valid = remember(points) { points.filter { it.value?.isFinite() == true } }
-    if (valid.isEmpty()) return
+    val valid = remember(points) { points.filter { it.timeMs > 0L && it.value?.isFinite() == true } }
+    if (valid.isEmpty()) {
+        io.github.suqi8.coui.kmp.basic.BasicComponent(
+            title = stringResource(Res.string.feedback_battery_measured_range), summary = title + " · —",
+        )
+        return
+    }
     val lowX = points.first().timeMs.toDouble()
     val highX = points.last().timeMs.toDouble().let { if (it == lowX) it + 1.0 else it }
     val actualMin = valid.minOf { it.value!! }
@@ -65,19 +74,26 @@ internal fun BatteryHistoryChart(points: List<BatteryHistoryPoint>, unit: String
             canvasSize.height - top - ((point.value!! - lowY) / (highY - lowY)).toFloat() * (canvasSize.height - 2 * top),
         ) }
     }
-    io.github.suqi8.coui.kmp.basic.BasicComponent(title = title, summary = unit)
+    val measuredRange = remember(points) { batteryHistoryRange(points) }
+    io.github.suqi8.coui.kmp.basic.BasicComponent(
+        title = readout.timeMs?.let(formatTime) ?: stringResource(Res.string.feedback_battery_measured_range),
+        summary = title + " · " + if (readout.timeMs != null) batteryNumberText(readout.value) + " " + unit else
+            stringResource(Res.string.feedback_battery_range_value, batteryNumberText(measuredRange.minimum), batteryNumberText(measuredRange.maximum), unit),
+    )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(batteryNumberText(lowY) + " " + unit, style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
         Text(batteryNumberText(highY) + " " + unit, style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
     }
-    Canvas(Modifier.fillMaxWidth().height(180.dp).onSizeChanged { canvasSize = it }.pointerInput(markerPositions) {
-        fun pick(position: Offset) {
-            selected = markerPositions.indices.minByOrNull { kotlin.math.abs(markerPositions[it].x - position.x) }
-        }
-        detectDragGesturesAfterLongPress(onDragStart = ::pick,
-            onDrag = { change, _ -> pick(change.position) },
-            onDragEnd = { selected = null }, onDragCancel = { selected = null })
-    }) {
+    val hitRadius = with(density) { 24.dp.toPx() }
+    fun pick(position: Offset) {
+        selected = batteryChartHitIndex(markerPositions.map { it.x to it.y }, position.x, position.y, hitRadius)
+    }
+    Canvas(Modifier.fillMaxWidth().height(180.dp).onSizeChanged { canvasSize = it }
+        .pointerInput(markerPositions, hitRadius) { detectTapGestures(onTap = ::pick) }
+        .pointerInput(markerPositions, hitRadius) {
+            detectDragGesturesAfterLongPress(onDragStart = ::pick,
+                onDrag = { change, _ -> pick(change.position); change.consume() })
+        }) {
         val left = inset.coerceAtMost(size.width / 2f)
         val right = size.width - left
         val top = inset.coerceAtMost(size.height / 2f)
@@ -111,28 +127,20 @@ internal fun BatteryHistoryChart(points: List<BatteryHistoryPoint>, unit: String
         Text(formatTime(points.first().timeMs), style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
         Text(formatTime(points.last().timeMs), style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
     }
-    io.github.suqi8.coui.kmp.basic.BasicComponent(
-        title = readout.timeMs?.let(formatTime) ?: stringResource(
-            if (connectSamples) Res.string.bsh_chart_average else Res.string.bsh_observation_average),
-        summary = title + " " + batteryNumberText(readout.value) + " " + unit,
-    )
+
 }
 
 @Composable
 internal fun BatteryOcvChart(curve: List<BatteryOcvPoint>, series: Int) {
     val colors = COUITheme.colorScheme
-    val runs = remember(curve) { couiShapePreservingRuns(curve.map { CouiCurvePoint(it.soc, it.voltage) }) }
-    val integerPoints = remember(runs) { buildList {
-        runs.forEach { run -> run.points.zipWithNext().forEach { (a,b) ->
-            val low = kotlin.math.ceil(min(a.x,b.x)).toInt()
-            val high = kotlin.math.floor(max(a.x,b.x)).toInt()
-            for (soc in low..high) if (soc.toDouble() > min(a.x,b.x) && soc.toDouble() < max(a.x,b.x))
-                run.valueAt(soc.toDouble())?.takeIf { it.isFinite() }?.let { add(BatteryOcvPoint(soc.toDouble(),it)) }
-        } }
-    } }
-    val probes = remember(curve, integerPoints) { curve + integerPoints }
-    val minimumV = curve.minOf { it.voltage }
-    val maximumV = curve.maxOf { it.voltage }
+    val probes = remember(curve) { curve.filter { it.soc.isFinite() && it.soc in 0.0..100.0 && it.voltage.isFinite() && it.voltage > 0.0 } }
+    if (probes.isEmpty()) return
+    val runs = remember(curve) { couiShapePreservingRuns(curve.map {
+        if (it.soc.isFinite() && it.soc in 0.0..100.0 && it.voltage.isFinite() && it.voltage > 0.0) CouiCurvePoint(it.soc, it.voltage)
+        else CouiCurvePoint(Double.NaN, Double.NaN) // Preserve a missing point as a segment boundary, not a bridge.
+    }) }
+    val minimumV = probes.minOf { it.voltage }
+    val maximumV = probes.maxOf { it.voltage }
     val lowV = if (minimumV == maximumV) minimumV - 0.1 else minimumV
     val highV = if (minimumV == maximumV) maximumV + 0.1 else maximumV
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -146,11 +154,29 @@ internal fun BatteryOcvChart(curve: List<BatteryOcvPoint>, series: Int) {
             yInset + (1.0-point.soc/100.0).toFloat()*(height - 2f * yInset))
     }
     val probePositions = remember(probes,size,markerInset) { probes.map { locate(it,size.width.toFloat(),size.height.toFloat()) } }
-    Canvas(Modifier.fillMaxWidth().height(180.dp).onSizeChanged { size = it }.pointerInput(probePositions) {
-        detectDragGesturesAfterLongPress(onDragStart = { p -> selected = probePositions.indices.minByOrNull { (probePositions[it]-p).getDistanceSquared() } },
-            onDrag = { change,_ -> selected = probePositions.indices.minByOrNull { (probePositions[it]-change.position).getDistanceSquared() } },
-            onDragEnd = { selected = null }, onDragCancel = { selected = null })
-    }) {
+    val point = selected?.let { probes.getOrNull(it) }
+    io.github.suqi8.coui.kmp.basic.BasicComponent(
+        title = if (point == null) stringResource(Res.string.feedback_battery_measured_range) else
+            stringResource(Res.string.feedback_battery_selected_sample),
+        summary = if (point == null) listOf(
+            stringResource(Res.string.bsh_soc) + " " + stringResource(Res.string.feedback_battery_range_value,
+                batteryNumberText(probes.minOf { it.soc }, 0), batteryNumberText(probes.maxOf { it.soc }, 0), "%"),
+            stringResource(Res.string.bsh_voltage) + " " + stringResource(Res.string.feedback_battery_range_value,
+                batteryNumberText(minimumV), batteryNumberText(maximumV), "V"),
+        ).joinToString(" · ") else stringResource(Res.string.bsh_soc) + " " + batteryNumberText(point.soc, 0) + "% · " +
+            stringResource(Res.string.bsh_voltage) + " " + batteryNumberText(point.voltage, 1) + " V" +
+            if (series > 0) stringResource(Res.string.bsh_ocv_cell, batteryNumberText(point.voltage / series, 3)) else "",
+    )
+    val hitRadius = with(density) { 24.dp.toPx() }
+    fun pick(position: Offset) {
+        selected = batteryChartHitIndex(probePositions.map { it.x to it.y }, position.x, position.y, hitRadius)
+    }
+    Canvas(Modifier.fillMaxWidth().height(180.dp).onSizeChanged { size = it }
+        .pointerInput(probePositions, hitRadius) { detectTapGestures(onTap = ::pick) }
+        .pointerInput(probePositions, hitRadius) {
+            detectDragGesturesAfterLongPress(onDragStart = ::pick,
+                onDrag = { change, _ -> pick(change.position); change.consume() })
+        }) {
         val inset = 6.dp.toPx()
         val left = inset; val right = size.width-inset; val top = inset; val bottom=size.height-inset
         for(i in 0..4) { val y=top+(bottom-top)*i/4f; drawLine(colors.divider,Offset(left,y),Offset(right,y),1.dp.toPx()) }
@@ -171,7 +197,7 @@ internal fun BatteryOcvChart(curve: List<BatteryOcvPoint>, series: Int) {
         if(probe!=null) drawLine(colors.labelTertiary,Offset(probe.x,top),Offset(probe.x,bottom),1.dp.toPx())
         probes.forEachIndexed { i,p ->
             val pos=probePositions.getOrNull(i) ?: return@forEachIndexed
-            drawCircle(colors.primary,if(i<curve.size) 3.dp.toPx() else 1.2.dp.toPx(),pos)
+            drawCircle(colors.primary,3.dp.toPx(),pos)
         }
         if(probe!=null) drawCircle(colors.primary,5.dp.toPx(),probe)
     }
@@ -179,9 +205,5 @@ internal fun BatteryOcvChart(curve: List<BatteryOcvPoint>, series: Int) {
         Text(batteryNumberText(lowV,1)+" V",style=COUITheme.textStyles.bodyS)
         Text(batteryNumberText(highV,1)+" V",style=COUITheme.textStyles.bodyS)
     }
-    val point=selected?.let { probes.getOrNull(it) }
-    val caption=if(point==null) stringResource(Res.string.bsh_ocv_soc_axis) else
-        stringResource(Res.string.bsh_ocv_probe,batteryNumberText(point.soc,0),batteryNumberText(point.voltage,1))+
-            if(series>0) stringResource(Res.string.bsh_ocv_cell,batteryNumberText(point.voltage/series,3)) else ""
-    Text(caption,style=COUITheme.textStyles.bodyS,color=if(point==null) colors.labelSecondary else colors.primary)
+    Text(stringResource(Res.string.bsh_ocv_soc_axis), style = COUITheme.textStyles.bodyS, color = colors.labelSecondary)
 }

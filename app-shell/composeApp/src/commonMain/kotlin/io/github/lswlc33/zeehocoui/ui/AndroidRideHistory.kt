@@ -13,7 +13,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -119,7 +118,7 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
             item("ride_year_bars") {
                 AndroidRideSection(stringResource(Res.string.ride_parity_monthly_trend))
                 AndroidRideCard {
-                    AndroidRideDistribution(androidRideYearMonths(today).map { m -> m to if (androidRideMonthKnown(state, m, days)) androidRideSum(shown.filter { it.date.startsWith(m) }.map { it.mileage }) else null }, "km", onPick = { month = it; view = 0 })
+                    AndroidRideDistribution(androidRideYearMonths(today).map { m -> m to if (androidRideMonthKnown(state, m, days)) androidRideSum(shown.filter { it.date.startsWith(m) }.map { it.mileage }) else null }, "km")
                 }
             }
         }
@@ -175,7 +174,7 @@ private fun AndroidRideMonthDots(month: String, days: List<AndroidRideDay>, toda
                         else stringResource(Res.string.ride_chart_day_distance, androidRideNumber(km), label))
                     val outline = COUITheme.colorScheme.labelTertiary
                     Canvas(Modifier.weight(1f).aspectRatio(1f).semantics { contentDescription = description }) {
-                        drawRideHeatCell(state, color, outline, Offset.Zero, size.minDimension, cornerFraction = 0.5f)
+                        drawRideHeatCell(state, color, outline, Offset.Zero, size.minDimension, cornerFraction = 0.5f, showFutureSlash = false)
                     }
                 } }
             } }
@@ -206,7 +205,7 @@ private fun androidRideHeatColor(state: AndroidRideHeatState): androidx.compose.
     AndroidRideHeatState.UpTo100 -> COUITheme.colorScheme.primary.copy(alpha = 0.74f)
     AndroidRideHeatState.Over100 -> COUITheme.colorScheme.primary
     AndroidRideHeatState.Missing -> androidx.compose.ui.graphics.Color.Transparent
-    AndroidRideHeatState.Future -> COUITheme.colorScheme.labelPrimary.copy(alpha = 0.035f)
+    AndroidRideHeatState.Future -> COUITheme.colorScheme.labelPrimary.copy(alpha = 0.10f)
 }
 
 @Composable
@@ -228,37 +227,28 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRideHeatCell(
     point: Offset,
     side: Float,
     cornerFraction: Float = 0.32f,
+    showFutureSlash: Boolean = true,
 ) {
     val corner = CornerRadius(side * cornerFraction)
     drawRoundRect(color, point, Size(side, side), corner)
-    if (state == AndroidRideHeatState.Missing) {
-        val stroke = (side * 0.12f).coerceAtMost(1.dp.toPx())
-        drawRoundRect(outline, point + Offset(stroke / 2, stroke / 2), Size(side - stroke, side - stroke),
-            corner, style = Stroke(stroke))
-    } else if (state == AndroidRideHeatState.Future) {
+    if (state == AndroidRideHeatState.Future && showFutureSlash) {
         drawLine(outline, point + Offset(side * 0.25f, side * 0.75f),
             point + Offset(side * 0.75f, side * 0.25f), (side * 0.10f).coerceAtMost(1.dp.toPx()))
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AndroidRideHeatLegend() {
-    val outline = COUITheme.colorScheme.labelTertiary
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(Res.string.ride_chart_heat_key), style = COUITheme.textStyles.bodyXS,
-            color = COUITheme.colorScheme.labelSecondary)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AndroidRideHeatState.entries.forEach { state ->
-                val color = androidRideHeatColor(state)
-                val label = androidRideHeatLabel(state)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.semantics(mergeDescendants = true) { }) {
-                    Canvas(Modifier.size(12.dp)) { drawRideHeatCell(state, color, outline, Offset.Zero, size.minDimension) }
-                    Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
-                }
-            }
+    val less = stringResource(Res.string.android_ride_heat_less)
+    val more = stringResource(Res.string.android_ride_heat_more)
+    val primary = COUITheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(less, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+        listOf(0.32f, 0.52f, 0.74f, 1f).forEach { alpha ->
+            Box(Modifier.size(9.dp).clip(androidx.compose.foundation.shape.CircleShape).background(primary.copy(alpha = alpha)))
         }
+        Text(more, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
     }
 }
 

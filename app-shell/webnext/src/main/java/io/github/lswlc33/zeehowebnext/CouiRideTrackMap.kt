@@ -36,7 +36,7 @@ import kotlinx.coroutines.ensureActive
 /** Private visible-session cache: no persistence; only changing visible tile keys schedules requests. */
 @Composable
 internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurrent: () -> Boolean, modifier: Modifier = Modifier,
-    satellite: Boolean = false, interactive: Boolean = true) {
+    satellite: Boolean = false, interactive: Boolean = true, requestsActive: Boolean = true) {
     val provider = rememberMapProvider()
     // Satellite photographs retain their original colours in both themes.
     val dark = COUITheme.colorScheme.isDark && !satellite
@@ -57,7 +57,8 @@ internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurr
     var retry by remember { mutableIntStateOf(0) }
     val colors = COUITheme.colorScheme
     val requestedKeys = rememberUpdatedState(tiles.map { it.key }.toSet())
-    LaunchedEffect(provider, dark, satellite, retry) {
+    LaunchedEffect(provider, dark, satellite, retry, requestsActive) {
+        if (!requestsActive) return@LaunchedEffect
         // A moving view changes pixel placement each frame. Observe key sets, finish the in-flight
         // batch, and conflate pending views so continuous playback cannot starve tile IO.
         RideTrackPolicy.collectTileRequests(snapshotFlow { requestedKeys.value }) {
@@ -94,7 +95,7 @@ internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurr
             }
 
         }
-        if (visible.isEmpty()) Card(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+        if (visible.isEmpty() && interactive && !loading) Card(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
             Text(stringResource(if (loading) R.string.ctr_map_loading else R.string.map_basemap_unavailable),
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)

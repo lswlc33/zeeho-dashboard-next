@@ -42,11 +42,11 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
                 Triple(stringResource(Res.string.ride_parity_max_speed), androidRideNumber(day?.maxSpeed), "km/h"),
                 Triple(stringResource(Res.string.ride_parity_segments), if (trips.isNotEmpty()) trips.size.toString() else if (day?.mileage == 0.0) "0" else "—", ""),
                 Triple(stringResource(Res.string.ride_parity_month_share), androidRideNumber(share, 0), "%"),
-                Triple(stringResource(Res.string.android_ride_carbon), androidRideNumber(androidRideCarbon(trips)), stringResource(Res.string.android_ride_kg)),
+                Triple(stringResource(Res.string.feedback_ride_records_carbon), androidRideNumber(androidRideCarbon(trips)), stringResource(Res.string.android_ride_kg)),
             )
             AndroidRideCard { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                metrics.chunked(2).forEachIndexed { index, pair -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    pair.forEach { (label, value, unit) -> AndroidRideMetricValue(label, value, unit, Modifier.weight(1f), index == 1) }
+                metrics.chunked(3).forEach { row -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    row.forEach { (label, value, unit) -> AndroidRideMetricValue(label, value, unit, Modifier.weight(1f)) }
                 } }
             } }
         }
@@ -59,8 +59,8 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
                     val duration = androidRideMinutes(trip.number("ridingTimeUnitMinute"))
                     val maximum = androidRideNumber(trip.number("maxSpeed"))
                     BasicComponent(title = androidRideClock(trip.text("startTime")) + " – " + androidRideClock(trip.text("endTime")),
-                        summary = if (energy == null) stringResource(Res.string.android_ride_trip_meta, duration, maximum)
-                            else stringResource(Res.string.android_ride_trip_meta_energy, duration, maximum, androidRideNumber(energy, 0) + "%"),
+                        summary = if (energy == null) stringResource(Res.string.feedback_ride_records_trip_meta, duration, maximum)
+                            else stringResource(Res.string.feedback_ride_records_trip_meta_battery, duration, maximum, androidRideNumber(energy, 0) + "%"),
                         onClick = { onOpen("ride_trip/" + date + "/" + androidRideEncode(androidRideTripKey(trip))) }, endActions = {
                             Text(androidRideNumber(trip.number("rideMileage")), style = COUITheme.textStyles.headlineXS)
                             Text(" km", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
@@ -73,7 +73,26 @@ internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () ->
             if (trips.isEmpty()) BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
             else AndroidRideHourGrid(androidRideHourBuckets(trips))
         } }
-        item("ride_day_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) { AndroidRideDrivingStats(listOfNotNull(day?.row)) } }
+        item("ride_day_more") { AndroidRideFold(stringResource(Res.string.ride_parity_more_stats)) { AndroidRideDrivingStatsOneRow(listOfNotNull(day?.row)) } }
+    }
+}
+
+@Composable
+internal fun AndroidRideDrivingStatsOneRow(rows: List<kotlinx.serialization.json.JsonObject>) {
+    val fields = listOf(
+        Res.string.ride_parity_acceleration to "accelerationTimes",
+        Res.string.ride_parity_brakes to "brakesTimes",
+        Res.string.feedback_ride_records_cornering to "bendingTimes",
+    )
+    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        fields.forEach { (label, field) ->
+            AndroidRideMetricValue(
+                stringResource(label),
+                androidRideNumber(if (rows.isEmpty()) null else androidRideSum(rows.map { it.number(field, field + "Day") }), 0),
+                stringResource(Res.string.android_ride_times),
+                Modifier.weight(1f),
+            )
+        }
     }
 }
 

@@ -17,6 +17,45 @@ internal fun profileSocialResponseKey(state: AppState, kind: String, page: Int):
 private fun profileSocialResponsePrefix(accountEpoch: Long, vehicleEpoch: Long, kind: String): String =
     "profile:social:$accountEpoch:$vehicleEpoch:$kind:"
 
+internal fun profileSocialReplyIsUsable(kind: String, reply: AppReply, expectedUid: String): Boolean {
+    if (kind !in setOf("posts", "fans", "follows") || !reply.ok || reply.auth || expectedUid.isBlank()) return false
+    var current = reply.data ?: return false
+    val owners = mutableListOf<JsonObject>()
+    var depth = 0
+    while (depth++ < 4) {
+        val layer = current as? JsonObject ?: break
+        owners += layer
+        val nested = layer["data"]?.takeUnless { it is JsonNull } ?: break
+        if (nested !is JsonObject && nested !is JsonArray) break
+        current = nested
+    }
+    val wrongOwner = owners.any { layer ->
+        listOf("uid", "userId", "userid").any { key ->
+            layer[key]?.takeUnless { it is JsonNull }?.let { (it as? JsonPrimitive)?.content != expectedUid } == true
+        }
+    }
+    if (wrongOwner) return false
+    return when (current) {
+        is JsonArray -> true
+        is JsonObject -> listOf("list", "rows", "records", "data", "tzList").any { current[it] is JsonArray }
+        else -> false
+    }
+}
+
+internal fun profileSocialResponsesAfterReply(
+    responses: Map<String, AppReply>,
+    accountEpoch: Long,
+    vehicleEpoch: Long,
+    kind: String,
+    page: Int,
+    reply: AppReply,
+    expectedUid: String,
+): Map<String, AppReply> {
+    if (page !in 1..10000 || !profileSocialReplyIsUsable(kind, reply, expectedUid)) return responses
+    val prefix = profileSocialResponsePrefix(accountEpoch, vehicleEpoch, kind)
+    return responses + ("$prefix$page" to reply)
+}
+
 /** StateFlow is the sole published state. No constructor/load method sends requests or imports accounts. */
 public class AppRepository(
     private val store: SecureAppStore, private val platform: AppPlatform, private val transport: AppTransport,
@@ -32,7 +71,7 @@ public class AppRepository(
     private var featureAttempts: Set<String> = emptySet()
     private var homeRideSequence = 0L
     private var profileSequence = 0L
-    private var profileSocialSequence = 0L
+    private val profileSocialSequences = MutableStateFlow<Map<String, Long>>(emptyMap())
     private var parkingSequence = 0L
     // Hiding is a session privacy deny, even when durable storage is slow or unavailable.
     private data class MapDisplayIntent(val version: Long = 0L, val hidden: Boolean = false)
@@ -695,18 +734,15 @@ public class AppRepository(
             val captured = frameLocked()
             val account = captured.account ?: fail("NO_ACCOUNT")
             if (account.token.isBlank()) fail("NO_ACCOUNT")
-            if (profileSocialSequence == Long.MAX_VALUE) fail("SEQUENCE_EXHAUSTED")
-            val serial = ++profileSocialSequence
-            if (page == 1) {
-                val current = state.value
-                val prefix = profileSocialResponsePrefix(captured.accountEpoch, captured.vehicleEpoch, kind)
-                mutableState.value = current.copy(responses = current.responses.filterKeys { !it.startsWith(prefix) })
-            }
-            Triple(captured, serial, account.token)
+            val serial = profileSocialSequences.value[kind] ?: 0L
+            if (serial == Long.MAX_VALUE) fail("SEQUENCE_EXHAUSTED")
+            val nextSerial = serial + 1
+            profileSocialSequences.value = profileSocialSequences.value + (kind to nextSerial)
+            Triple(captured, nextSerial, account.token)
         }
         fun guard() {
             requireCurrent(frame)
-            if (sequence != profileSocialSequence) fail("STALE_RESULT")
+            if (sequence != profileSocialSequences.value[kind]) fail("STALE_RESULT")
         }
         val endpoint = AppFeatureEndpoints.byId[endpointId] ?: fail("ENDPOINT_UNKNOWN")
         if (endpoint.method != "GET" || endpoint.write || endpoint.vehicle) fail("PROFILE_SOCIAL_ENDPOINT_INVALID")
@@ -723,8 +759,10 @@ public class AppRepository(
             guard()
             currentCoroutineContext().ensureActive()
             val current = state.value
-            val key = profileSocialResponseKey(current, kind, page)
-            mutableState.value = current.copy(responses = current.responses + (key to reply))
+            val responses = profileSocialResponsesAfterReply(
+                current.responses, frame.accountEpoch, frame.vehicleEpoch, kind, page, reply, frame.account?.userid.orEmpty(),
+            )
+            if (responses !== current.responses) mutableState.value = current.copy(responses = responses)
         }
         return reply
     }

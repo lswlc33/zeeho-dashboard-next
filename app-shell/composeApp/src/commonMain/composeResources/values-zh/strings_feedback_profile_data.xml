@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feedback_profile_social_request_failed">刷新失败，暂时保留上次成功结果。</string>
+    <string name="feedback_profile_load_more">加载更多</string>
+</resources>

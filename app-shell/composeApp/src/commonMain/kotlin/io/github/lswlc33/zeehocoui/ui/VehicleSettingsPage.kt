@@ -111,6 +111,9 @@ fun VehicleSettingsPage(
     host(list, sharedOverlays)
 }
 
+internal fun optionalVehicleSettingsSummary(summary: String?): String? =
+    summary?.takeIf(String::isNotBlank)
+
 @Composable
 fun VehicleSettingsRow(
     row: ResolvedVehicleEntry,
@@ -130,7 +133,7 @@ fun VehicleSettingsRow(
             ArrowPreference(title = title, onClick = onBrowse)
             return
         }
-        val hint = vehicleEntryHint(row.definition.id)?.let { string(it) }
+        val hint = optionalVehicleSettingsSummary(vehicleEntryHint(row.definition.id)?.let { string(it) })
         val open = { row.definition.destination?.let(onOpen) ?: onBrowse() }
         if (row.definition.id in vehicleEntryBetaIds) VehicleBetaEntry(title, hint, true, text, open)
         else ArrowPreference(title = title, summary = hint, enabled = true, onClick = open)

@@ -72,8 +72,7 @@ internal fun ProfileUpdateCard(
                             color = COUITheme.colorScheme.error)
                         if (downloading) {
                             val progress = model.progressFraction
-                            if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            else LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
+                            CircularProgressIndicator(size = 24.dp)
                             if (progress != null) Text(stringResource(Res.string.profile_update_cuu_download_percent,
                                 (progress * 100).toInt()), style = COUITheme.textStyles.bodyS,
                                 color = COUITheme.colorScheme.labelSecondary)

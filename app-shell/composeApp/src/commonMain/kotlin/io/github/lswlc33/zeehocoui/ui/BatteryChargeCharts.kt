@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,7 +26,6 @@ import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -41,7 +41,8 @@ internal fun BatteryChargePlot(series: List<BatteryChargeSeries>, modifier: Modi
     } }
     val colors = COUITheme.colorScheme
     if (prepared.isEmpty()) {
-        BasicComponent(summary = stringResource(Res.string.ride_parity_no_samples))
+        BasicComponent(title = stringResource(Res.string.feedback_battery_measured_range),
+            summary = "— · " + stringResource(Res.string.ride_parity_no_samples))
         return
     }
     val palette = listOf(colors.primary, colors.primary.copy(alpha = 0.62f), colors.primary.copy(alpha = 0.42f), colors.primary.copy(alpha = 0.85f))
@@ -71,22 +72,40 @@ internal fun BatteryChargePlot(series: List<BatteryChargeSeries>, modifier: Modi
         segments.flatMap { segment -> couiShapePreservingRuns(segment.map { CouiCurvePoint((it.timeMs - from).toDouble(), it.value!!) }) }
     } }
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            prepared.forEachIndexed { index, (item, _) ->
-                Text(item.label + " · " + item.unit, modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyS,
-                    color = palette[index % palette.size])
+        BasicComponent(title = selected?.let(::androidRideTime) ?: stringResource(Res.string.feedback_battery_measured_range))
+        prepared.chunked(2).forEachIndexed { rowIndex, pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEachIndexed { column, (item, rows) ->
+                    val readout = batteryChargeChartReadout(rows, selected, item.displayedValues)
+                    val text = if (selected != null) androidRideNumber(readout.selected) + " " + item.unit else
+                        stringResource(Res.string.feedback_battery_range_value, androidRideNumber(readout.minimum), androidRideNumber(readout.maximum), item.unit)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(item.label, style = COUITheme.textStyles.bodyS, color = palette[(rowIndex * 2 + column) % palette.size])
+                        Text(text, style = COUITheme.textStyles.bodyM)
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
         val description = prepared.joinToString("; ") { (item, rows) -> item.label + ": " + rows.count { it.value != null } + " " + item.unit }
+        val hitRadius = with(density) { 24.dp.toPx() }
+        val markers = prepared.flatMapIndexed { index, (_, rows) ->
+            rows.mapNotNull { point -> point.value?.takeIf { it.isFinite() }?.let { value ->
+                val right = max(left + 1f, size.width - rightPad)
+                val bottom = max(top + 1f, size.height - bottomPad)
+                val (low, delta) = ranges[index]
+                point.timeMs to Pair(left + ((point.timeMs - from) / span * (right - left)).toFloat(),
+                    bottom - ((value - low) / delta * (bottom - top)).toFloat())
+            } }
+        }
+        fun pick(position: Offset) {
+            selected = batteryChartHitIndex(markers.map { it.second }, position.x, position.y, hitRadius)?.let { markers[it].first }
+        }
         Canvas(Modifier.fillMaxWidth().height(230.dp).onSizeChanged { size = it }.semantics { contentDescription = description }
-            .pointerInput(times, size, left, rightPad) {
-                fun pick(x: Float) {
-                    val fraction = ((x - left) / (size.width - rightPad - left).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    val target = from + (fraction * span).toLong()
-                    selected = times.minByOrNull { abs(it - target) }
-                }
-                detectDragGesturesAfterLongPress(onDragStart = { pick(it.x) }, onDrag = { change, _ -> pick(change.position.x); change.consume() },
-                    onDragEnd = { selected = null }, onDragCancel = { selected = null })
+            .pointerInput(markers, hitRadius) { detectTapGestures(onTap = ::pick) }
+            .pointerInput(markers, hitRadius) {
+                detectDragGesturesAfterLongPress(onDragStart = ::pick,
+                    onDrag = { change, _ -> pick(change.position); change.consume() })
             }) {
             val right = max(left + 1f, size.width - rightPad)
             val bottom = max(top + 1f, size.height - bottomPad)
@@ -130,13 +149,6 @@ internal fun BatteryChargePlot(series: List<BatteryChargeSeries>, modifier: Modi
             val endWidth = measurer.measure(end, labelStyle).size.width
             drawText(measurer, end, Offset(max(left, right - endWidth), bottom + 8.dp.toPx()), style = labelStyle)
         }
-        BasicComponent(title = selected?.let(::androidRideTime) ?: stringResource(Res.string.battery_parity_average),
-            summary = prepared.map { (item, rows) ->
-                val at = selected
-                val value = if (at == null) rows.mapNotNull { it.value }.takeIf { it.isNotEmpty() }?.average()
-                    else rows.firstOrNull { it.timeMs == at && it.value != null }?.let { item.displayedValues[at] ?: it.value }
-                val label = if (at == null) stringResource(Res.string.battery_parity_average_of, item.label) else item.label
-                label + " " + androidRideNumber(value) + " " + item.unit
-            }.joinToString(" · "))
+
     }
 }

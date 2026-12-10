@@ -105,6 +105,36 @@ private fun linearFit(points: List<AndroidRidePoint>): LinearFit? {
     return LinearFit(slope, rSquared)
 }
 
+/** Values at the top of a plot come from this series only; a missing value at the selected time stays unknown. */
+internal data class BatteryChargeChartReadout(val minimum: Double?, val maximum: Double?, val selected: Double?)
+
+internal fun batteryChargeChartReadout(
+    rows: List<AndroidRidePoint>, selectedAt: Long?, displayedValues: Map<Long, Double> = emptyMap(),
+): BatteryChargeChartReadout {
+    fun display(point: AndroidRidePoint): Double? = point.value?.takeIf { it.isFinite() }?.let {
+        displayedValues[point.timeMs]?.takeIf { value -> value.isFinite() } ?: it
+    }
+    val values = rows.filter { it.timeMs > 0L }.mapNotNull(::display)
+    val selected = selectedAt?.let { at -> rows.firstOrNull { it.timeMs == at }?.let(::display) }
+    return BatteryChargeChartReadout(values.minOrNull(), values.maxOrNull(), selected)
+}
+
+/** Point hit-testing is local to the visible samples; blank plot space clears instead of snapping across a gap. */
+internal fun batteryChartHitIndex(
+    positions: List<Pair<Float, Float>>, x: Float, y: Float, radius: Float,
+): Int? {
+    if (!x.isFinite() || !y.isFinite() || !radius.isFinite() || radius <= 0f) return null
+    return positions.indices.minByOrNull { index ->
+        val (px, py) = positions[index]
+        val dx = px - x; val dy = py - y
+        dx * dx + dy * dy
+    }?.takeIf { index ->
+        val (px, py) = positions[index]
+        val dx = px - x; val dy = py - y
+        dx * dx + dy * dy <= radius * radius
+    }
+}
+
 private fun sameSlopeSign(left: Double, right: Double): Boolean {
     val leftNearZero = abs(left) <= BRIDGE_EPSILON
     val rightNearZero = abs(right) <= BRIDGE_EPSILON

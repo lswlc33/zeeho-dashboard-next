@@ -13,6 +13,7 @@ internal data class BackgroundProtectionFacts(
     val foreground: Boolean? = null,
     val configured: Boolean? = null,
     val scheduled: Boolean? = null,
+    val scheduledReadError: Boolean = false,
     val batteryIgnoring: Boolean? = null,
     val notificationsAllowed: Boolean? = null,
     val serviceNotificationsAllowed: Boolean? = null,
@@ -20,6 +21,7 @@ internal data class BackgroundProtectionFacts(
     val overlayGranted: Boolean? = null,
     val overlayAttached: Boolean? = null,
     val overlayState: String = "",
+    val rootReadError: Boolean = false,
     val rootGranted: Boolean? = null,
     val supervisorConnected: Boolean? = null,
     val rootWatching: Boolean? = null,
@@ -56,6 +58,7 @@ internal data class BackgroundProtectionFacts(
 
     val rootSummary: BackgroundRootState
         get() = when {
+            rootReadError -> BackgroundRootState.ReadError
             rootState == "checking" -> BackgroundRootState.Checking
             rootGranted == null -> BackgroundRootState.Unknown
             !rootGranted -> BackgroundRootState.NotGranted
@@ -71,18 +74,20 @@ internal enum class BackgroundSyncState {
     Unknown, Disabled, DisabledServiceRunning, NeedsAccount, EnabledServiceRunning, EnabledServiceStopped,
 }
 
-internal enum class BackgroundRootState { Unknown, Checking, NotGranted, Disconnected, CoolingDown, Watching, Paused }
+internal enum class BackgroundRootState { Unknown, ReadError, Checking, NotGranted, Disconnected, CoolingDown, Watching, Paused }
 
 internal fun backgroundProtectionFacts(data: JsonObject): BackgroundProtectionFacts {
     val root = data["root"] as? JsonObject ?: JsonObject(emptyMap())
     return BackgroundProtectionFacts(
         enabled = data.factFlag("background"), running = data.factFlag("running"),
         foreground = data.factFlag("foreground"), configured = data.factFlag("configured"),
-        scheduled = data.factFlag("scheduled"), batteryIgnoring = data.factFlag("batteryIgnoring"),
+        scheduled = data.factFlag("scheduled"), scheduledReadError = data.factFlag("scheduleReadError") == true,
+        batteryIgnoring = data.factFlag("batteryIgnoring"),
         notificationsAllowed = data.factFlag("notificationsAllowed"),
         serviceNotificationsAllowed = data.factFlag("serviceNotificationsAllowed"),
         overlayEnabled = data.factFlag("overlay"), overlayGranted = data.factFlag("overlayGranted"),
         overlayAttached = data.factFlag("overlayAttached"), overlayState = data.factText("overlayState"),
+        rootReadError = data.factFlag("rootReadError") == true,
         rootGranted = root.factFlag("rootGranted"), supervisorConnected = root.factFlag("running"),
         rootWatching = root.factFlag("active"), rootCoolingDown = root.factFlag("coolingDown"),
         rootState = root.factText("state"), rootReason = root.factText("reason"),

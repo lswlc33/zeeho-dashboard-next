@@ -79,4 +79,20 @@ class ParkingLocationTest {
         assertNull(parkingPositionForDisplay(true,home(lon=JsonPrimitive(181))))
         assertNull(parkingPositionForDisplay(true,home(JsonPrimitive(0),JsonPrimitive(0))))
     }
+    @Test fun focusLossPausesRequestsWithoutChangingVisibleMapSession() {
+        val focused = parkingSessionPolicy(mapVisible=true, identityCurrent=true, windowFocused=true)
+        val unfocused = parkingSessionPolicy(mapVisible=true, identityCurrent=true, windowFocused=false)
+        assertTrue(focused.display)
+        assertTrue(focused.requestsActive)
+        assertEquals(focused.display, unfocused.display)
+        assertFalse(unfocused.requestsActive)
+        assertFalse(parkingSessionPolicy(mapVisible=false, identityCurrent=true, windowFocused=true).display)
+        assertFalse(parkingSessionPolicy(mapVisible=true, identityCurrent=false, windowFocused=true).display)
+    }
+    @Test fun trailingAddressOffsetKeepsTheRightEndAndHandlesNarrowConstraints() {
+        assertEquals(-60, parkingAddressTrailingOffset(40, 100))
+        assertEquals(10, parkingAddressTrailingOffset(30, 20))
+        assertEquals(0, parkingAddressTrailingOffset(0, 0))
+        assertEquals(0, parkingAddressTrailingOffset(-1, 100))
+    }
 }

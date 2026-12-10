@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
@@ -26,20 +27,21 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
     var saving by remember(identity, show) { mutableStateOf(false) }
     var failed by remember(identity, show) { mutableStateOf(false) }
     var revision by remember(identity, show) { mutableIntStateOf(0) }
+    val focused = LocalWindowInfo.current.isWindowFocused
     val active = rememberUpdatedState(show)
     val scope = rememberCoroutineScope()
-    LaunchedEffect(show, identity, host, revision) {
+    LaunchedEffect(show, identity, host, revision, focused) {
         val capture = identity
-        if (!show || capture == null || host == null || !repository.featureIdentityCurrent(capture)) return@LaunchedEffect
+        if (!show || !focused || capture == null || host == null || !repository.featureIdentityCurrent(capture)) return@LaunchedEffect
         loading = true
         try {
             val value = host.batteryRange(capture)
             if (active.value && repository.featureIdentityCurrent(capture)) {
-                data = value?.takeIf { it.identity == capture }
+                if (value?.identity == capture) data = value
                 if (data != null) { mode = data!!.preferences.mode; fullKm = data!!.preferences.fullKm?.toString().orEmpty() }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (active.value && repository.featureIdentityCurrent(capture)) data = null }
+        catch (_: Exception) { if (active.value && repository.featureIdentityCurrent(capture)) failed = true }
         finally { if (active.value && repository.featureIdentityCurrent(capture)) loading = false }
     }
     fun save(nextMode: String) {
@@ -60,7 +62,7 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
             finally { if (active.value && repository.featureIdentityCurrent(capture)) saving = false }
         }
     }
-    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+    if (loading) CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) { CardListGroup {
         if (data == null && !loading) item { BasicComponent(title = stringResource(Res.string.battery_parity_range_source),
             summary = stringResource(Res.string.battery_parity_range_unavailable)) }

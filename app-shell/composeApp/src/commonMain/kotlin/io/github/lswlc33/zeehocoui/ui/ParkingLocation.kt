@@ -37,26 +37,43 @@ internal fun parkingReportedAddress(home: JsonObject): String = home.text("addre
 
 internal fun parkingCoordinate(value: Double): String = (round(value * 100_000.0) / 100_000.0).toString()
 
+internal data class ParkingSessionState(val display: Boolean, val requestsActive: Boolean)
+
+internal fun parkingSessionPolicy(mapVisible: Boolean, identityCurrent: Boolean, windowFocused: Boolean): ParkingSessionState {
+    val display = mapVisible && identityCurrent
+    return ParkingSessionState(display = display, requestsActive = display && windowFocused)
+}
+
 /** Resolve only an explicitly visible position; late replies cannot cross identity or position changes. */
 @Composable
-internal fun rememberParkingAddress(state: AppState, position: ParkingPosition?, host: HistoryHostPort?, visibleSession: Boolean = true): String {
+internal fun rememberParkingAddress(
+    state: AppState,
+    position: ParkingPosition?,
+    host: HistoryHostPort?,
+    visibleSession: Boolean = true,
+    requestsActive: Boolean? = null,
+): String {
     val window = LocalWindowInfo.current
-    val displayActive = visibleSession && window.isWindowFocused && state.mapVisible
-    val currentDisplay = rememberUpdatedState(displayActive)
     val identity = state.historyIdentity()
+    val session = parkingSessionPolicy(visibleSession && state.mapVisible, identity != null, requestsActive ?: window.isWindowFocused)
+    val displayActive = session.display
+    val requestActive = session.requestsActive
+    val currentRequest = rememberUpdatedState(requestActive)
     val latitude = position?.latitude; val longitude = position?.longitude; val reportedAddress = position?.address
     var address by remember(identity, displayActive, latitude, longitude, reportedAddress, host) { mutableStateOf("") }
     val current = rememberUpdatedState(state)
-    LaunchedEffect(identity, displayActive, latitude, longitude, reportedAddress, host) {
-        if (!displayActive || identity == null || position == null || host == null) return@LaunchedEffect
+    LaunchedEffect(identity, displayActive, requestActive, latitude, longitude, reportedAddress, host) {
+        if (!requestActive || identity == null || position == null || host == null) return@LaunchedEffect
         val result = try { host.address(identity, position.latitude, position.longitude) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
         val latest = current.value
         val raw = latest.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
         val latestPosition = parkingPositionForDisplay(latest.mapVisible, raw)
-        if (currentDisplay.value && window.isWindowFocused && latest.mapVisible && latest.matchesHistory(identity) && latestPosition != null && latestPosition.latitude == latitude && latestPosition.longitude == longitude &&
-            latestPosition.address == reportedAddress) address = result.orEmpty().take(512)
+        if (currentRequest.value && latest.mapVisible && latest.matchesHistory(identity) && latestPosition != null &&
+            latestPosition.latitude == latitude && latestPosition.longitude == longitude && latestPosition.address == reportedAddress) {
+            address = result.orEmpty().take(512)
+        }
     }
     return if (displayActive) parkingDisplayAddress(address, position?.address.orEmpty()) else ""
 }
@@ -72,19 +89,27 @@ internal fun parkingDistanceMeters(a: HistoryMapPoint, b: HistoryMapPoint): Doub
 }
 
 @Composable
-internal fun rememberParkingPointAddress(state: AppState, point: HistoryMapPoint?, host: HistoryHostPort?, visibleSession: Boolean = true): String {
+internal fun rememberParkingPointAddress(
+    state: AppState,
+    point: HistoryMapPoint?,
+    host: HistoryHostPort?,
+    visibleSession: Boolean = true,
+    requestsActive: Boolean? = null,
+): String {
     val window = LocalWindowInfo.current
-    val displayActive = visibleSession && window.isWindowFocused && state.mapVisible
-    val currentDisplay = rememberUpdatedState(displayActive)
     val identity = state.historyIdentity()
+    val session = parkingSessionPolicy(visibleSession && state.mapVisible, identity != null, requestsActive ?: window.isWindowFocused)
+    val displayActive = session.display
+    val requestActive = session.requestsActive
+    val currentRequest = rememberUpdatedState(requestActive)
     var address by remember(identity, displayActive, point, host) { mutableStateOf("") }
     val latest = rememberUpdatedState(state)
-    LaunchedEffect(identity, displayActive, point, host) {
-        if (!displayActive || identity == null || point == null || host == null) return@LaunchedEffect
+    LaunchedEffect(identity, displayActive, requestActive, point, host) {
+        if (!requestActive || identity == null || point == null || host == null) return@LaunchedEffect
         val result = try { host.address(identity, point.latitude, point.longitude) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
-        if (currentDisplay.value && window.isWindowFocused && latest.value.mapVisible && latest.value.matchesHistory(identity)) address = result.orEmpty().take(512)
+        if (currentRequest.value && latest.value.mapVisible && latest.value.matchesHistory(identity)) address = result.orEmpty().take(512)
     }
     return if (displayActive) address else ""
 }

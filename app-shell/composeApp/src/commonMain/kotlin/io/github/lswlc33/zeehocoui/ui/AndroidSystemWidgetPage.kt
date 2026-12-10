@@ -5,10 +5,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.surfaces.WidgetPreviewState
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.*
@@ -32,8 +38,9 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
     var size by remember { mutableIntStateOf(3) }
     var slot by remember { mutableIntStateOf(-1) }
     var reset by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<JsonObject?>(null) }
-    var previewLoading by remember { mutableStateOf(false) }
+    var previewState by remember { mutableStateOf(WidgetPreviewState<JsonObject>()) }
+    var previewJob by remember { mutableStateOf<Job?>(null) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
     val sizes = listOf("1x1", "2x2", "4x2", "4x4")
     val sizeLabels = listOf("1×1", "2×2", "4×2", "4×4")
     val widgets = session.data.systemRows("widgets")
@@ -45,17 +52,31 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
         (widget?.get(fieldsKey) as? JsonArray).orEmpty().map { it.jsonPrimitive.content } else emptyList()
     val ready = widget != null && session.loaded && !session.busy
     fun set(field: String, value: String) { session.run("widget.set", systemArgs("id" to JsonPrimitive(id), "field" to JsonPrimitive(field), "value" to JsonPrimitive(value))) }
-    fun reloadPreview() {
-        val target = id; val requested = effectiveSize
-        scope.launch {
-            previewLoading = true
-            try { session.protect {
+    suspend fun reloadPreview() {
+        val target = id
+        val requested = effectiveSize
+        previewState = previewState.beginRead(target, requested)
+        try {
+            session.protect {
                 val result = session.port.read("widget_preview", session.identity, systemArgs("id" to JsonPrimitive(target), "size" to JsonPrimitive(requested)))
-                if (session.identity.matches(session.port.repository?.state?.value ?: state) && target == id && requested == effectiveSize) preview = result
-            } } finally { previewLoading = false }
+                if (session.identity.matches(session.port.repository?.state?.value ?: state) && target == id && requested == effectiveSize) {
+                    previewState = previewState.acceptRead(target, requested, result)
+                }
+            }
+        } finally {
+            previewState = previewState.finishRead(target, requested)
         }
     }
-    LaunchedEffect(widget, effectiveSize) { preview = null; if (widget != null) reloadPreview() }
+    fun requestPreview() {
+        if (!windowFocused || widget == null) return
+        previewJob?.cancel()
+        previewJob = scope.launch { reloadPreview() }
+    }
+    LaunchedEffect(widget, effectiveSize, windowFocused) {
+        if (windowFocused) requestPreview() else previewJob?.cancel()
+    }
+    val preview = previewState.snapshotFor(id, effectiveSize)
+    val previewLoading = previewState.loadingFor(id, effectiveSize)
     val image = remember(preview) {
         preview?.takeIf { it.systemFlag("ok") }?.systemText("base64")
             ?.takeIf(String::isNotBlank)?.let { runCatching { Base64.decode(it).decodeToImageBitmap() }.getOrNull() }
@@ -63,7 +84,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
     val samplePreview = preview?.systemText("source") == "sample"
     val previewTime = preview?.systemLong("updatedAt")?.takeIf { it > 0 }
     CouiPage(title = stringResource(Res.string.asp_coui_widgets), onBack = onBack, modifier = modifier, snackbarHostState = feedback.snackbar,
-        onRefresh = { session.refresh(); reloadPreview() }, overlays = {
+        onRefresh = { session.refresh(); requestPreview() }, overlays = {
             CouiOverlayDialog(show = reset, title = stringResource(if (id == 0) Res.string.asp_cws_reset_global else Res.string.sys_panel_reset_instance), summary = stringResource(Res.string.sys_reset_body), onDismissRequest = { reset = false }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { reset = false },
                     positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) { reset = false; session.run("widget.reset", systemArgs("id" to JsonPrimitive(id))) })
@@ -92,7 +113,11 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                 item { AndroidSystemDropdown(Res.string.asp_cws_target, widgets.map { row ->
                     if (row.systemLong("id") == 0L) stringResource(Res.string.asp_cws_global) else stringResource(Res.string.sys_widget_instance, row.systemText("size"), row.systemLong("id").toInt())
                 }, widgets.indexOfFirst { it.systemLong("id").toInt() == id }.coerceAtLeast(0), { selectedTarget = widgets[it].systemLong("id").toInt(); slot = -1 }, ready) }
-                item { BasicComponent(title = stringResource(Res.string.asp_cws_global_hint)) }
+                item { BasicComponent(
+                    title = stringResource(Res.string.feedback_widget_tips_global_title),
+                    summary = stringResource(Res.string.feedback_widget_tips_global_summary),
+                    endActions = { WidgetInfoTooltip(Res.string.feedback_widget_tips_global_help) },
+                ) }
                 item { AndroidSystemDropdown(Res.string.asp_cws_preview_size, sizeLabels, sizes.indexOf(effectiveSize).coerceAtLeast(0), { size = it; slot = -1 }, ready && id == 0) }
             }
         }
@@ -101,11 +126,15 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (image != null) Image(bitmap = image, contentDescription = stringResource(Res.string.asp_cws_preview), modifier = Modifier.widthIn(max = when (effectiveSize) { "1x1" -> 68.dp; "2x2" -> 140.dp; else -> 280.dp }).fillMaxWidth().aspectRatio(image.width.toFloat() / image.height).heightIn(max = 400.dp))
-                    else Text(stringResource(if (previewLoading) Res.string.sys_loading else Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    else if (!previewLoading) Text(stringResource(Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                     if (image != null) Text(stringResource(if (samplePreview) Res.string.sys_panel_preview_sample else Res.string.sys_panel_preview_snapshot), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                     if (!samplePreview && previewTime != null) Text(stringResource(Res.string.sys_panel_preview_at, systemTime(previewTime)), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                    Text(stringResource(Res.string.asp_cws_preview_hint), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                    BasicComponent(title = stringResource(Res.string.asp_cws_reload), enabled = ready, onClick = { session.run("widget.refresh"); reloadPreview() })
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(Res.string.feedback_widget_tips_preview_summary), modifier = Modifier.weight(1f), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                        if (previewLoading) CircularProgressIndicator(size = 22.dp)
+                        WidgetInfoTooltip(Res.string.feedback_widget_tips_preview_help)
+                    }
+                    BasicComponent(title = stringResource(Res.string.asp_cws_reload), enabled = ready, onClick = { session.run("widget.refresh"); requestPreview() })
                 }
             }
         }
@@ -142,7 +171,11 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             AndroidSystemCard {
                 if (fields.isEmpty()) item { BasicComponent(title = stringResource(Res.string.asp_cws_no_stats)) }
                 else {
-                    item { BasicComponent(title = stringResource(if (effectiveSize == "4x2") Res.string.asp_cws_stats_order_two else Res.string.asp_cws_stats_order_six)) }
+                    item { BasicComponent(
+                        title = stringResource(if (effectiveSize == "4x2") Res.string.asp_cws_stats_order_two else Res.string.asp_cws_stats_order_six),
+                        summary = stringResource(Res.string.feedback_widget_tips_unknown_summary),
+                        endActions = { WidgetInfoTooltip(Res.string.feedback_widget_tips_stats_help) },
+                    ) }
                     fields.forEachIndexed { index, metric -> item(key = index) {
                         ArrowPreference(title = stringResource(Res.string.asp_cws_slot, index + 1), summary = androidWidgetMetrics.firstOrNull { it.first == metric }?.let { stringResource(it.second) }.orEmpty(),
                             enabled = ready, onClick = { slot = index })
@@ -153,7 +186,11 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
         item("widget_wallpaper") {
             PreferenceCategory(title = stringResource(Res.string.asp_cws_wallpaper))
             AndroidSystemCard {
-                item { BasicComponent(title = stringResource(Res.string.asp_cws_wallpaper_hint)) }
+                item { BasicComponent(
+                    title = stringResource(Res.string.feedback_widget_tips_wallpaper_title),
+                    summary = stringResource(Res.string.feedback_widget_tips_wallpaper_summary),
+                    endActions = { WidgetInfoTooltip(Res.string.feedback_widget_tips_wallpaper_help) },
+                ) }
                 item { ArrowPreference(title = stringResource(Res.string.asp_cws_system_wallpaper), onClick = { session.run("settings.wallpaper") }) }
             }
         }
@@ -164,6 +201,23 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                 BasicComponent(title = stringResource(Res.string.asp_cws_add_size, sizeLabels[index]), summary = stringResource(Res.string.asp_cws_pin_hint), enabled = session.data.systemFlag("pinSupported") && ready,
                     onClick = { session.run("widget.pin", systemArgs("size" to JsonPrimitive(pinSize))) })
             } } }
+        }
+    }
+}
+
+@Composable
+private fun WidgetInfoTooltip(help: StringResource) {
+    val state = rememberTooltipState()
+    val scope = rememberCoroutineScope()
+    val description = stringResource(Res.string.feedback_widget_tips_info_label)
+    TooltipBox(
+        state = state,
+        tooltip = { Tooltip(text = stringResource(help), mode = TooltipMode.Info) },
+        dismissOnTouchOutside = true,
+        enableUserInput = true,
+    ) {
+        IconButton(onClick = { scope.launch { state.show() } }, modifier = Modifier.semantics { contentDescription = description }) {
+            Icon(COUIIcons.Info, null, Modifier.size(20.dp), tint = COUITheme.colorScheme.labelSecondary)
         }
     }
 }

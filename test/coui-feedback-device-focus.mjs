@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const root = new URL('../', import.meta.url);
+const access = readFileSync(new URL('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidDeviceAccessPages.kt', root), 'utf8');
+const ota = readFileSync(new URL('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/AndroidDeviceOtaPages.kt', root), 'utf8');
+const update = readFileSync(new URL('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProfileUpdateCard.kt', root), 'utf8');
+const avatar = access.slice(access.indexOf('private fun DeviceShareAvatar'), access.indexOf('@Composable', access.indexOf('private fun DeviceShareAvatar') + 1));
+assert.doesNotMatch(avatar, /LaunchedEffect\(handle, url, focused, client\) \{\s*image = null/);
+assert.match(avatar, /var image by remember\(handle, url\)/);
+assert.ok(avatar.includes('LaunchedEffect(handle, url, focused, client)'));
+assert.match(ota, /if \(busy\) Row[\s\S]*CircularProgressIndicator\(size = 24\.dp\)/);
+assert.doesNotMatch(ota, /LinearProgressIndicator/);
+assert.match(update, /CircularProgressIndicator\(size = 24\.dp\)/);
+assert.doesNotMatch(update, /LinearProgressIndicator/);
+assert.match(update, /profile_update_cuu_download_percent/);
+console.log('PASS device focus retains avatar; OTA/app updater use circular progress and retain numeric progress');

@@ -6,17 +6,20 @@ import { cachedJar, compileKotlinOffline } from './coui-offline-kotlin-runner.mj
 const source = relative => fileURLToPath(new URL('../' + relative, import.meta.url));
 const root = 'app-shell/composeApp/src/commonMain/';
 const sheet = readFileSync(source(root + 'kotlin/io/github/lswlc33/zeehocoui/ui/ProfileSocialSheet.kt'), 'utf8');
+const dialogs = readFileSync(source(root + 'kotlin/io/github/lswlc33/zeehocoui/ui/CouiDialogs.kt'), 'utf8');
 const host = readFileSync(source(root + 'kotlin/io/github/lswlc33/zeehocoui/ui/ProfileHost.kt'), 'utf8');
 const repository = readFileSync(source(root + 'kotlin/io/github/lswlc33/zeehocoui/data/AppRepository.kt'), 'utf8');
 const endpoints = readFileSync(source(root + 'kotlin/io/github/lswlc33/zeehocoui/data/AppFeatureEndpoints.kt'), 'utf8');
 assert.match(host, /onStatClick: \(\(String\) -> Unit\)\? = null/);
 assert.match(host, /onStatClick = onStatClick \?:/);
 assert.match(host, /overlays = \{[\s\S]*SharedProfileSocialSheet/);
-assert.match(host, /remember\(state.currentAccountId, state.selectedVin, state.selectedVehicleAccountId,[\s\S]*state.accountEpoch, state.vehicleEpoch\)/);
-assert.match(sheet, /heightIn\(min = 560.dp\)/);
-assert.match(sheet, /heightIn\(min = 240.dp\)/);
-assert.match(sheet, /heightFraction = if \(feed\) 0.85f else null/);
-assert.match(sheet, /scrollContent = !feed/);
+assert.match(sheet, /profileSocialSheetMaxHeight\(windowHeight: Dp\): Dp = windowHeight \* 0\.75f/);
+assert.match(sheet, /LocalWindowInfo\.current\.containerSize\.height/);
+assert.match(sheet, /heightIn\(max = with\(LocalDensity\.current/);
+assert.doesNotMatch(sheet, /heightIn\(min = (?:560|240)\.dp\)|heightFraction = if \(feed\) 0\.85f/);
+assert.match(dialogs, /scrollContent: Boolean = true/);
+assert.match(dialogs, /if \(scrollContent\) Modifier\.verticalScroll\(scroll\)/);
+assert.match(sheet, /rows\.forEachIndexed/);
 assert.match(sheet, /onDismissFinished = onDismiss/);
 const localeStrings = locale => [...readFileSync(source(root + 'composeResources/' + locale + '/strings_profile_social.xml'), 'utf8')
   .matchAll(/<string name="([^"]+)">([\s\S]*?)<\/string>/g)];
@@ -30,9 +33,9 @@ const pure = sheet.slice(sheet.indexOf('// Pure social projection.'), sheet.inde
 assert.doesNotMatch(pure, /import (?:android|java)\b|AppRepository|AppTransport|LaunchedEffect|HomeVehicleImageCache|suspend /);
 assert.match(host, /activeRepository\.refreshProfileSocial\(kind, request\.page, request\.cursor\)/);
 assert.match(repository, /public suspend fun refreshProfileSocial\(kind: String, page: Int = 1, cursor: String = ""\)/);
-assert.match(repository, /requireCurrent\(frame\)[\s\S]*sequence != profileSocialSequence/);
+assert.match(repository, /requireCurrent\(frame\)[\s\S]*sequence != profileSocialSequences\.value\[kind\]/);
 assert.match(repository, /appFeatureRequestSpec\(endpoint, params, null/);
-assert.match(repository, /profileSocialResponseKey\(current, kind, page\)/);
+assert.match(repository, /profileSocialResponsesAfterReply\(/);
 for (const route of ['mine_article', 'mine_article_more', 'mine_fans', 'mine_follows']) {
   assert.ok(endpoints.includes('e("' + route + '"'), 'Missing production GET endpoint alias: ' + route);
 }
@@ -44,7 +47,7 @@ for (const marker of ['/v1.0/social/cfmotoserversocial/community/mineArticleInfo
 const runner = compileKotlinOffline({
   sources: [source(root + 'kotlin/io/github/lswlc33/zeehocoui/data/AppModels.kt'), source('test/CouiProfileSocialContract.kt')],
   generated: {
-    'ProfileSocialProjection.kt': 'package io.github.lswlc33.zeehocoui.profile\nimport io.github.lswlc33.zeehocoui.data.AppReply\nimport io.github.lswlc33.zeehocoui.data.AppState\nimport io.github.lswlc33.zeehocoui.data.text\nimport kotlinx.serialization.json.*\ninternal const val PROFILE_SOCIAL_PAGE_SIZE = 20\ninternal fun profileSocialResponseKey(state: AppState, kind: String, page: Int): String = "profile:social:" + state.accountEpoch + ":" + state.vehicleEpoch + ":" + kind + ":" + page\n' + pure,
+    'ProfileSocialProjection.kt': 'package io.github.lswlc33.zeehocoui.profile\nimport io.github.lswlc33.zeehocoui.data.AppReply\nimport io.github.lswlc33.zeehocoui.data.AppState\nimport io.github.lswlc33.zeehocoui.data.text\nimport kotlinx.serialization.json.*\ninternal data class Dp(val value: Float) { operator fun times(scale: Float) = Dp(value * scale) }\ninternal const val PROFILE_SOCIAL_PAGE_SIZE = 20\ninternal fun profileSocialResponseKey(state: AppState, kind: String, page: Int): String = "profile:social:" + state.accountEpoch + ":" + state.vehicleEpoch + ":" + kind + ":" + page\n' + pure,
   },
   extraClasspath: [cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-core-jvm'), cachedJar('org.jetbrains.kotlinx', 'kotlinx-serialization-json-jvm')],
   mainClass: 'io.github.lswlc33.zeehocoui.profile.CouiProfileSocialContractKt',

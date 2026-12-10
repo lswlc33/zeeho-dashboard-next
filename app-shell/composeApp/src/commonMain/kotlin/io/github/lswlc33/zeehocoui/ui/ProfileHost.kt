@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import kotlinx.coroutines.CancellationException
 import io.github.lswlc33.zeehocoui.data.AppState
+import io.github.lswlc33.zeehocoui.data.profileSocialReplyIsUsable
 import io.github.lswlc33.zeehocoui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import io.github.lswlc33.zeehocoui.ui.formatHomeLocalDateTime
@@ -59,41 +60,59 @@ public fun SharedProfileHost(
     var socialRequestGeneration by remember(repository, identity, socialKind) { mutableIntStateOf(0) }
     var socialRequestLoading by remember(repository, identity, socialKind) { mutableStateOf(false) }
     var socialRequestFailed by remember(repository, identity, socialKind) { mutableStateOf(false) }
+    var socialRequestFailedPage by remember(repository, identity, socialKind) { mutableStateOf<Int?>(null) }
+    var socialRequestFailedCursor by remember(repository, identity, socialKind) { mutableStateOf("") }
+    var socialRequestAuthRequired by remember(repository, identity, socialKind) { mutableStateOf(false) }
+    var socialSheetActive by remember(identity, socialKind) { mutableStateOf(true) }
+    val currentFocus = rememberUpdatedState(focused)
     LaunchedEffect(repository, identity, month, focused, profileRefreshGeneration) {
         if (!focused || preview != null || account == null || repository?.featureIdentityCurrent(identity) != true) return@LaunchedEffect
         profileRefreshing = true
         try { repository.refreshProfile(month) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Individual unavailable readings stay unknown and can be retried. */ }
-        finally { profileRefreshing = false }
+        finally { if (currentFocus.value) profileRefreshing = false }
     }
-    LaunchedEffect(repository, identity, socialKind, socialRequestGeneration) {
+    LaunchedEffect(repository, identity, socialKind, socialRequestGeneration, focused, socialSheetActive) {
         val kind = socialKind ?: return@LaunchedEffect
-        if (kind !in setOf("posts", "fans", "follows") || preview != null || account == null) return@LaunchedEffect
+        if (!focused || !socialSheetActive || kind !in setOf("posts", "fans", "follows") || preview != null || account == null) return@LaunchedEffect
         val activeRepository = repository ?: return@LaunchedEffect
-        if (!activeRepository.featureIdentityCurrent(identity)) return@LaunchedEffect
+        if (!profileSocialRequestAllowed(focused, socialSheetActive, activeRepository.featureIdentityCurrent(identity))) return@LaunchedEffect
         val generation = socialRequestGeneration
         val request = socialPageRequest
         socialRequestLoading = true
-        socialRequestFailed = false
         try {
-            activeRepository.refreshProfileSocial(kind, request.page, request.cursor)
+            val reply = activeRepository.refreshProfileSocial(kind, request.page, request.cursor)
+            if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
+                val succeeded = profileSocialReplyIsUsable(kind, reply, account.userid)
+                socialRequestFailed = !succeeded
+                socialRequestFailedPage = if (succeeded) null else request.page
+                socialRequestFailedCursor = if (succeeded) "" else request.cursor
+                socialRequestAuthRequired = reply.auth
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
                 socialRequestFailed = true
+                socialRequestFailedPage = request.page
+                socialRequestFailedCursor = request.cursor
+                socialRequestAuthRequired = false
             }
         } finally {
-            if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
+            if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity) && currentFocus.value) {
                 socialRequestLoading = false
             }
         }
     }
     val requestSocialPage: (Int, String) -> Unit = { page, cursor ->
-        if (!socialRequestLoading && repository != null && account != null && preview == null) {
+        if (!socialRequestLoading && account != null && preview == null &&
+            profileSocialRequestAllowed(focused, socialSheetActive, repository?.featureIdentityCurrent(identity) == true)) {
             socialPageRequest = ProfileSocialPageRequest(page, cursor)
             socialRequestFailed = false
+            socialRequestFailedPage = null
+            socialRequestFailedCursor = ""
+            socialRequestAuthRequired = false
             socialRequestLoading = true
             socialRequestGeneration++
         }
@@ -106,7 +125,12 @@ public fun SharedProfileHost(
     SharedProfilePage(
         model = model,
         notices = { if (preview != null) HomeDashboardPreviewNotice(stringResource(Res.string.home_dashboard_preview_notice)) },
-        batteryValues = { if (preview != null) ProfileFirstRunBatteryPair() else ProfileUnknownBatteryPair() },
+        batteryValues = {
+            if (preview != null) ProfileFirstRunBatteryPair()
+            else io.github.lswlc33.zeehocoui.battery.BatteryHealthValues(
+                io.github.lswlc33.zeehocoui.ui.rememberBatteryHealthAnalysis(repository, state),
+            )
+        },
         onOpen = onOpen,
         onStatClick = onStatClick ?: { kind ->
             if (isProfileSocialKind(kind)) socialKind = kind else onOpen(kind)
@@ -126,13 +150,22 @@ public fun SharedProfileHost(
             overlays()
             socialKind?.let { kind ->
                 val canRequestSocial = repository != null && account != null && preview == null &&
-                    repository.featureIdentityCurrent(identity)
+                    profileSocialRequestAllowed(focused, socialSheetActive, repository.featureIdentityCurrent(identity))
                 SharedProfileSocialSheet(
                     state = state,
                     kind = kind,
                     onDismiss = { socialKind = null },
+                    onDismissStarted = {
+                        socialSheetActive = false
+                        socialRequestLoading = false
+                        socialRequestGeneration++
+                    },
                     loading = socialRequestLoading,
+                    loadingPage = socialPageRequest.page,
                     requestFailed = socialRequestFailed,
+                    failedPage = socialRequestFailedPage,
+                    failedCursor = socialRequestFailedCursor,
+                    requestAuthRequired = socialRequestAuthRequired,
                     onRetry = if (canRequestSocial && kind in setOf("posts", "fans", "follows")) {
                         { requestSocialPage(1, "") }
                     } else null,

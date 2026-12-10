@@ -44,13 +44,20 @@ internal fun BackgroundProtectionPage(
     // unconditional poll. Losing focus or leaving this page cancels this read-only loop.
     LaunchedEffect(session, focused) {
         if (!focused) return@LaunchedEffect
+        if (!session.loaded) {
+            reading = true
+            try { session.load(); readFailed = false }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { readFailed = true }
+            finally { reading = false }
+        }
         while (isActive) {
+            delay(3_000)
             if (!session.busy && !reading) {
                 try { session.load(); readFailed = false }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { readFailed = true }
             }
-            delay(3_000)
         }
     }
     val data = session.data
@@ -58,7 +65,7 @@ internal fun BackgroundProtectionPage(
     var confirmation by remember(session) { mutableStateOf("") }
     var recentsHelp by remember(session) { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
-    val ready = session.loaded && !session.busy && !readFailed && focused
+    val ready = session.loaded && !session.busy && !readFailed
     val checkStatus: () -> Unit = {
         if (!session.busy && !reading && focused) scope.launch {
             reading = true
@@ -115,29 +122,32 @@ internal fun BackgroundProtectionPage(
         item("background_current") {
             PreferenceCategory(title = stringResource(Res.string.bg_feedback_current))
             AndroidSystemCard {
-                item {
+                if (!session.loaded) item {
                     BasicComponent(
                         title = stringResource(when {
                             readFailed -> Res.string.bg_feedback_read_failed
-                            !session.loaded -> Res.string.bg_feedback_loading
-                            else -> backgroundSyncTitle(facts.syncState)
+                            reading -> Res.string.feedback_system_status_reading
+                            else -> Res.string.feedback_system_status_waiting_focus
                         }),
-                        summary = when {
-                            readFailed -> stringResource(Res.string.bg_feedback_read_failed_detail,
-                                systemTime(facts.observedAt ?: 0))
-                            !session.loaded -> null
-                            else -> backgroundSyncDetail(facts)
-                        },
+                        summary = if (readFailed) stringResource(Res.string.bg_feedback_read_failed_detail,
+                            systemTime(facts.observedAt ?: 0)) else null,
+                        endActions = { if (reading) CircularProgressIndicator(size = 24.dp) },
                     )
+                } else {
+                    item { BasicComponent(title = stringResource(backgroundSyncTitle(facts.syncState)), summary = backgroundSyncDetail(facts)) }
+                    if (readFailed) item {
+                        BasicComponent(title = stringResource(Res.string.bg_feedback_read_failed),
+                            summary = stringResource(Res.string.bg_feedback_read_failed_detail, systemTime(facts.observedAt ?: 0)))
+                    }
+                    item {
+                        BackgroundFactRow(
+                            Res.string.bg_feedback_last_success,
+                            backgroundElapsed(facts.lastSuccess, facts.observedAt),
+                            Res.string.bg_feedback_last_success_purpose,
+                        )
+                    }
                 }
-                item {
-                    BackgroundFactRow(
-                        Res.string.bg_feedback_last_success,
-                        backgroundElapsed(facts.lastSuccess, facts.observedAt),
-                        Res.string.bg_feedback_last_success_purpose,
-                    )
-                }
-                if (facts.needsAccount) item {
+                if (session.loaded && facts.needsAccount) item {
                     BackgroundActionRow(
                         Res.string.bg_feedback_accounts,
                         if ((facts.authenticationRequired ?: 0) > 0) stringResource(Res.string.bg_feedback_auth_required, facts.authenticationRequired!!.toInt())
@@ -145,7 +155,7 @@ internal fun BackgroundProtectionPage(
                         Res.string.bg_feedback_accounts_purpose, Res.string.bg_feedback_open_accounts, ready,
                     ) { onOpen("account_management") }
                 }
-                if ((facts.retrying ?: 0) > 0) item {
+                if (session.loaded && (facts.retrying ?: 0) > 0) item {
                     BackgroundActionRow(
                         Res.string.bg_feedback_retry,
                         stringResource(Res.string.bg_feedback_retry_count, facts.retrying!!.toInt()),
@@ -153,10 +163,10 @@ internal fun BackgroundProtectionPage(
                         checkStatus,
                     )
                 }
-                item { BasicComponent(title = stringResource(Res.string.bg_feedback_check), enabled = !reading && !session.busy && focused, onClick = checkStatus) }
+                item { BasicComponent(title = stringResource(Res.string.bg_feedback_check), enabled = !reading && !session.busy, onClick = checkStatus) }
             }
         }
-        item("background_daily") {
+        if (session.loaded) item("background_daily") {
             PreferenceCategory(title = stringResource(Res.string.bg_feedback_daily))
             AndroidSystemCard {
                 item {
@@ -172,9 +182,10 @@ internal fun BackgroundProtectionPage(
                         },
                     )
                 }
-                if (facts.enabled == true || facts.scheduled == true) item {
+                if (facts.enabled != null || facts.scheduled != null || facts.scheduledReadError) item {
                     BackgroundFactRow(Res.string.bg_feedback_plan,
-                        backgroundBoolean(facts.scheduled, Res.string.bg_feedback_scheduled, Res.string.bg_feedback_not_scheduled),
+                        if (facts.scheduledReadError) stringResource(Res.string.feedback_system_status_schedule_read_error)
+                        else backgroundBoolean(facts.scheduled, Res.string.bg_feedback_scheduled, Res.string.bg_feedback_not_scheduled),
                         Res.string.bg_feedback_plan_purpose)
                 }
                 if (facts.canRetryService) item {
@@ -189,7 +200,7 @@ internal fun BackgroundProtectionPage(
                 }
             }
         }
-        if (facts.showSystemItems) item("background_system") {
+        if (session.loaded && facts.showSystemItems) item("background_system") {
             PreferenceCategory(title = stringResource(Res.string.bg_feedback_system))
             AndroidSystemCard {
                 if (facts.showBattery) item {
@@ -232,19 +243,19 @@ internal fun BackgroundProtectionPage(
                 }
                 if (facts.showSystemHelp) {
                     item {
-                        BackgroundActionRow(Res.string.bg_feedback_system_help, stringResource(Res.string.bg_feedback_unknown),
+                        BackgroundActionRow(Res.string.bg_feedback_system_help, stringResource(Res.string.feedback_system_status_unreadable),
                             Res.string.bg_feedback_system_help_purpose, Res.string.bg_feedback_open_autostart, ready,
                         ) { session.run("settings.autostart") }
                     }
                     item {
-                        BackgroundActionRow(Res.string.bg_feedback_recents, stringResource(Res.string.bg_feedback_unknown),
+                        BackgroundActionRow(Res.string.bg_feedback_recents, stringResource(Res.string.feedback_system_status_unreadable),
                             Res.string.bg_feedback_recents_purpose, Res.string.bg_feedback_recents_action, ready,
                         ) { recentsHelp = true }
                     }
                 }
             }
         }
-        item("background_advanced") {
+        if (session.loaded) item("background_advanced") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
                     item {
@@ -259,18 +270,23 @@ internal fun BackgroundProtectionPage(
                 }
                 ExpandableGroupContent(expanded = advanced) {
                     if (advanced) CardListGroup {
-                        item {
-                            BackgroundActionRow(Res.string.bg_feedback_root_permission,
-                                backgroundBoolean(facts.rootGranted, Res.string.bg_feedback_allowed, Res.string.bg_feedback_root_not_granted),
-                                Res.string.bg_feedback_root_permission_purpose, Res.string.bg_feedback_root_request, ready,
-                            ) { confirmation = "root.request" }
+                        if (facts.rootReadError) item {
+                            BasicComponent(title = stringResource(Res.string.feedback_system_status_root_read_error),
+                                summary = stringResource(Res.string.feedback_system_status_root_read_error_detail))
+                        } else {
+                            item {
+                                BackgroundActionRow(Res.string.bg_feedback_root_permission,
+                                    backgroundBoolean(facts.rootGranted, Res.string.bg_feedback_allowed, Res.string.bg_feedback_root_not_granted),
+                                    Res.string.bg_feedback_root_permission_purpose, Res.string.bg_feedback_root_request, ready,
+                                ) { confirmation = "root.request" }
+                            }
+                            item {
+                                BackgroundFactRow(Res.string.bg_feedback_supervisor,
+                                    backgroundBoolean(facts.supervisorConnected, Res.string.bg_feedback_connected, Res.string.bg_feedback_not_connected),
+                                    Res.string.bg_feedback_supervisor_purpose)
+                            }
+                            item { BackgroundFactRow(Res.string.bg_feedback_watch, backgroundWatchState(facts), Res.string.bg_feedback_watch_purpose) }
                         }
-                        item {
-                            BackgroundFactRow(Res.string.bg_feedback_supervisor,
-                                backgroundBoolean(facts.supervisorConnected, Res.string.bg_feedback_connected, Res.string.bg_feedback_not_connected),
-                                Res.string.bg_feedback_supervisor_purpose)
-                        }
-                        item { BackgroundFactRow(Res.string.bg_feedback_watch, backgroundWatchState(facts), Res.string.bg_feedback_watch_purpose) }
                         item {
                             BackgroundFactRow(Res.string.bg_feedback_heartbeat,
                                 backgroundElapsed(facts.heartbeat, facts.observedAt), Res.string.bg_feedback_heartbeat_purpose)
@@ -348,6 +364,7 @@ private fun backgroundOverlayState(facts: BackgroundProtectionFacts): String = s
 @Composable
 private fun backgroundRootSummary(state: BackgroundRootState): String = stringResource(when (state) {
     BackgroundRootState.Unknown -> Res.string.bg_feedback_unknown
+    BackgroundRootState.ReadError -> Res.string.feedback_system_status_root_read_error
     BackgroundRootState.Checking -> Res.string.bg_feedback_root_checking
     BackgroundRootState.NotGranted -> Res.string.bg_feedback_root_not_granted
     BackgroundRootState.Disconnected -> Res.string.bg_feedback_root_disconnected
@@ -358,6 +375,7 @@ private fun backgroundRootSummary(state: BackgroundRootState): String = stringRe
 
 @Composable
 private fun backgroundWatchState(facts: BackgroundProtectionFacts): String = stringResource(when {
+    facts.rootReadError -> Res.string.feedback_system_status_root_read_error
     facts.rootCoolingDown == true -> Res.string.bg_feedback_watch_cooldown
     facts.rootWatching == true -> Res.string.bg_feedback_watch_active
     facts.rootReason == "background_disabled" -> Res.string.bg_feedback_watch_background_off

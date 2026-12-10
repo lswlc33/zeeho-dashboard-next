@@ -64,7 +64,7 @@ internal fun HomeChargePanels(repository: AppRepository, source: AppState, show:
             val root = (androidRideReply(state, "charge_history") ?: androidRideReply(state, "charge"))?.obj()
             CouiBottomSheet(show = show && !initialRecords, title = stringResource(Res.string.battery_parity_current), onDismiss = onDismiss,
                 onDismissFinished = { if (pendingRecords) { pendingRecords = false; records = true } }) {
-                if (load?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                if (load?.loading == true) CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
                 if (load?.error == true) BasicComponent(summary = stringResource(Res.string.history_shared_read_error))
                 BatteryChargeCurrent(current, root?.get("live") as? JsonObject) {
                     pendingRecords = true

@@ -1,12 +1,19 @@
 package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
@@ -125,37 +132,72 @@ internal fun AndroidRideFold(title: String, content: @Composable () -> Unit) {
     }
 }
 
-/** Real timestamp axis; absent readings and gaps are not interpolated. */
+/** Real timestamp axis with a bounded readout on the same straight segments. */
 @Composable
 internal fun AndroidRideChart(title: String, points: List<AndroidRidePoint>, unit: String, modifier: Modifier = Modifier) {
-    val valid = points.filter { it.value?.isFinite() == true }
+    val rows = remember(points) { androidRideChartRows(points, -Double.MAX_VALUE) }
+    val valid = rows.filter { it.value?.isFinite() == true }
     val color = COUITheme.colorScheme.primary
     val baseline = COUITheme.colorScheme.divider
     val empty = stringResource(Res.string.ride_parity_no_samples)
+    var selected by remember(rows) { mutableStateOf<Long?>(null) }
+    var width by remember { mutableFloatStateOf(1f) }
+    var height by remember { mutableFloatStateOf(1f) }
+    val hitTolerancePx = with(LocalDensity.current) { 20.dp.toPx() }
+    val verticalPaddingPx = with(LocalDensity.current) { 8.dp.toPx() }
     Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = COUITheme.textStyles.headlineXS)
         if (valid.isEmpty()) Text(empty, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
         else {
             val min = valid.minOf { it.value!! }; val max = valid.maxOf { it.value!! }
-            Text(androidRideNumber(min) + "–" + androidRideNumber(max) + " " + unit,
-                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            val start = rows.first().timeMs
+            val end = rows.last().timeMs
+            val range = (max - min).takeIf { it > 0 } ?: 1.0
             val description = title + ": " + valid.size + " · " + androidRideTime(valid.first().timeMs) + "–" + androidRideTime(valid.last().timeMs)
-            Canvas(Modifier.fillMaxWidth().height(150.dp).semantics { contentDescription = description }) {
-                val start = points.minOfOrNull { it.timeMs } ?: 0L
-                val span = ((points.maxOfOrNull { it.timeMs } ?: start) - start).coerceAtLeast(1L).toDouble()
-                val range = (max - min).takeIf { it > 0 } ?: 1.0
-                fun location(p: AndroidRidePoint): Offset = Offset(
-                    ((p.timeMs - start) / span * size.width).toFloat(),
-                    (size.height - 8.dp.toPx() - (p.value!! - min) / range * (size.height - 16.dp.toPx())).toFloat())
-                drawLine(baseline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-                points.zipWithNext().forEach { (a, b) ->
-                    if (a.value?.isFinite() == true && b.value?.isFinite() == true && b.timeMs - a.timeMs in 1..900_000L)
-                        drawLine(color, location(a), location(b), 2.dp.toPx(), StrokeCap.Round)
-                }
-                valid.forEach { drawCircle(color, 2.dp.toPx(), location(it)) }
+            val track = AndroidRideChartSelectionTrack(rows, min, max, rangeFloor = 0.0, maxGapMs = 900_000L, linear = true)
+            fun select(position: Offset) {
+                selected = androidRideChartSelectionTimeAt(
+                    position.x.toDouble() / width, position.y.toDouble() / height, start, end, listOf(track),
+                    hitToleranceFraction = (hitTolerancePx / height).toDouble(),
+                    verticalPaddingFraction = (verticalPaddingPx / height).toDouble(),
+                )
             }
-            Text(androidRideTime(valid.first().timeMs) + " – " + androidRideTime(valid.last().timeMs),
-                style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+            val readout = selected?.let { time ->
+                androidRideChartLinearProbeAt(rows, time, 900_000L)?.let { probe ->
+                    (if (probe.interpolated) "~" else "") + androidRideNumber(probe.value) + " " + unit
+                } ?: "—"
+            } ?: (androidRideNumber(min) + "–" + androidRideNumber(max) + " " + unit)
+            Text(readout, style = COUITheme.textStyles.bodyS, color = if (selected == null) COUITheme.colorScheme.labelSecondary else color,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Canvas(Modifier.fillMaxWidth().height(150.dp).onSizeChanged {
+                width = it.width.toFloat().coerceAtLeast(1f); height = it.height.toFloat().coerceAtLeast(1f)
+            }.semantics { contentDescription = description }
+                .pointerInput(rows) { detectTapGestures { select(it) } }
+                .pointerInput(rows) { detectDragGesturesAfterLongPress(onDragStart = ::select) { change, _ -> select(change.position); change.consume() } }) {
+                val span = (end - start).coerceAtLeast(1L).toDouble()
+                val range = (max - min).takeIf { it > 0 } ?: 1.0
+                fun location(time: Long, value: Double): Offset = Offset(
+                    ((time - start) / span * size.width).toFloat(),
+                    (size.height - 8.dp.toPx() - (value - min) / range * (size.height - 16.dp.toPx())).toFloat())
+                drawLine(baseline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+                rows.zipWithNext().forEach { (a, b) ->
+                    if (a.value?.isFinite() == true && b.value?.isFinite() == true && b.timeMs - a.timeMs in 1..900_000L && !b.gapBefore)
+                        drawLine(color, location(a.timeMs, a.value!!), location(b.timeMs, b.value!!), 2.dp.toPx(), StrokeCap.Round)
+                }
+                valid.forEach { drawCircle(color, 2.dp.toPx(), location(it.timeMs, it.value!!)) }
+                selected?.let { time ->
+                    androidRideChartLinearProbeAt(rows, time, 900_000L)?.let { probe ->
+                        val point = location(time, probe.value)
+                        drawLine(baseline, Offset(point.x, 0f), Offset(point.x, size.height), 1.dp.toPx())
+                        drawCircle(color, 4.dp.toPx(), point)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(androidRideTime(valid.first().timeMs), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+                selected?.let { Text(androidRideTime(it), style = COUITheme.textStyles.bodyXS, color = color) }
+                Text(androidRideTime(valid.last().timeMs), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+            }
         }
     }
 }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feedback_widget_tips_info_label">小组件设置说明</string>
+    <string name="feedback_widget_tips_global_title">继承用的小组件默认值</string>
+    <string name="feedback_widget_tips_global_summary">未单独覆盖的实例使用此设置；统计布局按尺寸分别保存。</string>
+    <string name="feedback_widget_tips_global_help">未单独覆盖设置的实例会继承这里的值。外观和车辆选择适用于所有尺寸；各尺寸的统计布局分别保存。</string>
+    <string name="feedback_widget_tips_preview_summary">这里只显示预览；打开或刷新预览都不会请求车辆数据。</string>
+    <string name="feedback_widget_tips_preview_help">预览使用与桌面小组件相同的渲染器并保持实际宽高比例。桌面背景、缩放比例和系统布局可能影响最终显示。</string>
+    <string name="feedback_widget_tips_unknown_summary">车辆测量值缺失时仍显示为未知。</string>
+    <string name="feedback_widget_tips_stats_help">4x2 与 4x4 布局分别设置。若选择的指标已在另一格中，两格会交换位置。</string>
+    <string name="feedback_widget_tips_wallpaper_title">壁纸颜色适配</string>
+    <string name="feedback_widget_tips_wallpaper_summary">半透明主题使用壁纸颜色；不会保存壁纸图片。</string>
+    <string name="feedback_widget_tips_wallpaper_help">小组件读取系统桌面壁纸主色以保持文字清晰；无法读取时使用所选底色。预览不包含壁纸。</string>
+</resources>

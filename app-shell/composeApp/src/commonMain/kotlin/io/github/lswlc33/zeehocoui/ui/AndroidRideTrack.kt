@@ -41,34 +41,34 @@ internal fun AndroidRideTrackPage(trajectory: String, state: AppState, onBack: (
     val repository = LocalAndroidRideRepository.current
     val identity = state.historyIdentity()
     val focused = LocalWindowInfo.current.isWindowFocused
-    val active = rememberUpdatedState(focused && identity != null && (repository == null || repository.featureIdentityCurrent(identity)))
+    val identityCurrent = rememberUpdatedState(identity != null && (repository == null || repository.featureIdentityCurrent(identity)))
+    val active = rememberUpdatedState(focused && identityCurrent.value)
     var track by remember(trajectory, identity) { mutableStateOf<RideTrack?>(null) }
-    LaunchedEffect(trajectory, identity, focused) {
+    LaunchedEffect(trajectory, identity) {
         track = null
-        if (!active.value) return@LaunchedEffect
+        if (identity == null) return@LaunchedEffect
         val parsed = withContext(Dispatchers.Default) { val context = currentCoroutineContext(); RideTrackPolicy.parse(trajectory) { context.ensureActive() } }
-        if (active.value) track = parsed
+        if (identityCurrent.value) track = parsed
     }
     val ready = track
     if (ready == null) {
         CouiPageScaffold(stringResource(Res.string.android_ride_track_title), modifier, onBack = onBack, topBarStyle = CouiTopBarStyle.Small) { page ->
             Box(Modifier.fillMaxSize().padding(page.contentPadding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
-    } else key(ready, identity) { AndroidRideTrackPlayer(ready, state, active.value, onBack, modifier) }
+    } else key(ready, identity) { AndroidRideTrackPlayer(ready, state, active.value, identityCurrent.value, onBack, modifier) }
 }
 
 @Composable
-private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Boolean, onBack: () -> Unit, modifier: Modifier = Modifier) {
+private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Boolean, displayValid: Boolean, onBack: () -> Unit, modifier: Modifier = Modifier) {
     var playing by remember(track) { mutableStateOf(false) }
     var cursor by remember(track) { mutableLongStateOf(track.startMs) }
     var rate by remember(track) { mutableDoubleStateOf(1.0) }
     var epoch by remember(track) { mutableIntStateOf(0) }
-    var follow by remember(track) { mutableStateOf(true) }
     var ratePicker by remember(track) { mutableStateOf(false) }
     var viewportAction by remember(track) { mutableStateOf("") }
     var viewportActionId by remember(track) { mutableIntStateOf(0) }
     val currentActive = rememberUpdatedState(active)
-    LaunchedEffect(active) { if (!active) { playing = false; epoch++; ratePicker = false } }
+    LaunchedEffect(active) { if (!active) { playing = false; epoch++ } }
     val capturedRate = rate; val capturedEpoch = epoch
     LaunchedEffect(track, playing, capturedRate, capturedEpoch, active) {
         fun ownsClock() = isActive && playing && currentActive.value && epoch == capturedEpoch && rate == capturedRate
@@ -94,10 +94,10 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
             AndroidRideTrackLayout(side, map = {
                 Card(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize()) {
-                        if (active && mapHost != null && identity != null) {
+                        if (displayValid && mapHost != null && identity != null) {
                             mapHost.MapSurface(HistoryMapRequest(identity, visible = true, rideVisible = true, track = points, playhead = playhead,
-                                followPlayhead = follow, viewportAction = viewportAction, viewportActionId = viewportActionId), Modifier.fillMaxSize())
-                        } else if (active) AndroidRideTrackOffline(track, playhead, viewportAction, viewportActionId, Modifier.fillMaxSize())
+                                viewportAction = viewportAction, viewportActionId = viewportActionId), Modifier.fillMaxSize())
+                        } else if (displayValid) AndroidRideTrackOffline(track, playhead, viewportAction, viewportActionId, Modifier.fillMaxSize())
                         Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             TrackMapButton("+", stringResource(Res.string.android_ride_track_zoom_in)) { command("zoom_in") }
                             TrackMapButton("⊙", stringResource(Res.string.android_ride_track_fit)) { command("fit") }
@@ -148,11 +148,6 @@ private fun AndroidRideTrackPlayer(track: RideTrack, state: AppState, active: Bo
                                 }
                             }
                         }
-                        CardListGroup {
-                            item { io.github.suqi8.coui.kmp.preference.SwitchPreference(title = stringResource(Res.string.android_ride_track_follow), checked = follow, onCheckedChange = { follow = it }) }
-                        }
-                        if (!track.playable || track.incomplete || track.truncated) Text(stringResource(if (!track.playable) Res.string.android_ride_track_no_timeline else Res.string.android_ride_track_gap),
-                            Modifier.padding(16.dp), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
                     }
                 }
             })
@@ -242,6 +237,5 @@ internal fun AndroidRideTrackOffline(track: RideTrack, playhead: HistoryMapPoint
             track.samples.lastOrNull()?.let { drawCircle(secondary, 5.dp.toPx(), at(it.x, it.y)) }
             playhead?.let { drawCircle(primary, 7.dp.toPx(), at(RideTrackPolicy.normX(it.longitude), RideTrackPolicy.normY(it.latitude))) }
         }
-        Text(stringResource(Res.string.ride_parity_track_offline), Modifier.align(Alignment.BottomStart).padding(12.dp), style = COUITheme.textStyles.bodyXS, color = secondary)
     }
 }

@@ -66,6 +66,10 @@ internal class SyntheticTransport(private val platform: SyntheticPlatform) : App
                 put("voltage",73.25); put("soc",62); put("batteryTemp",26)
             }) }) }
             "vehicle_home" -> buildJsonObject { put("totalMileage",125.5) }
+            "mine_fans", "mine_follows", "mine_article", "mine_article_more" -> buildJsonObject {
+                put("uid", if (request.token == SYNTHETIC_TOKEN_A) SYNTHETIC_UID_A else SYNTHETIC_UID_B)
+                put("list", buildJsonArray { add(buildJsonObject { put("id", request.endpointId + "-synthetic") }) })
+            }
             else -> buildJsonObject { put("synthetic",true) }
         }
         return AppReply(true,"10000",data=data,http=200,requestAt=platform.now,receivedAt=platform.now)

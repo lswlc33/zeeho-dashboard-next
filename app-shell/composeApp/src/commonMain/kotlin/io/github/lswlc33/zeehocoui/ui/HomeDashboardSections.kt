@@ -246,18 +246,22 @@ fun HomeDashboardLocationCard(
                 }
             }
             BoxWithConstraints(previewBackground(Modifier.fillMaxWidth().weight(1f)), contentAlignment = Alignment.Center) {
-                // No map slot is invoked while hidden; no coordinates or address are rendered underneath it.
-                if (model.vehicle.locationVisible && mapPreview != null) mapPreview()
-                else Text(if (model.vehicle.locationVisible) model.locationText.ifBlank { stringResource(Res.string.home_dashboard_location_unknown) }
-                    else if (model.nearbyPresent) model.locationText else stringResource(Res.string.home_dashboard_location_hidden),
+                if (!model.vehicle.locationVisible) {
+                    Text(stringResource(Res.string.home_dashboard_location_hidden),
+                        style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                } else if (mapPreview != null) mapPreview()
+                else Text(model.locationText.ifBlank { stringResource(Res.string.home_dashboard_location_unknown) },
                     style = COUITheme.textStyles.bodyS,
                     color = if (model.nearbyPresent) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
                     maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
-            HomeDashboardTrailingAddress(model.locationText.takeIf { model.vehicle.locationVisible }.orEmpty())
-            Text(model.locationMeta?.takeIf { model.vehicle.locationVisible && it.isNotBlank() } ?: " ",
-                Modifier.fillMaxWidth().heightIn(min = 16.dp), style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (model.vehicle.locationVisible) {
+                HomeDashboardTrailingAddress(model.locationText)
+                Text(model.locationMeta?.takeIf { it.isNotBlank() } ?: " ",
+                    Modifier.fillMaxWidth().heightIn(min = 16.dp), style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

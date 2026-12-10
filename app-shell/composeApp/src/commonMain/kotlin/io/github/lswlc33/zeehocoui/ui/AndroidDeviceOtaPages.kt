@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
@@ -258,8 +259,10 @@ internal fun AndroidDeviceOtaPushPage(onBack: () -> Unit, onOpen: (String) -> Un
                         meter.text("result") == "transferred" -> stringResource(Res.string.device_wiring_transfer_complete)
                         else -> stringResource(Res.string.device_parity_cmota_ready)
                     })
-                    LinearProgressIndicator(progress = percent / 100f, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
-                    Text("$percent%", style = COUITheme.textStyles.bodyS)
+                    if (busy) Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator(size = 24.dp)
+                        if (meter.text("phase") == "data") Text("$percent%", style = COUITheme.textStyles.bodyS)
+                    }
                     if (meter.text("installedVersion").isNotBlank()) BasicComponent(title = stringResource(Res.string.device_wiring_software), summary = meter.text("installedVersion"))
                     if (meter.text("targetVersion").isNotBlank()) BasicComponent(title = stringResource(Res.string.device_wiring_target), summary = meter.text("targetVersion"))
                     Button(onClick = { offer(DeviceHostAction.MeterFlash) }, enabled = owned && !busy && !connecting && meter["packageReady"] == JsonPrimitive(true), modifier = Modifier.fillMaxWidth().padding(top = 12.dp),

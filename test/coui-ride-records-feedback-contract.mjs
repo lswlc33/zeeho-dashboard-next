@@ -1,0 +1,46 @@
+// Exclusive source contract for ride-record layout and replay focus stability.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ui = path.join(root, 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui');
+const daily = readFileSync(path.join(ui, 'AndroidRideDaily.kt'), 'utf8');
+const trip = readFileSync(path.join(ui, 'AndroidRideTrip.kt'), 'utf8');
+const track = readFileSync(path.join(ui, 'AndroidRideTrack.kt'), 'utf8');
+const data = readFileSync(path.join(ui, 'AndroidRideData.kt'), 'utf8');
+const readResources = locale => readFileSync(path.join(root, 'app-shell/composeApp/src/commonMain/composeResources', locale, 'strings_feedback_feedback_ride_records.xml'), 'utf8');
+
+assert.match(daily, /metrics\.chunked\(3\)/, 'daily summary uses 3 columns across 2 rows');
+assert.match(daily, /AndroidRideMetricValue\(label, value, unit, Modifier\.weight\(1f\)\)/, 'daily values use neutral text');
+assert.match(daily, /fields = listOf\([\s\S]*?\"accelerationTimes\"[\s\S]*?\"brakesTimes\"[\s\S]*?feedback_ride_records_cornering to \"bendingTimes\"/);
+const drivingStats = daily.slice(daily.indexOf('internal fun AndroidRideDrivingStatsOneRow'), daily.indexOf('@Composable\nprivate fun AndroidRideHourGrid'));
+assert.equal((drivingStats.match(/AndroidRideMetricValue\(/g) ?? []).length, 1, 'driving stats use one 3-cell row');
+assert.match(trip, /AndroidRideDrivingStatsOneRow\(listOf\(record\)\)/);
+assert.doesNotMatch(trip, /AndroidRideDrivingStats\(/);
+assert.match(trip, /record\.number\(\"greenContribution\"\)\?\.takeIf \{ it >= 0\.0 \}/, 'carbon uses the recorded greenContribution and leaves missing values unknown');
+assert.doesNotMatch(trip, /ride_parity_average_speed/);
+assert.doesNotMatch(trip, /android_ride_carbon.*greenContribution/);
+assert.match(trip, /feedback_ride_records_carbon/);
+assert.match(trip, /if \(trackExpanded\) \{/);
+assert.doesNotMatch(trip, /trackExpanded && focused/);
+assert.match(track, /CircularProgressIndicator\(\)/);
+assert.match(track, /LaunchedEffect\(trajectory, identity\)/, 'focus does not key/restart parsing');
+assert.doesNotMatch(track, /LaunchedEffect\(trajectory, identity, focused\)/);
+assert.match(track, /if \(!active\) \{ playing = false; epoch\+\+ \}/, 'focus pauses playback without resetting the cursor');
+assert.match(track, /if \(displayValid && mapHost != null && identity != null\)/, 'focused state does not remove the displayed map');
+assert.doesNotMatch(track, /var follow|followPlayhead|android_ride_track_follow|android_ride_track_gap|android_ride_track_no_timeline|ride_parity_track_offline/);
+const focusPause = track.slice(track.indexOf('LaunchedEffect(active)'), track.indexOf('val capturedRate'));
+assert.doesNotMatch(focusPause, /cursor/);
+assert.match(track, /var cursor by remember/);
+assert.doesNotMatch(track, /LinearProgressIndicator/);
+const minuteFormatter = data.slice(data.indexOf('internal fun androidRideMinutes'), data.indexOf('internal fun androidRideClock'));
+assert.ok(!minuteFormatter.includes('"m"'), 'minute values no longer use the m unit');
+assert.match(data, /total\.toString\(\) \+ \"min\"/);
+assert.doesNotMatch(data, /\\\"m\\\"/);
+const resourceKeys = xml => [...xml.matchAll(/<string name=\"([^\"]+)\"/g)].map(match => match[1]).sort();
+assert.deepEqual(resourceKeys(readResources('values')), resourceKeys(readResources('values-zh')), 'feedback resources are bilingual');
+assert.match(readResources('values-zh'), /feedback_ride_records_cornering\">压弯</);
+assert.doesNotMatch(readResources('values-zh'), /转弯次数/);
+console.log('Ride-record layout, bilingual labels, verified bend mapping, carbon source, concise minutes, and focus-stable replay contracts PASS');

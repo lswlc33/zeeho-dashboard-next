@@ -182,8 +182,8 @@ internal fun androidRideNumber(value: Double?, decimals: Int = 1): String {
 internal fun androidRideMinutes(value: Double?): String {
     if (value == null || !value.isFinite() || value < 0) return "—"
     val total = round(value).toLong()
-    return if (total < 60) total.toString() + "m" else (total / 60).toString() + "h" +
-        if (total % 60 > 0) (total % 60).toString() + "m" else ""
+    return if (total < 60) total.toString() + "min" else (total / 60).toString() + "h" +
+        if (total % 60 > 0) (total % 60).toString() + "min" else ""
 }
 internal fun androidRideClock(text: String): String = text.takeIf { it.length >= 16 }?.substring(11, 16) ?: text.ifBlank { "—" }
 internal fun androidRideMillis(raw: String?): Long? {

@@ -434,11 +434,11 @@ fun CouiVehicleSettingsPage(
                                                 onOpen = { definition.destination?.let(onOpen) })
                                             else -> if (definition.id in vehicleEntryBetaIds) {
                                                 VehicleBetaEntry(title = stringResource(definition.title),
-                                                    summary = vehicleEntryHint(definition.id)?.let { stringResource(it) },
+                                                    summary = vehicleEntryHint(definition.id)?.let { stringResource(it) }?.takeIf(String::isNotBlank),
                                                     enabled = row.canOpen,
                                                     onClick = { definition.destination?.let(onOpen) })
                                             } else ArrowPreference(title = stringResource(definition.title),
-                                                summary = vehicleEntryHint(definition.id)?.let { stringResource(it) },
+                                                summary = vehicleEntryHint(definition.id)?.let { stringResource(it) }?.takeIf(String::isNotBlank),
                                                 enabled = row.canOpen,
                                                 onClick = { definition.destination?.let(onOpen) })
                                         }

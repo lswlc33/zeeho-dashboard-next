@@ -153,7 +153,6 @@ private fun DeviceShareAvatar(url: String, handle: AndroidDeviceCloudHandle?) {
     var image by remember(handle, url) { mutableStateOf<ImageBitmap?>(null) }
     DisposableEffect(client) { onDispose { client?.close() } }
     LaunchedEffect(handle, url, focused, client) {
-        image = null
         if (!active.value || client == null || url.isBlank()) return@LaunchedEffect
         try {
             val cloud = AndroidMediaPublicCloud(client) { active.value && handle?.active() == true }

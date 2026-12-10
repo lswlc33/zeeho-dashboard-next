@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feedback_ride_records_trip_meta">%1$s · %2$s km/h</string>
+    <string name="feedback_ride_records_trip_meta_battery">%1$s · %2$s km/h · %3$s</string>
+    <string name="feedback_ride_records_cornering">压弯</string>
+    <string name="feedback_ride_records_carbon">碳贡献</string>
+</resources>

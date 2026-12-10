@@ -24,6 +24,14 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.stringResource
 
+internal fun vehicleSettingsDisplaySnapshot(
+    live: VehicleSettingsPlatformSnapshot,
+    retained: VehicleSettingsPlatformSnapshot,
+    identity: VehicleSettingsIdentity,
+    liveReadComplete: Boolean,
+): VehicleSettingsPlatformSnapshot =
+    if (liveReadComplete && live.identity == identity) live else retained.currentFor(identity)
+
 /** Port-backed host. Android can supply native row/overlay slots to the model overload. */
 @Composable
 fun VehicleSettingsPage(
@@ -74,18 +82,28 @@ fun VehicleSettingsPage(
         platform?.let(port::attachPlatform)
         onDispose { platform?.let { port.detachPlatform(it); it.close() } }
     }
-    val native = state.platform.currentFor(identity).takeIf { platform != null } ?: VehicleSettingsPlatformSnapshot(identity = identity)
-    var localSaving by remember(port, identity, platform) { mutableStateOf(false) }
-    var platformSaving by remember(port, identity, platform) { mutableStateOf(false) }
-    var seatOpen by remember(port, identity, platform) { mutableStateOf(false) }
-    var seatDraft by remember(port, identity, platform) { mutableStateOf<CouiVehicleSettingPolicy.SeatVisibility?>(null) }
-    var tireOpen by remember(port, identity, platform) { mutableStateOf(false) }
-    var tireDraft by remember(port, identity, platform) { mutableStateOf<VehicleSettingsTireDraft?>(null) }
-    var tireError by remember(port, identity, platform) { mutableStateOf<VehicleSettingsPlatformResult?>(null) }
-    var tireOpening by remember(port, identity, platform) { mutableStateOf(false) }
-    var meterDraft by remember(port, identity, platform) { mutableStateOf<VehicleSettingsMeterBattery?>(null) }
-    var batteryOpen by remember(port, identity, focused) { mutableStateOf(false) }
-    LaunchedEffect(focused) { if (!focused) { pending = null; editorOpen = false; editorChoice = null } }
+    var retainedPlatformSnapshot by remember(port, identity) {
+        mutableStateOf(VehicleSettingsPlatformSnapshot(identity = identity))
+    }
+    var platformSnapshotLoaded by remember(port, identity, platform) { mutableStateOf(false) }
+    val livePlatformSnapshot = if (platformSnapshotLoaded && platform != null)
+        platform.state.value.currentFor(identity) else state.platform
+    val native = vehicleSettingsDisplaySnapshot(
+        livePlatformSnapshot, retainedPlatformSnapshot, identity, platformSnapshotLoaded)
+    SideEffect {
+        if (platformSnapshotLoaded && livePlatformSnapshot.identity == identity)
+            retainedPlatformSnapshot = livePlatformSnapshot
+    }
+    var localSaving by remember(port, identity) { mutableStateOf(false) }
+    var platformSaving by remember(port, identity) { mutableStateOf(false) }
+    var seatOpen by remember(port, identity) { mutableStateOf(false) }
+    var seatDraft by remember(port, identity) { mutableStateOf<CouiVehicleSettingPolicy.SeatVisibility?>(null) }
+    var tireOpen by remember(port, identity) { mutableStateOf(false) }
+    var tireDraft by remember(port, identity) { mutableStateOf<VehicleSettingsTireDraft?>(null) }
+    var tireError by remember(port, identity) { mutableStateOf<VehicleSettingsPlatformResult?>(null) }
+    var tireOpening by remember(port, identity) { mutableStateOf(false) }
+    var meterDraft by remember(port, identity) { mutableStateOf<VehicleSettingsMeterBattery?>(null) }
+    var batteryOpen by remember(port, identity) { mutableStateOf(false) }
     val localSupported = native.localPreferencesSupported
     val seat = CouiVehicleSettingPolicy.SeatVisibility.entries.firstOrNull { it.key == native.local["local-seat-visibility"] }
     val writing = writingKey != null || localSaving || platformSaving || native.saving
@@ -102,7 +120,13 @@ fun VehicleSettingsPage(
     }
     LaunchedEffect(platform, reload) {
         val session = platform ?: return@LaunchedEffect
-        try { session.refresh() } catch (cancelled: CancellationException) { throw cancelled }
+        try {
+            session.refresh()
+            if (port.state.value.identity == identity) {
+                retainedPlatformSnapshot = session.state.value.currentFor(identity)
+                platformSnapshotLoaded = true
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { if (port.state.value.identity == identity) status = latestText(VehicleSettingsText.cv_read_error, emptyList()) }
     }
     LaunchedEffect(platform) {
@@ -125,7 +149,6 @@ fun VehicleSettingsPage(
     LaunchedEffect(port, identity, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, focused, reload) {
         if (!active) return@LaunchedEffect
         loading = true
-        snapshot = snapshot.copy(speedReadValid = false)
         try {
             val read = CouiVehicleSettingsLoader.load { action, values ->
                 port.call(action, identity, null, values, isCurrent = { port.state.value.identity == identity })

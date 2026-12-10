@@ -138,7 +138,7 @@ fun CouiPageScaffold(
     val popupBlur = rememberPopupMaterialBlur(backdrop)
     Scaffold(
         modifier = modifier,
-        containerColor = if (transparentBackground) Color.Transparent else COUITheme.colorScheme.background,
+        containerColor = if (transparentBackground) Color.Transparent else COUITheme.colorScheme.backgroundWithCard,
         topBar = {
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop,
@@ -314,14 +314,14 @@ fun CouiPageTopBar(
 ) {
     val colors = COUITheme.colorScheme
     // A transparent bar with a glow suppresses the divider like COUI 17; a null glow keeps a solid bar.
-    val barColor = if (backdrop != null) Color.Transparent else colors.background
+    val barColor = if (backdrop != null) Color.Transparent else colors.backgroundWithCard
     val glow: (@Composable BoxScope.() -> Unit)? = if (backdrop != null) {
         {
             TopAppBarGlow(
                 backdrop = backdrop,
                 scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
                 isDark = colors.isDark,
-                baseColor = colors.background,
+                baseColor = colors.backgroundWithCard,
                 enabled = true,
             )
         }

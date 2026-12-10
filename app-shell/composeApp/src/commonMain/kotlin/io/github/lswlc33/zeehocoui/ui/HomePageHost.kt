@@ -62,10 +62,15 @@ internal fun HomePage(
     val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
     val historyHost = LocalHistoryHostPort.current
     val parkingIdentity = state.historyIdentity()
-    val parkingSession = !readOnlyPreview && state.mapVisible && LocalWindowInfo.current.isWindowFocused
-    val parking = parkingPositionForDisplay(parkingSession, home)
-    val parkingAddress = rememberParkingAddress(state, parking, historyHost, parkingSession)
-    val locationText = if (!parkingSession) "" else
+    val parkingSession = parkingSessionPolicy(
+        mapVisible = !readOnlyPreview && state.mapVisible,
+        identityCurrent = parkingIdentity != null && repository.featureIdentityCurrent(parkingIdentity),
+        windowFocused = LocalWindowInfo.current.isWindowFocused,
+    )
+    val parkingDisplay = parkingSession.display
+    val parking = parkingPositionForDisplay(parkingDisplay, home)
+    val parkingAddress = rememberParkingAddress(state, parking, historyHost, parkingDisplay, parkingSession.requestsActive)
+    val locationText = if (!parkingDisplay) "" else
         parking?.let { point -> parkingAddress.ifBlank {
             stringResource(Res.string.home_dashboard_location_coordinates, parkingCoordinate(point.longitude), parkingCoordinate(point.latitude))
         } } ?: serverAddressForDisplay(true, state.status).orEmpty()

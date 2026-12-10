@@ -10,12 +10,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -23,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppState
@@ -56,6 +60,9 @@ internal fun parkingAddressLeadingFadeWidth(widthPx: Float, requestedPx: Float):
     if (!widthPx.isFinite() || !requestedPx.isFinite() || widthPx <= 0f || requestedPx <= 0f) 0f
     else minOf(widthPx, requestedPx)
 
+internal fun parkingAddressTrailingOffset(availableWidth: Int, contentWidth: Int): Int =
+    if (availableWidth < 0 || contentWidth < 0) 0 else availableWidth - contentWidth
+
 @Composable
 internal fun ParkingAddressLine(
     address: String,
@@ -63,8 +70,9 @@ internal fun ParkingAddressLine(
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
 ) {
-    var hasVisualOverflow by remember(address) { mutableStateOf(false) }
-    val presentation = parkingAddressPresentation(hasVisualOverflow)
+    var viewportWidth by remember { mutableIntStateOf(0) }
+    var contentWidth by remember(address) { mutableIntStateOf(0) }
+    val presentation = parkingAddressPresentation(viewportWidth > 0 && contentWidth > viewportWidth)
     val fadeWidthPx = with(LocalDensity.current) { 18.dp.toPx() }
     val fade = if (presentation.leadingFade) {
         Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
@@ -76,17 +84,32 @@ internal fun ParkingAddressLine(
             )
         }
     } else Modifier
-    Text(
-        address,
-        modifier = modifier.fillMaxWidth().heightIn(min = PARKING_ADDRESS_LINE_MIN_HEIGHT_DP.dp).then(fade),
-        style = style,
-        color = color,
-        textAlign = presentation.textAlign,
-        maxLines = presentation.maxLines,
-        softWrap = presentation.softWrap,
-        overflow = TextOverflow.Clip,
-        onTextLayout = { hasVisualOverflow = it.hasVisualOverflow },
-    )
+    Layout(
+        content = {
+            Text(
+                address,
+                style = style,
+                color = color,
+                textAlign = presentation.textAlign,
+                maxLines = presentation.maxLines,
+                softWrap = presentation.softWrap,
+                overflow = TextOverflow.Clip,
+                onTextLayout = { result ->
+                    contentWidth = if (result.lineCount > 0) (result.getLineRight(0) - result.getLineLeft(0)).roundToInt() else 0
+                },
+            )
+        },
+        modifier = modifier.fillMaxWidth().heightIn(min = PARKING_ADDRESS_LINE_MIN_HEIGHT_DP.dp)
+            .clipToBounds().onSizeChanged { viewportWidth = it.width }.then(fade),
+    ) { measurables, constraints ->
+        val content = measurables.single().measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+        val requestedWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else content.width
+        val width = maxOf(constraints.minWidth, minOf(constraints.maxWidth, requestedWidth))
+        val height = content.height.coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(width, height) {
+            content.placeRelative(parkingAddressTrailingOffset(width, content.width), 0)
+        }
+    }
 }
 
 /** Same parking content as the native root; only map rendering and OS intents cross the host port. */
@@ -98,33 +121,38 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
     val snackbar = remember { SnackbarHostState() }
     val identity = source.historyIdentity()
     val window = LocalWindowInfo.current
-    val visibleSession = source.mapVisible && window.isWindowFocused && identity != null &&
-        (repository == null || repository.featureIdentityCurrent(identity))
+    val parkingSession = parkingSessionPolicy(
+        mapVisible = source.mapVisible,
+        identityCurrent = identity != null && (repository == null || repository.featureIdentityCurrent(identity)),
+        windowFocused = window.isWindowFocused,
+    )
+    val displaySession = parkingSession.display
+    val requestActive = parkingSession.requestsActive
     // Parking consumes the current shared reply; a page-local snapshot must not mask future refreshes.
-    val position = parkingPositionForDisplay(visibleSession, source.responses["vehicle_home"]?.takeIf { it.ok }?.obj())
+    val position = parkingPositionForDisplay(displaySession, source.responses["vehicle_home"]?.takeIf { it.ok }?.obj())
     val car = position?.let { HistoryMapPoint(it.latitude, it.longitude) }
-    val carAddress = rememberParkingAddress(source, position, host, visibleSession)
+    val carAddress = rememberParkingAddress(source, position, host, displaySession, requestActive)
     var modeIndex by rememberSaveable { mutableIntStateOf(HistoryMapMode.Vehicle.ordinal) }
     val mode = HistoryMapMode.entries[modeIndex.coerceIn(0, HistoryMapMode.entries.lastIndex)]
-    var device by remember(identity, visibleSession) { mutableStateOf(HistoryMapLocationState()) }
-    var deviceAt by remember(identity, visibleSession) { mutableLongStateOf(0L) }
-    val deviceAddress = rememberParkingPointAddress(source, device.point, host, visibleSession)
+    var device by remember(identity, displaySession) { mutableStateOf(HistoryMapLocationState()) }
+    var deviceAt by remember(identity, displaySession) { mutableLongStateOf(0L) }
+    val deviceAddress = rememberParkingPointAddress(source, device.point, host, displaySession, requestActive)
     var locate by remember(identity, source.mapVisible) { mutableIntStateOf(0) }
     var recenter by remember(identity, source.mapVisible) { mutableIntStateOf(0) }
     var viewportAction by remember(identity) { mutableStateOf("") }
     var viewportActionId by remember(identity) { mutableIntStateOf(0) }
     var satellite by rememberSaveable { mutableStateOf(false) }
-    var layers by remember(identity, visibleSession) { mutableStateOf(false) }
-    var navigation by remember(identity, visibleSession) { mutableStateOf<ParkingNavigationTarget?>(null) }
+    var layers by remember(identity, displaySession) { mutableStateOf(false) }
+    var navigation by remember(identity, displaySession) { mutableStateOf<ParkingNavigationTarget?>(null) }
     val unavailableMessage = stringResource(Res.string.parking_navigation_unavailable)
     fun unavailable() { scope.launch { snackbar.showSnackbar(unavailableMessage) } }
-    fun requestLocate() { if (visibleSession && host != null && identity != null && !device.locating) locate++ }
-    fun camera(action: String) { viewportAction = action; viewportActionId++ }
+    fun requestLocate() { if (requestActive && host != null && identity != null && !device.locating) locate++ }
+    fun camera(action: String) { if (requestActive) { viewportAction = action; viewportActionId++ } }
     fun navigate(point: HistoryMapPoint?, address: String) {
-        if (visibleSession && identity != null && point != null) navigation = ParkingNavigationTarget(identity, point, address)
+        if (requestActive && identity != null && point != null) navigation = ParkingNavigationTarget(identity, point, address)
     }
-    LaunchedEffect(repository, identity, visibleSession) {
-        if (!visibleSession || repository == null || identity == null) return@LaunchedEffect
+    LaunchedEffect(repository, identity, requestActive) {
+        if (!requestActive || repository == null || identity == null) return@LaunchedEffect
         pollParkingPosition(
             isCurrent = { window.isWindowFocused && repository.state.value.mapVisible && repository.featureIdentityCurrent(identity) },
             refresh = { repository.refreshParkingPosition(identity) },
@@ -150,7 +178,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                         if (index != HistoryMapMode.Vehicle.ordinal && (device.point == null || Clock.System.now().toEpochMilliseconds() - deviceAt >= 5 * 60_000L)) requestLocate()
                     }, modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { layers = true }, enabled = visibleSession, modifier = Modifier.size(36.dp), material = false,
+                IconButton(onClick = { if (requestActive) layers = true }, enabled = displaySession, modifier = Modifier.size(36.dp), material = false,
                     backgroundColor = androidx.compose.ui.graphics.Color.Transparent) {
                     Icon(COUIIcons.Layers, stringResource(Res.string.parking_layers))
                 }
@@ -172,16 +200,19 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(COUITheme.colorScheme.card)
                         .semantics { contentDescription = description }) {
-                        if (identity != null && host != null) host.MapSurface(
+                        if (displaySession && identity != null && host != null) host.MapSurface(
                             HistoryMapRequest(identity, visible = true, latitude = car?.latitude, longitude = car?.longitude,
                                 recenter = recenter, locate = locate, satellite = satellite, mode = mode, zoom = 16.0,
                                 preserveViewportOnPositionUpdate = true,
                                 onLocation = { readout ->
-                                    val currentSession = window.isWindowFocused && source.mapVisible &&
+                                    val latest = repository?.state?.value ?: source
+                                    val currentSession = displaySession && latest.mapVisible && latest.matchesHistory(identity) &&
                                         (repository == null || repository.featureIdentityCurrent(identity))
-                                    device = if (currentSession) readout else HistoryMapLocationState()
-                                    deviceAt = if (currentSession && readout.point != null && !readout.locating && readout.error == null)
-                                        Clock.System.now().toEpochMilliseconds() else 0L
+                                    if (currentSession && requestActive && window.isWindowFocused) {
+                                        device = readout
+                                        deviceAt = if (readout.point != null && !readout.locating && readout.error == null)
+                                            Clock.System.now().toEpochMilliseconds() else 0L
+                                    }
                                 }, viewportAction = viewportAction, viewportActionId = viewportActionId), Modifier.fillMaxSize())
                         else Text(stringResource(Res.string.ride_parity_map_unavailable), Modifier.align(Alignment.Center), style = COUITheme.textStyles.bodyM)
                     }
@@ -222,7 +253,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
         }
         // Modal content stays outside the recorded page and belongs to the root COUI popup host.
         CompositionLocalProvider(LocalPageBackdrop provides backdrop, LocalPopupMaterialBlur provides popupBlur) {
-            CouiBottomSheet(show = layers && visibleSession, title = stringResource(Res.string.parking_layers), onDismiss = { layers = false }) {
+            CouiBottomSheet(show = layers && displaySession, title = stringResource(Res.string.parking_layers), onDismiss = { layers = false }) {
                 ChipTabRow(tabs = listOf(stringResource(Res.string.parking_standard), stringResource(Res.string.parking_satellite)),
                     selectedTabIndex = if (satellite) 1 else 0, onTabSelected = { satellite = it == 1 },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp))
@@ -230,7 +261,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                     item { ParkingMapProviderPreference { unavailable() } }
                 } }
             }
-            val target = navigation?.takeIf { visibleSession && source.matchesHistory(it.identity) }
+            val target = navigation?.takeIf { displaySession && source.matchesHistory(it.identity) }
             CouiBottomSheet(show = target != null, title = stringResource(Res.string.parking_navigation_title), onDismiss = { navigation = null }) {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { CardListGroup {
                     HistoryMapNavigationProvider.entries.forEach { provider -> item {
@@ -241,7 +272,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                             HistoryMapNavigationProvider.Google -> Res.string.parking_nav_google
                         }), onClick = {
                             navigation = null
-                            if (target != null && source.mapVisible && source.matchesHistory(target.identity) &&
+                            if (target != null && requestActive && source.mapVisible && source.matchesHistory(target.identity) &&
                                 host?.navigate(target.identity, target.point.latitude, target.point.longitude, target.address, provider) != true) unavailable()
                         })
                     } }
