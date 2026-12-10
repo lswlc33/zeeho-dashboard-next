@@ -576,7 +576,9 @@ private class AndroidDeviceHostSession(
             val pack = MeterPackVerify.extractInnerPack(source)
             try {
                 if (command.action == DeviceHostAction.MeterPhoneOta) {
-                    if (model() != "AE5I" || verified.packSize != MeterPackVerify.AE5I_PACK_SIZE) throw AppFailure("DEVICE_MODEL_UNSUPPORTED")
+                    // AE4 与 AE5 同平台、逻辑一致：型号走同一份放行表，包体只判尺寸区间。
+                    if (!MeterOtaPolicy.modelAllowed(model()) || MeterPackVerify.profileForSize(verified.packSize) == null)
+                        throw AppFailure("DEVICE_MODEL_UNSUPPORTED")
                     val version = MeterOtaWire.packageVersion(pack); val digest = MeterOtaWire.md5(pack)
                     valid(); val socket = target.connect(MeterOtaWire.PORT); sockets.add(socket)
                     try { MeterOtaWire(socket).use { wire ->
