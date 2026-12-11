@@ -45,6 +45,7 @@ import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -75,6 +76,12 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
         "cart" -> nav.push(MallScreen.Cart); "addresses" -> nav.push(MallScreen.Addresses)
         "orders" -> nav.push(MallScreen.MyOrders); "ledger", "transactions" -> nav.push(MallScreen.Ledger); else -> nav
     } }) }
+    val feedback = LocalCouiAppFeedback.current
+    LaunchedEffect(session, session.failure, session.busy) {
+        if (feedback != null && session.current() && !session.busy && session.failure.isNotBlank()) {
+            feedback.showSnackbar(getString(mallFailure(session.failure)))
+        }
+    }
     val destination = navigation.current
     var selectedCart by remember { mutableStateOf<Set<String>>(emptySet()) }
     var cartEditor by remember { mutableStateOf<MallCartLine?>(null) }
@@ -194,7 +201,7 @@ private fun MallContent(route: String, session: MallSession, onBack: () -> Unit,
                 LazyColumn(state = listState, modifier = Modifier.couiPageScroll(layout), contentPadding = layout.contentPadding,
                     flingBehavior = io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior()) {
                     if (session.busy) item("loading") { MallCard { item { BasicComponent(title = stringResource(Res.string.media_cmall_loading)) } } }
-                    if (session.failure.isNotBlank()) item("failure") { MallCard { item { BasicComponent(title = stringResource(Res.string.media_cmall_failed),
+                    if (feedback == null && session.failure.isNotBlank()) item("failure") { MallCard { item { BasicComponent(title = stringResource(Res.string.media_cmall_failed),
                         summary = stringResource(mallFailure(session.failure)), onClick = ::reload, enabled = !session.busy) } } }
                     if (!session.host.durableWrites) item("host") { AndroidMediaNote(stringResource(Res.string.mall_host_readonly)) }
                     if (session.writeUncertain) item("uncertain_write") { MallCard {

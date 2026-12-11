@@ -66,8 +66,9 @@ public fun profileModelFromResponses(
                 ?.takeIf { it >= 0 && it % 1.0 == 0.0 && it <= Int.MAX_VALUE }?.toInt()?.toString() ?: "—",
             green = home.text("greenContribution", "green", fallback = "—"),
             posts = socialValue("postsNum", "postCount"),
-            follows = social.text("followCount", "attentionNum", fallback = "—").let {
-                if (it == "—") statProfile.text("followCount", "attentionNum", fallback = "—") else it
+            // Vendor profile contract: followersNum is following; fansNum is fans.
+            follows = social.text("followCount", "followersNum", "attentionNum", fallback = "—").let {
+                if (it == "—") statProfile.text("followCount", "followersNum", "attentionNum", fallback = "—") else it
             },
             fans = social.text("fansCount", "fansNum", "fans", fallback = "—").let {
                 if (it == "—") statProfile.text("fansNum", "fansCount", fallback = "—") else it

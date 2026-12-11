@@ -67,7 +67,7 @@ internal fun PhoneLoginForm(session: PhoneLoginSession, modifier: Modifier = Mod
                 enabled = session.code.length >= 4, colors = ButtonDefaults.textButtonColorsPrimary())
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp).padding(bottom = 16.dp)) {
-            Text(stringResource(if (session.feedback.isNotEmpty()) phoneLoginFeedbackText(session.feedback)
+            Text(stringResource(if (session.feedback == "PHONE_LOGIN_SAVE_UNCERTAIN") Res.string.phone_login_save_uncertain
                 else if (session.busy) phoneLoginProgressText(session.progress) else Res.string.secondary_cauth_phone_idle_hint),
                 style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
             if (session.busy) {
@@ -91,7 +91,7 @@ private fun phoneLoginProgressText(progress: PhoneLoginProgress): StringResource
     PhoneLoginProgress.Idle -> Res.string.secondary_cat_sending
 }
 
-private fun phoneLoginFeedbackText(code: String): StringResource = when (code) {
+internal fun phoneLoginFeedbackText(code: String): StringResource = when (code) {
     "PHONE_LOGIN_PHONE_INVALID" -> Res.string.phone_login_phone_invalid
     "PHONE_LOGIN_CODE_INVALID" -> Res.string.phone_login_code_invalid
     "PHONE_LOGIN_CAPTCHA_FAILED", "PHONE_LOGIN_RESPONSE_INVALID" -> Res.string.phone_login_captcha_failed

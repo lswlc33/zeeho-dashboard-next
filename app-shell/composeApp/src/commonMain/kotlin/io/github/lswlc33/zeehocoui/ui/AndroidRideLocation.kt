@@ -218,7 +218,6 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                     }
                     Column(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OperationNotice(source.error)
                         if (mode != HistoryMapMode.Vehicle && (device.locating || device.error != null)) {
                             ParkingLocateNotice(device, onRetry = { requestLocate() }, onSettings = { if (host?.openLocationSettings() != true) unavailable() })
                         } else if (car == null && mode != HistoryMapMode.Me) {

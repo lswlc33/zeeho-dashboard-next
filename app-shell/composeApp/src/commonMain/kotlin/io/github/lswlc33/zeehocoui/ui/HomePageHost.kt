@@ -55,7 +55,7 @@ internal fun HomePage(
     actions: @Composable RowScope.() -> Unit = {},
     overlays: @Composable () -> Unit = {},
 ) {
-    val task = rememberUiTask()
+    val task = rememberUiTask(replies = state.responses)
     val controlTask = rememberUiTask()
     val selectionTask = rememberUiTask()
     val previewMode = couiPreviewMode(state.accountsLoaded, state.accounts.size)
@@ -75,7 +75,7 @@ internal fun HomePage(
             ticket.ownerAccountId == state.selectedVehicleAccountId && ticket.vin == state.selectedVin
     }
     val (pulling, pull) = rememberCouiPullRefresh(busy) {
-        if (!readOnlyPreview) task.run { repository.refresh() }
+        if (!readOnlyPreview) task.run { repository.refreshForUi() }
     }
     val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
     val historyHost = LocalHistoryHostPort.current
@@ -297,7 +297,7 @@ internal fun HomePage(
                     vehiclePicker = false; control = null
                     if (vehicle.ownerAccountId != state.selectedVehicleAccountId || vehicle.vin != state.selectedVin)
                         selectionTask.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin) }
-                }, onRefresh = { task.run { repository.refresh() } })
+                }, onRefresh = { task.run { repository.refreshForUi() } })
             }
             CouiOverlayDialog(show = currentTicket != null, title = stringResource(Res.string.ios_control_review),
                 summary = stringResource(Res.string.ios_control_review_body, stringResource(controlResource(currentTicket?.action.orEmpty()))),
@@ -315,11 +315,11 @@ internal fun HomePage(
     ) {
         if (!state.accountsLoaded) item(key = "home_loading") {
             EmptyState(title = stringResource(if (busy) Res.string.ios_working else errorResource(state.error)),
-                actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.refresh() } },
+                actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.refreshForUi() } },
                 modifier = Modifier.fillMaxWidth().height(260.dp))
         } else if (!readOnlyPreview && state.vehicle == null) item(key = "vehicle_empty") {
             EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),
-                actionText = stringResource(Res.string.ios_refresh), onActionClick = { task.run { repository.refresh() } },
+                actionText = stringResource(Res.string.ios_refresh), onActionClick = { task.run { repository.refreshForUi() } },
                 modifier = Modifier.fillMaxWidth().height(220.dp).padding(horizontal = 16.dp))
         } else HomeDashboardSections(dashboard, dashboardActions, mapPreview = parkingPreview, heroArt = {
             io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.VehicleArtwork(
@@ -331,15 +331,8 @@ internal fun HomePage(
                 HomeRecentChargeCard(repository, state, onOpenHistory = { chargeRecords = true; chargeSheet = true })
             }
         }))
-        item(key = "vehicle_control_result") {
-            state.control?.takeIf { !readOnlyPreview && it.phase in setOf("ACKNOWLEDGED", "FAILED", "OUTCOME_UNKNOWN") }?.let { result ->
-                RowsCard { item { BasicComponent(title = stringResource(when {
-                    result.phase == "OUTCOME_UNKNOWN" -> Res.string.ios_control_unknown
-                    result.accepted -> Res.string.ios_control_accepted
-                    else -> Res.string.ios_control_failed
-                })) } }
-            }
+        if (state.control?.phase == "OUTCOME_UNKNOWN" && !readOnlyPreview) item(key = "vehicle_control_result") {
+            RowsCard { item { BasicComponent(title = stringResource(Res.string.ios_control_unknown)) } }
         }
-        item(key = "home_error") { OperationNotice(controlTask.error.ifBlank { selectionTask.error.ifBlank { task.error.ifBlank { initialTask.error.ifBlank { state.error.ifBlank { surfaceError } } } } }, replies = state.responses) }
     }
 }

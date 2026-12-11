@@ -18,6 +18,7 @@ import io.github.suqi8.coui.kmp.preference.*
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -39,6 +40,16 @@ internal fun AutomationSettingsPage(
     val listState = remember(model) { LazyListState() }
     val initialScrollPolicy = remember(model) { AutomationSettingsInitialScrollPolicy() }
     val scope = rememberCoroutineScope()
+    val snackbar = remember(model) { SnackbarHostState() }
+    fun reportOutcome() {
+        if (!identity.matches(latestState) || port.repository?.state?.value?.let(identity::matches) == false) return
+        val message = when (model.outcome) {
+            AutomationSettingsOutcome.Saved -> Res.string.automation_readback_ok
+            AutomationSettingsOutcome.ReadFailed -> Res.string.automation_read_failed
+            else -> return
+        }
+        scope.launch { snackbar.showSnackbar(getString(message)) }
+    }
     var confirmation by remember(model) { mutableStateOf("") }
     var destination by remember(model) { mutableStateOf("") }
     var timeDialog by remember(model) { mutableStateOf(false) }
@@ -46,7 +57,7 @@ internal fun AutomationSettingsPage(
     var timeConfirmed by remember(model) { mutableStateOf(false) }
     var timeWasInvalid by remember(model) { mutableStateOf(false) }
     val registerBack = LocalRideBackHandler.current
-    LaunchedEffect(model) { model.reload() }
+    LaunchedEffect(model) { model.reload(); reportOutcome() }
     DisposableEffect(model) { onDispose { model.dispose() } }
 
     fun navigate(target: String) {
@@ -61,7 +72,7 @@ internal fun AutomationSettingsPage(
     fun refresh() {
         if (model.busy) return
         if (model.dirty || model.pendingReadback != null) confirmation = "reload"
-        else scope.launch { model.reload() }
+        else scope.launch { model.reload(); reportOutcome() }
     }
     val back by rememberUpdatedState({
         when {
@@ -81,7 +92,6 @@ internal fun AutomationSettingsPage(
     }
     val ready = data != null && !model.busy && model.pendingReadback == null
     val notice = when (model.outcome) {
-        AutomationSettingsOutcome.ReadFailed -> Res.string.automation_read_failed
         AutomationSettingsOutcome.SaveUnconfirmed -> Res.string.automation_save_unconfirmed
         AutomationSettingsOutcome.ReadbackMismatch -> Res.string.automation_readback_mismatch
         else -> when {
@@ -101,6 +111,7 @@ internal fun AutomationSettingsPage(
         title = stringResource(Res.string.asp_cu_automation),
         modifier = modifier,
         listState = listState,
+        snackbarHostState = snackbar,
         onBack = { requestLeave("back") },
         actions = {
             LoadingButton(text = stringResource(Res.string.asp_cu_save), enabled = model.canSave, isLoading = false,
@@ -154,8 +165,8 @@ internal fun AutomationSettingsPage(
                         enabled = confirmation != "save" || model.canSave, recommended = confirmation == "save") {
                         val action = confirmation; confirmation = ""
                         when (action) {
-                            "save" -> scope.launch { model.save() }
-                            "reload" -> scope.launch { model.reload(discardDraft = true) }
+                            "save" -> scope.launch { model.save(); reportOutcome() }
+                            "reload" -> scope.launch { model.reload(discardDraft = true); reportOutcome() }
                             "leave" -> navigate(destination)
                         }
                     },
@@ -168,7 +179,7 @@ internal fun AutomationSettingsPage(
                 item { BasicComponent(summary = stringResource(notice)) }
                 if (model.pendingReadback != null) item {
                     BasicComponent(title = stringResource(Res.string.automation_retry_readback), enabled = !model.busy,
-                        onClick = { scope.launch { model.retryReadback() } })
+                        onClick = { scope.launch { model.retryReadback(); reportOutcome() } })
                 }
             }
         }

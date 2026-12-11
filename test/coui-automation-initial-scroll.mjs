@@ -48,8 +48,8 @@ test('automation entry and identity start at top without resetting in-page inter
   assert.ok(page.includes('model.dirty || model.pendingReadback != null'),
     'Keep unsaved draft and pending readback leave confirmation');
   assert.ok(page.includes('onClick = { confirmation = "save" }'), 'Keep save confirmation explicit');
-  assert.ok(page.includes('"save" -> scope.launch { model.save() }'),
-    'Keep persistence behind the existing confirmation action');
+  assert.match(page, /"save" -> scope\.launch \{ model\.save\(\); reportOutcome\(\) \}/,
+    'Keep persistence and its feedback behind the existing confirmation action');
   assert.ok(model.includes('pendingReadback = submitted') &&
       model.includes('port.perform("automation.save", identity, submitted)') && model.includes('verify(submitted)'),
     'Preserve identity-guarded save and readback verification');

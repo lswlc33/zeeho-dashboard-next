@@ -106,7 +106,6 @@ internal fun AndroidDeviceMeterControls(onReview: (AndroidDeviceMeterReview) -> 
                 if (snapshot.audioVersion != null && raw.text("audioId").isNotBlank()) item { BasicComponent(title = stringResource(Res.string.device_wiring_audio_send), enabled = audioReady,
                     onClick = { onReview(AndroidDeviceMeterReview(Res.string.device_wiring_audio_send, DeviceHostCommand(DeviceHostAction.MeterAudio,
                         mapOf("audioId" to raw.text("audioId"), "slot" to slot.toString(), "version" to snapshot.audioVersion, "revision" to raw.text("revision"))), Res.string.device_wiring_audio_confirm)) }) }
-                if (raw["audioQueued"] == JsonPrimitive(true)) item { BasicComponent(summary = stringResource(Res.string.device_wiring_audio_queued)) }
             }
         }
     }

@@ -327,7 +327,9 @@ private class AndroidDeviceHostSession(
             DeviceHostAction.InductivePair -> {
                 requireCurrent(true); bluetooth(false)?.let { return DeviceHostResult(it) }
                 val held = pairing ?: throw AppFailure("DEVICE_NOT_CONNECTED")
-                held.pair()
+                val accepted = held.pair()
+                currentCoroutineContext().ensureActive(); requireCurrent(true)
+                return DeviceHostResult(if (accepted) "" else "DEVICE_REQUEST_FAILED", acknowledged = accepted)
             }
             else -> return performMeter(command)
         }
@@ -468,7 +470,11 @@ private class AndroidDeviceHostSession(
             DeviceHostAction.MeterPickAudio -> pickAudio()
             DeviceHostAction.MeterDetect -> meterOperation { detectMeter() }
             DeviceHostAction.MeterActualSpeed, DeviceHostAction.MeterCardCount, DeviceHostAction.MeterOpacity, DeviceHostAction.MeterKey -> meterOperation { changeMeter(command) }
-            DeviceHostAction.MeterAudio -> meterOperation { sendAudio(p) }
+            DeviceHostAction.MeterAudio -> {
+                meterOperation { sendAudio(p) }
+                currentCoroutineContext().ensureActive(); requireCurrent(true)
+                return DeviceHostResult("DEVICE_AUDIO_QUEUED", acknowledged = true)
+            }
             DeviceHostAction.MeterFlash, DeviceHostAction.MeterPhoneOta -> meterOperation { pushPackage(command) }
             else -> throw AppFailure("DEVICE_INVALID_ACTION")
         }
@@ -713,17 +719,27 @@ private class DevicePairingActor(
         }
         if (current()) { next.refresh(); actor.postDelayed(watch, 1000) } else close()
     } }
-    fun pair() { actor.post {
-        val held = manager ?: return@post
-        if (!current()) return@post
-        val value = held.snapshot()
-        if (value.optBoolean("busy") || !value.optBoolean("supported2") || value.optInt("generation", -1) == 3 ||
-            !value.optBoolean("ownerVerified") || !value.optBoolean("authorizationFresh") || !value.optBoolean("materialReady") ||
-            value.opt("cloudEnabled") != true || !value.optBoolean("canPair") || value.optBoolean("connected") && value.optInt("bond1", -1) == BluetoothDevice.BOND_BONDED) {
-            emit(value.put("requestRejected", true)); return@post
-        }
-        if (current()) held.requestPairOnly(2)
-    } }
+    suspend fun pair(): Boolean {
+        // 等待 actor 的预检结果；真正发起仍以 Manager 的请求事件为准。
+        val result = CompletableDeferred<Boolean>()
+        if (!actor.post {
+            if (!result.isActive) return@post
+            try {
+                val held = manager ?: throw AppFailure("DEVICE_NOT_CONNECTED")
+                if (!current()) throw AppFailure("STALE_RESULT")
+                val value = held.snapshot()
+                if (value.optBoolean("busy") || !value.optBoolean("supported2") || value.optInt("generation", -1) == 3 ||
+                    !value.optBoolean("ownerVerified") || !value.optBoolean("authorizationFresh") || !value.optBoolean("materialReady") ||
+                    value.opt("cloudEnabled") != true || !value.optBoolean("canPair") || value.optBoolean("connected") && value.optInt("bond1", -1) == BluetoothDevice.BOND_BONDED) {
+                    emit(value.put("requestRejected", true)); result.complete(false)
+                } else {
+                    if (!current() || !result.isActive) throw AppFailure("STALE_RESULT")
+                    held.requestPairOnly(2); result.complete(true)
+                }
+            } catch (failure: Exception) { result.completeExceptionally(failure) }
+        }) throw AppFailure("STALE_RESULT")
+        return try { result.await() } finally { result.cancel() }
+    }
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         manager?.setForeground(false)

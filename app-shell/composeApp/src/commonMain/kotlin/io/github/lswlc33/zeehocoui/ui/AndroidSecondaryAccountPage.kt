@@ -12,6 +12,7 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 /** Visual tree from Android CouiAddAccountPage; unavailable host actions remain visible. */
@@ -29,6 +30,12 @@ internal fun AndroidSecondaryAddAccountPage(
     val phoneLogin = rememberPhoneLoginSession(repository) { registerBack(null); onBack() }
     SideEffect { phoneLogin.setActive(tab == 1) }
     val snackbar = remember { SnackbarHostState() }
+    val phoneFeedback = phoneLogin.feedback
+    LaunchedEffect(phoneLogin, tab, phoneLogin.feedbackRevision, phoneFeedback) {
+        if (tab == 1 && phoneFeedback.isNotEmpty()) {
+            snackbar.showSnackbar(getString(phoneLoginFeedbackText(phoneFeedback)))
+        }
+    }
     val scope = rememberCoroutineScope()
     val unavailable = stringResource(Res.string.secondary_unavailable)
     fun unsupported(action: String) {
@@ -100,7 +107,7 @@ internal fun AndroidSecondaryAddAccountPage(
                 )
             }
             item(key = "token_progress") {
-                AndroidSecondaryAuthNotice(task.busy, task.error, onCancel = task::cancel)
+                AndroidSecondaryAuthNotice(task.busy, onCancel = task::cancel)
             }
             item(key = "capture_entry") {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -124,11 +131,10 @@ internal fun AndroidSecondaryAddAccountPage(
 
 
 @Composable
-private fun AndroidSecondaryAuthNotice(busy: Boolean, error: String, onCancel: () -> Unit, phoneLogin: Boolean = false) {
+private fun AndroidSecondaryAuthNotice(busy: Boolean, onCancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Text(
-            stringResource(if (error.isNotBlank()) errorResource(error) else if (busy) Res.string.secondary_cauth_verifying
-                else if (phoneLogin) Res.string.secondary_cauth_phone_idle_hint else Res.string.secondary_cauth_idle_hint),
+            stringResource(if (busy) Res.string.secondary_cauth_verifying else Res.string.secondary_cauth_idle_hint),
             style = COUITheme.textStyles.bodyS,
             color = COUITheme.colorScheme.labelSecondary,
             modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),

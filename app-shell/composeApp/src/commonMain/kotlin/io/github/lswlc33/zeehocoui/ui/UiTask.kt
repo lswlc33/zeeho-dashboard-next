@@ -5,20 +5,19 @@ import io.github.lswlc33.zeehocoui.data.AppFailure
 import io.github.lswlc33.zeehocoui.data.AppReply
 import io.github.lswlc33.zeehocoui.data.safeStorageDiagnostic
 import io.github.lswlc33.zeehocoui.resources.*
-import io.github.suqi8.coui.kmp.basic.BasicComponent
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.CardListGroup
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import io.github.lswlc33.zeehocoui.data.AppRepository
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
+import org.jetbrains.compose.resources.getString
 import kotlinx.coroutines.*
 import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** Per-screen work is cancelled when the screen leaves composition. Never expose exception text. */
 @Stable
-internal class UiTask(private val scope: CoroutineScope) {
+internal class UiTask(
+    private val scope: CoroutineScope,
+    private val onError: (String) -> Unit = {},
+    private val captureError: () -> ((String) -> Unit) = { onError },
+) {
     var busy by mutableStateOf(false)
         private set
     var error by mutableStateOf("")
@@ -31,6 +30,7 @@ internal class UiTask(private val scope: CoroutineScope) {
         busy = true
         error = ""
         val current = ++generation
+        val reportError = captureError()
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 withTimeout(60_000) { block() }
@@ -46,6 +46,7 @@ internal class UiTask(private val scope: CoroutineScope) {
                 if (current == generation) {
                     busy = false
                     job = null
+                    if (error.isNotBlank() && error !in setOf("STALE_RESULT", "CANCELLED")) reportError(error)
                 }
             }
         }
@@ -56,9 +57,38 @@ internal class UiTask(private val scope: CoroutineScope) {
 }
 
 @Composable
-internal fun rememberUiTask(): UiTask {
+internal fun rememberUiTask(
+    snackbarHostState: SnackbarHostState? = LocalCouiAppFeedback.current,
+    replies: Map<String, AppReply> = emptyMap(),
+): UiTask {
     val scope = rememberCoroutineScope()
-    return remember(scope) { UiTask(scope) }
+    val currentHost by rememberUpdatedState(snackbarHostState)
+    val currentReplies by rememberUpdatedState(replies)
+    val task = remember(scope) {
+        UiTask(scope, captureError = {
+            val host = currentHost
+            val report: (String) -> Unit = { code ->
+                val snapshot = currentReplies
+                if (host != null && host === currentHost) scope.launch {
+                    val message = operationErrorMessage(code, snapshot)
+                    if (host === currentHost) host.showSnackbar(message)
+                }
+                Unit
+            }
+            report
+        })
+    }
+    DisposableEffect(task) { onDispose { task.cancel() } }
+    return task
+}
+
+internal suspend fun AppRepository.refreshForUi() {
+    refresh()
+    requireUiSuccess()
+}
+
+internal fun AppRepository.requireUiSuccess() {
+    state.value.error.takeIf { it.isNotBlank() }?.let { throw AppFailure(it) }
 }
 
 internal fun errorResource(code: String): StringResource = when {
@@ -75,18 +105,13 @@ internal fun errorResource(code: String): StringResource = when {
     else -> Res.string.ios_error_generic
 }
 
-@Composable
-internal fun OperationNotice(error: String, modifier: Modifier = Modifier, replies: Map<String, AppReply> = emptyMap()) {
-    if (error.isNotEmpty()) {
-        Card(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            val storageDiagnostic = safeStorageDiagnostic(error)
-            val refreshDiagnostic = safeRefreshDiagnostic(error, replies)
-            val title = if (refreshDiagnostic != null && errorResource(error) == Res.string.ios_error_generic) {
-                if (replies.values.any { it.ok }) Res.string.ios_refresh_partial_failure else Res.string.ios_refresh_failure
-            } else errorResource(error)
-            val summary = storageDiagnostic?.let { stringResource(Res.string.ios_storage_diagnostic, it) }
-                ?: refreshDiagnostic?.let { stringResource(Res.string.ios_request_diagnostic, it) }
-            CardListGroup { item { BasicComponent(title = stringResource(title), summary = summary) } }
-        }
-    }
+internal suspend fun operationErrorMessage(error: String, replies: Map<String, AppReply> = emptyMap()): String {
+    val storageDiagnostic = safeStorageDiagnostic(error)
+    val refreshDiagnostic = safeRefreshDiagnostic(error, replies)
+    val title = if (refreshDiagnostic != null && errorResource(error) == Res.string.ios_error_generic) {
+        if (replies.values.any { it.ok }) Res.string.ios_refresh_partial_failure else Res.string.ios_refresh_failure
+    } else errorResource(error)
+    val summary = storageDiagnostic?.let { getString(Res.string.ios_storage_diagnostic, it) }
+        ?: refreshDiagnostic?.let { getString(Res.string.ios_request_diagnostic, it) }
+    return listOfNotNull(getString(title), summary).joinToString("\n")
 }

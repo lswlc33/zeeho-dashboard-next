@@ -33,7 +33,7 @@ internal suspend fun AndroidMediaSession.loadAudio():Map<String,List<JsonObject>
     return choices
 }
 internal suspend fun AndroidMediaSession.preview(row:JsonObject) {
-    if(MediaCapability.Playback !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return }
+    if(MediaCapability.Playback !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return }
     val cloud=checkNotNull(publicCloud);val url=cloud.authorize(row.text("audioUrl","url")) ?: error("INVALID_AUDIO_URL")
     val bytes=cloud.asset(url,8*1024*1024);requireCurrent()
     check(host.previewAudio(MediaAsset(mediaName(row),"audio/mpeg",bytes)))
@@ -62,8 +62,8 @@ internal fun AndroidMediaAudioPage(state:AppState,repository:AppRepository,onBac
     LaunchedEffect(session) { if(state.vehicle!=null) refresh() }
     CouiPage(title=stringResource(Res.string.media_cm_audio_title),modifier=modifier,onBack=onBack,
         actions={ IconButton(onClick=::refresh,enabled=!session.busy) { Icon(COUIIcons.Refresh,stringResource(Res.string.media_cm_refresh)) } },
-        overlays={ AndroidMediaSessionOverlays(session) }) {
-        item("feedback") { AndroidMediaSessionNote(session) }
+        overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
+        if(session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
         item("market") { AndroidMediaCard { item { ArrowPreference(title=stringResource(Res.string.media_am_title),summary=stringResource(Res.string.media_am_entry_hint),onClick={ onOpen("audio_market") }) } } }
         item("instrument") { AndroidMediaCard { item { ArrowPreference(title=stringResource(Res.string.media_cm_sound_apply),onClick={ onOpen("sound_apply/0/0") }) } } }
         if(state.vehicle==null) item("status") { AndroidMediaCard { item { BasicComponent(summary=stringResource(Res.string.media_cm_need_vehicle)) } } }
@@ -72,7 +72,7 @@ internal fun AndroidMediaAudioPage(state:AppState,repository:AppRepository,onBac
             item("upload") { AndroidMediaCard {
                 item { BasicComponent(summary=stringResource(Res.string.media_cm_upload_hint)) }
                 item { ArrowPreference(title=stringResource(Res.string.media_cm_choose_audio),summary=picked?.name,enabled=!session.busy,onClick={ session.launch {
-                    if(MediaCapability.Files !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+                    if(MediaCapability.Files !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
                     host.pick(MediaAssetKind.Audio)?.let { requireCurrent();picked=it;start=0f;end=1f;audioName=it.name.substringBeforeLast('.').take(30) }
                 } }) }
                 item { InputPreference(value=audioName,onValueChange={ audioName=it.take(30);session.dismissReview() },title=stringResource(Res.string.media_cm_audio_name),hint=stringResource(Res.string.media_cm_audio_name_hint)) }
@@ -121,15 +121,16 @@ internal fun AndroidMediaAudioMarketPage(onBack:()->Unit,modifier:Modifier) {
         (category==0 || it.text("category")==categories.getOrNull(category)) && (query.isBlank() || (mediaName(it)+it.text("tags")).contains(query,true)) }
     CouiPage(title=stringResource(Res.string.media_am_title),modifier=modifier,onBack=onBack,
         actions={ IconButton(onClick=::refresh,enabled=!session.busy) { Icon(COUIIcons.Refresh,stringResource(Res.string.media_cm_refresh)) } },
-        overlays={ AndroidMediaSessionOverlays(session) }) {
-        item("status") { AndroidMediaSessionNote(session);if(hidden==null) AndroidMediaNote(stringResource(Res.string.media_am_unavailable_hint)) }
+        overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
+        if(session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
+        if(hidden==null) item("status") { AndroidMediaNote(stringResource(Res.string.media_am_unavailable_hint)) }
         item("filter") { ChipTabRow(tabs=categories.map { it.ifBlank { stringResource(Res.string.media_host_all) } },selectedTabIndex=category.coerceAtMost(categories.lastIndex),onTabSelected={ category=it;page=1 },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=10.dp))
             AndroidMediaCard { item { InputPreference(value=query,onValueChange={ query=it;page=1 },title=stringResource(Res.string.media_host_search)) } } }
         visible.drop((page-1)*12).take(12).forEach { row -> item("sound:"+mediaId(row)) { AndroidMediaCard { item {
             BasicComponent(title=mediaName(row),summary=row.text("author"),endActions={ Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 IconButton(onClick={ session.launch { preview(row) } },enabled=!session.busy) { Icon(COUIIcons.Play,stringResource(Res.string.media_cm_preview)) }
                 TextButton(text=stringResource(Res.string.media_host_apply),enabled=!session.busy,onClick={ session.launch {
-                    if(MediaCapability.AudioEditing !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+                    if(MediaCapability.AudioEditing !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
                     val cloud=checkNotNull(publicCloud);val url=cloud.authorize(row.text("url")) ?: error("INVALID_AUDIO_URL")
                     val source=MediaAsset(mediaName(row),"audio/mpeg",cloud.asset(url,8*1024*1024),durationMs=row.text("duration_ms").toLongOrNull() ?: 0)
                     val duration=source.durationMs.coerceAtMost(60_000);val prepared=checkNotNull(host.prepareAudio(source,0,duration));requireCurrent()
@@ -165,8 +166,8 @@ internal fun AndroidMediaSoundApplyPage(route:String,state:AppState,onBack:()->U
     val devices=androidMediaRows(snapshot.sound["devices"])
     CouiPage(title=stringResource(Res.string.media_cs_title),modifier=modifier,onBack=onBack,
         actions={ IconButton(onClick=::refresh,enabled=!session.busy) { Icon(COUIIcons.Refresh,stringResource(Res.string.media_cm_refresh)) } },
-        overlays={ AndroidMediaSessionOverlays(session) }) {
-        item("feedback") { AndroidMediaSessionNote(session) }
+        overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
+        if(session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
         item(if(local) "local_prepare" else "download_prepare") { PreferenceCategory(title=stringResource(if(local) Res.string.media_sa_local_prepare else Res.string.media_sa_download_prepare));AndroidMediaCard {
             item { BasicComponent(title=selected?.let(::mediaName) ?: picked?.name ?: stringResource(Res.string.media_sa_no_audio),summary=stringResource(if(local) Res.string.media_sa_edit_limits else Res.string.media_sa_prepare_hint)) }
             if(local) { item { InputPreference(value=name,onValueChange={ name=it.take(30);session.dismissReview() },title=stringResource(Res.string.media_cm_audio_name)) }
@@ -176,7 +177,7 @@ internal fun AndroidMediaSoundApplyPage(route:String,state:AppState,onBack:()->U
             if(payload!=null) item { BasicComponent(summary=stringResource(Res.string.media_host_verified)) }
         }
             if(local) AndroidMediaAction(stringResource(Res.string.media_sa_choose_audio),{ session.launch {
-                if(MediaCapability.Files !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+                if(MediaCapability.Files !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
                 host.pick(MediaAssetKind.Audio)?.let { requireCurrent();picked=it;name=it.name.substringBeforeLast('.').take(30);payload=null;selected=null;start=0f;end=1f }
             } },enabled=!session.busy)
             AndroidMediaAction(stringResource(if(local) Res.string.media_sa_prepare_local else Res.string.media_sa_prepare_download),{ session.launch {
@@ -193,14 +194,14 @@ internal fun AndroidMediaSoundApplyPage(route:String,state:AppState,onBack:()->U
             item { BasicComponent(title=state.vehicle?.name ?: stringResource(Res.string.media_cs_vehicle),summary=snapshot.sound.text("reason","state").ifBlank { stringResource(Res.string.media_cs_idle) }) }
             devices.forEach { row -> item(key=row.text("address")) { BasicComponent(title=row.text("name"),summary=if(device==row.text("address")) stringResource(Res.string.media_host_selected) else "",onClick={ device=row.text("address");session.dismissReview() }) } }
         };AndroidMediaAction(stringResource(Res.string.media_cs_scan),{ session.launch {
-            if(MediaCapability.SoundTransfer !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch };check(host.scanSound(checkNotNull(identity)))
+            if(MediaCapability.SoundTransfer !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch };check(host.scanSound(checkNotNull(identity)))
         } },enabled=!session.busy) }
         item("write") { PreferenceCategory(title=stringResource(Res.string.media_cs_write_title));AndroidMediaCard {
             item { CouiOverlayLifetime { OverlayDropdownPreference(title=stringResource(Res.string.media_cs_slots),items=actions.map { it.text("name","code") },selectedIndex=actions.indexOfFirst { it.text("code").toIntOrNull()==slot }.coerceAtLeast(0),onSelectedIndexChange={ index -> actions.getOrNull(index)?.text("code")?.toIntOrNull()?.let { slot=it;payload=null;session.dismissReview() } },enabled=actions.isNotEmpty() && !session.busy) } }
             if(actions.isEmpty()) item { BasicComponent(summary=stringResource(Res.string.media_cs_empty_slots)) }
             item { BasicComponent(title=selected?.let(::mediaName) ?: stringResource(Res.string.media_sa_no_audio),summary=writeNote) }
         };AndroidMediaAction(stringResource(Res.string.media_cs_write),{ session.launch {
-            if(MediaCapability.SoundTransfer !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+            if(MediaCapability.SoundTransfer !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
             val captured=checkNotNull(identity);val audio=checkNotNull(selected);val bytes=checkNotNull(payload).copyOf();val target=device;val targetSlot=slot
             val number=audio.text("audioNo").toIntOrNull() ?: error("NO_AUDIO_NUMBER")
             val held=ticket("set_property",body=mediaJson("commond" to "101","commondParam" to mediaJson("soundType" to targetSlot,"nr" to number.toString()).toString(),"relatedFunctions" to null,"vcu" to captured.vin,"version" to "v2"))

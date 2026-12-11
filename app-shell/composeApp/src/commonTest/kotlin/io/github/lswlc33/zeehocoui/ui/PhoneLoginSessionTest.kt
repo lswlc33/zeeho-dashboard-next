@@ -77,6 +77,19 @@ class PhoneLoginSessionTest {
         smsReady(f);f.session.updateCode("12");f.session.login();runCurrent()
         assertEquals(0,f.port.loginCalls);assertEquals(0,f.saved)
     }
+    @Test fun repeatedValidationFailurePublishesANewFeedbackEvent() = runTest {
+        val f = Fixture(this)
+        f.session.setActive(true)
+        f.session.updatePhone("123")
+        f.session.fetchCaptcha()
+        val firstRevision = f.session.feedbackRevision
+        assertEquals("PHONE_LOGIN_PHONE_INVALID", f.session.feedback)
+        assertTrue(firstRevision > 0)
+        f.session.fetchCaptcha()
+        assertEquals("PHONE_LOGIN_PHONE_INVALID", f.session.feedback)
+        assertTrue(f.session.feedbackRevision > firstRevision)
+        assertEquals(0, f.port.captchaCalls)
+    }
     @Test fun cancellingCaptchaInvalidatesGuardAndNeverPublishesLateImage() = runTest {
         val f=Fixture(this);val release=CompletableDeferred<Unit>()
         f.port.onCaptcha={withContext(NonCancellable){release.await()}}
@@ -94,14 +107,23 @@ class PhoneLoginSessionTest {
         val f=Fixture(this);val release=CompletableDeferred<Unit>()
         f.enter();f.session.fetchCaptcha();runCurrent()
         f.port.onSms={withContext(NonCancellable){release.await()}}
-        f.session.sendSms(f.track());runCurrent();f.session.cancel();release.complete(Unit);runCurrent()
+        f.session.sendSms(f.track());runCurrent();f.session.cancel()
+        val cancelledRevision = f.session.feedbackRevision
+        assertEquals("PHONE_LOGIN_CANCELLED", f.session.feedback)
+        release.complete(Unit);runCurrent()
+        assertEquals(cancelledRevision, f.session.feedbackRevision)
+        assertEquals("PHONE_LOGIN_CANCELLED", f.session.feedback)
         assertFalse(f.session.smsReady);assertEquals(60,f.session.secondsUntilResend());assertEquals(1,f.port.smsCalls)
     }
     @Test fun accountChangeWhileLoginReturnsCannotSaveToken() = runTest {
         val f=Fixture(this);smsReady(f);val release=CompletableDeferred<Unit>()
         f.port.onLogin={withContext(NonCancellable){release.await()}}
         f.session.login();runCurrent();f.identity=f.identity.copy(accountEpoch=2);f.session.ownerChanged()
+        val staleRevision = f.session.feedbackRevision
+        assertEquals("STALE_RESULT", f.session.feedback)
         release.complete(Unit);runCurrent()
+        assertEquals(staleRevision, f.session.feedbackRevision)
+        assertEquals("STALE_RESULT", f.session.feedback)
         assertEquals(0,f.saved);assertEquals(0,f.completed);assertFalse(f.session.smsReady)
     }
     @Test fun leavingTabCancelsPendingWorkAndClearsInputs() = runTest {

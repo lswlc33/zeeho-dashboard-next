@@ -180,8 +180,6 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
                     item { BasicComponent(title = stringResource(Res.string.device_parity_cap_refresh), enabled = androidDeviceOwnedMeter(state) && !busy && host.foreground,
                         summary = stringResource(deviceConnectionNotice(data.text("state"), data.text("reason"))),
                         onClick = { feedback.host(DeviceHostAction.InductiveRefresh, emptyMap()) }) }
-                    if (data["pairRequestStarted"] == JsonPrimitive(true)) item { BasicComponent(summary = stringResource(Res.string.device_wiring_pair_started)) }
-                    if (data["requestRejected"] == JsonPrimitive(true)) item { BasicComponent(summary = stringResource(Res.string.device_wiring_failed)) }
                 }
             }
         }

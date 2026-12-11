@@ -65,13 +65,48 @@ fun main() {
     )
     expect(aliases.knownUser().posts == "3" && aliases.knownUser().follows == "4" && aliases.knownUser().fans == "5", "Android secondary social aliases map")
     expect(aliases.knownUser().green == "6" && aliases.knownUser().signDays == "7", "Android green and sign-in aliases map")
-    val followersOnly = map("user_info" to reply("""{"followersNum":11,"fansCount":5}"""))
-    expect(followersOnly.knownUser().follows == "—" && followersOnly.knownUser().fans == "5",
-        "Follower count cannot be substituted for following count")
+    // Vendor setting/other contract (legacy MODEL.user): followersNum = following, fansNum = fans.
+    for (key in listOf("user_info", "profile:user_info")) {
+        val following = map(key to reply("""{"uid":"fixture-user","nickName":"Own","postsNum":2,"followersNum":11,"fansNum":5}"""))
+        expect(following.knownUser().follows == "11" && following.knownUser().fans == "5",
+            "Vendor followersNum is following and stays separate from fansNum: $key")
+        val zero = map(key to reply("""{"uid":"fixture-user","data":{"followersNum":0,"fansNum":7}}"""))
+        expect(zero.knownUser().follows == "0" && zero.knownUser().fans == "7", "Reported following zero stays known: $key")
+    }
+    for (value in listOf("null", "\"\"", "\"null\"", "false", "{}", "[]")) {
+        expect(map("user_info" to reply("""{"followersNum":$value,"fansNum":5}""")).knownUser().follows == "—",
+            "Missing or invalid following is not converted to zero or fans: $value")
+    }
+    expect(map("user_info" to reply("""{"fansNum":5}""")).knownUser().follows == "—", "Fans alone do not supply following")
+    for (voKey in listOf("ps0004_01_002_VO", "ps0004_01_004_VO")) {
+        val stats = reply("""{"$voKey":{"uid":"fixture-user","followersNum":"9","fansNum":2},"ps0004_02_002_VO":{"tzList":[{"followersNum":99}]}}""")
+        for (key in listOf("account_uid_like", "profile:account_uid_like")) {
+            val fromStats = map(key to stats)
+            expect(fromStats.knownUser().follows == "9" && fromStats.knownUser().fans == "2", "UID-stat extracts the own profile, not liked posts: $key/$voKey")
+            for (rejected in listOf(stats.copy(ok = false), stats.copy(auth = true),
+                reply("""{"$voKey":{"uid":"another-user","followersNum":99,"fansNum":99}}"""))) {
+                expect(map(key to rejected).knownUser().follows == "—", "Rejected UID-stat cannot supply following: $key/$voKey")
+            }
+        }
+    }
+    val splitStats = reply("""{"ps0004_01_002_VO":{"uid":"fixture-user","nickName":"Primary VO","postsNum":2},"ps0004_01_004_VO":{"uid":"fixture-user","followersNum":13,"fansNum":6}}""")
+    val statFallback = map("user_info" to reply("""{"uid":"fixture-user","nickName":"Own"}"""), "profile:account_uid_like" to splitStats)
+    expect(statFallback.knownUser().nickname == "Own" && statFallback.knownUser().follows == "13" && statFallback.knownUser().fans == "6",
+        "UID-stat _004 supplies missing statistics when user_info only has metadata")
+    val primaryStats = map("profile:user_info" to reply("""{"uid":"fixture-user","followersNum":0,"fansNum":5}"""), "profile:account_uid_like" to splitStats)
+    expect(primaryStats.knownUser().follows == "0" && primaryStats.knownUser().fans == "5", "Reported user_info statistics win over UID-stat fallback")
+    val postsOnly = map("account_uid_like" to reply("""{"ps0004_02_002_VO":{"tzList":[{"followersNum":99,"fansNum":99}]}}"""))
+    expect(postsOnly.knownUser().follows == "—" && postsOnly.knownUser().fans == "—", "Liked post statistics cannot supply own profile statistics")
+    for (rejected in listOf(reply("""{"uid":"fixture-user","followersNum":99}""").copy(ok = false),
+        reply("""{"uid":"fixture-user","followersNum":99}""").copy(auth = true),
+        reply("""{"uid":"another-user","followersNum":99}"""),
+        reply("""{"uid":"another-user","data":{"uid":"fixture-user","followersNum":99}}"""))) {
+        expect(map("profile:user_info" to rejected).knownUser().follows == "—", "Failed or wrong-account following is rejected")
+    }
     val vo = map("account_uid_like" to reply("""{"ps0004_01_002_VO":{"nickName":"Primary VO","postsNum":2},"ps0004_01_004_VO":{"nickName":"Fallback VO","avatar":"fallback-avatar","signature":"fallback-signature","followCount":3,"followersNum":4,"fansCount":5,"fansNum":6}}"""))
     expect(vo.knownUser().nickname == "Primary VO" && vo.knownUser().posts == "2", "Profile response then _002 VO then _004 VO selection is preserved")
     expect(vo.knownUser().avatarUrl == "fallback-avatar" && vo.knownUser().signature == "fallback-signature", "Missing metadata falls back to _004 VO")
-    expect(vo.knownUser().follows == "3" && vo.knownUser().fans == "6", "_004 uses the explicit following count, not the follower count")
+    expect(vo.knownUser().follows == "3" && vo.knownUser().fans == "6", "Existing followCount and fansNum alias priorities are preserved")
     val service = map("service_recharge" to reply("""{"serviceRechargeVehicleList":[{"vinNo":"another-vin","rechargeEndDate":"2027-01-01","lastUseDate":9},{"vinNo":"fixture-vin","rechargeEndTime":"2027-02-03T12:30:00","lastUseDate":"12"}]}"""))
     expect(service.knownUser().serviceEndDate == "2027-02-03" && service.knownUser().serviceDaysLeft == 12, "Service selects VIN, uses date alias and explicit remaining days")
     val serviceFirst = map("service_recharge" to reply("""{"serviceRechargeVehicleList":[{"vinNo":"another-vin","rechargeEndDate":"2027-01-01"}]}"""))

@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.AppFailure
+import io.github.lswlc33.zeehocoui.data.AppReply
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import io.github.lswlc33.zeehocoui.platform.*
@@ -29,13 +30,68 @@ import io.github.suqi8.coui.kmp.icon.extended.Link
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
 
-private data class DeviceFirmwareMetadata(
+internal data class DeviceFirmwareMetadata(
     val infoFailed: Boolean,
     val info: JsonObject?,
     val instrumentPackages: List<AndroidDeviceFirmwarePackage>,
     val contentFailed: Boolean,
     val officialPackages: List<AndroidDeviceFirmwarePackage>,
 )
+
+internal class DeviceFirmwareCheck(
+    private val active: () -> Boolean,
+    private val read: suspend (String, Map<String, String>) -> AppReply,
+    private val notice: (String) -> Unit,
+) {
+    var busy by mutableStateOf(false)
+        private set
+    var metadata by mutableStateOf<DeviceFirmwareMetadata?>(null)
+        private set
+
+    suspend fun check() {
+        if (busy || !active()) return
+        busy = true; metadata = null
+        var code: String? = null
+        try {
+            val replies = coroutineScope {
+                suspend fun metadataRead(id: String) = try { read(id, emptyMap()) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) {
+                    if ((failure as? AppFailure)?.code in setOf("STALE", "STALE_RESULT")) throw failure
+                    null
+                }
+                val info = async { metadataRead("ota_info") }; val content = async { metadataRead("ota_content") }
+                info.await() to content.await()
+            }
+            currentCoroutineContext().ensureActive()
+            if (!active()) return
+            val info = replies.first?.let { androidDevicePayload(it.data) }
+            metadata = DeviceFirmwareMetadata(
+                replies.first == null, info,
+                replies.first?.let { androidDeviceFirmwarePackages(it.data, "fileInfo", "otaFileInfo", "fileInfoList") }.orEmpty(),
+                replies.second == null,
+                replies.second?.let { androidDeviceFirmwarePackages(it.data, "fileInfoList") }.orEmpty(),
+            )
+            val version = info?.text("softwareVersion", "currentVersion").orEmpty()
+            code = when {
+                replies.first == null -> "DEVICE_FIRMWARE_FAILED"
+                version.isBlank() -> "DEVICE_FIRMWARE_UNKNOWN"
+                else -> when ((read("ota_check_version", mapOf("targetVersion" to version)).data as? JsonPrimitive)?.booleanOrNull) {
+                    true -> "DEVICE_FIRMWARE_AVAILABLE"
+                    false -> "DEVICE_FIRMWARE_CURRENT"
+                    else -> "DEVICE_FIRMWARE_UNKNOWN"
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            val failureCode = (failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED"
+            if (failureCode !in setOf("STALE", "STALE_RESULT")) code = failureCode
+        } finally { busy = false }
+        // 短反馈不等待 Snackbar 消失；取消或身份过期的结果不得通知到后续页面。
+        currentCoroutineContext().ensureActive()
+        if (active()) code?.let(notice)
+    }
+}
 
 @Composable
 internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier, state: AppState? = null) {
@@ -48,52 +104,17 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
         "AE5", "AE5I", "AE5IPRO" -> "ae5"
         else -> null
     }
-    var busy by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf("idle") }
-    var metadata by remember { mutableStateOf<DeviceFirmwareMetadata?>(null) }
+    val firmwareCheck = remember(handle, feedback) {
+        DeviceFirmwareCheck({ handle?.active() == true }, { endpoint, params ->
+            checkNotNull(handle).read(endpoint, params)
+        }, feedback.notice)
+    }
+    val busy = firmwareCheck.busy
+    val metadata = firmwareCheck.metadata
     fun check() {
         val page = handle ?: return
         if (busy || !page.active()) return
-        busy = true; result = "checking"; metadata = null
-        page.scope.launch {
-            try {
-                val replies = coroutineScope {
-                    suspend fun read(id: String) = try { page.read(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-                    val info = async { read("ota_info") }; val content = async { read("ota_content") }
-                    info.await() to content.await()
-                }
-                if (!page.active()) return@launch
-                val info = replies.first?.let { androidDevicePayload(it.data) }
-                metadata = DeviceFirmwareMetadata(
-                    replies.first == null, info,
-                    replies.first?.let { androidDeviceFirmwarePackages(it.data, "fileInfo", "otaFileInfo", "fileInfoList") }.orEmpty(),
-                    replies.second == null,
-                    replies.second?.let { androidDeviceFirmwarePackages(it.data, "fileInfoList") }.orEmpty(),
-                )
-                val version = info?.text("softwareVersion", "currentVersion").orEmpty()
-                val checked = when {
-                    replies.first == null -> "failed"
-                    version.isBlank() -> "unknown"
-                    else -> when ((page.read("ota_check_version", mapOf("targetVersion" to version)).data as? JsonPrimitive)?.booleanOrNull) {
-                        true -> "available"
-                        false -> "current"
-                        else -> "unknown"
-                    }
-                }
-                if (page.active()) result = checked
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { if (page.active()) { result = "failed"; feedback.notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED") } }
-            finally { if (page.active()) busy = false }
-        }
-    }
-    val message = when {
-        handle == null -> Res.string.device_acceptance_fwc_no_vehicle
-        result == "checking" -> Res.string.device_acceptance_fwc_checking
-        result == "available" -> Res.string.device_acceptance_fwc_available
-        result == "current" -> Res.string.device_acceptance_fwc_current
-        result == "unknown" -> Res.string.device_acceptance_fwc_unknown
-        result == "failed" -> Res.string.device_acceptance_fwc_failed
-        else -> Res.string.device_acceptance_fwc_hint
+        page.scope.launch { firmwareCheck.check() }
     }
     val metadataLines = metadata?.let { value -> buildList {
         if (value.infoFailed) add(stringResource(Res.string.device_acceptance_fwc_info_failed))
@@ -118,10 +139,9 @@ internal fun AndroidDeviceFirmwarePage(onBack: () -> Unit, onOpen: (String) -> U
                 Icon(CouiMaterialSymbols.Settings, stringResource(Res.string.device_parity_fwc_advanced), Modifier.size(22.dp))
             }
         }) {
-        item("firmware_check_result") {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
-                BasicComponent(title = stringResource(Res.string.device_parity_fwc_check), summary = stringResource(message))
-            }
+        item("firmware_check_hint") {
+            Text(stringResource(if (handle == null) Res.string.device_acceptance_fwc_no_vehicle else Res.string.device_acceptance_fwc_hint),
+                Modifier.padding(horizontal = 32.dp).padding(bottom = 16.dp), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
         }
         if (metadataLines.isNotEmpty()) item("firmware_cloud_metadata") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 16.dp)) {

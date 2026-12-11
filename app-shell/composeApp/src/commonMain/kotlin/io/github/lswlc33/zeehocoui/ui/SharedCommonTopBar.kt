@@ -210,7 +210,7 @@ internal fun SharedCommonTopBarAppSettingsSheet(
     nativeEntries: @Composable (onOpen: (String) -> Unit) -> Unit = {},
     onDismissFinished: (() -> Unit)? = null,
 ) {
-    val task = rememberUiTask()
+    val task = rememberUiTask(replies = state.responses)
     val scope = rememberCoroutineScope()
     val feedback = LocalCouiAppFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -238,7 +238,6 @@ internal fun SharedCommonTopBarAppSettingsSheet(
             if (route != null) onOpen(route)
         },
     ) {
-        OperationNotice(task.error.ifBlank { state.error })
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             CardListGroup {
                 if (state.accounts.isEmpty()) item { BasicComponent(summary = stringResource(Res.string.secondary_home_settings_no_account)) }
@@ -342,7 +341,7 @@ internal fun SharedCommonTopBarAppSettingsSheet(
 internal fun VehicleDisplayModePreference(state: AppState, modifier: Modifier = Modifier) {
     val host = io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort.current
     val aggregate = host.aggregateVehicles()
-    val task = rememberUiTask()
+    val task = rememberUiTask(replies = state.responses)
     androidx.compose.foundation.layout.Column(modifier) {
         CouiOverlayLifetime { OverlayDropdownPreference(
             items = listOf(stringResource(Res.string.secondary_home_settings_mode_separate), stringResource(Res.string.secondary_home_settings_mode_aggregate)),
@@ -355,7 +354,6 @@ internal fun VehicleDisplayModePreference(state: AppState, modifier: Modifier = 
                 }
             },
         ) }
-        OperationNotice(task.error)
     }
 }
 

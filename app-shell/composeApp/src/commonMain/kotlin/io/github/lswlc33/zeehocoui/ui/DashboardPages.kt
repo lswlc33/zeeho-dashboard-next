@@ -43,7 +43,7 @@ internal fun DashboardPage(
     val pagerState = rememberPagerState(initialPage = tab) { 3 }
     var programmaticTarget by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
-    val task = rememberUiTask()
+    val task = rememberUiTask(replies = state.responses)
     val currentOpen by rememberUpdatedState(onOpen)
     val settingsPort = remember(repository, scope) {
         repository.vehicleSettingsPort(scope) { currentOpen(parseCouiRoute(it)) }
@@ -146,7 +146,7 @@ internal fun DashboardPage(
                         onOpen = ::open, overlays = overlays)
                     else -> SharedProfileHost(state = state, onOpen = ::open, modifier = Modifier.fillMaxSize(),
                         refreshing = task.busy || state.busy,
-                        onRefresh = { task.run { repository.refresh() } }, actions = header, overlays = overlays,
+                        onRefresh = { task.run { repository.refreshForUi() } }, actions = header, overlays = overlays,
                         onAppSettings = { bar.settings = true },
                         androidFeaturesAvailable = androidFeaturesAvailable,
                         iosDiagnosticsEnabled = iosDiagnosticsEnabled,

@@ -14,7 +14,7 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun AccountsPage(repository: AppRepository, state: AppState, files: PlatformFileExchange, onBack: () -> Unit, onAdd: () -> Unit) {
-    val task = rememberUiTask()
+    val task = rememberUiTask(replies = state.responses)
     var pendingImport by remember { mutableStateOf<AppImportPreview?>(null) }
     var removing by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
@@ -70,7 +70,6 @@ internal fun AccountsPage(repository: AppRepository, state: AppState, files: Pla
             }
         },
     ) {
-        item { OperationNotice(task.error.ifBlank { state.error }) }
         state.accounts.forEach { account ->
             item(key = account.id) {
                 RowsCard {

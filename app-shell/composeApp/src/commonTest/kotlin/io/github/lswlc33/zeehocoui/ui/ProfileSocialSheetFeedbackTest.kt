@@ -89,7 +89,7 @@ class ProfileSocialSheetFeedbackTest {
     }
 
     @Test
-    fun summaryCountsNeverTreatFollowersAsFollowing() {
+    fun summaryCountsMapVendorFollowingSeparatelyFromFans() {
         val correct = AppState(
             accounts = listOf(account), currentAccountId = account.id,
             responses = mapOf("profile:user_info" to reply("""{"uid":"user","followCount":12,"fansCount":5}""")),
@@ -98,10 +98,12 @@ class ProfileSocialSheetFeedbackTest {
         assertEquals("12", model.user?.follows)
         assertEquals("5", model.user?.fans)
 
-        val followersOnly = correct.copy(responses = mapOf(
-            "profile:user_info" to reply("""{"uid":"user","followersNum":99}"""),
+        val vendorCounts = correct.copy(responses = mapOf(
+            "profile:user_info" to reply("""{"uid":"user","followersNum":99,"fansNum":7}"""),
         ))
-        assertEquals("—", profileModelFromResponses(followersOnly, "Profile").user?.follows)
+        val vendorModel = profileModelFromResponses(vendorCounts, "Profile")
+        assertEquals("99", vendorModel.user?.follows)
+        assertEquals("7", vendorModel.user?.fans)
     }
 
     @Test

@@ -104,7 +104,10 @@ kotlin {
         if (isMac) {
             iosMain.dependencies { implementation("io.ktor:ktor-client-darwin:3.6.1") }
         }
-        jvmTest.dependencies { implementation(kotlin("test-junit")) }
+        jvmTest.dependencies {
+            implementation(kotlin("test-junit"))
+            implementation(compose.desktop.currentOs)
+        }
     }
 }
 

@@ -125,7 +125,7 @@ private fun AndroidMediaWallpaperMarketContent(session:AndroidMediaSession,state
                 } }) }
             }
             AndroidMediaAction(stringResource(Res.string.media_host_apply),{ session.launch {
-                if(MediaCapability.WallpaperRendering !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+                if(MediaCapability.WallpaperRendering !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
                 val size=checkNotNull(canvas);val cloud=checkNotNull(publicCloud);val token=marketToken()
                 val bundle=cloud.json("/wallpapers/"+id+"/bundle?download=1",marketToken=token).jsonObject
                 val (main,speed)=mediaMarketImages(this,bundle,size,state.vehicle?.shared==true)
@@ -138,7 +138,7 @@ private fun AndroidMediaWallpaperMarketContent(session:AndroidMediaSession,state
                     offer(review,mediaName(row)+"\n"+note,listOf(held)) {
                         val saved=send(held);val official=(saved.data as? JsonPrimitive)?.content.orEmpty()
                         if(!saved.ok || !official.matches(Regex("[0-9]+"))) false else { val back=read("wallpaper_detail",mapOf("wallpaperId" to official));val detail=mediaDetail(back.data)
-                            read("wallpaper_page",mapOf("pageNum" to "1","pageSize" to "50"));if(detail.text("state","auditState")!="1") feedback=Res.string.media_host_pending_audit
+                            read("wallpaper_page",mapOf("pageNum" to "1","pageSize" to "50"));if(back.ok && mediaId(detail)==official && detail.text("state","auditState")!="1") feedback(Res.string.media_host_pending_audit)
                             back.ok && mediaId(detail)==official }
                     }
                 }

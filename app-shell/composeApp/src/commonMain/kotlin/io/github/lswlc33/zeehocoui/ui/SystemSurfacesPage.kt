@@ -7,22 +7,51 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesController
+import io.github.lswlc33.zeehocoui.surfaces.SystemSurfacesResult
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppState, onBack: () -> Unit) {
     val state by controller.state.collectAsState()
-    val task = rememberUiTask()
+    val snackbar = remember(controller, app.accountEpoch, app.vehicleEpoch) { SnackbarHostState() }
+    val task = rememberUiTask(snackbar)
+    val scope = rememberCoroutineScope()
+    var reportedError by remember(snackbar) { mutableStateOf("") }
+    fun runAction(notifySuccess: Boolean = true, action: suspend () -> SystemSurfacesResult) {
+        val identity = controller.repository.captureFeatureIdentity()
+        task.run {
+            val result = try { action() }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { SystemSurfacesResult(false, "SURFACE_HOST_ERROR") }
+            if (!controller.repository.featureIdentityCurrent(identity)) return@run
+            // 事务也会发布 errorCode；由返回结果统一报告本次反馈，
+            // 包括相同错误的重试，以及未更新控制器状态的刷新失败。
+            reportedError = controller.state.value.errorCode
+            val message = if (!result.ok) Res.string.widget_error else if (notifySuccess) Res.string.sys_done else null
+            if (message != null) scope.launch { snackbar.showSnackbar(getString(message)) }
+        }
+    }
+    LaunchedEffect(controller, snackbar, state.errorCode, task.busy) {
+        if (task.busy) return@LaunchedEffect
+        val error = controller.state.value.errorCode
+        if (error.isEmpty()) reportedError = ""
+        else if (error != "CANCELLED" && error != reportedError) {
+            reportedError = error
+            snackbar.showSnackbar(getString(Res.string.widget_error))
+        }
+    }
     var consent by remember { mutableStateOf("") }
     var consentEpoch by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     val busy = task.busy || state.busy
     val canShare = app.accountsLoaded && app.vehicle != null && state.supported
-    LaunchedEffect(controller) { task.run { controller.synchronize() } }
+    LaunchedEffect(controller) { runAction(notifySuccess = false) { controller.synchronize() } }
     LaunchedEffect(app.accountEpoch, app.vehicleEpoch) { consent = ""; consentEpoch = null }
     fun requestConsent(kind: String) {
         consentEpoch = app.accountEpoch to app.vehicleEpoch
@@ -32,9 +61,9 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
         vehicle: Boolean = state.liveVehicle, charging: Boolean = state.liveCharging,
         name: Boolean = state.showName, time: Boolean = state.showTime,
         dark: Int = state.darkMode, stats: List<String> = state.stats, hidden: Boolean = state.statsHidden,
-    ) { task.run { controller.setPresentation(vehicle, charging, name, time, dark, stats, hidden) } }
+    ) { runAction { controller.setPresentation(vehicle, charging, name, time, dark, stats, hidden) } }
     CouiPage(
-        title = stringResource(Res.string.widget_title), onBack = onBack,
+        title = stringResource(Res.string.widget_title), onBack = onBack, snackbarHostState = snackbar,
         overlays = {
             CouiOverlayDialog(
                 show = consent.isNotEmpty(),
@@ -49,19 +78,15 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         val expected = consentEpoch ?: return@DialogButtonBarAction
                         consent = ""
                         consentEpoch = null
-                        task.run {
+                        runAction {
                             if (approved == "background") controller.setBackgroundRefresh(true, credentialApproved = true, expectedAccountEpoch = expected.first, expectedVehicleEpoch = expected.second)
-                            else if (approved == "sharing") controller.setEnabled(true, expectedAccountEpoch = expected.first, expectedVehicleEpoch = expected.second)
+                            else controller.setEnabled(true, expectedAccountEpoch = expected.first, expectedVehicleEpoch = expected.second)
                         }
                     },
                 )
             }
         },
     ) {
-        item { OperationNotice(task.error) }
-        if (state.errorCode.isNotEmpty()) item {
-            RowsCard { item { BasicComponent(title = stringResource(Res.string.widget_error)) } }
-        }
         item {
             RowsCard {
                 item {
@@ -69,7 +94,7 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         title = stringResource(Res.string.widget_enable), summary = stringResource(Res.string.widget_enable_hint),
                         endActions = {
                             Switch(checked = state.enabled, enabled = !busy && (canShare || state.enabled), onCheckedChange = { checked ->
-                                if (checked) requestConsent("sharing") else task.run { controller.setEnabled(false) }
+                                if (checked) requestConsent("sharing") else runAction { controller.setEnabled(false) }
                             })
                         },
                     )
@@ -81,7 +106,7 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
                         title = stringResource(Res.string.widget_background), summary = stringResource(Res.string.widget_background_hint),
                         endActions = {
                             Switch(checked = state.backgroundRefresh, enabled = !busy && state.enabled, onCheckedChange = { checked ->
-                                if (checked) requestConsent("background") else task.run { controller.setBackgroundRefresh(false) }
+                                if (checked) requestConsent("background") else runAction { controller.setBackgroundRefresh(false) }
                             })
                         },
                     )
@@ -141,14 +166,18 @@ internal fun SystemSurfacesPage(controller: SystemSurfacesController, app: AppSt
             LoadingButton(
                 text = stringResource(Res.string.widget_sync), isLoading = busy, loadingText = stringResource(Res.string.ios_working),
                 enabled = state.enabled && canShare,
-                onClick = { task.run { controller.refresh() } },
+                onClick = { runAction {
+                    val result = controller.refresh()
+                    val error = controller.repository.state.value.error
+                    if (error.isBlank()) result else SystemSurfacesResult(false, error)
+                } },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
                 colors = ButtonDefaults.textButtonColorsPrimary(),
             )
         }
         item {
             RowsCard {
-                item { BasicComponent(title = stringResource(Res.string.widget_reload), enabled = !busy, onClick = { task.run { controller.synchronize() } }) }
+                item { BasicComponent(title = stringResource(Res.string.widget_reload), enabled = !busy, onClick = { runAction { controller.synchronize() } }) }
                 item { BasicComponent(title = stringResource(Res.string.widget_privacy)) }
                 item { BasicComponent(title = stringResource(Res.string.widget_limitations)) }
             }

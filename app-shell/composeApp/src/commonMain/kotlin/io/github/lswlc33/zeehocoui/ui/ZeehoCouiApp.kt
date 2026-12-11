@@ -2,6 +2,7 @@ package io.github.lswlc33.zeehocoui.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
@@ -21,8 +22,10 @@ import io.github.lswlc33.zeehocoui.theme.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.nav.core.NavDisplay
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.COUIPopupUtils.Companion.COUIPopupHost
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -46,13 +49,14 @@ public fun ZeehoCouiApp(
     val state by repository.state.collectAsState()
     val surfaceTicket = if (surfaces != null) surfaces.pendingControl.collectAsState().value else null
     val surfaceError = if (surfaces != null) surfaces.state.collectAsState().value.errorCode else ""
-    val initialTask = rememberUiTask()
+    val snackbar = remember(state.accountEpoch, state.vehicleEpoch) { SnackbarHostState() }
+    val currentSnackbar by rememberUpdatedState(snackbar)
+    val initialTask = rememberUiTask(snackbar, state.responses)
     val stack = rememberAppBackStack()
     SideEffect { onActiveRouteChanged((stack.lastOrNull() as? AppRoute)?.path.orEmpty()) }
     val themeStore = rememberCouiThemePreferenceStore()
     val preferences by themeStore.preferences.collectAsState()
     val theme = rememberSharedCouiThemeController(preferences)
-    val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var appSettingsModal by remember { mutableStateOf(false) }
     var appSettingsVisible by remember { mutableStateOf(false) }
@@ -82,13 +86,12 @@ public fun ZeehoCouiApp(
     }
     fun openPath(path: String) = open(parseCouiRoute(path))
     var hostBusy by remember { mutableStateOf(false) }
-    var hostError by remember { mutableStateOf("") }
+    val latestHostRequest by rememberUpdatedState(hostRequest)
     SideEffect { onBackHandler(hostRequest != null || appSettingsVisible || rideBackHandler != null || stack.size > 1) {
         if (hostRequest != null) onDismissHostRequest(hostRequest.id) else back()
     } }
     LaunchedEffect(hostRequest?.id) {
         val request = hostRequest ?: return@LaunchedEffect
-        hostError = ""
         if (!hostRequestCurrent(request)) { onDismissHostRequest(request.id); return@LaunchedEffect }
         if (request.kind == AppHostRequestKind.OpenRoute && request.route.isNotBlank()) {
             openPath(request.route); onDismissHostRequest(request.id)
@@ -96,7 +99,7 @@ public fun ZeehoCouiApp(
     }
     fun confirmHost(request: PendingHostRequest, action: String) {
         if (hostBusy || !hostRequestCurrent(request)) { onDismissHostRequest(request.id); return }
-        hostBusy = true; hostError = ""
+        hostBusy = true
         scope.launch {
             try {
                 val verified = consumeHostControl(request, action) ?: throw AppFailure("HOST_REQUEST_STALE")
@@ -104,11 +107,47 @@ public fun ZeehoCouiApp(
                 repository.confirmControl(ticket.id)
                 onDismissHostRequest(request.id)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (failure: AppFailure) { hostError = failure.code }
+            catch (failure: AppFailure) {
+                if (latestHostRequest?.id == request.id) {
+                    if (request.identity?.matches(repository.state.value) != false) {
+                        scope.launch { snackbar.showSnackbar(operationErrorMessage(failure.code)) }
+                    }
+                    onDismissHostRequest(request.id)
+                }
+            }
             finally { hostBusy = false }
         }
     }
-    LaunchedEffect(repository) { initialTask.run { repository.loadAndRefresh() } }
+    LaunchedEffect(repository) {
+        initialTask.run {
+            repository.loadAndRefresh()
+            val loaded = repository.state.value
+            if (loaded.error.isNotBlank() && loaded.error !in setOf("CANCELLED", "STALE_RESULT")) {
+                val message = operationErrorMessage(loaded.error, loaded.responses)
+                if (repository.state.value.accountEpoch == loaded.accountEpoch &&
+                    repository.state.value.vehicleEpoch == loaded.vehicleEpoch) {
+                    scope.launch { snackbar.showSnackbar(message) }
+                }
+            }
+        }
+    }
+    LaunchedEffect(snackbar, state.control) {
+        val result = state.control ?: return@LaunchedEffect
+        val message = when (result.phase) {
+            "ACKNOWLEDGED" -> Res.string.ios_control_accepted
+            "FAILED" -> Res.string.ios_control_failed
+            "OUTCOME_UNKNOWN" -> Res.string.ios_control_unknown
+            else -> return@LaunchedEffect
+        }
+        snackbar.showSnackbar(getString(message))
+    }
+    LaunchedEffect(snackbar, surfaceError) {
+        val route = (stack.lastOrNull() as? AppRoute)?.path?.substringBefore('/')?.substringBefore('?')
+        if (route !in setOf("system_surfaces", "widgets") &&
+            surfaceError.isNotBlank() && surfaceError !in setOf("CANCELLED", "STALE_RESULT")) {
+            snackbar.showSnackbar(operationErrorMessage(surfaceError))
+        }
+    }
     LaunchedEffect(surfaceTicket?.id) {
         if (surfaceTicket != null) while (stack.size > 1) stack.removeLastOrNull()
     }
@@ -128,7 +167,15 @@ public fun ZeehoCouiApp(
             io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled provides true,
             io.github.suqi8.coui.kmp.squircle.LocalSquircleEnabled provides true,
         ) {
-            Scaffold(modifier = modifier.fillMaxSize(), snackbarHost = { SnackbarHost(snackbar) }) {
+            Scaffold(modifier = modifier.fillMaxSize(), popupHost = {
+                Box(Modifier.fillMaxSize()) {
+                    COUIPopupHost()
+                    // 根反馈位于弹层之上，并为首页浮动导航及系统导航栏留出空间。
+                    val clearance = if (stack.lastOrNull() == AppRoute.Home && !appSettingsVisible) 86.dp else 0.dp
+                    SnackbarHost(snackbar, modifier = Modifier.align(Alignment.BottomCenter)
+                        .imePadding().navigationBarsPadding().padding(bottom = clearance))
+                }
+            }) {
                 Box(Modifier.fillMaxSize()) {
                     NavDisplay(backStack = stack, onBack = ::back, modifier = Modifier.fillMaxSize()) {
                     appEntry(AppRoute.Home) {
@@ -162,7 +209,6 @@ public fun ZeehoCouiApp(
                         show = request != null && request.kind != AppHostRequestKind.OpenRoute,
                         title = request?.title?.ifBlank { stringResource(Res.string.ios_control_review) } ?: stringResource(Res.string.ios_control_review),
                         summary = when {
-                            hostError.isNotBlank() -> stringResource(errorResource(hostError))
                             request?.kind == AppHostRequestKind.ShortcutControl -> stringResource(Res.string.ios_control_review_body, stringResource(controlResource(request.command)))
                             request?.body?.isNotBlank() == true -> request.body
                             else -> stringResource(Res.string.ios_control_review_body, stringResource(Res.string.ios_confirm))

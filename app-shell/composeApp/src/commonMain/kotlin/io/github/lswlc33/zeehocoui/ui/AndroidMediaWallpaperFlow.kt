@@ -153,7 +153,7 @@ internal fun AndroidMediaLayerEditor(session:AndroidMediaSession,draft:AndroidMe
     val label=stringResource(title)
     AndroidMediaCard {
         item { ArrowPreference(title=label,summary=draft.source?.name ?: stringResource(Res.string.media_cwp_choose_crop),enabled=!session.busy,onClick={ session.launch {
-            if(MediaCapability.Files !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+            if(MediaCapability.Files !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
             host.pick(MediaAssetKind.Image)?.let { requireCurrent();draft.source=it;draft.zoom=1f;draft.panX=0f;draft.panY=0f;dismissReview() }
         } }) }
         if(draft.source!=null) {

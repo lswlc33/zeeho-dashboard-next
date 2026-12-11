@@ -4,9 +4,13 @@ import androidx.compose.runtime.*
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.suqi8.coui.kmp.basic.SnackbarDuration
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
@@ -76,6 +80,11 @@ internal fun deviceNotice(code: String) = when (code) {
     "LOCATION_REQUIRED" -> Res.string.device_wiring_location
     "STALE_RESULT", "STALE" -> Res.string.device_wiring_stale
     "PAIR_REQUEST_STARTED" -> Res.string.device_wiring_pair_started
+    "DEVICE_AUDIO_QUEUED" -> Res.string.device_wiring_audio_queued
+    "DEVICE_FIRMWARE_AVAILABLE" -> Res.string.device_acceptance_fwc_available
+    "DEVICE_FIRMWARE_CURRENT" -> Res.string.device_acceptance_fwc_current
+    "DEVICE_FIRMWARE_UNKNOWN" -> Res.string.device_acceptance_fwc_unknown
+    "DEVICE_FIRMWARE_FAILED" -> Res.string.device_acceptance_fwc_failed
     "CONTROLLER_SENT" -> Res.string.device_wiring_controller_sent
     else -> Res.string.device_wiring_failed
 }
@@ -84,23 +93,76 @@ internal fun deviceNotice(code: String) = when (code) {
 internal fun deviceHostSnapshot(): DeviceHostSnapshot =
     LocalDeviceHostSession.current?.state?.collectAsState()?.value ?: DeviceHostSnapshot()
 
+internal data class DevicePairRequestEvent(val runId: String, val operationId: Long)
+
+// 只消费本轮真实的发起事件；系统 bond、写入 ACK、云登记和粘滞标志均不能替代它。
+internal fun devicePairRequestEvent(data: JsonObject): DevicePairRequestEvent? {
+    val operation = (data["operationId"] as? JsonPrimitive)?.longOrNull ?: return null
+    return (data["events"] as? JsonArray).orEmpty().asReversed().firstNotNullOfOrNull { value ->
+        val event = value as? JsonObject ?: return@firstNotNullOfOrNull null
+        val detail = event["detail"] as? JsonObject ?: return@firstNotNullOfOrNull null
+        val run = event.text("runid")
+        if (event.text("event") == "pair_request_started" && run.isNotBlank() && operation >= 0 &&
+            (detail["operationId"] as? JsonPrimitive)?.longOrNull == operation && detail["accepted"] == JsonPrimitive(true)) {
+            DevicePairRequestEvent(run, operation)
+        } else null
+    }
+}
+
+internal class DevicePairRequestFeedback(initial: DevicePairRequestEvent? = null) {
+    private val consumed = mutableMapOf<String, Long>().apply { initial?.let { put(it.runId, it.operationId) } }
+
+    fun consume(event: DevicePairRequestEvent?, active: Boolean = true): String? {
+        event ?: return null
+        if (event.operationId <= (consumed[event.runId] ?: -1)) return null
+        consumed[event.runId] = event.operationId
+        return if (active) "PAIR_REQUEST_STARTED" else null
+    }
+}
+
+internal suspend fun devicePageHostCommand(
+    host: DeviceHostSession?, command: DeviceHostCommand, active: () -> Boolean, notice: (String) -> Unit,
+) {
+    try {
+        val result = host?.perform(command) ?: DeviceHostResult("HOST_REQUIRED")
+        currentCoroutineContext().ensureActive()
+        if (active() && result.code.isNotBlank()) notice(result.code)
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (failure: Exception) {
+        currentCoroutineContext().ensureActive()
+        if (active()) notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED")
+    }
+}
+
 @Composable
 internal fun rememberDevicePageFeedback(): DevicePageFeedback {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val host = LocalDeviceHostSession.current
-    return remember(snackbar, scope, host) {
-        fun notice(code: String) { scope.launch { snackbar.showSnackbar(getString(deviceNotice(code))) } }
-        DevicePageFeedback(snackbar, ::notice) { action, params ->
+    val cloud = LocalAndroidDeviceCloud.current
+    val feedback = remember(snackbar, scope, host, cloud) {
+        fun active() = cloud?.active() != false && host?.state?.value?.foreground != false
+        fun notice(code: String) {
             scope.launch {
-                try {
-                    val result = host?.perform(DeviceHostCommand(action, params)) ?: DeviceHostResult("HOST_REQUIRED")
-                    if (result.code.isNotBlank()) notice(result.code)
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) { notice((failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED") }
+                val message = getString(deviceNotice(code))
+                currentCoroutineContext().ensureActive()
+                if (active()) snackbar.showSnackbar(message, duration = SnackbarDuration.Short)
             }
         }
+        DevicePageFeedback(snackbar, ::notice) { action, params ->
+            scope.launch { devicePageHostCommand(host, DeviceHostCommand(action, params), ::active, ::notice) }
+        }
     }
+    val requests = remember(host) {
+        DevicePairRequestFeedback(host?.state?.value?.inductive?.let(::devicePairRequestEvent))
+    }
+    LaunchedEffect(host, feedback) {
+        val session = host ?: return@LaunchedEffect
+        session.state.map { devicePairRequestEvent(it.inductive) to it.foreground }.distinctUntilChanged().collect { (event, foreground) ->
+            requests.consume(event, foreground && cloud?.active() != false)?.let(feedback.notice)
+        }
+    }
+    return feedback
 }
 
 internal fun androidDeviceIdentityAvailable(state: AppState?, identity: AppFeatureIdentity?): Boolean {

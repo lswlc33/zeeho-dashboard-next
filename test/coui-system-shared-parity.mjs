@@ -9,7 +9,7 @@ const ui = 'app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehoco
 const resources = 'app-shell/composeApp/src/commonMain/composeResources/';
 const names = ['AndroidSystemPage.kt', 'AndroidSystemUtilityPages.kt', 'AndroidSystemTaskCapturePages.kt', 'AndroidSystemWidgetPage.kt',
   'BackgroundProtectionPage.kt', 'AutomationSettingsPage.kt', 'AutomationSettingsModel.kt', 'NotificationHistoryPage.kt'];
-const resourceFiles = ['strings_system_parity.xml', 'strings_background_feedback.xml', 'strings_automation_feedback.xml', 'strings_notification_feedback.xml'];
+const resourceFiles = ['strings_system_parity.xml', 'strings_background_feedback.xml', 'strings_automation_feedback.xml', 'strings_notification_feedback.xml', 'strings_feedback_notification_history.xml'];
 const locale = async language => (await Promise.all(resourceFiles.map(name => read(resources + language + '/' + name)))).join('\n');
 const [core, utility, taskCapture, widget, background, automation, automationModel, notificationHistory, en, zh, originalSystem] = await Promise.all([
   ...names.map(name => read(ui + name)),
@@ -84,7 +84,7 @@ ordered(utility.slice(utility.indexOf('item("cache_overview")')), ['asp_cu_cache
 ordered(automation, ['item("automation_state")', 'item("automation_background")', 'item("automation_account_picker")', 'item("automation_schedule")', 'item("automation_account_tasks")', 'item("automation_account_parameters")', 'item("automation_save")', 'item("automation_history")']);
 assert.match(automation, /identity.matches\(latestState\) && \(port.repository\?\.state\?\.value\?\.let\(identity::matches\) != false\)/);
 assert.match(automation, /onClick = \{ confirmation = "save" \}/);
-assert.match(automation, /"save" -> scope.launch \{ model.save\(\) \}/);
+assert.match(automation, /"save" -> scope.launch \{ model.save\(\); reportOutcome\(\) \}/);
 assert.match(automation, /DisposableEffect\(model\) \{ onDispose \{ model.dispose\(\) \} \}/);
 assert.match(automation, /if \(model.dirty \|\| model.pendingReadback != null\)/);
 assert.match(automationModel, /active && isCurrent\(\) && !busy && dirty && issue == null && pendingReadback == null/);
@@ -97,10 +97,12 @@ assert.doesNotMatch(automationModel.slice(0, automationModel.indexOf('suspend fu
 assert.doesNotMatch(automationModel.slice(automationModel.indexOf('suspend fun retryReadback()')), /port.perform\(/, 'Readback retry never repeats an unconfirmed write');
 assert.match(notificationHistory, /rememberAndroidSystemSession\("notification_history", state, feedback.snackbar\)/);
 assert.match(notificationHistory, /onRefresh = \{ session.refresh\(\) \}/);
-assert.match(notificationHistory, /item\("history_" \+ row.systemText\("eventId"\)/);
+assert.match(notificationHistory, /item\(key = "history_\$\{entry.stableKey\}"\)/);
+assert.match(notificationHistory, /notificationHistoryStableKey\(row.systemText\("eventId"\), index\)/);
 assert.match(notificationHistory, /SelectionContainer \{/);
 for (const field of ['title', 'text', 'bigTitle', 'bigText', 'summary', 'subText']) assert.ok(notificationHistory.includes('row.systemText("' + field + '")'), 'Full notification field: ' + field);
-assert.match(notificationHistory, /"ok" !in row -> Res.string.nh_status_unknown/);
+assert.match(notificationHistory, /when \(\(row\["ok"\] as\? JsonPrimitive\)\?\.booleanOrNull\)/);
+assert.match(notificationHistory, /null -> NotificationHistoryDeliveryState.Unknown/);
 assert.match(notificationHistory, /row.systemFlag\("legacyContentMissing"\)/);
 assert.doesNotMatch(notificationHistory, /maxLines\s*=|TextOverflow.Ellipsis|session.run\(|port.perform\(/, 'History preserves wrapping content and is read-only');
 ordered(taskCapture.slice(taskCapture.indexOf('internal fun AndroidSystemTasksPage')), ['asp_cat_task_sign_status', 'asp_cat_task_blind_title', 'asp_cat_task_list', 'asp_cat_task_log_title']);

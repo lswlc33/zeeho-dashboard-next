@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.ktor.client.HttpClient
@@ -15,11 +16,16 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.*
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 internal val LocalMediaRepository = staticCompositionLocalOf<AppRepository?> { null }
@@ -33,9 +39,10 @@ internal class AndroidMediaSession(
     val repository: AppRepository?, val host: MediaHostPort, private val scope: CoroutineScope,
 ) {
     val identity = repository?.captureFeatureIdentity()
+    val snackbar = SnackbarHostState()
     var busy by mutableStateOf(false); private set
-    var feedback by mutableStateOf<StringResource?>(null)
-    var detail by mutableStateOf("")
+    var unconfirmed by mutableStateOf(false); private set
+    private var confirmingReview = false
     var review by mutableStateOf<AndroidMediaReview?>(null); private set
     var records by mutableStateOf<Map<String, JsonElement?>>(emptyMap()); private set
     private var open = true
@@ -43,6 +50,33 @@ internal class AndroidMediaSession(
     private var operation: Job? = null
     private val client = host.createResourceClient()
     val publicCloud = client?.let { AndroidMediaPublicCloud(it, ::current) }
+    private val feedbackEvents = Channel<StringResource>(Channel.UNLIMITED)
+    private var feedbackVersion = 0L
+    // showSnackbar 会等待关闭，反馈队列与持有 busy 的操作分别运行。
+    private val feedbackJob = scope.launch {
+        try {
+            for (resource in feedbackEvents) {
+                requireCurrent()
+                val message = getString(resource)
+                requireCurrent()
+                snackbar.showSnackbar(message)
+            }
+        } finally {
+            // COUI 2.1 取消 showSnackbar 后仍保留可见条目，需显式关闭。
+            withContext(NonCancellable) {
+                while (true) (snackbar.newestSnackbarData() ?: break).dismiss()
+            }
+        }
+    }
+    private val identityJob = repository?.let { repo -> scope.launch {
+        repo.state.first { !current() }
+        close()
+    } }
+    fun feedback(resource: StringResource) {
+        if (!current()) return
+        feedbackVersion++
+        feedbackEvents.trySend(resource)
+    }
     private var marketSession = ""
     suspend fun marketToken(): String {
         requireCurrent(); if (marketSession.isNotBlank()) return marketSession
@@ -59,7 +93,7 @@ internal class AndroidMediaSession(
         operation = scope.launch {
             try { requireCurrent(); block(); requireCurrent() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (current()) feedback = Res.string.media_host_failed }
+            catch (_: Exception) { feedback(Res.string.media_host_failed) }
             finally { busy = false }
         }
     }
@@ -70,7 +104,7 @@ internal class AndroidMediaSession(
         val reply = repo.callFeature(captured, id, params, body)
         requireCurrent()
         if (reply.ok) records = records + (id to reply.data)
-        else feedback = Res.string.media_host_failed
+        else if (!confirmingReview) feedback(Res.string.media_host_failed)
         return reply
     }
     fun rows(id: String): List<JsonObject> = androidMediaRows(records[id])
@@ -101,9 +135,16 @@ internal class AndroidMediaSession(
         val captured = review ?: return
         review = null
         launch {
-            val verified = captured.run()
+            val before = feedbackVersion
+            confirmingReview = true
+            // 回读失败由最终确认结果统一提示，不能抢掉“尚未确认”。
+            val verified = try { captured.run() } finally { confirmingReview = false }
             requireCurrent()
-            feedback = if (verified) Res.string.media_host_verified else Res.string.media_host_unconfirmed
+            if (before == feedbackVersion) {
+                // 其他操作或普通刷新不能证明这次写入结果，提示保留到当前会话结束。
+                if (!verified) unconfirmed = true
+                feedback(if (verified) Res.string.media_host_verified else Res.string.media_host_unconfirmed)
+            }
         }
     }
     suspend fun offerWrite(title: String, summary: String, endpoint: String, params: Map<String,String> = emptyMap(),
@@ -111,7 +152,13 @@ internal class AndroidMediaSession(
         val held = ticket(endpoint, params, body)
         offer(title, summary, listOf(held)) { val result = send(held); verify(result) }
     }
-    fun close() { open = false; dismissReview(); operation?.cancel(); host.cancel(); client?.close() }
+    fun close() {
+        if (!open) return
+        open = false
+        unconfirmed = false
+        feedbackEvents.cancel(); feedbackJob.cancel(); identityJob?.cancel()
+        dismissReview(); operation?.cancel(); host.cancel(); client?.close()
+    }
 }
 
 @Composable
@@ -134,12 +181,6 @@ internal fun AndroidMediaSessionOverlays(session: AndroidMediaSession) {
             positive = DialogButtonBarAction(stringResource(Res.string.media_cm_confirm), recommended = true) { session.confirmReview() },
         )
     }
-}
-
-@Composable
-internal fun AndroidMediaSessionNote(session: AndroidMediaSession) {
-    session.feedback?.let { AndroidMediaNote(stringResource(it)) }
-    if (session.detail.isNotBlank()) AndroidMediaNote(session.detail)
 }
 
 internal fun mediaJson(vararg values: Pair<String, Any?>): JsonObject = buildJsonObject {

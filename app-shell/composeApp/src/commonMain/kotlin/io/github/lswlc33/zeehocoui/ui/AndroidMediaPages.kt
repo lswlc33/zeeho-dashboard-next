@@ -88,11 +88,13 @@ internal fun AndroidMediaFloatingPage(
     actions: @Composable RowScope.() -> Unit = {},
     topBarBottomContent: @Composable () -> Unit = {},
     floatingToolbar: @Composable () -> Unit = {},
+    snackbarHostState: SnackbarHostState? = null,
     overlays: @Composable () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     CouiPageScaffold(title = title, modifier = modifier, onBack = onBack, wide = isWideWindow(),
         actions = actions, topBarBottomContent = topBarBottomContent, floatingToolbar = floatingToolbar,
+        snackbarHostState = snackbarHostState,
     ) { page ->
         Box(Modifier.fillMaxSize()) {
             androidx.compose.foundation.lazy.LazyColumn(

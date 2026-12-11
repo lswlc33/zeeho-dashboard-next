@@ -20,15 +20,14 @@ import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun VehiclesPage(repository: AppRepository, state: AppState, onBack: () -> Unit) {
-    val task = rememberUiTask()
+    val task = rememberUiTask(replies = state.responses)
     val busy = task.busy || state.busy
-    val (pulling, pull) = rememberCouiPullRefresh(busy) { task.run { repository.refresh() } }
+    val (pulling, pull) = rememberCouiPullRefresh(busy) { task.run { repository.refreshForUi() } }
     CouiPage(title = stringResource(Res.string.ios_vehicles), onBack = onBack, refreshing = pulling, onRefresh = pull) {
-        item { OperationNotice(task.error.ifBlank { state.error }, replies = state.responses) }
         item {
             VehiclePickerContent(state, busy,
                 onSelect = { vehicle -> task.run { repository.selectVehicle(vehicle.ownerAccountId, vehicle.vin); onBack() } },
-                onRefresh = { task.run { repository.refresh() } })
+                onRefresh = { task.run { repository.refreshForUi() } })
         }
     }
 }
@@ -93,7 +92,7 @@ internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: ((
     onVehicles: (() -> Unit)? = null,
     onAppearance: (() -> Unit)? = null,
 ) {
-    val task = rememberUiTask()
+    val task = rememberUiTask(replies = state.responses)
     val colors = COUITheme.colorScheme
     CouiPage(title = stringResource(if (onVehicles != null) Res.string.ios_vehicle_settings else Res.string.ios_settings), onBack = onBack, bottomBar = bottomBar) {
         if (onVehicles != null) item {
@@ -102,7 +101,6 @@ internal fun SettingsPage(repository: AppRepository, state: AppState, onBack: ((
                     summary = state.vehicle?.name?.ifBlank { null } ?: stringResource(Res.string.ios_no_vehicle), onClick = onVehicles) }
             }
         }
-        item { OperationNotice(task.error.ifBlank { state.error }, replies = state.responses) }
         item {
             RowsCard {
                 item {

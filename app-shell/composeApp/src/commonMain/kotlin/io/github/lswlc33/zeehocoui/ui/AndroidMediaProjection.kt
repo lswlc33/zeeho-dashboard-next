@@ -33,11 +33,11 @@ internal fun AndroidMediaCastPage(state:AppState,onBack:()->Unit,modifier:Modifi
         while(true) { if(MediaCapability.ScreenCast in session.host.capabilities) session.host.cast(id,"status",home);delay(1_000) }
     }
     fun native(action:String) { session.launch {
-        if(MediaCapability.ScreenCast !in host.capabilities) { feedback=Res.string.media_host_native_unsupported;return@launch }
+        if(MediaCapability.ScreenCast !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
         check(host.cast(checkNotNull(identity),action,home,listOf("auto","compatibility","performance","safe")[tier]))
     } }
-    CouiPage(title=stringResource(Res.string.media_cm_cast_title),modifier=modifier,onBack=onBack,overlays={ AndroidMediaSessionOverlays(session) }) {
-        item("feedback") { AndroidMediaSessionNote(session) }
+    CouiPage(title=stringResource(Res.string.media_cm_cast_title),modifier=modifier,onBack=onBack,overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
+        if(session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
         item("wifi") { PreferenceCategory(title=stringResource(Res.string.media_cmc_step_wifi))
             SegmentButton(items=listOf(stringResource(Res.string.media_cmc_wifi_auto),stringResource(Res.string.media_cmc_wifi_manual)),selectedIndex=if(manualMode) 1 else 0,onSelectedIndexChange={ manualMode=it==1 },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=8.dp))
             if(!manualMode) AndroidMediaAction(stringResource(Res.string.media_cmc_wifi_connect_now),{ native("connect") },enabled=!session.busy && state.vehicle!=null)
@@ -50,7 +50,7 @@ internal fun AndroidMediaCastPage(state:AppState,onBack:()->Unit,modifier:Modifi
             SegmentButton(items=listOf(stringResource(Res.string.media_cm_quality_auto),stringResource(Res.string.media_cm_quality_compatibility),stringResource(Res.string.media_cm_quality_performance),stringResource(Res.string.media_cm_quality_safe)),selectedIndex=tier,onSelectedIndexChange={ tier=it;session.dismissReview() },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp))
             AndroidMediaCard { item { BasicComponent(summary=startHint) } }
             AndroidMediaAction(stringResource(Res.string.media_cm_start),{ session.offer(review,startHint) {
-                if(MediaCapability.ScreenCast !in session.host.capabilities) { session.feedback=Res.string.media_host_native_unsupported;false }
+                if(MediaCapability.ScreenCast !in session.host.capabilities) { session.feedback(Res.string.media_host_native_unsupported);false }
                 else session.host.cast(checkNotNull(session.identity),"start",home,listOf("auto","compatibility","performance","safe")[tier])
             } },enabled=!session.busy && state.vehicle!=null)
             if(snapshot.cast.text("sessionActive")=="true") AndroidMediaAction(stringResource(Res.string.media_host_stop),{ native("stop") })
@@ -78,7 +78,7 @@ internal fun AndroidMediaCarLifePage(state: AppState, onBack: () -> Unit, modifi
     val review = stringResource(Res.string.media_host_review)
     val writeHint = stringResource(Res.string.media_host_write_note)
     fun native(action: String, args: JsonObject = mediaJson()) { session.launch {
-        if (!available) { feedback = Res.string.media_host_native_unsupported;return@launch }
+        if (!available) { feedback(Res.string.media_host_native_unsupported);return@launch }
         check(host.carLife(checkNotNull(identity), action, args))
     } }
     LaunchedEffect(session) { if (available) native("status") }
@@ -97,8 +97,9 @@ internal fun AndroidMediaCarLifePage(state: AppState, onBack: () -> Unit, modifi
             Icon(io.github.suqi8.coui.kmp.icon.COUIIcons.Settings, stringResource(Res.string.media_cl_settings))
         } },
         overlays = { AndroidMediaSessionOverlays(session) },
+        snackbarHostState = session.snackbar,
     ) {
-        item("feedback") { AndroidMediaSessionNote(session) }
+        if(session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
         if (settingsOpen) {
             item("settings") { AndroidMediaCarLifeSettings(status, available && !session.busy, ::native) }
             return@CouiPage

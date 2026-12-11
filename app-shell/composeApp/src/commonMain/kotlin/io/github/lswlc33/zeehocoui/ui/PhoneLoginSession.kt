@@ -31,8 +31,15 @@ internal class PhoneLoginSession(
         private set
     var progress by mutableStateOf(PhoneLoginProgress.Idle)
         private set
-    var feedback by mutableStateOf("")
+    var feedbackRevision by mutableLongStateOf(0L)
         private set
+    private var feedbackCode by mutableStateOf("")
+    var feedback: String
+        get() = feedbackCode
+        private set(value) {
+            feedbackCode = value
+            if (value.isNotEmpty()) feedbackRevision++
+        }
     var resendAt by mutableLongStateOf(0L)
         private set
     private var request: Job? = null
