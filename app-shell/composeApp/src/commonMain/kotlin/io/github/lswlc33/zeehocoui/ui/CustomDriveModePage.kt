@@ -798,143 +798,6 @@ private fun CdmDetailScreen(
                                     color = COUITheme.colorScheme.labelSecondary,
                                 )
 
-@Composable
-internal fun CustomDriveModeDetailRoutePage(
-    modeWire: String,
-    repository: AppRepository,
-    state: AppState,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
-    val targetMode = remember(modeWire) {
-        DrivingModeCode.fromWire(modeWire)?.takeIf { it.custom } ?: DrivingModeCode.CUSTOM_M1
-    }
-    val isPreview = (state.accountsLoaded && state.accounts.isEmpty()) || state.vehicle == null
-    val identityKey = Triple(state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin)
-
-    var writing by remember(identityKey, targetMode) { mutableStateOf(false) }
-    var snapshot by remember(identityKey, targetMode) { mutableStateOf<CdmSnapshot?>(null) }
-
-    suspend fun loadSnapshot(): CdmSnapshot? = coroutineScope {
-        val identity = repository.captureFeatureIdentity()
-        val vehicle = repository.state.value.vehicle ?: return@coroutineScope null
-        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
-
-        val itemsDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_items") }.getOrNull() }
-        val infoDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_info") }.getOrNull() }
-        val modesDeferred = async { runCatching { repository.callFeature(identity, "custom_driving_mode") }.getOrNull() }
-
-        val itemsReply = itemsDeferred.await()
-        val infoReply = infoDeferred.await()
-        val modesReply = modesDeferred.await()
-        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
-
-        val cached = repository.state.value.responses
-        val itemsData = itemsReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_items"]?.data
-        val infoData = (infoReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_info"]?.data) as? JsonObject
-        val capabilities = CustomDriveModePolicy.parseCapabilities(itemsData)
-        val parsedModes = if (modesReply?.ok == true) {
-            CustomDriveModePolicy.parseModes(modesReply.data, capabilities.customSpeedRange)
-        } else emptyList()
-
-        CdmSnapshot(
-            identity = identity,
-            vin = vehicle.vin,
-            shared = vehicle.shared,
-            capabilities = capabilities,
-            modes = parsedModes,
-            modeSpeeds = CustomDriveModePolicy.parseModeSpeeds(infoData),
-            modesReplyOk = modesReply?.ok == true,
-        )
-    }
-
-    LaunchedEffect(identityKey, targetMode, isPreview) {
-        if (!isPreview) snapshot = loadSnapshot()
-    }
-
-    val readOnly = isPreview || (snapshot?.shared == true)
-    val capabilities = snapshot?.capabilities ?: Capabilities(
-        hasItemsEvidence = true,
-        supportsDrivingModeSetting = true,
-        supportsCustomDrivingMode = true,
-        supportsCustomizeMaxSpeed = true,
-        supportedModes = DrivingModeCode.entries.toSet(),
-    )
-    val activeItem = remember(snapshot, isPreview, targetMode) {
-        snapshot?.modes?.firstOrNull { it.mode == targetMode }
-            ?: CustomDriveModePolicy.sampleModes().firstOrNull { it.mode == targetMode }
-            ?: DrivingModeItem(null, targetMode, false, CustomDriveModePolicy.defaultCustomParam(targetMode))
-    }
-
-    CdmDetailScreen(
-        item = activeItem,
-        capabilities = capabilities,
-        readOnly = readOnly,
-        writing = writing,
-        snackbar = snackbar,
-        onBack = { if (!writing) onBack() },
-        onSave = { editedParam ->
-            val currentSnap = snapshot ?: return@CdmDetailScreen
-            if (writing || readOnly) return@CdmDetailScreen
-            writing = true
-            scope.launch {
-                try {
-                    val body = CustomDriveModePolicy.settingBody(
-                        currentSnap.vin,
-                        activeItem,
-                        editedParam,
-                        currentSnap.capabilities.customSpeedRange,
-                    )
-                    val ticket = try {
-                        repository.prepareFeatureWrite(currentSnap.identity, "set_custom_driving_mode_setting", body = body)
-                    } catch (f: AppFailure) {
-                        snackbar.showSnackbar(f.message ?: f.code); return@launch
-                    }
-                    val reply = try {
-                        repository.confirmFeatureWrite(ticket.id)
-                    } catch (f: AppFailure) {
-                        snackbar.showSnackbar(f.message ?: f.code); return@launch
-                    } finally {
-                        repository.cancelFeatureWrite(ticket.id)
-                    }
-                    if (!repository.featureIdentityCurrent(currentSnap.identity)) return@launch
-                    if (!reply.ok || reply.data.toString() == "false") {
-                        snackbar.showSnackbar(reply.message.ifBlank { reply.code }); return@launch
-                    }
-                    val expectedSpeed = editedParam.effectiveMaxSpeed(currentSnap.capabilities.customSpeedRange)
-                    var verified = false
-                    for (attempt in 0 until 3) {
-                        if (attempt > 0) delay(650L)
-                        if (!repository.featureIdentityCurrent(currentSnap.identity)) return@launch
-                        val refreshed = loadSnapshot() ?: return@launch
-                        snapshot = refreshed
-                        val updated = refreshed.modes.firstOrNull { it.mode == targetMode }?.param
-                        if (updated != null &&
-                            updated.energyRecLevel == editedParam.energyRecLevel &&
-                            updated.throttleSen == editedParam.throttleSen &&
-                            updated.eleBrake == editedParam.eleBrake &&
-                            updated.eleTcs == editedParam.eleTcs &&
-                            updated.maxSpeed == expectedSpeed &&
-                            updated.powerCurve == editedParam.powerCurve
-                        ) {
-                            verified = true
-                            break
-                        }
-                    }
-                    snackbar.showSnackbar(
-                        getString(if (verified) Res.string.cdm_saved_verified else Res.string.cdm_saved_pending),
-                    )
-                    onBack()
-                } finally {
-                    writing = false
-                }
-            }
-        },
-        modifier = modifier,
-    )
-}
 
                                 val focused = activeCurveIndex?.let { powerCurve.getOrNull(it) }
                                 if (focused != null) {
@@ -1289,4 +1152,142 @@ private fun cdmModeDescription(mode: DrivingModeCode): String = when (mode) {
     DrivingModeCode.STREET -> stringResource(Res.string.cdm_mode_street_desc)
     DrivingModeCode.SPORT -> stringResource(Res.string.cdm_mode_sport_desc)
     DrivingModeCode.CUSTOM_M1, DrivingModeCode.CUSTOM_M2 -> stringResource(Res.string.cdm_mode_custom_desc)
+}
+
+@Composable
+internal fun CustomDriveModeDetailRoutePage(
+    modeWire: String,
+    repository: AppRepository,
+    state: AppState,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val targetMode = remember(modeWire) {
+        DrivingModeCode.fromWire(modeWire)?.takeIf { it.custom } ?: DrivingModeCode.CUSTOM_M1
+    }
+    val isPreview = (state.accountsLoaded && state.accounts.isEmpty()) || state.vehicle == null
+    val identityKey = Triple(state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin)
+
+    var writing by remember(identityKey, targetMode) { mutableStateOf(false) }
+    var snapshot by remember(identityKey, targetMode) { mutableStateOf<CdmSnapshot?>(null) }
+
+    suspend fun loadSnapshot(): CdmSnapshot? = coroutineScope {
+        val identity = repository.captureFeatureIdentity()
+        val vehicle = repository.state.value.vehicle ?: return@coroutineScope null
+        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
+
+        val itemsDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_items") }.getOrNull() }
+        val infoDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_info") }.getOrNull() }
+        val modesDeferred = async { runCatching { repository.callFeature(identity, "custom_driving_mode") }.getOrNull() }
+
+        val itemsReply = itemsDeferred.await()
+        val infoReply = infoDeferred.await()
+        val modesReply = modesDeferred.await()
+        if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
+
+        val cached = repository.state.value.responses
+        val itemsData = itemsReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_items"]?.data
+        val infoData = (infoReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_info"]?.data) as? JsonObject
+        val capabilities = CustomDriveModePolicy.parseCapabilities(itemsData)
+        val parsedModes = if (modesReply?.ok == true) {
+            CustomDriveModePolicy.parseModes(modesReply.data, capabilities.customSpeedRange)
+        } else emptyList()
+
+        CdmSnapshot(
+            identity = identity,
+            vin = vehicle.vin,
+            shared = vehicle.shared,
+            capabilities = capabilities,
+            modes = parsedModes,
+            modeSpeeds = CustomDriveModePolicy.parseModeSpeeds(infoData),
+            modesReplyOk = modesReply?.ok == true,
+        )
+    }
+
+    LaunchedEffect(identityKey, targetMode, isPreview) {
+        if (!isPreview) snapshot = loadSnapshot()
+    }
+
+    val readOnly = isPreview || (snapshot?.shared == true)
+    val capabilities = snapshot?.capabilities ?: Capabilities(
+        hasItemsEvidence = true,
+        supportsDrivingModeSetting = true,
+        supportsCustomDrivingMode = true,
+        supportsCustomizeMaxSpeed = true,
+        supportedModes = DrivingModeCode.entries.toSet(),
+    )
+    val activeItem = remember(snapshot, isPreview, targetMode) {
+        snapshot?.modes?.firstOrNull { it.mode == targetMode }
+            ?: CustomDriveModePolicy.sampleModes().firstOrNull { it.mode == targetMode }
+            ?: DrivingModeItem(null, targetMode, false, CustomDriveModePolicy.defaultCustomParam(targetMode))
+    }
+
+    CdmDetailScreen(
+        item = activeItem,
+        capabilities = capabilities,
+        readOnly = readOnly,
+        writing = writing,
+        snackbar = snackbar,
+        onBack = { if (!writing) onBack() },
+        onSave = { editedParam ->
+            val currentSnap = snapshot ?: return@CdmDetailScreen
+            if (writing || readOnly) return@CdmDetailScreen
+            writing = true
+            scope.launch {
+                try {
+                    val body = CustomDriveModePolicy.settingBody(
+                        currentSnap.vin,
+                        activeItem,
+                        editedParam,
+                        currentSnap.capabilities.customSpeedRange,
+                    )
+                    val ticket = try {
+                        repository.prepareFeatureWrite(currentSnap.identity, "set_custom_driving_mode_setting", body = body)
+                    } catch (f: AppFailure) {
+                        snackbar.showSnackbar(f.message ?: f.code); return@launch
+                    }
+                    val reply = try {
+                        repository.confirmFeatureWrite(ticket.id)
+                    } catch (f: AppFailure) {
+                        snackbar.showSnackbar(f.message ?: f.code); return@launch
+                    } finally {
+                        repository.cancelFeatureWrite(ticket.id)
+                    }
+                    if (!repository.featureIdentityCurrent(currentSnap.identity)) return@launch
+                    if (!reply.ok || reply.data.toString() == "false") {
+                        snackbar.showSnackbar(reply.message.ifBlank { reply.code }); return@launch
+                    }
+                    val expectedSpeed = editedParam.effectiveMaxSpeed(currentSnap.capabilities.customSpeedRange)
+                    var verified = false
+                    for (attempt in 0 until 3) {
+                        if (attempt > 0) delay(650L)
+                        if (!repository.featureIdentityCurrent(currentSnap.identity)) return@launch
+                        val refreshed = loadSnapshot() ?: return@launch
+                        snapshot = refreshed
+                        val updated = refreshed.modes.firstOrNull { it.mode == targetMode }?.param
+                        if (updated != null &&
+                            updated.energyRecLevel == editedParam.energyRecLevel &&
+                            updated.throttleSen == editedParam.throttleSen &&
+                            updated.eleBrake == editedParam.eleBrake &&
+                            updated.eleTcs == editedParam.eleTcs &&
+                            updated.maxSpeed == expectedSpeed &&
+                            updated.powerCurve == editedParam.powerCurve
+                        ) {
+                            verified = true
+                            break
+                        }
+                    }
+                    snackbar.showSnackbar(
+                        getString(if (verified) Res.string.cdm_saved_verified else Res.string.cdm_saved_pending),
+                    )
+                    onBack()
+                } finally {
+                    writing = false
+                }
+            }
+        },
+        modifier = modifier,
+    )
 }
