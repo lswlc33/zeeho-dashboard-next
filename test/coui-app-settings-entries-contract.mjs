@@ -19,10 +19,10 @@ test('the app settings sheet no longer offers backup and migration', async () =>
   ]);
 
   assert.ok(!sheet.includes('secondary_cm_title'), 'The settings sheet has no backup entry');
-  assert.ok(!sheet.includes('task.error.ifBlank { state.error }'),
-    'The sheet no longer echoes the app-wide error it does not own');
-  assert.ok(sheet.includes('OperationNotice(task.error)'),
-    'The sheet reports only failures of the actions taken in it');
+  assert.ok(!sheet.includes('state.error'),
+    'The sheet never echoes the app-wide error it does not own');
+  assert.ok(!sheet.includes('OperationNotice('),
+    'The sheet reports failures through the shared snackbar feedback, not an inline banner');
   assert.ok(!sheet.includes('"recovery"'), 'The settings sheet never routes to the removed page');
   assert.ok(!systemPage.includes('AndroidSystemRecoveryPage'), 'The migration page is gone');
   assert.ok(!systemPage.includes('"recovery"'), 'No route branch still points at it');
