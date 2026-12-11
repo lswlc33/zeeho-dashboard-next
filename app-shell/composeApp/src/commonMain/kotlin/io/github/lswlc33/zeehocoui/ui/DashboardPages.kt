@@ -104,12 +104,25 @@ internal fun DashboardPage(
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), key = { it }) { page ->
                 val bar = rememberSharedCommonTopBarState()
                 val emptyAccount = state.accountsLoaded && state.accounts.isEmpty()
+                val profileTrailing: @Composable RowScope.() -> Unit = {
+                    if (page == 2) {
+                        IconButton(onClick = {}) {
+                            Icon(ProfileTopBarIcon, contentDescription = null)
+                        }
+                    }
+                }
                 val header: @Composable RowScope.() -> Unit = {
                     if (emptyAccount) {
-                        IconButton(onClick = { bar.settings = true }) {
-                            Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = { bar.settings = true }) {
+                                Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
+                            }
+                            profileTrailing()
                         }
-                    } else SharedCommonTopBarActions(bar)
+                    } else SharedCommonTopBarActions(bar, trailing = profileTrailing)
                 }
                 val overlays: @Composable () -> Unit = {
                     SharedCommonTopBarSheets(repository, state, bar, preferences, onThemeChange, ::open,

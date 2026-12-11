@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -74,7 +75,11 @@ internal fun rememberSharedCommonTopBarState(): SharedCommonTopBarState = rememb
 
 /** Optional original sheet controller for callers that put the sheets in their page overlay slot. */
 @Composable
-internal fun SharedCommonTopBarActions(bar: SharedCommonTopBarState, unread: Int? = null) {
+internal fun SharedCommonTopBarActions(
+    bar: SharedCommonTopBarState,
+    unread: Int? = null,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
     val host = io.github.lswlc33.zeehocoui.platform.LocalSystemHostPort.current
     val currentState = host.repository?.state?.collectAsState()?.value
     val localUnread = currentState?.let { frame ->
@@ -86,6 +91,7 @@ internal fun SharedCommonTopBarActions(bar: SharedCommonTopBarState, unread: Int
         onTheme = { bar.messages = false; bar.settings = false; bar.theme = true },
         onSettings = { bar.messages = false; bar.theme = false; bar.settings = true },
         unread = if (currentState != null) localUnread else unread,
+        trailing = trailing,
     )
 }
 
@@ -95,6 +101,7 @@ private fun SharedCommonTopBarActionButtons(
     onTheme: () -> Unit,
     onSettings: () -> Unit,
     unread: Int?,
+    trailing: @Composable RowScope.() -> Unit = {},
 ) {
     // The bar passes its actions as one row, so the buttons have to space themselves; without a gap
     // the circular touch surfaces touch edge to edge.
@@ -115,6 +122,7 @@ private fun SharedCommonTopBarActionButtons(
         }
         IconButton(onClick = onTheme) { Icon(COUIIcons.Theme, stringResource(Res.string.secondary_home_topbar_theme)) }
         IconButton(onClick = onSettings) { Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings)) }
+        trailing()
     }
 }
 
