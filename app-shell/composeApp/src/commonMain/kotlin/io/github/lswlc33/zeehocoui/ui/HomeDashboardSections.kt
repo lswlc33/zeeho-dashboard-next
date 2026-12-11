@@ -285,7 +285,7 @@ private fun HomeDashboardTrailingAddress(address: String) {
 
 /** Semi-transparent chip: the vehicle art stays visible behind the reading. */
 @Composable
-internal fun Modifier.tireBubbleChip(): Modifier = clip(RoundedCornerShape(percent = 50))
+internal fun Modifier.tireBubbleChip(): Modifier = clip(RoundedCornerShape(10.dp))
     .background(COUITheme.colorScheme.primary.copy(alpha = 0.16f))
 
 @Composable
@@ -296,14 +296,18 @@ fun HomeDashboardTireBubble(reading: HomeTireReading, modifier: Modifier = Modif
     val colors = COUITheme.colorScheme
     Column(background(modifier)
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-        .padding(horizontal = if (compact) 4.dp else 9.dp, vertical = 4.dp),
+        .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
             Text(homeDashboardNumber(reading.pressure, fixedOneDecimal = true),
                 style = if (compact) COUITheme.textStyles.bodyXS else COUITheme.textStyles.bodyM,
                 color = if (reading.warning) colors.error else colors.primary, maxLines = 1, softWrap = false)
             Text("bar", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, maxLines = 1, softWrap = false)
-            reading.temperature?.let { Text(homeDashboardNumber(it, 0) + "°", style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary, maxLines = 1, softWrap = false) }
+            reading.temperature?.let { temperature ->
+                Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+                Text(homeDashboardNumber(temperature, 0) + "°", style = COUITheme.textStyles.bodyXS,
+                    color = colors.labelTertiary, maxLines = 1, softWrap = false)
+            }
         }
     }
 }
