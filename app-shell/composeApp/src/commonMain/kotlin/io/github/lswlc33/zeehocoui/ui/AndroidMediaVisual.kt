@@ -99,9 +99,7 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
                     val group=rows.subList(rowIndex*3,minOf(rowIndex*3+3,rows.size))
                     Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         group.forEach { row ->
-                            AndroidMediaWallpaperGridTile(session,mediaWallpaperThumbnail(row),mediaName(row),onClick={ session.launch { selected=mediaDetail(read("wallpaper_detail",mapOf("wallpaperId" to mediaId(row))).data);preparedSpec=null } },modifier=Modifier.weight(1f),enabled=!session.busy) {
-                                Text(row.text("reason"),style=COUITheme.textStyles.bodyXS,color=COUITheme.colorScheme.labelSecondary,maxLines=2,overflow=TextOverflow.Ellipsis)
-                            }
+                            AndroidMediaWallpaperGridTile(session,mediaWallpaperThumbnail(row),mediaName(row),onClick={ session.launch { selected=mediaDetail(read("wallpaper_detail",mapOf("wallpaperId" to mediaId(row))).data);preparedSpec=null } },modifier=Modifier.weight(1f),enabled=!session.busy)
                         }
                         repeat(3-group.size) { Spacer(Modifier.weight(1f)) }
                     }
@@ -111,11 +109,11 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
     }
 }
 
-/** All wallpaper tiles reserve the same bounds before image loading and for long metadata. */
+/** Wallpaper tiles keep the preview ratio while sizing their text area to its content. */
 internal object AndroidMediaWallpaperGridDefaults {
-    val TileHeight=136.dp
     val PreviewHeight=72.dp
-    val FooterHeight=TileHeight-PreviewHeight
+    val MineFooterHeight=32.dp
+    val MarketFooterHeight=48.dp
 }
 
 @Composable
@@ -126,9 +124,10 @@ internal fun AndroidMediaWallpaperGridTile(
     onClick:()->Unit,
     modifier:Modifier=Modifier,
     enabled:Boolean=true,
-    metadata:@Composable ColumnScope.()->Unit,
+    footerHeight: androidx.compose.ui.unit.Dp = AndroidMediaWallpaperGridDefaults.MineFooterHeight,
+    metadata:@Composable ColumnScope.()->Unit = {},
 ) {
-    Card(modifier=modifier.height(AndroidMediaWallpaperGridDefaults.TileHeight),insideMargin=PaddingValues(0.dp),onClick=onClick.takeIf { enabled }) {
+    Card(modifier=modifier.height(AndroidMediaWallpaperGridDefaults.PreviewHeight+footerHeight),insideMargin=PaddingValues(0.dp),onClick=onClick.takeIf { enabled }) {
         Column(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val previewHeight=AndroidMediaWallpaperGridDefaults.PreviewHeight
@@ -137,7 +136,7 @@ internal fun AndroidMediaWallpaperGridTile(
                     AndroidMediaRemoteImage(session,url,title,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                 }
             }
-            Column(Modifier.fillMaxWidth().height(AndroidMediaWallpaperGridDefaults.FooterHeight).padding(horizontal=8.dp,vertical=4.dp),
+            Column(Modifier.fillMaxWidth().height(footerHeight).padding(horizontal=8.dp,vertical=4.dp),
                 verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
                 Text(title.ifBlank { stringResource(Res.string.media_cw_unnamed) },modifier=Modifier.fillMaxWidth().height(20.dp),style=COUITheme.textStyles.bodyS,maxLines=1,softWrap=false,overflow=TextOverflow.Ellipsis)
                 Column(Modifier.fillMaxWidth().heightIn(max=30.dp),verticalArrangement=Arrangement.Center) { metadata() }

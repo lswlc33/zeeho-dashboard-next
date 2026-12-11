@@ -100,7 +100,7 @@ private fun AndroidMediaWallpaperMarketContent(session:AndroidMediaSession,state
                             selected=marketRoot(cloud.json("/wallpapers/"+id,marketToken=token))
                             comments=androidMediaRows(cloud.json("/wallpapers/"+id+"/comments",marketToken=token))
                             session.requireCurrent()
-                        } },modifier=Modifier.weight(1f),enabled=!session.busy) {
+                        } },modifier=Modifier.weight(1f),enabled=!session.busy,footerHeight=AndroidMediaWallpaperGridDefaults.MarketFooterHeight) {
                             AndroidMediaMarketCounts(row)
                         } }
                     repeat(3-group.size) { Spacer(Modifier.weight(1f)) }

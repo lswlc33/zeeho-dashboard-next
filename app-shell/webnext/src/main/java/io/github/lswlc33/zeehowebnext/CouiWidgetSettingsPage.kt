@@ -88,6 +88,8 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
     var frame by remember(identity) { mutableStateOf<CouiWidgetFrame?>(null) }
     var selectedId by remember(identity) { mutableIntStateOf(0) }
     var defaultSize by remember(identity) { mutableStateOf("4x4") }
+    // Keep the primary target and preview visible while editing one focused step at a time.
+    var selectedSection by remember(identity) { mutableIntStateOf(0) }
     var revision by remember(identity) { mutableIntStateOf(0) }
     var busy by remember(identity) { mutableStateOf(false) }
     var loadFailed by remember(identity) { mutableStateOf(false) }
@@ -285,7 +287,7 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
                             OverlayDropdownPreference(title = stringResource(R.string.cws_target), items = labels,
                                 selectedIndex = widgets.indexOfFirst { it.id == selectedId }.coerceAtLeast(0),
                                 enabled = widgets.isNotEmpty() && !busy,
-                                onSelectedIndexChange = { index -> widgets.getOrNull(index)?.let { invalidateTarget(); selectedId = it.id } })
+                                onSelectedIndexChange = { index -> widgets.getOrNull(index)?.let { invalidateTarget(); selectedSection = 0; selectedId = it.id } })
                         }
                         item { BasicComponent(title = stringResource(if (selectedId == 0) R.string.cws_global_hint else R.string.cws_instance_hint)) }
                         if (selectedId == 0) item {
@@ -317,7 +319,27 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
             }
         }
         if (widget != null && size != null) {
-            item("widget_appearance") {
+            item("widget_step") {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        item {
+                            OverlayDropdownPreference(
+                                title = stringResource(R.string.cws_target),
+                                items = listOf(
+                                    R.string.cws_appearance,
+                                    R.string.cws_stats,
+                                    R.string.cws_wallpaper,
+                                    R.string.cws_add,
+                                ).map { context.getString(it) },
+                                selectedIndex = selectedSection.coerceIn(0, 3),
+                                enabled = !busy,
+                                onSelectedIndexChange = { selectedSection = it },
+                            )
+                        }
+                    }
+                }
+            }
+            if (selectedSection == 0) item("widget_appearance") {
                 CouiWidgetCategory(title = stringResource(R.string.cws_appearance)) {
                     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         CardListGroup {
@@ -346,7 +368,7 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
                     }
                 }
             }
-            item("widget_vehicle") {
+            if (selectedSection == 1) item("widget_vehicle") {
                 CouiWidgetCategory(title = stringResource(R.string.cs_widget_vehicle)) {
                     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         CardListGroup {
@@ -364,7 +386,7 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
                     }
                 }
             }
-            item("widget_stats") {
+            if (selectedSection == 1) item("widget_stats") {
                 CouiWidgetCategory(title = stringResource(R.string.cws_stats)) {
                     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         CardListGroup {
@@ -380,7 +402,7 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
                     }
                 }
             }
-            item("widget_wallpaper") {
+            if (selectedSection == 2) item("widget_wallpaper") {
                 CouiWidgetCategory(title = stringResource(R.string.cws_wallpaper)) {
                     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { CardListGroup {
                         item { BasicComponent(title = stringResource(R.string.cws_wallpaper_hint)) }
@@ -388,7 +410,7 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
                     } }
                 }
             }
-            item("widget_reset") {
+            if (selectedSection == 3) item("widget_reset") {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp)) { CardListGroup {
                     item { ArrowPreference(title = stringResource(if (widget.id == 0) R.string.cws_reset_global else R.string.cws_reset_instance), enabled = !busy, onClick = { confirmReset = widget }) }
                 } }
@@ -397,7 +419,7 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
         if (loadFailed) item("widget_reload") {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp)) { BasicComponent(title = stringResource(R.string.cws_load_failed), summary = stringResource(R.string.cs_refresh), enabled = !busy, onClick = { revision++ }) }
         }
-        item("widget_pin") {
+        if (selectedSection == 3) item("widget_pin") {
             CouiWidgetCategory(title = stringResource(R.string.cws_add)) {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) { CardListGroup {
                     val manager = AppWidgetManager.getInstance(context)

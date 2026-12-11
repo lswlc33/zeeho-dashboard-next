@@ -244,6 +244,7 @@ fun CouiPage(
     topBarSearchState: TopAppBarSearchState? = null,
     snackbarHostState: SnackbarHostState? = null,
     bottomBar: @Composable () -> Unit = {},
+    floatingToolbar: @Composable () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     refreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
@@ -266,6 +267,7 @@ fun CouiPage(
         topBarSearchState = topBarSearchState,
         snackbarHostState = snackbarHostState,
         bottomBar = bottomBar,
+        floatingToolbar = floatingToolbar,
         transparentBackground = transparentBackground,
     ) { scope ->
         Box(Modifier.fillMaxSize()) {

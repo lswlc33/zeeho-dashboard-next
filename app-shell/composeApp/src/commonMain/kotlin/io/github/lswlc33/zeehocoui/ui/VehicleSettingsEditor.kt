@@ -111,8 +111,14 @@ fun VehicleSettingEditor(
                                 hint = string(if (speed) VehicleSettingsText.cvp_speed_input_hint else VehicleSettingsText.cvp_button_input_hint),
                                 enabled = !busy, maxCount = if (speed) 3 else 4,
                                 errorMessage = if (custom.isNotBlank() && parsed == null) string(if (speed) VehicleSettingsText.cvp_speed_invalid else VehicleSettingsText.cvp_button_invalid) else "") }
-                            item { BasicComponent(title = string(VehicleSettingsText.cv_apply), enabled = !busy && parsed != null,
-                                onClick = { parsed?.let { onSelect(spec, it) } }) }
+                            item {
+                                Button(
+                                    onClick = { parsed?.let { onSelect(spec, it) } },
+                                    enabled = !busy && parsed != null,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                ) { Text(string(VehicleSettingsText.cv_apply)) }
+                            }
                         }
                     }
                 }

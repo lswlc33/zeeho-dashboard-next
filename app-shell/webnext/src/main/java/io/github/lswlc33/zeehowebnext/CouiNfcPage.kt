@@ -19,9 +19,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.FloatingEditToolbar
+import io.github.suqi8.coui.kmp.basic.FloatingEditToolbarItem
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
+import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.InputPreference
@@ -120,6 +123,14 @@ fun CouiNfcPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifi
     CouiPage(
         title = stringResource(R.string.cap_nfc_title), modifier = modifier, onBack = ::back,
         wide = isWideWindow(), snackbarHostState = snack,
+        floatingToolbar = {
+            FloatingEditToolbar(visible = true, materialEffect = true) {
+                FloatingEditToolbarItem(onClick = { confirmLearn = true }, icon = COUIIcons.Add,
+                    label = stringResource(R.string.cap_nfc_add), enabled = handle != null && !busy && !cleanupPending && !knownOffline)
+                FloatingEditToolbarItem(onClick = { handle?.let { launchAction({ it.nfc.load() }) } }, icon = COUIIcons.Refresh,
+                    label = stringResource(R.string.cap_refresh), enabled = handle != null && !busy)
+            }
+        },
         overlays = {
             CouiOverlayDialog(show = confirmLearn, title = stringResource(R.string.cap_nfc_add),
                 summary = stringResource(R.string.cap_learn_confirm), onDismissRequest = { confirmLearn = false }) {
@@ -160,15 +171,9 @@ fun CouiNfcPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifi
             }
         },
     ) {
-        item(key = "nfc_actions") {
+        if (learnJob != null || cleanupPending) item(key = "nfc_actions") {
             Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
-                    item { BasicComponent(title = stringResource(R.string.cap_nfc_add),
-                        summary = if (knownOffline) stringResource(R.string.cap_vehicle_offline) else null,
-                        enabled = handle != null && !busy && !cleanupPending && !knownOffline,
-                        onClick = { confirmLearn = true }) }
-                    item { BasicComponent(title = stringResource(if (busy && stage == CouiNfcStage.Idle) R.string.cap_loading else R.string.cap_refresh),
-                        enabled = handle != null && !busy, onClick = { handle?.let { launchAction({ it.nfc.load() }) } }) }
                     if (learnJob != null) {
                         item { BasicComponent(title = stringResource(when (stage) {
                             CouiNfcStage.Starting -> R.string.cap_learn_starting

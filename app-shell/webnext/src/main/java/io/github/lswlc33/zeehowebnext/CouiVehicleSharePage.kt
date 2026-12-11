@@ -25,9 +25,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.FloatingEditToolbar
+import io.github.suqi8.coui.kmp.basic.FloatingEditToolbarItem
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
+import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.InputPreference
@@ -97,6 +100,14 @@ fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifie
     CouiPage(
         title = stringResource(R.string.cap_share_title), modifier = modifier, onBack = ::back,
         wide = isWideWindow(), snackbarHostState = snack,
+        floatingToolbar = {
+            FloatingEditToolbar(visible = true, materialEffect = true) {
+                FloatingEditToolbarItem(onClick = { openEditor(null) }, icon = COUIIcons.Add,
+                    label = stringResource(R.string.cap_share_add), enabled = handle != null && !busy)
+                FloatingEditToolbarItem(onClick = { handle?.let { run { it.shares.load() } } }, icon = COUIIcons.Refresh,
+                    label = stringResource(R.string.cap_refresh), enabled = handle != null && !busy)
+            }
+        },
         overlays = {
             CouiOverlayDialog(
                 show = editShown,
@@ -148,16 +159,6 @@ fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifie
             }
         },
     ) {
-        item(key = "share_actions") {
-            Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup {
-                    item { BasicComponent(title = stringResource(R.string.cap_share_add), enabled = handle != null && !busy,
-                        onClick = { openEditor(null) }) }
-                    item { BasicComponent(title = stringResource(if (busy) R.string.cap_loading else R.string.cap_refresh),
-                        enabled = handle != null && !busy, onClick = { handle?.let { run { it.shares.load() } } }) }
-                }
-            }
-        }
         item(key = "share_header") { PreferenceCategory(title = stringResource(R.string.cap_share_list)) }
         if (handle == null || rows == null || rows?.isEmpty() == true) {
             item(key = "share_empty") {

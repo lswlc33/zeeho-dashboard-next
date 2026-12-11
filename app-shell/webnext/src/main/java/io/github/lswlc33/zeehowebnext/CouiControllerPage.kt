@@ -96,8 +96,8 @@ fun CouiControllerPage(repository: CouiRepository, onBack: () -> Unit, modifier:
     var permissionRequested by remember(identity) { mutableStateOf(false) }
     var bluetoothRequested by remember(identity) { mutableStateOf(false) }
     // 编辑草稿，不冒充车辆读回值；每次换车重新选择。
-    var voltage by remember(identity) { mutableIntStateOf(0) }
-    var current by remember(identity) { mutableIntStateOf(8) }
+    var voltage by remember(identity) { mutableIntStateOf(2) }
+    var current by remember(identity) { mutableIntStateOf(CouiVehicleSettingPolicy.ae4CurrentOptions.lastIndex) }
     var nitroSending by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<ControllerSendReview?>(null) }
     val requiredPermissions = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)

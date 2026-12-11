@@ -37,6 +37,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
@@ -270,32 +273,12 @@ internal fun CouiInductiveUnlockPage(
         onBack = ::back,
         modifier = modifier,
         snackbarHostState = snackbar,
-        bottomBar = {
-            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 16.dp)) {
-                Button(
-                    enabled = canPair,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColorsPrimary(),
-                    onClick = {
-                        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                            pairingIdentity(repository.state.value) == identity && canPair && !pendingRequest) {
-                            when {
-                                !pairingPermission(app) -> permissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                                !pairingBluetooth(app) -> runCatching {
-                                    bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                                }.onFailure {
-                                    scope.launch { snackbar.showSnackbar(context.getString(R.string.ciu_request_not_started)) }
-                                }
-                                else -> {
-                                    pendingRequest = true
-                                    session?.requestPair()
-                                }
-                            }
-                        }
-                    },
-                ) { Text(stringResource(R.string.ciu_pair_step_pair)) }
+        actions = {
+            IconButton(onClick = { stop(); start() }, enabled = eligible && resumed) {
+                Icon(COUIIcons.Refresh, stringResource(R.string.cap_refresh))
             }
         },
+
     ) { page ->
         LazyColumn(
             modifier = Modifier.couiPageScroll(page),
@@ -312,6 +295,25 @@ internal fun CouiInductiveUnlockPage(
                         item {
                             BasicComponent(title = stringResource(R.string.ciu_version_label),
                                 summary = stringResource(if (status.optBoolean("ownerVerified")) version else R.string.ciu_status_unknown))
+                        }
+                        item {
+                            Button(enabled = canPair, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                colors = ButtonDefaults.buttonColorsPrimary(), onClick = {
+                                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                                        pairingIdentity(repository.state.value) == identity && canPair && !pendingRequest) {
+                                        when {
+                                            !pairingPermission(app) -> permissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                                            !pairingBluetooth(app) -> runCatching {
+                                                bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                                            }.onFailure {
+                                                scope.launch { snackbar.showSnackbar(context.getString(R.string.ciu_request_not_started)) }
+                                            }
+                                            else -> { pendingRequest = true; session?.requestPair() }
+                                        }
+                                    }
+                                }) {
+                                Text(stringResource(R.string.ciu_pair_step_pair))
+                            }
                         }
                     }
                 }
