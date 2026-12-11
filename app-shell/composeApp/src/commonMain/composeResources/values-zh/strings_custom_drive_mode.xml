@@ -54,6 +54,7 @@
     <string name="cdm_confirm_speed_title">修改极速</string>
     <string name="cdm_confirm_speed_body">将「%1$s」极速设为 %2$s？</string>
     <string name="cdm_readonly_banner">预览模式，仅可查看。</string>
+    <string name="cdm_mode_unavailable">未能读取车辆的自定义模式参数，请稍后重试；保存已禁用。</string>
     <string name="cdm_shared_banner">共享车辆暂不支持修改。</string>
     <string name="cdm_saved_verified">已保存</string>
     <string name="cdm_saved_pending">已提交，等待车端同步</string>

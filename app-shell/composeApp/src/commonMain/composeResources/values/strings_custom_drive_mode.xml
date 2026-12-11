@@ -54,6 +54,7 @@
     <string name="cdm_confirm_speed_title">Change top speed</string>
     <string name="cdm_confirm_speed_body">Set "%1$s" top speed to %2$s?</string>
     <string name="cdm_readonly_banner">Preview mode (read-only).</string>
+    <string name="cdm_mode_unavailable">Could not read the custom mode parameters from the vehicle. Retry later; saving is disabled.</string>
     <string name="cdm_shared_banner">Not editable on shared vehicles.</string>
     <string name="cdm_saved_verified">Saved</string>
     <string name="cdm_saved_pending">Submitted, waiting for vehicle sync</string>

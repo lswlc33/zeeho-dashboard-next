@@ -224,12 +224,10 @@ internal fun CustomDriveModePage(
         supportedModes = DrivingModeCode.entries.toSet(),
     )
 
+    // 只有真实读数才能出现在可写的行车模式行上：示例参数只服务于预览。
+    // 读取失败或尚未返回时列表为空，避免把示例参数随开关／极速写进车里。
     val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview) {
-        if (!isPreview && snapshot?.modes?.isNotEmpty() == true) {
-            snapshot!!.modes
-        } else {
-            CustomDriveModePolicy.sampleModes()
-        }
+        if (isPreview) CustomDriveModePolicy.sampleModes() else snapshot?.modes.orEmpty()
     }
 
     val displaySpeeds: Map<DrivingModeCode, Int?> = remember(snapshot, isPreview) {
@@ -513,11 +511,21 @@ internal fun CustomDriveModePage(
                     CdmInfoBanner(text = err)
                 }
             }
+        } else if (!isPreview && snapshot?.modes?.isEmpty() == true) {
+            // 模式表读不到时没有可写行：明确说明原因，不用示例参数冒充车辆状态。
+            item(key = "modes-unavailable") {
+                Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                    CdmInfoBanner(text = stringResource(Res.string.cdm_mode_unavailable))
+                }
+            }
         }
 
         item(key = "header") {
             SmallTitle(text = stringResource(Res.string.cdm_section_subtitle))
         }
+
+        // 首屏读数未回来时用占位转圈替换模式行：不渲染示例参数，也不把页面留成空白。
+        if (!isPreview && snapshot == null) item(key = "modes-loading") { LoadingPlaceholder(height = 240.dp) }
 
         displayModes.forEach { item ->
             item(key = "mode-" + item.mode.wire) {
@@ -635,6 +643,7 @@ private fun CdmDetailScreen(
     onBack: () -> Unit,
     onSave: (CustomDriveModeParam) -> Unit,
     modifier: Modifier = Modifier,
+    readOnlyNotice: String? = null,
 ) {
     val haptic = rememberCouiHaptic()
     val speedRange = capabilities.customSpeedRange
@@ -711,7 +720,7 @@ private fun CdmDetailScreen(
         if (readOnly) {
             item(key = "detail-readonly") {
                 Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                    CdmInfoBanner(text = stringResource(Res.string.cdm_readonly_banner))
+                    CdmInfoBanner(text = readOnlyNotice ?: stringResource(Res.string.cdm_readonly_banner))
                 }
             }
         }
@@ -1221,22 +1230,27 @@ internal fun CustomDriveModeDetailRoutePage(
         supportsCustomizeMaxSpeed = true,
         supportedModes = DrivingModeCode.entries.toSet(),
     )
-    val activeItem = remember(snapshot, isPreview, targetMode) {
-        snapshot?.modes?.firstOrNull { it.mode == targetMode }
-            ?: CustomDriveModePolicy.sampleModes().firstOrNull { it.mode == targetMode }
+    val loadedItem = remember(snapshot, targetMode) { snapshot?.modes?.firstOrNull { it.mode == targetMode } }
+    // 车端没有返回这个模式的参数（读取失败或车型只支持另一档）时只剩占位读数：
+    // 可以查看，但禁止保存，否则示例参数会被写进车里覆盖用户真实调校。
+    val modeUnavailable = !isPreview && snapshot != null && loadedItem == null
+    val activeItem = remember(loadedItem, isPreview, targetMode) {
+        loadedItem ?: (if (isPreview) CustomDriveModePolicy.sampleModes() else emptyList())
+            .firstOrNull { it.mode == targetMode }
             ?: DrivingModeItem(null, targetMode, false, CustomDriveModePolicy.defaultCustomParam(targetMode))
     }
 
     CdmDetailScreen(
         item = activeItem,
         capabilities = capabilities,
-        readOnly = readOnly,
+        readOnly = readOnly || modeUnavailable,
+        readOnlyNotice = if (modeUnavailable) stringResource(Res.string.cdm_mode_unavailable) else null,
         writing = writing,
         snackbar = snackbar,
         onBack = { if (!writing) onBack() },
         onSave = { editedParam ->
             val currentSnap = snapshot ?: return@CdmDetailScreen
-            if (writing || readOnly) return@CdmDetailScreen
+            if (writing || readOnly || modeUnavailable) return@CdmDetailScreen
             writing = true
             scope.launch {
                 try {
