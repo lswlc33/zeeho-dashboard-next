@@ -86,6 +86,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.animation.togetherWith
 
 @Composable
+// 已废弃：主入口已迁移至 ZeehoCouiApp + SharedAndroidRoutes (composeApp/src/commonMain/.../ui/)，请勿再修改此旧页面。
+@Deprecated("已废弃：已迁移至 ZeehoCouiApp + SharedAndroidRoutes (composeApp/src/commonMain/.../ui/)，请勿再修改此旧页面")
 fun CouiDashboard(
     repository: CouiRepository,
     backgroundRequest: Int = 0,

@@ -26,7 +26,9 @@ import kotlinx.coroutines.*
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Add
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
+import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.*
@@ -68,6 +70,14 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
     }
     CouiPage(title = stringResource(Res.string.device_parity_cap_share_title), onBack = onBack, modifier = modifier,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
+        floatingToolbar = {
+            FloatingEditToolbar(visible = true, materialEffect = true) {
+                FloatingEditToolbarItem(onClick = { openEditor(null) }, icon = COUIIcons.Add,
+                    label = stringResource(Res.string.device_parity_cap_share_add), enabled = handle != null && !busy)
+                FloatingEditToolbarItem(onClick = { handle?.let { page -> run({ page.shares.load() }) } }, icon = COUIIcons.Refresh,
+                    label = stringResource(Res.string.device_parity_cap_refresh), enabled = handle != null && !busy)
+            }
+        },
         overlays = {
             CouiOverlayDialog(show = editor, title = stringResource(if (edit == null) Res.string.device_parity_cap_share_add else Res.string.device_parity_cap_share_permissions),
                 onDismissRequest = { editor = false }, customContent = {
@@ -105,14 +115,6 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
                     })
             }
         }) {
-        item("share_actions") {
-            Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                CardListGroup {
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cap_share_add), enabled = handle != null && !busy, onClick = { openEditor(null) }) }
-                    item { BasicComponent(title = stringResource(if (busy) Res.string.device_wiring_loading else Res.string.device_parity_cap_refresh), enabled = handle != null && !busy, onClick = { handle?.let { page -> run({ page.shares.load() }) } }) }
-                }
-            }
-        }
         item("share_header") { PreferenceCategory(title = stringResource(Res.string.device_parity_cap_share_list)) }
         if (rows.isNullOrEmpty()) item("share_empty") {
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -233,6 +235,14 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
     var draft by remember { mutableStateOf("") }
     CouiPage(title = stringResource(Res.string.device_parity_cap_nfc_title), onBack = onBack, modifier = modifier,
         wide = isWideWindow(), snackbarHostState = feedback.snackbar,
+        floatingToolbar = {
+            FloatingEditToolbar(visible = true, materialEffect = true) {
+                FloatingEditToolbarItem(onClick = { confirmLearn = true }, icon = COUIIcons.Add,
+                    label = stringResource(Res.string.device_parity_cap_nfc_add), enabled = handle != null && !busy && !cleanupPending && !knownOffline)
+                FloatingEditToolbarItem(onClick = { handle?.let { page -> run({ page.nfc.load() }) } }, icon = COUIIcons.Refresh,
+                    label = stringResource(Res.string.device_parity_cap_refresh), enabled = handle != null && !busy)
+            }
+        },
         overlays = {
             CouiOverlayDialog(show = confirmLearn, title = stringResource(Res.string.device_parity_cap_nfc_add),
                 summary = stringResource(Res.string.device_parity_cap_learn_confirm), onDismissRequest = { confirmLearn = false }) {
@@ -266,13 +276,9 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                     })
             }
         }) {
-        item("nfc_actions") {
+        if (learnJob != null || cleanupPending) item("nfc_actions") {
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 CardListGroup {
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cap_nfc_add),
-                        summary = if (knownOffline) stringResource(Res.string.device_acceptance_cap_vehicle_offline) else null,
-                        enabled = handle != null && !busy && !cleanupPending && !knownOffline, onClick = { confirmLearn = true }) }
-                    item { BasicComponent(title = stringResource(if (busy && stage == AndroidDeviceNfcStage.Idle) Res.string.device_wiring_loading else Res.string.device_parity_cap_refresh), enabled = handle != null && !busy, onClick = { handle?.let { page -> run({ page.nfc.load() }) } }) }
                     if (learnJob != null) {
                         item { BasicComponent(title = stringResource(when (stage) {
                             AndroidDeviceNfcStage.Starting -> Res.string.device_wiring_learn_starting

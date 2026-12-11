@@ -10,6 +10,8 @@ import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.preference.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -30,8 +32,8 @@ internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, m
     val phase = connected.text("state")
     val busy = phase in setOf("scanning", "connecting", "discovering", "writing")
     val ready = phase in setOf("ready", "done") && host.foreground
-    var voltage by remember { mutableIntStateOf(0) }
-    var current by remember { mutableIntStateOf(8) }
+    var voltage by remember { mutableIntStateOf(2) }
+    var current by remember { mutableIntStateOf(CouiVehicleSettingPolicy.ae4CurrentOptions.lastIndex) }
     var review by remember { mutableStateOf<Map<String, String>?>(null) }
     val factory = stringResource(Res.string.device_parity_cvs_ae4_factory)
     val voltageLabels = CouiVehicleSettingPolicy.ae4VoltageOptions.map { "$it V" }
@@ -149,18 +151,20 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
         }
     }
     CouiPage(title = stringResource(Res.string.device_parity_ciu_title), onBack = onBack, modifier = modifier,
-        wide = isWideWindow(), snackbarHostState = feedback.snackbar, overlays = {
+        wide = isWideWindow(), snackbarHostState = feedback.snackbar,
+        actions = {
+            IconButton(onClick = { feedback.host(DeviceHostAction.InductiveRefresh, emptyMap()) },
+                enabled = androidDeviceOwnedMeter(state) && !busy && host.foreground) {
+                Icon(COUIIcons.Refresh, stringResource(Res.string.device_parity_cap_refresh))
+            }
+        },
+        overlays = {
             CouiOverlayDialog(show = confirm, title = stringResource(Res.string.device_parity_ciu_pair_step_pair),
                 summary = stringResource(Res.string.device_wiring_pair_confirm), onDismissRequest = { confirm = false }) {
                 DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_cancel)) { confirm = false },
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cap_confirm), enabled = pairable, recommended = true) {
                         confirm = false; feedback.host(DeviceHostAction.InductivePair, emptyMap())
                     })
-            }
-        }, bottomBar = {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp)) {
-                Button(onClick = { confirm = true }, enabled = pairable, modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) { Text(stringResource(Res.string.device_parity_ciu_pair_step_pair)) }
             }
         }) {
         item("vehicle") {
@@ -177,9 +181,15 @@ internal fun AndroidDeviceInductivePage(state: AppState?, onBack: () -> Unit, mo
                             3 -> "3.0"
                             else -> stringResource(Res.string.device_parity_ciu_status_unknown)
                         }) }
-                    item { BasicComponent(title = stringResource(Res.string.device_parity_cap_refresh), enabled = androidDeviceOwnedMeter(state) && !busy && host.foreground,
-                        summary = stringResource(deviceConnectionNotice(data.text("state"), data.text("reason"))),
-                        onClick = { feedback.host(DeviceHostAction.InductiveRefresh, emptyMap()) }) }
+                    item { BasicComponent(title = stringResource(deviceConnectionNotice(data.text("state"), data.text("reason")))) }
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Button(onClick = { confirm = true }, enabled = pairable, modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColorsPrimary(), materialBackdrop = false) {
+                                Text(stringResource(Res.string.device_parity_ciu_pair_step_pair))
+                            }
+                        }
+                    }
                 }
             }
         }

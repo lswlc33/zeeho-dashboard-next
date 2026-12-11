@@ -75,6 +75,8 @@ private fun CouiWidgetCategory(title: String, content: @Composable () -> Unit) {
 
 /** A separate local editor: visiting widgets does not query root or background protection. */
 @Composable
+// 已废弃：主入口已迁移至 AndroidSystemWidgetsPage (composeApp/src/commonMain/.../ui/AndroidSystemWidgetPage.kt)，请勿再修改此旧页面。
+@Deprecated("已废弃：已迁移至 AndroidSystemWidgetsPage (composeApp/src/commonMain/.../ui/AndroidSystemWidgetPage.kt)，请勿再修改此旧页面")
 internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()

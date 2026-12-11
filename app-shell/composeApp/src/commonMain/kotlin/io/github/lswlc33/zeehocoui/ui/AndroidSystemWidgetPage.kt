@@ -35,6 +35,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
     val session = rememberAndroidSystemSession("widgets", state, feedback.snackbar)
     val scope = rememberCoroutineScope()
     var selectedTarget by remember { mutableIntStateOf(0) }
+    var selectedSection by remember { mutableIntStateOf(0) }
     var size by remember { mutableIntStateOf(3) }
     var slot by remember { mutableIntStateOf(-1) }
     var reset by remember { mutableStateOf(false) }
@@ -112,7 +113,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             AndroidSystemCard {
                 item { AndroidSystemDropdown(Res.string.asp_cws_target, widgets.map { row ->
                     if (row.systemLong("id") == 0L) stringResource(Res.string.asp_cws_global) else stringResource(Res.string.sys_widget_instance, row.systemText("size"), row.systemLong("id").toInt())
-                }, widgets.indexOfFirst { it.systemLong("id").toInt() == id }.coerceAtLeast(0), { selectedTarget = widgets[it].systemLong("id").toInt(); slot = -1 }, ready) }
+                }, widgets.indexOfFirst { it.systemLong("id").toInt() == id }.coerceAtLeast(0), { selectedTarget = widgets[it].systemLong("id").toInt(); selectedSection = 0; slot = -1 }, ready) }
                 item { BasicComponent(
                     title = stringResource(Res.string.feedback_widget_tips_global_title),
                     summary = stringResource(Res.string.feedback_widget_tips_global_summary),
@@ -138,7 +139,25 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                 }
             }
         }
-        item("widget_appearance") {
+        item("widget_step") {
+            AndroidSystemCard {
+                item {
+                    AndroidSystemDropdown(
+                        Res.string.asp_cws_target,
+                        listOf(
+                            Res.string.asp_cws_appearance,
+                            Res.string.asp_cws_stats,
+                            Res.string.asp_cws_wallpaper,
+                            Res.string.asp_cws_add,
+                        ).map { stringResource(it) },
+                        selectedSection.coerceIn(0, 3),
+                        { selectedSection = it },
+                        ready,
+                    )
+                }
+            }
+        }
+        if (selectedSection == 0) item("widget_appearance") {
             PreferenceCategory(title = stringResource(Res.string.asp_cws_appearance))
             AndroidSystemCard {
                 item { AndroidSystemDropdown(Res.string.asp_cs_widget_theme,
@@ -152,7 +171,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                     widget?.systemLong("tap")?.toInt() ?: 0, { set("tap", it.toString()) }, ready) }
             }
         }
-        item("widget_vehicle") {
+        if (selectedSection == 1) item("widget_vehicle") {
             PreferenceCategory(title = stringResource(Res.string.asp_cs_widget_vehicle))
             val vin = widget?.systemText("vin").orEmpty()
             val vehicles = state.vehicles.distinctBy { it.ownerAccountId to it.vin }
@@ -166,7 +185,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                 item { BasicComponent(title = stringResource(Res.string.asp_cws_effective_vehicle), summary = widget?.systemText("vehicle")?.takeIf(String::isNotBlank) ?: stringResource(Res.string.asp_cws_no_vehicle)) }
             }
         }
-        item("widget_stats") {
+        if (selectedSection == 1) item("widget_stats") {
             PreferenceCategory(title = stringResource(Res.string.asp_cws_stats))
             AndroidSystemCard {
                 if (fields.isEmpty()) item { BasicComponent(title = stringResource(Res.string.asp_cws_no_stats)) }
@@ -183,7 +202,7 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                 }
             }
         }
-        item("widget_wallpaper") {
+        if (selectedSection == 2) item("widget_wallpaper") {
             PreferenceCategory(title = stringResource(Res.string.asp_cws_wallpaper))
             AndroidSystemCard {
                 item { BasicComponent(
@@ -194,8 +213,8 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
                 item { ArrowPreference(title = stringResource(Res.string.asp_cws_system_wallpaper), onClick = { session.run("settings.wallpaper") }) }
             }
         }
-        item("widget_reset") { AndroidSystemCard { item { ArrowPreference(title = stringResource(if (id == 0) Res.string.asp_cws_reset_global else Res.string.sys_panel_reset_instance), enabled = ready, onClick = { reset = true }) } } }
-        item("widget_pin") {
+        if (selectedSection == 3) item("widget_reset") { AndroidSystemCard { item { ArrowPreference(title = stringResource(if (id == 0) Res.string.asp_cws_reset_global else Res.string.sys_panel_reset_instance), enabled = ready, onClick = { reset = true }) } } }
+        if (selectedSection == 3) item("widget_pin") {
             PreferenceCategory(title = stringResource(Res.string.asp_cws_add))
             AndroidSystemCard { sizes.forEachIndexed { index, pinSize -> item(key = pinSize) {
                 BasicComponent(title = stringResource(Res.string.asp_cws_add_size, sizeLabels[index]), summary = stringResource(Res.string.asp_cws_pin_hint), enabled = session.data.systemFlag("pinSupported") && ready,

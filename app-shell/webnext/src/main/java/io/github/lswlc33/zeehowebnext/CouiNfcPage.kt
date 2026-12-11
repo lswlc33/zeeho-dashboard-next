@@ -38,6 +38,8 @@ import kotlinx.coroutines.launch
 
 /** NFC 钥匙列表、改名、删除与学习；页面离开同样保留有界的退出学习收尾。 */
 @Composable
+// 已废弃：主入口已迁移至 AndroidDeviceNfcPage (composeApp/src/commonMain/.../ui/AndroidDeviceAccessPages.kt)，请勿再修改此旧页面。
+@Deprecated("已废弃：已迁移至 AndroidDeviceNfcPage (composeApp/src/commonMain/.../ui/AndroidDeviceAccessPages.kt)，请勿再修改此旧页面")
 fun CouiNfcPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val state by repository.state.collectAsState()
     val identity = state.accessIdentity()

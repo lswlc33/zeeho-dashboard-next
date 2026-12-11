@@ -177,7 +177,7 @@ private class AndroidVehicleSettingsSession(
     }
     override suspend fun refresh() = operation {
         try { readLocal() } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (current()) mutable.update { it.copy(local = emptyMap(), localPreferencesSupported = false, seatEditable = false) } }
+        catch (_: Exception) { if (current()) mutable.update { prev -> if (prev.local.isNotEmpty()) prev else prev.copy(local = emptyMap(), localPreferencesSupported = false, seatEditable = false) } }
         requireCurrent()
         readTires()
         readMeter()

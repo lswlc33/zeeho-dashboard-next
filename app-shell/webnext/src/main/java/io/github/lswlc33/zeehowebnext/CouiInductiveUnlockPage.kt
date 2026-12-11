@@ -194,6 +194,8 @@ private class CouiPairingSession(
 }
 
 @Composable
+// 已废弃：主入口已迁移至 AndroidDeviceInductivePage (composeApp/src/commonMain/.../ui/AndroidDeviceConnectionPages.kt)，请勿再修改此旧页面。
+@Deprecated("已废弃：已迁移至 AndroidDeviceInductivePage (composeApp/src/commonMain/.../ui/AndroidDeviceConnectionPages.kt)，请勿再修改此旧页面")
 internal fun CouiInductiveUnlockPage(
     repository: CouiRepository,
     onBack: () -> Unit,

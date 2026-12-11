@@ -62,6 +62,8 @@ data class VehicleSettingsPageModel(
 /** 目录 → 一次解析 → 页面与计数共用结果。无 Compose、存储或网络调用。 */
 object CouiVehicleSettingResolver {
     private fun displayPriority(row: ResolvedVehicleEntry): Int {
+        // 感应解锁入口固定排在感应解锁距离上方（遵循 Catalog 顺序），不被其它下拉项挤到下方。
+        if (row.definition.id == "inductive-unlock") return 0
         val spec = row.setting?.spec ?: return 2
         return when {
             spec.bodyKind == "ck_mode" -> 0
@@ -297,9 +299,10 @@ object CouiVehicleSettingResolver {
             // 列表里是否出现灰显行只由眼睛开关控制（默认关闭 = 隐藏灰显行）。
             // visible 本身就是支持性结论（车型匹配、AE5 可见项、组合键形态），所以它只参与灰显判定。
             val applicable = row.setting?.visible ?: true
-            // 有有效读数的只读信息并未灰显；控制器等灰显但可点击的入口仍受此开关控制。
-            val usable = applicable && available.enabled &&
-                (available.setting?.spec?.noWrite == true || available.canOpen)
+            // 有有效读数的只读信息并未灰显；本机坐垫声明行在加载/焦点过渡期保持占位不跳动；控制器等灰显但可点击的入口仍受此开关控制。
+            val keepLocalSeatStable = definition.id == "local-seat-visibility" && !context.demo
+            val usable = keepLocalSeatStable || (applicable && available.enabled &&
+                (available.setting?.spec?.noWrite == true || available.canOpen))
             if (!context.showUnavailable && !usable) return null
             return if (applicable) row else row.copy(enabled = false, canOpen = false, canEdit = false)
         }

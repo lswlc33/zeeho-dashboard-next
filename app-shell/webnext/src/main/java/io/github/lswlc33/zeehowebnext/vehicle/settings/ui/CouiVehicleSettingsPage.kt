@@ -103,6 +103,8 @@ internal object CkModeStore {
 
 /** Capability-gated COUI settings; every cloud write is confirmed once and verified by server read-back. */
 @Composable
+// 已废弃：主入口已迁移至 VehicleSettingsPage (composeApp/src/commonMain/.../ui/VehicleSettingsPortPage.kt)，请勿再修改此旧页面。
+@Deprecated("已废弃：已迁移至 VehicleSettingsPage (composeApp/src/commonMain/.../ui/VehicleSettingsPortPage.kt)，请勿再修改此旧页面")
 fun CouiVehicleSettingsPage(
     repository: CouiRepository,
     onBack: (() -> Unit)?,

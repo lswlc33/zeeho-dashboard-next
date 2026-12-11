@@ -75,6 +75,8 @@ private fun controllerTarget(value: JSONObject?): List<String> = listOf("address
 
 /** 自动准备连接，只有用户确认的当前档位才写入；离页、后台与身份变化会撤销会话。 */
 @Composable
+// 已废弃：主入口已迁移至 AndroidDeviceControllerPage (composeApp/src/commonMain/.../ui/AndroidDeviceConnectionPages.kt)，请勿再修改此旧页面。
+@Deprecated("已废弃：已迁移至 AndroidDeviceControllerPage (composeApp/src/commonMain/.../ui/AndroidDeviceConnectionPages.kt)，请勿再修改此旧页面")
 fun CouiControllerPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val app = context.applicationContext

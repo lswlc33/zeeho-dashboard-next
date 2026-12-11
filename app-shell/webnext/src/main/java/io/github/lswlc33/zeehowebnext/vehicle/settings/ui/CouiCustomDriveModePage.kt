@@ -86,6 +86,8 @@ private data class PendingToggle(val item: DrivingModeItem, val targetEnabled: B
 private data class PendingSpeedEdit(val mode: DrivingModeCode, val range: SpeedRange, val currentSpeed: Int?)
 
 @Composable
+// 已废弃：主入口已迁移至 CustomDriveModePage (composeApp/src/commonMain/.../ui/CustomDriveModePage.kt)，请勿再修改此旧页面。
+@Deprecated("已废弃：已迁移至 CustomDriveModePage (composeApp/src/commonMain/.../ui/CustomDriveModePage.kt)，请勿再修改此旧页面")
 internal fun CouiCustomDriveModePage(
     repository: CouiRepository,
     onBack: () -> Unit,

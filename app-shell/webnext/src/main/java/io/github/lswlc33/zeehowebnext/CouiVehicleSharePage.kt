@@ -43,6 +43,8 @@ import kotlinx.coroutines.launch
 
 /** 永久分享独立入口；仅显式确认发送写入，权限以写后回读为准。 */
 @Composable
+// 已废弃：主入口已迁移至 AndroidDeviceSharePage (composeApp/src/commonMain/.../ui/AndroidDeviceAccessPages.kt)，请勿再修改此旧页面。
+@Deprecated("已废弃：已迁移至 AndroidDeviceSharePage (composeApp/src/commonMain/.../ui/AndroidDeviceAccessPages.kt)，请勿再修改此旧页面")
 fun CouiVehicleSharePage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val state by repository.state.collectAsState()
     val identity = state.accessIdentity()

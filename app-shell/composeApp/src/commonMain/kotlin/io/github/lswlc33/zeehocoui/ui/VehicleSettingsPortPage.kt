@@ -130,7 +130,7 @@ fun VehicleSettingsPage(
     val settingsContext = VehicleSettingsContext(model = model, demo = state.demo || preview,
         shared = state.shared, loading = loading || native.tireLoading, writing = writing, hasVehicle = hasVehicle,
         combo = native.local["ck_mode"] == CouiVehicleSettingPolicy.CkMode.Combo.key,
-        seatLoaded = seat != null, seatEditable = active && native.seatEditable, seatSaving = localSaving,
+        seatLoaded = seat != null, seatEditable = native.seatEditable, seatSaving = localSaving,
         showUnavailable = showUnavailable)
     // Gate the refresh inside the gesture instead of removing the handler: a null handler swaps
     // the page list to another parent on every focus change, and detaching it mid-measure is what
