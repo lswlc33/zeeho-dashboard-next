@@ -250,7 +250,7 @@ internal fun HomePage(
             topBar()
             val density = LocalDensity.current
             val startInsetPx = with(density) { 22.dp.roundToPx() }
-            val actionGapPx = with(density) { 8.dp.roundToPx() }
+            val actionGapPx = with(density) { 16.dp.roundToPx() }
             val availableWidthPx = with(density) { maxWidth.roundToPx() }
             val actionReservedWidthPx = maxOf(topBarActionsWidthPx,
                 availableWidthPx - (topBarActionsLeftPx - topBarLeftPx))
@@ -268,7 +268,7 @@ internal fun HomePage(
                 if (topBarActionsMeasured && titleContentWidthPx >= with(density) { 24.dp.roundToPx() }) {
                     val titleModifier = Modifier.offset {
                         IntOffset(0, (topBarActionsTopPx - topBarTopPx).coerceAtLeast(0))
-                    }.height(titleHeight).widthIn(max = titleWidth).fillMaxWidth().padding(start = 22.dp)
+                    }.height(titleHeight).widthIn(max = titleWidth).padding(start = 22.dp)
                     if (readOnlyPreview) Box(titleModifier, contentAlignment = Alignment.CenterStart) {
                         Text(vehicleName, style = COUITheme.textStyles.headlineS, maxLines = 1,
                             softWrap = false, overflow = TextOverflow.Ellipsis)

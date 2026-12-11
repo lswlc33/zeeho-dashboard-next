@@ -8,10 +8,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -120,14 +117,16 @@ internal fun ProfileBackgroundCard(model: ProfileBackgroundModel, onOpen: (Strin
                     color = COUITheme.colorScheme.labelSecondary)
             }
             CardListGroup {
+                // Each status keeps only its verifiable fact: background sync + root for the guard,
+                // the daily-task switch, and the notification permission.
                 item { ProfileBackgroundPreference(stringResource(Res.string.profile_shared_guard),
-                    profileGuardDetail(model), ProfileBackgroundSync, model.guard, !readOnly,
-                    if (model.guard == ProfileBackgroundIndicator.UNKNOWN)
-                        stringResource(Res.string.profile_shared_guard_unknown) else null) { onOpen("background") } }
+                    stringResource(Res.string.profile_shared_protections, model.optimized, model.protectionTotal),
+                    COUIIcons.Refresh, model.guard, !readOnly, profileGuardStatus(model)) { onOpen("background") } }
                 item { ProfileBackgroundPreference(stringResource(Res.string.profile_shared_daily_tasks),
-                    profileTaskDetail(model), COUIIcons.Tasks, model.tasks, !readOnly) { onOpen("automation") } }
+                    profileTaskDetail(model), COUIIcons.Tasks, model.tasks, !readOnly, profileTaskStatus(model)) { onOpen("automation") } }
                 item { ProfileBackgroundPreference(stringResource(Res.string.profile_shared_notifications),
-                    profileNotificationDetail(model), COUIIcons.Alarm, model.notifications, !readOnly) { onOpen("notifications") } }
+                    profileNotificationDetail(model), COUIIcons.Alarm, model.notifications, !readOnly,
+                    profileNotificationStatus(model)) { onOpen("notifications") } }
             }
         }
     }
@@ -165,18 +164,6 @@ private fun ProfileBackgroundStatus(status: ProfileBackgroundIndicator, label: S
 }
 
 @Composable
-private fun profileGuardDetail(model: ProfileBackgroundModel): String? {
-    val protections = when {
-        model.protectionTotal == 0 || model.protectionUnknown == model.protectionTotal -> null
-        model.protectionUnknown > 0 -> stringResource(Res.string.profile_shared_protections_unknown,
-            model.optimized, model.protectionTotal, model.protectionUnknown)
-        else -> stringResource(Res.string.profile_shared_protections, model.optimized, model.protectionTotal)
-    }
-    val root = if (model.rootEnhanced) stringResource(Res.string.bg_status_root_active) else null
-    return listOfNotNull(protections, root).joinToString(" · ").takeIf { it.isNotBlank() }
-}
-
-@Composable
 private fun profileTaskDetail(model: ProfileBackgroundModel): String? {
     val separator = stringResource(Res.string.profile_shared_time_separator)
     fun times(values: List<String>) = values.joinToString(separator)
@@ -200,6 +187,27 @@ private fun profileTaskDetail(model: ProfileBackgroundModel): String? {
     }
 }
 
+/** Background sync and root are the only facts the guard status reports. */
+@Composable
+private fun profileGuardStatus(model: ProfileBackgroundModel): String = when {
+    model.rootEnhanced -> stringResource(Res.string.profile_shared_root)
+    model.guard == ProfileBackgroundIndicator.OFF || model.guard == ProfileBackgroundIndicator.UNKNOWN ->
+        stringResource(Res.string.profile_shared_off)
+    else -> stringResource(Res.string.profile_shared_enabled)
+}
+
+/** Only the daily-task enable switch decides this status. */
+@Composable
+private fun profileTaskStatus(model: ProfileBackgroundModel): String = stringResource(
+    if (model.tasks == ProfileBackgroundIndicator.ENABLED) Res.string.profile_shared_enabled
+    else Res.string.profile_shared_closed)
+
+/** Only the notification permission decides this status. */
+@Composable
+private fun profileNotificationStatus(model: ProfileBackgroundModel): String = stringResource(
+    if (model.notifications == ProfileBackgroundIndicator.ENABLED) Res.string.profile_shared_allowed
+    else Res.string.profile_shared_not_allowed)
+
 @Composable
 private fun profileNotificationDetail(model: ProfileBackgroundModel): String? = when {
     model.notificationTotal == 0 -> null
@@ -208,9 +216,4 @@ private fun profileNotificationDetail(model: ProfileBackgroundModel): String? = 
     else -> stringResource(Res.string.profile_shared_notification_count, model.notificationEnabled, model.notificationTotal)
 }
 
-private val ProfileBackgroundSync: ImageVector by lazy {
-    ImageVector.Builder(name = "ProfileBackgroundSync", defaultWidth = 24.dp, defaultHeight = 24.dp,
-        viewportWidth = 24f, viewportHeight = 24f).apply {
-        addPath(pathData = addPathNodes("M12,4a8,8 0,0 1,7.45 5H22l-4,4 -4,-4h3.25A6,6 0,0 0,6.4 7.1L4.95,5.65A7.97,7.97 0,0 1,12 4zM6,11l4,4H6.75A6,6 0,0 0,17.6 16.9l1.45,1.45A8,8 0,0 1,4.55 15H2z"), fill = SolidColor(Color.Black))
-    }.build()
-}
+

@@ -9,7 +9,11 @@
     <string name="profile_shared_unavailable">Unavailable</string>
     <string name="profile_shared_background">Background</string>
     <string name="profile_shared_background_summary">Guard · tasks · notifications</string>
-    <string name="profile_shared_guard">Background guard</string>
+    <string name="profile_shared_guard">Background sync &amp; protection</string>
+    <string name="profile_shared_root">ROOT</string>
+    <string name="profile_shared_closed">Off</string>
+    <string name="profile_shared_allowed">Allowed</string>
+    <string name="profile_shared_not_allowed">Not allowed</string>
     <string name="profile_shared_daily_tasks">Daily tasks</string>
     <string name="profile_shared_notifications">Notifications</string>
     <string name="profile_shared_unknown">Unknown</string>

@@ -95,7 +95,10 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = (maxWidth / 2 - 4.dp).coerceAtLeast(0.dp)
-        Column(Modifier.align(Alignment.CenterStart).widthIn(max = width)) {
+        // Both readouts occupy the same full-height band and centre their own content, so the
+        // battery block and the metric block keep one visual centre line with equal margins.
+        Column(Modifier.align(Alignment.CenterStart).fillMaxHeight().widthIn(max = width),
+            verticalArrangement = Arrangement.Center) {
             Text(stringResource(Res.string.home_shared_soc), style = COUITheme.textStyles.bodyXS,
                 color = colors.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.Bottom) {
@@ -107,7 +110,7 @@ fun HomeVehicleReadouts(model: HomePageModel, modifier: Modifier = Modifier, onP
                 } else Text("—", style = COUITheme.textStyles.displayM, color = colors.labelTertiary)
             }
         }
-        Column(Modifier.align(Alignment.CenterEnd).widthIn(max = width)
+        Column(Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max = width)
             .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp).clip(RoundedCornerShape(12.dp))
             .clickable(enabled = model.canInteract && onPrimaryMetricClick != null, role = Role.Button) { onPrimaryMetricClick?.invoke() }
             .padding(vertical = 4.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
@@ -140,6 +143,7 @@ fun HomeVehicleHeroCard(
     readoutHeight: Dp = 108.dp,
     contentGap: Dp = 6.dp,
     surface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content -> Card(m) { content() } },
+    tireStrip: (@Composable BoxScope.() -> Unit)? = null,
     platformMedia: @Composable BoxScope.() -> Unit = {},
 ) {
     surface(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
@@ -147,7 +151,17 @@ fun HomeVehicleHeroCard(
             HomeVehicleStatusRow(model, hideSeatStatus = hideSeatStatus, anomalyLabel = anomalyLabel, onAnomalyClick = onAnomalyClick)
             Box(Modifier.fillMaxWidth().height(stageHeight)) {
                 platformMedia()
-                HomeVehicleReadouts(model, Modifier.align(Alignment.Center).height(readoutHeight), onPrimaryMetricClick)
+                // The readouts centre in the band above the tire strip, so their top and bottom
+                // margins stay equal whether or not the vehicle reports tire telemetry.
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        HomeVehicleReadouts(model, Modifier.align(Alignment.Center)
+                            .heightIn(max = readoutHeight).fillMaxHeight(), onPrimaryMetricClick)
+                    }
+                    // Tire readings live between the readouts and the charge bar, left and right,
+                    // instead of sitting on top of the wheels.
+                    if (tireStrip != null) Box(Modifier.fillMaxWidth().padding(bottom = 4.dp)) { tireStrip() }
+                }
             }
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
                 model.validSoc?.let { soc ->

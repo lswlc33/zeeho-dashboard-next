@@ -17,6 +17,7 @@
     <string name="parity_own_vehicles">My vehicles</string>
     <string name="parity_shared_vehicles">Shared with me</string>
     <string name="parity_vehicle_summary">%1$s · %2$s</string>
+    <string name="parity_vehicle_model">Vehicle model</string>
     <string name="parity_total_mileage">Total mileage</string>
     <string name="parity_ride">Ride statistics</string>
     <string name="parity_ride_unknown">Unknown: discrete observations cannot establish daily or monthly riding statistics.</string>

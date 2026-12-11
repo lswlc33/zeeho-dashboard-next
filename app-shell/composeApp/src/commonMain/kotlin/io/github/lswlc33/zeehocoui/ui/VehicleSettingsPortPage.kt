@@ -132,8 +132,11 @@ fun VehicleSettingsPage(
         combo = native.local["ck_mode"] == CouiVehicleSettingPolicy.CkMode.Combo.key,
         seatLoaded = seat != null, seatEditable = active && native.seatEditable, seatSaving = localSaving,
         showUnavailable = showUnavailable)
+    // Gate the refresh inside the gesture instead of removing the handler: a null handler swaps
+    // the page list to another parent on every focus change, and detaching it mid-measure is what
+    // the "node does not have an owner" crash comes from.
     val (pullRefreshing, pullRefresh) = rememberCouiPullRefresh(loading || native.tireLoading || writing) {
-        if (pending == null && !editorOpen && !seatOpen && !tireOpen && meterDraft == null) reload++
+        if (active && pending == null && !editorOpen && !seatOpen && !tireOpen && meterDraft == null) reload++
     }
     LaunchedEffect(platform, reload) {
         val session = platform ?: return@LaunchedEffect
@@ -346,7 +349,7 @@ fun VehicleSettingsPage(
         },
         pageHost = { rows, sharedOverlays ->
             CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack, bottomBar = bottomBar,
-                snackbarHostState = snackbar, refreshing = pullRefreshing, onRefresh = if (!active) null else pullRefresh,
+                snackbarHostState = snackbar, refreshing = pullRefreshing, onRefresh = pullRefresh,
                 actions = {
                     IconButton(onClick = { showUnavailable = !showUnavailable }, enabled = hasVehicle) {
                         Icon(if (showUnavailable) COUIIcons.Hide else COUIIcons.Show,

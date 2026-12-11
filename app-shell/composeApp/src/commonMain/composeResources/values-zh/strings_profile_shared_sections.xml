@@ -9,7 +9,11 @@
     <string name="profile_shared_unavailable">暂无</string>
     <string name="profile_shared_background">后台任务</string>
     <string name="profile_shared_background_summary">后台保护 · 每日任务 · 消息通知</string>
-    <string name="profile_shared_guard">后台保护指引</string>
+    <string name="profile_shared_guard">后台同步与保护</string>
+    <string name="profile_shared_root">ROOT</string>
+    <string name="profile_shared_closed">已关闭</string>
+    <string name="profile_shared_allowed">已允许</string>
+    <string name="profile_shared_not_allowed">未允许</string>
     <string name="profile_shared_daily_tasks">每日任务设置</string>
     <string name="profile_shared_notifications">消息通知设置</string>
     <string name="profile_shared_unknown">未知</string>

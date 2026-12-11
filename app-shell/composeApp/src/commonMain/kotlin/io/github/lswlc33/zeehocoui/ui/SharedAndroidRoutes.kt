@@ -65,7 +65,6 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
     AppRoute.ExternalDevices,
     AppRoute.Inductive,
     AppRoute.Gauge,
-    AppRoute.Recovery,
     AppRoute.Catalog,
     AppRoute.RideDay("2000-01-01"), AppRoute.RideTrip("2000-01-01", "entry"),
     AppRoute.SoundApply("1"), AppRoute.Feature("unregistered"),

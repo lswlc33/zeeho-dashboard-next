@@ -54,7 +54,6 @@ public sealed interface CouiRoute : NavKey {
     @Serializable public data object ExternalDevices : CouiRoute { override val path: String = "external_devices" }
     @Serializable public data object Inductive : CouiRoute { override val path: String = "inductive" }
     @Serializable public data object Gauge : CouiRoute { override val path: String = "gauge" }
-    @Serializable public data object Recovery : CouiRoute { override val path: String = "recovery" }
     @Serializable public data object Catalog : CouiRoute { override val path: String = "catalog" }
 
     @Serializable public data class RideDay(public val date: String) : CouiRoute {
@@ -102,7 +101,7 @@ private val couiRoutesByPath: Map<String, CouiRoute> by lazy {
         CouiRoute.VehicleShare, CouiRoute.VehicleNfc, CouiRoute.Wallpapers, CouiRoute.WallpaperExperimental,
         CouiRoute.HomeWallpaper, CouiRoute.VehicleModel, CouiRoute.Logs, CouiRoute.Cache, CouiRoute.Automation,
         CouiRoute.Tasks, CouiRoute.Ota, CouiRoute.OtaPush, CouiRoute.OtaSettings, CouiRoute.Controller,
-        CouiRoute.ExternalDevices, CouiRoute.Inductive, CouiRoute.Gauge, CouiRoute.Recovery, CouiRoute.Catalog,
+        CouiRoute.ExternalDevices, CouiRoute.Inductive, CouiRoute.Gauge, CouiRoute.Catalog,
     ).associateBy { it.path }
 }
 

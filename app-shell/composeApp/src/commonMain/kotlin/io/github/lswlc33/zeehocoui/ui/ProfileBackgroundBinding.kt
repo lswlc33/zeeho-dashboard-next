@@ -101,7 +101,10 @@ internal fun profileBackgroundModel(reads: ProfileBackgroundReads): ProfileBackg
         }
         val random = automation.profileFlag("random")
         val range = (automation["range"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-        if (time != null && validRows && random != null && (random == false || range in listOf(30, 60))) {
+        // The stored random range can be a legacy value (the previous Android build defaulted to
+        // 15 minutes), so any positive range keeps the schedule known; only a missing or
+        // non-positive range leaves it unknown.
+        if (time != null && validRows && random != null && (random == false || (range != null && range > 0))) {
             val active = rows.orEmpty().filter { it.profileFlag("available") == true && it.profileFlag("participating") == true }
             val signs = if (active.any { it.profileFlag("sign") == true }) listOf(time) else emptyList()
             val tasks = if (active.any { it.profileFlag("tasks") == true }) listOf(time) else emptyList()

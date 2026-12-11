@@ -45,7 +45,7 @@ class HomeDashboardPlatformSlots(
             insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
     },
     val previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
-    val tireBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(11.dp), COUITheme.colorScheme.container8) },
+    val tireBackground: @Composable (Modifier) -> Modifier = { it.tireBubbleChip() },
     val privacyAction: (@Composable () -> Unit)? = null,
     val afterHero: LazyListScope.() -> Unit = {},
     val afterControls: LazyListScope.() -> Unit = {},
@@ -110,7 +110,7 @@ fun HomeDashboardHero(
     heroStageHeight: Dp = 136.dp,
     surface: @Composable (Modifier, @Composable () -> Unit) -> Unit = { m, content -> Card(m) { content() } },
     heroArt: @Composable BoxScope.() -> Unit = { HomeOriginalVehicleArtwork(contentDescription = model.vehicleName) },
-    tireBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(11.dp), COUITheme.colorScheme.container8) },
+    tireBackground: @Composable (Modifier) -> Modifier = { it.tireBubbleChip() },
 ) {
     val fontScale = LocalDensity.current.fontScale
     val layout = HomeDashboardLayout.hero(model.frontTire != null || model.rearTire != null, fontScale)
@@ -118,21 +118,24 @@ fun HomeDashboardHero(
     HomeVehicleHeroCard(model.vehicle, modifier = modifier, hideSeatStatus = model.hideSeatStatus,
         anomalyLabel = model.anomalyLabel, onAnomalyClick = actions.onAnomaly,
         onPrimaryMetricClick = actions.onPrimaryMetric, stageHeight = stageHeight,
-        readoutHeight = layout.readoutHeight.dp, contentGap = layout.contentGap.dp, surface = surface) {
+        readoutHeight = layout.readoutHeight.dp, contentGap = layout.contentGap.dp, surface = surface,
+        tireStrip = {
+            model.frontTire?.let { reading ->
+                Box(Modifier.align(Alignment.CenterStart)) {
+                    HomeDashboardTireBubble(reading, Modifier, actions.onTire, tireBackground, compact = true)
+                }
+            }
+            model.rearTire?.let { reading ->
+                Box(Modifier.align(Alignment.CenterEnd)) {
+                    HomeDashboardTireBubble(reading, Modifier, actions.onTire, tireBackground, compact = true)
+                }
+            }
+        }) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(stageHeight).clipToBounds()) {
-            // Each compact tire capsule is centered over its wheel; tire telemetry never changes stage height.
             BoxWithConstraints(Modifier.align(Alignment.Center).height(stageHeight)
                 .fillMaxWidth(HomeDashboardLayout.artWidthFraction(maxWidth.value, fontScale)),
                 contentAlignment = Alignment.Center) {
                 heroArt()
-                val tireAnchorFraction = 0.38f
-                val tireLift = stageHeight * 0.23f
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(tireAnchorFraction).offset(y = -tireLift), contentAlignment = Alignment.Center) {
-                    model.frontTire?.let { HomeDashboardTireBubble(it, Modifier, actions.onTire, tireBackground, compact = true) }
-                }
-                Box(Modifier.align(Alignment.BottomEnd).fillMaxWidth(tireAnchorFraction).offset(y = -tireLift), contentAlignment = Alignment.Center) {
-                    model.rearTire?.let { HomeDashboardTireBubble(it, Modifier, actions.onTire, tireBackground, compact = true) }
-                }
             }
         }
     }
@@ -280,9 +283,14 @@ private fun HomeDashboardTrailingAddress(address: String) {
     ParkingAddressLine(address, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
 }
 
+/** Semi-transparent chip: the vehicle art stays visible behind the reading. */
+@Composable
+internal fun Modifier.tireBubbleChip(): Modifier = clip(RoundedCornerShape(percent = 50))
+    .background(COUITheme.colorScheme.primary.copy(alpha = 0.16f))
+
 @Composable
 fun HomeDashboardTireBubble(reading: HomeTireReading, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
-    background: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(11.dp), COUITheme.colorScheme.container8) },
+    background: @Composable (Modifier) -> Modifier = { it.tireBubbleChip() },
     compact: Boolean = false,
 ) {
     val colors = COUITheme.colorScheme

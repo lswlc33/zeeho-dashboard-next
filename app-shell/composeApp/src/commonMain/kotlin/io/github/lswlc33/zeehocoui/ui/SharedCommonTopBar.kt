@@ -96,22 +96,26 @@ private fun SharedCommonTopBarActionButtons(
     onSettings: () -> Unit,
     unread: Int?,
 ) {
-    Box {
-        IconButton(onClick = onMessages) {
-            Icon(COUIIcons.Email, stringResource(if (unread == null) Res.string.secondary_cmi_messages_pending else Res.string.secondary_home_topbar_messages))
+    // The bar passes its actions as one row, so the buttons have to space themselves; without a gap
+    // the circular touch surfaces touch edge to edge.
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            IconButton(onClick = onMessages) {
+                Icon(COUIIcons.Email, stringResource(if (unread == null) Res.string.secondary_cmi_messages_pending else Res.string.secondary_home_topbar_messages))
+            }
+            if (unread != null && unread > 0) Box(
+                modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
+                    .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
+                    .clip(CircleShape).background(COUITheme.colorScheme.primary).padding(horizontal = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = if (unread > 99) "99+" else unread.toString(), style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.onPrimary, maxLines = 1)
+            }
         }
-        if (unread != null && unread > 0) Box(
-            modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
-                .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
-                .clip(CircleShape).background(COUITheme.colorScheme.primary).padding(horizontal = 3.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(text = if (unread > 99) "99+" else unread.toString(), style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.onPrimary, maxLines = 1)
-        }
+        IconButton(onClick = onTheme) { Icon(COUIIcons.Theme, stringResource(Res.string.secondary_home_topbar_theme)) }
+        IconButton(onClick = onSettings) { Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings)) }
     }
-    IconButton(onClick = onTheme) { Icon(COUIIcons.Theme, stringResource(Res.string.secondary_home_topbar_theme)) }
-    IconButton(onClick = onSettings) { Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings)) }
 }
 
 /** Put this in CouiPage.overlays, alongside the page backdrop, as on Android. */
@@ -269,10 +273,6 @@ internal fun SharedCommonTopBarAppSettingsSheet(
             CardListGroup {
                 item { VehicleDisplayModePreference(state) }
                 item { ParkingMapProviderPreference { unsupported("map_provider") } }
-                item { ArrowPreference(
-                    title = stringResource(Res.string.secondary_cm_title),
-                    onClick = { pendingRoute = "recovery"; onDismiss() },
-                ) }
             }
         }
         nativeEntries { route -> pendingRoute = route; onDismiss() }

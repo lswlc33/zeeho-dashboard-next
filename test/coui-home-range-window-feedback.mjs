@@ -42,10 +42,13 @@ assert.ok(!host.includes('heroRangeReadout = null'), 'Losing window focus must n
 match(host, /val titleHeight = with\(density\) \{ topBarActionsHeightPx\.toDp\(\) \}[\s\S]*height\(titleHeight\)/, 'Title height follows the measured action row');
 match(dashboardModel, /tireReserve = 0f/, 'Tire data reserves no extra Hero height');
 match(sections, /BoxWithConstraints\(Modifier\.fillMaxWidth\(\)\.height\(stageHeight\)\.clipToBounds\(\)\)/, 'Artwork/tire stage is fixed');
-match(sections, /BoxWithConstraints\(Modifier\.align\(Alignment\.Center\)\.height\(stageHeight\)[\s\S]*heroArt\(\)[\s\S]*model\.frontTire/, 'Tires overlay the fixed center artwork box');
-match(sections, /tireAnchorFraction = 0\.38f[\s\S]*tireLift = stageHeight \* 0\.23f/, 'Tire capsules use fixed wheel centers, away from the bottom battery bar');
-match(sections, /BottomStart\)\.fillMaxWidth\(tireAnchorFraction\)[\s\S]*HomeDashboardTireBubble\(it, Modifier,[\s\S]*BottomEnd\)\.fillMaxWidth\(tireAnchorFraction\)[\s\S]*HomeDashboardTireBubble\(it, Modifier,/, 'Natural-width pressure pills center over the front and rear wheels');
-match(components, /HomeVehicleReadouts\(model, Modifier\.align\(Alignment\.Center\)\.height\(readoutHeight\)/, 'Both readouts are centered in the fixed stage');
+match(sections, /tireStrip = \{[\s\S]*?Alignment\.CenterStart[\s\S]*?Alignment\.CenterEnd/, 'Tire readings sit left and right in the readout band');
+match(sections, /tireBubbleChip\(\): Modifier[\s\S]*?primary\.copy\(alpha = 0\.16f\)/, 'Tire bubbles are translucent chips over the artwork');
+match(components, /if \(tireStrip != null\) Box\(Modifier\.fillMaxWidth\(\)[^\n]*\) \{ tireStrip\(\) \}/, 'The strip sits between the readouts and the charge bar');
+match(components, /HomeVehicleReadouts\(model, Modifier\.align\(Alignment\.Center\)[\s\S]*?\.heightIn\(max = readoutHeight\)\.fillMaxHeight\(\)/, 'Both readouts center in the band above the tire strip');
+match(components, /Column\(Modifier\.fillMaxSize\(\)\)[\s\S]*?weight\(1f\)[\s\S]*?tireStrip\(\)/, 'The tire strip takes its own band so the readout margins stay equal with or without tire data');
+match(components, /Column\(Modifier\.align\(Alignment\.CenterStart\)\.fillMaxHeight\(\)\.widthIn\(max = width\)/, 'The battery block fills the readout band so its centre matches the metric block');
+match(components, /Column\(Modifier\.align\(Alignment\.CenterEnd\)\.fillMaxHeight\(\)\.widthIn\(max = width\)/, 'The metric block fills the readout band so its centre matches the battery block');
 match(components, /Column\(Modifier\.align\(Alignment\.CenterStart\)/, 'Battery column is vertically centered');
 match(components, /Column\(Modifier\.align\(Alignment\.CenterEnd\)[\s\S]*verticalArrangement = Arrangement\.Center/, 'Voltage/range column is vertically centered');
 match(components, /verticalArrangement = Arrangement\.spacedBy\(contentGap\)/, 'Header/stage/battery-bar use equal gaps');

@@ -69,8 +69,8 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
             finally { if (active.value && repository.featureIdentityCurrent(capture)) saving = false }
         }
     }
-    if (loading) CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) { CardListGroup {
+    if (loading) LoadingPlaceholder(height = 96.dp)
+    else Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) { CardListGroup {
         if (data == null && !loading) item { BasicComponent(title = stringResource(Res.string.battery_parity_range_source),
             summary = stringResource(Res.string.battery_parity_range_unavailable)) }
         else item { CouiOverlayLifetime { Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { OverlayDropdownPreference(modifier = Modifier.weight(1f), title = stringResource(Res.string.battery_parity_range_source),

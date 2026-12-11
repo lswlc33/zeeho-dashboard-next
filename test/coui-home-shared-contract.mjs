@@ -64,7 +64,7 @@ match(androidHome, /CouiHomeLayoutPolicy\.hero\(frontReading != null \|\| rearRe
 for (const token of ['CouiVehicleArtStage(', 'VehicleArtBitmap(', 'HomeOriginalVehicleArtwork(', 'LocalHomeVehicleViewerSession.current', 'active = active']) {
   wiringChecks++; assert.ok(hero.includes(token), 'Android platform media slot retains ' + token);
 }
-match(sections, /Alignment\.BottomStart[\s\S]*?model\.frontTire\?\.let[\s\S]*?Alignment\.BottomEnd[\s\S]*?model\.rearTire\?\.let/, '前后胎压分别保留在车图左右轮区域');
+match(sections, /tireStrip = \{[\s\S]*?model\.frontTire\?\.let[\s\S]*?Alignment\.CenterStart[\s\S]*?model\.rearTire\?\.let[\s\S]*?Alignment\.CenterEnd/, 'Tire readings sit left and right between the readouts and the charge bar');
 const chrome = between(androidHome, 'platformPage = { chrome, listContent ->', 'title = "",');
 for (const field of ['modifier', 'subtitle', 'onBack', 'wide', 'transparentBackground', 'actions', 'topBarBottomContent', 'topBarContainer', 'snackbarHostState', 'listState', 'refreshing', 'onRefresh', 'overlays']) {
   match(chrome, new RegExp(field + ' = chrome\\.' + field), 'Android chrome forwards ' + field);

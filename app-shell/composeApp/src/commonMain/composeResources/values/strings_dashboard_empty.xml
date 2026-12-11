@@ -3,5 +3,5 @@
     <string name="dashboard_empty_no_accounts">No account added</string>
     <string name="dashboard_empty_no_accounts_hint">Add or import your account to view your vehicle. Vehicle status and measurements are unavailable until then.</string>
     <string name="dashboard_empty_settings">App settings</string>
-    <string name="dashboard_empty_settings_hint">Open settings for backup and migration.</string>
+    <string name="dashboard_empty_settings_hint">Open settings to add an account.</string>
 </resources>

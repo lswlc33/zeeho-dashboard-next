@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.lswlc33.zeehocoui.ui.CouiPage
+import io.github.lswlc33.zeehocoui.ui.LoadingPlaceholder
 import io.github.lswlc33.zeehocoui.ui.rememberCouiPullRefresh
 import io.github.lswlc33.zeehoshared.*
 import io.github.suqi8.coui.kmp.basic.*
@@ -53,14 +54,18 @@ fun BatteryHistorySections(
 ) {
     key(state.identity) {
         Column(modifier) {
-            if (state.loading) CircularProgressIndicator(modifier = Modifier.padding(horizontal = 16.dp))
-            if (state.readOnly) BatteryNotice(stringResource(Res.string.bsh_demo))
-            if (state.error) BatteryNotice(stringResource(Res.string.bsh_read_error))
-            BatteryHealthSection(state.analysis, localAnalysisAvailable = state.localAnalysisAvailable)
-            BatteryHistorySection(state.analysis, state.range, state.loading, onRangeChange, formatTime,
-                localAnalysisAvailable = state.localAnalysisAvailable)
-            BatteryOcvSection(state.analysis, localAnalysisAvailable = state.localAnalysisAvailable)
-            BatteryChargeRecordsSection(state, onOpenChargeSession, formatTime = formatTime)
+            // The spinner replaces the sections while loading; stacking it above them pushed the
+            // already visible cards down on every refresh.
+            if (state.loading) LoadingPlaceholder(height = 240.dp)
+            else {
+                if (state.readOnly) BatteryNotice(stringResource(Res.string.bsh_demo))
+                if (state.error) BatteryNotice(stringResource(Res.string.bsh_read_error))
+                BatteryHealthSection(state.analysis, localAnalysisAvailable = state.localAnalysisAvailable)
+                BatteryHistorySection(state.analysis, state.range, state.loading, onRangeChange, formatTime,
+                    localAnalysisAvailable = state.localAnalysisAvailable)
+                BatteryOcvSection(state.analysis, localAnalysisAvailable = state.localAnalysisAvailable)
+                BatteryChargeRecordsSection(state, onOpenChargeSession, formatTime = formatTime)
+            }
         }
     }
 }

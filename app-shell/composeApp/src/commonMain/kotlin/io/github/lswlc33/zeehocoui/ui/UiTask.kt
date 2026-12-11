@@ -102,6 +102,12 @@ internal fun errorResource(code: String): StringResource = when {
     code.contains("UNSUPPORTED") -> Res.string.ios_error_unsupported
     code.contains("FILE") || code.contains("PICKER") -> Res.string.ios_error_file
     code.contains("TIMEOUT") || code.contains("NETWORK") || code.contains("HTTP") -> Res.string.ios_error_network
+    // Repository codes that used to fall through to the generic sentence now say what failed.
+    code == "CANCELLED" -> Res.string.ios_error_cancelled
+    code == "VEHICLE_LIST_FAILED" -> Res.string.ios_error_vehicle_list
+    code == "OPERATION_FAILED" -> Res.string.ios_error_operation
+    code == "READ_FAILED" -> Res.string.ios_error_read
+    code == "SERVER_REJECTED" -> Res.string.ios_error_server
     else -> Res.string.ios_error_generic
 }
 

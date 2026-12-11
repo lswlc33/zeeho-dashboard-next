@@ -22,6 +22,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -268,26 +269,38 @@ fun CouiPage(
         transparentBackground = transparentBackground,
     ) { scope ->
         Box(Modifier.fillMaxSize()) {
-            val listContent: @Composable () -> Unit = {
-                Box(Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.couiPageScroll(scope),
-                        contentPadding = scope.contentPadding,
-                        flingBehavior = rememberCOUIFlingBehavior(),
-                    ) {
-                        content()
-                        item(key = "coui_page_tail") { Spacer(Modifier.height(24.dp + bottomClearance)) }
-                    }
-                    VerticalScrollBar(
-                        adapter = rememberScrollBarAdapter(listState),
-                        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                        trackPadding = scope.contentPadding,
-                    )
-                }
+            // The pull-to-refresh container appears and disappears at runtime (window focus, pager
+            // state), and rebuilding the list underneath a reused LazyListState detaches layout
+            // nodes while a measure pass is still walking them: the slot then has no owner and the
+            // app dies with "This node does not have an owner.". Moving one composition between the
+            // two parents keeps the same nodes, so the list is never both rebuilt and remeasured.
+            val listContent = remember {
+                movableContentOf<CouiPageContentScope, LazyListState, LazyListScope.() -> Unit, Dp>(
+                    content = { contentScope, state, rows, tailHeight ->
+                        Box(Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = state,
+                                modifier = Modifier.couiPageScroll(contentScope),
+                                contentPadding = contentScope.contentPadding,
+                                flingBehavior = rememberCOUIFlingBehavior(),
+                            ) {
+                                rows.invoke(this)
+                                item(key = "coui_page_tail") { Spacer(Modifier.height(tailHeight)) }
+                            }
+                            VerticalScrollBar(
+                                adapter = rememberScrollBarAdapter(state),
+                                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                                trackPadding = contentScope.contentPadding,
+                            )
+                        }
+                    },
+                )
             }
-            if (onRefresh == null) listContent()
-            else CouiPullToRefresh(refreshing, onRefresh, scope.contentPadding, listContent)
+            val tailHeight = 24.dp + bottomClearance
+            if (onRefresh == null) listContent(scope, listState, content, tailHeight)
+            else CouiPullToRefresh(refreshing, onRefresh, scope.contentPadding) {
+                listContent(scope, listState, content, tailHeight)
+            }
             CompositionLocalProvider(
                 LocalMediaRootWallpaper provides false,
                 LocalMediaHomeSurface provides io.github.lswlc33.zeehocoui.platform.MediaHomeAppearance(),

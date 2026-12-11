@@ -21,7 +21,7 @@ import kotlin.time.Instant
 
 public val androidSystemRoutes: Set<String> = setOf(
     "background", "notifications", "notification_history", "widgets", "logs", "cache",
-    "automation", "recovery", "tasks", "capture",
+    "automation", "tasks", "capture",
 )
 
 /** One screen tree; the host supplies services and capability facts, never another UI. */
@@ -33,7 +33,6 @@ public fun AndroidSystemPage(route: String, state: AppState, onBack: () -> Unit,
         when {
             route == "tasks" -> AndroidSystemTasksPage(state, onBack, onOpen, modifier)
             route == "capture" && ("capture" in host.capabilities || "capture_manual" in host.capabilities) -> AndroidSystemCapturePage(state, onBack, modifier)
-            route == "recovery" -> AndroidSystemRecoveryPage(state, onBack, modifier)
             route !in host.capabilities -> CouiPage(title = stringResource(Res.string.sys_title), modifier = modifier, onBack = onBack) {
                 item { AndroidSystemCard { item { BasicComponent(summary = stringResource(Res.string.sys_no_platform)) } } }
             }
@@ -178,34 +177,3 @@ private val androidNotificationGroups = listOf(
     AndroidNotificationGroup("action", Res.string.asp_cs_notify_action, Res.string.asp_cs_notify_action_desc),
 )
 
-@Composable
-private fun AndroidSystemRecoveryPage(state: AppState, onBack: () -> Unit, modifier: Modifier) {
-    val feedback = rememberAndroidSystemFeedback()
-    val session = rememberAndroidSystemSession("recovery", state, feedback.snackbar)
-    var preview by remember { mutableStateOf<JsonObject?>(null) }
-    fun dismiss() { preview?.let { session.run("recovery.cancel", systemArgs("ticketId" to JsonPrimitive(it.systemText("ticketId")))) }; preview = null }
-    CouiPage(title = stringResource(Res.string.asp_cm_title), modifier = modifier, onBack = onBack, snackbarHostState = feedback.snackbar,
-        overlays = { preview?.let { plan ->
-            val accountOnly = plan.systemFlag("accountOnly")
-            val previewSummary = stringResource(Res.string.sys_panel_restore_preview,
-                plan.systemLong("accounts").toInt(), plan.systemLong("samples").toInt(), plan.systemLong("charges").toInt(),
-                plan.systemLong("settings").toInt(), plan.systemLong("rides").toInt(), plan.systemLong("images").toInt(),
-                plan.systemLong("retained").toInt(), plan.systemLong("inductive").toInt()) + "\n" +
-                stringResource(if (accountOnly) Res.string.sys_panel_restore_account_only else Res.string.sys_panel_restore_full)
-            CouiOverlayDialog(show = true, title = stringResource(Res.string.sys_restore_confirm), summary = previewSummary,
-                onDismissRequest = { dismiss() }) {
-                DialogButtonBar(negative = DialogButtonBarAction(stringResource(Res.string.asp_cs_cancel)) { dismiss() },
-                    positive = DialogButtonBarAction(stringResource(Res.string.asp_cs_confirm)) {
-                        preview = null; session.run("recovery.confirm", systemArgs("ticketId" to JsonPrimitive(plan.systemText("ticketId"))))
-                    })
-            }
-        } }) {
-        item("migration_guide") { AndroidSystemCard {
-            item { BasicComponent(title = stringResource(Res.string.asp_cm_prepare_title), summary = stringResource(Res.string.asp_cm_scope)) }
-            item { ArrowPreference(title = stringResource(Res.string.asp_cm_backup_pick), summary = stringResource(Res.string.asp_cm_backup_scope),
-                enabled = "recovery" in session.port.capabilities && !session.busy,
-                onClick = { session.run("recovery.pick") { preview = it.takeIf { row -> row.systemText("ticketId").isNotBlank() } } }) }
-            if ("recovery" !in session.port.capabilities) item { BasicComponent(summary = stringResource(Res.string.sys_restore_unavailable)) }
-        } }
-    }
-}

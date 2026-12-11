@@ -17,6 +17,7 @@
     <string name="parity_own_vehicles">自有车辆</string>
     <string name="parity_shared_vehicles">共享车辆</string>
     <string name="parity_vehicle_summary">%1$s · %2$s</string>
+    <string name="parity_vehicle_model">车辆型号</string>
     <string name="parity_total_mileage">总里程</string>
     <string name="parity_ride">骑行统计</string>
     <string name="parity_ride_unknown">未知：离散采样无法还原每日、每月骑行统计。</string>

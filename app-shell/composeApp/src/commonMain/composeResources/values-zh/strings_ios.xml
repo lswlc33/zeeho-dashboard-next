@@ -23,7 +23,7 @@
     <string name="ios_vehicle_fallback">车辆</string>
     <string name="ios_selected">已选中</string>
     <string name="ios_owner">属主：%1$s</string>
-    <string name="ios_vehicle_id">车辆尾号 %1$s</string>
+    <string name="ios_vehicle_id">VIN %1$s</string>
     <string name="ios_account_manage">管理账号</string>
     <string name="ios_vehicle_status">车辆状态</string>
     <string name="ios_soc">电量</string>
@@ -86,6 +86,11 @@
     <string name="ios_cap_verification">验证状态</string>
     <string name="ios_cap_verification_body">当前正在适配 iOS 源码。本环境尚未验证 Apple 编译、签名、安装、真实账号及实车行为。</string>
     <string name="ios_error_generic">操作未完成，请重试。</string>
+    <string name="ios_error_cancelled">操作已取消，可重新刷新。</string>
+    <string name="ios_error_vehicle_list">车辆列表读取失败，请稍后重试。</string>
+    <string name="ios_error_operation">操作失败，请重试。</string>
+    <string name="ios_error_read">读取失败，请稍后重试。</string>
+    <string name="ios_error_server">服务端拒绝了请求，请稍后重试。</string>
     <string name="ios_refresh_partial_failure">部分信息刷新失败，已成功返回的读数仍可查看。</string>
     <string name="ios_refresh_failure">数据刷新失败，请重试；失败响应不会作为有效读数。</string>
     <string name="ios_request_diagnostic">请求诊断：%1$s</string>
