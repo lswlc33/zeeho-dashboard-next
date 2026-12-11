@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -973,6 +974,8 @@ private fun CdmPowerCurveEditor(
     val surfaceColor = COUITheme.colorScheme.cardBackground
     val accentColor = COUITheme.colorScheme.primary
     val normalized = remember(points) { CustomDriveModePolicy.normalizedCurve(points) }
+    val currentOnPointChanged by rememberUpdatedState(onPointChanged)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
 
     Canvas(
         modifier = Modifier
@@ -989,7 +992,7 @@ private fun CdmPowerCurveEditor(
                     val relY = (1f - (offset.y - padPx) / graphH).coerceIn(0f, 1f)
                     val idx = ((relX * 10f).roundToInt() - 1).coerceIn(0, 9)
                     val out = (relY * 100f).roundToInt().coerceIn(0, 100)
-                    onPointChanged(idx, out)
+                    currentOnPointChanged(idx, out)
                 }
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -999,7 +1002,7 @@ private fun CdmPowerCurveEditor(
                         change.consume()
                         updateFromOffset(change.position)
                     }
-                    onDragEnd()
+                    currentOnDragEnd()
                 }
             },
     ) {
@@ -1178,18 +1181,18 @@ internal fun CustomDriveModeDetailRoutePage(
         val vehicle = repository.state.value.vehicle ?: return@coroutineScope null
         if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
 
-        val itemsDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_items") }.getOrNull() }
-        val infoDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_info") }.getOrNull() }
+        val cachedBefore = repository.state.value.responses
+        val itemsDeferred = if (cachedBefore["vehicle_set_items"]?.ok == true) null
+        else async { runCatching { repository.callFeature(identity, "vehicle_set_items") }.getOrNull() }
         val modesDeferred = async { runCatching { repository.callFeature(identity, "custom_driving_mode") }.getOrNull() }
 
-        val itemsReply = itemsDeferred.await()
-        val infoReply = infoDeferred.await()
+        val itemsReply = itemsDeferred?.await()
         val modesReply = modesDeferred.await()
         if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
 
         val cached = repository.state.value.responses
         val itemsData = itemsReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_items"]?.data
-        val infoData = (infoReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_info"]?.data) as? JsonObject
+        val infoData = cached["vehicle_set_info"]?.data as? JsonObject
         val capabilities = CustomDriveModePolicy.parseCapabilities(itemsData)
         val parsedModes = if (modesReply?.ok == true) {
             CustomDriveModePolicy.parseModes(modesReply.data, capabilities.customSpeedRange)

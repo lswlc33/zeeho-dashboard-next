@@ -143,6 +143,7 @@ internal fun AndroidDeviceSharePage(state: AppState?, onBack: () -> Unit, modifi
                 }
             }
         } }
+        item("share_toolbar_inset") { Spacer(Modifier.height(84.dp)) }
     }
 }
 
@@ -325,5 +326,6 @@ internal fun AndroidDeviceNfcPage(state: AppState?, onBack: () -> Unit, modifier
                 }
             }
         } }
+        item("nfc_toolbar_inset") { Spacer(Modifier.height(84.dp)) }
     }
 }
