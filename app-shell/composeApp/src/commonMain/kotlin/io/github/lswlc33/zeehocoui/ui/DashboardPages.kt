@@ -104,9 +104,10 @@ internal fun DashboardPage(
             HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), key = { it }) { page ->
                 val bar = rememberSharedCommonTopBarState()
                 val emptyAccount = state.accountsLoaded && state.accounts.isEmpty()
+                val onProfileIconClick = rememberProfileTopBarIconClick()
                 val profileTrailing: @Composable RowScope.() -> Unit = {
                     if (page == 2) {
-                        IconButton(onClick = {}) {
+                        IconButton(onClick = onProfileIconClick) {
                             Icon(ProfileTopBarIcon, contentDescription = null)
                         }
                     }

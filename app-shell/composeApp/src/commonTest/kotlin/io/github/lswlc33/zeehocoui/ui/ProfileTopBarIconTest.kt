@@ -7,6 +7,12 @@ import kotlin.test.assertTrue
 
 class ProfileTopBarIconTest {
     @Test
+    fun profileTopBarIconTargetsExpectedPackageAndFallbackUrl() {
+        assertEquals("com.miHoYo.hkrpg", PROFILE_TOP_BAR_ICON_PACKAGE)
+        assertEquals("https://sr.mihoyo.com/cloud/", PROFILE_TOP_BAR_ICON_URL)
+    }
+
+    @Test
     fun profileTopBarIconParsesAllVectorPathsWithoutError() {
         val icon = ProfileTopBarIcon
         assertEquals("ProfileTopBarIcon", icon.name)

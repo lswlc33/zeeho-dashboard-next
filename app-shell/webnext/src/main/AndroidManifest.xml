@@ -78,6 +78,7 @@
     <queries>
         <package android:name="com.oplus.ocar" />
         <package android:name="com.cfmoto" />
+        <package android:name="com.miHoYo.hkrpg" />
         <!-- 仅对 vivo 原生桌面调整微件尺寸；第三方桌面仍用原比例。 -->
         <intent>
             <action android:name="android.intent.action.MAIN" />

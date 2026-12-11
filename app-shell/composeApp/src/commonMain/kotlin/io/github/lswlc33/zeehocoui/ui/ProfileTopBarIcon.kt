@@ -1,11 +1,21 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
+
+/** Android app package launched first when tapping [ProfileTopBarIcon]. */
+internal const val PROFILE_TOP_BAR_ICON_PACKAGE: String = "com.miHoYo.hkrpg"
+
+/** Fallback URL opened in the external browser when [PROFILE_TOP_BAR_ICON_PACKAGE] is unavailable. */
+internal const val PROFILE_TOP_BAR_ICON_URL: String = "https://sr.mihoyo.com/cloud/"
+
+@Composable
+internal expect fun rememberProfileTopBarIconClick(): () -> Unit
 
 /** Custom silhouette vector icon displayed in the rightmost top-bar action of the Me page. */
 internal val ProfileTopBarIcon: ImageVector by lazy {
