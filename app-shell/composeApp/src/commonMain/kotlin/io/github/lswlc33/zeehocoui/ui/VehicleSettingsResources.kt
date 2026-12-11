@@ -258,6 +258,7 @@ fun vehicleSettingsResource(key: Int): StringResource = when (key) {
     VehicleSettingsText.cvs_speed_ae7_only -> Res.string.vs_cvs_speed_ae7_only
     VehicleSettingsText.cvs_speed_not_applicable -> Res.string.vs_cvs_speed_not_applicable
     VehicleSettingsText.meter_key_oem_failed -> Res.string.vs_meter_key_oem_failed
+    VehicleSettingsText.cv_custom_drive_mode -> Res.string.vs_cv_custom_drive_mode
     else -> Res.string.vs_cv_not_available
 }
 
@@ -514,5 +515,6 @@ val vehicleSettingsResourceKeys: List<Int> = listOf(
     VehicleSettingsText.cvs_seat_title,
     VehicleSettingsText.cvs_speed_ae7_only,
     VehicleSettingsText.cvs_speed_not_applicable,
-    VehicleSettingsText.meter_key_oem_failed
+    VehicleSettingsText.meter_key_oem_failed,
+    VehicleSettingsText.cv_custom_drive_mode
 )

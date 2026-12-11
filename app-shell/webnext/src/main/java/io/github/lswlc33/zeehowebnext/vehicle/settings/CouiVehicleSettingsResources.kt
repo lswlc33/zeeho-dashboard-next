@@ -257,6 +257,7 @@ internal fun vehicleSettingsAndroidResource(key: Int): Int = when (key) {
     VehicleSettingsText.cvs_speed_ae7_only -> R.string.cvs_speed_ae7_only
     VehicleSettingsText.cvs_speed_not_applicable -> R.string.cvs_speed_not_applicable
     VehicleSettingsText.meter_key_oem_failed -> R.string.meter_key_oem_failed
+    VehicleSettingsText.cv_custom_drive_mode -> R.string.cv_custom_drive_mode
     else -> key
 }
 
@@ -514,5 +515,6 @@ internal fun vehicleSettingsCommonKey(resource: Int): Int = when (resource) {
     R.string.cvs_speed_ae7_only -> VehicleSettingsText.cvs_speed_ae7_only
     R.string.cvs_speed_not_applicable -> VehicleSettingsText.cvs_speed_not_applicable
     R.string.meter_key_oem_failed -> VehicleSettingsText.meter_key_oem_failed
+    R.string.cv_custom_drive_mode -> VehicleSettingsText.cv_custom_drive_mode
     else -> resource
 }

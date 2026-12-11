@@ -81,7 +81,7 @@ test('controller, gauge, sharing and OTA retain original control structures', ()
   assert.ok(!ota.includes('AndroidDeviceOtaSettingsPage'), 'push-only settings page must be gone');
   assert.ok(pages['AndroidDevicePage.kt'].includes('"ota_settings" -> AndroidDeviceOtaPushPage(onBack, onOpen, modifier, observed)'), 'legacy route falls back to push page');
   const tire = pages['AndroidDeviceTirePage.kt'];
-  assert.match(tire, /ChipTabRow\(/);
+  assert.match(tire, /SegmentButton\(/);
   assert.match(tire, /device_parity_ch_range_day/);
   assert.match(tire, /device_parity_ch_range_week/);
   assert.match(tire, /onRefresh = \{ if \(!busy\) refresh\+\+ \}/);

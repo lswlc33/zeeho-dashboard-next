@@ -32,8 +32,8 @@ internal fun AndroidRideTelemetryPage(source: AppState, onBack: () -> Unit, modi
         } } } }
         item("chart") {
             AndroidRideCard {
-                ChipTabRow(tabs = listOf(stringResource(Res.string.ride_parity_24h), stringResource(Res.string.ride_parity_3d), stringResource(Res.string.ride_parity_7d)),
-                    selectedTabIndex = range, onTabSelected = { range = it }, modifier = Modifier.padding(vertical = 8.dp))
+                SegmentButton(items = listOf(stringResource(Res.string.ride_parity_24h), stringResource(Res.string.ride_parity_3d), stringResource(Res.string.ride_parity_7d)),
+                    selectedIndex = range, onSelectedIndexChange = { range = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip(label = stringResource(Res.string.ride_parity_voltage), selected = showVoltage, onClick = { showVoltage = !showVoltage })
                     Chip(label = stringResource(Res.string.ride_parity_temperature), selected = showTemperature, onClick = { showTemperature = !showTemperature })

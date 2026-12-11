@@ -116,6 +116,8 @@ internal fun appFeatureValidateWrite(id: String, body: JsonObject?, state: AppSt
             if (string(row, "vinNo") != vin || !Regex("[1-9][0-9]{0,29}").matches(string(row, "audioId"))) fail("FEATURE_BODY_INVALID")
         }
         "set_tire_sensor_setting" -> AppFeatureTirePolicy.validate(required(), state)
+        "set_custom_driving_mode_enable" -> if (!CustomDriveModePolicy.validEnableBody(required(), vin)) fail("FEATURE_BODY_INVALID")
+        "set_custom_driving_mode_setting" -> if (!CustomDriveModePolicy.validSettingBody(required(), vin)) fail("FEATURE_BODY_INVALID")
         else -> if (id.startsWith("mall_") && id !in setOf("mall_address_delete")) required()
     }
 }

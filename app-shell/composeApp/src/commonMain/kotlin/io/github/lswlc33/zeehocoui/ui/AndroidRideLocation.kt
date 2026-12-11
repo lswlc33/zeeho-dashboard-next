@@ -170,10 +170,10 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
                 IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                     Icon(COUIIcons.Back, stringResource(Res.string.parking_back))
                 }
-                TabRowWithContour(
-                    tabs = listOf(stringResource(Res.string.parking_mode_car), stringResource(Res.string.parking_mode_me), stringResource(Res.string.parking_mode_both)),
-                    selectedTabIndex = modeIndex,
-                    onTabSelected = { index ->
+                SegmentButton(
+                    items = listOf(stringResource(Res.string.parking_mode_car), stringResource(Res.string.parking_mode_me), stringResource(Res.string.parking_mode_both)),
+                    selectedIndex = modeIndex,
+                    onSelectedIndexChange = { index ->
                         modeIndex = index; recenter++
                         if (index != HistoryMapMode.Vehicle.ordinal && (device.point == null || Clock.System.now().toEpochMilliseconds() - deviceAt >= 5 * 60_000L)) requestLocate()
                     }, modifier = Modifier.weight(1f),
@@ -253,8 +253,8 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
         // Modal content stays outside the recorded page and belongs to the root COUI popup host.
         CompositionLocalProvider(LocalPageBackdrop provides backdrop, LocalPopupMaterialBlur provides popupBlur) {
             CouiBottomSheet(show = layers && displaySession, title = stringResource(Res.string.parking_layers), onDismiss = { layers = false }) {
-                ChipTabRow(tabs = listOf(stringResource(Res.string.parking_standard), stringResource(Res.string.parking_satellite)),
-                    selectedTabIndex = if (satellite) 1 else 0, onTabSelected = { satellite = it == 1 },
+                SegmentButton(items = listOf(stringResource(Res.string.parking_standard), stringResource(Res.string.parking_satellite)),
+                    selectedIndex = if (satellite) 1 else 0, onSelectedIndexChange = { satellite = it == 1 },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp))
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { CardListGroup {
                     item { ParkingMapProviderPreference { unavailable() } }

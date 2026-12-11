@@ -50,6 +50,7 @@ public sealed interface CouiRoute : NavKey {
     @Serializable public data object Ota : CouiRoute { override val path: String = "ota" }
     @Serializable public data object OtaPush : CouiRoute { override val path: String = "ota_push" }
     @Serializable public data object OtaSettings : CouiRoute { override val path: String = "ota_settings" }
+    @Serializable public data object CustomDriveMode : CouiRoute { override val path: String = "custom_drive_mode" }
     @Serializable public data object Controller : CouiRoute { override val path: String = "controller" }
     @Serializable public data object ExternalDevices : CouiRoute { override val path: String = "external_devices" }
     @Serializable public data object Inductive : CouiRoute { override val path: String = "inductive" }
@@ -63,6 +64,11 @@ public sealed interface CouiRoute : NavKey {
     /** The key is intentionally allowed to contain '/' because older callers pass compound IDs. */
     @Serializable public data class RideTrip(public val date: String, public val key: String) : CouiRoute {
         override val path: String get() = "ride_trip/$date/$key"
+    }
+
+    @Serializable public data class CustomDriveModeDetail(public val mode: String) : CouiRoute {
+        init { require(mode in setOf("CUSTOM_M1", "CUSTOM_M2")) }
+        override val path: String get() = "custom_drive_mode/$mode"
     }
 
     @Serializable public data class SoundApply(public val audioId: String, public val slotCode: Int? = null) : CouiRoute {
@@ -85,6 +91,8 @@ public fun parseCouiRoute(path: String): CouiRoute {
     if (tripParts.size == 3 && tripParts[0] == "ride_trip" && tripParts[1].isNotBlank() && tripParts[2].isNotBlank()) {
         return CouiRoute.RideTrip(tripParts[1], tripParts[2])
     }
+    val customMode = Regex("custom_drive_mode/(CUSTOM_M[12])").matchEntire(path)
+    if (customMode != null) return CouiRoute.CustomDriveModeDetail(customMode.groupValues[1])
     val sound = Regex("sound_apply/([0-9]{1,30})(?:/([1-4]))?").matchEntire(path)
     if (sound != null) return CouiRoute.SoundApply(sound.groupValues[1], sound.groupValues[2].toIntOrNull())
     return CouiRoute.Feature(path)
@@ -100,7 +108,7 @@ private val couiRoutesByPath: Map<String, CouiRoute> by lazy {
         CouiRoute.NotificationHistory, CouiRoute.Background, CouiRoute.Notifications, CouiRoute.Widgets,
         CouiRoute.VehicleShare, CouiRoute.VehicleNfc, CouiRoute.Wallpapers, CouiRoute.WallpaperExperimental,
         CouiRoute.HomeWallpaper, CouiRoute.VehicleModel, CouiRoute.Logs, CouiRoute.Cache, CouiRoute.Automation,
-        CouiRoute.Tasks, CouiRoute.Ota, CouiRoute.OtaPush, CouiRoute.OtaSettings, CouiRoute.Controller,
+        CouiRoute.Tasks, CouiRoute.Ota, CouiRoute.OtaPush, CouiRoute.OtaSettings, CouiRoute.CustomDriveMode, CouiRoute.Controller,
         CouiRoute.ExternalDevices, CouiRoute.Inductive, CouiRoute.Gauge, CouiRoute.Catalog,
     ).associateBy { it.path }
 }

@@ -47,8 +47,8 @@ internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen
     AndroidRideScaffold(stringResource(Res.string.ride_parity_history), state, onBack, modifier, rememberAndroidRideFeedback(load), showVehicleSubtitle = false) {
         item("ride_toolbar") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TabRowWithContour(tabs = listOf(stringResource(Res.string.ride_parity_month), stringResource(Res.string.ride_parity_year)),
-                    selectedTabIndex = view, onTabSelected = { view = it })
+                SegmentButton(items = listOf(stringResource(Res.string.ride_parity_month), stringResource(Res.string.ride_parity_year)),
+                    selectedIndex = view, onSelectedIndexChange = { view = it }, modifier = Modifier.fillMaxWidth())
                 if (view == 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { month = androidRideShiftMonth(month, -1) }) {
                         Icon(COUIIcons.ChevronBackward, stringResource(Res.string.ride_parity_previous_month))

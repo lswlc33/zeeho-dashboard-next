@@ -66,7 +66,7 @@ test('login and account actions keep real empty state and explicit mutations', a
   assert.match(phoneSession, /request\?\.cancel\(\)/);
   const login = pages['AndroidSecondaryAccountPage.kt'];
   const settings = pages['SharedCommonTopBar.kt'];
-  assert.match(login, /TabRowWithContour\(/);
+  assert.match(login, /SegmentButton\(/);
   assert.match(login, /rememberPhoneLoginSession\(repository\)/);
   assert.match(login, /PhoneLoginForm\(phoneLogin\)/);
   assert.match(login, /task.cancel\(\); phoneLogin.setActive\(it == 1\); tab = it/);

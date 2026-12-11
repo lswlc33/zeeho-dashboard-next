@@ -15,6 +15,7 @@ const resourceDir = path.join(root, 'app-shell/webnext/src/main/res');
 // These are implementation destinations, not a parallel inventory of settings or commands.
 const navigationFiles = {
   inductive: ['CouiInductiveUnlockPage.kt'],
+  custom_drive_mode: ['vehicle/settings/ui/CouiCustomDriveModePage.kt'],
   controller: ['CouiControllerPage.kt'],
   cast: ['CouiMediaPages.kt', 'CouiCastStartFlow.kt'],
   carlife: ['CouiCarLifeActivity.kt'],

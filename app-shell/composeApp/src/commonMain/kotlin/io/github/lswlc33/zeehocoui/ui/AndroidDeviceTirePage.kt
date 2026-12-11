@@ -77,8 +77,8 @@ internal fun AndroidDeviceTirePage(state: AppState?, onBack: () -> Unit, modifie
         }
         item("ranges") {
             PreferenceCategory(title = stringResource(Res.string.device_parity_ch_range))
-            ChipTabRow(tabs = listOf(stringResource(Res.string.device_parity_ch_range_day), stringResource(Res.string.device_parity_ch_range_week)),
-                selectedTabIndex = selectedRange, onTabSelected = { selectedRange = it }, modifier = Modifier.padding(bottom = 16.dp))
+            SegmentButton(items = listOf(stringResource(Res.string.device_parity_ch_range_day), stringResource(Res.string.device_parity_ch_range_week)),
+                selectedIndex = selectedRange, onSelectedIndexChange = { selectedRange = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp))
         }
         if (failed && !wheels.isNullOrEmpty()) item("partial") {
             Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) { BasicComponent(summary = stringResource(Res.string.device_wiring_partial)) }

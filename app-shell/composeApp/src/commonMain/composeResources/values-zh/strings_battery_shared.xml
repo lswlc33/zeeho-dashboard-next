@@ -39,7 +39,7 @@
     <string name="bsh_ocv_low">以动态样本为主，参考性较低</string>
     <string name="bsh_ocv_samples">%1$d 静置 · %2$d 动态</string>
     <string name="bsh_ocv_series">填写电芯串数可显示单体电压。</string>
-    <string name="bsh_ocv_probe">%1$s%% · %2$s V</string>
+    <string name="bsh_ocv_probe">%1$s% · %2$s V</string>
     <string name="bsh_ocv_cell"> · 单体 %1$s V</string>
     <string name="bsh_ocv_voltage_range">总电压 %1$s–%2$s V</string>
     <string name="bsh_records">充电记录</string>
@@ -77,7 +77,7 @@
     <string name="bsh_approx">约 %1$d</string>
     <string name="bsh_driven">充后已行驶</string>
     <string name="bsh_used">充后已用电量</string>
-    <string name="bsh_per10">每 10%% 电量行驶</string>
+    <string name="bsh_per10">每 10% 电量行驶</string>
     <string name="bsh_range_note" formatted="false">按上次充电后每 10% 电量行驶的里程估算，预留 5% 电量。</string>
     <string name="bsh_open_records">查看充电记录</string>
     <string name="bsh_charge_estimate_note">根据充电估算，仅供参考</string>
@@ -88,7 +88,7 @@
     <string name="cbt_refresh">刷新</string>
     <string name="cbt_minmax">最低 %1$s · 最高 %2$s</string>
     <string name="cbt_live_title">实时读数</string>
-    <string name="cbt_live_summary">电压 %1$s V · 温度 %2$s ℃ · 健康 %3$s%%</string>
+    <string name="cbt_live_summary">电压 %1$s V · 温度 %2$s ℃ · 健康 %3$s%</string>
     <string name="cbt_live_hint">来自车辆电池实时报文</string>
     <string name="bsh_duration_hours_minutes">%1$d 小时 %2$d 分钟</string>
     <string name="bsh_duration_minutes">%1$d 分钟</string>

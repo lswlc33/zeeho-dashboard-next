@@ -271,7 +271,7 @@
     <string name="media_mk_upload_unknown">上传结果未知。请刷新「我的壁纸」确认，不能重复上传。</string>
     <string name="media_mk_upload_failed">未能上传壁纸。</string>
     <string name="media_mk_apply_accepted">服务器已接受应用请求；正在读取车机进度</string>
-    <string name="media_mk_progress">车机应用进度：%1$d%%</string>
+    <string name="media_mk_progress">车机应用进度：%1$d%</string>
     <string name="media_mk_progress_success">应用成功</string>
     <string name="media_mk_progress_failed">车机报告失败</string>
     <string name="media_mk_progress_timeout">暂未取得最终结果，请稍后刷新</string>
@@ -503,7 +503,7 @@
     <string name="media_cw_apply_confirm_body">仅审核通过的壁纸可应用到当前车辆。应用请求只发送一次。</string>
     <string name="media_cw_applying">正在提交应用请求…</string>
     <string name="media_cw_apply_accepted">服务器已接受应用请求；正在读取车机进度</string>
-    <string name="media_cw_progress">车机应用进度：%1$d%% · %2$s</string>
+    <string name="media_cw_progress">车机应用进度：%1$d% · %2$s</string>
     <string name="media_cw_progress_unknown">结果未知</string>
     <string name="media_cw_progress_success">应用成功</string>
     <string name="media_cw_progress_failed">车机报告失败</string>

@@ -19,7 +19,7 @@ function between(source, start, end) {
   return source.slice(offset, finish);
 }
 
-assert.match(page, /ChipTabRow\([\s\S]*?nh_history_filter_normal[\s\S]*?nh_history_filter_persistent[\s\S]*?selectedTabIndex/);
+assert.match(page, /SegmentButton\([\s\S]*?nh_history_filter_normal[\s\S]*?nh_history_filter_persistent[\s\S]*?selectedIndex/);
 assert.match(page, /visible\.forEach \{ entry ->[\s\S]*?item\(key = "history_\$/);
 assert.match(page, /rememberSaveable\(entry\.stableKey\)\s*\{\s*mutableStateOf\(false\)\s*\}/);
 assert.match(page, /ExpandableGroupHeader\([\s\S]*?onExpandedChange = \{ expanded = it \}/);

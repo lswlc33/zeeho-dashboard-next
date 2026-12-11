@@ -16,7 +16,7 @@
     <string name="vs_ae5i_unconfirmed">操作未收到确认。请连接仪表 Wi‑Fi 后重新读取。</string>
     <string name="vs_cbt_hint">由 App 本地采样的电池实时报文生成，只保存在本机，不上传。</string>
     <string name="vs_cbt_live_hint">来自车辆电池实时报文</string>
-    <string name="vs_cbt_live_summary">电压 %1$s V · 温度 %2$s ℃ · 健康 %3$s%%</string>
+    <string name="vs_cbt_live_summary">电压 %1$s V · 温度 %2$s ℃ · 健康 %3$s%</string>
     <string name="vs_cbt_live_title">实时读数</string>
     <string name="vs_cbt_title">电压与温度历史</string>
     <string name="vs_cc_title">控制器调节</string>
@@ -254,4 +254,5 @@
     <string name="vs_cvs_speed_ae7_only">暂只支持AE7</string>
     <string name="vs_cvs_speed_not_applicable">不适用于该车型</string>
     <string name="vs_meter_key_oem_failed">仪表未确认切回原车按键，车辆设置未发送。</string>
+    <string name="vs_cv_custom_drive_mode">自定义模式设置</string>
 </resources>

@@ -268,6 +268,7 @@ fun CouiDashboard(
                     onThemeModeChanged = { themeMode = it; preferences.edit().putString("theme_mode", it).apply() },
                     onMonetChanged = { monetEnabled = it; preferences.edit().putBoolean("monet_enabled", it).apply() },
                     onAccentChanged = { accentKey = it; preferences.edit().putString("accent", it).apply() })
+                id == "custom_drive_mode" -> CouiCustomDriveModePage(repository, { popRoute() }, modifier)
                 id == "controller" -> CouiControllerPage(repository, { popRoute() }, modifier)
                 id == "external_devices" -> CouiExternalDevicesPage(externalController, { popRoute() }, modifier)
                 id == "inductive" -> CouiInductiveUnlockPage(repository, { popRoute() },

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="profile_update_cuu_download_percent">%1$d%% downloaded</string>
+    <string name="profile_update_cuu_download_percent">%1$d% downloaded</string>
     <string name="profile_update_cuu_title">Check for updates</string>
     <string name="profile_update_cuu_current">Installed version</string>
     <string name="profile_update_cuu_check">Check now</string>

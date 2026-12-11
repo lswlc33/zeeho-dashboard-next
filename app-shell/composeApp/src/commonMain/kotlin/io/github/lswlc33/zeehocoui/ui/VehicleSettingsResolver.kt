@@ -264,12 +264,13 @@ object CouiVehicleSettingResolver {
             val enabled = setting?.supported ?: when (definition.id) {
                 "inductive-unlock" -> !rowContext.demo
                 "local-seat-visibility" -> rowContext.seatLoaded && rowContext.seatEditable && !rowContext.seatSaving
+                "custom-drive-mode" -> true
                 "local-controller" -> CouiVehicleSettingPolicy.controllerSupported(rowContext.model)
                 else -> true
             }
             val open = setting?.canOpen ?: when (definition.id) {
-                // 控制器入口可打开查看说明，目标页面仍执行自己的连接门禁。
-                "local-controller" -> true
+                // 控制器与自定义模式入口可打开查看说明，目标页面仍执行自己的能力与写入门禁。
+                "local-controller", "custom-drive-mode" -> true
                 else -> enabled
             }
             return ResolvedVehicleEntry(definition, setting, enabled, open,

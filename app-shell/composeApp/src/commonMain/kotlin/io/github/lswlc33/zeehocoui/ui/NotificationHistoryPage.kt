@@ -16,7 +16,7 @@ import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.ChipTabRow
+import io.github.suqi8.coui.kmp.basic.SegmentButton
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupContent
 import io.github.suqi8.coui.kmp.basic.ExpandableGroupHeader
 import io.github.suqi8.coui.kmp.basic.Text
@@ -41,13 +41,13 @@ internal fun AndroidNotificationHistoryPage(state: AppState, onBack: () -> Unit,
         snackbarHostState = feedback.snackbar, onRefresh = { session.refresh() },
     ) {
         item("history_filter") {
-            ChipTabRow(
-                tabs = listOf(
+            SegmentButton(
+                items = listOf(
                     stringResource(Res.string.nh_history_filter_normal),
                     stringResource(Res.string.nh_history_filter_persistent),
                 ),
-                selectedTabIndex = selectedFilter.coerceIn(0, 1),
-                onTabSelected = { selectedFilter = it.coerceIn(0, 1) },
+                selectedIndex = selectedFilter.coerceIn(0, 1),
+                onSelectedIndexChange = { selectedFilter = it.coerceIn(0, 1) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
             )
         }

@@ -57,10 +57,10 @@ internal fun AndroidSecondaryAddAccountPage(
         onBack = ::leave,
         snackbarHostState = snackbar,
         topBarBottomContent = {
-            TabRowWithContour(
-                tabs = listOf(stringResource(Res.string.secondary_coui_login_token), stringResource(Res.string.secondary_coui_login_phone)),
-                selectedTabIndex = tab,
-                onTabSelected = { if (tab != it) { task.cancel(); phoneLogin.setActive(it == 1); tab = it } },
+            SegmentButton(
+                items = listOf(stringResource(Res.string.secondary_coui_login_token), stringResource(Res.string.secondary_coui_login_phone)),
+                selectedIndex = tab,
+                onSelectedIndexChange = { if (tab != it) { task.cancel(); phoneLogin.setActive(it == 1); tab = it } },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 10.dp),
             )
         },

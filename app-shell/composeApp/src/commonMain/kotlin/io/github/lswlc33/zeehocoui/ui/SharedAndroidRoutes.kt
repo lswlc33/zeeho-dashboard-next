@@ -61,12 +61,14 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
     AppRoute.Ota,
     AppRoute.OtaPush,
     AppRoute.OtaSettings,
+    AppRoute.CustomDriveMode,
     AppRoute.Controller,
     AppRoute.ExternalDevices,
     AppRoute.Inductive,
     AppRoute.Gauge,
     AppRoute.Catalog,
     AppRoute.RideDay("2000-01-01"), AppRoute.RideTrip("2000-01-01", "entry"),
+    AppRoute.CustomDriveModeDetail("CUSTOM_M1"),
     AppRoute.SoundApply("1"), AppRoute.Feature("unregistered"),
 )
 
@@ -101,6 +103,8 @@ internal fun SharedAndroidRoutePage(
         root == "account_management" -> AccountsPage(repository, state, files, onBack, { onOpen("accounts") })
         root == "vehicles" -> VehiclesPage(repository, state, onBack)
         root == "settings" -> VehicleSettingsPage(settingsPort, onBack = onBack, onOpen = onOpen)
+        route is AppRoute.CustomDriveModeDetail -> CustomDriveModeDetailRoutePage(route.mode, repository, state, onBack)
+        root == "custom_drive_mode" -> CustomDriveModePage(repository, state, onBack, onOpenMode = { onOpen("custom_drive_mode/" + it.wire) })
         root == "app_settings" ->
             AndroidSecondaryAppSettingsPage(repository, state, onBack, onOpen, onUnsupported = onUnsupported,
                 nativeEntries = { openAfterDismiss -> SharedNativeSettingsEntries(surfaces?.state?.value?.supported == true, openCarPlay != null, openAfterDismiss) })

@@ -271,7 +271,7 @@
     <string name="media_mk_upload_unknown">The upload result is unknown. Refresh “My wallpapers” to confirm; do not upload again.</string>
     <string name="media_mk_upload_failed">Could not upload the wallpaper.</string>
     <string name="media_mk_apply_accepted">The server accepted the apply request; reading meter progress</string>
-    <string name="media_mk_progress">Meter progress: %1$d%%</string>
+    <string name="media_mk_progress">Meter progress: %1$d%</string>
     <string name="media_mk_progress_success">Applied successfully</string>
     <string name="media_mk_progress_failed">The meter reported a failure</string>
     <string name="media_mk_progress_timeout">No final result yet; refresh later</string>
@@ -503,7 +503,7 @@
     <string name="media_cw_apply_confirm_body">Only an officially approved wallpaper may be applied. This request is sent once.</string>
     <string name="media_cw_applying">Submitting application…</string>
     <string name="media_cw_apply_accepted">Server accepted the request; checking vehicle progress</string>
-    <string name="media_cw_progress">Vehicle application: %1$d%% · %2$s</string>
+    <string name="media_cw_progress">Vehicle application: %1$d% · %2$s</string>
     <string name="media_cw_progress_unknown">Result unknown</string>
     <string name="media_cw_progress_success">Applied successfully</string>
     <string name="media_cw_progress_failed">Vehicle reported failure</string>

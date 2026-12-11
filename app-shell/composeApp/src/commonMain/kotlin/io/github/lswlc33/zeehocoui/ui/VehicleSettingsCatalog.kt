@@ -125,8 +125,8 @@ object CouiVehicleSettingCatalog {
             "easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing", "local-seat-visibility",
         )),
         "Ride" to Order(listOf(
-            "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed",
-            "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "nitro", "local-controller",
+            "custom-drive-mode", "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower",
+            "maximumSpeed", "nitro", "local-controller",
         )),
         "Assist" to Order(listOf(
             "radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent",
@@ -162,7 +162,7 @@ object CouiVehicleSettingCatalog {
     )
 
     /** 仅从设置页面移除；原协议定义与现有实现仍保留在完整目录中。 */
-    private val hiddenEntryIds = setOf("buttonTest", "drivingRecorderSetting.privacyMode")
+    private val hiddenEntryIds = setOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "buttonTest", "drivingRecorderSetting.privacyMode")
 
     val orderedGroups: List<VehicleGroup> = groups.primary.map(VehicleGroup::valueOf)
 
@@ -174,6 +174,8 @@ object CouiVehicleSettingCatalog {
         VehicleEntryDefinition("local-seat-visibility", VehicleGroup.Key, VehicleSettingsText.cvs_seat_title,
             kind = VehicleEntryKind.LocalSetting, slot = VehicleEntrySlot.Append,
             naming = VehicleEntryNaming(value = VehicleValueNaming.LocalChoice)),
+        VehicleEntryDefinition("custom-drive-mode", VehicleGroup.Ride, VehicleSettingsText.cv_custom_drive_mode,
+            kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Prepend, destination = "custom_drive_mode"),
         VehicleEntryDefinition("local-controller", VehicleGroup.Ride, VehicleSettingsText.cc_title,
             kind = VehicleEntryKind.Navigation, slot = VehicleEntrySlot.Append, destination = "controller"),
         VehicleEntryDefinition("action-cast", VehicleGroup.Meter, VehicleSettingsText.cm_cast_title,

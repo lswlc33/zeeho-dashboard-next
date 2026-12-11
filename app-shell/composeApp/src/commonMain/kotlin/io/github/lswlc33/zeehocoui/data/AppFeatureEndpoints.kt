@@ -12,7 +12,7 @@ public object AppFeatureEndpoints {
     private val vehicleIds = setOf(
         "car_share_list", "car_share_save", "car_share_cancel", "nfc_list", "nfc_rename", "nfc_write_status",
         "wallpaper_bt_report", "vehicle_home", "battery_info", "tire_monitor", "tire_stats_24h", "tire_stats_7d",
-        "tire_sensor_setting", "set_tire_sensor_setting", "vehicle_set_items", "vehicle_set_info", "vcu_lock_status",
+        "tire_sensor_setting", "set_tire_sensor_setting", "vehicle_set_items", "vehicle_set_info", "custom_driving_mode", "set_custom_driving_mode_enable", "set_custom_driving_mode_setting", "vcu_lock_status",
         "ride_home", "ride_month", "ride_track", "analyse", "service_recharge", "ota_records", "wallpaper_page",
         "wallpaper_count", "wallpaper_detail", "wallpaper_vehicle", "wallpaper_use", "wallpaper_progress",
         "wallpaper_delete", "wallpaper_save", "theme_list", "ota_info", "ota_content", "ota_check_version", "ota_status",
@@ -97,6 +97,9 @@ public object AppFeatureEndpoints {
         e("tire_stats_7d", "/cfmotoserverapp/H5/vehicle/tire/statistics", h5 = true, query = mapOf("sensorType" to "EXTERNAL", "timePeriodType" to "2", "vinNo" to "{vin}")),
         e("vehicle_set_items", "/v1.0/app/cfmotoserverapp/vehicleSet/items", query = mapOf("homepageInvoke" to "1", "vinNo" to "{vin}")),
         e("vehicle_set_info", "/v1.0/app/cfmotoserverapp/vehicleSet/vehicleSetInfo/{vin}"),
+        e("custom_driving_mode", "/v1.0/app/cfmotoserverapp/app/custom/driving/mode", query = mapOf("vinNo" to "{vin}")),
+        e("set_custom_driving_mode_enable", "/v1.0/app/cfmotoserverapp/app/custom/driving/mode/enable", "POST"),
+        e("set_custom_driving_mode_setting", "/v1.0/app/cfmotoserverapp/app/custom/driving/mode/setting", "POST"),
         e("ride_home", "/v1.0/app/cfmotoserverapp/homeRideInfo", query = mapOf("vinNo" to "{vin}")),
         e("ride_month", "/v1.0/app/cfmotoserverapp/myRideInfo", query = mapOf("month" to "{month_dot}", "vinNo" to "{vin}")),
         e("ride_track", "/v1.0/app/cfmotoserverapp/ridetrack_v2", query = mapOf("endDate" to "", "page" to "1", "pageSize" to "20", "startDate" to "", "startDateTime" to "{date_dash}", "startTime" to "{month_dash}", "vinNo" to "{vin}")),

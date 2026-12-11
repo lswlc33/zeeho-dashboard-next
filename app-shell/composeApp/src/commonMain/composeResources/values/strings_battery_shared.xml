@@ -39,7 +39,7 @@
     <string name="bsh_ocv_low">Mostly dynamic samples; limited confidence</string>
     <string name="bsh_ocv_samples">%1$d resting · %2$d dynamic</string>
     <string name="bsh_ocv_series">Enter the series cell count to display cell voltage.</string>
-    <string name="bsh_ocv_probe">%1$s%% · %2$s V</string>
+    <string name="bsh_ocv_probe">%1$s% · %2$s V</string>
     <string name="bsh_ocv_cell"> · cell %1$s V</string>
     <string name="bsh_ocv_voltage_range">Pack voltage %1$s–%2$s V</string>
     <string name="bsh_records">Charging history</string>
@@ -77,7 +77,7 @@
     <string name="bsh_approx">About %1$d</string>
     <string name="bsh_driven">Distance since charge</string>
     <string name="bsh_used">Charge used since charge</string>
-    <string name="bsh_per10">Distance per 10%% charge</string>
+    <string name="bsh_per10">Distance per 10% charge</string>
     <string name="bsh_range_note" formatted="false">Estimated from distance traveled per 10% battery since the last charge, with 5% held in reserve.</string>
     <string name="bsh_open_records">View charging history</string>
     <string name="bsh_charge_estimate_note">Estimated from charging data, for reference only</string>
@@ -88,7 +88,7 @@
     <string name="cbt_refresh">Refresh</string>
     <string name="cbt_minmax">Min %1$s · Max %2$s</string>
     <string name="cbt_live_title">Live readings</string>
-    <string name="cbt_live_summary">Voltage %1$s V · Temp %2$s °C · Health %3$s%%</string>
+    <string name="cbt_live_summary">Voltage %1$s V · Temp %2$s °C · Health %3$s%</string>
     <string name="cbt_live_hint">From the live battery report of this vehicle</string>
     <string name="bsh_duration_hours_minutes">%1$d h %2$d min</string>
     <string name="bsh_duration_minutes">%1$d min</string>

@@ -81,11 +81,11 @@ fun VehicleSettingEditor(
                     }
                 }
             } else {
-                if (speed) io.github.suqi8.coui.kmp.basic.ChipTabRow(
-                    tabs = listOf(string(VehicleSettingsText.cvp_preset), string(VehicleSettingsText.cvp_custom)),
-                    selectedTabIndex = tab,
-                    onTabSelected = { tab = it },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                if (speed) io.github.suqi8.coui.kmp.basic.SegmentButton(
+                    items = listOf(string(VehicleSettingsText.cvp_preset), string(VehicleSettingsText.cvp_custom)),
+                    selectedIndex = tab,
+                    onSelectedIndexChange = { tab = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 )
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     CardListGroup {

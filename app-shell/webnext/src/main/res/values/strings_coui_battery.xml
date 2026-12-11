@@ -75,7 +75,7 @@
     <string name="cb_approx">约 %1$d</string>
     <string name="cb_driven">充后已行驶</string>
     <string name="cb_used">充后已用电量</string>
-    <string name="cb_per10">每 10%% 电量行驶</string>
+    <string name="cb_per10">每 10% 电量行驶</string>
     <string name="cb_range_note" formatted="false">按上次充电后每 10% 电量行驶的里程估算，预留 5% 电量。</string>
     <string name="cb_open_records">查看充电记录</string>
     <string name="cb_charge_estimate_note">根据充电估算，仅供参考</string>

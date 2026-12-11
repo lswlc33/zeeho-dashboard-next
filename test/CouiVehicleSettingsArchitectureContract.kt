@@ -48,13 +48,13 @@ private fun electronicSeatValues(legacy: Int, electronic: Int? = null): JSONObje
 private fun catalogContract() {
     val catalog = CouiVehicleSettingCatalog
     eq(catalog.settings.size, 60, "exact protocol setting count")
-    eq(catalog.entries.size, 71, "exact full entry count")
-    eq(catalog.entries.map { it.id }.toSet().size, 71, "unique static entry IDs")
+    eq(catalog.entries.size, 72, "exact full entry count")
+    eq(catalog.entries.map { it.id }.toSet().size, 72, "unique static entry IDs")
     eq(catalog.settings.map { it.rowKey }.toSet().size, 60, "unique protocol row IDs")
-    eq(catalog.visibleEntries.size, 69, "exact visible layout count")
+    eq(catalog.visibleEntries.size, 67, "exact visible layout count")
     eq(catalog.visibleEntries, catalog.entries.filter { it.visibleInLayout }, "visible inventory projects layout flag")
     eq(catalog.orderedGroups.map { it.name }, listOf("Key", "Ride", "Assist", "Meter", "Battery", "Shortcut", "Sound", "Light", "Safety", "Smart"), "stable ten-group order")
-    val groupCounts = linkedMapOf(VehicleGroup.Key to 10, VehicleGroup.Ride to 10, VehicleGroup.Assist to 7,
+    val groupCounts = linkedMapOf(VehicleGroup.Key to 10, VehicleGroup.Ride to 8, VehicleGroup.Assist to 7,
         VehicleGroup.Meter to 7, VehicleGroup.Battery to 8, VehicleGroup.Shortcut to 5, VehicleGroup.Sound to 4,
         VehicleGroup.Light to 10, VehicleGroup.Safety to 5, VehicleGroup.Smart to 2)
     for ((group, count) in groupCounts) eq(catalog.visibleEntries.count { it.group == group }, count, "visible entry count " + group)
@@ -64,7 +64,7 @@ private fun catalogContract() {
     // Freeze the user-reviewed display sequence independently of Catalog/DisplayPolicy.
     val expectedOrder = linkedMapOf(
         VehicleGroup.Key to listOf("inductive-unlock", "inductiveDistance", "passwordUnlocking", "originNfc", "vehicleShare", "easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing", "local-seat-visibility"),
-        VehicleGroup.Ride to listOf("etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed", "ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "nitro", "local-controller"),
+        VehicleGroup.Ride to listOf("custom-drive-mode", "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed", "nitro", "local-controller"),
         VehicleGroup.Assist to listOf("radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage"),
         VehicleGroup.Meter to listOf("action-cast", "action-carlife", "action-wallpaper", "mileageUnit", "temperatureUnit", "timeFormat", "action-firmware"),
         VehicleGroup.Battery to listOf("precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder", "local-meter-battery"),
@@ -75,7 +75,7 @@ private fun catalogContract() {
         VehicleGroup.Smart to listOf("tireBand", "local-external-device"),
     )
     val visibleIds = expectedOrder.values.flatten() + "widget_entry"
-    val retainedIds = visibleIds + listOf("buttonTest", "drivingRecorderSetting.privacyMode")
+    val retainedIds = visibleIds + listOf("ecoMaxSpeed", "streetMaxSpeed", "sportMaxSpeed", "buttonTest", "drivingRecorderSetting.privacyMode")
     val movedGroups = mapOf(
         "easyReadyGo" to (VehicleGroup.Sensor to VehicleGroup.Key),
         "easyReadyGoV2" to (VehicleGroup.Sensor to VehicleGroup.Key),

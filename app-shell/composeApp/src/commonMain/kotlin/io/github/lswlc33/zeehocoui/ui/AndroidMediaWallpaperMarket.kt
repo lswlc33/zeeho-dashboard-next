@@ -88,7 +88,7 @@ private fun AndroidMediaWallpaperMarketContent(session:AndroidMediaSession,state
     }
     LaunchedEffect(session,filter) { while(session.busy) delay(50);session.launch { load() } }
     Column(Modifier.fillMaxWidth()) {
-        ChipTabRow(tabs=listOf(stringResource(Res.string.media_host_all),stringResource(Res.string.media_cw_tab_market),stringResource(Res.string.media_host_favorite)),selectedTabIndex=filter,onTabSelected={ filter=it;cursor="";selected=null },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp))
+        SegmentButton(items=listOf(stringResource(Res.string.media_host_all),stringResource(Res.string.media_cw_tab_market),stringResource(Res.string.media_host_favorite)),selectedIndex=filter,onSelectedIndexChange={ filter=it;cursor="";selected=null },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp))
         if(selected==null) {
             if(rows.isEmpty()) AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_mk_empty_shared),enabled=!session.busy,onClick={ session.launch { load() } }) } }
             rows.chunked(3).forEach { group -> key("market-grid:"+mediaId(group.first())) {
