@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const source = readFileSync(new URL('../app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/CouiVehicleModelPageStage.kt', import.meta.url), 'utf8');
+assert.match(source, /val ownedDragModifier = if \(use3d\)/,
+  'Only a shown 3D model takes over drag gestures');
+assert.match(source, /awaitPointerEvent\(PointerEventPass\.Main\)\.changes\.forEach \{ it\.consume\(\) \}/,
+  'The stage consumes in the Main pass: the viewer rotated first, page scroll and pager see it consumed');
 const script = source.split('<script>')[1].split('</script>')[0]
   .replaceAll('$BRIDGE_NAME', 'ZeehoModel').replaceAll('$BASE_URL', 'https://coui-vehicle-art.local/')
   .replaceAll('$src', 'https://models.example.org/synthetic.glb');

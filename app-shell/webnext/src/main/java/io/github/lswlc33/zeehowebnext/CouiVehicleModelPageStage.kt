@@ -100,7 +100,17 @@ internal fun CouiVehicleArtStage(
     val gestureIdentity = listOf(doubleTapIdentity, vin, style, session.renderEpoch)
     val activeDoubleTap = onDoubleTap.takeIf { active }
     val gestureModifier = rememberVehicleArtDoubleTapModifier(gestureIdentity, activeDoubleTap, observePointers = !use3d)
-    Box(modifier.then(gestureModifier), contentAlignment = Alignment.Center) {
+    // A 3D model keeps its own rotate gesture: the viewer is a child node, so it handles the drag
+    // first, and this parent consumes it in the Main pass - after the viewer, before the page list
+    // and the root pager - so neither scrolls or flips from a gesture that started on the model.
+    val ownedDragModifier = if (use3d) Modifier.pointerInput(vin) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+            }
+        }
+    } else Modifier
+    Box(modifier.then(gestureModifier).then(ownedDragModifier), contentAlignment = Alignment.Center) {
         if (!use3d) {
             val local = style.localPicFile
             when {
