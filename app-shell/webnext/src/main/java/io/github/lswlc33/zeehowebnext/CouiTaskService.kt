@@ -19,28 +19,33 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
     private val app = context.applicationContext
     data class Snapshot(val signin: CouiReply, val tasks: CouiReply, val integral: CouiReply)
     data class Outcome(val notes: List<Int>, val snapshot: Snapshot, val prizeMessage: String? = null)
-    private data class Identity(val account: CouiAccount, val native: NativeStore.Session, val epoch: Long)
+    // native 只有目标正好是全局当前账号时才有值：页面内浏览的其它账号没有可绑定的原生会话，
+    // 它的身份证据改用账号条目本身（id/token/uid），写回仍落在该账号自己的本机记账槽里。
+    private data class Identity(val account: CouiAccount, val native: NativeStore.Session?, val epoch: Long)
     private class Halt(val resource: Int) : Exception()
 
-    suspend fun read(): Snapshot {
-        val identity = capture()
+    suspend fun read(target: CouiAccount? = null): Snapshot {
+        val identity = capture(target)
         return read(identity)
     }
 
-    suspend fun signIn(): Outcome = withIdentityLock { identity ->
+    suspend fun signIn(target: CouiAccount? = null): Outcome = withIdentityLock(target) { identity ->
         val notes = ArrayList<Int>()
         sign(identity, notes)
         Outcome(notes, read(identity))
     }
 
-    suspend fun claimPrize(): Outcome = withIdentityLock { identity ->
+    suspend fun claimPrize(target: CouiAccount? = null): Outcome = withIdentityLock(target) { identity ->
         val notes = ArrayList<Int>()
         val message = claimPrize(identity, notes)
         Outcome(notes, read(identity), message)
     }
 
-    /** Caller shows confirmation including the actual public post content before entering. */
-    suspend fun runDaily(content: String): Outcome = withIdentityLock { identity ->
+    /**
+     * Caller shows confirmation including the actual public post content before entering.
+     * target 为空时沿用全局当前账号；签到/任务页传入本页查看的账号时，操作只落在那个账号上。
+     */
+    suspend fun runDaily(content: String, target: CouiAccount? = null): Outcome = withIdentityLock(target) { identity ->
         val notes = ArrayList<Int>()
         val body = content.trim().take(2000).ifBlank { app.getString(R.string.cat_task_default_post) }
         sign(identity, notes)
@@ -127,7 +132,7 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
         withContext(Dispatchers.IO) {
             synchronized(NativeStore.LOCK) {
                 // 写回仍检查原账号与原北京日，不能把迟到回执记到后来切换的账号。
-                check(NativeStore.sameAccount(app, identity.native)) { app.getString(R.string.cat_task_stale) }
+                check(nativeMatches(identity)) { app.getString(R.string.cat_task_stale) }
                 check(today()) { app.getString(R.string.cfr_task_prize_day_changed) }
                 if (success) NativeStore.setPrize(app, identity.account.id, name, integral, ApiClient.prizeType(prize), day)
                 else NativeStore.setPrizeClaimed(app, identity.account.id, day)
@@ -138,20 +143,29 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
         return app.getString(R.string.cfr_task_prize_result, name)
     }
 
-    private suspend fun <T> withIdentityLock(operation: suspend (Identity) -> T): T {
+    private suspend fun <T> withIdentityLock(target: CouiAccount?, operation: suspend (Identity) -> T): T {
         // 用户确认绑定锁前会话，等待期间切号不能改用新会话执行。
-        val identity = capture()
+        val identity = capture(target)
         return singleRun.withLock {
             check(identity)
             operation(identity)
         }
     }
 
-    private suspend fun capture(): Identity {
+    private suspend fun capture(target: CouiAccount? = null): Identity {
         val state = repository.state.value
         check(!state.demo) { app.getString(R.string.coui_demo_readonly) }
-        val account = state.account ?: throw IllegalStateException(app.getString(R.string.cat_task_none))
-        val native = withContext(Dispatchers.IO) { NativeStore.snapshot(app) }
+        val current = state.account
+        val account = if (target == null) {
+            current ?: throw IllegalStateException(app.getString(R.string.cat_task_none))
+        } else {
+            state.accounts.firstOrNull { CouiAccountNamePolicy.sameIdentity(it, target) }
+                ?: throw IllegalStateException(app.getString(R.string.cat_task_stale))
+        }
+        // 只有目标就是全局当前账号时才把原生会话当护栏并参与会话代次；其它账号按账号条目核对。
+        val native = if (CouiAccountNamePolicy.sameIdentity(account, current)) {
+            withContext(Dispatchers.IO) { NativeStore.snapshot(app) }
+        } else null
         val identity = Identity(account, native, state.accountEpoch)
         check(identity)
         return identity
@@ -160,10 +174,23 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
     private suspend fun check(identity: Identity) {
         currentCoroutineContext().ensureActive()
         val state = repository.state.value
+        // 账号被删除或换 token／UID 都等于换了身份；只是改了备注名则继续。
+        if (state.demo || !listed(identity.account)) throw IllegalStateException(app.getString(R.string.cat_task_stale))
+        val native = identity.native ?: return
         val account = state.account
-        val valid = !state.demo && state.accountEpoch == identity.epoch && account?.id == identity.account.id && account.token == identity.account.token && account.userid == identity.account.userid &&
-            withContext(Dispatchers.IO) { NativeStore.sameAccount(app, identity.native) }
-        if (!valid) throw IllegalStateException(app.getString(R.string.cat_task_stale))
+        val bound = state.accountEpoch == identity.epoch && account?.id == identity.account.id &&
+            account.token == identity.account.token && account.userid == identity.account.userid &&
+            withContext(Dispatchers.IO) { NativeStore.sameAccount(app, native) }
+        if (!bound) throw IllegalStateException(app.getString(R.string.cat_task_stale))
+    }
+
+    private fun listed(account: CouiAccount): Boolean =
+        repository.state.value.accounts.any { CouiAccountNamePolicy.sameIdentity(it, account) }
+
+    /** 本地记账写回前的身份核对：绑定当前账号时比对原生会话，其它账号比对账号条目。 */
+    private fun nativeMatches(identity: Identity): Boolean {
+        val native = identity.native
+        return if (native != null) NativeStore.sameAccount(app, native) else listed(identity.account)
     }
 
     private suspend fun call(identity: Identity, operation: (ApiClient) -> ApiClient.Result): ApiClient.Result {
@@ -200,7 +227,7 @@ internal class CouiTaskService(context: Context, private val repository: CouiRep
         // 手动一键完成与后台自动任务并发时两边都能读到「今天还没发」，于是重复发帖）。
         val gate = withContext(Dispatchers.IO) {
             synchronized(NativeStore.LOCK) {
-                if (!NativeStore.sameAccount(app, identity.native)) return@synchronized 2
+                if (!nativeMatches(identity)) return@synchronized 2
                 val already = NativeStore.autoPostedOn(app, identity.account.id, today) ||
                     app.getSharedPreferences("coui_manual_tasks", Context.MODE_PRIVATE)
                         .getString(identity.account.id, "") == today

@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,22 +23,32 @@ import java.time.LocalDate
  *   1024 = 分享内容（广场最新帖 → article/share/{id} + integral/adjustByShare）
  * 不在这张表里的都是被动任务，页面不给「完成」按钮，这里也不假装完成。
  *
- * 与 CouiTaskService 的差别只有一个：每一步改用 CouiRepository.call，让仓库层的
- * 账号帧／ticket 校验负责「换账号后丢弃迟到响应」，不自己再建 ApiClient。
+ * 与 CouiTaskService 的差别：目标是全局当前账号时每一步改走 CouiRepository.call，借仓库层的
+ * 账号帧／ticket 校验负责「换账号后丢弃迟到响应」；目标是签到/任务页里浏览的其它账号时，
+ * 没有可借的会话帧，直接带该账号自己的 token 调同一批接口，并在调用前后核对账号条目。
  */
 internal class CouiTaskSingleRunner(context: Context, private val repository: CouiRepository) {
     private val app = context.applicationContext
 
     /** 把「账号已切换 / 登录态失效」这两种可解释的失败单独拿出来，界面按资源键落日志。 */
     private class Halt(val note: Int) : Exception()
-    private class Identity(val id: String, val token: String, val userid: String, val epoch: Long)
+    /** bound = 目标任务就是全局当前账号；只有它才需要会话代次，其它账号按账号条目核对。 */
+    private class Identity(val id: String, val token: String, val userid: String, val epoch: Long, val bound: Boolean)
 
     /** 返回本次执行的文案键（R.string.*），界面按时间倒序写进任务日志。 */
-    suspend fun complete(code: String, content: String): List<Int> {
+    suspend fun complete(code: String, content: String, target: CouiAccount? = null): List<Int> {
         // 排队等同一把锁之前捕获账号，避免等待期间切号后改用新账号发送。
         val state = repository.state.value
-        val account = state.account ?: return listOf(R.string.cat_task_none)
-        return complete(Identity(account.id, account.token, account.userid, state.accountEpoch), code, content)
+        val current = state.account
+        val account = if (target == null) {
+            current ?: return listOf(R.string.cat_task_none)
+        } else {
+            // 签到/任务页只把本页查看的账号当目标；账号被删除或换了 token 就不发请求。
+            state.accounts.firstOrNull { CouiAccountNamePolicy.sameIdentity(it, target) }
+                ?: return listOf(R.string.cat_task_stale)
+        }
+        val bound = CouiAccountNamePolicy.sameIdentity(account, current)
+        return complete(Identity(account.id, account.token, account.userid, state.accountEpoch, bound), code, content)
     }
 
     private suspend fun complete(account: Identity, code: String, content: String): List<Int> = CouiTaskService.singleRun.withLock {
@@ -70,6 +81,13 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
         body: JSONObject? = null,
     ): CouiReply {
         checkCurrent(account)
+        // 目标不是全局当前账号时，仓库的会话帧属于当前账号，不能借用；改用该账号自己的 token 直发。
+        if (!account.bound) {
+            val direct = directCall(account, id, values, body)
+            checkCurrent(account)
+            if (direct.auth) throw Halt(R.string.cat_task_auth)
+            return direct
+        }
         // 仓库进入临界区后再次判断，关闭「检查完成后、账号帧捕获前」的切号窗口。
         val reply = repository.call(id, values, body, isCurrent = { isCurrent(account) })
         checkCurrent(account)
@@ -81,8 +99,44 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
 
     private fun isCurrent(account: Identity): Boolean {
         val state = repository.state.value
+        if (state.demo || !listed(account)) return false
+        if (!account.bound) return true
         val now = state.account
-        return !state.demo && state.accountEpoch == account.epoch && now?.id == account.id && now.token == account.token && now.userid == account.userid
+        return state.accountEpoch == account.epoch && now?.id == account.id && now.token == account.token && now.userid == account.userid
+    }
+
+    /** 账号必须还在列表里，且 id/token/UID 都没被替换（只改备注名不算换身份）。 */
+    private fun listed(account: Identity): Boolean =
+        repository.state.value.accounts.any { it.id == account.id && it.token == account.token && it.userid == account.userid }
+
+    /** 本地记账写回前：绑定当前账号时比对原生会话，本页浏览的其它账号比对账号条目。 */
+    private fun sameAccountEvidence(account: Identity, native: NativeStore.Session): Boolean =
+        if (account.bound) NativeStore.sameAccount(app, native) else listed(account)
+
+    /**
+     * 本页选中的不是当前账号时没有仓库会话帧可借：只带该账号自己的 token 调同一批接口，
+     * 调用前后仍核对账号条目，不能把结果写进别的账号。
+     */
+    private suspend fun directCall(
+        account: Identity,
+        id: String,
+        values: Map<String, String>,
+        body: JSONObject?,
+    ): CouiReply = runInterruptible(Dispatchers.IO) {
+        val api = ApiClient(account.token)
+        val result = when (id) {
+            "post_square" -> api.postSquare()
+            "post_like" -> api.like(values["postId"] ?: body?.optString("postId").orEmpty())
+            "post_share" -> api.share(values["postId"].orEmpty())
+            "adjust_by_share" -> api.adjustShare()
+            "post_mine" -> api.postMine(account.userid)
+            "post_publish" -> api.publish(body?.optString("postcontent").orEmpty())
+            "post_delete" -> api.deletePost(values["postId"].orEmpty())
+            "integral_tasks" -> api.integralTasks(account.userid)
+            else -> ApiClient.Result().apply { ok = false; code = "UNKNOWN_ENDPOINT" }
+        }
+        CouiReply(ok = result.ok, code = result.code, message = result.message, data = result.data,
+            http = result.http, auth = result.auth)
     }
 
     private suspend fun checkCurrent(account: Identity) {
@@ -136,7 +190,7 @@ internal class CouiTaskSingleRunner(context: Context, private val repository: Co
         checkCurrent(account)
         val gate = withContext(Dispatchers.IO) {
             synchronized(NativeStore.LOCK) {
-                if (!isCurrent(account) || !NativeStore.sameAccount(app, native)) return@synchronized 2
+                if (!isCurrent(account) || !sameAccountEvidence(account, native)) return@synchronized 2
                 val already = NativeStore.autoPostedOn(app, account.id, today) ||
                     app.getSharedPreferences("coui_manual_tasks", Context.MODE_PRIVATE)
                         .getString(account.id, "") == today

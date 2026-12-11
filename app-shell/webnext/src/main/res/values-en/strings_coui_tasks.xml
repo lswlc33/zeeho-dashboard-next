@@ -28,6 +28,6 @@
     <string name="cat_task_log_empty">No log entries yet</string>
     <string name="cat_task_log_clear">Clear this account\'s log</string>
     <string name="cat_task_log_read">Sign-in and task status loaded</string>
-    <string name="cat_task_log_switch">Switched to this account</string>
-    <string name="cat_task_switch_failed">Could not switch account: %1$s</string>
+    <string name="cat_task_log_switch">Now showing tasks for this account</string>
+    <string name="cat_task_scope_hint">Switching here only changes this page; the current account and vehicle stay unchanged.</string>
 </resources>

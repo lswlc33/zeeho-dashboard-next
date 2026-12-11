@@ -59,10 +59,14 @@ object TaskProbe {
     var task = "1026"
     var done = false
     var authEndpoint = ""
+    var days = 3
+    var prizeDate = ""
+    val prizeWrites = mutableListOf<String>()
     val writes = setOf("signin", "post_like", "post_share", "adjust_by_share", "post_publish", "post_delete", "supplement_prize")
     fun reset(): CouiRepository {
         calls.clear(); nativeAccount = a; nativeEpoch = 0; beforeSnapshot = null; postDateWrites = 0
         signed = false; done = false; task = "1026"; authEndpoint = ""; beforePrizeOn = null
+        days = 3; prizeDate = ""; prizeWrites.clear()
         return CouiRepository(CouiState(a))
     }
     fun moveAccount(repository: CouiRepository, account: CouiAccount) = synchronized(NativeStore.LOCK) {
@@ -78,11 +82,12 @@ object TaskProbe {
         if (id == "post_like" || id == "adjust_by_share") done = true
         return ApiClient.Result().apply {
             data = when (id) {
-                "signin_count" -> JSONObject().put("signStatus", if (signed) 1 else 0).put("count", 3)
+                "signin_count" -> JSONObject().put("signStatus", if (signed) 1 else 0).put("count", days)
                 "integral_tasks" -> JSONObject().put("ps0003_01_002_VOList", JSONArray().put(
                     JSONObject().put("code", task).put("completeFlag", if (done) "0" else "1")))
                 "integral_total" -> JSONObject().put("integralTotal", 42)
                 "post_square" -> JSONObject().put("postId", "synthetic-post")
+                "signin_info" -> JSONObject().put("signPrizeDate", prizeDate)
                 else -> JSONObject()
             }
         }
@@ -135,8 +140,8 @@ object NativeStore {
     fun autoPostedOn(context: Context, id: String, day: String) = false
     fun setAutoPostDate(context: Context, id: String, day: String) { TaskProbe.postDateWrites++ }
     fun prizeOn(context: Context, id: String, day: String): Boolean { TaskProbe.beforePrizeOn?.invoke(); return false }
-    fun setPrize(context: Context, id: String, name: String, integral: Int, type: String, day: String) {}
-    fun setPrizeClaimed(context: Context, id: String, day: String) {}
+    fun setPrize(context: Context, id: String, name: String, integral: Int, type: String, day: String) { TaskProbe.prizeWrites += id }
+    fun setPrizeClaimed(context: Context, id: String, day: String) { TaskProbe.prizeWrites += id }
 }
 object SocialPosts {
     const val LOOKUP_ATTEMPTS = 1
@@ -175,13 +180,15 @@ internal class TaskPublicationService {
         CouiTaskService.Snapshot(CouiReply(), CouiReply(), CouiReply()), "synthetic-prize")
     val calls = mutableListOf<String>()
     var failPrize = false
-    suspend fun runDaily(content: String): CouiTaskService.Outcome { calls += "quick"; return outcome }
-    suspend fun claimPrize(): CouiTaskService.Outcome {
+    suspend fun runDaily(content: String, target: CouiAccount? = null): CouiTaskService.Outcome {
+        calls += "quick"; return outcome
+    }
+    suspend fun claimPrize(target: CouiAccount? = null): CouiTaskService.Outcome {
         calls += "prize"
         if (failPrize) error("synthetic-prize-failure")
         return outcome
     }
-    suspend fun read(): CouiTaskService.Snapshot { calls += "read"; return outcome.snapshot }
+    suspend fun read(target: CouiAccount? = null): CouiTaskService.Snapshot { calls += "read"; return outcome.snapshot }
 }
 class TaskNoticeProbe {
     val shown = mutableListOf<String>()
@@ -510,6 +517,57 @@ fun main() = runBlocking {
                 "同凭据档案补全不推进 epoch，也不能锁死页面")
             expect(!actualTasksUiCurrent(repo, TaskProbe.b, captured.accountEpoch), "元数据兼容不能放宽其他账号")
         }
+    }
+    // 签到/任务页内的账号胶囊只作用于本页：读写都用目标账号自己的凭据，且不推进全局账号。
+    identityCase("page-local target read and sign-in keep the global account") {
+        val repo = TaskProbe.reset()
+        repo.state.value = CouiState(TaskProbe.a, accounts = listOf(TaskProbe.a, TaskProbe.b))
+        val service = CouiTaskService(context, repo)
+        val read = service.read(TaskProbe.b)
+        expect(read.signin.ok && TaskProbe.sent() == listOf("signin_count", "integral_tasks", "integral_total"),
+            "目标账号读数走同一条接口链；actual=" + TaskProbe.sent())
+        expect(TaskProbe.calls.all { it.first == TaskProbe.b.token }, "读取其它账号必须带该账号自己的 token")
+        TaskProbe.calls.clear()
+        service.signIn(TaskProbe.b)
+        expect(TaskProbe.sentWrites() == listOf("signin") && TaskProbe.calls.all { it.first == TaskProbe.b.token },
+            "签到只能落到本页选中的账号；actual=" + TaskProbe.calls)
+        expect(repo.state.value.account == TaskProbe.a && repo.state.value.currentAccountId == TaskProbe.a.id,
+            "页面内切换查看目标不得改变全局当前账号")
+    }
+    identityCase("page-local target removed or credential swapped aborts before requests") {
+        val repo = TaskProbe.reset()
+        repo.state.value = CouiState(TaskProbe.a, accounts = listOf(TaskProbe.a))
+        expect(runCatching { CouiTaskService(context, repo).read(TaskProbe.b) }.isFailure && TaskProbe.calls.isEmpty(),
+            "已移除账号不能继续发请求")
+        expect(CouiTaskSingleRunner(context, repo).complete("1026", "", TaskProbe.b) == listOf(R.string.cat_task_stale) &&
+            TaskProbe.calls.isEmpty(), "单条任务同样先核对账号条目")
+        repo.state.value = repo.state.value.copy(accounts = listOf(TaskProbe.a, TaskProbe.b.copy(token = "synthetic-token-b2")))
+        expect(runCatching { CouiTaskService(context, repo).signIn(TaskProbe.b) }.isFailure && TaskProbe.calls.isEmpty(),
+            "换 token 等于换身份，旧目标不得发送")
+        expect(CouiTaskSingleRunner(context, repo).complete("1026", "", TaskProbe.b) == listOf(R.string.cat_task_stale),
+            "换 token 后单条任务必须中止")
+    }
+    identityCase("page-local single task uses the target token and verifies it") {
+        val repo = TaskProbe.reset()
+        repo.state.value = CouiState(TaskProbe.a, accounts = listOf(TaskProbe.a, TaskProbe.b))
+        val result = CouiTaskSingleRunner(context, repo).complete("1026", "", TaskProbe.b)
+        expect(result == listOf(R.string.cat_task_like_ok, R.string.cat_task_verified),
+            "本页其它账号的单条任务仍按任务表复核；actual=" + result)
+        expect(TaskProbe.sentWrites() == listOf("post_like") && TaskProbe.calls.all { it.first == TaskProbe.b.token },
+            "单条任务必须用目标账号的凭证；actual=" + TaskProbe.calls)
+        expect(repo.state.value.currentAccountId == TaskProbe.a.id, "单条任务不得切换全局账号")
+    }
+    identityCase("page-local prize claim writes only the target account ledger") {
+        val repo = TaskProbe.reset()
+        repo.state.value = CouiState(TaskProbe.a, accounts = listOf(TaskProbe.a, TaskProbe.b))
+        TaskProbe.signed = true
+        TaskProbe.days = 30
+        TaskProbe.prizeDate = LocalDate.now().toString()
+        val outcome = CouiTaskService(context, repo).claimPrize(TaskProbe.b)
+        expect(outcome.prizeMessage != null, "满足三闸门时必须真实领取并回报文案")
+        expect(TaskProbe.prizeWrites == listOf(TaskProbe.b.id), "本机奖品记账只能写目标账号的槽；actual=" + TaskProbe.prizeWrites)
+        expect(TaskProbe.calls.all { it.first == TaskProbe.b.token }, "领取盲盒必须用目标账号的 token")
+        expect(repo.state.value.currentAccountId == TaskProbe.a.id, "领取盲盒不得切换全局账号")
     }
     expect(identityFailures.isEmpty(), "账号会话边界失败："+identityFailures.joinToString(" | "))
     println("PASS: $checks 项原生产执行链断言（合成数据；无设备或真实账号请求）")

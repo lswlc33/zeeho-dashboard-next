@@ -75,6 +75,10 @@ import java.util.Locale
  *   本页按用户要求显式分组，并把已完成的组整体靠后、置灰；任务码分类仍用原版 ACTION 表。
  *   原版隐藏的三项（推荐注册 1012 / 优质图文 1017 / 注册 1001）这里同样不渲染。
  *
+ * 页面账号范围（2026-12 用户口径）：顶部账号胶囊只切换**本页**的查看与操作目标，
+ *   不切换全局当前账号／当前车辆，因为本页用途是逐个账号核对签到与任务，而不是换账户。
+ *   其余页面（首页、爱车、我的）的账号切换仍然走 repository.selectAccount。
+ *
  * 任务日志：只记本次会话（按账号分开）里真正发生过的刷新与执行结果，结构对齐原版
  *   log(msg, kind) → {t: HH:mm:ss, msg, kind}，条目上限同为 300；不伪造云端日志。
  *   展示按时间倒序（原版 paintLog 是正序，这里按用户要求倒序）。
@@ -83,7 +87,12 @@ import java.util.Locale
 fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modifier = Modifier, onOpen: (String) -> Unit = {}) {
     val context = LocalContext.current
     val state by repository.state.collectAsState()
-    val account = state.account
+    // 本页的「查看目标」只影响这一页：账号胶囊改 viewingId，不调用 repository.selectAccount，
+    // 所以全局当前账号、车辆路由、其它页面和后台同步都保持不变。默认跟随全局当前账号。
+    var viewingId by remember { mutableStateOf("") }
+    val account = remember(viewingId, state.accounts, state.account) {
+        state.accounts.firstOrNull { it.id == viewingId } ?: state.account
+    }
     val accountEpoch = state.accountEpoch
     val identity = remember(account?.id, account?.token, account?.userid, accountEpoch) { account }
     val service = remember(repository) { CouiTaskService(context, repository) }
@@ -99,7 +108,6 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
     var reading by remember(identity, accountEpoch) { mutableStateOf(false) }
     var running by remember(identity, accountEpoch) { mutableStateOf(false) }
     var runningCode by remember(identity, accountEpoch) { mutableStateOf("") }
-    var switching by remember { mutableStateOf(false) }
     var refresh by remember(identity, accountEpoch) { mutableIntStateOf(0) }
     var confirmSign by remember(identity, accountEpoch) { mutableStateOf(false) }
     var confirmQuick by remember(identity, accountEpoch) { mutableStateOf(false) }
@@ -115,8 +123,10 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         }
     }
 
-    fun isCurrent(): Boolean = repository.state.value.let { !it.demo && CouiAccountNamePolicy.sameIdentity(it.account, identity) && it.accountEpoch == accountEpoch }
-    val busy = reading || running || runningCode.isNotEmpty() || switching
+    // 结果只认「仍在账号列表里的同一目标」：目标正好是全局当前账号时再绑定当前会话代次，
+    // 只是本页浏览的其它账号没有会话代次，改比账号条目（id/token/uid）。
+    fun isCurrent(): Boolean = repository.state.value.let { live -> identity != null && !live.demo && CouiAccountNamePolicy.sameIdentity(live.accounts.firstOrNull { it.id == identity.id }, identity) && (!CouiAccountNamePolicy.sameIdentity(live.account, identity) || live.accountEpoch == accountEpoch) }
+    val busy = reading || running || runningCode.isNotEmpty()
 
     fun append(key: String?, ids: List<Int>) {
         if (key == null) return
@@ -133,7 +143,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         if (state.demo || identity == null || reading || running || runningCode.isNotEmpty()) return@LaunchedEffect
         reading = true
         try {
-            val read = service.read()
+            val read = service.read(identity)
             if (isCurrent()) {
                 snapshot = read
                 claimedToday = withContext(Dispatchers.IO) {
@@ -168,7 +178,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         runner = scope.launch {
             try {
                 // 只签到与回读，不执行发帖、点赞、分享或盲盒领取。
-                val outcome = service.signIn()
+                val outcome = service.signIn(identity)
                 if (!isCurrent()) return@launch
                 snapshot = outcome.snapshot
                 append(identity.id, outcome.notes)
@@ -191,7 +201,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         runner = scope.launch {
             try {
                 // 一键完成 = 签到 + 未完成主动任务 + 收尾复核 + 符合资格时领取盲盒。
-                val outcome = service.runDaily(actualContent)
+                val outcome = service.runDaily(actualContent, identity)
                 if (!isCurrent()) return@launch
                 snapshot = outcome.snapshot
                 claimedToday = withContext(Dispatchers.IO) {
@@ -222,7 +232,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         runningCode = "prize"
         runner = scope.launch {
             try {
-                val outcome = service.claimPrize()
+                val outcome = service.claimPrize(identity)
                 if (!isCurrent()) return@launch
                 snapshot = outcome.snapshot
                 claimedToday = withContext(Dispatchers.IO) {
@@ -255,12 +265,12 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         val actualContent = content
         runner = scope.launch {
             try {
-                val notes = single.complete(code, actualContent)
+                val notes = single.complete(code, actualContent, identity)
                 if (!isCurrent()) return@launch
                 append(identity.id, notes)
                 // 复核读数失败只影响展示，不把本轮结果改写成失败。
                 val read = try {
-                    service.read()
+                    service.read(identity)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -293,7 +303,7 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         actions = {
             // 用户要求：设置与通知从页面正文挪到顶栏右上角的小图标。
             // 允许只读刷新期间打开设置；写操作执行中仍禁止离页按钮。
-            val canOpenSettings = !running && runningCode.isEmpty() && !switching
+            val canOpenSettings = !running && runningCode.isEmpty()
             IconButton(onClick = { onOpen("automation") }, enabled = canOpenSettings) {
                 Icon(COUIIcons.Settings, stringResource(R.string.me_bg_tasks))
             }
@@ -333,36 +343,26 @@ fun CouiTasksPage(repository: CouiRepository, onBack: () -> Unit, modifier: Modi
         },
     ) {
         if (accounts.size >= 1) item(key = "accounts") {
-            // 与首页一致：分离模式切账号时跟随车辆，聚合模式保留当前车辆。
+            // 这里的胶囊只切换本页的查看与操作目标，不调用 repository.selectAccount：
+            // 全局当前账号、当前车辆、其它页面与后台同步都保持原样。
             ChipTabRow(
                 tabs = labels,
-                selectedTabIndex = accounts.indexOfFirst { it.id == state.currentAccountId }.coerceAtLeast(0),
+                selectedTabIndex = accounts.indexOfFirst { it.id == account?.id }.coerceAtLeast(0),
                 onTabSelected = { index ->
                     val target = accounts.getOrNull(index) ?: return@ChipTabRow
-                    if (busy || target.id == state.currentAccountId) return@ChipTabRow
-                    switching = true
-                    scope.launch {
-                        try {
-                            repository.selectAccount(
-                                target.id,
-                                followVehicle = context.getSharedPreferences("coui_ui", 0)
-                                    .getString("acc_mode", "separate") != "aggregate",
-                            )
-                            // 日志按目标账号记，不能用切号前的 identity（那是旧账号）。
-                            if (repository.state.value.account?.id == target.id) {
-                                append(target.id, listOf(R.string.cat_task_log_switch))
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (failure: Exception) {
-                            snackbar.showSnackbar(context.getString(R.string.cat_task_switch_failed, failure.message.orEmpty()))
-                        } finally {
-                            switching = false
-                        }
-                    }
+                    if (busy || target.id == account?.id) return@ChipTabRow
+                    viewingId = target.id
+                    // 日志本来就按账号分开记，这一条写在目标账号自己的日志里。
+                    append(target.id, listOf(R.string.cat_task_log_switch))
                 },
                 enabled = !busy,
-                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            Text(
+                stringResource(R.string.cat_task_scope_hint),
+                style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelTertiary,
+                modifier = Modifier.padding(horizontal = 16.dp).padding(top = 6.dp).padding(bottom = 12.dp),
             )
         }
 

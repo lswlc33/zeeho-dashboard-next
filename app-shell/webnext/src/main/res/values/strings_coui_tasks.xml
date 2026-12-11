@@ -27,6 +27,6 @@
     <string name="cat_task_log_empty">还没有日志</string>
     <string name="cat_task_log_clear">清空本账号日志</string>
     <string name="cat_task_log_read">已读取签到与任务状态</string>
-    <string name="cat_task_log_switch">已切换到该账号</string>
-    <string name="cat_task_switch_failed">切换账号失败：%1$s</string>
+    <string name="cat_task_log_switch">已切换到该账号视图</string>
+    <string name="cat_task_scope_hint">以上只切换本页的查看与操作目标，不会改变应用当前账号与车辆</string>
 </resources>

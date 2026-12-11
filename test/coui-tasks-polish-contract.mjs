@@ -44,9 +44,19 @@ if (currentLine) {
   for (const line of keyed) assert.ok(line.includes('remember(identity, accountEpoch)'), 'Missing epoch state key: ' + line.trim());
   assert.ok(!page.includes('repository.state.value.account == identity') && !page.includes('repository.state.value.account != identity'), 'Every async result/confirmation gate must include the epoch predicate');
 }
+// 账号胶囊只切换本页查看目标：不得调用全局切换，且读写都把目标账号显式传下去。
+const chip = page.slice(page.indexOf('item(key = "accounts")'), page.indexOf('val signData ='));
+assert.ok(!page.includes('repository.selectAccount('), '任务页账号胶囊不得切换全局账号');
+assert.ok(!chip.includes('selectAccount('), '账号胶囊不得复用首页的全局切号');
+assert.match(page, /var viewingId by remember \{ mutableStateOf\(""\) \}/, '缺少本页查看目标状态');
+assert.match(chip, /viewingId = target\.id/, '账号胶囊必须只改本页查看目标');
+assert.match(page, /service\.read\(identity\)/);
+assert.match(page, /service\.runDaily\(actualContent, identity\)/);
+assert.match(page, /service\.claimPrize\(identity\)/);
+assert.match(page, /single\.complete\(code, actualContent, identity\)/);
 
 const sign = page.slice(page.indexOf('    fun runSignIn()'), page.indexOf('    fun runQuick()'));
-assert.match(sign, /service\.signIn\(\)/);
+assert.match(sign, /service\.signIn\(identity\)/);
 assert.doesNotMatch(sign, /runDaily|single\.complete|claimPrize/);
 assert.match(sign, /runner\?\.isActive == true/);
 assert.match(sign, /repository\.state\.value\.demo/);
