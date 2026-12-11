@@ -120,19 +120,19 @@ fun HomeDashboardHero(
         onPrimaryMetricClick = actions.onPrimaryMetric, stageHeight = stageHeight,
         readoutHeight = layout.readoutHeight.dp, contentGap = layout.contentGap.dp, surface = surface) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(stageHeight).clipToBounds()) {
-            // Readings and tires never participate in artwork measurement. Both tires overlay its wheel area.
-            val compactTires = maxWidth < 300.dp
+            // Each compact tire capsule is centered over its wheel; tire telemetry never changes stage height.
             BoxWithConstraints(Modifier.align(Alignment.Center).height(stageHeight)
                 .fillMaxWidth(HomeDashboardLayout.artWidthFraction(maxWidth.value, fontScale)),
                 contentAlignment = Alignment.Center) {
                 heroArt()
-                val tireWidth = (maxWidth / 2 - 4.dp).coerceAtLeast(0.dp)
-                model.frontTire?.let { HomeDashboardTireBubble(it,
-                    Modifier.align(Alignment.BottomStart).widthIn(max = tireWidth)
-                        .offset(y = -(stageHeight * 0.38f)), actions.onTire, tireBackground, compactTires) }
-                model.rearTire?.let { HomeDashboardTireBubble(it,
-                    Modifier.align(Alignment.BottomEnd).widthIn(max = tireWidth)
-                        .offset(y = -(stageHeight * 0.38f)), actions.onTire, tireBackground, compactTires) }
+                val tireAnchorFraction = 0.38f
+                val tireLift = stageHeight * 0.23f
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(tireAnchorFraction).offset(y = -tireLift), contentAlignment = Alignment.Center) {
+                    model.frontTire?.let { HomeDashboardTireBubble(it, Modifier, actions.onTire, tireBackground, compact = true) }
+                }
+                Box(Modifier.align(Alignment.BottomEnd).fillMaxWidth(tireAnchorFraction).offset(y = -tireLift), contentAlignment = Alignment.Center) {
+                    model.rearTire?.let { HomeDashboardTireBubble(it, Modifier, actions.onTire, tireBackground, compact = true) }
+                }
             }
         }
     }
@@ -290,14 +290,13 @@ fun HomeDashboardTireBubble(reading: HomeTireReading, modifier: Modifier = Modif
         .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
         .padding(horizontal = if (compact) 4.dp else 9.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
             Text(homeDashboardNumber(reading.pressure, fixedOneDecimal = true),
-                style = if (compact) COUITheme.textStyles.bodyS else COUITheme.textStyles.bodyM,
-                color = if (reading.warning) colors.error else colors.primary, maxLines = 1)
-            Text("bar", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, maxLines = 1)
-            if (!compact) reading.temperature?.let { Text(homeDashboardNumber(it, 0) + "°", style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary, maxLines = 1) }
+                style = if (compact) COUITheme.textStyles.bodyXS else COUITheme.textStyles.bodyM,
+                color = if (reading.warning) colors.error else colors.primary, maxLines = 1, softWrap = false)
+            Text("bar", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, maxLines = 1, softWrap = false)
+            reading.temperature?.let { Text(homeDashboardNumber(it, 0) + "°", style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary, maxLines = 1, softWrap = false) }
         }
-        if (compact) reading.temperature?.let { Text(homeDashboardNumber(it, 0) + "°", style = COUITheme.textStyles.bodyXS, color = colors.labelTertiary, maxLines = 1) }
     }
 }
 

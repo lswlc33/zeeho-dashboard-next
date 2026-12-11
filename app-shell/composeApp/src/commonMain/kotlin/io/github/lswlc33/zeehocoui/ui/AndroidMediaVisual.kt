@@ -3,12 +3,14 @@ package io.github.lswlc33.zeehocoui.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.*
@@ -111,8 +113,9 @@ internal fun AndroidMediaWallpaperPage(state:AppState,onBack:()->Unit,onOpen:(St
 
 /** All wallpaper tiles reserve the same bounds before image loading and for long metadata. */
 internal object AndroidMediaWallpaperGridDefaults {
-    val TileHeight=180.dp
-    val PreviewHeight=80.dp
+    val TileHeight=136.dp
+    val PreviewHeight=72.dp
+    val FooterHeight=TileHeight-PreviewHeight
 }
 
 @Composable
@@ -122,22 +125,22 @@ internal fun AndroidMediaWallpaperGridTile(
     title:String,
     onClick:()->Unit,
     modifier:Modifier=Modifier,
-    previewAspectRatio:Float=16f/9f,
     enabled:Boolean=true,
     metadata:@Composable ColumnScope.()->Unit,
 ) {
     Card(modifier=modifier.height(AndroidMediaWallpaperGridDefaults.TileHeight),insideMargin=PaddingValues(0.dp),onClick=onClick.takeIf { enabled }) {
         Column(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val previewHeight=minOf(maxWidth/previewAspectRatio,AndroidMediaWallpaperGridDefaults.PreviewHeight)
+                val previewHeight=AndroidMediaWallpaperGridDefaults.PreviewHeight
                 Box(Modifier.fillMaxWidth().height(previewHeight)
                     .clip(RoundedCornerShape(topStart=CardDefaults.CornerRadius,topEnd=CardDefaults.CornerRadius))) {
                     AndroidMediaRemoteImage(session,url,title,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                 }
             }
-            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp)) {
-                Text(title.ifBlank { stringResource(Res.string.media_cw_unnamed) },modifier=Modifier.fillMaxWidth().height(36.dp),style=COUITheme.textStyles.bodyS,maxLines=2,overflow=TextOverflow.Ellipsis)
-                metadata()
+            Column(Modifier.fillMaxWidth().height(AndroidMediaWallpaperGridDefaults.FooterHeight).padding(horizontal=8.dp,vertical=4.dp),
+                verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
+                Text(title.ifBlank { stringResource(Res.string.media_cw_unnamed) },modifier=Modifier.fillMaxWidth().height(20.dp),style=COUITheme.textStyles.bodyS,maxLines=1,softWrap=false,overflow=TextOverflow.Ellipsis)
+                Column(Modifier.fillMaxWidth().heightIn(max=30.dp),verticalArrangement=Arrangement.Center) { metadata() }
             }
         }
     }

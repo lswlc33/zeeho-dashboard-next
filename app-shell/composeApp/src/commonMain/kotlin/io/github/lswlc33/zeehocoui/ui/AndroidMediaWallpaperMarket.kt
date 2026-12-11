@@ -54,9 +54,9 @@ internal fun androidMediaMarketCount(row:JsonObject,key:String):String {
 }
 
 @Composable
-private fun AndroidMediaMarketCount(row:JsonObject,key:String,label:StringResource,icon:ImageVector) {
+private fun AndroidMediaMarketCount(row:JsonObject,key:String,label:StringResource,icon:ImageVector,modifier:Modifier=Modifier) {
     val count=androidMediaMarketCount(row,key);val description=stringResource(label,count)
-    Row(Modifier.fillMaxWidth().semantics(mergeDescendants=true) { contentDescription=description },verticalAlignment=Alignment.CenterVertically) {
+    Row(modifier.semantics(mergeDescendants=true) { contentDescription=description },verticalAlignment=Alignment.CenterVertically) {
         Icon(icon,null,Modifier.size(12.dp),tint=COUITheme.colorScheme.labelTertiary)
         Text(count,Modifier.padding(start=4.dp),style=COUITheme.textStyles.bodyXS,maxLines=1,softWrap=false,overflow=TextOverflow.Clip)
     }
@@ -64,9 +64,9 @@ private fun AndroidMediaMarketCount(row:JsonObject,key:String,label:StringResour
 
 @Composable
 private fun AndroidMediaMarketCounts(row:JsonObject) {
-    Column(Modifier.fillMaxWidth().height(34.dp),verticalArrangement=Arrangement.spacedBy(1.dp)) {
-        AndroidMediaMarketCount(row,"favorites_count",Res.string.media_mk_stat_favorites,COUIIcons.Favorites)
-        AndroidMediaMarketCount(row,"dislikes_count",Res.string.media_mk_stat_dislikes,COUIIcons.Close)
+    Row(Modifier.fillMaxWidth().height(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        AndroidMediaMarketCount(row,"favorites_count",Res.string.media_mk_stat_favorites,COUIIcons.Favorites,Modifier.weight(1f))
+        AndroidMediaMarketCount(row,"dislikes_count",Res.string.media_mk_stat_dislikes,COUIIcons.Close,Modifier.weight(1f))
     }
 }
 
@@ -100,7 +100,7 @@ private fun AndroidMediaWallpaperMarketContent(session:AndroidMediaSession,state
                             selected=marketRoot(cloud.json("/wallpapers/"+id,marketToken=token))
                             comments=androidMediaRows(cloud.json("/wallpapers/"+id+"/comments",marketToken=token))
                             session.requireCurrent()
-                        } },modifier=Modifier.weight(1f),previewAspectRatio=1024f/600f,enabled=!session.busy) {
+                        } },modifier=Modifier.weight(1f),enabled=!session.busy) {
                             AndroidMediaMarketCounts(row)
                         } }
                     repeat(3-group.size) { Spacer(Modifier.weight(1f)) }

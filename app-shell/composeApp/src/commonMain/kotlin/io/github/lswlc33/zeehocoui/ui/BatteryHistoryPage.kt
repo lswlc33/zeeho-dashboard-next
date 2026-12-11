@@ -232,7 +232,7 @@ internal fun BatteryStat(label: String, value: String, unit: String = "", modifi
             if (tooltip != null && value.isNotBlank() && value != "—") {
                 val info = rememberTooltipState()
                 val scope = rememberCoroutineScope()
-                TooltipBox(state = info, tooltip = { Tooltip(text = tooltip, mode = TooltipMode.Info) }, enableUserInput = false) {
+                TooltipBox(state = info, tooltip = { Tooltip(text = tooltip, mode = TooltipMode.Info) }, dismissOnTouchOutside = true, enableUserInput = false) {
                     Icon(COUIIcons.Info, tooltip, Modifier.size(16.dp).clickable { scope.launch { info.show() } },
                         tint = COUITheme.colorScheme.labelTertiary)
                 }

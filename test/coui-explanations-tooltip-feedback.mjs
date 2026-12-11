@@ -6,8 +6,12 @@ import test from 'node:test';
 const ui = '../app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/';
 const resource = '../app-shell/composeApp/src/commonMain/composeResources/';
 const read = file => readFile(new URL(file, import.meta.url), 'utf8').then(text => text.replaceAll('\r\n', '\n'));
-const [helper, vehicle, range, telemetry, en, zh] = await Promise.all([
+const [helper, vehicle, range, telemetry, batteryHistory, missingValue, background, widget, en, zh] = await Promise.all([
   ...['CouiInfoTooltip.kt', 'VehicleSettingsPage.kt', 'BatteryChargeRangeSettings.kt', 'AndroidRideTelemetry.kt'].map(file => read(ui + file)),
+  read(ui + 'BatteryHistoryPage.kt'),
+  read(ui + 'MissingValueTooltip.kt'),
+  read(ui + 'BackgroundProtectionPage.kt'),
+  read(ui + 'AndroidSystemWidgetPage.kt'),
   read(resource + 'values/strings_explanations_tooltip.xml'),
   read(resource + 'values-zh/strings_explanations_tooltip.xml'),
 ]);
@@ -16,6 +20,9 @@ test('information help supports tap, long press, scoped accessibility and both l
   for (const source of ['TooltipBox(', 'TooltipMode.Info', 'enableUserInput = true', 'dismissOnTouchOutside = true',
     'scope.launch { state.show() }', 'contentDescription = description', 'stringResource(Res.string.explanations_tooltip_info, title)']) {
     assert.ok(helper.includes(source), source);
+  }
+  for (const [page, name] of [[batteryHistory, 'battery history'], [missingValue, 'missing-value'], [background, 'background'], [widget, 'widgets']]) {
+    assert.ok(page.includes('dismissOnTouchOutside = true'), `${name} tooltip closes on a blank-page tap`);
   }
   const strings = xml => new Map([...xml.matchAll(/<string name="([^"]+)">([\s\S]*?)<\/string>/g)].map(match => [match[1], match[2]]));
   const english = strings(en), chinese = strings(zh);

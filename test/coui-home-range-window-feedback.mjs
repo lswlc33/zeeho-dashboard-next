@@ -43,8 +43,8 @@ match(host, /val titleHeight = with\(density\) \{ topBarActionsHeightPx\.toDp\(\
 match(dashboardModel, /tireReserve = 0f/, 'Tire data reserves no extra Hero height');
 match(sections, /BoxWithConstraints\(Modifier\.fillMaxWidth\(\)\.height\(stageHeight\)\.clipToBounds\(\)\)/, 'Artwork/tire stage is fixed');
 match(sections, /BoxWithConstraints\(Modifier\.align\(Alignment\.Center\)\.height\(stageHeight\)[\s\S]*heroArt\(\)[\s\S]*model\.frontTire/, 'Tires overlay the fixed center artwork box');
-match(sections, /widthIn\(max = tireWidth\)/, 'Both pressure overlays fit within separate halves of the artwork');
-match(sections, /model\.frontTire\?\.let[\s\S]*Alignment\.BottomStart[\s\S]*model\.rearTire\?\.let[\s\S]*Alignment\.BottomEnd/, 'Pressure overlays front/rear wheel areas');
+match(sections, /tireAnchorFraction = 0\.38f[\s\S]*tireLift = stageHeight \* 0\.23f/, 'Tire capsules use fixed wheel centers, away from the bottom battery bar');
+match(sections, /BottomStart\)\.fillMaxWidth\(tireAnchorFraction\)[\s\S]*HomeDashboardTireBubble\(it, Modifier,[\s\S]*BottomEnd\)\.fillMaxWidth\(tireAnchorFraction\)[\s\S]*HomeDashboardTireBubble\(it, Modifier,/, 'Natural-width pressure pills center over the front and rear wheels');
 match(components, /HomeVehicleReadouts\(model, Modifier\.align\(Alignment\.Center\)\.height\(readoutHeight\)/, 'Both readouts are centered in the fixed stage');
 match(components, /Column\(Modifier\.align\(Alignment\.CenterStart\)/, 'Battery column is vertically centered');
 match(components, /Column\(Modifier\.align\(Alignment\.CenterEnd\)[\s\S]*verticalArrangement = Arrangement\.Center/, 'Voltage/range column is vertically centered');
