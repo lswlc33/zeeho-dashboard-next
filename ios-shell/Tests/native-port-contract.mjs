@@ -52,6 +52,8 @@ const bridge=read('ZeehoCouiApp/SystemSurfacesBridge.swift');
 for(const m of ['IosSystemSurfacesDelegate','envelope.readOnly == true','credentialApproved == true','requiresConfirmation','expiresAt','snapshot_written_activity_unavailable','snapshot_written_activity_disabled','snapshot_written_activity_queued','case requiresForeground = "requires_foreground"','case sourceStale = "source_stale"','case requestFailed = "request_failed"','case started','case updated','case ended','CouiLiveActivityStatusStore.shared.record','SystemActivityOperationGate.shared'])has(bridge,m);
 for(const m of ['catch { /* snapshot commit remains valid; ActivityKit acceptance is not claimed */ }','import WebKit','WebBridge','URLSession','executeCommand','sendCommand'])not(bridge,m);
 has(bridge,'errorType: String(describing: type(of: error))');
+// 后台保活刷新 tick 的 id 必须逐次唯一：COUI 侧按 id 去重，常量 id 会让第一个 tick 之后全部被丢弃。
+has(bridge,'"id": "keepalive-\\(nowMs)"');not(bridge,'"keepalive-(nowMs)"');
 has(read('ZeehoCouiApp/ComposeView.swift'),'MainViewController(delegate: IosSystemSurfaces.shared)');
 const connection=read('CarPlay/App/ZeehoConnection.swift');has(connection,'缺少可验证的 status=true');not(connection,'按已接受继续协商');
 const shortcuts=read('CarPlay/App/CarPlayShortcuts.swift');

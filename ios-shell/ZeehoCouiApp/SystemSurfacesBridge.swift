@@ -189,7 +189,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         if IosLocationKeepAliveManager.shared.consumePendingRefreshTick() {
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
             let tick: [String: Any] = [
-                "id": "keepalive-(nowMs)",
+                "id": "keepalive-\(nowMs)",
                 "action": "background_refresh",
                 "ownerID": "",
                 "createdAt": nowMs,
