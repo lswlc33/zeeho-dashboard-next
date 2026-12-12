@@ -127,11 +127,14 @@ internal fun CouiCustomDriveModePage(
         }
     }
 
-    val liveReady = snapshot?.modesReplyOk == true && snapshot.infoReplyOk && snapshot.itemsReplyOk && snapshot.modes.isNotEmpty()
+    // 委托属性（by remember）不能直接 smart cast：先取一份局部快照再判空，
+    // 否则编译器在 `snapshot?.x == true && snapshot.y` 处直接报 Smart cast impossible。
+    val snap = snapshot
+    val liveReady = snap != null && snap.modesReplyOk && snap.infoReplyOk && snap.itemsReplyOk && snap.modes.isNotEmpty()
     val readReady = liveReady
-    val readOnly = isPreview || !liveReady || snapshot?.shared == true
+    val readOnly = isPreview || !liveReady || snap?.shared == true
     val modesReady = !isPreview && liveReady
-    val capabilities = snapshot?.capabilities ?: if (isPreview) {
+    val capabilities = snap?.capabilities ?: if (isPreview) {
         CouiCustomDriveModePolicy.Capabilities(
             hasItemsEvidence = true,
             supportsDrivingModeSetting = true,
@@ -146,8 +149,8 @@ internal fun CouiCustomDriveModePage(
     val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview, capabilities) {
         when {
             isPreview -> CouiCustomDriveModePolicy.sampleModes()
-            snapshot?.modes?.isNotEmpty() == true && snapshot?.modesReplyOk == true && snapshot.infoReplyOk && snapshot.itemsReplyOk -> snapshot!!.modes
-            snapshot?.modesReplyOk == true && snapshot.infoReplyOk && snapshot.itemsReplyOk && capabilities.supportsCustomizeMaxSpeed -> listOf(
+            snap != null && snap.modes.isNotEmpty() && snap.modesReplyOk && snap.infoReplyOk && snap.itemsReplyOk -> snap.modes
+            snap != null && snap.modesReplyOk && snap.infoReplyOk && snap.itemsReplyOk && capabilities.supportsCustomizeMaxSpeed -> listOf(
                 DrivingModeItem(null, DrivingModeCode.ECO, true, null),
                 DrivingModeItem(null, DrivingModeCode.STREET, true, null),
                 DrivingModeItem(null, DrivingModeCode.SPORT, true, null),
