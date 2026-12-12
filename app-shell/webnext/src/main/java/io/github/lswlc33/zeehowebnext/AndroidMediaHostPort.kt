@@ -449,33 +449,82 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             check(current(identity)); return acknowledged
         } finally { if(soundWait===wait) soundWait=null; held.close(); if(sound===held) { sound=null; soundIdentity=null } }
     }
-    override suspend fun cast(identity:AppFeatureIdentity,action:String,home:JsonObject,tier:String):Boolean {
-        if(action=="stop") { castLink?.stop(); castLink=null; castSerial.incrementAndGet(); CastService.stopSession(app); castOwner=null; return true }
+    private var castP2pPhase: String = ""
+    private var castP2pReason: String = ""
+    private val castLogs = ArrayDeque<String>()
+    private fun appendCastLog(line: String) {
+        synchronized(castLogs) {
+            if (castLogs.size >= 40) castLogs.removeFirst()
+            castLogs.addLast(line)
+        }
+    }
+    private fun buildCastSnapshot(home: JsonObject): JsonObject {
+        val serviceSnap = json(CastService.statusSnapshot())
+        val rawWifi = (home["wifiAddress"] as? JsonPrimitive)?.content.orEmpty()
+        val parsed = runCatching { CastProfile.parse(rawWifi).takeIf { it.ok }?.profile }.getOrNull()
+        val active = CastService.isSessionActive()
+        val logsCopy = synchronized(castLogs) { castLogs.toList() }
+        return buildJsonObject {
+            serviceSnap.forEach { (k, v) -> put(k, v) }
+            if (parsed != null) {
+                put("ssid", parsed.ssid)
+                put("password", parsed.password)
+                put("profileModelId", parsed.modelId)
+            }
+            if (!active && castP2pPhase.isNotBlank()) {
+                put("phase", castP2pPhase)
+                if (castP2pReason.isNotBlank()) put("reason", castP2pReason)
+            }
+            put("logs", JsonArray(logsCopy.map { JsonPrimitive(it) }))
+        }
+    }
+
+    override suspend fun cast(identity:AppFeatureIdentity,action:String,home:JsonObject,tier:String,model:String):Boolean {
+        if(action=="stop") {
+            castLink?.stop(); castLink=null; castSerial.incrementAndGet(); CastService.stopSession(app); castOwner=null
+            castP2pPhase = "idle"; castP2pReason = "已停止投屏"
+            appendCastLog("投屏会话已停止")
+            mutable.update { it.copy(cast = buildCastSnapshot(home)) }
+            return true
+        }
         if(action=="wifi-settings") { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)); return true }
-        if(action=="status") { mutable.update { it.copy(cast=json(CastService.statusSnapshot())) };return true }
+        if(action=="status") { mutable.update { it.copy(cast = buildCastSnapshot(home)) }; return true }
         check(current(identity) && foreground); val frame=native(identity)
         check(requestPermissions(ZeehoCastShell.requiredPermissions()))
-        val profile=CastProfile.parse((home["wifiAddress"] as? JsonPrimitive)?.content.orEmpty()).let { check(it.ok); it.profile }
-        check(profile!=null)
+        val parsedProfile = CastProfile.parse((home["wifiAddress"] as? JsonPrimitive)?.content.orEmpty()).takeIf { it.ok }?.profile
+        check(parsedProfile != null) { "车辆未下发投屏 Wi-Fi 凭证，请先在首页刷新车况" }
+        val profile = parsedProfile
         if(action=="connect") {
             castLink?.stop(); val serial=castSerial.incrementAndGet(); val wait=CompletableDeferred<Boolean>()
+            castP2pPhase = "connecting"; castP2pReason = "正在连接车机 Wi-Fi…"
+            appendCastLog("开始连接车机 Wi-Fi（车型预设：" + model + "）")
+            mutable.update { it.copy(cast = buildCastSnapshot(home)) }
             val link=CastP2pLink(context,object:CastP2pLink.Callback {
                 override fun onPhase(phase:String,reason:String) {
                     if(serial!=castSerial.get() || !current(identity)) return
-                    mutable.update { it.copy(cast=buildJsonObject { put("phase",phase);put("reason",reason) }) }
+                    castP2pPhase = phase; castP2pReason = reason
+                    appendCastLog("Wi-Fi 状态：" + phase + (if (reason.isNotBlank()) " · " + reason else ""))
+                    mutable.update { it.copy(cast = buildCastSnapshot(home)) }
                     if(phase==CastP2pLink.PHASE_WIFI_READY) wait.complete(true)
                 }
-                override fun onError(code:String,detail:String) { if(serial==castSerial.get()) wait.complete(false) }
-                override fun onProbed(host:String,elapsedMs:Long) {}
+                override fun onError(code:String,detail:String) {
+                    if(serial==castSerial.get()) {
+                        castP2pPhase = "failed"; castP2pReason = (code + " " + detail).trim()
+                        appendCastLog("Wi-Fi 连接失败：" + code + " " + detail)
+                        mutable.update { it.copy(cast = buildCastSnapshot(home)) }
+                        wait.complete(false)
+                    }
+                }
+                override fun onProbed(host:String,elapsedMs:Long) { appendCastLog("已探测到车机：" + host + " (" + elapsedMs + "ms)") }
                 override fun onListenersReady() {}
                 override fun onSocket(port:Int,socket:java.net.Socket) { socket.close() }
-                override fun onLog(event:String,payload:JSONObject) {}
+                override fun onLog(event:String,payload:JSONObject) { appendCastLog(event) }
             },castSerial)
             castLink=link;castOwner=identity;link.connectWifi(profile,serial)
             return withTimeout(40_000) { wait.await() }.also { check(current(identity)) }
         }
         check(action=="start" && !CastService.isSessionActive())
-        check(CastP2pLink.isTargetWifiConnected(context,profile) || castLink?.isTargetP2pConnected()==true)
+        val wifiReady = CastP2pLink.isTargetWifiConnected(context, profile) || castLink?.isTargetP2pConnected() == true
         val manager=context.getSystemService(MediaProjectionManager::class.java) ?: return false
         val (code,data)=requestActivity(manager.createScreenCaptureIntent())
         if(code!=Activity.RESULT_OK || data==null || !current(identity)) return false
@@ -483,11 +532,25 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         if(receipt<=0) return false
         return try {
             withTimeout(10_000) { while(!CastService.isProjectionReady(receipt)) { check(current(identity));delay(50) } }
-            check(current(identity));val options=JSONObject().put("profile",profile.toJson()).put("requireConnectedTarget",true)
-                .put("captureSource","screen").put("frameFormat","traditional").put("tier",tier)
+            check(current(identity))
+            val effectiveTier = if (tier == "auto") {
+                when (model) {
+                    "ZEEHO_AE4I", "ZEEHO_AE6", "ZEEHO_AE3" -> CastTiers.PERFORMANCE
+                    "ZEEHO_SEPLUS", "ZEEHO_AE2" -> CastTiers.COMPATIBILITY
+                    else -> CastTiers.DEFAULT_TIER
+                }
+            } else tier
+            val options=JSONObject()
+                .put("profile", profile.toJson())
+                .put("requireConnectedTarget", wifiReady)
+                .put("captureSource", "screen")
+                .put("frameFormat", "traditional")
+                .put("tier", effectiveTier)
+                .put("vehicleModelPreset", model)
+            appendCastLog("启动车机投屏（车型：" + model + " · 档位：" + effectiveTier + "）")
             val started=CastService.startSession(context,options.toString()) { current(identity) && NativeStore.receiptState(frame)==1 }
             if(started) { castOwner=identity;castLink?.detachConnectedWifi();castLink=null }
-            mutable.update { it.copy(cast=json(CastService.statusSnapshot())) };started
+            mutable.update { it.copy(cast = buildCastSnapshot(home)) }; started
         } catch(cancelled:kotlinx.coroutines.CancellationException) { CastService.stopSession(app);throw cancelled }
     }
     private var carLifeOwner:AppFeatureIdentity?=null
@@ -503,7 +566,10 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                     put("outputRunning",state.outputRunning);put("testPattern",state.testPattern);put("width",state.width);put("height",state.height)
                     put("fps",state.fps);put("highRateSupported",state.highRateSupported)
                     put("outputWidth",state.model.profile.width());put("outputHeight",state.model.profile.height())
-                    put("minAreaSize",DisplayArea.MIN_SIZE);put("modelTitle",state.model.title)
+                    put("minAreaSize",DisplayArea.MIN_SIZE);put("modelTitle",state.model.title);put("model",state.model.name)
+                    put("models",JsonArray(com.example.carwithin.InstrumentModel.entries.map { m -> buildJsonObject { put("id",m.name);put("title",m.title) } }))
+                    put("hostMode",state.hostMode)
+                    put("resolvedHostTitle",held.resolvedHost()?.title.orEmpty())
                     put("rotation",state.model.profile.rotation());put("scale",state.model.profile.scale().name)
                     put("keyActions",buildJsonObject { CarLifeKeyBinding.entries.forEach { binding ->
                         put(binding.name,(state.keyActions[binding] ?: binding.defaultAction).name)
@@ -534,11 +600,20 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 if(action=="scan") held.scan() else held.state.value.peers.singleOrNull { it.deviceAddress==(args["address"] as? JsonPrimitive)?.content }?.let(held::connect) ?: return false
             }
             "disconnect" -> held.disconnect()
+            "model" -> {
+                val id = (args["model"] as? JsonPrimitive)?.content.orEmpty()
+                if (id.isBlank()) return false
+                held.selectModel(id)
+            }
+            "host" -> {
+                val mode = (args["host"] as? JsonPrimitive)?.content.orEmpty()
+                if (mode.isBlank()) return false
+                held.selectHostMode(mode)
+            }
             "source" -> {
                 val permission=if(Build.VERSION.SDK_INT>=33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
                 held.startCarLife(withInstrument=true,canReconnect=context.checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED)
-                val carPlus="com.oplus.ocar";val intent=Intent().setComponent(ComponentName(carPlus,carPlus+".CarlifeActivity"))
-                if(runCatching { context.startActivity(intent) }.isFailure) context.packageManager.getLaunchIntentForPackage(carPlus)?.let(context::startActivity)
+                held.launchHost(context)
             }
             "stop-source" -> held.stopCarLife()
             "output" -> { check(held.state.value.connected && held.state.value.carLifeRunning && !held.state.value.outputRunning);held.startOutput(false) }

@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.update
 import java.util.concurrent.Executors
 
 internal data class ProjectionState(
-    val source: String = "CarLife 未连接",
+    val source: String = "车机互联未连接",
     val connection: String = "仪表未连接",
     val output: String = "投屏未开始",
     val peers: List<WifiP2pDevice> = emptyList(),
@@ -38,6 +38,7 @@ internal data class ProjectionState(
     val highRateSupported: Boolean = false,
     val keyActions: Map<CarLifeKeyBinding, CarLifeKeyAction> = emptyMap(),
     val model: InstrumentModel = InstrumentModel.ZEEHO,
+    val hostMode: String = LocalCarLifeHost.MODE_AUTO,
     val displayArea: DisplayArea = DisplayArea.FULL,
     val logs: List<String> = emptyList(),
 )
@@ -88,11 +89,19 @@ class ProjectionService : Service() {
     override fun onCreate() {
         super.onCreate()
 
-        val profile = InstrumentModel.ZEEHO.profile
+        val savedModel = settings.getString("instrument_model", null)
+            ?.let { saved -> InstrumentModel.entries.firstOrNull { it.name == saved } }
+            ?: InstrumentModel.ZEEHO
+        val savedHostMode = settings.getString("carlife_host_mode", LocalCarLifeHost.MODE_AUTO)
+            ?.takeIf { it == LocalCarLifeHost.MODE_AUTO || LocalCarLifeHost.parseMode(it) != null }
+            ?: LocalCarLifeHost.MODE_AUTO
+        val profile = savedModel.profile
         val savedArea = DisplayArea(settings.getInt("zeeho_area_left", 0), settings.getInt("zeeho_area_right", 0),
             settings.getInt("zeeho_area_top", 0), settings.getInt("zeeho_area_bottom", 0))
         mutableState.update {
             it.copy(fps = settings.getInt("fps", 20).takeIf { fps -> fps in listOf(20, 25, 30) } ?: 20,
+                model = savedModel,
+                hostMode = savedHostMode,
                 keyActions = CarLifeKeyBinding.entries.associateWith { binding ->
                     val saved = settings.getString("key_" + binding.name, null)
                     CarLifeKeyAction.entries.firstOrNull { action -> action.name == saved } ?: binding.defaultAction
@@ -158,6 +167,38 @@ class ProjectionService : Service() {
 
     internal fun disconnect() = p2p.disconnect()
 
+    internal fun selectModel(modelName: String) {
+        val next = InstrumentModel.entries.firstOrNull { it.name == modelName } ?: return
+        if (output != null) return
+        settings.edit().putString("instrument_model", next.name).apply()
+        val profile = next.profile
+        val nextArea = state.value.displayArea.takeIf { it.validFor(profile.width(), profile.height()) } ?: DisplayArea.FULL
+        mutableState.update { it.copy(model = next, displayArea = nextArea) }
+        record("切换投屏对象：" + next.title)
+    }
+
+    internal fun selectHostMode(mode: String) {
+        if (source != null) return
+        val normalized = if (mode == LocalCarLifeHost.MODE_AUTO) LocalCarLifeHost.MODE_AUTO
+            else LocalCarLifeHost.parseMode(mode)?.name ?: LocalCarLifeHost.MODE_AUTO
+        settings.edit().putString("carlife_host_mode", normalized).apply()
+        mutableState.update { it.copy(hostMode = normalized) }
+        val label = LocalCarLifeHost.parseMode(normalized)?.title ?: "自动识别"
+        record("切换连接协议：" + label)
+    }
+
+    internal fun resolvedHost(): LocalCarLifeHost? =
+        LocalCarLifeHost.resolve(state.value.hostMode, LocalCarLifeHost.installed(this))
+
+    internal fun launchHost(context: android.content.Context) {
+        val host = resolvedHost()
+        if (host != null) {
+            host.launch(context, ::record)
+        } else {
+            record("未检测到已安装的车联宿主（小米 CarWith / OPPO Car+ / vivo Jovi / 百度 CarLife+），请手动打开车联界面")
+        }
+    }
+
     internal fun selectFps(fps: Int) {
         if (source != null || output != null || fps !in listOf(20, 25, 30, 60)) return
         if (fps == 60 && !state.value.highRateSupported) return
@@ -169,11 +210,18 @@ class ProjectionService : Service() {
         if (source != null) return
         if (state.value.testPattern) stopOutput()
         keepRunning()
+        val host = resolvedHost()
         val session = CarLifeSession(state.value.fps)
+        if (host != null) {
+            session.link.configureHost(host.protocolMinor, host.defersChannels, host.officialDeviceInfo)
+        }
+        val hostLabel = host?.title ?: "本机车联组件"
+        val protoTag = "4." + (host?.protocolMinor ?: 0) + (if (host?.defersChannels == true) " 延后开通道" else "")
         source = session
         autoOutput = withInstrument
         session.attach(previewSurface)
-        mutableState.update { it.copy(carLifeRunning = true, source = "等待 Car+ 的本机 CarLife 连接") }
+        mutableState.update { it.copy(carLifeRunning = true, source = "等待 " + hostLabel + " 连接") }
+        record("启动车机互联（" + hostLabel + " · " + protoTag + "）")
         receiver.execute { session.link.connect(45_000) }
         if (autoOutput) prepareInstrument(canReconnect)
         main.postDelayed({
@@ -183,7 +231,7 @@ class ProjectionService : Service() {
         }, 50_000)
         main.postDelayed({
             if (source === session && !session.hasPicture) {
-                finishSource(session, "等待 CarLife 首帧超时，请检查 Car+ 版本和车联界面")
+                finishSource(session, "等待 " + hostLabel + " 首帧超时，请检查车联版本与无线连接界面")
             }
         }, 75_000)
     }

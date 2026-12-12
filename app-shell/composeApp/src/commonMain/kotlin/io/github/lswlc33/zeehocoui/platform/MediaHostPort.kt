@@ -61,7 +61,7 @@ interface MediaHostPort {
     suspend fun scanSound(identity: AppFeatureIdentity): Boolean = false
     /** true only after the vehicle acknowledges this payload. Does not update the cloud. */
     suspend fun sendSound(identity: AppFeatureIdentity, address: String, audioNo: Int, payload: ByteArray): Boolean = false
-    suspend fun cast(identity: AppFeatureIdentity, action: String, home: JsonObject, tier: String = "auto"): Boolean = false
+    suspend fun cast(identity: AppFeatureIdentity, action: String, home: JsonObject, tier: String = "auto", model: String = "AUTO"): Boolean = false
     suspend fun carLife(identity: AppFeatureIdentity, action: String, args: JsonObject = JsonObject(emptyMap())): Boolean = false
     /** Native package/connection work. Cloud detail and receipt calls remain in common. */
     suspend fun wallpaper(identity: AppFeatureIdentity, action: String, spec: JsonObject,

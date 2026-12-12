@@ -77,6 +77,15 @@
     <!-- 方案 3：需要能看到/拉起官方极核 App（Android 11+ 包可见性） -->
     <queries>
         <package android:name="com.oplus.ocar" />
+        <package android:name="com.baidu.carlife.oppo" />
+        <package android:name="com.miui.carlink" />
+        <package android:name="com.baidu.carlife.xiaomi" />
+        <package android:name="com.vivo.carlauncher" />
+        <package android:name="com.baidu.carlife.vivo" />
+        <package android:name="com.baidu.carlife" />
+        <package android:name="com.hihonor.auto" />
+        <package android:name="com.baidu.carlife.honor" />
+        <package android:name="com.autonavi.minimap" />
         <package android:name="com.cfmoto" />
         <package android:name="com.miHoYo.hkrpg" />
         <!-- 仅对 vivo 原生桌面调整微件尺寸；第三方桌面仍用原比例。 -->

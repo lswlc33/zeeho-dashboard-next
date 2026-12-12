@@ -8,18 +8,15 @@ import android.graphics.Paint
 import android.graphics.RectF
 
 internal enum class InstrumentModel(val title: String, val profile: StreamProfile) {
-    NINEBOT_FIVE("九号 5 寸", StreamProfile.defaults()),
-    NINEBOT_SEVEN("九号 7 寸（实验）", StreamProfile.sevenInch()),
-    TAILING("台铃 4.3 寸", StreamProfile.tailing43()),
-    ZEEHO("极核 6.2 寸", StreamProfile.zeeho62()),
-    NINEBOT_JPEG("九号 4.3 寸（实验）", StreamProfile.jpeg43());
+    ZEEHO("极核 6.2 寸（1024×480）", StreamProfile.zeeho62()),
+    ZEEHO_AE5I("极核 AE5i Pro 6.2 寸（1024×600）", StreamProfile.zeehoAe5i()),
+    ZEEHO_AE4I("极核 AE4i Pro+ 6.2 寸（2048×968）", StreamProfile.zeehoAe4i()),
+    ZEEHO_AE6("极核 AE6 系列 6.2 寸（2048×968）", StreamProfile.zeehoAe4i()),
+    ZEEHO_AE3("极核 AE3 / AE3i 5 寸（1600×770）", StreamProfile.zeehoAe3()),
+    ZEEHO_SEPLUS("极核 SE+ 5/5.5 寸（800×480）", StreamProfile.zeehoSePlus()),
+    ZEEHO_AE2("极核 AE2 Pro 5 寸（1024×480）", StreamProfile.zeehoAe2());
 
-    fun matches(name: String?) = when (this) {
-        NINEBOT_SEVEN -> name?.matches(Regex("DIRECT-[A-Za-z0-9]{8}")) == true
-        TAILING -> DeviceCatalog.tailingCandidate(name)
-        ZEEHO -> DeviceCatalog.zeehoCandidate(name)
-        else -> DeviceCatalog.ninebotCandidate(name)
-    }
+    fun matches(name: String?) = DeviceCatalog.zeehoCandidate(name)
 }
 
 /** The decoder owns its input bitmap. Copy once only for an active instrument output. */

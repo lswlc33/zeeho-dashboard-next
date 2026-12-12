@@ -24,7 +24,7 @@
     <string name="vs_cf_inductive">感应解锁</string>
     <string name="vs_cf_widgets">桌面小组件</string>
     <string name="vs_cf_widgets_hint">已有小组件与系统添加入口</string>
-    <string name="vs_cl_title">CarLife</string>
+    <string name="vs_cl_title">车机互联</string>
     <string name="vs_cm_cast_title">车机投屏</string>
     <string name="vs_coui_preview_setting_channel">通道 %1$s</string>
     <string name="vs_cs_cancel">取消</string>

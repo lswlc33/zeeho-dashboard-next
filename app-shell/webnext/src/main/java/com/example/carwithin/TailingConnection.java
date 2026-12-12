@@ -30,7 +30,7 @@ final class TailingConnection implements AutoCloseable {
     private String phoneId;
     private boolean videoPrefixSent;
     private volatile Socket reverseControl;
-    private boolean zeeho(){return profile.transport()==StreamProfile.Transport.ZEEHO_TCP;}
+    private boolean zeeho(){return profile.isZeeho();}
     private String brand(){return zeeho()?"极核":"台铃";}
     private volatile boolean closed;
     private volatile Socket video;

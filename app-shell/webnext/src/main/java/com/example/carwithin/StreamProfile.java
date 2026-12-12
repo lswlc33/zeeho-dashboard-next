@@ -8,7 +8,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public enum Scale { FIT, CROP, STRETCH }
     /** DIRECT sends the private RTP straight to UDP 5012 (five-inch / 4.3-inch). KCP wraps it in
      *  the ikcp conv=3 reliable layer the seven-inch meter requires on the same port. */
-    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP }
+    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP }
     public StreamProfile(int width,int height,int fps,int bitrate,int rotation,Scale scale) {
         this(width,height,fps,bitrate,rotation,scale,Codec.H264,80,Transport.DIRECT);
     }
@@ -29,6 +29,12 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile jpeg43(){return new StreamProfile(480,272,10,1500000,0,Scale.FIT,Codec.JPEG,80);}
     public static StreamProfile tailing43(){return new StreamProfile(480,272,20,1500000,0,Scale.FIT,Codec.JPEG,80,Transport.TAILING_TCP);}
     public static StreamProfile zeeho62(){return new StreamProfile(1024,480,25,2500000,0,Scale.STRETCH,Codec.H264,80,Transport.ZEEHO_TCP);}
+    public static StreamProfile zeehoAe5i(){return new StreamProfile(1024,600,25,3750000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
+    public static StreamProfile zeehoAe4i(){return new StreamProfile(2048,968,25,8000000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
+    public static StreamProfile zeehoAe3(){return new StreamProfile(1600,770,25,6000000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);}
+    public static StreamProfile zeehoSePlus(){return new StreamProfile(800,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_SE_PLUS_TCP);}
+    public static StreamProfile zeehoAe2(){return new StreamProfile(1024,480,25,2500000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_AE2_TCP);}
+    public boolean isZeeho(){return transport==Transport.ZEEHO_TCP || transport==Transport.ZEEHO_SE_PLUS_TCP || transport==Transport.ZEEHO_AE2_TCP;}
     boolean supportsZeehoHighRate(byte[] configuration) {
         if (transport != Transport.ZEEHO_TCP || configuration == null || configuration.length < 32) return false;
         var fields = java.nio.ByteBuffer.wrap(configuration).order(java.nio.ByteOrder.LITTLE_ENDIAN);
@@ -55,12 +61,16 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         return 40;
     }
     public StreamProfile {
-        if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 || width!=1024 || height!=480))
-            throw new IllegalArgumentException("极核 TCP 模式需要 1024×480 H.264");
+        if((transport==Transport.ZEEHO_SE_PLUS_TCP || transport==Transport.ZEEHO_AE2_TCP) && codec!=Codec.H264)
+            throw new IllegalArgumentException("极核 TCP 模式需要 H.264");
+        if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 ||
+                !(width==1024 && (height==480 || height==600) || width==2048 && height==968 || width==1600 && height==770)))
+            throw new IllegalArgumentException("极核 TCP 模式需要预设对应的 H.264 尺寸");
         if(transport==Transport.TAILING_TCP && codec!=Codec.JPEG)throw new IllegalArgumentException("台铃TCP模式仅支持JPEG");
-        if(width<64||height<64||width>1920||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
-            throw new IllegalArgumentException("宽高须为64–1920之间的偶数，总像素不超过1920×1080");
-        if(fps<5||fps>(transport==Transport.ZEEHO_TCP?60:30)||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)
+        int maxWidth=transport==Transport.ZEEHO_TCP?2048:1920;
+        if(width<64||height<64||width>maxWidth||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
+            throw new IllegalArgumentException("宽高须为允许范围内的偶数，总像素不超过1920×1080");
+        if(fps<5||fps>((transport==Transport.ZEEHO_TCP||transport==Transport.ZEEHO_SE_PLUS_TCP||transport==Transport.ZEEHO_AE2_TCP)?60:30)||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)
             throw new IllegalArgumentException("帧率超出此车型支持范围，码率250–8000kbps，旋转0/90/180/270度");
     }
     /** Output placement in display coordinates, independent of Android so scaling can be tested. */

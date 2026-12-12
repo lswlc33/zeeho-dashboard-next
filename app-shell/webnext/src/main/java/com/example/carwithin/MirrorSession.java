@@ -47,7 +47,7 @@ public final class MirrorSession {
         stopped=true;
         TailingConnection connection=tailing;
         if(connection!=null) {
-            if(profile.transport()==StreamProfile.Transport.ZEEHO_TCP)connection.cancelVideoRead();
+            if(profile.isZeeho())connection.cancelVideoRead();
             else connection.close();
         }
 
@@ -65,7 +65,7 @@ public final class MirrorSession {
         if (stopped) return;
         if(profile.transport()==StreamProfile.Transport.TAILING_TCP && route!=null){runTailing();return;}
         if(profile.codec()==StreamProfile.Codec.JPEG){runJpeg();return;}
-        boolean zeeho=profile.transport()==StreamProfile.Transport.ZEEHO_TCP && route!=null;
+        boolean zeeho=profile.isZeeho() && route!=null;
         TailingConnection pxc=zeeho?new TailingConnection(context,route,profile,listener):null;
         tailing=pxc;
         MediaCodec codec=null;GpuEncoderSurface gpu=null;Bitmap bitmap=null;FileOutputStream saved=null;
