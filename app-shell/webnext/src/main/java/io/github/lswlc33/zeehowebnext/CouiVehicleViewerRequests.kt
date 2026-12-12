@@ -166,13 +166,12 @@ internal class CouiVehicleViewerRequests(
         private val RESOURCE_MIMES = mapOf("bin" to "application/octet-stream", "png" to "image/png",
             "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "webp" to "image/webp", "gif" to "image/gif",
             "ktx" to "image/ktx", "ktx2" to "image/ktx2")
+        // draco_decoder.js (JS fallback, minSdk=26 WebView supports WASM) and basis_transcoder.*
+        // (no KHR_texture_basisu models) are excluded from the APK in build.gradle.kts.
         private val ASSETS = mapOf(
             "vehicle-viewer/model-viewer-umd.min.js" to "application/javascript",
             "vehicle-viewer/draco/1.5.6/draco_wasm_wrapper.js" to "application/javascript",
             "vehicle-viewer/draco/1.5.6/draco_decoder.wasm" to "application/wasm",
-            "vehicle-viewer/draco/1.5.6/draco_decoder.js" to "application/javascript",
-            "vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.js" to "application/javascript",
-            "vehicle-viewer/basis/2021-04-15-ba1c3e4/basis_transcoder.wasm" to "application/wasm",
             "vehicle-viewer/meshopt/0.18.1/meshopt_decoder.js" to "application/javascript",
         ).mapKeys { ORIGIN + "/" + it.key }.mapValues { (key, mime) -> key.removePrefix(ORIGIN + "/") to mime }
 

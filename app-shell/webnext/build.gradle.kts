@@ -137,7 +137,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    androidResources { localeFilters += listOf("zh", "b+zh+Hant", "en") }
+    androidResources {
+        localeFilters += listOf("zh", "b+zh+Hant", "en")
+        // 仅在 APK 打包阶段排除审计原始附件与冗余 3D 解码器，仓库内源文件保持完整供离线审计复核：
+        // - third-party-notices/{poms,texts,inventory.json}：APK 保留 THIRD-PARTY-NOTICES.txt、maibms-MIT.txt、vehicle-viewer-assets.json 与 vehicle-viewer/*
+        // - draco_decoder.js：minSdk=26 全系 WebView 支持 WebAssembly，无需纯 JS fallback
+        // - basis_transcoder.{js,wasm}：全部仓库车模及官方 OSS 车模均未使用 KHR_texture_basisu
+        ignoreAssetsPattern =
+            "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~" +
+            ":!<dir>poms:!<dir>texts:!inventory.json" +
+            ":!draco_decoder.js:!basis_transcoder.js:!basis_transcoder.wasm"
+    }
     packaging.resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
 }
 

@@ -3,28 +3,20 @@
 # 工程虽是纯 Java，仍有 JS 桥与小组件反射构造。
 # 以下保留约束防止 R8 后入口静默失效，不能因语言类型就省掉。
 
-# ---------------- 1. WebView 的 JS 接口必须保留名字 ----------------
-# @JavascriptInterface 标注的方法会被 WebView 按**方法名字符串**调用（页面里 `ZeehoShell.xxx()`）。
-# R8 改名后，页面调用会变成 undefined，而且不报错——典型的静默失效。
-# （AGP 的默认规则已含 @JavascriptInterface 保留，这里显式再写一遍，别依赖默认规则。）
+# ---------------- 1. WebView 的 JS 接口（仅对存活类生效） ----------------
+# 保留存活类上的 @JavascriptInterface 方法名；废弃的旧 Web 壳桥（ShellBridge / ZeehoCastBridge）
+# 已不再整体保活，原生代码对其静态方法的调用由 R8 自动追踪保留。
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
--keep class io.github.lswlc33.zeehowebnext.ShellBridge { *; }
-# 投屏桥同理：页面调 window.ZeehoCast.<方法>()，方法名被摇掉就是"点了没反应"。
--keep class io.github.lswlc33.zeehowebnext.cast.ZeehoCastBridge { *; }
-# 投屏服务由 Manifest 按名字拉起（foregroundServiceType=mediaProjection）；上面的
-# "-keep class * extends android.app.Service" 已经覆盖，这里显式写一遍防以后规则被精简。
+# 投屏服务由 Manifest 按名字拉起（foregroundServiceType=mediaProjection），显式保留。
 -keep class io.github.lswlc33.zeehowebnext.cast.CastService { *; }
 
 # ---------------- 2. 四大组件与入口类 ----------------
-# AndroidManifest 里声明的类（Activity/Service/Provider/Receiver）由系统按名字实例化，
-# R8 会保留它们，但 AppWidgetProvider 的子类是通过 <receiver android:name> 反射实例化的，
-# 且 RemoteViews 走跨进程，保险起见全部保留。
--keep class * extends android.app.Activity
--keep class * extends android.app.Service
--keep class * extends android.content.BroadcastReceiver
--keep class * extends android.content.ContentProvider
+# AndroidManifest 里实际声明的 Activity/Service/Provider/Receiver 已由 AGP 自动生成的
+# aapt_rules.txt 精确保留，不再用通配符保活未声明的废弃 Activity 或三方库组件。
+# AppWidgetProvider 走跨进程 RemoteViews 与反射实例化，显式保留全部成员。
+-keep class io.github.lswlc33.zeehowebnext.CouiMainActivity { <init>(); }
 -keep class * extends android.appwidget.AppWidgetProvider { *; }
 
 # app_process 按固定类名进入 root 监督器，不能改名或摇掉 main。
