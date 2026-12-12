@@ -261,7 +261,7 @@ final class IosSystemSurfaces: NSObject, IosSystemSurfacesDelegate {
         }
         guard let data = try? JSONSerialization.data(withJSONObject: object),
               let text = String(data: data, encoding: .utf8) else {
-            return "{"ok":false,"code":"encoding_failed"}"
+            return "{\"ok\":false,\"code\":\"encoding_failed\"}"
         }
         return text
     }
