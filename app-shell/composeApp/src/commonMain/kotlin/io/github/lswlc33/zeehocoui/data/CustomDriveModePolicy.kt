@@ -196,15 +196,9 @@ public object CustomDriveModePolicy {
         }
 
         fun state(value: JsonElement?): CapabilityState = when (value) {
-            is JsonPrimitive -> when {
-                value.booleanOrNull != null -> if (value.boolean) CapabilityState.True else CapabilityState.False
-                value.isString -> when (value.content.trim().lowercase()) {
-                    "true", "1" -> CapabilityState.True
-                    "false", "0" -> CapabilityState.False
-                    else -> CapabilityState.Unknown
-                }
-                value.intOrNull == 1 -> CapabilityState.True
-                value.intOrNull == 0 -> CapabilityState.False
+            is JsonPrimitive -> when (value.content.trim().lowercase()) {
+                "true", "1" -> CapabilityState.True
+                "false", "0" -> CapabilityState.False
                 else -> CapabilityState.Unknown
             }
             else -> CapabilityState.Unknown

@@ -244,8 +244,9 @@ internal fun CustomDriveModePage(
     )
 
     val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview) {
-        if (!isPreview && snapshot?.modesReplyOk == true && snapshot.modes.isNotEmpty()) {
-            snapshot.modes
+        val loaded = snapshot
+        if (!isPreview && loaded?.modesReplyOk == true && loaded.modes.isNotEmpty()) {
+            loaded.modes
         } else if (isPreview) {
             CustomDriveModePolicy.sampleModes()
         } else {
