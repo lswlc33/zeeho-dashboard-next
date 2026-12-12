@@ -13,3 +13,7 @@ CODE_SIGN_ENTITLEMENTS =
 CODE_SIGNING_ALLOWED = NO
 OTHER_LDFLAGS =
 FRAMEWORK_SEARCH_PATHS = $(inherited)
+// Preserve external symbols in the static library archive for host/widget linking.
+DEPLOYMENT_POSTPROCESSING = NO
+STRIP_INSTALLED_PRODUCT = NO
+STRIP_STYLE = debugging
