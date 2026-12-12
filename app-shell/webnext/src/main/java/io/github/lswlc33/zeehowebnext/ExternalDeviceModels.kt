@@ -87,7 +87,7 @@ internal object ExternalScanPolicy {
 
 /** 家族识别只是候选提示；有效响应与完整校验才建立可用会话。 */
 enum class ExternalFamily(val supportsConnection: Boolean) {
-    ANT(true), YANYANG(true), JBD(true), JIKONG(true), YADI(false), MINGTANG(false),
+    ANT(true), YANYANG(true), JBD(true), GUOXUAN(true), JIKONG(true), YADI(true), MINGTANG(true),
     LANBAO(true), LUXING(true), XINGHENG(false), ZHIBA(false), SHANCHONG(false), XIAOHA(false), UNKNOWN(false),
 }
 
@@ -110,7 +110,12 @@ internal fun externalNumber(value: Double?, decimals: Int, unknown: String): Str
 /** 协议压差单位是 V；界面统一按 mV 展示，换算只在这里做一次。 */
 internal fun externalDeltaMillivolts(volts: Double?): Double? = volts?.times(1000.0)
 
-data class ExternalGattProfile(val serviceUuid: String, val writeUuid: String, val notifyUuid: String)
+data class ExternalGattProfile(
+    val serviceUuid: String,
+    val writeUuid: String = "",
+    val notifyUuid: String = "",
+    val discoverByProperties: Boolean = false,
+)
 
 /** 参考麻衣 BMS 的名称/通道事实；不包含设备地址、序列号或配对凭据。 */
 object ExternalDeviceIdentity {
@@ -119,12 +124,13 @@ object ExternalDeviceIdentity {
         "YYBMS" to ExternalFamily.YANYANG, "YY-" to ExternalFamily.YANYANG, "彦阳" to ExternalFamily.YANYANG,
         "JBD" to ExternalFamily.JBD, "SP" to ExternalFamily.JBD, "DB" to ExternalFamily.JBD, "嘉佰达" to ExternalFamily.JBD,
         "XIAOXIANG" to ExternalFamily.JBD, "DP04S" to ExternalFamily.JBD, "GJ-" to ExternalFamily.JBD,
+        "国轩" to ExternalFamily.GUOXUAN, "GOTION" to ExternalFamily.GUOXUAN, "GUOXUAN" to ExternalFamily.GUOXUAN,
         "JK-" to ExternalFamily.JIKONG, "JK_" to ExternalFamily.JIKONG, "极空" to ExternalFamily.JIKONG,
         "亚迪智电" to ExternalFamily.YADI, "明唐" to ExternalFamily.MINGTANG, "MINGTANG" to ExternalFamily.MINGTANG,
         "星恒星蓝" to ExternalFamily.XINGHENG, "星恒" to ExternalFamily.XINGHENG, "XINGHENG" to ExternalFamily.XINGHENG,
         "智霸锂电" to ExternalFamily.ZHIBA, "智霸" to ExternalFamily.ZHIBA, "闪充智行" to ExternalFamily.SHANCHONG,
         "小哈锂电" to ExternalFamily.XIAOHA, "小哈智电" to ExternalFamily.XIAOHA,
-        "BLUEBABE" to ExternalFamily.LANBAO, "BLUE" to ExternalFamily.LANBAO, "LB" to ExternalFamily.LANBAO,
+        "BLUEBABE" to ExternalFamily.LANBAO, "BLUE" to ExternalFamily.LANBAO, "LB" to ExternalFamily.LANBAO, "蓝宝" to ExternalFamily.LANBAO,
         "EM2APP" to ExternalFamily.LUXING,
     ).sortedByDescending { it.first.length }
 
@@ -138,6 +144,7 @@ object ExternalDeviceIdentity {
         if (soc != null && soc in 0..100) return ExternalFamily.XIAOHA
         if (Regex("BT[0-9]+").matches(value)) return ExternalFamily.YANYANG
         if (Regex("AP2[0-9]S.*").matches(value)) return ExternalFamily.JBD
+        if (value.startsWith("BLUETOOTH")) return ExternalFamily.UNKNOWN
         return prefixes.firstOrNull { value.startsWith(it.first) }?.second ?: ExternalFamily.UNKNOWN
     }
 
@@ -146,6 +153,7 @@ object ExternalDeviceIdentity {
         val services = serviceUuids.map { uuid(it) }.toSet()
         return buildSet {
             if (uuid("FF00") in services) add(ExternalFamily.JBD)
+            if (uuid("726E") in services) add(ExternalFamily.GUOXUAN)
             if (uuid("FEE9") in services) add(ExternalFamily.YANYANG)
             if (uuid("FA00") in services) add(ExternalFamily.MINGTANG)
             if (uuid("FFE0") in services && manufacturerIds.any { it == 0x0B65 || it == 0x4B4A }) add(ExternalFamily.JIKONG)
@@ -154,8 +162,25 @@ object ExternalDeviceIdentity {
 
     fun gattProfiles(family: ExternalFamily): List<ExternalGattProfile> = when (family) {
         ExternalFamily.ANT, ExternalFamily.JIKONG -> listOf(profile("FFE0", "FFE1", "FFE1"))
-        ExternalFamily.LANBAO, ExternalFamily.LUXING -> listOf(profile("FFE0", "FFE2", "FFE1"))
+        ExternalFamily.LANBAO -> listOf(
+            profile("FFE0", "FFE2", "FFE1"),
+            profile("FFE0", "FFE1", "FFE1"),
+            propertyProfile("FFE0"),
+        )
+        ExternalFamily.LUXING -> listOf(
+            profile("FFE0", "FFE2", "FFE1"),
+            profile("FFE0", "FFE1", "FFE1"),
+        )
         ExternalFamily.JBD -> listOf(profile("FF00", "FF02", "FF01"), profile("FFE0", "FFE1", "FFE1"))
+        ExternalFamily.GUOXUAN -> listOf(
+            propertyProfile("726E"),
+            profile("FF00", "FF02", "FF01"),
+            profile("FFE0", "FFE1", "FFE1"),
+        )
+        ExternalFamily.YADI -> listOf(
+            profile("6E400001-B5A3-F393-E0A9-E50E24DCCA9E", "6E400002-B5A3-F393-E0A9-E50E24DCCA9E", "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"),
+        )
+        ExternalFamily.MINGTANG -> listOf(propertyProfile("FA00"))
         ExternalFamily.YANYANG -> listOf(
             profile("FFE0", "FFE2", "FFE1"),
             profile("FEE9", "D44BC439-ABFD-45A2-B575-925416129600", "FEE1"),
@@ -170,4 +195,5 @@ object ExternalDeviceIdentity {
         when (it.length) { 4 -> "0000" + it + "-0000-1000-8000-00805F9B34FB"; 8 -> it + "-0000-1000-8000-00805F9B34FB"; else -> it }
     }
     private fun profile(service: String, write: String, notify: String) = ExternalGattProfile(uuid(service), uuid(write), uuid(notify))
+    private fun propertyProfile(service: String) = ExternalGattProfile(uuid(service), discoverByProperties = true)
 }

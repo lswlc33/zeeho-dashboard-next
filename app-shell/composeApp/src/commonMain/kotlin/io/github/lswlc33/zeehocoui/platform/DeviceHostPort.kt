@@ -35,7 +35,7 @@ public data class DeviceHostCommand(val action: DeviceHostAction, val params: Ma
 public data class DeviceHostResult(val code: String = "", val acknowledged: Boolean = false)
 
 public enum class DeviceExternalFamily(val supportsConnection: Boolean) {
-    UNKNOWN(false), ANT(true), YANYANG(true), JBD(true), JIKONG(true), YADI(false), MINGTANG(false),
+    UNKNOWN(false), ANT(true), YANYANG(true), JBD(true), GUOXUAN(true), JIKONG(true), YADI(true), MINGTANG(true),
     LANBAO(true), LUXING(true), XINGHENG(false), ZHIBA(false), SHANCHONG(false), XIAOHA(false),
 }
 public data class DeviceExternalDevice(val id: String, val name: String, val family: DeviceExternalFamily, val rssi: Int? = null)

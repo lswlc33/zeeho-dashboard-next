@@ -74,10 +74,10 @@
     <string name="device_wiring_waiting_sample">已连接，等待新采样</string>
     <string name="device_wiring_scanning">正在扫描…</string>
     <string name="device_wiring_stop_scan">停止扫描</string>
-    <string name="device_wiring_mode_eco">ECO</string>
+    <string name="device_wiring_mode_assist">助力</string>
+    <string name="device_wiring_mode_eco">经济</string>
     <string name="device_wiring_mode_street">街道</string>
     <string name="device_wiring_mode_sport">运动</string>
-    <string name="device_wiring_mode_race">赛道</string>
     <string name="device_wiring_mode_hold">坡道驻车</string>
     <string name="device_wiring_mode_park">驻车</string>
     <string name="device_wiring_audio_send">发送所选音频</string>

@@ -56,6 +56,8 @@ class ExternalDeviceController internal constructor(context: Context, vin: Strin
     private var descriptorWaiter: CompletableDeferred<Boolean>? = null
     private var writeTarget: BluetoothGattCharacteristic? = null
     private var notifyTarget: BluetoothGattCharacteristic? = null
+    private var preferWriteWithResponse = true
+    private var flippedWriteMode = false
     private var protocol: ExternalDeviceProtocol? = null
     private var lastLiveAt = 0L
     private var waitingSince = 0L
@@ -167,7 +169,7 @@ class ExternalDeviceController internal constructor(context: Context, vin: Strin
         if (!current() || !state.value.vehicleAvailable) return
         if (externalFreshDiscovery(records[device.id], device.id, SystemClock.elapsedRealtime()) == null) { setError(ExternalError.CONNECT_FAILED); return }
         if (!family.supportsConnection || ExternalDeviceIdentity.excludesController(device.name)) { setError(ExternalError.UNSUPPORTED_FAMILY); return }
-        val code = secret.trim().replace(" ", "")
+        val code = normalizeSecret(secret)
         if (family == ExternalFamily.LANBAO && !validSecret(code)) { setError(ExternalError.INVALID_SECRET); return }
         val remembered = ExternalRememberedDevice(device.id, device.name, family)
         if (!BluetoothAdapter.checkBluetoothAddress(device.id)) { setError(ExternalError.CONNECT_FAILED); return }
@@ -346,16 +348,32 @@ class ExternalDeviceController internal constructor(context: Context, vin: Strin
             if (!g.discoverServices() || !withTimeout(10_000) { discovered.await() }) { fail(ExternalError.UNSUPPORTED_GATT); return }
             if (!current() || g !== gatt || token != generation) return
             val family = state.value.activeDevice?.family ?: return
-            val candidates = ExternalDeviceIdentity.gattProfiles(family).mapNotNull { profile ->
-                val service = g.getService(uuid(profile.serviceUuid)) ?: return@mapNotNull null
-                val write = service.getCharacteristic(uuid(profile.writeUuid)) ?: return@mapNotNull null
-                val notify = service.getCharacteristic(uuid(profile.notifyUuid)) ?: return@mapNotNull null
-                if (write.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) == 0 ||
-                    notify.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) == 0) null else write to notify
+            val seenPairs = linkedSetOf<Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>>()
+            for (profile in ExternalDeviceIdentity.gattProfiles(family)) {
+                val service = g.getService(uuid(profile.serviceUuid)) ?: continue
+                if (profile.discoverByProperties) {
+                    val writes = service.characteristics.filter { isWritable(it) }
+                    val notifies = service.characteristics.filter { isNotifiable(it) }
+                    var added = 0
+                    for (w in writes) {
+                        for (n in notifies) {
+                            if (added >= 4) break
+                            if (seenPairs.add(w to n)) added++
+                        }
+                        if (added >= 4) break
+                    }
+                } else {
+                    val write = service.getCharacteristic(uuid(profile.writeUuid)) ?: continue
+                    val notify = service.getCharacteristic(uuid(profile.notifyUuid)) ?: continue
+                    if (isWritable(write) && isNotifiable(notify)) seenPairs.add(write to notify)
+                }
             }
+            val candidates = seenPairs.toList()
             if (candidates.isEmpty()) { fail(ExternalError.UNSUPPORTED_GATT); return }
             val (write, notify) = candidates[profileIndex % candidates.size]
             writeTarget = write; notifyTarget = notify
+            preferWriteWithResponse = (write.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+            flippedWriteMode = false
             mutableState.value = state.value.copy(connection = ExternalConnectionState.SUBSCRIBING)
             if (!g.setCharacteristicNotification(notify, true)) { fail(ExternalError.NOTIFY_FAILED); return }
             val descriptor = notify.getDescriptor(CCCD) ?: run { fail(ExternalError.NOTIFY_FAILED); return }
@@ -370,7 +388,15 @@ class ExternalDeviceController internal constructor(context: Context, vin: Strin
             val decoder = protocol ?: return
             for (frame in decoder.initialFrames()) { if (!writeFrame(g, token, frame)) return; delay(100) }
             while (currentCoroutineContext().isActive && foreground && g === gatt && token == generation) {
-                for (frame in decoder.nextPollFrames()) { if (!writeFrame(g, token, frame)) return; delay(100) }
+                val now = SystemClock.elapsedRealtime()
+                if (lastLiveAt == 0L && !flippedWriteMode && waitingSince > 0L && now - waitingSince >= 4_500L && supportsDualWriteModes(write)) {
+                    flippedWriteMode = true
+                    preferWriteWithResponse = !preferWriteWithResponse
+                    val retryFrames = decoder.initialFrames().ifEmpty { decoder.nextPollFrames() }
+                    for (frame in retryFrames) { if (!writeFrame(g, token, frame)) return; delay(100) }
+                } else {
+                    for (frame in decoder.nextPollFrames()) { if (!writeFrame(g, token, frame)) return; delay(100) }
+                }
                 delay(1_000)
             }
         } catch (_: TimeoutCancellationException) {
@@ -383,8 +409,29 @@ class ExternalDeviceController internal constructor(context: Context, vin: Strin
 
     private suspend fun writeFrame(g: BluetoothGatt, token: Long, frame: ByteArray): Boolean {
         val target = writeTarget ?: return false
+        val primary = resolveWriteType(target, preferWriteWithResponse)
+        if (writeFrameWithType(g, token, target, frame, primary)) return true
+        if (supportsDualWriteModes(target) && token == generation && g === gatt && canConnect()) {
+            val alternate = if (primary == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            } else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            if (writeFrameWithType(g, token, target, frame, alternate)) {
+                preferWriteWithResponse = alternate == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                return true
+            }
+        }
+        if (g === gatt) fail(ExternalError.WRITE_FAILED)
+        return false
+    }
+
+    private suspend fun writeFrameWithType(
+        g: BluetoothGatt,
+        token: Long,
+        target: BluetoothGattCharacteristic,
+        frame: ByteArray,
+        type: Int,
+    ): Boolean {
         // 固定 ATT 20B 分片，无并发MTU操作；每片等回执，避免厂商栈GATT_BUSY和请求交织。
-        val type = if (target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         for (piece in frame.asList().chunked(20).map { it.toByteArray() }) {
             if (token != generation || g !== gatt || !canConnect()) return false
             val deferred = CompletableDeferred<Boolean>(); writeWaiter = deferred
@@ -392,10 +439,31 @@ class ExternalDeviceController internal constructor(context: Context, vin: Strin
                 else { @Suppress("DEPRECATION") target.writeType = type; @Suppress("DEPRECATION") target.value = piece; @Suppress("DEPRECATION") g.writeCharacteristic(target) }
             val written = accepted && (type == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE || withTimeoutOrNull(5_000) { deferred.await() } == true)
             writeWaiter = null
-            if (!written) { if (g === gatt) fail(ExternalError.WRITE_FAILED); return false }
+            if (!written) return false
             delay(if (type == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) 60 else 20)
         }
         return true
+    }
+
+    private fun isWritable(c: BluetoothGattCharacteristic): Boolean =
+        (c.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0
+
+    private fun isNotifiable(c: BluetoothGattCharacteristic): Boolean =
+        (c.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE)) != 0
+
+    private fun supportsDualWriteModes(c: BluetoothGattCharacteristic): Boolean =
+        (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0 &&
+            (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+
+    private fun resolveWriteType(c: BluetoothGattCharacteristic, withResponse: Boolean): Int {
+        val canWithResp = (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+        val canNoResp = (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        return when {
+            withResponse && canWithResp -> BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            !withResponse && canNoResp -> BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            canWithResp -> BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            else -> BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        }
     }
 
     private fun acceptNotification(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, bytes: ByteArray) {
@@ -458,7 +526,10 @@ class ExternalDeviceController internal constructor(context: Context, vin: Strin
         fun missingPermissions(context: Context): Array<String> = couiNearbyMissingPermissions(Build.VERSION.SDK_INT) {
             context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
         }.toTypedArray()
-        private fun validSecret(s: String) = s.length == 6 && s.all { it in '0'..'9' } || s.length == 12 && s.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' }
+        private fun normalizeSecret(s: String) = s.trim().replace(" ", "").replace(":", "").replace("-", "")
+        private fun validSecret(s: String) = normalizeSecret(s).let { v ->
+            v.length == 6 && v.all { it in '0'..'9' } || v.length == 12 && v.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' }
+        }
     }
 }
 

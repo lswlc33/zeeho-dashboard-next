@@ -85,6 +85,7 @@
     <string name="device_acceptance_cext_family_ant">ANT</string>
     <string name="device_acceptance_cext_family_yanyang">Yanyang</string>
     <string name="device_acceptance_cext_family_jbd">JBD</string>
+    <string name="device_acceptance_cext_family_guoxuan">Guoxuan</string>
     <string name="device_acceptance_cext_family_jikong">Jikong JK</string>
     <string name="device_acceptance_cext_family_yadi">Yadi</string>
     <string name="device_acceptance_cext_family_mingtang">Mingtang</string>

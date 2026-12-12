@@ -173,6 +173,10 @@ private fun antFramingContract(live: ByteArray) {
 
 fun main() {
     ok(ExternalDeviceIdentity.matchName("BlueBabe synthetic") == ExternalFamily.LANBAO, "blue meter")
+    ok(ExternalDeviceIdentity.matchName("蓝宝电量计") == ExternalFamily.LANBAO, "lanbao zh name")
+    ok(ExternalDeviceIdentity.matchName("Bluetooth Speaker") == ExternalFamily.UNKNOWN, "bluetooth not lanbao")
+    ok(ExternalDeviceIdentity.matchName("Gotion synthetic") == ExternalFamily.GUOXUAN, "guoxuan name")
+    ok(ExternalDeviceIdentity.matchName("国轩锂电") == ExternalFamily.GUOXUAN, "guoxuan zh name")
     ok(ExternalDeviceIdentity.matchName("EM2APP synthetic") == ExternalFamily.LUXING, "luxing")
     ok(ExternalDeviceIdentity.matchName("BT37") == ExternalFamily.YANYANG, "numeric BT")
     ok(ExternalDeviceIdentity.matchName("BT audio") == ExternalFamily.UNKNOWN, "generic BT")
@@ -183,6 +187,10 @@ fun main() {
     ok(ExternalDeviceIdentity.serviceHints(listOf("FFE0")).isEmpty(), "shared UUID not brand")
     ok(ExternalDeviceIdentity.serviceHints(listOf("FFE0"), listOf(0x0B65)) == setOf(ExternalFamily.JIKONG), "JK manufacturer hint")
     ok(ExternalDeviceIdentity.serviceHints(listOf("0000ff00-0000-1000-8000-00805f9b34fb")) == setOf(ExternalFamily.JBD), "full UUID hint")
+    ok(ExternalDeviceIdentity.serviceHints(listOf("726E")) == setOf(ExternalFamily.GUOXUAN), "guoxuan 726E hint")
+    ok(ExternalDeviceIdentity.gattProfiles(ExternalFamily.LANBAO).size >= 3, "lanbao multi-channel fallback")
+    ok(ExternalDeviceIdentity.gattProfiles(ExternalFamily.GUOXUAN).first().discoverByProperties, "guoxuan 726E property discovery")
+    ok(ExternalDeviceIdentity.gattProfiles(ExternalFamily.MINGTANG).single().discoverByProperties, "mingtang FA00 property discovery")
     for (family in ExternalFamily.entries) {
         ok((ExternalDeviceProtocol.forFamily(family) != null) == family.supportsConnection, "supported factory " + family)
         if (!family.supportsConnection) ok(ExternalDeviceIdentity.gattProfiles(family).isEmpty(), "unsupported no GATT")
@@ -194,15 +202,20 @@ fun main() {
                 ExternalFamily.ANT -> ok(query.joinToString("") { "%02x".format(it.toInt() and 255) } == "7ea1010000f55862aa55", "ant exact read")
                 ExternalFamily.LANBAO -> ok(query.size == 19 && query[4].toInt() == 0x15 && query[13].toInt() in 1..2, "lan readonly tables")
                 ExternalFamily.LUXING, ExternalFamily.YANYANG -> ok(query.size == 8 && query[1].toInt() == 3 && checksum(query, 0, 6) == ((query[6].toInt() and 255) or ((query[7].toInt() and 255) shl 8)), "modbus readonly CRC")
-                ExternalFamily.JBD -> ok(query.size == 7 && query[1] == 0xA5.toByte() && query[2].toInt() in 3..4, "jbd reads only")
+                ExternalFamily.JBD, ExternalFamily.GUOXUAN -> ok(query.size == 7 && query[1] == 0xA5.toByte() && query[2].toInt() in 3..4, "jbd/guoxuan reads only")
                 ExternalFamily.JIKONG -> ok(query.size == 20 && (query[4].toInt() and 255) in setOf(0x96, 0x97), "jk reads only")
+                ExternalFamily.MINGTANG -> ok(query.decodeToString() == "stateread", "mingtang stateread only")
+                ExternalFamily.YADI -> ok(query.size == 14 && query.decodeToString().startsWith("F403"), "yadi F403 hex read only")
                 else -> error("Unsupported family issued packet")
             }
         }
     }
     val meter = protocol(ExternalFamily.LANBAO, "102938")
+    ok(protocol(ExternalFamily.LANBAO).initialFrames().isEmpty(), "missing secret no initial")
     ok(protocol(ExternalFamily.LANBAO).nextPollFrames().isEmpty(), "missing secret does not send")
     ok(protocol(ExternalFamily.LANBAO, "invalid").nextPollFrames().isEmpty(), "invalid secret does not send")
+    ok(protocol(ExternalFamily.LANBAO, "18:21:A3:3B:45:56").initialFrames().single().size == 19, "lanbao colon-separated hex secret")
+    ok(meter.initialFrames().single().size == 19, "lanbao immediate initial frame")
     val lanQuery = meter.nextPollFrames().single()
     ok(lanQuery.size == 19 && checksum(lanQuery, 0, 16, 0xC328) == ((lanQuery[16].toInt() and 255) shl 8 or (lanQuery[17].toInt() and 255)), "lan request CRC")
     val table = ByteArray(111).also { it.put16(0, 6800, true); it.put32(2, 250, true); it[14] = 29; it.put32(19, 170, true); it.put16(86, 0, true) }
@@ -213,6 +226,7 @@ fun main() {
     ok(reading.chargeState == ExternalChargeState.CHARGING, "lan state")
     ok(meter.onNotification(corrupt(lan)).isEmpty(), "lan CRC reject")
     ok(meter.onNotification(lanbao(ByteArray(134))).isEmpty(), "lan info not fake live")
+    ok(meter.onNotification(lanbao(ByteArray(111))).isEmpty(), "lan zero voltage rejected")
     ok(meter.onNotification(byteArrayOf(0xFA.toByte(), 0x50, 0, 0, 0x15) + lan + lan).size == 2, "lan noise concat recovery")
     meter.onNotification(lan.copyOfRange(0, 40)); meter.reset()
     ok(meter.onNotification(lan.copyOfRange(40, lan.size)).isEmpty(), "lan reset fragment")
@@ -309,7 +323,50 @@ fun main() {
     val balancer = one(k, jk(2, jk04))
     ok(balancer.current == null && balancer.power == null && balancer.temperature == null && balancer.chargeState == null, "jk04 absent fields stay unknown")
     near(balancer.voltage, 6.41, "jk04 sum")
+    // 国轩兼容 JBD 只读
+    val gx = protocol(ExternalFamily.GUOXUAN)
+    near(one(gx, jbd(3, basic)).voltage, 64.0, "guoxuan jbd compat voltage")
+    // 明唐 TLV 实时页（放电正、充电负）
+    val mt = protocol(ExternalFamily.MINGTANG)
+    fun mtTlv(tag: Int, value: ByteArray): ByteArray = byteArrayOf((tag ushr 8).toByte(), tag.toByte(), value.size.toByte()) + value
+    val mtBody = mtTlv(10, byteArrayOf(0x19, 0x00)) + // 64.00 V
+        mtTlv(13, byteArrayOf(0, 0, 0, 0)) +          // charge 0 mA
+        mtTlv(15, byteArrayOf(0, 0, 0x07, 0xD0.toByte())) + // discharge 2000 mA -> +2.0 A
+        mtTlv(4, byteArrayOf(0x0C, 0x80.toByte(), 0x0C, 0x8A.toByte())) + // 3.200V, 3.210V
+        mtTlv(27, byteArrayOf(0x0A, 0xF0.toByte())) + // 28.00 C
+        mtTlv(38, byteArrayOf(85))
+    val mtSize = 6 + mtBody.size
+    val mtFrame = byteArrayOf(0xE1.toByte(), 0x11, 0x00, 0x00, (mtSize ushr 8).toByte(), mtSize.toByte()) + mtBody + byteArrayOf(0x00)
+    val mtReading = fragmented(mt, mtFrame).single()
+    near(mtReading.voltage, 64.0, "mingtang voltage")
+    near(mtReading.current, 2.0, "mingtang discharge current positive")
+    near(mtReading.power, 128.0, "mingtang power")
+    near(mtReading.deltaVoltage, 0.01, "mingtang delta")
+    near(mtReading.temperature, 28.0, "mingtang temp")
+    ok(mtReading.chargeState == ExternalChargeState.DISCHARGING, "mingtang discharge state")
+    // 亚迪 F403 三块读取
+    val yd = protocol(ExternalFamily.YADI)
+    val ydPage = ByteArray(124).also {
+        it.put16(20, 6450) // 64.50 V
+        it[63] = 2
+        it.put16(68, 3220); it.put16(70, 3230)
+    }
+    fun ydResp(slice: ByteArray): ByteArray {
+        val raw = ByteArray(3 + slice.size + 2)
+        raw[0] = 0xF4.toByte(); raw[1] = 3; raw[2] = slice.size.toByte()
+        slice.copyInto(raw, 3)
+        raw.put16(raw.size - 2, checksum(raw, 0, raw.size - 2))
+        return raw.joinToString("") { "%02X".format(it.toInt() and 255) }.encodeToByteArray()
+    }
+    ok(yd.initialFrames().single().decodeToString().startsWith("F40310003C"), "yadi block 0")
+    ok(yd.onNotification(ydResp(ydPage.copyOfRange(0, 60))).isEmpty(), "yadi waits block 1")
+    ok(yd.nextPollFrames().single().decodeToString().startsWith("F403103C3B"), "yadi block 1")
+    ok(yd.onNotification(ydResp(ydPage.copyOfRange(60, 119))).isEmpty(), "yadi waits block 2")
+    ok(yd.nextPollFrames().single().decodeToString().startsWith("F403107705"), "yadi block 2")
+    val ydReading = fragmented(yd, ydResp(ydPage.copyOfRange(119, 124))).single()
+    near(ydReading.voltage, 64.5, "yadi voltage")
+    near(ydReading.deltaVoltage, 0.01, "yadi delta")
     // 有效帧前的伪长帧/超长垃圾不应累积或永久卡死解析器。
-    for (family in listOf(ExternalFamily.ANT, ExternalFamily.LUXING, ExternalFamily.JBD, ExternalFamily.JIKONG)) protocol(family).onNotification(ByteArray(20000) { 0x7E })
+    for (family in listOf(ExternalFamily.ANT, ExternalFamily.LUXING, ExternalFamily.JBD, ExternalFamily.GUOXUAN, ExternalFamily.JIKONG, ExternalFamily.MINGTANG, ExternalFamily.YADI)) protocol(family).onNotification(ByteArray(20000) { 0x7E })
     println("external protocol contract: " + assertions + " assertions passed (synthetic; no Bluetooth hardware)")
 }

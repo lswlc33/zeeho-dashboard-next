@@ -27,7 +27,7 @@ internal typealias AndroidDeviceExternalFamily = DeviceExternalFamily
 internal typealias AndroidDeviceExternalRow = DeviceExternalDevice
 internal typealias AndroidDeviceExternalSnapshot = DeviceExternalSnapshot
 internal fun androidDeviceExternalSecretValid(secret: String): Boolean =
-    secret.trim().replace(" ", "").let { it.matches(Regex("[0-9]{6}")) || it.matches(Regex("[0-9a-fA-F]{12}")) }
+    secret.trim().replace(" ", "").replace(":", "").replace("-", "").let { it.matches(Regex("[0-9]{6}")) || it.matches(Regex("[0-9a-fA-F]{12}")) }
 
 @Composable
 private fun AndroidDeviceExternalActionButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
@@ -50,6 +50,7 @@ private fun externalFamilyLabel(family: AndroidDeviceExternalFamily): StringReso
     AndroidDeviceExternalFamily.ANT -> Res.string.device_parity_cext_family_ant
     AndroidDeviceExternalFamily.YANYANG -> Res.string.device_parity_cext_family_yanyang
     AndroidDeviceExternalFamily.JBD -> Res.string.device_parity_cext_family_jbd
+    AndroidDeviceExternalFamily.GUOXUAN -> Res.string.device_parity_cext_family_guoxuan
     AndroidDeviceExternalFamily.JIKONG -> Res.string.device_parity_cext_family_jikong
     AndroidDeviceExternalFamily.YADI -> Res.string.device_parity_cext_family_yadi
     AndroidDeviceExternalFamily.MINGTANG -> Res.string.device_parity_cext_family_mingtang

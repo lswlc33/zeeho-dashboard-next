@@ -74,10 +74,10 @@
     <string name="device_wiring_waiting_sample">Connected; waiting for a fresh sample</string>
     <string name="device_wiring_scanning">Scanning…</string>
     <string name="device_wiring_stop_scan">Stop scan</string>
-    <string name="device_wiring_mode_eco">ECO</string>
+    <string name="device_wiring_mode_assist">Assist</string>
+    <string name="device_wiring_mode_eco">Eco</string>
     <string name="device_wiring_mode_street">Street</string>
     <string name="device_wiring_mode_sport">Sport</string>
-    <string name="device_wiring_mode_race">Race</string>
     <string name="device_wiring_mode_hold">Hill hold</string>
     <string name="device_wiring_mode_park">Park</string>
     <string name="device_wiring_audio_send">Send selected audio</string>

@@ -377,12 +377,15 @@ private fun ExternalPreferenceCard(content: io.github.suqi8.coui.kmp.basic.CardL
 }
 
 private fun externalSecretValid(value: String): Boolean =
-    value.matches(Regex("[0-9]{6}")) || value.matches(Regex("[0-9a-fA-F]{12}"))
+    value.trim().replace(" ", "").replace(":", "").replace("-", "").let {
+        it.matches(Regex("[0-9]{6}")) || it.matches(Regex("[0-9a-fA-F]{12}"))
+    }
 
 private fun externalFamilyLabel(family: ExternalFamily): Int = when (family) {
     ExternalFamily.ANT -> R.string.cext_family_ant
     ExternalFamily.YANYANG -> R.string.cext_family_yanyang
     ExternalFamily.JBD -> R.string.cext_family_jbd
+    ExternalFamily.GUOXUAN -> R.string.cext_family_guoxuan
     ExternalFamily.JIKONG -> R.string.cext_family_jikong
     ExternalFamily.YADI -> R.string.cext_family_yadi
     ExternalFamily.MINGTANG -> R.string.cext_family_mingtang

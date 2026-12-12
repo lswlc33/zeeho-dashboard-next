@@ -135,10 +135,10 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     val boostState = rememberDeviceGaugeBoostState(effectivePowerW, boostThresholdW, boostStyle)
     val values = listOf(androidDeviceNumber(metric("socPercent"), 0, "%"), androidDeviceNumber(metric("tempC"), 1, "°C"),
         stringResource(when (metric("modeRaw")?.toInt()) {
-            51 -> Res.string.device_wiring_mode_eco
-            3 -> Res.string.device_wiring_mode_street
-            15, 35 -> Res.string.device_wiring_mode_sport
-            19 -> Res.string.device_wiring_mode_race
+            51 -> Res.string.device_wiring_mode_assist
+            3 -> Res.string.device_wiring_mode_eco
+            15, 35 -> Res.string.device_wiring_mode_street
+            19 -> Res.string.device_wiring_mode_sport
             32 -> Res.string.device_wiring_mode_hold
             34 -> Res.string.device_wiring_mode_park
             else -> Res.string.device_wiring_unknown

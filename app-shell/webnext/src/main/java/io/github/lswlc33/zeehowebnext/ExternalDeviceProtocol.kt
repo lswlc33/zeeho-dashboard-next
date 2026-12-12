@@ -32,8 +32,10 @@ interface ExternalDeviceProtocol {
         fun forFamily(family: ExternalFamily, secret: String? = null): ExternalDeviceProtocol? = when (family) {
             ExternalFamily.ANT -> AntExternalProtocol()
             ExternalFamily.YANYANG -> YanYangExternalProtocol()
-            ExternalFamily.JBD -> JbdExternalProtocol()
+            ExternalFamily.JBD, ExternalFamily.GUOXUAN -> JbdExternalProtocol()
             ExternalFamily.JIKONG -> JikongExternalProtocol()
+            ExternalFamily.YADI -> YadiExternalProtocol()
+            ExternalFamily.MINGTANG -> MingtangExternalProtocol()
             ExternalFamily.LANBAO -> LanBaoExternalProtocol(secret)
             ExternalFamily.LUXING -> LuXingExternalProtocol()
             else -> null
@@ -116,7 +118,7 @@ private fun modbusBuffer(lengths: Set<Int>, acceptsSlave: (Int) -> Boolean) = Ex
     }, valid = { b, at, n -> crc(b, at, at + n - 2) == b.le16(at + n - 2) })
 
 private class LanBaoExternalProtocol(secret: String?) : ExternalDeviceProtocol {
-    private val matching = secret?.trim()?.let { value ->
+    private val matching = secret?.trim()?.replace(" ", "")?.replace(":", "")?.replace("-", "")?.let { value ->
         when {
             value.length == 6 && value.all { it in '0'..'9' } -> ByteArray(6) { (value[it] - '0').toByte() }
             value.length == 12 && value.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' } ->
@@ -133,12 +135,20 @@ private class LanBaoExternalProtocol(secret: String?) : ExternalDeviceProtocol {
                 b.u8(at + 1) != 0x50 -> -1
                 n < 5 -> 0
                 b.u8(at + 4) != 0x15 -> -1
-                n >= 130 && validFrame(b, at, 130) -> 130
-                n >= 153 -> if (validFrame(b, at, 153)) 153 else -1
-                else -> 0
+                n < 130 -> 0
+                else -> {
+                    val preferred = if (b.u8(at + 13) == 2) 153 else 130
+                    val fallback = if (preferred == 130) 153 else 130
+                    when {
+                        n >= preferred && validFrame(b, at, preferred) -> preferred
+                        n >= fallback && validFrame(b, at, fallback) -> fallback
+                        n >= 153 -> -1
+                        else -> 0
+                    }
+                }
             }
         }, valid = { b, at, n -> validFrame(b, at, n) })
-    override fun initialFrames(): List<ByteArray> = emptyList()
+    override fun initialFrames(): List<ByteArray> = if (matching == null) emptyList() else listOf(readTable(1))
     override fun nextPollFrames(): List<ByteArray> {
         if (matching == null) return emptyList()
         poll++
@@ -151,8 +161,11 @@ private class LanBaoExternalProtocol(secret: String?) : ExternalDeviceProtocol {
             // 表2是设备资料；不能用其中中继保护板身份或标称值覆盖实测主数据。
             if (frame.size != 130) return@mapNotNull null
             val data = frame.copyOfRange(16, 127)
+            val voltage = data.be16(0) / 100.0
+            val soc = data.be16(6) / 10
+            if (voltage <= 0.0 || voltage > 650.0 || soc > 100) return@mapNotNull null
             val current = -data.be32(2) / 100.0
-            ExternalReading(data.be16(0) / 100.0, current, -data.be32(19).toDouble(),
+            ExternalReading(voltage, current, -data.be32(19).toDouble(),
                 data.be16(86) / 1000.0, data[14].toDouble(), state(current, 0.3))
         }
     }
@@ -465,4 +478,275 @@ private class JikongExternalProtocol : ExternalDeviceProtocol {
     private fun float(data: ByteArray, at: Int): Double = Float.fromBits(data.le32(at)).toDouble()
     private fun ascii(data: ByteArray, at: Int, count: Int): String = data.copyOfRange(at, at + count).takeWhile { it != 0.toByte() }
         .filter { it.toInt() in 32..126 }.toByteArray().decodeToString().trim()
+}
+
+/** 同步自 maibms MingtangProtocol：FA00 上发送 stateread，解析 0xE1 0x11 0x00 TLV 实时页。 */
+private class MingtangExternalProtocol : ExternalDeviceProtocol {
+    private val buffer = ByteArray(4096)
+    private var buffered = 0
+
+    override fun initialFrames(): List<ByteArray> = listOf(READ.copyOf())
+    override fun nextPollFrames(): List<ByteArray> = listOf(READ.copyOf())
+    override fun reset() { buffered = 0 }
+
+    override fun onNotification(bytes: ByteArray): List<ExternalReading> {
+        val readings = mutableListOf<ExternalReading>()
+        var offset = 0
+        while (offset < bytes.size) {
+            val count = minOf(bytes.size - offset, buffer.size - buffered)
+            bytes.copyInto(buffer, buffered, offset, offset + count)
+            buffered += count
+            offset += count
+            drain(readings)
+        }
+        return readings
+    }
+
+    private fun drain(readings: MutableList<ExternalReading>) {
+        var start = 0
+        while (start < buffered) {
+            val kind = buffer.u8(start)
+            if (kind != LIVE && kind != 0xE2 && kind !in 0xF1..0xF3) { start++; continue }
+            val available = buffered - start
+            if ((available >= 2 && buffer.u8(start + 1) != 0x11) || (available >= 3 && buffer.u8(start + 2) != 0x00)) {
+                start++; continue
+            }
+            if (available < HEADER_SIZE) break
+            val size = buffer.be16(start + 4) + 1
+            if (size !in (HEADER_SIZE + 1)..buffer.size) { start++; continue }
+            val firstTlv = start + HEADER_SIZE
+            val tail = start + size - 1
+            if (kind == LIVE && !tlvsCanFit(firstTlv, tail)) { start++; continue }
+            if (available < size) break
+            if (kind == LIVE) decodeLive(firstTlv, tail)?.let(readings::add)
+            start += size
+        }
+        if (start != 0) {
+            buffer.copyInto(buffer, 0, start, buffered)
+            buffered -= start
+        }
+    }
+
+    private fun tlvsCanFit(firstTlv: Int, tail: Int): Boolean {
+        var offset = firstTlv
+        while (offset < tail) {
+            if (tail - offset < 3) return false
+            if (buffered - offset < 3) return true
+            offset += 3 + buffer.u8(offset + 2)
+        }
+        return offset == tail
+    }
+
+    private fun decodeLive(firstTlv: Int, tail: Int): ExternalReading? {
+        var voltage: Double? = null
+        var chargeMa: Int? = null
+        var dischargeMa: Int? = null
+        var totalCap: Double? = null
+        var remainCap: Double? = null
+        var soc: Int? = null
+        var cells: List<Double>? = null
+        val temperatures = mutableListOf<Double>()
+        val seen = BooleanArray(TAG_SOC + 1)
+        var offset = firstTlv
+        while (offset < tail) {
+            val tag = buffer.be16(offset)
+            val length = buffer.u8(offset + 2)
+            val value = offset + 3
+            liveFieldLengthMatches(tag, length)?.let { matches ->
+                if (!matches || seen[tag]) return null
+                seen[tag] = true
+            }
+            when (tag) {
+                3 -> {
+                    val count = if (length == 1) buffer.u8(value) else buffer.be16(value)
+                    if (count !in 1..MAX_CELLS) return null
+                }
+                4 -> cells = buildList {
+                    for (index in 0 until length / 2) {
+                        when (val mv = buffer.be16(value + index * 2)) {
+                            0, 0xFFFF -> Unit
+                            in 1..MAX_CELL_MV -> add(mv / 1000.0)
+                            else -> return null
+                        }
+                    }
+                }
+                5, 6, 7 -> {
+                    val mv = buffer.be16(value)
+                    if (mv > MAX_CELL_MV && mv != 0xFFFF) return null
+                }
+                10 -> {
+                    val raw = buffer.be16(value)
+                    if (raw !in 1..(MAX_CELLS * MAX_CELL_MV / 10)) return null
+                    voltage = raw / 100.0
+                }
+                13, 15 -> {
+                    val ma = buffer.be32(value)
+                    if (ma !in -MAX_CURRENT_MA..MAX_CURRENT_MA) return null
+                    if (tag == 13) chargeMa = ma else dischargeMa = ma
+                }
+                24 -> if (buffer.u8(value) !in 0..1) return null
+                in 27..31 -> when (val raw = buffer.be16(value).toShort().toInt()) {
+                    -27300, 30000 -> Unit
+                    in -10000..20000 -> temperatures += raw / 100.0
+                    else -> return null
+                }
+                36, 37 -> {
+                    val mah = buffer.be32(value)
+                    if (mah !in 0..MAX_CAPACITY_MAH || (tag == 36 && mah == 0)) return null
+                    if (tag == 36) totalCap = mah / 1000.0 else remainCap = mah / 1000.0
+                }
+                TAG_SOC -> soc = buffer.u8(value).takeIf { it <= 100 } ?: return null
+            }
+            offset = value + length
+        }
+        val v = voltage ?: return null
+        if (soc == null) return null
+        if (chargeMa == null && dischargeMa == null && totalCap == null && remainCap == null &&
+            temperatures.isEmpty() && cells.isNullOrEmpty()) return null
+        // 几何面板统一放电为正、充电为负。
+        val current = if (chargeMa != null && dischargeMa != null) (dischargeMa.toLong() - chargeMa) / 1000.0 else null
+        return ExternalReading(
+            voltage = v,
+            current = current,
+            power = current?.let { v * it },
+            deltaVoltage = cells?.let(::delta),
+            temperature = maxTemperature(temperatures),
+            chargeState = state(current, 0.01),
+        )
+    }
+
+    private fun liveFieldLengthMatches(tag: Int, length: Int): Boolean? = when (tag) {
+        3 -> length == 1 || length == 2
+        4 -> length in 2..(MAX_CELLS * 2) && length % 2 == 0
+        5, 6, 7, 10, 26, in 27..31 -> length == 2
+        13, 15, 25, 36, 37 -> length == 4
+        17, 19, 21, 24, TAG_SOC -> length == 1
+        else -> null
+    }
+
+    companion object {
+        private const val HEADER_SIZE = 6
+        private const val LIVE = 0xE1
+        private const val TAG_SOC = 38
+        private const val MAX_CELLS = 32
+        private const val MAX_CELL_MV = 6000
+        private const val MAX_CURRENT_MA = 10_000_000
+        private const val MAX_CAPACITY_MAH = 10_000_000
+        private val READ = "stateread".encodeToByteArray()
+    }
+}
+
+/** 同步自 maibms YadiProtocol：Nordic UART 上的 F403 ASCII Hex 只读三块协议，整页校验通过后发布读数。 */
+private class YadiExternalProtocol : ExternalDeviceProtocol {
+    private data class Block(val offset: Int, val count: Int) {
+        val address: Int get() = PAGE_ADDRESS + offset
+    }
+
+    private val page = ByteArray(PAGE_SIZE)
+    private val nibbles = ByteArray((RESPONSE_HEADER_SIZE + 0xFF + CRC_SIZE) * 2)
+    private var buffered = 0
+    private var blockIndex = 0
+    private var awaitingBlock = false
+
+    override fun initialFrames(): List<ByteArray> = listOf(requestCurrent())
+    override fun nextPollFrames(): List<ByteArray> = listOf(requestCurrent())
+    override fun reset() {
+        buffered = 0
+        blockIndex = 0
+        awaitingBlock = false
+        page.fill(0)
+    }
+
+    private fun requestCurrent(): ByteArray {
+        val block = BLOCKS[blockIndex]
+        awaitingBlock = true
+        return readFrame(block.address, block.count)
+    }
+
+    override fun onNotification(bytes: ByteArray): List<ExternalReading> {
+        if (!awaitingBlock) return emptyList()
+        val block = BLOCKS[blockIndex]
+        for (byte in bytes) {
+            val digit = hexDigit(byte)
+            if (digit < 0) { buffered = 0; continue }
+            if (buffered < HEADER.size && digit != HEADER[buffered]) {
+                buffered = 0
+                if (digit != HEADER[0]) continue
+            }
+            nibbles[buffered++] = digit.toByte()
+            if (buffered < RESPONSE_HEADER_SIZE * 2) continue
+            val count = decodedByte(HEADER.size)
+            val crcOffset = RESPONSE_HEADER_SIZE + count
+            val frameSize = crcOffset + CRC_SIZE
+            if (buffered < frameSize * 2) continue
+            val frame = ByteArray(frameSize) { decodedByte(it * 2).toByte() }
+            buffered = 0
+            if (crc(frame, 0, crcOffset) != frame.le16(crcOffset)) {
+                reset()
+                return emptyList()
+            }
+            if (count != block.count) {
+                if (BLOCKS.any { it.count == count }) continue
+                reset()
+                return emptyList()
+            }
+            frame.copyInto(page, block.offset, RESPONSE_HEADER_SIZE, crcOffset)
+            awaitingBlock = false
+            blockIndex++
+            if (blockIndex < BLOCKS.size) return emptyList()
+            return finishPage()
+        }
+        return emptyList()
+    }
+
+    private fun finishPage(): List<ExternalReading> {
+        val cellCount = page.u8(63)
+        val voltageCv = page.le16(20)
+        if (cellCount !in 1..MAX_CELLS || voltageCv !in 1..MAX_PACK_CENTIVOLTS) {
+            reset()
+            return emptyList()
+        }
+        val cells = List(cellCount) { index -> page.le16(68 + index * 2) }
+            .filter { it in 1..MAX_CELL_MILLIVOLTS }
+            .map { it / 1000.0 }
+        blockIndex = 0
+        return listOf(ExternalReading(voltage = voltageCv / 100.0, deltaVoltage = delta(cells)))
+    }
+
+    private fun decodedByte(index: Int): Int = (nibbles[index].toInt() shl 4) or nibbles[index + 1].toInt()
+
+    companion object {
+        private const val PAGE_ADDRESS = 0x1000
+        private const val PAGE_SIZE = 124
+        private const val REQUEST_BODY_SIZE = 5
+        private const val RESPONSE_HEADER_SIZE = 3
+        private const val CRC_SIZE = 2
+        private const val MAX_CELLS = 24
+        private const val MAX_PACK_CENTIVOLTS = 20_000
+        private const val MAX_CELL_MILLIVOLTS = 6_000
+        private const val HEX_DIGITS = "0123456789ABCDEF"
+        private val HEADER = intArrayOf(0xF, 4, 0, 3)
+        private val BLOCKS = listOf(Block(0, 60), Block(60, 59), Block(119, 5))
+
+        private fun readFrame(address: Int, count: Int): ByteArray {
+            val frame = byteArrayOf(0xF4.toByte(), 3, (address ushr 8).toByte(), address.toByte(), count.toByte(), 0, 0)
+            val checksum = crc(frame, 0, REQUEST_BODY_SIZE)
+            frame[REQUEST_BODY_SIZE] = checksum.toByte()
+            frame[REQUEST_BODY_SIZE + 1] = (checksum ushr 8).toByte()
+            return buildString(frame.size * 2) {
+                for (b in frame) {
+                    val v = b.toInt() and 0xFF
+                    append(HEX_DIGITS[v ushr 4])
+                    append(HEX_DIGITS[v and 0xF])
+                }
+            }.encodeToByteArray()
+        }
+
+        private fun hexDigit(byte: Byte): Int = when (val ascii = byte.toInt()) {
+            in '0'.code..'9'.code -> ascii - '0'.code
+            in 'A'.code..'F'.code -> ascii - 'A'.code + 10
+            in 'a'.code..'f'.code -> ascii - 'a'.code + 10
+            else -> -1
+        }
+    }
 }
