@@ -58,6 +58,52 @@ internal object CouiVehicleAssetCache {
         store(context).invalidate(rawUrl, VehicleAssetKind.valueOf(kind.name), expectedFile, identity)
     } catch (_: Exception) { false }
 
+    /** Persist already-downloaded preset GLB bytes so the 3D viewer loads immediately without re-downloading. */
+    fun storePreset(context: Context, rawUrl: String, bytes: ByteArray): Boolean = try {
+        if (rawUrl.isBlank() || bytes.size < 12) false
+        else if (bytes[0] != 0x67.toByte() || bytes[1] != 0x6c.toByte() || bytes[2] != 0x54.toByte() || bytes[3] != 0x46.toByte()) false
+        else {
+            val dir = presetDir(context)
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, presetKey(rawUrl) + ".glb")
+            val tmp = File(dir, target.name + ".tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+            prunePresets(dir, maxFiles = 12)
+            true
+        }
+    } catch (_: Exception) { false }
+
+    /** Fast local hit for a previously downloaded preset GLB. */
+    fun cachedPreset(context: Context, rawUrl: String): File? = safely {
+        if (rawUrl.isBlank()) return@safely null
+        val file = File(presetDir(context), presetKey(rawUrl) + ".glb")
+        if (!file.isFile || file.length() < 12L) return@safely null
+        val header = ByteArray(4)
+        file.inputStream().use { if (it.read(header) != 4) return@safely null }
+        if (header[0] != 0x67.toByte() || header[1] != 0x6c.toByte() || header[2] != 0x54.toByte() || header[3] != 0x46.toByte()) {
+            file.delete(); return@safely null
+        }
+        file.setLastModified(System.currentTimeMillis())
+        file
+    }
+
+    private fun presetDir(context: Context): File = File(context.applicationContext.filesDir, "vehicle-preset-cache")
+
+    private fun presetKey(rawUrl: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(rawUrl.trim().toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun prunePresets(dir: File, maxFiles: Int) {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".glb") } ?: return
+        if (files.size <= maxFiles) return
+        files.sortedByDescending { it.lastModified() }.drop(maxFiles).forEach { runCatching { it.delete() } }
+    }
+
     private fun store(context: Context): VehicleAssetDiskCache {
         val directory = File(context.filesDir, "vehicle-art-cache").canonicalFile
         return stores.getOrPut(directory.path) { VehicleAssetDiskCache(directory, VehicleAssetHttps::open) }

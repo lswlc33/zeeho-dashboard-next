@@ -313,7 +313,7 @@ object CouiVehicleSettingResolver {
             // 有有效读数的只读信息并未灰显；本机坐垫声明行在加载/焦点过渡期保持占位不跳动；控制器等灰显但可点击的入口仍受此开关控制。
             val keepLocalSeatStable = definition.id == "local-seat-visibility" && !context.demo
             val usable = keepLocalSeatStable || (applicable && available.enabled &&
-                (available.setting?.spec?.noWrite == true || available.canOpen))
+                (available.setting?.spec?.noWrite == true || available.canOpen || snapshot.retained))
             if (!context.showUnavailable && !usable) return null
             return if (applicable) row else row.copy(enabled = false, canOpen = false, canEdit = false)
         }

@@ -1120,12 +1120,53 @@ public class AppRepository(
                     live.local + ("capability.localPreferences" to "supported") else base.local)
             }.stateIn(scope, SharingStarted.Eagerly, settingsState(repository.state.value, settingsRouteState.value))
 
+            private fun diskCacheKey(identity: VehicleSettingsIdentity, model: String): String =
+                "vs_" + identity.vin + "_" + model
+
+            private fun loadDiskCache(identity: VehicleSettingsIdentity, model: String): VehicleSettingsRead? {
+                val disk = store as? VehicleSettingsDiskCache ?: return null
+                val raw = disk.readVehicleSettingsCache(diskCacheKey(identity, model)) ?: return null
+                return runCatching {
+                    val obj = Json.parseToJsonElement(raw).jsonObject
+                    val items = obj["items"] as? JsonArray ?: return null
+                    val info = obj["info"] as? JsonObject ?: return null
+                    val powers = obj["powers"]
+                    val home = obj["home"] as? JsonObject
+                    VehicleSettingsRead(
+                        items = VehicleSettingsReply(ok = true, data = items),
+                        info = VehicleSettingsReply(ok = true, data = info),
+                        powers = VehicleSettingsReply(ok = powers != null, data = powers),
+                        home = VehicleSettingsReply(ok = home != null, data = home),
+                    )
+                }.getOrNull()
+            }
+
+            private fun saveDiskCache(identity: VehicleSettingsIdentity, model: String, read: VehicleSettingsRead) {
+                val disk = store as? VehicleSettingsDiskCache ?: return
+                val items = read.items.data as? JsonArray ?: return
+                val info = read.info.data as? JsonObject ?: return
+                runCatching {
+                    val payload = buildJsonObject {
+                        put("items", items)
+                        put("info", info)
+                        read.powers.data?.let { put("powers", it) }
+                        (read.home.data as? JsonObject)?.let { put("home", it) }
+                    }.toString()
+                    disk.writeVehicleSettingsCache(diskCacheKey(identity, model), payload)
+                }
+            }
+
             override fun cachedRead(identity: VehicleSettingsIdentity): VehicleSettingsRead? {
                 val current = repository.state.value
-                val cached = settingsReadCache.value ?: return null
-                return cached.read.takeIf { current.accountsLoaded && current.vehicle != null &&
-                    settingsIdentity(current) == identity && cached.identity == identity &&
-                    cached.model == appVehicleSettingsModel(current) }
+                if (!current.accountsLoaded || current.vehicle == null || settingsIdentity(current) != identity) return null
+                val model = appVehicleSettingsModel(current)
+                val cached = settingsReadCache.value
+                if (cached != null && cached.identity == identity && cached.model == model) return cached.read
+                // Hydrate persisted structure on cold start with capturedAt=0 so first frame is complete
+                // while background read() still refreshes live values silently.
+                val restored = loadDiskCache(identity, model) ?: return null
+                settingsReadCache.value = SettingsReadCache(identity, model, 0L, restored)
+                return restored
             }
 
             override suspend fun read(identity: VehicleSettingsIdentity, force: Boolean): VehicleSettingsRead = settingsReadMutex.withLock {
@@ -1136,7 +1177,7 @@ public class AppRepository(
                 val cached = settingsReadCache.value
                 val now = platform.nowMillis()
                 if (!force && cached != null && cached.identity == identity && cached.model == model &&
-                    now >= cached.capturedAt && now - cached.capturedAt < 300_000L) return@withLock cached.read
+                    cached.capturedAt > 0L && now >= cached.capturedAt && now - cached.capturedAt < 300_000L) return@withLock cached.read
                 val read = CouiVehicleSettingsLoader.load { action, values ->
                     call(action, identity, null, values, isCurrent = { settingsIdentity(repository.state.value) == identity })
                 }
@@ -1146,6 +1187,7 @@ public class AppRepository(
                     if (read.items.ok && !read.items.auth && read.items.data is JsonArray &&
                         read.info.ok && !read.info.auth && read.info.data is JsonObject) {
                         settingsReadCache.value = SettingsReadCache(identity, model, platform.nowMillis(), read)
+                        saveDiskCache(identity, model, read)
                     }
                 }
                 read

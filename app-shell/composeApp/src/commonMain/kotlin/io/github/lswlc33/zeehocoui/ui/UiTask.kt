@@ -108,6 +108,7 @@ internal fun errorResource(code: String): StringResource = when {
     code == "OPERATION_FAILED" -> Res.string.ios_error_operation
     code == "READ_FAILED" -> Res.string.ios_error_read
     code == "SERVER_REJECTED" -> Res.string.ios_error_server
+    code.startsWith("SURFACE_") || code.contains("app_group") || code.contains("credential") || code.contains("widget") -> Res.string.widget_error
     else -> Res.string.ios_error_generic
 }
 

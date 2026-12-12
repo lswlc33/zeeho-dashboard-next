@@ -241,6 +241,8 @@ internal fun CustomDriveModePage(
         supportsCustomDrivingMode = true,
         supportsCustomizeMaxSpeed = true,
         supportedModes = DrivingModeCode.entries.toSet(),
+        customFeatures = CustomDriveModePolicy.DEFAULT_CUSTOM_FEATURES,
+        customFeatureEvidence = true,
     )
 
     val reportedModeCodes: Set<DrivingModeCode> = remember(snapshot, isPreview) {
@@ -661,6 +663,8 @@ private fun CdmDetailScreen(
     val haptic = rememberCouiHaptic()
     val speedRange = capabilities.customSpeedRange
     val initial = remember(item) { item.param ?: CustomDriveModePolicy.defaultCustomParam(item.mode, speedRange) }
+    val useDefaultFeatures = !capabilities.customFeatureEvidence || capabilities.customFeatures.isEmpty()
+    fun showFeature(code: String): Boolean = useDefaultFeatures || capabilities.supportsCustomFeature(code)
 
     val modeName = initial.modeName
     var energyLevel by remember(item) { mutableIntStateOf(initial.energyRecLevel.coerceIn(0, 4)) }
@@ -758,7 +762,7 @@ private fun CdmDetailScreen(
         }
 
         // 2. 动能回收（独立卡片，COUI 原生 5 档滑块 + 步进震动）
-        if (capabilities.supportsCustomFeature(CustomDriveModePolicy.FEATURE_ENERGY_RECOVERY)) {
+        if (showFeature(CustomDriveModePolicy.FEATURE_ENERGY_RECOVERY)) {
             item(key = "energy-recovery") {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     CardListGroup {
@@ -782,7 +786,7 @@ private fun CdmDetailScreen(
         }
 
         // 3. 动力曲线（独立卡片）
-        if (capabilities.supportsCustomFeature(CustomDriveModePolicy.FEATURE_POWER_CURVE)) {
+        if (showFeature(CustomDriveModePolicy.FEATURE_POWER_CURVE)) {
             item(key = "power-curve") {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     Column(Modifier.fillMaxWidth()) {
@@ -859,7 +863,7 @@ private fun CdmDetailScreen(
         }
 
         // 4. 极速（独立一块，放在动力曲线下方；使用精准对齐的刻度尺 + 光滑滑块 + 步进震动）
-        if (capabilities.supportsCustomFeature(CustomDriveModePolicy.FEATURE_EXTREME_SPEED)) {
+        if (showFeature(CustomDriveModePolicy.FEATURE_EXTREME_SPEED)) {
             item(key = "max-speed") {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                     Column(Modifier.fillMaxWidth()) {
@@ -909,7 +913,7 @@ private fun CdmDetailScreen(
         }
 
         // 5. 油门灵敏度（独立卡片，与动能回收同款 COUI 3 档滑块 + 步进震动）
-        if (capabilities.supportsCustomFeature(CustomDriveModePolicy.FEATURE_THROTTLE_SENSITIVITY)) {
+        if (showFeature(CustomDriveModePolicy.FEATURE_THROTTLE_SENSITIVITY)) {
             item(key = "throttle-sensitivity") {
                 val throttleIndex = throttleLabels.indexOfFirst { it.first == throttleSen }.coerceAtLeast(0)
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -936,8 +940,8 @@ private fun CdmDetailScreen(
             }
         }
 
-        val showEleBrake = capabilities.supportsCustomFeature(CustomDriveModePolicy.FEATURE_ELECTRONIC_BRAKE)
-        val showEtcs = capabilities.supportsCustomFeature(CustomDriveModePolicy.FEATURE_E_TCS)
+        val showEleBrake = showFeature(CustomDriveModePolicy.FEATURE_ELECTRONIC_BRAKE)
+        val showEtcs = showFeature(CustomDriveModePolicy.FEATURE_E_TCS)
         if (showEleBrake || showEtcs) {
             item(key = "safety-switches") {
                 Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
@@ -1256,9 +1260,15 @@ internal fun CustomDriveModeDetailRoutePage(
         supportsCustomDrivingMode = true,
         supportsCustomizeMaxSpeed = true,
         supportedModes = DrivingModeCode.entries.toSet(),
+        customFeatures = CustomDriveModePolicy.DEFAULT_CUSTOM_FEATURES,
+        customFeatureEvidence = true,
     )
-    val activeItem = remember(snapshot, isPreview, targetMode) {
+    val reportedItem = remember(snapshot, targetMode) {
         snapshot?.modes?.firstOrNull { it.mode == targetMode }
+    }
+    val detailReadOnly = readOnly || (!isPreview && reportedItem?.param == null)
+    val activeItem = remember(reportedItem, isPreview, targetMode) {
+        reportedItem
             ?: CustomDriveModePolicy.sampleModes().firstOrNull { it.mode == targetMode }
             ?: DrivingModeItem(null, targetMode, false, CustomDriveModePolicy.defaultCustomParam(targetMode))
     }
@@ -1266,13 +1276,13 @@ internal fun CustomDriveModeDetailRoutePage(
     CdmDetailScreen(
         item = activeItem,
         capabilities = capabilities,
-        readOnly = readOnly,
+        readOnly = detailReadOnly,
         writing = writing,
         snackbar = snackbar,
         onBack = { if (!writing) onBack() },
         onSave = { editedParam ->
             val currentSnap = snapshot ?: return@CdmDetailScreen
-            if (writing || readOnly) return@CdmDetailScreen
+            if (writing || detailReadOnly) return@CdmDetailScreen
             writing = true
             scope.launch {
                 try {

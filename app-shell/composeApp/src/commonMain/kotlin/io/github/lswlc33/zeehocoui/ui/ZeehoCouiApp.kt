@@ -141,13 +141,8 @@ public fun ZeehoCouiApp(
         }
         snackbar.showSnackbar(getString(message))
     }
-    LaunchedEffect(snackbar, surfaceError) {
-        val route = (stack.lastOrNull() as? AppRoute)?.path?.substringBefore('/')?.substringBefore('?')
-        if (route !in setOf("system_surfaces", "widgets") &&
-            surfaceError.isNotBlank() && surfaceError !in setOf("CANCELLED", "STALE_RESULT")) {
-            snackbar.showSnackbar(operationErrorMessage(surfaceError))
-        }
-    }
+    // Surface sync errors are displayed inside the Widgets & Live Activities page instead of
+    // popping an anonymous generic error snackbar on the Home screen during cold start.
     LaunchedEffect(surfaceTicket?.id) {
         if (surfaceTicket != null) while (stack.size > 1) stack.removeLastOrNull()
     }

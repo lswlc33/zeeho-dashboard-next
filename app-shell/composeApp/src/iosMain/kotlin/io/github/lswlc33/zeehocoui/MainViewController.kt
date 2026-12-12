@@ -13,12 +13,24 @@ import androidx.compose.ui.window.ComposeUIViewController
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.data.KtorAppTransport
 import io.github.lswlc33.zeehocoui.data.generatedProtocolCredentials
+import androidx.compose.runtime.LaunchedEffect
 import io.github.lswlc33.zeehocoui.platform.IosAppPlatform
+import io.github.lswlc33.zeehocoui.platform.IosHistoryHostPort
+import io.github.lswlc33.zeehocoui.platform.IosMediaHostPort
 import io.github.lswlc33.zeehocoui.platform.IosProfileHostPort
+import io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationState
 import io.github.lswlc33.zeehocoui.platform.IosPlatformFileExchange
+import io.github.lswlc33.zeehocoui.platform.IosVehicleSettingsPlatformPort
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
+import io.github.lswlc33.zeehocoui.platform.LocalVehicleSettingsPlatformPort
 import io.github.lswlc33.zeehocoui.platform.KeychainAppStore
 import io.github.lswlc33.zeehocoui.platform.createIosHttpClient
+import io.github.lswlc33.zeehocoui.ui.LocalHistoryHostPort
 import io.github.lswlc33.zeehocoui.ui.ZeehoCouiApp
 import platform.UIKit.UIViewController
 
@@ -46,15 +58,38 @@ private fun createMainViewController(
         val repository = remember { AppRepository(KeychainAppStore(), platform, transport, snapshotDispatcher = kotlinx.coroutines.Dispatchers.Default) }
         val files = remember { IosPlatformFileExchange { controller } }
         val profilePort = remember(repository, client) { IosProfileHostPort(repository, client) }
+        val mediaPort = remember(repository, client) { IosMediaHostPort(repository, client) }
+        val vehicleSettingsPort = remember { IosVehicleSettingsPlatformPort() }
+        val historyPort = remember(repository) { IosHistoryHostPort(repository) }
         val scope = rememberCoroutineScope()
         val surfaces = remember(repository, delegate) { delegate?.let {
             SystemSurfacesController(repository, IosPlatformSystemSurfaces(it), platform, generatedProtocolCredentials())
         } }
+        LaunchedEffect(repository, historyPort) {
+            repository.state.collect { state -> historyPort.recordObservation(state) }
+        }
+        LaunchedEffect(repository) {
+            while (isActive) {
+                delay(30_000)
+                val active = UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive
+                val cur = repository.state.value
+                if (active && cur.accountsLoaded && cur.account != null) {
+                    try { repository.refreshForeground() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Silent foreground polling matches Android CouiMainActivity. */ }
+                }
+            }
+        }
         DisposableEffect(client, transport, surfaces) {
             surfaces?.start(scope)
             onDispose { surfaces?.stop(); transport.close(); client.close() }
         }
-        CompositionLocalProvider(LocalProfileHostPort provides profilePort) {
+        CompositionLocalProvider(
+            LocalProfileHostPort provides profilePort,
+            LocalMediaHostPort provides mediaPort,
+            LocalVehicleSettingsPlatformPort provides vehicleSettingsPort,
+            LocalHistoryHostPort provides historyPort,
+        ) {
             ZeehoCouiApp(repository, files, surfaces = surfaces, openCarPlay = carPlay?.let { it::openCarPlay },
                 iosDiagnosticsEnabled = true,
                 capabilities = io.github.lswlc33.zeehocoui.platform.AppHostCapabilities(

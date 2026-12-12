@@ -4,14 +4,45 @@ package io.github.lswlc33.zeehowebnext
 data class GaugePreferences(
     val powerFormula: String = CouiGaugePowerPolicy.DEFAULT_POWER_FORMULA,
     val useGpsAbove45: Boolean = false,
+    val gpsMode: String = CouiGaugePowerPolicy.GPS_MODE_OFF,
+    val maxPowerW: Int = CouiGaugePowerPolicy.DEFAULT_MAX_POWER_W,
+    val boostStyle: String = CouiGaugePowerPolicy.BOOST_STYLE_WARP,
+    val boostThresholdW: Int = CouiGaugePowerPolicy.DEFAULT_BOOST_THRESHOLD_W,
 )
 
 /** Pure, bounded arithmetic; no interpreter, script engine, names, functions or side effects. */
 object CouiGaugePowerPolicy {
     const val DEFAULT_POWER_FORMULA = "(x - 1500)*20"
+    const val DEFAULT_MAX_POWER_W = 8000
+    const val DEFAULT_BOOST_THRESHOLD_W = 5000
+    const val MIN_MAX_POWER_W = 500
+    const val MAX_MAX_POWER_W = 50000
     const val PREFERENCES_NAME = "coui-gauge"
     const val KEY_POWER_FORMULA = "power_formula"
+    const val KEY_MAX_POWER_W = "max_power_w"
+    const val KEY_BOOST_STYLE = "boost_style"
+    const val KEY_BOOST_THRESHOLD_W = "boost_threshold_w"
     const val KEY_GPS_ABOVE_45 = "gps_above_45"
+    const val KEY_GPS_MODE = "gps_speed_mode"
+    const val GPS_MODE_OFF = "off"
+    const val GPS_MODE_ABOVE_45 = "above_45"
+    const val GPS_MODE_ALWAYS = "always"
+    const val BOOST_STYLE_WARP = "warp"
+    const val BOOST_STYLE_AURORA = "aurora"
+    const val BOOST_STYLE_SUSTAINED = "sustained"
+    const val BOOST_STYLE_OFF = "off"
+
+    fun clampMaxPowerW(raw: Int): Int = raw.coerceIn(MIN_MAX_POWER_W, MAX_MAX_POWER_W)
+
+    fun normalizeBoostStyle(raw: String?): String = when (raw) {
+        BOOST_STYLE_WARP, BOOST_STYLE_AURORA, BOOST_STYLE_SUSTAINED, BOOST_STYLE_OFF -> raw
+        else -> BOOST_STYLE_WARP
+    }
+
+    fun normalizeGpsMode(raw: String?): String = when (raw) {
+        GPS_MODE_ABOVE_45, GPS_MODE_ALWAYS -> raw
+        else -> GPS_MODE_OFF
+    }
     const val MAX_FORMULA_LENGTH = 256
     private const val MAX_NESTING = 32
 

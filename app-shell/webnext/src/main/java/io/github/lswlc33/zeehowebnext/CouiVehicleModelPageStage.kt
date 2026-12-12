@@ -93,7 +93,7 @@ internal fun CouiVehicleArtStage(
     val use3d = style.use3d && modelUrl.isNotBlank()
     val session = retainedSession ?: rememberCouiVehicleViewerSession(vin)
     DisposableEffect(session, use3d, modelUrl, vin) {
-        if (use3d) session.select(modelUrl, vin) else session.clearModel()
+        if (use3d) session.select(modelUrl, vin, style.paintColor, style.paintFinish) else session.clearModel()
         onDispose { }
     }
     val status = session.statusFor(modelUrl, vin)
@@ -130,8 +130,9 @@ internal fun CouiVehicleArtStage(
             }
             return@Box
         }
-        // Poster stays under the transparent model until this retained selection is ready.
-        if (status !is ModelStatus.Ready) {
+        // Poster stays under the transparent official model until ready; for repo/custom 3D models
+        // avoid flashing the old official 2D image while switching.
+        if (status !is ModelStatus.Ready && style.source == CouiVehicleStyle.Source.Official) {
             val local = style.localPicFile
             if (local != null) {
                 LocalArtImage(file = local, contentDescription = contentDescription, framing = framing)
@@ -148,6 +149,8 @@ internal fun CouiVehicleArtStage(
                 doubleTapIdentity = gestureIdentity,
                 onDoubleTap = activeDoubleTap,
                 active = active,
+                paintColor = style.paintColor,
+                paintFinish = style.paintFinish,
             )
         }
         when {
@@ -473,6 +476,8 @@ private fun ModelViewerHost(
     doubleTapIdentity: Any? = null,
     onDoubleTap: (() -> Unit)? = null,
     active: Boolean = true,
+    paintColor: String = "",
+    paintFinish: String = "gloss",
 ) {
     val gesture = rememberVehicleDoubleTapPolicy(listOf(doubleTapIdentity, url, session.renderEpoch, vin), onDoubleTap != null)
     val latestGesture by rememberUpdatedState(gesture)
@@ -524,13 +529,16 @@ private fun ModelViewerHost(
                                 return true
                             }
                         }
-                        loadDataWithBaseURL(BASE_URL, modelViewerHtml(url), "text/html", "utf-8", null)
+                        loadDataWithBaseURL(BASE_URL, modelViewerHtml(url, paintColor, paintFinish), "text/html", "utf-8", null)
                     }
                 }
             },
             onRelease = { session.detach(attachment) },
             update = { view ->
                 session.attach(attachment, active)
+                val jsColor = jsEscape(paintColor)
+                val jsFinish = jsEscape(paintFinish.ifBlank { "gloss" })
+                view.evaluateJavascript("window.__zeehoApplyPaint && window.__zeehoApplyPaint('$jsColor','$jsFinish')", null)
                 view.setOnTouchListener { target, event ->
                     val observer = latestGesture
                     val capturedIdentity = latestIdentity
@@ -561,8 +569,10 @@ private const val MODEL_VIEWER_SCRIPT = "/vehicle-viewer/model-viewer-umd.min.js
  * 关键是 target 的 Y/Z 必须是 auto —— 让 model-viewer 按模型实际包围盒取景；
  * 写死 `0m 0.55m 0m` 时第三方车模原点不同，会被框到画面外（实测 ready 但画面空白）。
  */
-internal fun modelViewerHtml(rawUrl: String): String {
+internal fun modelViewerHtml(rawUrl: String, paintColor: String = "", paintFinish: String = "gloss"): String {
     val src = jsEscape(rawUrl)
+    val initPaintColor = jsEscape(paintColor)
+    val initPaintFinish = jsEscape(paintFinish.ifBlank { "gloss" })
     return """
         <!doctype html>
         <html><head><meta charset="utf-8">
@@ -622,7 +632,70 @@ internal fun modelViewerHtml(rawUrl: String): String {
                 var pct = Math.min(99, Math.max(0, Math.floor(total * 100)));
                 if (pct > 0) report('progress:' + pct);
               });
-              mv.addEventListener('load', function () { if (settled) return; fit(); finish('ready'); });
+              var pendingPaint = { color: '$initPaintColor', finish: '$initPaintFinish' };
+              var origMats = null;
+              var parseHex = function (h) {
+                var s = (h || '').trim().replace(/^#/, '');
+                if (!/^[0-9a-fA-F]{6}$/.test(s)) return null;
+                var toLin = function (c) { var v = c / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+                return [toLin(parseInt(s.slice(0,2),16)), toLin(parseInt(s.slice(2,4),16)), toLin(parseInt(s.slice(4,6),16)), 1];
+              };
+              var isBodyMat = function (m, base) {
+                var n = ((m && m.name) || '').toLowerCase();
+                if (/tire|tyre|wheel|rim|glass|window|lamp|light|led|chrome|seat|saddle|rubber|brake|disc|screen|dash|meter|logo|badge|bolt|screw|spring|shock|mirror|chain|belt|cable|hose|wire|stand|pedal|grip|handle|black|dark|carbon/.test(n)) return false;
+                if (/body|paint|shell|fairing|carpaint|panel|cover|fender|hood|tank|side|front|rear|main|color|coat/.test(n)) return true;
+                if (m.alphaMode === 'BLEND' || (base && base[3] < 0.95)) return false;
+                if (base && base[0] < 0.04 && base[1] < 0.04 && base[2] < 0.04) return false;
+                return true;
+              };
+              window.__zeehoApplyPaint = function (hex, fin) {
+                pendingPaint = { color: hex || '', finish: fin || 'gloss' };
+                try {
+                  if (!mv || !mv.model || !mv.model.materials) return;
+                  var mats = mv.model.materials;
+                  if (!origMats) {
+                    origMats = mats.map(function (m) {
+                      var p = m.pbrMetallicRoughness;
+                      return {
+                        base: p && p.baseColorFactor ? p.baseColorFactor.slice() : [1,1,1,1],
+                        met: p ? p.metallicFactor : 0,
+                        rough: p ? p.roughnessFactor : 0.5,
+                        body: isBodyMat(m, p && p.baseColorFactor)
+                      };
+                    });
+                  }
+                  var rgba = parseHex(pendingPaint.color);
+                  var met = pendingPaint.finish === 'metallic' ? 0.72 : (pendingPaint.finish === 'matte' ? 0.12 : 0.28);
+                  var rough = pendingPaint.finish === 'matte' ? 0.68 : (pendingPaint.finish === 'metallic' ? 0.24 : 0.18);
+                  for (var i = 0; i < mats.length; i++) {
+                    var o = origMats[i], p = mats[i].pbrMetallicRoughness;
+                    if (!p || !o.body) continue;
+                    if (!rgba) {
+                      p.setBaseColorFactor(o.base);
+                      p.setMetallicFactor(o.met);
+                      p.setRoughnessFactor(o.rough);
+                    } else {
+                      p.setBaseColorFactor(rgba);
+                      p.setMetallicFactor(met);
+                      p.setRoughnessFactor(rough);
+                    }
+                  }
+                } catch (e) {}
+              };
+              window.__zeehoLoadModel = function (nextUrl, hex, fin) {
+                if (!nextUrl) return false;
+                settled = false;
+                origMats = null;
+                pendingPaint = { color: hex || '', finish: fin || 'gloss' };
+                mv.setAttribute('src', nextUrl);
+                return true;
+              };
+              mv.addEventListener('load', function () {
+                if (settled) return;
+                fit();
+                if (pendingPaint.color) window.__zeehoApplyPaint(pendingPaint.color, pendingPaint.finish);
+                finish('ready');
+              });
               mv.addEventListener('error', function (event) {
                 var detail = (event && event.detail) || {};
                 finish('error:' + (detail.type || mv.error || 'load'));

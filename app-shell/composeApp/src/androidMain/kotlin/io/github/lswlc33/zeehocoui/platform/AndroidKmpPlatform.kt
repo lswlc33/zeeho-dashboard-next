@@ -17,6 +17,7 @@ import io.github.lswlc33.zeehocoui.data.AndroidVerifiedStorageBridge
 import io.github.lswlc33.zeehocoui.data.AndroidRetainedStorageBridge
 import io.github.lswlc33.zeehocoui.data.RetainedAccountSecureAppStore
 import io.github.lswlc33.zeehocoui.data.AppCredentials
+import io.github.lswlc33.zeehocoui.data.VehicleSettingsDiskCache
 import io.github.lswlc33.zeehocoui.data.VerifiedSecureAppStore
 import io.github.lswlc33.zeehocoui.data.AppFailure
 import io.github.lswlc33.zeehocoui.data.safeStorageDiagnostic
@@ -96,9 +97,17 @@ public class AndroidSecureAppStore(
     context: Context,
     synchronizeNative: ((String) -> Unit)? = null,
     storageBridge: AndroidStorageBridge? = null,
-) : VerifiedSecureAppStore, RetainedAccountSecureAppStore {
+) : VerifiedSecureAppStore, RetainedAccountSecureAppStore, VehicleSettingsDiskCache {
     private val app = context.applicationContext
     private val file = File(app.filesDir, "coui_kmp_snapshot_v1.json")
+    private val vsCachePrefs by lazy { app.getSharedPreferences("coui_vs_struct_v1", Context.MODE_PRIVATE) }
+
+    override fun readVehicleSettingsCache(key: String): String? =
+        runCatching { vsCachePrefs.getString(key, null) }.getOrNull()
+
+    override fun writeVehicleSettingsCache(key: String, value: String) {
+        runCatching { vsCachePrefs.edit().putString(key, value).apply() }
+    }
     private val lock = locks.computeIfAbsent(file.absolutePath) { Any() }
     private val atomic = AtomicFile(file)
     private val legacy = AtomicFile(File(app.filesDir, "coui_accounts_v1.json"))

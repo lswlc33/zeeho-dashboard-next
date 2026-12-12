@@ -784,4 +784,24 @@
     <string name="media_cwt_error_generic">The operation did not finish. Check its progress before retrying.</string>
     <string name="media_cwt_transfer_title">Apply instrument wallpaper</string>
     <string name="media_cwt_prepare_confirm">Building a local theme package does not upload images or contact the vehicle.</string>
+    <string name="media_vm_downloading">Downloading %1$s…</string>
+    <string name="media_vm_downloading_pct">Downloading %1$s · %2$d%%</string>
+    <string name="media_vm_paint_entry">Vehicle Paint</string>
+    <string name="media_vm_paint_entry_hint">Customize 3D vehicle body paint color and finish</string>
+    <string name="media_vm_paint_original">Factory Color</string>
+    <string name="media_vm_paint_title">Vehicle Model Paint</string>
+    <string name="media_vm_paint_subtitle">Applies only to the active 3D vehicle model</string>
+    <string name="media_vm_paint_presets">Classic Paint Presets</string>
+    <string name="media_vm_paint_custom">Custom Paint</string>
+    <string name="media_vm_paint_hue">Hue</string>
+    <string name="media_vm_paint_sat">Saturation</string>
+    <string name="media_vm_paint_light">Lightness</string>
+    <string name="media_vm_paint_finish">Paint Finish</string>
+    <string name="media_vm_paint_finish_gloss">Gloss</string>
+    <string name="media_vm_paint_finish_matte">Matte</string>
+    <string name="media_vm_paint_finish_metallic">Metallic</string>
+    <string name="media_vm_paint_reset">Reset to Factory</string>
+    <string name="media_vm_paint_save">Save Paint</string>
+    <string name="media_vm_paint_saved">Vehicle paint saved</string>
+    <string name="media_vm_paint_unavailable">Paint customization is available only for 3D vehicle models.</string>
 </resources>

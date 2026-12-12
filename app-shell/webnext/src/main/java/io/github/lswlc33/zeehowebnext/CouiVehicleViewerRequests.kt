@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal class CouiVehicleViewerRequests(
     context: Context,
-    private val url: String,
+    url: String,
     private val vin: String,
     private val isCurrent: () -> Boolean,
 ) : Closeable {
@@ -34,8 +34,17 @@ internal class CouiVehicleViewerRequests(
     private val streamsLock = Any()
     private val streams = mutableSetOf<GuardedStream>()
     private val modelLock = Any()
+    @Volatile private var activeUrl: String = url
     @Volatile private var model: Model? = null
     private data class Model(val file: File, val mime: String, val dependencies: Set<String>)
+
+    /** Hot-swap the allowed model URL when reusing an already-booted model-viewer WebView. */
+    fun updateUrl(newUrl: String) {
+        synchronized(modelLock) {
+            activeUrl = newUrl
+            model = null
+        }
+    }
 
     fun intercept(request: WebResourceRequest): WebResourceResponse = try {
         if (!current() || request.isForMainFrame || request.method != "GET") blocked()
@@ -43,10 +52,14 @@ internal class CouiVehicleViewerRequests(
             val raw = request.url.toString()
             val asset = ASSETS[raw]
             when {
-                asset != null -> response(app.assets.open(asset.first), asset.second,
-                    if (asset.second == "application/javascript") "UTF-8" else null)
-                raw == url -> {
-                    val loaded = loadModel()
+                asset != null -> {
+                    val bytes = readCachedAsset(app, asset.first)
+                    response(ByteArrayInputStream(bytes), asset.second,
+                        if (asset.second == "application/javascript") "UTF-8" else null,
+                        bytes.size.toLong(), cacheable = true)
+                }
+                raw == activeUrl -> {
+                    val loaded = loadModel(raw)
                     if (loaded == null || !current()) blocked()
                     else response(loaded.file.inputStream(), loaded.mime, null, loaded.file.length())
                 }
@@ -70,29 +83,37 @@ internal class CouiVehicleViewerRequests(
 
     private fun current(): Boolean = !closed.get() && runCatching(isCurrent).getOrDefault(false)
 
-    private fun loadModel(): Model? = synchronized(modelLock) {
-        if (!current()) return@synchronized null
+    private fun loadModel(targetUrl: String): Model? = synchronized(modelLock) {
+        if (!current() || targetUrl != activeUrl) return@synchronized null
         // A retained viewer can outlive the cache's File delivery pin. Re-enter the cache for
         // each actual model request; never reopen a long-retained path or reuse stale dependencies.
         model = null
-        val local = url == CouiVehicleArtStore.localUrlFor(vin, true)
+        val local = targetUrl == CouiVehicleArtStore.localUrlFor(vin, true)
         val owner = if (local) CouiAccountRetention.vehicleKey(app, vin) ?: return@synchronized null else null
-        if (!local && VehicleAssetUrls.parse(url) == null) return@synchronized null
-        val binary = local || VehicleAssetUrls.extension(url) == "glb"
-        if (!binary && VehicleAssetUrls.extension(url) != "gltf") return@synchronized null
-        val prepared = if (local) null else CouiVehicleModelAsset.prepare(app, url, isCurrent = ::current)
+        if (!local && VehicleAssetUrls.parse(targetUrl) == null) return@synchronized null
+        val binary = local || VehicleAssetUrls.extension(targetUrl) == "glb"
+        if (!binary && VehicleAssetUrls.extension(targetUrl) != "gltf") return@synchronized null
+        // Fast path: serve already-downloaded preset GLB directly from local disk without re-downloading.
+        val presetFile = if (!local && binary) CouiVehicleAssetCache.cachedPreset(app, targetUrl) else null
+        if (presetFile != null && current()) {
+            return@synchronized Model(presetFile, "model/gltf-binary", emptySet()).also { model = it }
+        }
+        val prepared = if (local) null else CouiVehicleModelAsset.prepare(app, targetUrl, isCurrent = ::current)
         val file = if (local) CouiVehicleArtStore.stream(app, vin, true) else prepared?.file
         if (file == null || !current() || local && CouiAccountRetention.vehicleKey(app, vin) != owner) {
             return@synchronized null
         }
-        val dependencies = (if (local) CouiVehicleModelAsset.dependencies(file, url, binary)
+        val dependencies = (if (local) CouiVehicleModelAsset.dependencies(file, targetUrl, binary)
             else prepared?.dependencies) ?: return@synchronized null
         if (!current() || local && CouiAccountRetention.vehicleKey(app, vin) != owner) return@synchronized null
+        if (!local && binary && dependencies.isEmpty()) {
+            runCatching { CouiVehicleAssetCache.storePreset(app, targetUrl, file.readBytes()) }
+        }
         Model(file, if (binary) "model/gltf-binary" else "model/gltf+json", dependencies)
             .also { model = it }
     }
 
-    private fun response(input: InputStream, mime: String, encoding: String?, length: Long? = null): WebResourceResponse {
+    private fun response(input: InputStream, mime: String, encoding: String?, length: Long? = null, cacheable: Boolean = false): WebResourceResponse {
         if (!current()) { input.close(); return blocked() }
         val guarded = GuardedStream(input)
         val accepted = synchronized(streamsLock) {
@@ -100,7 +121,8 @@ internal class CouiVehicleViewerRequests(
         }
         if (!accepted || !current()) { guarded.close(); return blocked() }
         val headers = mutableMapOf("Access-Control-Allow-Origin" to ORIGIN,
-            "X-Content-Type-Options" to "nosniff", "Cache-Control" to "no-store")
+            "X-Content-Type-Options" to "nosniff",
+            "Cache-Control" to if (cacheable) "public, max-age=86400" else "no-store")
         if (length != null) headers["Content-Length"] = length.toString()
         return WebResourceResponse(mime, encoding, 200, "OK", headers, guarded)
     }
@@ -130,6 +152,14 @@ internal class CouiVehicleViewerRequests(
 
     companion object {
         private const val ORIGIN = "https://coui-vehicle-art.local"
+        private val ASSET_BYTES = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+        fun warmAssets(app: Context) {
+            runCatching { readCachedAsset(app.applicationContext, "vehicle-viewer/model-viewer-umd.min.js") }
+        }
+
+        private fun readCachedAsset(app: Context, path: String): ByteArray =
+            ASSET_BYTES.computeIfAbsent(path) { key -> app.assets.open(key).use { it.readBytes() } }
         private const val MAX_MODEL_BYTES = 60L * 1024 * 1024
         private const val MAX_JSON_BYTES = 8L * 1024 * 1024
         private const val MAX_DEPENDENCIES = 1024

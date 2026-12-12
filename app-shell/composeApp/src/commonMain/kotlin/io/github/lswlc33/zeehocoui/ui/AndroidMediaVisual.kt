@@ -8,8 +8,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
@@ -225,19 +235,109 @@ internal fun AndroidMediaHomeWallpaperPage(onBack:()->Unit,modifier:Modifier) {
     }
 }
 
+internal fun isPaintableVehicle3dModel(
+    artwork: MediaArtworkChoice,
+    officialModelUrl: String,
+    repoRows: List<JsonObject> = emptyList(),
+): Boolean {
+    if (!artwork.channel3d) return false
+    return when (artwork.source) {
+        "default", "" -> officialModelUrl.isNotBlank()
+        "preset" -> {
+            val matched = repoRows.firstOrNull { row ->
+                val rid = mediaId(row)
+                val rfile = row.text("file")
+                (artwork.id.isNotBlank() && rid == artwork.id) || (artwork.file.isNotBlank() && rfile == artwork.file)
+            }
+            if (matched != null) {
+                val note = matched.text("note")
+                if (note.contains("第三方")) return false
+                val origin = matched.text("origin")
+                if (origin.contains("zeehoev.com", ignoreCase = true)) return true
+            }
+            val key = (artwork.id + " " + artwork.file + " " + artwork.name).lowercase()
+            if (key.contains("gugugaga") || key.contains("fumo") || key.contains("玩偶") || key.contains("企鹅") || key.contains("第三方")) {
+                return false
+            }
+            artwork.url.contains("zeehoev.com", ignoreCase = true) ||
+                Regex("\\b(ae|cy|ez|zh)[0-9]").containsMatchIn(key) ||
+                key.startsWith("ae") || key.startsWith("zh")
+        }
+        else -> false
+    }
+}
+
 @Composable
-internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,modifier:Modifier) {
+internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,onOpen:(String)->Unit,modifier:Modifier) {
     val session=rememberAndroidMediaSession();val snapshot by session.host.snapshot.collectAsState()
     val home=androidMediaVehicleHome(state);val officialPic=androidMediaOfficialPic(home);val modelRaw=home.text("vehiclePic3dUrl").trim()
     val officialModel=modelRaw.takeIf { androidMediaUsableArtwork(it,model=true) }.orEmpty()
     var channel by remember { mutableStateOf(if(officialModel.isNotBlank()) 1 else 0) };var source by remember { mutableStateOf(0) }
     var rows by remember(session) { mutableStateOf<List<JsonObject>>(emptyList()) }
-    LaunchedEffect(session) { session.host.loadAppearance(session.identity);channel=if(session.host.snapshot.value.artwork.channel3d) 1 else 0;source=when(session.host.snapshot.value.artwork.source) { "preset"->1;"custom"->2;else->0 } }
-    LaunchedEffect(session,channel,source) { rows=emptyList();if(source==1) session.launch { rows=checkNotNull(publicCloud).modelList(channel==1) } }
-    fun chooseOfficial(next:Int) { if(session.busy) return;channel=next;source=0;session.launch {
-        if(MediaCapability.VehicleArtwork !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
-        check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel3d=next==1)))
-    } }
+    var repoLoading by remember(session) { mutableStateOf(false) }
+    var repoError by remember(session) { mutableStateOf(false) }
+    var downloadingKey by remember(session) { mutableStateOf("") }
+    var downloadingName by remember(session) { mutableStateOf("") }
+    var downloadProgress by remember(session) { mutableStateOf<Float?>(null) }
+
+    fun loadRepo(for3d: Boolean) {
+        repoLoading = true
+        repoError = false
+        rows = emptyList()
+        session.launch {
+            try {
+                rows = checkNotNull(publicCloud).modelList(for3d)
+                repoError = rows.isEmpty()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                repoError = true
+            } finally {
+                repoLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(session) {
+        session.host.loadAppearance(session.identity)
+        val art = session.host.snapshot.value.artwork
+        channel = if (art.channel3d) 1 else 0
+        source = when (art.source) { "preset" -> 1; "custom" -> 2; else -> 0 }
+    }
+    LaunchedEffect(session, channel, source) {
+        if (source == 1) {
+            loadRepo(channel == 1)
+        } else {
+            repoLoading = false
+            repoError = false
+        }
+    }
+
+    fun chooseOfficial(next: Int) {
+        if (session.busy) return
+        channel = next
+        source = 0
+        session.launch {
+            if (MediaCapability.VehicleArtwork !in host.capabilities) {
+                feedback(Res.string.media_host_native_unsupported)
+                return@launch
+            }
+            val currentArt = host.snapshot.value.artwork
+            check(
+                host.saveArtwork(
+                    checkNotNull(identity),
+                    MediaArtworkChoice(
+                        channel3d = next == 1,
+                        paintColor = if (next == 1) currentArt.paintColor else "",
+                        paintFinish = if (next == 1) currentArt.paintFinish else "gloss",
+                    ),
+                )
+            )
+        }
+    }
+
+    val canPaint = isPaintableVehicle3dModel(snapshot.artwork, officialModel, rows)
+
     CouiPage(title=stringResource(Res.string.media_vm_title),subtitle=stringResource(Res.string.media_vm_subtitle),modifier=modifier,onBack=onBack,
         overlays={ AndroidMediaSessionOverlays(session) },snackbarHostState=session.snackbar) {
         if(session.unconfirmed) item("unconfirmed") { AndroidMediaNote(stringResource(Res.string.media_host_unconfirmed)) }
@@ -254,20 +354,210 @@ internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,modifie
         }
         item("channel") { PreferenceCategory(title=stringResource(Res.string.media_vm_style_title));SegmentButton(items=listOf(stringResource(Res.string.media_vm_style_pic),stringResource(Res.string.media_vm_style_3d)),selectedIndex=channel,onSelectedIndexChange=::chooseOfficial,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
         item("kind") { PreferenceCategory(title=stringResource(Res.string.media_vm_source_title));SegmentButton(items=listOf(stringResource(Res.string.media_vm_source_official),stringResource(Res.string.media_vm_source_repo),stringResource(Res.string.media_vm_source_custom)),selectedIndex=source,onSelectedIndexChange={ if(!session.busy) { if(it==0) chooseOfficial(channel) else { source=it;if(it==2) session.launch { check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"custom"))) } } } },modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=12.dp)) }
-        item("current") { AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_vm_repo_current),summary=snapshot.artwork.name.ifBlank { stringResource(Res.string.media_vm_source_official) }) } } }
+        item("current") { AndroidMediaCard {
+            item { BasicComponent(title=stringResource(Res.string.media_vm_repo_current),summary=snapshot.artwork.name.ifBlank { stringResource(Res.string.media_vm_source_official) }) }
+            if (canPaint) {
+                item {
+                    val paintHex = snapshot.artwork.paintColor
+                    val parsedColor = parsePaintHexColor(paintHex)
+                    ArrowPreference(
+                        title = stringResource(Res.string.media_vm_paint_entry),
+                        summary = stringResource(Res.string.media_vm_paint_entry_hint),
+                        endActions = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (parsedColor != null) {
+                                    Box(
+                                        Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(parsedColor)
+                                            .border(1.dp, COUITheme.colorScheme.divider, CircleShape)
+                                    )
+                                }
+                                Text(
+                                    text = if (paintHex.isNotBlank()) paintHex.uppercase() else stringResource(Res.string.media_vm_paint_original),
+                                    style = COUITheme.textStyles.bodyM,
+                                    color = COUITheme.colorScheme.labelTertiary,
+                                )
+                            }
+                        },
+                        onClick = { onOpen("vehicle_model_paint") },
+                    )
+                }
+            }
+        } }
         item("preview") { Card(Modifier.fillMaxWidth().padding(horizontal=16.dp).padding(bottom=16.dp)) {
             session.host.VehicleArtworkPreview(session.identity,Modifier.fillMaxWidth().height(220.dp)) { fallback ->
                 Box(fallback) { Text(stringResource(Res.string.media_vm_no_image),modifier=Modifier.padding(16.dp)) }
             }
         } }
+        if (downloadingKey.isNotEmpty()) {
+            item("download-progress") {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val pct = downloadProgress?.let { (it * 100f).roundToInt().coerceIn(0, 100) }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(size = 18.dp)
+                            Text(
+                                text = if (pct != null) stringResource(Res.string.media_vm_downloading_pct, downloadingName, pct)
+                                else stringResource(Res.string.media_vm_downloading, downloadingName),
+                                style = COUITheme.textStyles.bodyM,
+                                color = COUITheme.colorScheme.labelPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (downloadProgress != null) {
+                            LinearProgressIndicator(
+                                progress = downloadProgress!!.coerceIn(0f, 1f),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        }
         if(source==1) {
-            item("repo") { PreferenceCategory(title=stringResource(Res.string.media_vm_repo_title));if(rows.isEmpty()) AndroidMediaCard { item { BasicComponent(title=stringResource(Res.string.media_vm_repo_unavailable),onClick={ session.launch { rows=checkNotNull(publicCloud).modelList(channel==1) } }) } } }
-            rows.forEach { row -> item("model:"+mediaId(row).ifBlank { row.text("file") }) { AndroidMediaCard { item { BasicComponent(title=mediaName(row).ifBlank { row.text("file") },enabled=!session.busy,onClick={ session.launch {
-                if(MediaCapability.VehicleArtwork !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
-                val cloud=checkNotNull(publicCloud);var asset:MediaAsset?=null;var sourceUrl=""
-                for(url in cloud.modelCandidates(row,channel==1)) { try { val bytes=cloud.asset(url,if(channel==1) 20*1024*1024 else 8*1024*1024);requireCurrent();asset=MediaAsset(row.text("file"),if(channel==1) "model/gltf-binary" else "image/jpeg",bytes);sourceUrl=url;break } catch(cancelled:CancellationException) { throw cancelled } catch(_:Exception) {} }
-                val file=checkNotNull(asset);check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"preset",mediaName(row),mediaId(row),row.text("file"),sourceUrl),file))
-            } }) } } } }
+            item("repo-header") { PreferenceCategory(title=stringResource(Res.string.media_vm_repo_title)) }
+            if (repoLoading) {
+                item("repo-loading") {
+                    AndroidMediaCard {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(size = 20.dp)
+                                Text(
+                                    text = stringResource(Res.string.media_vm_repo_loading),
+                                    style = COUITheme.textStyles.bodyM,
+                                    color = COUITheme.colorScheme.labelSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (rows.isEmpty() || repoError) {
+                item("repo-empty") {
+                    AndroidMediaCard {
+                        item {
+                            BasicComponent(
+                                title = stringResource(Res.string.media_vm_repo_unavailable),
+                                onClick = { if (!session.busy) loadRepo(channel == 1) },
+                            )
+                        }
+                    }
+                }
+            } else {
+                item("repo-list") {
+                    AndroidMediaCard {
+                        rows.forEach { row ->
+                            val rowId = mediaId(row)
+                            val rowFile = row.text("file")
+                            val rowKey = rowId.ifBlank { rowFile }
+                            val rowTitle = mediaName(row).ifBlank { rowFile }
+                            val rowSize = row.number("size")?.toLong()?.takeIf { it > 0L }
+                            val sizeLabel = rowSize?.let { bytes ->
+                                val mb = ((bytes / (1024.0 * 1024.0)) * 10.0).roundToInt() / 10.0
+                                mb.toString() + " MB"
+                            }
+                            val rowSummary = listOfNotNull(
+                                row.text("note").takeIf { it.isNotBlank() },
+                                sizeLabel,
+                            ).joinToString(" · ").takeIf { it.isNotBlank() }
+
+                            val isSelected = snapshot.artwork.channel3d == (channel == 1) &&
+                                snapshot.artwork.source == "preset" &&
+                                ((rowId.isNotBlank() && snapshot.artwork.id == rowId) ||
+                                    (rowFile.isNotBlank() && snapshot.artwork.file == rowFile))
+                            val isDownloading = downloadingKey == rowKey
+
+                            val selectRow = {
+                                if (!session.busy) {
+                                    downloadingKey = rowKey
+                                    downloadingName = rowTitle
+                                    downloadProgress = 0f
+                                    session.launch {
+                                        try {
+                                            if (MediaCapability.VehicleArtwork !in host.capabilities) {
+                                                feedback(Res.string.media_host_native_unsupported)
+                                                return@launch
+                                            }
+                                            val cloud = checkNotNull(publicCloud)
+                                            var asset: MediaAsset? = null
+                                            var sourceUrl = ""
+                                            for (url in cloud.modelCandidates(row, channel == 1)) {
+                                                try {
+                                                    val bytes = cloud.asset(
+                                                        url,
+                                                        if (channel == 1) 20 * 1024 * 1024 else 8 * 1024 * 1024,
+                                                        fallbackTotal = rowSize,
+                                                    ) { downloaded, total ->
+                                                        downloadProgress = if (total != null && total > 0L) {
+                                                            (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                        } else null
+                                                    }
+                                                    requireCurrent()
+                                                    asset = MediaAsset(rowFile, if (channel == 1) "model/gltf-binary" else "image/jpeg", bytes)
+                                                    sourceUrl = url
+                                                    break
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (_: Exception) {
+                                                    downloadProgress = 0f
+                                                }
+                                            }
+                                            val file = checkNotNull(asset)
+                                            val nextChoice = MediaArtworkChoice(
+                                                channel3d = channel == 1,
+                                                source = "preset",
+                                                name = rowTitle,
+                                                id = rowId,
+                                                file = rowFile,
+                                                url = sourceUrl,
+                                            )
+                                            check(host.saveArtwork(checkNotNull(identity), nextChoice, file))
+                                        } finally {
+                                            downloadingKey = ""
+                                            downloadingName = ""
+                                            downloadProgress = null
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                BasicComponent(
+                                    title = rowTitle,
+                                    summary = rowSummary,
+                                    enabled = !session.busy,
+                                    endActions = {
+                                        if (isDownloading) {
+                                            val pct = downloadProgress?.let { (it * 100f).roundToInt().coerceIn(0, 100) }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                if (pct != null) {
+                                                    Text(pct.toString() + "%", style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.primary)
+                                                }
+                                                CircularProgressIndicator(size = 18.dp)
+                                            }
+                                        } else {
+                                            RadioButton(
+                                                selected = isSelected,
+                                                enabled = !session.busy,
+                                                onClick = selectRow,
+                                            )
+                                        }
+                                    },
+                                    onClick = selectRow,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         if(source==2) item("custom") { PreferenceCategory(title=stringResource(Res.string.media_vm_custom_title));AndroidMediaCard { item { ArrowPreference(title=stringResource(Res.string.media_vm_custom_pick),summary=snapshot.artwork.name.ifBlank { stringResource(Res.string.media_vm_custom_none) },enabled=!session.busy,onClick={ session.launch {
             if(MediaCapability.Files !in host.capabilities) { feedback(Res.string.media_host_native_unsupported);return@launch }
@@ -275,5 +565,306 @@ internal fun AndroidMediaVehicleModelPage(state:AppState,onBack:()->Unit,modifie
             check(host.saveArtwork(checkNotNull(identity),MediaArtworkChoice(channel==1,"custom",asset.name),asset))
         } }) } };AndroidMediaNote(stringResource(if(channel==1) Res.string.media_vm_custom_hint_3d else Res.string.media_vm_custom_hint_pic)) }
         item("note") { AndroidMediaNote(stringResource(Res.string.media_vm_note)) }
+    }
+}
+
+private data class VehiclePaintPreset(val label: String, val hex: String)
+
+private val vehiclePaintPresets = listOf(
+    VehiclePaintPreset("原厂", ""),
+    VehiclePaintPreset("烈焰红", "#D93025"),
+    VehiclePaintPreset("星际蓝", "#1A73E8"),
+    VehiclePaintPreset("极光青", "#00ACC1"),
+    VehiclePaintPreset("薄荷绿", "#2E9E6B"),
+    VehiclePaintPreset("竞速黄", "#F4B400"),
+    VehiclePaintPreset("落日橙", "#F57C00"),
+    VehiclePaintPreset("樱花粉", "#E86C9A"),
+    VehiclePaintPreset("电光紫", "#7E57C2"),
+    VehiclePaintPreset("珍珠白", "#F2F4F7"),
+    VehiclePaintPreset("水泥灰", "#7A848E"),
+    VehiclePaintPreset("暗夜黑", "#1E2228"),
+)
+
+private fun parsePaintHexColor(hex: String): Color? {
+    val clean = hex.trim().removePrefix("#")
+    if (clean.length != 6) return null
+    val rgb = clean.toLongOrNull(16) ?: return null
+    return Color((0xFF000000L or rgb).toInt())
+}
+
+private fun hslToHex(h: Float, s: Float, l: Float): String {
+    val c = (1f - abs(2f * l - 1f)) * s
+    val x = c * (1f - abs((h / 60f) % 2f - 1f))
+    val m = l - c / 2f
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    fun ch(v: Float) = ((v + m) * 255f).roundToInt().coerceIn(0, 255).toString(16).padStart(2, '0').uppercase()
+    return "#" + ch(r1) + ch(g1) + ch(b1)
+}
+
+private fun hexToHsl(hex: String): Triple<Float, Float, Float> {
+    val clean = hex.trim().removePrefix("#")
+    if (clean.length != 6) return Triple(210f, 0.8f, 0.5f)
+    val r = (clean.substring(0, 2).toIntOrNull(16) ?: 26) / 255f
+    val g = (clean.substring(2, 4).toIntOrNull(16) ?: 115) / 255f
+    val b = (clean.substring(4, 6).toIntOrNull(16) ?: 232) / 255f
+    val maxC = max(r, max(g, b))
+    val minC = min(r, min(g, b))
+    val d = maxC - minC
+    val l = (maxC + minC) / 2f
+    val s = if (d == 0f) 0f else d / (1f - abs(2f * l - 1f))
+    val h = when {
+        d == 0f -> 0f
+        maxC == r -> 60f * (((g - b) / d) % 6f)
+        maxC == g -> 60f * (((b - r) / d) + 2f)
+        else -> 60f * (((r - g) / d) + 4f)
+    }.let { if (it < 0f) it + 360f else it }
+    return Triple(h, s.coerceIn(0f, 1f), l.coerceIn(0f, 1f))
+}
+
+@Composable
+internal fun AndroidMediaVehicleModelPaintPage(state: AppState, onBack: () -> Unit, modifier: Modifier) {
+    val session = rememberAndroidMediaSession()
+    val snapshot by session.host.snapshot.collectAsState()
+    val home = androidMediaVehicleHome(state)
+    val officialModel = home.text("vehiclePic3dUrl").trim().takeIf { androidMediaUsableArtwork(it, model = true) }.orEmpty()
+
+    var draftColor by remember(session) { mutableStateOf("") }
+    var draftFinish by remember(session) { mutableStateOf("gloss") }
+    var hue by remember(session) { mutableStateOf(210f) }
+    var sat by remember(session) { mutableStateOf(0.8f) }
+    var light by remember(session) { mutableStateOf(0.5f) }
+    var initialized by remember(session) { mutableStateOf(false) }
+
+    LaunchedEffect(session) {
+        session.host.loadAppearance(session.identity)
+        val art = session.host.snapshot.value.artwork
+        draftColor = art.paintColor
+        draftFinish = art.paintFinish.ifBlank { "gloss" }
+        if (art.paintColor.isNotBlank()) {
+            val (h, s, l) = hexToHsl(art.paintColor)
+            hue = h; sat = s; light = l
+        }
+        initialized = true
+    }
+
+    val canPaint = isPaintableVehicle3dModel(snapshot.artwork, officialModel)
+    val finishValues = listOf("gloss", "matte", "metallic")
+    val finishLabels = listOf(
+        stringResource(Res.string.media_vm_paint_finish_gloss),
+        stringResource(Res.string.media_vm_paint_finish_matte),
+        stringResource(Res.string.media_vm_paint_finish_metallic),
+    )
+
+    fun savePaint(color: String, finish: String) {
+        if (session.busy || !canPaint) return
+        session.launch {
+            if (MediaCapability.VehicleArtwork !in host.capabilities) {
+                feedback(Res.string.media_host_native_unsupported)
+                return@launch
+            }
+            val current = host.snapshot.value.artwork
+            val updated = current.copy(paintColor = color, paintFinish = finish)
+            check(host.saveArtwork(checkNotNull(identity), updated, null))
+            feedback(Res.string.media_vm_paint_saved)
+        }
+    }
+
+    CouiPage(
+        title = stringResource(Res.string.media_vm_paint_title),
+        subtitle = stringResource(Res.string.media_vm_paint_subtitle),
+        modifier = modifier,
+        onBack = onBack,
+        overlays = { AndroidMediaSessionOverlays(session) },
+        snackbarHostState = session.snackbar,
+    ) {
+        if (initialized && !canPaint) {
+            item("paint-unavailable") {
+                AndroidMediaCard {
+                    item { BasicComponent(title = stringResource(Res.string.media_vm_paint_unavailable)) }
+                }
+            }
+            return@CouiPage
+        }
+
+        item("paint-preview") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                session.host.VehicleArtworkPreview(
+                    identity = session.identity,
+                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                    paintColorOverride = draftColor,
+                    paintFinishOverride = draftFinish,
+                ) { fallback ->
+                    Box(fallback) { Text(stringResource(Res.string.media_vm_no_image), modifier = Modifier.padding(16.dp)) }
+                }
+            }
+        }
+
+        item("paint-presets-title") { PreferenceCategory(title = stringResource(Res.string.media_vm_paint_presets)) }
+        item("paint-presets") {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    vehiclePaintPresets.chunked(4).forEach { rowPresets ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            rowPresets.forEach { preset ->
+                                val selected = draftColor.equals(preset.hex, ignoreCase = true)
+                                val swatch = parsePaintHexColor(preset.hex)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !session.busy) {
+                                            draftColor = preset.hex
+                                            if (preset.hex.isNotBlank()) {
+                                                val (h, s, l) = hexToHsl(preset.hex)
+                                                hue = h; sat = s; light = l
+                                            }
+                                        }
+                                        .padding(vertical = 6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch ?: COUITheme.colorScheme.surface)
+                                            .border(
+                                                width = if (selected) 2.5.dp else 1.dp,
+                                                color = if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.divider,
+                                                shape = CircleShape,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (swatch == null) {
+                                            Text("原", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                                        }
+                                    }
+                                    Text(
+                                        text = preset.label,
+                                        style = COUITheme.textStyles.bodyXS,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item("paint-custom-title") { PreferenceCategory(title = stringResource(Res.string.media_vm_paint_custom)) }
+        item("paint-custom") {
+            AndroidMediaCard {
+                item {
+                    val previewColor = parsePaintHexColor(draftColor)
+                    BasicComponent(
+                        title = stringResource(Res.string.media_vm_paint_custom),
+                        endActions = {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (previewColor != null) {
+                                    Box(
+                                        Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(previewColor)
+                                            .border(1.dp, COUITheme.colorScheme.divider, CircleShape)
+                                    )
+                                }
+                                Text(
+                                    text = draftColor.ifBlank { stringResource(Res.string.media_vm_paint_original) },
+                                    style = COUITheme.textStyles.bodyM,
+                                    color = COUITheme.colorScheme.labelSecondary,
+                                )
+                            }
+                        },
+                    )
+                }
+                item {
+                    SliderPreference(
+                        value = hue,
+                        onValueChange = {
+                            hue = it
+                            draftColor = hslToHex(hue, sat, light)
+                        },
+                        title = stringResource(Res.string.media_vm_paint_hue),
+                        valueText = hue.roundToInt().toString() + "°",
+                        valueRange = 0f..360f,
+                        enabled = !session.busy,
+                    )
+                }
+                item {
+                    SliderPreference(
+                        value = sat,
+                        onValueChange = {
+                            sat = it
+                            draftColor = hslToHex(hue, sat, light)
+                        },
+                        title = stringResource(Res.string.media_vm_paint_sat),
+                        valueText = (sat * 100f).roundToInt().toString() + "%",
+                        valueRange = 0f..1f,
+                        enabled = !session.busy,
+                    )
+                }
+                item {
+                    SliderPreference(
+                        value = light,
+                        onValueChange = {
+                            light = it
+                            draftColor = hslToHex(hue, sat, light)
+                        },
+                        title = stringResource(Res.string.media_vm_paint_light),
+                        valueText = (light * 100f).roundToInt().toString() + "%",
+                        valueRange = 0.08f..0.95f,
+                        enabled = !session.busy,
+                    )
+                }
+            }
+        }
+
+        item("paint-finish-title") { PreferenceCategory(title = stringResource(Res.string.media_vm_paint_finish)) }
+        item("paint-finish") {
+            SegmentButton(
+                items = finishLabels,
+                selectedIndex = finishValues.indexOf(draftFinish).coerceAtLeast(0),
+                onSelectedIndexChange = { idx -> if (!session.busy) draftFinish = finishValues[idx] },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            )
+        }
+
+        item("paint-actions") {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = {
+                        draftColor = ""
+                        draftFinish = "gloss"
+                        savePaint("", "gloss")
+                    },
+                    enabled = !session.busy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(Res.string.media_vm_paint_reset))
+                }
+                Button(
+                    onClick = { savePaint(draftColor, draftFinish) },
+                    enabled = !session.busy,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(Res.string.media_vm_paint_save))
+                }
+            }
+        }
     }
 }

@@ -32,11 +32,24 @@ import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 
-internal fun readGaugePreferences(preferences: SharedPreferences): GaugePreferences = GaugePreferences(
-    powerFormula = preferences.getString(CouiGaugePowerPolicy.KEY_POWER_FORMULA, null)
-        ?: CouiGaugePowerPolicy.DEFAULT_POWER_FORMULA,
-    useGpsAbove45 = preferences.getBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, false),
-)
+internal fun readGaugePreferences(preferences: SharedPreferences): GaugePreferences {
+    val legacyBool = preferences.getBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, false)
+    val storedMode = preferences.getString(CouiGaugePowerPolicy.KEY_GPS_MODE, null)
+    val mode = if (storedMode != null) CouiGaugePowerPolicy.normalizeGpsMode(storedMode)
+        else if (legacyBool) CouiGaugePowerPolicy.GPS_MODE_ABOVE_45 else CouiGaugePowerPolicy.GPS_MODE_OFF
+    val savedMaxPower = preferences.getInt(CouiGaugePowerPolicy.KEY_MAX_POWER_W, CouiGaugePowerPolicy.DEFAULT_MAX_POWER_W)
+    val savedBoostStyle = CouiGaugePowerPolicy.normalizeBoostStyle(preferences.getString(CouiGaugePowerPolicy.KEY_BOOST_STYLE, null))
+    val savedBoostThreshold = preferences.getInt(CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_W, CouiGaugePowerPolicy.DEFAULT_BOOST_THRESHOLD_W)
+    return GaugePreferences(
+        powerFormula = preferences.getString(CouiGaugePowerPolicy.KEY_POWER_FORMULA, null)
+            ?: CouiGaugePowerPolicy.DEFAULT_POWER_FORMULA,
+        useGpsAbove45 = mode != CouiGaugePowerPolicy.GPS_MODE_OFF,
+        gpsMode = mode,
+        maxPowerW = CouiGaugePowerPolicy.clampMaxPowerW(savedMaxPower),
+        boostStyle = savedBoostStyle,
+        boostThresholdW = CouiGaugePowerPolicy.clampMaxPowerW(savedBoostThreshold),
+    )
+}
 
 /** Preserve the last 0.13/0.14 GPS choice once, including an explicit opt-out. */
 internal fun migrateLegacyGaugeGpsPreferences(store: SharedPreferences, legacy: SharedPreferences) {
@@ -62,7 +75,7 @@ fun rememberGaugePreferences(): State<GaugePreferences> {
     val state = remember(preferences) { mutableStateOf(readGaugePreferences(preferences)) }
     val listener = remember(preferences) {
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == CouiGaugePowerPolicy.KEY_POWER_FORMULA || key == CouiGaugePowerPolicy.KEY_GPS_ABOVE_45) {
+            if (key == null || key == CouiGaugePowerPolicy.KEY_POWER_FORMULA || key == CouiGaugePowerPolicy.KEY_MAX_POWER_W || key == CouiGaugePowerPolicy.KEY_BOOST_STYLE || key == CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_W || key == CouiGaugePowerPolicy.KEY_GPS_ABOVE_45 || key == CouiGaugePowerPolicy.KEY_GPS_MODE) {
                 state.value = readGaugePreferences(preferences)
             }
         }

@@ -1,6 +1,10 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -350,10 +354,14 @@ internal fun HomePage(
             }
         },
     ) {
-        if (!state.accountsLoaded) item(key = "home_loading") {
-            EmptyState(title = stringResource(if (busy) Res.string.ios_working else errorResource(state.error)),
-                actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.refreshForUi() } },
-                modifier = Modifier.fillMaxWidth().height(260.dp))
+        if (!state.accountsLoaded) {
+            if (!busy && state.error.isNotBlank()) item(key = "home_loading_error") {
+                EmptyState(title = stringResource(errorResource(state.error)),
+                    actionText = stringResource(Res.string.ios_retry), onActionClick = { initialTask.run { repository.refreshForUi() } },
+                    modifier = Modifier.fillMaxWidth().height(260.dp))
+            } else item(key = "home_loading_skeleton") {
+                HomeLoadingSkeleton()
+            }
         } else if (!readOnlyPreview && state.vehicle == null) item(key = "vehicle_empty") {
             EmptyState(title = stringResource(Res.string.ios_no_vehicle), subtitle = stringResource(Res.string.ios_no_vehicle_hint),
                 actionText = stringResource(Res.string.ios_refresh), onActionClick = { task.run { repository.refreshForUi() } },
@@ -370,6 +378,78 @@ internal fun HomePage(
         }))
         if (state.control?.phase == "OUTCOME_UNKNOWN" && !readOnlyPreview) item(key = "vehicle_control_result") {
             RowsCard { item { BasicComponent(title = stringResource(Res.string.ios_control_unknown)) } }
+        }
+    }
+}
+
+@Composable
+private fun HomeLoadingSkeleton() {
+    val transition = rememberInfiniteTransition(label = "home_skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.20f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "home_skeleton_alpha",
+    )
+    val shimmer = COUITheme.colorScheme.labelTertiary.copy(alpha = alpha)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Vehicle hero stage placeholder
+        Card(Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(92.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(shimmer))
+                    Box(Modifier.width(68.dp).height(24.dp).clip(RoundedCornerShape(12.dp)).background(shimmer))
+                }
+                Box(Modifier.fillMaxWidth(0.72f).height(124.dp).clip(RoundedCornerShape(20.dp)).background(shimmer))
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Box(Modifier.width(64.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).background(shimmer))
+                    Box(Modifier.width(64.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).background(shimmer))
+                    Box(Modifier.width(64.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).background(shimmer))
+                }
+            }
+        }
+        // Quick control action row placeholder
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            repeat(3) {
+                Card(Modifier.weight(1f), cornerRadius = 16.dp) {
+                    Box(Modifier.fillMaxWidth().height(54.dp).padding(14.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxWidth(0.65f).height(14.dp).clip(RoundedCornerShape(7.dp)).background(shimmer))
+                    }
+                }
+            }
+        }
+        // Dual status cards placeholder
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(2) {
+                Card(Modifier.weight(1f), cornerRadius = 18.dp) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.width(56.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+                        Box(Modifier.width(88.dp).height(22.dp).clip(RoundedCornerShape(8.dp)).background(shimmer))
+                        Box(Modifier.fillMaxWidth(0.8f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+                    }
+                }
+            }
+        }
+        // Location / recent card placeholder
+        Card(Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.width(72.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).background(shimmer))
+                Box(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(12.dp)).background(shimmer))
+            }
         }
     }
 }

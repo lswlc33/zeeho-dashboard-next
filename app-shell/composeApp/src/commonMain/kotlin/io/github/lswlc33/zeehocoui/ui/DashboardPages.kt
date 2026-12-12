@@ -83,6 +83,13 @@ internal fun DashboardPage(
 
     fun open(path: String) = onOpen(parseCouiRoute(path))
     LaunchedEffect(pendingControl?.id) { if (pendingControl != null) tab = 0 }
+    // Silently prefetch vehicle settings on startup so switching to the settings tab is instant and jump-free.
+    LaunchedEffect(state.accountsLoaded, state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch) {
+        if (!state.accountsLoaded || state.accounts.isEmpty() || state.vehicle == null) return@LaunchedEffect
+        val id = settingsPort.state.value.identity
+        if (id.vin.isBlank()) return@LaunchedEffect
+        runCatching { settingsPort.read(id, force = false) }
+    }
     LaunchedEffect(tab) {
         if (pagerState.currentPage != tab) {
             programmaticTarget = tab
@@ -108,7 +115,7 @@ internal fun DashboardPage(
         }
     }) {
         CompositionLocalProvider(LocalCouiBottomBarClearance provides 86.dp) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), key = { it }) { page ->
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
                 val bar = rememberSharedCommonTopBarState()
                 val emptyAccount = state.accountsLoaded && state.accounts.isEmpty()
                 val onProfileIconClick = rememberProfileTopBarIconClick()

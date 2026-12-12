@@ -20,6 +20,12 @@ public interface RetainedAccountSecureAppStore : SecureAppStore {
     public suspend fun revokeVerifiedAccounts(accountIds: Set<String>)
 }
 
+/** Optional per-vehicle settings structure cache to eliminate cold-start layout jumps. */
+public interface VehicleSettingsDiskCache {
+    public fun readVehicleSettingsCache(key: String): String?
+    public fun writeVehicleSettingsCache(key: String, value: String)
+}
+
 public interface AppPlatform {
     public fun nowMillis(): Long
     /** Cryptographically random identifier; no credentials or device identifiers. */

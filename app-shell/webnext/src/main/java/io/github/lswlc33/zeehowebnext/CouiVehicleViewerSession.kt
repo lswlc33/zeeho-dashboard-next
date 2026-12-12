@@ -85,9 +85,71 @@ internal class CouiVehicleViewerSession(
 
     fun canShow(url: String, vin: String): Boolean = matches(url, vin) && authorized && !closed.get()
 
-    fun select(url: String, vin: String) {
+    fun select(url: String, vin: String, paintColor: String = "", paintFinish: String = "gloss") {
         if (closed.get() || matches(url, vin)) return
+        val existingView = view
+        val existingRequests = requests
+        val guard = currentOwner
+        // Hot-swap model inside the already-booted model-viewer WebView when VIN is unchanged:
+        // avoids re-creating WebView, re-parsing 1.1 MB model-viewer JS, and recreating WebGL context.
+        if (existingView != null && existingRequests != null && guard != null &&
+            authorized && source?.vin == vin && status !is ModelStatus.Failed) {
+            hotSwapModel(Source(url, vin, 0), existingView, existingRequests, guard, paintColor, paintFinish)
+            return
+        }
         select(Source(url, vin, 0))
+    }
+
+    private fun hotSwapModel(
+        next: Source,
+        targetView: WebView,
+        targetRequests: CouiVehicleViewerRequests,
+        guard: () -> Boolean,
+        paintColor: String,
+        paintFinish: String,
+    ) {
+        source = next
+        status = ModelStatus.Loading
+        deadline?.cancel()
+        events?.close()
+        eventConsumer?.cancel()
+        generation += 1
+        val expectedGeneration = generation
+        targetRequests.updateUrl(next.url)
+        val queue = Channel<ModelStatus>(Channel.UNLIMITED)
+        events = queue
+        eventConsumer = scope.launch {
+            for (event in queue) {
+                val ok = withContext(Dispatchers.IO) { guard() }
+                if (!ok || closed.get() || generation != expectedGeneration || status !is ModelStatus.Loading) continue
+                status = event
+                when (event) {
+                    ModelStatus.Ready -> platformLog?.ready()
+                    is ModelStatus.Failed -> platformLog?.error()
+                    else -> Unit
+                }
+                if (event !is ModelStatus.Loading) { deadline?.cancel(); queue.close() }
+            }
+        }
+        deadline = scope.launch {
+            delay(loadingTimeoutMillis)
+            if (!closed.get() && generation == expectedGeneration && status is ModelStatus.Loading) {
+                status = ModelStatus.Failed(ModelFailure.Timeout)
+                queue.close()
+                platformLog?.error()
+            }
+        }
+        val jsUrl = jsEscapeForSession(next.url)
+        val jsColor = jsEscapeForSession(paintColor)
+        val jsFinish = jsEscapeForSession(paintFinish.ifBlank { "gloss" })
+        targetView.evaluateJavascript(
+            "window.__zeehoLoadModel ? window.__zeehoLoadModel('$jsUrl','$jsColor','$jsFinish') : false",
+            null,
+        )
+    }
+
+    internal fun dispatchBridgeEvent(event: ModelStatus) {
+        events?.trySend(event)
     }
 
     fun retry() {
@@ -179,7 +241,7 @@ internal class CouiVehicleViewerSession(
         }
         return try {
             factory(adapter) { next ->
-                queue.trySend(next)
+                dispatchBridgeEvent(next)
             }.also { view = it; log.start(); applyRuntime() }
         } catch (error: Throwable) {
             adapter.close()
@@ -264,6 +326,21 @@ internal class CouiVehicleViewerSession(
             runCatching { previous.removeJavascriptInterface("ZeehoModel") }
             runCatching { previous.loadUrl("about:blank") }
             runCatching { previous.destroy() }
+        }
+    }
+}
+
+private fun jsEscapeForSession(value: String): String = buildString(value.length + 16) {
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\'' -> append("\\'")
+            '<' -> append("\\u003c")
+            '>' -> append("\\u003e")
+            '&' -> append("\\u0026")
+            '\n', '\r' -> Unit
+            else -> append(ch)
         }
     }
 }

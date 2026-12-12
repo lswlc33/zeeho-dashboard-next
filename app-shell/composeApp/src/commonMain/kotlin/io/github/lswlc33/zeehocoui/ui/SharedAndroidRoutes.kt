@@ -54,6 +54,7 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
     AppRoute.WallpaperExperimental,
     AppRoute.HomeWallpaper,
     AppRoute.VehicleModel,
+    AppRoute.VehicleModelPaint,
     AppRoute.Logs,
     AppRoute.Cache,
     AppRoute.Automation,

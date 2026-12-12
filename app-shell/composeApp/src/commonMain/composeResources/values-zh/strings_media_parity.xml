@@ -784,4 +784,24 @@
     <string name="media_cwt_error_generic">操作未完成，请检查进度后重试</string>
     <string name="media_cwt_transfer_title">应用仪表壁纸</string>
     <string name="media_cwt_prepare_confirm">制作本地主题包不会上传图片，也不会向车机发送。</string>
+    <string name="media_vm_downloading">正在下载 %1$s…</string>
+    <string name="media_vm_downloading_pct">正在下载 %1$s · %2$d%%</string>
+    <string name="media_vm_paint_entry">车身改色</string>
+    <string name="media_vm_paint_entry_hint">调整 3D 车辆模型车漆颜色与质感</string>
+    <string name="media_vm_paint_original">原厂原色</string>
+    <string name="media_vm_paint_title">车模改色</string>
+    <string name="media_vm_paint_subtitle">仅对当前 3D 车辆模型生效</string>
+    <string name="media_vm_paint_presets">经典车漆</string>
+    <string name="media_vm_paint_custom">自定义车漆</string>
+    <string name="media_vm_paint_hue">色相</string>
+    <string name="media_vm_paint_sat">饱和度</string>
+    <string name="media_vm_paint_light">明度</string>
+    <string name="media_vm_paint_finish">漆面质感</string>
+    <string name="media_vm_paint_finish_gloss">高亮车漆</string>
+    <string name="media_vm_paint_finish_matte">哑光磨砂</string>
+    <string name="media_vm_paint_finish_metallic">金属质感</string>
+    <string name="media_vm_paint_reset">恢复原厂</string>
+    <string name="media_vm_paint_save">保存改色</string>
+    <string name="media_vm_paint_saved">车模改色已保存</string>
+    <string name="media_vm_paint_unavailable">仅支持对车辆 3D 模型进行改色。</string>
 </resources>

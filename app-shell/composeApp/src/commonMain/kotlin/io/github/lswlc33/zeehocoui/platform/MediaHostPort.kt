@@ -29,7 +29,8 @@ data class MediaRasterSpec(val width: Int, val height: Int, val png: Boolean = f
 data class MediaHomeAppearance(val enabled: Boolean = false, val alpha: Float = 1f,
     val blur: Boolean = false, val imageName: String = "")
 data class MediaArtworkChoice(val channel3d: Boolean = false, val source: String = "default",
-    val name: String = "", val id: String = "", val file: String = "", val url: String = "")
+    val name: String = "", val id: String = "", val file: String = "", val url: String = "",
+    val paintColor: String = "", val paintFinish: String = "gloss")
 
 data class MediaHostSnapshot(
     val sound: JsonObject = JsonObject(emptyMap()),
@@ -81,6 +82,16 @@ interface MediaHostPort {
     @Composable
     fun VehicleArtworkPreview(identity: AppFeatureIdentity?, modifier: Modifier, fallback: @Composable (Modifier) -> Unit) {
         VehicleArtwork(identity, modifier, fallback = fallback)
+    }
+    @Composable
+    fun VehicleArtworkPreview(
+        identity: AppFeatureIdentity?,
+        modifier: Modifier,
+        paintColorOverride: String?,
+        paintFinishOverride: String?,
+        fallback: @Composable (Modifier) -> Unit,
+    ) {
+        VehicleArtworkPreview(identity, modifier, fallback = fallback)
     }
     /** Live decoded source surface and touch bridge only; settings/layout remain in common UI. */
     @Composable

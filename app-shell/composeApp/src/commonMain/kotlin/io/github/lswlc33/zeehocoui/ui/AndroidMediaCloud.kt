@@ -212,9 +212,14 @@ internal class AndroidMediaPublicCloud(private val client: HttpClient, private v
         if (!host.contains('.') || host == "localhost" || host.endsWith(".local") || host.all { it.isDigit() || it == '.' } || ':' in host) return null
         guard(); authorizedAssets += raw; return raw
     }
-    suspend fun asset(raw: String, limit: Int): ByteArray {
+    suspend fun asset(
+        raw: String,
+        limit: Int,
+        fallbackTotal: Long? = null,
+        onProgress: ((downloaded: Long, total: Long?) -> Unit)? = null,
+    ): ByteArray {
         require(raw in authorizedAssets && limit in 1..(24 * 1024 * 1024)); guard()
-        return bytes(raw, limit)
+        return bytes(raw, limit, fallbackTotal = fallbackTotal, onProgress = onProgress)
     }
     suspend fun audioHidden(): Set<String> {
         val root = json("/audio/hidden") as? JsonObject ?: error("HIDDEN_MALFORMED")
@@ -263,7 +268,9 @@ internal class AndroidMediaPublicCloud(private val client: HttpClient, private v
         }
     }
     private suspend fun bytes(url: String, limit: Int, method: HttpMethod = HttpMethod.Get, body: JsonObject? = null,
-        marketToken: String = "", bearer: String = ""): ByteArray = withTimeout(30_000) {
+        marketToken: String = "", bearer: String = "",
+        fallbackTotal: Long? = null,
+        onProgress: ((downloaded: Long, total: Long?) -> Unit)? = null): ByteArray = withTimeout(60_000) {
         guard()
         client.prepareRequest(url) {
             this.method = method
@@ -272,15 +279,24 @@ internal class AndroidMediaPublicCloud(private val client: HttpClient, private v
             if (bearer.isNotBlank()) { require(url == MARKET + "/session"); header(HttpHeaders.Authorization, "Bearer " + bearer) }
         }.execute { response ->
             guard(); require(response.status.value in 200..299)
-            require(response.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.let { it <= limit } != false)
+            val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            require(contentLength?.let { it <= limit } != false)
+            val expectedTotal = contentLength?.takeIf { it > 0L } ?: fallbackTotal?.takeIf { it > 0L }
+            onProgress?.invoke(0L, expectedTotal)
             val channel = response.bodyAsChannel(); val chunks = mutableListOf<ByteArray>(); var total = 0
+            var lastReported = 0
             val buffer = ByteArray(16 * 1024)
             while (true) {
                 guard(); val n = channel.readAvailable(buffer, 0, buffer.size); guard()
                 if (n < 0) break
                 if (n == 0) { yield(); continue }
                 require(total + n <= limit); total += n; chunks += buffer.copyOf(n)
+                if (onProgress != null && (total - lastReported >= 32 * 1024 || (expectedTotal != null && total >= expectedTotal))) {
+                    lastReported = total
+                    onProgress(total.toLong(), expectedTotal)
+                }
             }
+            onProgress?.invoke(total.toLong(), expectedTotal ?: total.toLong())
             guard(); val result = ByteArray(total); var offset = 0
             chunks.forEach { it.copyInto(result, offset); offset += it.size }; result
         }

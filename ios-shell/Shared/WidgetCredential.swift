@@ -102,33 +102,47 @@ public enum WidgetCredentialStore {
     }
 
     #if os(iOS)
-    private static func keyQuery() throws -> [String: Any] {
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "ZeehoWidgetKeychainAccessGroup") as? String,
-              !group.isEmpty, !group.contains("$("), group.hasSuffix("io.github.lswlc33.zeehocoui.widgets") else {
-            throw SystemSnapshotError("widget_keychain_group_unavailable")
+    private static func keyQuery(useSharedGroup: Bool = true) -> [String: Any] {
+        var base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "aes-gcm-key",
+            kSecAttrSynchronizable as String: false,
+        ]
+        if useSharedGroup,
+           let group = Bundle.main.object(forInfoDictionaryKey: "ZeehoWidgetKeychainAccessGroup") as? String,
+           !group.isEmpty, !group.contains("$("), group.hasSuffix("io.github.lswlc33.zeehocoui.widgets") {
+            base[kSecAttrAccessGroup as String] = group
         }
-        return [kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: service, kSecAttrAccount as String: "aes-gcm-key",
-                kSecAttrAccessGroup as String: group, kSecAttrSynchronizable as String: false]
+        return base
     }
     private static func key(create: Bool) throws -> SymmetricKey {
-        var query = try keyQuery()
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecSuccess, let data = item as? Data, data.count == 32 {
-            return SymmetricKey(data: data)
+        // Prefer the shared keychain access group (cross-process with Widget extension).
+        // If re-signing stripped the custom access group (errSecMissingEntitlement / -34018),
+        // fall back to the app's default keychain group instead of hard-failing.
+        let attempts: [Bool] = [true, false]
+        for useShared in attempts {
+            var query = keyQuery(useSharedGroup: useShared)
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &item)
+            if status == errSecSuccess, let data = item as? Data, data.count == 32 {
+                return SymmetricKey(data: data)
+            }
+            if status == errSecMissingEntitlement && useShared { continue }
+            guard status == errSecItemNotFound else { throw SystemSnapshotError("widget_key_unavailable") }
+            guard create else { throw SystemSnapshotError("widget_key_unavailable") }
+            let key = SymmetricKey(size: .bits256)
+            var add = keyQuery(useSharedGroup: useShared)
+            add[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let addStatus = SecItemAdd(add as CFDictionary, nil)
+            if addStatus == errSecMissingEntitlement && useShared { continue }
+            guard addStatus == errSecSuccess else { throw SystemSnapshotError("widget_key_save_failed") }
+            return key
         }
-        guard status == errSecItemNotFound, create else { throw SystemSnapshotError("widget_key_unavailable") }
-        let key = SymmetricKey(size: .bits256)
-        var add = try keyQuery()
-        add[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else {
-            throw SystemSnapshotError("widget_key_save_failed")
-        }
-        return key
+        throw SystemSnapshotError("widget_key_unavailable")
     }
     private static func readUnlocked(at date: Date) -> WidgetCredential? {
         guard let url = try? fileURL(),
@@ -239,10 +253,11 @@ public enum WidgetCredentialStore {
             try coordinated {
                 let cacheCleared = WidgetFetchCache.clear()
                 #if os(iOS)
-                let query = try keyQuery()
-                let status = SecItemDelete(query as CFDictionary)
-                guard status == errSecSuccess || status == errSecItemNotFound else {
-                    throw SystemSnapshotError("widget_key_delete_failed")
+                for useShared in [true, false] {
+                    let status = SecItemDelete(keyQuery(useSharedGroup: useShared) as CFDictionary)
+                    guard status == errSecSuccess || status == errSecItemNotFound || (useShared && status == errSecMissingEntitlement) else {
+                        throw SystemSnapshotError("widget_key_delete_failed")
+                    }
                 }
                 #endif
                 let directory = try directoryURL()

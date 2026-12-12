@@ -91,6 +91,8 @@ internal object CouiVehicleStyle {
         val presetFile: String = "",
         val presetUrl: String = "",
         val customName: String = "",
+        val paintColor: String = "",
+        val paintFinish: String = "gloss",
     )
 
     /**
@@ -112,6 +114,10 @@ internal object CouiVehicleStyle {
         val fallback: Fallback? = null,
         /** 展示名：官方车型 / 预设名 / 自定义文件名。 */
         val name: String = "",
+        /** 车身改色 HEX（空串表示原厂原色），仅对车辆 3D 模型生效。 */
+        val paintColor: String = "",
+        /** 漆面质感：gloss / matte / metallic。 */
+        val paintFinish: String = "gloss",
     ) {
         val hasVisual: Boolean get() = use3d || picUrl.isNotBlank() || localPicFile != null
     }
@@ -135,6 +141,8 @@ internal object CouiVehicleStyle {
             presetFile = row.optString("presetFile"),
             presetUrl = row.optString("presetUrl"),
             customName = row.optString("customName"),
+            paintColor = row.optString("paintColor"),
+            paintFinish = row.optString("paintFinish").ifBlank { "gloss" },
         )
     }
 
@@ -153,6 +161,8 @@ internal object CouiVehicleStyle {
             put("presetFile", choice.presetFile)
             put("presetUrl", choice.presetUrl)
             put("customName", choice.customName)
+            put("paintColor", choice.paintColor)
+            put("paintFinish", choice.paintFinish.ifBlank { "gloss" })
         }
         return runCatching { prefs(context).edit().putString(key, row.toString()).commit() }
             .getOrDefault(false)
@@ -248,11 +258,14 @@ internal object CouiVehicleStyle {
         if (vin.isBlank()) return official(official3d, officialPic, Channel.Auto, typeName, null)
 
         val choice = read(context, vin)
-        return when (choice.kind) {
+        val resolved = when (choice.kind) {
             Kind.Custom -> resolveCustom(context, vin, choice, official3d, officialPic, typeName)
             Kind.Preset -> resolvePreset(choice, official3d, officialPic, typeName)
             Kind.Default -> official(official3d, officialPic, choice.channel, typeName, null)
         }
+        return if (resolved.use3d && resolved.source != Source.Custom) {
+            resolved.copy(paintColor = choice.paintColor, paintFinish = choice.paintFinish.ifBlank { "gloss" })
+        } else resolved
     }
 
     private fun resolveCustom(

@@ -1,6 +1,10 @@
 package io.github.lswlc33.zeehocoui.vehicle.settings
 
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -94,7 +98,10 @@ fun VehicleSettingsPage(
     val scope = remember(port, identity, model, pageActive) { CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job])) }
     DisposableEffect(scope) { onDispose { scope.cancel() } }
     val snackbar = remember { SnackbarHostState() }
-    var snapshot by remember(port, identity, model) { mutableStateOf(vehicleSettingsReadSnapshot(port.cachedRead(identity), identity)) }
+    var snapshot by remember(port, identity, model) {
+        val cached = port.cachedRead(identity)
+        mutableStateOf(vehicleSettingsReadSnapshot(cached, identity, live = cached != null))
+    }
     var loading by remember(port, identity, model) { mutableStateOf(false) }
     var writingKey by remember(port, identity, model) { mutableStateOf<String?>(null) }
     var status by remember(port, identity, model) { mutableStateOf("") }
@@ -145,15 +152,19 @@ fun VehicleSettingsPage(
     val liveSnapshot = snapshot.copy(battery = state.battery ?: snapshot.battery,
         tireSettingsLoaded = native.tires?.identity == identity, meterBatteryConfirmed = native.meterBattery != null)
     val batterySummary = vehicleSettingsBatterySummary(liveSnapshot.battery)
+    // Keep layout and group counts stable once this vehicle's settings structure is cached;
+    // background value refreshes and platform tire probes update values in place without layout jumps.
+    val hasStableStructure = snapshot.capabilities.isNotEmpty() || snapshot.values != null
+    val initialLoading = loading && !hasStableStructure
     val settingsContext = VehicleSettingsContext(model = model, demo = state.demo || preview,
-        shared = state.shared, loading = loading || native.tireLoading, writing = writing, hasVehicle = hasVehicle,
+        shared = state.shared, loading = initialLoading, writing = writing, hasVehicle = hasVehicle,
         combo = native.local["ck_mode"] == CouiVehicleSettingPolicy.CkMode.Combo.key,
         seatLoaded = seat != null, seatEditable = native.seatEditable && !native.localReadFailed, seatSaving = localSaving,
         showUnavailable = showUnavailable)
     // Gate the refresh inside the gesture instead of removing the handler: a null handler swaps
     // the page list to another parent on every focus change, and detaching it mid-measure is what
     // the "node does not have an owner" crash comes from.
-    val (pullRefreshing, pullRefresh) = rememberCouiPullRefresh(loading || native.tireLoading || writing) {
+    val (pullRefreshing, pullRefresh) = rememberCouiPullRefresh(loading || writing) {
         if (active && pending == null && !editorOpen && !seatOpen && !tireOpen && meterDraft == null) reload++
     }
     LaunchedEffect(platform, reload) {
@@ -186,7 +197,7 @@ fun VehicleSettingsPage(
     }
     LaunchedEffect(port, identity, model, pageActive, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, reload) {
         if (!active) return@LaunchedEffect
-        loading = port.cachedRead(identity) == null
+        loading = port.cachedRead(identity) == null && snapshot.values == null && snapshot.capabilities.isEmpty()
         try {
             val read = port.read(identity, force = reload > 0)
             if (port.state.value.identity != identity || port.state.value.preview || port.state.value.demo) return@LaunchedEffect
@@ -318,8 +329,25 @@ fun VehicleSettingsPage(
         return
     }
 
+    // Absolute first launch with neither disk cache nor completed prefetch: show clean group skeleton
+    // instead of a partial list that jumps from few items to many when the first read returns.
+    if (!preview && hasVehicle && !hasStableStructure && !state.demo && snapshot.itemsFreshness != VehicleSettingsFreshness.Failed) {
+        CouiPage(
+            title = string(VehicleSettingsText.cv_title),
+            modifier = modifier,
+            onBack = onBack,
+            bottomBar = bottomBar,
+            snackbarHostState = snackbar,
+            actions = actions,
+            overlays = overlays,
+        ) {
+            item("settings_initial_skeleton") { VehicleSettingsLoadingSkeleton() }
+        }
+        return
+    }
+
     VehicleSettingsPage(model = pageModel, text = text, onBack = onBack, modifier = modifier, bottomBar = bottomBar,
-        loading = loading || !preview && snapshot.values == null, writingKey = writingKey, stateKey = identity, readOnly = preview,
+        loading = initialLoading || (!preview && !hasStableStructure), writingKey = writingKey, stateKey = identity, readOnly = preview,
         onOffer = ::offer, onEdit = { editor = it; editorChoice = null; editorOpen = true }, onOpen = onOpen,
         platformRow = { row ->
             val spec = row.setting?.spec
@@ -428,4 +456,42 @@ fun VehicleSettingsPage(
                     }
                 }, content = rows)
         })
+}
+
+@Composable
+private fun VehicleSettingsLoadingSkeleton() {
+    val transition = rememberInfiniteTransition(label = "vs_skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.20f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "vs_skeleton_alpha",
+    )
+    val shimmer = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelTertiary.copy(alpha = alpha)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        repeat(6) {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)).background(shimmer))
+                        Box(Modifier.width(if (it % 2 == 0) 96.dp else 120.dp).height(16.dp).clip(RoundedCornerShape(8.dp)).background(shimmer))
+                    }
+                    Box(Modifier.width(34.dp).height(14.dp).clip(RoundedCornerShape(7.dp)).background(shimmer))
+                }
+            }
+        }
+    }
 }

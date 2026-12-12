@@ -11,7 +11,6 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
-import io.github.suqi8.coui.kmp.preference.MarkWithDividerPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
@@ -123,21 +122,23 @@ internal fun ProfileUpdateOverlays(
         title = stringResource(Res.string.profile_update_cuu_source),
         onDismissRequest = { state.choosing = false },
         customContent = {
-            CardListGroup {
-                ProfileUpdateSource.entries.forEach { source ->
-                    item { MarkWithDividerPreference(
-                        title = profileUpdateSourceLabel(source), checked = model.source == source,
-                        onCheckedChange = {
-                            state.choosing = false
-                            if (actions.selectSource != null) actions.selectSource.invoke(source)
-                            else state.unavailable = true
+            Column(Modifier.fillMaxWidth()) {
+                ProfileUpdateSource.entries.forEachIndexed { idx, source ->
+                    val select = {
+                        state.choosing = false
+                        if (actions.selectSource != null) actions.selectSource.invoke(source)
+                        else state.unavailable = true
+                    }
+                    BasicComponent(
+                        title = profileUpdateSourceLabel(source),
+                        endActions = {
+                            RadioButton(selected = model.source == source, onClick = select)
                         },
-                        onClick = {
-                            state.choosing = false
-                            if (actions.selectSource != null) actions.selectSource.invoke(source)
-                            else state.unavailable = true
-                        },
-                    ) }
+                        onClick = select,
+                    )
+                    if (idx < ProfileUpdateSource.entries.lastIndex) {
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    }
                 }
             }
         },

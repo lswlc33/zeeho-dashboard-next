@@ -93,9 +93,11 @@ fun rememberAndroidMediaHostPort(repository: AppRepository): MediaHostPort {
     DisposableEffect(lifecycle, host) {
         val observer = LifecycleEventObserver { _, event ->
             host.foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            host.setViewerForeground(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
             if (event == Lifecycle.Event.ON_STOP) host.pause()
         }
         host.foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        host.setViewerForeground(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); host.dispose() }
     }
@@ -127,7 +129,30 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     private var wallpaperJobs: WallpaperTransferJobs? = null
     private var wallpaperTicket = ""
     private var wallpaperIdentity: AppFeatureIdentity? = null
+    private var sharedViewerSession: CouiVehicleViewerSession? = null
+    private var sharedViewerVin: String = ""
+    private var viewerForeground: Boolean = false
     private val app get() = context.applicationContext
+
+    init {
+        scope.launch(Dispatchers.IO) { CouiVehicleViewerRequests.warmAssets(app) }
+    }
+
+    fun setViewerForeground(resumed: Boolean) {
+        viewerForeground = resumed
+        sharedViewerSession?.setForeground(resumed)
+    }
+
+    private fun obtainViewerSession(vin: String): CouiVehicleViewerSession {
+        val existing = sharedViewerSession
+        if (existing != null && sharedViewerVin == vin) return existing
+        existing?.close()
+        return CouiVehicleViewerSession(app).also {
+            it.setForeground(viewerForeground)
+            sharedViewerSession = it
+            sharedViewerVin = vin
+        }
+    }
     private fun current(identity: AppFeatureIdentity) = repository.featureIdentityCurrent(identity)
     private fun native(identity: AppFeatureIdentity): NativeStore.Session {
         check(current(identity))
@@ -243,6 +268,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             artwork = choice?.let { c -> MediaArtworkChoice(
                 c.channel == CouiVehicleStyle.Channel.Model3d || c.channel == CouiVehicleStyle.Channel.Auto && CouiVehicleStyle.usableModelAddress(official3d),
                 c.kind.wire, c.customName.ifBlank { c.presetName }, c.presetId, c.presetFile, c.presetUrl,
+                c.paintColor, c.paintFinish,
             ) } ?: MediaArtworkChoice(), artworkRevision = old.artworkRevision + 1) }
     }
 
@@ -266,7 +292,20 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }
 
     @Composable
+    override fun VehicleArtworkPreview(
+        identity: AppFeatureIdentity?,
+        modifier: Modifier,
+        paintColorOverride: String?,
+        paintFinishOverride: String?,
+        fallback: @Composable (Modifier) -> Unit,
+    ) {
+        RenderArtwork(identity, modifier, hero = false, paintColorOverride = paintColorOverride,
+            paintFinishOverride = paintFinishOverride, fallback = fallback)
+    }
+
+    @Composable
     private fun RenderArtwork(identity: AppFeatureIdentity?, modifier: Modifier, hero: Boolean, onDoubleTap: (() -> Unit)? = null,
+        paintColorOverride: String? = null, paintFinishOverride: String? = null,
         fallback: @Composable (Modifier) -> Unit) {
         val state by repository.state.collectAsState()
         val appearance by snapshot.collectAsState()
@@ -276,16 +315,26 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             vin == identity?.vin
         } ?: state.vehicle?.raw ?: JsonObject(emptyMap())
         LaunchedEffect(identity) { loadAppearance(identity) }
-        val style = remember(identity, home, appearance.artworkRevision, live) {
+        val baseStyle = remember(identity, home, appearance.artworkRevision, live) {
             if (live) CouiVehicleStyle.resolve(app, requireNotNull(identity).vin, JSONObject(home.toString())) else null
         }
-        key(identity, appearance.artworkRevision) {
+        val style = if (baseStyle != null && (paintColorOverride != null || paintFinishOverride != null)) {
+            baseStyle.copy(
+                paintColor = paintColorOverride ?: baseStyle.paintColor,
+                paintFinish = paintFinishOverride ?: baseStyle.paintFinish,
+            )
+        } else baseStyle
+        val retained = if (live && identity != null) {
+            LocalHomeVehicleViewerSession.current ?: obtainViewerSession(identity.vin)
+        } else null
+        key(identity) {
             if (!live || style == null || !style.hasVisual) fallback(modifier)
             else CouiVehicleArtStage(style, requireNotNull(identity).vin, modifier,
                 contentDescription = style.name, showStatusOverlay = !hero,
                 emptyContent = { fallback(Modifier.fillMaxSize()) },
                 framing = if (hero) VehicleArtFraming.Hero else VehicleArtFraming.Centered,
                 doubleTapIdentity = identity, onDoubleTap = onDoubleTap.takeIf { hero },
+                retainedSession = retained,
                 active = foreground && live)
         }
     }
@@ -325,6 +374,9 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     override suspend fun saveArtwork(identity: AppFeatureIdentity,value: MediaArtworkChoice,asset: MediaAsset?): Boolean {
         val frame=native(identity); val serial=generation.incrementAndGet()
         if(asset!=null) {
+            if(value.source == "preset" && value.channel3d && value.url.isNotBlank()) {
+                withContext(Dispatchers.IO) { CouiVehicleAssetCache.storePreset(app, value.url, asset.bytes) }
+            }
             val temporary=withContext(Dispatchers.IO) { File.createTempFile("shared-art-",if(value.channel3d) ".glb" else ".img",app.cacheDir).apply { writeBytes(asset.bytes) } }
             try {
                 check(current(identity) && serial==generation.get())
@@ -336,7 +388,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
         val channel=if(value.channel3d) CouiVehicleStyle.Channel.Model3d else CouiVehicleStyle.Channel.Pic
         val kind=when(value.source) { "custom" -> CouiVehicleStyle.Kind.Custom; "preset" -> CouiVehicleStyle.Kind.Preset; else -> CouiVehicleStyle.Kind.Default }
         var written=false
-        NativeStore.withVehicle(app,frame) { if(current(identity)) written=CouiVehicleStyle.write(app,identity.vin,CouiVehicleStyle.Choice(channel,kind,value.id,value.name,value.file,value.url,asset?.name ?: value.name)) }
+        NativeStore.withVehicle(app,frame) { if(current(identity)) written=CouiVehicleStyle.write(app,identity.vin,CouiVehicleStyle.Choice(channel,kind,value.id,value.name,value.file,value.url,asset?.name ?: value.name,value.paintColor,value.paintFinish.ifBlank { "gloss" })) }
         if(written) loadAppearance(identity)
         return written
     }
@@ -571,6 +623,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
     }
     fun dispose() {
         cancel();identityWatcher.cancel();projectionCollection?.cancel();projectionCollection=null
+        sharedViewerSession?.close();sharedViewerSession=null;sharedViewerVin=""
         if(bound) { runCatching { context.unbindService(connection) };bound=false };projection=null
     }
 }

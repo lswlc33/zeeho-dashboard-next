@@ -111,7 +111,7 @@ private class AndroidDeviceHostSession(
     private val capturedOwner = repository.state.value.accounts.firstOrNull { it.id == identity.ownerAccountId }
     private val prefs = app.getSharedPreferences(CouiGaugePowerPolicy.PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val mutable = MutableStateFlow(DeviceHostSnapshot(
-        powerFormula = readGaugePreferences(prefs).powerFormula, useGpsAbove45 = readGaugePreferences(prefs).useGpsAbove45,
+        powerFormula = readGaugePreferences(prefs).powerFormula, maxPowerW = readGaugePreferences(prefs).maxPowerW, boostStyle = readGaugePreferences(prefs).boostStyle, boostThresholdW = readGaugePreferences(prefs).boostThresholdW, useGpsAbove45 = readGaugePreferences(prefs).useGpsAbove45, gpsMode = readGaugePreferences(prefs).gpsMode,
         foreground = host.foreground))
     override val state: StateFlow<DeviceHostSnapshot> = mutable.asStateFlow()
     private var controller: CouiControllerSession? = null
@@ -122,12 +122,14 @@ private class AndroidDeviceHostSession(
     private var gauge: CouiGaugeSession? = null
     private var rawGauge: JSONObject? = null
     private var awaitingGpsPermission = false
+    private var pendingGpsMode = CouiGaugePowerPolicy.GPS_MODE_OFF
     private var pairing: DevicePairingActor? = null
     private var external: ExternalDeviceController? = null
     private var externalJob: Job? = null
     private var gpsManager: LocationManager? = null
     private var gpsListener: LocationListener? = null
     private var gps: Pair<Double, Long>? = null
+    private val gpsFusion = CouiGaugeImuGpsFusion(app) { if (current() && route == "gauge") publishGauge() }
     private var p2p: MeterCarP2p? = null
     private var peers = emptyList<WifiP2pDevice>()
     @Volatile private var groupOwner = ""
@@ -145,7 +147,7 @@ private class AndroidDeviceHostSession(
     private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
     private var meterTask: Job? = null
     private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        main.post { if (identityCurrent()) { val value = readGaugePreferences(prefs); mutable.update { it.copy(powerFormula = value.powerFormula, useGpsAbove45 = value.useGpsAbove45) }; updateGps() } }
+        main.post { if (identityCurrent()) { val value = readGaugePreferences(prefs); mutable.update { it.copy(powerFormula = value.powerFormula, maxPowerW = value.maxPowerW, boostStyle = value.boostStyle, boostThresholdW = value.boostThresholdW, useGpsAbove45 = value.useGpsAbove45, gpsMode = value.gpsMode) }; updateGps() } }
     }
 
     init {
@@ -291,7 +293,8 @@ private class AndroidDeviceHostSession(
                 if (held.state.value.remembered != null) throw AppFailure("DEVICE_REQUEST_FAILED")
             }
             DeviceHostAction.GaugeConnect -> {
-                requireCurrent(true); bluetooth(false)?.let { return DeviceHostResult(it) }
+                val silent = p["silent"] == "true"
+                requireCurrent(true); bluetooth(false, prompt = !silent)?.let { return DeviceHostResult(it) }
                 val frame = native(); val serial = generation.get(); val attempt = ++gaugeAttempt
                 gauge?.close(); rawGauge = null
                 gauge = CouiGaugeSession(app, frame, { guarded(serial, frame) && gaugeAttempt == attempt }, { value -> main.post {
@@ -305,17 +308,47 @@ private class AndroidDeviceHostSession(
                 if (!prefs.edit().putString(CouiGaugePowerPolicy.KEY_POWER_FORMULA, formula).commit()) throw AppFailure("STORAGE_WRITE")
                 mutable.update { it.copy(powerFormula = readGaugePreferences(prefs).powerFormula) }
             }
+            DeviceHostAction.GaugeMaxPower -> {
+                val watts = p["watts"]?.toIntOrNull()
+                if (watts == null || watts !in CouiGaugePowerPolicy.MIN_MAX_POWER_W..CouiGaugePowerPolicy.MAX_MAX_POWER_W) {
+                    throw AppFailure("DEVICE_INVALID_DATA")
+                }
+                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_MAX_POWER_W, watts).commit()) throw AppFailure("STORAGE_WRITE")
+                mutable.update { it.copy(maxPowerW = readGaugePreferences(prefs).maxPowerW) }
+            }
+            DeviceHostAction.GaugeBoostStyle -> {
+                val style = CouiGaugePowerPolicy.normalizeBoostStyle(p["style"])
+                if (!prefs.edit().putString(CouiGaugePowerPolicy.KEY_BOOST_STYLE, style).commit()) throw AppFailure("STORAGE_WRITE")
+                mutable.update { it.copy(boostStyle = readGaugePreferences(prefs).boostStyle) }
+            }
+            DeviceHostAction.GaugeBoostThreshold -> {
+                val watts = p["watts"]?.toIntOrNull()
+                if (watts == null || watts !in CouiGaugePowerPolicy.MIN_MAX_POWER_W..CouiGaugePowerPolicy.MAX_MAX_POWER_W) {
+                    throw AppFailure("DEVICE_INVALID_DATA")
+                }
+                if (!prefs.edit().putInt(CouiGaugePowerPolicy.KEY_BOOST_THRESHOLD_W, watts).commit()) throw AppFailure("STORAGE_WRITE")
+                mutable.update { it.copy(boostThresholdW = readGaugePreferences(prefs).boostThresholdW) }
+            }
             DeviceHostAction.GaugeGps -> {
-                val enabled = p["enabled"] == "true"
+                val mode = p["mode"]?.let(CouiGaugePowerPolicy::normalizeGpsMode)
+                    ?: if (p["enabled"] == "true") CouiGaugePowerPolicy.GPS_MODE_ABOVE_45 else CouiGaugePowerPolicy.GPS_MODE_OFF
+                val needsLocation = mode != CouiGaugePowerPolicy.GPS_MODE_OFF
                 mutable.update { it.copy(gpsPermissionDenied = false) }
-                if (enabled && app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                if (needsLocation && app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    pendingGpsMode = mode
                     awaitingGpsPermission = true
                     if (!host.requestGpsPermission(this)) { awaitingGpsPermission = false; throw AppFailure("DEVICE_BUSY") }
                     return DeviceHostResult()
                 }
                 awaitingGpsPermission = false
-                if (!prefs.edit().putBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, enabled).commit()) throw AppFailure("STORAGE_WRITE")
-                mutable.update { it.copy(useGpsAbove45 = readGaugePreferences(prefs).useGpsAbove45) }; updateGps()
+                val saved = prefs.edit()
+                    .putString(CouiGaugePowerPolicy.KEY_GPS_MODE, mode)
+                    .putBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, mode == CouiGaugePowerPolicy.GPS_MODE_ABOVE_45)
+                    .commit()
+                if (!saved) throw AppFailure("STORAGE_WRITE")
+                val latest = readGaugePreferences(prefs)
+                mutable.update { it.copy(useGpsAbove45 = latest.useGpsAbove45, gpsMode = latest.gpsMode) }
+                updateGps(); publishGauge()
             }
             DeviceHostAction.InductiveRefresh -> {
                 val frame = native(); val serial = generation.get(); val attempt = ++pairingAttempt
@@ -340,9 +373,14 @@ private class AndroidDeviceHostSession(
         if (!awaitingGpsPermission || !identityCurrent() || route != "gauge_settings") return
         awaitingGpsPermission = false
         val granted = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val saved = prefs.edit().putBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, granted).commit()
-        mutable.update { it.copy(useGpsAbove45 = readGaugePreferences(prefs).useGpsAbove45, gpsPermissionDenied = !granted || !saved) }
-        updateGps()
+        val targetMode = if (granted) pendingGpsMode else CouiGaugePowerPolicy.GPS_MODE_OFF
+        val saved = prefs.edit()
+            .putString(CouiGaugePowerPolicy.KEY_GPS_MODE, targetMode)
+            .putBoolean(CouiGaugePowerPolicy.KEY_GPS_ABOVE_45, targetMode == CouiGaugePowerPolicy.GPS_MODE_ABOVE_45)
+            .commit()
+        val latest = readGaugePreferences(prefs)
+        mutable.update { it.copy(useGpsAbove45 = latest.useGpsAbove45, gpsMode = latest.gpsMode, gpsPermissionDenied = !granted || !saved) }
+        updateGps(); publishGauge()
     }
 
     private fun ensureExternal(): ExternalDeviceController {
@@ -385,7 +423,22 @@ private class AndroidDeviceHostSession(
             put("state", CouiGaugePolicy.status(raw, now)); put("connected", CouiGaugePolicy.linked(raw))
             put("busy", raw?.optBoolean("busy") == true); put("reason", raw?.optString("reason").orEmpty())
             val speed = CouiGaugePolicy.metric(raw, "speedKph", now)
-            val gpsSpeed = gps?.let { CouiGaugePolicy.gpsSpeed(state.value.useGpsAbove45, speed, it.first, it.second, SystemClock.elapsedRealtime()) }
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val fusedMps = gpsFusion.currentSpeedMps(nowElapsed)
+            val anchor = gpsFusion.lastGpsAnchor() ?: gps
+            val gpsSpeed = when (state.value.gpsMode) {
+                CouiGaugePowerPolicy.GPS_MODE_ALWAYS -> fusedMps?.let { it * 3.6 }
+                    ?: anchor?.let { (mps, at) ->
+                        val age = nowElapsed - at
+                        if (mps.isFinite() && mps >= 0 && mps * 3.6 <= 300.0 && at > 0 && age in 0..5000) mps * 3.6 else null
+                    }
+                CouiGaugePowerPolicy.GPS_MODE_ABOVE_45 -> {
+                    val mps = fusedMps ?: anchor?.first
+                    val at = anchor?.second ?: 0L
+                    if (mps != null) CouiGaugePolicy.gpsSpeed(true, speed, mps, at, nowElapsed) else null
+                }
+                else -> null
+            }
             (gpsSpeed ?: speed)?.let { put("speedKph", it) }; put("gps", gpsSpeed != null)
             listOf("socPercent", "voltageV", "tempC", "modeRaw", "lightRaw", "powerDeltaRaw", "tireKpaA", "tireKpaB", "tireTempCA", "tireTempCB").forEach { key ->
                 CouiGaugePolicy.metric(raw, key, now)?.let { put(key, it) }
@@ -395,25 +448,50 @@ private class AndroidDeviceHostSession(
     }
     private fun updateGps() {
         val permitted = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!current() || route != "gauge" || !state.value.useGpsAbove45 || !CouiGaugePolicy.linked(rawGauge) || !permitted) { stopGps(); return }
+        val gpsMode = state.value.gpsMode
+        val wantsGps = when (gpsMode) {
+            CouiGaugePowerPolicy.GPS_MODE_ALWAYS -> true
+            CouiGaugePowerPolicy.GPS_MODE_ABOVE_45 -> CouiGaugePolicy.linked(rawGauge)
+            else -> false
+        }
+        if (!current() || route != "gauge" || !wantsGps || !permitted) { stopGps(); return }
         if (gpsListener != null) return
         val manager = app.getSystemService(LocationManager::class.java) ?: return
         val listener = object : LocationListener {
             override fun onLocationChanged(value: Location) {
-                if (!current() || !state.value.useGpsAbove45 || app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+                if (!current() || state.value.gpsMode == CouiGaugePowerPolicy.GPS_MODE_OFF || app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
                 val at = value.elapsedRealtimeNanos / 1_000_000L
-                val age = SystemClock.elapsedRealtime() - at
-                gps = if (value.provider == LocationManager.GPS_PROVIDER && value.hasSpeed() && value.speed.isFinite() && value.speed >= 0 && age in 0..5000) value.speed.toDouble() to at else null
-                publishGauge()
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val age = nowElapsed - at
+                if (value.provider == LocationManager.GPS_PROVIDER && value.hasSpeed() && value.speed.isFinite() && value.speed >= 0 && age in 0..5000) {
+                    val mps = value.speed.toDouble()
+                    val bearing = if (value.hasBearing() && value.bearing.isFinite()) value.bearing.toDouble() else null
+                    val speedAcc = if (Build.VERSION.SDK_INT >= 26 && value.hasSpeedAccuracy() && value.speedAccuracyMetersPerSecond.isFinite()) {
+                        value.speedAccuracyMetersPerSecond.toDouble()
+                    } else null
+                    gps = mps to at
+                    gpsFusion.onGpsSample(mps, at, bearing, speedAcc, nowElapsed)
+                } else {
+                    gps = null
+                    gpsFusion.clearGps()
+                    publishGauge()
+                }
             }
-            override fun onProviderDisabled(provider: String) { gps = null; publishGauge() }
+            override fun onProviderDisabled(provider: String) { gps = null; gpsFusion.clearGps(); publishGauge() }
             override fun onProviderEnabled(provider: String) = Unit
             @Deprecated("Android compatibility") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         }
-        try { manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, listener, Looper.getMainLooper()); gpsManager = manager; gpsListener = listener }
-        catch (_: RuntimeException) { stopGps() }
+        try {
+            gpsFusion.start()
+            manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, listener, Looper.getMainLooper())
+            gpsManager = manager; gpsListener = listener
+        } catch (_: RuntimeException) { stopGps() }
     }
-    private fun stopGps() { gpsListener?.let { runCatching { gpsManager?.removeUpdates(it) } }; gpsListener = null; gpsManager = null; gps = null }
+    private fun stopGps() {
+        gpsFusion.stop()
+        gpsListener?.let { runCatching { gpsManager?.removeUpdates(it) } }
+        gpsListener = null; gpsManager = null; gps = null
+    }
 
     fun foreground(value: Boolean) {
         if (closed.get()) return
