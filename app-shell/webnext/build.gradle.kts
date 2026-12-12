@@ -34,11 +34,18 @@ val ciRunId = providers.environmentVariable("GITHUB_RUN_ID").orNull?.toLongOrNul
 val ciRunAttempt = providers.environmentVariable("GITHUB_RUN_ATTEMPT").orNull?.toIntOrNull()?.takeIf { it > 0 } ?: 0
 val ciCommit = providers.environmentVariable("GITHUB_SHA").orNull.orEmpty()
 val localBuildFile = rootProject.file("../.env.build.local")
-val localBuildValues = Properties().apply {
-    if (localBuildFile.isFile) localBuildFile.reader(Charsets.UTF_8).use { load(it) }
+// 机器级构建配置：新克隆、工作区（worktree）和 Android Studio 的临时检出都不会带上被忽略的
+// .env.build.local，于是高德身份为空、地图整块空白。这里再读一份「本机」配置，一次写入、
+// 所有检出共用；密钥值不打印、不进仓库（文件权限 600）。
+val machineBuildFile = File(System.getProperty("user.home"), ".config/zeehocoui/build.env")
+fun readBuildValues(file: File): Properties = Properties().apply {
+    if (file.isFile) file.reader(Charsets.UTF_8).use { load(it) }
 }
+val localBuildValues = readBuildValues(localBuildFile)
+val machineBuildValues = readBuildValues(machineBuildFile)
 fun buildValue(name: String): String = providers.environmentVariable(name).orNull
-    ?: localBuildValues.getProperty(name).orEmpty()
+    ?: localBuildValues.getProperty(name)?.takeIf { it.isNotBlank() }
+    ?: machineBuildValues.getProperty(name).orEmpty()
 fun javaString(value: String): String = "\"" + value
     .replace("\\", "\\\\").replace("\"", "\\\"")
     .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
@@ -65,6 +72,13 @@ val amapIdentity = buildValue("AMAP_APP_IDENTITY")
 val amapPackage = buildValue("AMAP_PACKAGE_NAME")
 require(listOf(amapKey, amapIdentity, amapPackage).all { it.isBlank() } ||
     listOf(amapKey, amapIdentity, amapPackage).all { it.isNotBlank() }) { "Incomplete AMAP_* build configuration" }
+if (amapKey.isBlank() && amapIdentity.isBlank() && amapPackage.isBlank()) {
+    logger.warn(
+        "AMAP_* 未配置：本次打包不含高德静态地图身份，「高德地图 2」会显示不可用。" +
+            " 把 AMAP_API_KEY / AMAP_APP_IDENTITY / AMAP_PACKAGE_NAME 写进 " + machineBuildFile.path +
+            " 或仓库根的 .env.build.local 即可。",
+    )
+}
 
 android {
     namespace = "io.github.lswlc33.zeehowebnext"

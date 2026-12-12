@@ -32,10 +32,13 @@ const classes = path.join(temp,'classes'); mkdirSync(classes);
 const put = (file,text) => { const target=path.join(temp,file);mkdirSync(path.dirname(target),{recursive:true});writeFileSync(target,text);return target; };
 const javaFiles = Object.entries(jsonStubs).map(([file,text])=>put(file,text));
 javaFiles.push(put('androidx/annotation/WorkerThread.java','package androidx.annotation; public @interface WorkerThread {}'));
+// Minimal memory cache shape only; it does not emulate Android LruCache eviction or threading.
+javaFiles.push(put('android/util/LruCache.java','package android.util; public class LruCache<K,V> { private final java.util.Map<K,V> map=new java.util.LinkedHashMap<K,V>(); public LruCache(int maxSize){} protected int sizeOf(K key,V value){return 1;} public final V get(K key){return map.get(key);} public final V put(K key,V value){return map.put(key,value);} public final V remove(K key){return map.remove(key);} }'));
 const images = put('MapBoundary.kt',String.raw`package android.graphics
 // Synthetic decoder: records pixel-decode calls, never allocates a width*height pixel buffer.
 // Options emulates only the bounds/size contract; this does not validate Android codecs.
 class Bitmap(val width:Int=256,val height:Int=256) {
+    val byteCount:Int get()=width*height*4
     var isRecycled=false; private set
     var recycleCalls=0; private set
     init { created.add(this); onCreated?.invoke(this) }
@@ -101,7 +104,12 @@ const parkingCoordinates=put('ParkingCoordinates.kt','package io.github.lswlc33.
 
 const map = readFileSync(path.join(sourceDir, 'CouiBigMapPage.kt'), 'utf8').replace(/\r\n/g, '\n');
 const canvas = map.slice(map.indexOf('private fun MapCanvas('), map.indexOf('private fun MapMarker('));
-assert.doesNotMatch(canvas, /staticShot|AmapStaticMap|STATIC_DEBOUNCE/);
+// 「高德地图 2」= 栅格瓦片打底 + 视野稳定后的官方静态整图覆盖；不得再按瓦片逐块请求静态图。
+assert.doesNotMatch(canvas, /couiMapSourceTile\([^)]*AMAP2/);
+assert.match(canvas, /AmapStaticMap\.request\(/);
+assert.match(canvas, /delay\(300\)/);
+assert.match(canvas, /mapStaticCovers\(/);
+assert.match(canvas, /shotCovers && shotImage != null/);
 assert.ok(canvas.includes('CouiMapTileGeometry.zoom(provider, zoom)'));
 assert.ok(canvas.includes('CouiMapTileRequest(provider, tile.z, tile.x, tile.y, dark)'));
 assert.match(canvas, /couiMapGestures/);
@@ -137,6 +145,14 @@ internal fun testMapViewport() {
     val north = mapZoomAround(MapLatLng(85.0, 0.0), 3f, 3f, 0.0, 0.0, 0.0, 500.0)
     check(north.lat in 85.0..85.051129)
     check(mapStaticCovers(-7, -8, 1090, 1810, 1080f, 1800f))
+    // 静态整图换算：s 级覆盖 360/2^(s+1)；画布宽度 = 请求宽 × 2^(相机层级-s-1)，必须盖住视野。
+    val tall = AmapStaticMap.request(18f, 1080, 1800)
+    check(tall.zoom == 16 && tall.widthPx == 540 && tall.heightPx == 900)
+    check(abs(tall.widthPx * 2.0.pow(18.0 - tall.zoom - 1) - 1080.0) < 1.0)
+    check(abs(tall.heightPx * 2.0.pow(18.0 - tall.zoom - 1) - 1800.0) < 1.0)
+    val preview = AmapStaticMap.request(15f, 128, 128)
+    check(preview.zoom == 15 && preview.widthPx == 256 && preview.heightPx == 256)
+    check(abs(preview.widthPx * 2.0.pow(15.0 - preview.zoom - 1) - 128.0) < 1.0)
     check(!mapStaticCovers(1, 0, 1090, 1810, 1080f, 1800f))
     check(!mapStaticCovers(0, 1, 1090, 1810, 1080f, 1800f))
     check(!mapStaticCovers(-8, 0, 1080, 1800, 1080f, 1800f))
@@ -176,7 +192,7 @@ try {
   run(java,['-Dfile.encoding=UTF-8','-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',runtime,'-d',classes,
     source,images,identity,geometry,provider,contextBoundary,buildBoundary,geocoderBoundary,parkingCoordinates,
     path.join(sourceDir,'CouiParkingAddressResolver.kt'),path.join(sourceDir,'AndroidParkingGeocoder.kt'),
-    path.join(root,'test/CouiParkingAddressContract.kt'),path.join(sourceDir,'CouiMapTileGeometry.kt'),path.join(sourceDir,'CouiMapInertia.kt'),path.join(sourceDir,'CouiMapTileSource.kt'),path.join(sourceDir,'CouiMapTileQueue.kt'),
+    path.join(root,'test/CouiParkingAddressContract.kt'),path.join(sourceDir,'CouiMapTileGeometry.kt'),path.join(sourceDir,'CouiMapInertia.kt'),path.join(sourceDir,'CouiMapTileSource.kt'),path.join(sourceDir,'CouiMapTileQueue.kt'),path.join(sourceDir,'CouiMapStaticMap.kt'),
     ...(existsSync(path.join(sourceDir,'CouiMapImage.kt')) ? [path.join(sourceDir,'CouiMapImage.kt')] : []),
     path.join(root,'test/CouiMapCacheContract.kt'),path.join(root,'test/CouiMapImageContract.kt')]);
   run(java,['-Dfile.encoding=UTF-8','-Dstdout.encoding=UTF-8','-Dstderr.encoding=UTF-8','-cp',runtime,'io.github.lswlc33.zeehowebnext.CouiMapCacheContractKt']);

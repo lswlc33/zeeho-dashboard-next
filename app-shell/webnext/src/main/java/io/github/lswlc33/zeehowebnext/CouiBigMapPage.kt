@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +114,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -529,16 +531,66 @@ private fun MapCanvas(
     LaunchedEffect(tileOwner, tileRequests, retry) { BigMapTileCache.ensure(tileOwner, tileRequests) }
     DisposableEffect(tileOwner) { onDispose { BigMapTileCache.release(tileOwner) } }
 
+    // 「高德地图 2」= 官方静态整图：视野稳定后请求一张覆盖画布，拖动/缩放期间继续用栅格瓦片。
+    // 逐块静态图会在每个瓦片边界重复水印、截断地名（拖动时像瓦片在跳），一张 512 图也比
+    // 栅格瓦片重 4 倍；整图还能让地名由高德一次性排版。
+    val staticSource = provider == CouiMapProvider.AMAP2
+    var shot by remember(provider, dark) { mutableStateOf<AmapStaticMapShot?>(null) }
+    var shotPending by remember(provider, dark) { mutableStateOf(false) }
+    LaunchedEffect(provider, dark, viewport, retry) {
+        if (!staticSource || viewport.width <= 0 || viewport.height <= 0) {
+            shot = null
+            shotPending = false
+            return@LaunchedEffect
+        }
+        shotPending = true
+        snapshotFlow { MapCamera(center.lat, center.lon, zoom, viewport) }
+            .collectLatest { camera ->
+                // 手工 debounce：拖动/缩放每次变化都会取消上一个等待，稳定 300 ms 后才请求。
+                delay(300)
+                if (camera.viewport.width <= 0 || camera.viewport.height <= 0) return@collectLatest
+                val request = AmapStaticMap.request(camera.zoom, camera.viewport.width + 16, camera.viewport.height + 16)
+                val next = withContext(Dispatchers.IO) {
+                    AmapStaticMap.shot(camera.lat, camera.lon, request.zoom, request.widthPx, request.heightPx,
+                        dark, retryFailed = retry > 0)
+                }
+                shot = next
+                shotPending = false
+            }
+    }
+
     val latestTransform = rememberUpdatedState(onTransform)
-    val availability by remember(tileRequests, retry) {
+    val shotBounds = remember(shot, center, zoom, viewport) {
+        shot?.let { image ->
+            // 实测口径：staticmap 的 zoom=s 覆盖 360°/2^(s+1)，scale=2 只翻倍像素；
+            // 因此画布上的尺寸 = 请求尺寸 × 2^(相机层级 - s - 1)。
+            val factor = 2.0.pow(zoom - image.zoom - 1.0)
+            val width = image.widthPx * factor
+            val height = image.heightPx * factor
+            val cx = viewport.width / 2.0 + (mapNormX(image.lon) - mapNormX(center.lon)) * scale
+            val cy = viewport.height / 2.0 + (mapNormY(image.lat) - mapNormY(center.lat)) * scale
+            MapShotBounds(
+                left = (cx - width / 2.0).roundToInt(),
+                top = (cy - height / 2.0).roundToInt(),
+                width = width.roundToInt(),
+                height = height.roundToInt(),
+            )
+        }
+    }
+    val shotCovers = shotBounds?.let {
+        it.width > 0 && it.height > 0 &&
+            mapStaticCovers(it.left, it.top, it.width, it.height, viewport.width.toFloat(), viewport.height.toFloat())
+    } == true
+    val shotImage = remember(shot) { shot?.bitmap?.asImageBitmap() }
+    val availability by remember(tileRequests, retry, shotCovers, shotPending) {
         derivedStateOf {
             BigMapTileCache.version()
             mapBasemapAvailability(
                 visible = tileRequests.size,
                 loaded = tileRequests.count(BigMapTileCache::contains),
                 failed = tileRequests.count(BigMapTileCache::failed),
-                staticReady = false,
-                staticPending = false,
+                staticReady = shotCovers,
+                staticPending = shotPending,
             )
         }
     }
@@ -562,7 +614,16 @@ private fun MapCanvas(
                     dstSize = IntSize(tile.width, tile.height),
                 )
             }
-
+            // 整图只在真正盖住画布时画：露边、尺寸不够或旧响应一律让位给瓦片，避免拉伸接缝。
+            if (shotCovers && shotImage != null && shotBounds != null) {
+                drawImage(
+                    image = shotImage,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(shotImage.width, shotImage.height),
+                    dstOffset = IntOffset(shotBounds.left, shotBounds.top),
+                    dstSize = IntSize(shotBounds.width, shotBounds.height),
+                )
+            }
         }
 
         Box(Modifier.fillMaxSize()
@@ -608,6 +669,7 @@ private fun MapCanvas(
                 onRetry = {
                     BigMapTileCache.clearFailures(tileRequests)
                     retry++
+                    AmapStaticMap.clearFailures()
                 },
                 onSettings = {},
                 modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
@@ -1083,6 +1145,12 @@ private data class MapTile(
     val width: Int,
     val height: Int,
 )
+
+/** 相机快照：静态整图只在视野稳定（300 ms 没再变化）后按这一份请求。 */
+private data class MapCamera(val lat: Double, val lon: Double, val zoom: Float, val viewport: IntSize)
+
+/** 静态整图在画布上的位置与尺寸（左上角 + 宽高，单位像素）。 */
+private data class MapShotBounds(val left: Int, val top: Int, val width: Int, val height: Int)
 
 private fun mapVisibleTiles(center: MapLatLng, scale: Double, tileZoom: Int, viewport: IntSize): List<MapTile> {
     if (viewport.width <= 0 || viewport.height <= 0) return emptyList()

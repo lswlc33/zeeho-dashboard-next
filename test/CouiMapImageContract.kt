@@ -129,7 +129,8 @@ fun main() = runBlocking {
         couiMapSourceTile(CouiMapTileRequest(provider, 15, 27446, 13401, dark))
 
     for (provider in listOf("amap", "amap2")) {
-        val side = if (provider == "amap2") 512 else 256
+        // 两种地图源的交互底图都是 256×256 栅格瓦片；AMAP2 的静态整图走 AmapStaticMap。
+        val side = 256
         case("$provider normal expected dimensions") {
             val http = reset(imageBytes(side))
             val image = load(provider)
@@ -276,7 +277,8 @@ fun main() = runBlocking {
         }
     }
     for (provider in listOf("amap", "amap2")) {
-        val side = if (provider == "amap2") 512 else 256
+        // 两种地图源的交互底图都是 256×256 栅格瓦片；AMAP2 的静态整图走 AmapStaticMap。
+        val side = 256
         for (dark in listOf(false, true)) {
             handoff("$provider dark=$dark queued IO result cancellation", side, dark, "queued") { load(provider, dark) }
             handoff("$provider dark=$dark decoded disconnect cancellation", side, dark, "disconnect") { load(provider, dark) }
@@ -313,7 +315,8 @@ fun main() = runBlocking {
         }
     }
     for (provider in listOf("amap", "amap2")) {
-        val side = if (provider == "amap2") 512 else 256
+        // 两种地图源的交互底图都是 256×256 栅格瓦片；AMAP2 的静态整图走 AmapStaticMap。
+        val side = 256
         for (dark in listOf(false, true)) {
             sameDispatcher("$provider dark=$dark same-IO decoded cancellation", side) { load(provider, dark) }
         }

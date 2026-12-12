@@ -6,6 +6,8 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import kotlin.math.pow
 
 fun main() = runBlocking {
     testMapViewport()
@@ -16,6 +18,8 @@ fun main() = runBlocking {
     var imageSuccess = true
     var lastImageProvider = ""
     var lastImageZoom = -1
+    var lastImageSize = ""
+    var lastImageScale = ""
     var imageCalls = 0
     var success = true
     val normalJson = """{"status":"1","infocode":"10000","regeocode":{"formatted_address":"fixture-address"}}""".toByteArray()
@@ -37,8 +41,11 @@ fun main() = runBlocking {
                     imageCalls++
                     lastImageProvider=if(url.path.contains("staticmap")) "amap2" else "amap"
                     if(lastImageProvider == "amap2") {
-                        check(url.query.contains("size=256*256") || url.query.contains("size=256%2A256")); check(url.query.contains("scale=2"))
-                        lastImageZoom = Regex("(?:^|&)zoom=(\\d+)(?:&|$)").find(url.query)?.groupValues?.get(1)?.toInt() ?: -1
+                        val query = url.query.orEmpty()
+                        lastImageZoom = Regex("(?:^|&)zoom=(\\d+)(?:&|$)").find(query)?.groupValues?.get(1)?.toInt() ?: -1
+                        lastImageSize = Regex("(?:^|&)size=([^&]+)").find(query)?.groupValues?.get(1)
+                            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }.orEmpty()
+                        lastImageScale = Regex("(?:^|&)scale=(\\d+)(?:&|$)").find(query)?.groupValues?.get(1).orEmpty()
                     }
                     return if(imageSuccess) 200 else 503
                 }
@@ -62,16 +69,32 @@ fun main() = runBlocking {
         }
     } }
     val base = CouiMapTileRequest("amap",15,27446,13401,false)
+    // 两种地图源的交互底图都走栅格瓦片：AMAP2 的官方静态图是视野稳定后的整图覆盖，
+    // 不再按瓦片逐块请求（逐块会重复水印、截断地名，拖动时看起来像瓦片在跳动）。
     check(couiMapSourceTile(base)?.width==256 && lastImageProvider=="amap")
-    check(couiMapSourceTile(base.copy(provider="amap2"))?.width==512 && lastImageProvider=="amap2")
-    check(lastImageZoom==14 && lastImageZoom==CouiMapTileGeometry.staticZoom(base.z))
+    check(couiMapSourceTile(base.copy(provider="amap2"))?.width==256 && lastImageProvider=="amap")
+    check(couiMapSourceTile(base.copy(provider="amap2",dark=true))?.width==256)
     imageSuccess=false
     val failedImageCalls=imageCalls
     check(couiMapSourceTile(base.copy(provider="amap2"))==null)
-    check(imageCalls==failedImageCalls+1 && lastImageProvider=="amap2") { "Static failure silently changed provider" }
+    check(imageCalls==failedImageCalls+1) { "源加载失败必须如实返回 null，不得伪造图片" }
     imageSuccess=true
-    check(couiMapSourceTile(base.copy(provider="amap2",dark=true))?.width==512)
-    println("PASS provider routing: actual source loader and signed static request; selected-source retry, double-density extent, no fallback (fake HTTPS)")
+    // 静态整图换算：请求层级 s 覆盖 360/2^(s+1)，画到画布上的宽度 = 请求宽 × 2^(相机层级-s-1)。
+    val tall = AmapStaticMap.request(18f, 1080, 1800)
+    check(tall.zoom==16 && tall.widthPx==540 && tall.heightPx==900) {
+        "高视野必须降级到能装下的层级：actual=${tall.zoom}/${tall.widthPx}x${tall.heightPx}"
+    }
+    val drawn = tall.widthPx * 2.0.pow(18.0 - tall.zoom - 1)
+    check(abs(drawn - 1080.0) < 1.0) { "静态整图放大后必须盖住视野，actual=$drawn" }
+    val cover = AmapStaticMap.request(15f, 128, 128)
+    check(cover.zoom==15 && cover.widthPx==256 && cover.heightPx==256)
+    check(abs(cover.widthPx * 2.0.pow(15.0 - cover.zoom - 1) - 128.0) < 1.0)
+    val shot = AmapStaticMap.shot(31.2, 121.4, cover.zoom, cover.widthPx, cover.heightPx, false)
+    check(shot != null && shot.widthPx==256 && shot.heightPx==256 && lastImageProvider=="amap2")
+    check(lastImageZoom==cover.zoom && lastImageSize=="256*256" && lastImageScale=="2") {
+        "静态整图必须按 request 的层级/尺寸请求：zoom=$lastImageZoom size=$lastImageSize scale=$lastImageScale"
+    }
+    println("PASS provider routing: raster tiles for both sources, static whole-view request math and signed static image (fake HTTPS)")
     val cache = CouiAmapRegeo::class.java.getDeclaredField("cache").apply { isAccessible=true }.get(CouiAmapRegeo)
     val inflight = CouiAmapRegeo::class.java.getDeclaredField("inflight").apply { isAccessible=true }.get(CouiAmapRegeo) as Map<*, *>
     suspend fun settle() = withTimeout(3000) { while(synchronized(cache){inflight.isNotEmpty()}) delay(2) }

@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -34,15 +35,34 @@ fun MapTiles(latitude: Double, longitude: Double, modifier: Modifier = Modifier,
     val provider = rememberMapProvider()
     val z = CouiMapTileGeometry.zoom(provider, zoom.toFloat())
     var sizePx by remember { mutableStateOf(IntSize.Zero) }
-    var frame by remember(latitude, longitude, z, dark, provider, sizePx) { mutableStateOf<Bitmap?>(null) }
+    // Boolean = 这张图是不是官方静态整图：整图按控件宽高请求，直接铺满；回退来的瓦片网格按原尺寸画。
+    var frame by remember(latitude, longitude, z, dark, provider, sizePx) { mutableStateOf<Pair<Bitmap, Boolean>?>(null) }
     LaunchedEffect(latitude, longitude, z, dark, provider, sizePx) {
         if (sizePx.width <= 0 || sizePx.height <= 0) return@LaunchedEffect
-        frame = withContext(Dispatchers.IO) { TileLoader.grid(provider, latitude, longitude, z, sizePx, dark) }
+        frame = withContext(Dispatchers.IO) {
+            // 「高德地图 2」用一张静态整图：预览卡很小，逐块瓦片既慢又会在卡里重复水印。
+            val shot = if (provider == CouiMapProvider.AMAP2) {
+                val request = AmapStaticMap.request(z.toFloat(), sizePx.width, sizePx.height)
+                AmapStaticMap.shot(latitude, longitude, request.zoom, request.widthPx, request.heightPx, dark)
+            } else null
+            shot?.let { it.bitmap to true }
+                ?: TileLoader.grid(provider, latitude, longitude, z, sizePx, dark)?.let { it to false }
+        }
     }
     Box(modifier.fillMaxWidth().height(height).onSizeChanged { sizePx = it }) {
-        frame?.let { bitmap ->
+        frame?.let { (bitmap, isStatic) ->
             val image = bitmap.asImageBitmap()
-            ComposeCanvas(Modifier.fillMaxWidth().height(height)) { drawImage(image) }
+            ComposeCanvas(Modifier.fillMaxWidth().height(height)) {
+                if (isStatic) {
+                    drawImage(
+                        image = image,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                    )
+                } else {
+                    drawImage(image)
+                }
+            }
         }
     }
 }
