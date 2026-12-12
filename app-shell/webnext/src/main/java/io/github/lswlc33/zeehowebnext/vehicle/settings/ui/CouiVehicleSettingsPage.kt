@@ -425,11 +425,11 @@ fun CouiVehicleSettingsPage(
                                                     enabled = row.canOpen,
                                                     onClick = {
                                                         val receipt = NativeStore.receiptSnapshot()
-                                                        if (mode == null || receipt == null ||
+                                                        if (receipt == null ||
                                                             repository.state.value.tireBandIdentity() != localIdentity ||
                                                             !localIdentity.matchesSeatReceipt(receipt)) {
                                                             status = context.getString(R.string.cv_stale)
-                                                        } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode)
+                                                        } else seatDraft = SeatVisibilityEdit(localIdentity, receipt, mode ?: CouiVehicleSettingPolicy.SeatVisibility.ShowAll)
                                                     })
                                             }
                                             "local-controller" -> CouiControllerEntry(supported = row.enabled,

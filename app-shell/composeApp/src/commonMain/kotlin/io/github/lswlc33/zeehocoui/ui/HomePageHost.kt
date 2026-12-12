@@ -187,8 +187,39 @@ internal fun HomePage(
         subtitle = stringResource(Res.string.home_dashboard_charging_duration),
         powerW = 702.0, temperatureC = 30.5, currentA = 9.8,
     ) else rememberBatteryChargeHomeModel(repository, state)
+    val platformSettings = io.github.lswlc33.zeehocoui.platform.LocalVehicleSettingsPlatformPort.current
+    val settingsIdentity = remember(state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch) {
+        io.github.lswlc33.zeehocoui.vehicle.settings.VehicleSettingsIdentity(
+            state.currentAccountId, state.selectedVehicleAccountId, state.selectedVin, state.accountEpoch, state.vehicleEpoch,
+        )
+    }
+    val seatSession = remember(platformSettings, settingsIdentity, readOnlyPreview) {
+        if (readOnlyPreview || platformSettings == null || state.selectedVin.isBlank()) null
+        else platformSettings.open(settingsIdentity, state.vehicle?.raw?.text("vehicleType").orEmpty()) {
+            val cur = repository.state.value
+            cur.currentAccountId == settingsIdentity.accountId &&
+                cur.selectedVehicleAccountId == settingsIdentity.ownerId &&
+                cur.selectedVin == settingsIdentity.vin &&
+                cur.accountEpoch == settingsIdentity.accountEpoch &&
+                cur.vehicleEpoch == settingsIdentity.vehicleEpoch
+        }
+    }
+    DisposableEffect(seatSession) {
+        onDispose { seatSession?.close() }
+    }
+    LaunchedEffect(seatSession, homeWindowFocused) {
+        val session = seatSession ?: return@LaunchedEffect
+        if (!homeWindowFocused) return@LaunchedEffect
+        try { session.refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+    }
+    val seatSnapshot = seatSession?.state?.collectAsState()?.value
+    val seatVisibilityKey = if (readOnlyPreview || seatSnapshot == null) "off"
+        else seatSnapshot.local["local-seat-visibility"].orEmpty()
+    val seatVisibility = io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy.SeatVisibility.fromKey(seatVisibilityKey)
     val dashboard = HomeDashboardModel(
         vehicle = vehicleModel, vehicleName = vehicleName,
+        hideSeatStatus = seatVisibility.hidesStatus,
+        hideSeatAction = seatVisibility.hidesOpenAction,
         previewNotice = if (readOnlyPreview) stringResource(Res.string.home_dashboard_preview_notice) else null,
         frontTire = tire(1), rearTire = tire(2), charging = charging,
         locationTitle = stringResource(Res.string.home_dashboard_location),

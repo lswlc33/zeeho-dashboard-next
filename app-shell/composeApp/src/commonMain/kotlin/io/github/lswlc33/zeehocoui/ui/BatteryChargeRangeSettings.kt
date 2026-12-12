@@ -11,6 +11,7 @@ import io.github.lswlc33.zeehocoui.data.AppFeatureIdentity
 import io.github.lswlc33.zeehocoui.data.AppRepository
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
@@ -73,25 +74,85 @@ internal fun BatteryChargeRangeSettings(show: Boolean, identity: AppFeatureIdent
     else Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)) { CardListGroup {
         if (data == null && !loading) item { BasicComponent(title = stringResource(Res.string.battery_parity_range_source),
             summary = stringResource(Res.string.battery_parity_range_unavailable)) }
-        else item { CouiOverlayLifetime { Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { OverlayDropdownPreference(modifier = Modifier.weight(1f), title = stringResource(Res.string.battery_parity_range_source),
-            items = listOf(stringResource(Res.string.battery_parity_range_default), stringResource(Res.string.battery_parity_range_custom), stringResource(Res.string.battery_parity_range_estimated)),
-            selectedIndex = listOf("default", "custom", "estimated").indexOf(mode).coerceAtLeast(0), enabled = !loading && !saving,
-            onSelectedIndexChange = { index ->
-                if (!loading && !saving && data != null) {
-                    mode = listOf("default", "custom", "estimated")[index]
-                    if (mode != "custom" || data?.preferences?.fullKm != null) save(mode)
-                }
-            })
-            CouiInfoTooltip(stringResource(Res.string.battery_parity_range_source), stringResource(Res.string.explanations_range_source))
-        } } }
-        if (data != null && mode != "default") item { BasicComponent(title = stringResource(Res.string.explanations_range_reserve),
-            endActions = { CouiInfoTooltip(stringResource(Res.string.explanations_range_reserve), stringResource(Res.string.battery_parity_range_reserve)) },
-            summary = if (mode != "estimated") null else stringResource(when {
+        else item { CouiOverlayLifetime {
+            val sourceTitle = stringResource(Res.string.battery_parity_range_source)
+            val sourceHelp = stringResource(Res.string.explanations_range_source)
+            var menuOpen by remember { mutableStateOf(false) }
+            val labels = listOf(
+                stringResource(Res.string.battery_parity_range_default),
+                stringResource(Res.string.battery_parity_range_custom),
+                stringResource(Res.string.battery_parity_range_estimated),
+            )
+            val selectedIndex = listOf("default", "custom", "estimated").indexOf(mode).coerceAtLeast(0)
+            BasicComponent(
+                content = {
+                    Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(sourceTitle, style = COUITheme.textStyles.bodyL, maxLines = 1)
+                            Spacer(Modifier.width(6.dp))
+                            CouiInfoTooltip(sourceTitle, sourceHelp)
+                        }
+                    }
+                },
+                endActions = {
+                    Box {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(labels[selectedIndex], style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                            Icon(io.github.suqi8.coui.kmp.icon.COUIIcons.ExpandMore, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelTertiary)
+                        }
+                        CouiBottomSheet(show = menuOpen, title = sourceTitle, onDismiss = { menuOpen = false }) {
+                            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                                CardListGroup {
+                                    labels.forEachIndexed { index, label ->
+                                        item(key = index) {
+                                            val choose = {
+                                                menuOpen = false
+                                                if (!loading && !saving && data != null) {
+                                                    mode = listOf("default", "custom", "estimated")[index]
+                                                    if (mode != "custom" || data?.preferences?.fullKm != null) save(mode)
+                                                }
+                                            }
+                                            BasicComponent(
+                                                title = label,
+                                                endActions = { RadioButton(selected = index == selectedIndex, onClick = choose) },
+                                                onClick = choose,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                enabled = !loading && !saving,
+                onClick = { if (!loading && !saving) menuOpen = true },
+            )
+        } }
+        if (data != null && mode != "default") item {
+            val reserveTitle = stringResource(Res.string.explanations_range_reserve)
+            val reserveHelp = stringResource(Res.string.battery_parity_range_reserve)
+            val reserveSummary = if (mode != "estimated") null else stringResource(when {
                 data?.reason?.isNotBlank() == true -> Res.string.battery_parity_range_no_history
                 data?.basis == "previous" -> Res.string.battery_parity_range_previous
                 data?.basis == "current" -> Res.string.battery_parity_range_current
                 else -> Res.string.battery_parity_range_dynamic
-            })) }
+            })
+            BasicComponent(
+                content = {
+                    Column(Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(reserveTitle, style = COUITheme.textStyles.bodyL, maxLines = 1)
+                            Spacer(Modifier.width(6.dp))
+                            CouiInfoTooltip(reserveTitle, reserveHelp)
+                        }
+                        if (!reserveSummary.isNullOrBlank()) {
+                            Text(reserveSummary, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2)
+                        }
+                    }
+                },
+            )
+        }
+
     } }
     if (data != null && mode == "custom") {
         InputView(value = fullKm, onValueChange = { fullKm = it.take(32) }, enabled = !saving && !loading,

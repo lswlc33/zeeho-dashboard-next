@@ -1434,7 +1434,7 @@ private fun HomeCardBox(
     // 双列共享父 Row 的高度，内容在同一可用高度内布局。
     HomeSurfaceCard(
         modifier = modifier.fillMaxHeight(),
-        cornerRadius = 18.dp,
+        cornerRadius = CardDefaults.CornerRadius,
         insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
         onClick = onClick,
     ) { Box(Modifier.fillMaxWidth()) { content() } }

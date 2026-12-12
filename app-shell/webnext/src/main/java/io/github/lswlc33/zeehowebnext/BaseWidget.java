@@ -579,7 +579,10 @@ abstract class BaseWidget extends AppWidgetProvider {
             return new StatCell("", ok ? String.valueOf(s.soc) : "—", ok ? "%" : "");
         }
         if (f == WidgetStats.RANGE) {
-            // 仪表续航（hmiRidableMile，官方未校准）：电池接口给的 km，Status 里存米。
+            // 与电池设置的「续航来源」保持一致：优先使用 canonical s.remaining，缺失再回退仪表续航。
+            if (hasData && Double.isFinite(s.remaining) && s.remaining >= 0) {
+                return new StatCell("", trim1(s.remaining), "km");
+            }
             boolean ok = hasData && s.rangeMile >= 0;
             return new StatCell("", ok ? km(s.rangeMile) : "—", ok ? "km" : "");
         }

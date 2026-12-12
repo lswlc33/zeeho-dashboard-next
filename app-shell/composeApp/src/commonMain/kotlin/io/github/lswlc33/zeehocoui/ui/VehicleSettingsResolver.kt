@@ -278,7 +278,7 @@ object CouiVehicleSettingResolver {
             val setting = definition.setting?.let { resolve(it, rowContext, snapshot, text) }
             val enabled = setting?.supported ?: when (definition.id) {
                 "inductive-unlock" -> !rowContext.demo
-                "local-seat-visibility" -> rowContext.seatLoaded && rowContext.seatEditable && !rowContext.seatSaving
+                "local-seat-visibility" -> !rowContext.demo
                 "custom-drive-mode" -> true
                 "local-controller" -> CouiVehicleSettingPolicy.controllerSupported(rowContext.model)
                 else -> true
@@ -304,8 +304,6 @@ object CouiVehicleSettingResolver {
                     setting = available.setting.copy(canOpen = false, canEdit = false),
                     canOpen = false, canEdit = false,
                 )
-                definition.id == "local-seat-visibility" && context.seatSaving ->
-                    available.copy(enabled = false, canOpen = false, canEdit = false)
                 else -> available
             }
             // 用户规则（2026-12-03）：车型/能力表的「支持不支持」只能让行灰显，永远不许直接删行；

@@ -1,9 +1,15 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -28,9 +34,18 @@ internal fun CouiInfoTooltip(title: String, help: String, modifier: Modifier = M
         dismissOnTouchOutside = true,
         enableUserInput = true,
     ) {
-        IconButton(onClick = { scope.launch { state.show() } },
-            modifier = Modifier.semantics { contentDescription = description }) {
-            Icon(COUIIcons.Info, null, Modifier.size(20.dp), tint = COUITheme.colorScheme.labelSecondary)
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                ) { scope.launch { state.show() } }
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(COUIIcons.Info, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelTertiary)
         }
     }
 }

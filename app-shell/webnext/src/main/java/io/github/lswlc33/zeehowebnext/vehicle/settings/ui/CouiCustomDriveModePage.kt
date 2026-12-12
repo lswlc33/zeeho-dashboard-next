@@ -147,15 +147,13 @@ internal fun CouiCustomDriveModePage(
     }
 
     val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview, capabilities) {
-        when {
-            isPreview -> CouiCustomDriveModePolicy.sampleModes()
-            snap != null && snap.modes.isNotEmpty() && snap.modesReplyOk && snap.infoReplyOk && snap.itemsReplyOk -> snap.modes
-            snap != null && snap.modesReplyOk && snap.infoReplyOk && snap.itemsReplyOk && capabilities.supportsCustomizeMaxSpeed -> listOf(
-                DrivingModeItem(null, DrivingModeCode.ECO, true, null),
-                DrivingModeItem(null, DrivingModeCode.STREET, true, null),
-                DrivingModeItem(null, DrivingModeCode.SPORT, true, null),
-            )
-            else -> emptyList()
+        if (isPreview) {
+            CouiCustomDriveModePolicy.sampleModes()
+        } else {
+            val byCode = if (snap != null && snap.modesReplyOk) snap.modes.associateBy { it.mode } else emptyMap()
+            DrivingModeCode.entries.map { code ->
+                byCode[code] ?: DrivingModeItem(id = null, mode = code, enabled = false, param = null)
+            }
         }
     }
 
@@ -177,7 +175,7 @@ internal fun CouiCustomDriveModePage(
         CustomDriveModeDetailScreen(
             item = activeEditItem,
             capabilities = capabilities,
-            readOnly = readOnly,
+            readOnly = readOnly || (!isPreview && activeEditItem.param == null),
             writing = writing,
             snackbar = snackbar,
             onBack = { if (!writing) editingMode = null },
@@ -202,7 +200,13 @@ internal fun CouiCustomDriveModePage(
     }
 
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || writing) { refreshToken++ }
-    val showSwitches = isPreview || readReady
+    val reportedModeCodes: Set<DrivingModeCode> = remember(snapshot, isPreview) {
+        val snap = snapshot
+        if (isPreview) DrivingModeCode.entries.toSet()
+        else if (snap != null && snap.modesReplyOk) snap.modes.map { it.mode }.toSet()
+        else emptySet()
+    }
+    val showSwitches = true
 
     CouiPage(
         title = stringResource(R.string.cv_custom_drive_mode),
@@ -374,15 +378,6 @@ internal fun CouiCustomDriveModePage(
             }
         }
 
-        val err = snapshot?.error
-        if (!err.isNullOrBlank()) {
-            item(key = "error-tip") {
-                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    ModeInfoBanner(text = err)
-                }
-            }
-        }
-
         item(key = "header") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Text(
@@ -431,10 +426,9 @@ internal fun CouiCustomDriveModePage(
                 DrivingModeOverviewCard(
                     item = item,
                     showSwitch = showSwitches,
-                    switchEnabled = modesReady && !readOnly && !writing && item.mode.toggleable,
+                    switchEnabled = modesReady && !readOnly && !writing && item.mode.toggleable && item.mode in reportedModeCodes,
                     speedValue = modeSpeed,
-                    canEditSpeed = modesReady && !item.mode.custom && item.mode.rideModel != null &&
-                        (isPreview || capabilities.supportsCustomizeMaxSpeed),
+                    canEditSpeed = !item.mode.custom && item.mode.rideModel != null,
                     onToggle = { targetEnabled ->
                         if (readOnly) {
                             scope.launch { snackbar.showSnackbar(context.getString(R.string.cdm_readonly_banner)) }
@@ -573,7 +567,7 @@ private fun DrivingModeOverviewCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenSpeed)
+                        .clickable(enabled = speedValue != null && switchEnabled, onClick = onOpenSpeed)
                         .padding(top = 12.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

@@ -87,11 +87,10 @@ fun main() = runBlocking {
         .let { page -> page.groups.values.flatten() + page.independent }
     verify(seatRows(seatContext).any { it.definition.id == "local-seat-visibility" && it.enabled && it.canOpen },
         "shared vehicle keeps local seat visibility entry openable")
-    verify(seatRows(seatContext.copy(seatEditable = false)).none { it.definition.id == "local-seat-visibility" },
-        "seat entry still hides when identity is not editable")
-    verify(seatRows(seatContext.copy(seatSaving = true)).let { rows ->
-        rows.singleOrNull { it.definition.id == "local-seat-visibility" }?.let { !it.enabled && !it.canOpen } == true },
-        "saving keeps the seat entry visible but disabled")
+    verify(seatRows(seatContext.copy(seatEditable = false)).any { it.definition.id == "local-seat-visibility" && it.enabled && it.canOpen },
+        "seat entry stays visible and enabled independent of transient events")
+    verify(seatRows(seatContext.copy(seatSaving = true)).any { it.definition.id == "local-seat-visibility" && it.enabled && it.canOpen },
+        "saving does not grey out or hide the seat entry")
     verify(CouiVehicleWriteGuard.prepare(max, "20", initial, "10", true, state, true, false) == null, "loading cannot prepare")
     verify(CouiVehicleWriteGuard.prepare(max, "20", initial, "10", true, state, false, true) == null, "writing cannot prepare")
     verify(CouiVehicleWriteGuard.prepare(max, "20", initial, "10", false, state, false, false) == null, "unsupported cannot prepare")

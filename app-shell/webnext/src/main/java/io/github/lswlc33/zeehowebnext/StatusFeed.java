@@ -59,6 +59,10 @@ final class StatusFeed {
                 if (m.battery && sample != null) m.json.put("charging", charge >= 0 ? charge : JSONObject.NULL);
                 NativeStore.Status s = old.copy(); s.apply(m.json); setClocks(s, old, m);
                 s.vin = ticket.vin; s.vehicleName = ticket.name;
+                if (!m.json.has("remaining") || m.json.isNull("remaining")) {
+                    double computed = CouiRangeStore.computeRemaining(c, s, s.vin);
+                    if (Double.isFinite(computed)) s.remaining = computed;
+                }
                 JSONObject accepted = new JSONObject(m.json.toString());
                 JSONObject point = sample == null ? null : new JSONObject(sample.toString());
                 if (point != null) {
@@ -386,6 +390,10 @@ final class StatusFeed {
             JSONObject sample = j.optJSONObject("sample");
             int acceptedCharge = sampleCharge(sample, m);
             // Local page persistence and history stay outside the source gate.
+            if (!m.json.has("remaining") || m.json.isNull("remaining")) {
+                double computed = CouiRangeStore.computeRemaining(c, s, s.vin);
+                if (Double.isFinite(computed)) s.remaining = computed;
+            }
             NativeStore.saveStatus(c, session, s);
             if (m.vehicle || m.battery) {
                 long now = System.currentTimeMillis();

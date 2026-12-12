@@ -188,15 +188,16 @@ private class AndroidVehicleSettingsSession(
     override suspend fun setLocal(key: String, value: String, isCurrent: () -> Boolean): Boolean = operation {
         if (!isCurrent()) return@operation false
         val frame = native()
-        val before = state.value.local[key] ?: return@operation false
+        val before = state.value.local[key]
         fun guard() = current() && isCurrent() && nativeMatches(frame)
         val saved = when (key) {
-            "ck_mode" -> if (SharedSettingPolicy.CkMode.entries.none { it.key == value }) false else {
+            "ck_mode" -> if (before == null || SharedSettingPolicy.CkMode.entries.none { it.key == value }) false else {
                 if (before != (if (CkModeStore.isCombo(app, identity.vin)) SharedSettingPolicy.CkMode.Combo.key else SharedSettingPolicy.CkMode.Independent.key)) return@operation false
                 CkModeStore.write(app, identity.vin, value == SharedSettingPolicy.CkMode.Combo.key, ::guard)
             }
             "local-seat-visibility" -> if (SharedSettingPolicy.SeatVisibility.entries.none { it.key == value }) false else withContext(Dispatchers.IO) {
-                guard() && NativeStore.seatVisibilityFor(app, identity.vin) == before && NativeStore.setSeatVisibility(app, frame, value)
+                val expected = before ?: NativeStore.seatVisibilityFor(app, identity.vin)
+                guard() && NativeStore.seatVisibilityFor(app, identity.vin) == expected && NativeStore.setSeatVisibility(app, frame, value)
             }
             else -> false
         }

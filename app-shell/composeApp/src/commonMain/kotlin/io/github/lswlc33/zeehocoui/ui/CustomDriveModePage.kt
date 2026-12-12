@@ -243,14 +243,22 @@ internal fun CustomDriveModePage(
         supportedModes = DrivingModeCode.entries.toSet(),
     )
 
-    val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview) {
+    val reportedModeCodes: Set<DrivingModeCode> = remember(snapshot, isPreview) {
         val loaded = snapshot
-        if (!isPreview && loaded?.modesReplyOk == true && loaded.modes.isNotEmpty()) {
-            loaded.modes
-        } else if (isPreview) {
+        if (isPreview) DrivingModeCode.entries.toSet()
+        else if (loaded?.modesReplyOk == true) loaded.modes.map { it.mode }.toSet()
+        else emptySet()
+    }
+
+    val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview) {
+        if (isPreview) {
             CustomDriveModePolicy.sampleModes()
         } else {
-            emptyList()
+            val loaded = snapshot
+            val byCode = if (loaded?.modesReplyOk == true) loaded.modes.associateBy { it.mode } else emptyMap()
+            DrivingModeCode.entries.map { code ->
+                byCode[code] ?: DrivingModeItem(id = null, mode = code, enabled = false, param = null)
+            }
         }
     }
 
@@ -278,7 +286,7 @@ internal fun CustomDriveModePage(
         CdmDetailScreen(
             item = activeEditItem,
             capabilities = capabilities,
-            readOnly = readOnly,
+            readOnly = readOnly || (!isPreview && activeEditItem.param == null),
             writing = writing,
             snackbar = snackbar,
             onBack = { if (!writing) editingMode = null },
@@ -528,15 +536,6 @@ internal fun CustomDriveModePage(
             }
         }
 
-        val err = snapshot?.error
-        if (!err.isNullOrBlank()) {
-            item(key = "error-tip") {
-                Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
-                    CdmInfoBanner(text = err)
-                }
-            }
-        }
-
         item(key = "header") {
             SmallTitle(text = stringResource(Res.string.cdm_section_subtitle))
         }
@@ -556,7 +555,7 @@ internal fun CustomDriveModePage(
                                     title = title,
                                     summary = desc,
                                     checked = item.enabled,
-                                    enabled = modesReady && !readOnly && !writing,
+                                    enabled = modesReady && !readOnly && !writing && item.mode in reportedModeCodes,
                                     onCheckedChange = { targetEnabled ->
                                         if (readOnly) {
                                             scope.launch { snackbar.showSnackbar(getString(Res.string.cdm_readonly_banner)) }
@@ -604,6 +603,7 @@ internal fun CustomDriveModePage(
                                 }
                                 ArrowPreference(
                                     title = stringResource(Res.string.cdm_top_speed),
+                                    enabled = modesReady && !readOnly && !writing && modeSpeed != null,
                                     endActions = {
                                         Text(
                                             text = speedText,

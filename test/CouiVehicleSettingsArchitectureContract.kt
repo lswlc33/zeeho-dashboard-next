@@ -64,7 +64,7 @@ private fun catalogContract() {
     // Freeze the user-reviewed display sequence independently of Catalog/DisplayPolicy.
     val expectedOrder = linkedMapOf(
         VehicleGroup.Key to listOf("inductive-unlock", "inductiveDistance", "passwordUnlocking", "originNfc", "vehicleShare", "easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing", "local-seat-visibility"),
-        VehicleGroup.Ride to listOf("custom-drive-mode", "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower", "maximumSpeed", "nitro", "local-controller"),
+        VehicleGroup.Ride to listOf("custom-drive-mode", "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "maximumSpeed", "dualPower", "nitro", "local-controller"),
         VehicleGroup.Assist to listOf("radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent", "driverAssistSetting.laneAssist", "driverAssistSetting.reverseImage"),
         VehicleGroup.Meter to listOf("action-cast", "action-carlife", "action-wallpaper", "mileageUnit", "temperatureUnit", "timeFormat", "action-firmware"),
         VehicleGroup.Battery to listOf("precisionEndurance", "batteryInfo", "chargePower", "current", "lowPower", "extendedRange", "lowPowerPhoneReminder", "local-meter-battery"),
@@ -544,7 +544,8 @@ private fun resolverContract() {
     val completeRows = pageRows(ae7.copy(showUnavailable = true))
     expect(availableRows.size < completeRows.size, "default hides unavailable rows")
     expect(availableRows.any { it.definition.id == "mileageUnit" }, "valid cloud choice remains visible")
-    expect(availableRows.none { it.definition.id in setOf("cruiseControlHold", "local-controller", "local-seat-visibility") }, "missing state and grey clickable entries hidden")
+    expect(availableRows.none { it.definition.id in setOf("cruiseControlHold", "local-controller") }, "missing state and grey clickable entries hidden")
+    expect(availableRows.any { it.definition.id == "local-seat-visibility" && it.enabled && it.canOpen }, "local seat visibility stays visible and enabled")
     expect(completeRows.any { it.definition.id == "cruiseControlHold" }, "eye restores unavailable row")
     for (row in availableRows) eq(row, completeRows.single { it.definition.id == row.definition.id }, "eye never grants permission " + row.definition.id)
     val readOnlyRows = pageRows(ae7, snapshot.copy(values = json("easterEggSwitch" to 1)))

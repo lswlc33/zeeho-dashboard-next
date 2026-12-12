@@ -211,7 +211,7 @@ fun HomeControlEntryRow(actions: List<HomeControlAction>, modifier: Modifier = M
 fun HomeRideStatisticsCard(model: HomePageModel, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null,
     headingIcon: ImageVector = COUIIcons.MapAlbum,
     surface: @Composable (Modifier, (() -> Unit)?, @Composable () -> Unit) -> Unit = { m, click, content ->
-        Box(m.clip(RoundedCornerShape(18.dp)).background(COUITheme.colorScheme.cardBackground)
+        Box(m.clip(RoundedCornerShape(CardDefaults.CornerRadius)).background(COUITheme.colorScheme.cardBackground)
             .clickable(enabled = click != null, role = Role.Button) { click?.invoke() }.padding(14.dp)) { content() }
     }) {
     surface(modifier, onClick) {

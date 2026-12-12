@@ -41,7 +41,7 @@ class HomeDashboardPlatformSlots(
         Box(m.mediaHomeSurfaceBackground(RoundedCornerShape(18.dp), COUITheme.colorScheme.cardBackground), contentAlignment = Alignment.Center) { content() }
     },
     val compactSurface: @Composable (Modifier, (() -> Unit)?, @Composable () -> Unit) -> Unit = { m, click, content ->
-        Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = 18.dp,
+        Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = CardDefaults.CornerRadius,
             insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
     },
     val previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
@@ -211,7 +211,7 @@ fun HomeDashboardDuo(
     modifier: Modifier = Modifier,
     mapPreview: (@Composable BoxScope.() -> Unit)? = null,
     surface: @Composable (Modifier, (() -> Unit)?, @Composable () -> Unit) -> Unit = { m, click, content ->
-        Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = 18.dp, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
+        Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = CardDefaults.CornerRadius, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
     },
     privacyAction: (@Composable () -> Unit)? = null,
     previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },
@@ -235,7 +235,7 @@ fun HomeDashboardLocationCard(
     modifier: Modifier = Modifier,
     mapPreview: (@Composable BoxScope.() -> Unit)? = null,
     surface: @Composable (Modifier, (() -> Unit)?, @Composable () -> Unit) -> Unit = { m, click, content ->
-        Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = 18.dp, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
+        Card(m.then(if (click == null) Modifier else Modifier.clickable(onClick = click)), cornerRadius = CardDefaults.CornerRadius, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) { content() }
     },
     privacyAction: (@Composable () -> Unit)? = null,
     previewBackground: @Composable (Modifier) -> Modifier = { it.mediaHomeSurfaceBackground(RoundedCornerShape(16.dp), COUITheme.colorScheme.container8) },

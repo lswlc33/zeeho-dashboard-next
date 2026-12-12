@@ -326,8 +326,8 @@ fun VehicleSettingsPage(
             when {
                 row.definition.id == "local-seat-visibility" -> {
                     ArrowPreference(title = string(row.definition.title), summary = seat?.let { string(vehicleSettingsSeatLabel(it)) },
-                        enabled = row.canOpen && active && native.seatEditable && !writing,
-                        onClick = { seatDraft = seat; seatOpen = seat != null })
+                        enabled = row.canOpen,
+                        onClick = { if (!localSaving) { seatDraft = seat ?: CouiVehicleSettingPolicy.SeatVisibility.ShowAll; seatOpen = true } })
                     true
                 }
                 row.definition.id == CouiVehicleSettingCatalog.meterBatteryId -> {

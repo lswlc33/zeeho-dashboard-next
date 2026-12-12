@@ -137,28 +137,6 @@ internal fun DashboardPage(
                         nativeEntries = { openAfterDismiss -> SharedNativeSettingsEntries(widgetsAvailable, openCarPlay != null, openAfterDismiss) })
                 }
                 when {
-                    // A fresh install has no account data. Keep first-run fixtures out of all production root tabs.
-                    emptyAccount -> {
-                        val title = when (page) {
-                            0 -> Res.string.ios_home
-                            1 -> Res.string.ios_vehicle_settings
-                            else -> Res.string.ios_profile
-                        }
-                        CouiPage(title = stringResource(title), modifier = Modifier.fillMaxSize(),
-                            actions = header, overlays = overlays) {
-                            item(key = "home_no_accounts") {
-                                EmptyState(title = stringResource(Res.string.dashboard_empty_no_accounts),
-                                    subtitle = stringResource(Res.string.dashboard_empty_no_accounts_hint),
-                                    actionText = stringResource(Res.string.ios_accounts), onActionClick = { open("accounts") },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp).padding(horizontal = 16.dp))
-                            }
-                            item(key = "home_empty_settings") {
-                                RowsCard { item { BasicComponent(title = stringResource(Res.string.dashboard_empty_settings),
-                                    summary = stringResource(Res.string.dashboard_empty_settings_hint),
-                                    onClick = { bar.settings = true }) } }
-                            }
-                        }
-                    }
                     page == 0 -> HomePage(repository, state, initialTask, pendingControl, surfaceError, onDismissPending,
                         modifier = Modifier.fillMaxSize(), onOpen = onOpen, iosDiagnosticsEnabled = iosDiagnosticsEnabled,
                         actions = header, overlays = overlays)

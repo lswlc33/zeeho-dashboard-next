@@ -73,6 +73,38 @@ internal object CouiRangeStore {
             number(home, "totalRideMile"), homeAt, if (batterySoc != null) batteryAt else homeAt)
     }
 
+    /** 按电池设置的「续航来源」从最新车况快照同步计算剩余续航（km），供状态栏通知与小组件统一使用。 */
+    @JvmStatic
+    fun computeRemaining(context: Context, status: NativeStore.Status, vin: String): Double {
+        if (vin.isBlank()) return Double.NaN
+        val session = runCatching { NativeStore.snapshot(context) }.getOrNull()?.takeIf { it.vin == vin }
+        val prefs = if (session != null) read(context, session) else CouiRangePreferences()
+        val homeJson = runCatching { if (status.homeRangeInputs.isNotBlank()) JSONObject(status.homeRangeInputs) else null }.getOrNull()
+        val batteryJson = runCatching { if (status.batteryRangeInputs.isNotBlank()) JSONObject(status.batteryRangeInputs) else null }.getOrNull()
+        val soc = batteryJson?.let { number(it, "bmssoc", "soc", "batteryLevel") }
+            ?: homeJson?.let { number(it, "bmssoc", "soc", "batteryLevel") }
+            ?: status.soc.takeIf { it in 0..100 }?.toDouble()
+        val charging = when (homeJson?.optString("chargeState")) {
+            "1" -> true
+            "0", "2" -> false
+            else -> when (status.charge) {
+                1 -> true
+                0, 2 -> false
+                else -> null
+            }
+        }
+        val totalKm = homeJson?.let { number(it, "totalRideMile") } ?: status.totalMile.takeIf { it >= 0 }?.let { it / 1000.0 }
+        val reading = CouiRangeReading(soc, charging, totalKm, status.updatedAt, status.batteryAt)
+        val apiKm = homeJson?.let { number(it, "hmiRidableMile") }
+            ?: status.rangeMile.takeIf { it >= 0 }?.let { it / 1000.0 }
+        val estimate = if (prefs.mode == "estimated" && session != null) {
+            val ledger = runCatching { readChargeLedger(context, session) }.getOrElse { ChargeLedger() }
+            estimate(ledger, reading, System.currentTimeMillis())
+        } else CouiRangeEstimate()
+        val display = CouiRangePolicy.display(prefs, reading, apiKm, estimate)
+        return display.value ?: Double.NaN
+    }
+
     /** 只随各自接口的采样时钟合并，不使用小组件的仪表读数或里程兜底。 */
     @JvmStatic
     fun attachStatusInputs(packet: JSONObject, home: JSONObject?, battery: JSONObject?) {
@@ -113,6 +145,7 @@ internal object CouiRangeStore {
             else CouiRangeEstimate()
         val usage = CouiRangePolicy.usage(rows.maxByOrNull { it.endAt }, reading, now)
         val api = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()?.let { number(it, "hmiRidableMile") }
+            ?: state.responses["battery_info"]?.takeIf { it.ok }?.obj()?.let { number(it, "hmiRidableMile") }
         val display = CouiRangePolicy.display(prefs, reading, api, estimate)
         val perAh = if (usage.per10 != null && manualAh != null && manualAh.isFinite() && manualAh > 0)
             (usage.per10 * 10 / manualAh).takeIf { it.isFinite() } else null

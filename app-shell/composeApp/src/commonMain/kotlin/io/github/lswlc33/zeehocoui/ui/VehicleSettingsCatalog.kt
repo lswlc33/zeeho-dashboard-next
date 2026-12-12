@@ -125,8 +125,8 @@ object CouiVehicleSettingCatalog {
             "easyReadyGo", "easyReadyGoV2", "cushionSensor", "edgeSupportSensing", "local-seat-visibility",
         )),
         "Ride" to Order(listOf(
-            "custom-drive-mode", "etcsTractionControl", "barkePower", "kineticEnergyRecovery", "dualPower",
-            "maximumSpeed", "nitro", "local-controller",
+            "custom-drive-mode", "etcsTractionControl", "barkePower", "kineticEnergyRecovery",
+            "maximumSpeed", "dualPower", "nitro", "local-controller",
         )),
         "Assist" to Order(listOf(
             "radarBsd", "radarRcw", "cruiseControlHold", "automaticParking", "steepSlopeDescent",

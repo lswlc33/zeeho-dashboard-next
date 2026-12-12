@@ -35,7 +35,14 @@ internal val vehicleEntryBetaIds = setOf("action-carlife", "action-cast", "actio
  * 「标题 + 标签」的行。
  */
 @Composable
-fun VehicleBetaEntry(title: String, summary: String?, enabled: Boolean, text: (Int, List<Any>) -> String, onClick: () -> Unit) {
+fun VehicleBetaEntry(
+    title: String,
+    summary: String?,
+    enabled: Boolean,
+    text: (Int, List<Any>) -> String,
+    onClick: () -> Unit,
+    infoHint: String? = null,
+) {
     BasicComponent(
         content = {
             // COUI 把自定义内容放在行高固定、顶部对齐的区域里，不撑满就会在标题下方留出空行。
@@ -45,6 +52,10 @@ fun VehicleBetaEntry(title: String, summary: String?, enabled: Boolean, text: (I
                         overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.width(6.dp))
                     VehicleEntryBetaTag(text)
+                    if (infoHint != null) {
+                        Spacer(Modifier.width(6.dp))
+                        io.github.lswlc33.zeehocoui.ui.CouiInfoTooltip(title, infoHint)
+                    }
                 }
                 // 中文 values 里投屏/壁纸/固件更新的提示串是空字符串，空串也会占一行高，
                 // 必须按空白判定，否则这几行会比其它入口高出半个行距。

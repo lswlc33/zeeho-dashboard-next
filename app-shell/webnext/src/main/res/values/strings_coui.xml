@@ -103,7 +103,7 @@
     <string name="coui_verify_save">验证并保存</string>
     <!-- InputView 的标题与占位提示（title / label 分开，COUI InputView 规范）。 -->
     <string name="coui_token_title">粘贴 token</string>
-    <string name="coui_token_placeholder">再次粘贴极核 APP token</string>
+    <string name="coui_token_placeholder">在此粘贴极核 APP token</string>
     <!-- LoadingButton 加载态文案。 -->
     <string name="coui_verifying">正在验证…</string>
     <string name="coui_select">选中</string>

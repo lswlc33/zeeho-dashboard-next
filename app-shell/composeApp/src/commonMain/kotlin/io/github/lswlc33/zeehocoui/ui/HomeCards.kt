@@ -68,7 +68,7 @@ internal fun HomeVehicleControls(enabled: Boolean, onRequest: (String) -> Unit, 
 /** Reusable Android-style compact card container, also used for battery observation details. */
 @Composable
 private fun HomeCardBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Card(modifier = modifier, cornerRadius = 18.dp, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) {
+    Card(modifier = modifier, cornerRadius = CardDefaults.CornerRadius, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp)) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }

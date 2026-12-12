@@ -17,6 +17,7 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.preference.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
@@ -137,13 +138,24 @@ fun VehicleSettingsRow(
         val hint = optionalVehicleSettingsSummary(vehicleEntryHint(row.definition.id)?.let { string(it) })
         val open = { row.definition.destination?.let(onOpen) ?: onBrowse() }
         if (row.definition.id in vehicleEntryBetaIds) {
-            if (hint == null) VehicleBetaEntry(title, null, true, text, open)
-            else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { VehicleBetaEntry(title, null, true, text, open) }
-                CouiInfoTooltip(title, hint)
-            }
-        } else ArrowPreference(title = title, enabled = true, onClick = open,
-            endActions = { if (hint != null) CouiInfoTooltip(title, hint) })
+            VehicleBetaEntry(title, null, true, text, open, infoHint = hint)
+        } else if (hint != null) {
+            BasicComponent(
+                content = {
+                    Column(modifier = Modifier.fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(title, style = COUITheme.textStyles.bodyL, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(6.dp))
+                            CouiInfoTooltip(title, hint)
+                        }
+                    }
+                },
+                endIcon = { Icon(io.github.suqi8.coui.kmp.icon.COUIIcons.ChevronForward, null, Modifier.size(18.dp)) },
+                enabled = true,
+                onClick = open,
+            )
+        } else ArrowPreference(title = title, enabled = true, onClick = open)
         return
     }
     val spec = setting.spec

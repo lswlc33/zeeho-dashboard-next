@@ -30,7 +30,7 @@
     <string name="secondary_coui_login_token">token 登录</string>
     <string name="secondary_coui_login_phone">手机号登录</string>
     <string name="secondary_coui_token_title">粘贴 token</string>
-    <string name="secondary_coui_token_placeholder">再次粘贴极核 APP token</string>
+    <string name="secondary_coui_token_placeholder">在此粘贴极核 APP token</string>
     <string name="secondary_coui_token_hint">仅保存在此应用的私有存储中。添加时会验证账号并读取车辆列表。</string>
     <string name="secondary_coui_verify_save">验证并保存</string>
     <string name="secondary_ccap_title">抓取登录信息</string>
