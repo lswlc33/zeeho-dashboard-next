@@ -203,7 +203,7 @@ public class IosHistoryHostPort(
         val filtered = all.filter { it.timeMs in from..to }.map { row ->
             AppHistorySample(
                 accountId = request.identity.accountId,
-                ownerAccountId = request.identity.vehicleOwnerAccountId,
+                ownerAccountId = request.identity.ownerAccountId,
                 vin = request.identity.vin,
                 timeMs = row.timeMs,
                 voltage = row.voltage,
@@ -270,12 +270,14 @@ public class IosHistoryHostPort(
         val medianAh = sorted[sorted.size / 2]
         val ratedAh = spec?.ampHours?.takeIf { it > 0 }
         val healthPct = ratedAh?.let { ((medianAh / it) * 100.0).coerceIn(10.0, 120.0) }
-        return BatteryAnalysis(
-            estimatedAh = medianAh,
-            healthPct = healthPct,
-            healthStatus = if (healthPct != null) "estimate" else "no-spec",
-            healthSamples = estimates.size,
-        )
+        val payload = buildJsonObject {
+            putJsonObject("capacity") { put("ah", medianAh) }
+            putJsonObject("health") {
+                put("reason", if (healthPct != null) "estimate" else "no_spec")
+                if (healthPct != null) put("percent", healthPct)
+            }
+        }
+        return BatteryAnalysis.fromJson(payload.toString())
     }
 
     override fun navigate(identity: AppFeatureIdentity, latitude: Double, longitude: Double, address: String): Boolean =

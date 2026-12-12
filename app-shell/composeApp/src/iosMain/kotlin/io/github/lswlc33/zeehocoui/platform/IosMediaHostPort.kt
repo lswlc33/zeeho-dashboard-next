@@ -289,13 +289,12 @@ private fun IosModelViewer3D(
 private fun iosJsEscape(value: String): String = buildString(value.length + 8) {
     for (ch in value) {
         when (ch) {
-            '\' -> append("\\")
-            '"' -> append("\"")
-            ''' -> append("\'")
-            '<' -> append("\u003c")
-            '>' -> append("\u003e")
-            '
-', '' -> Unit
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\'' -> append("\\'")
+            '<' -> append("\\u003c")
+            '>' -> append("\\u003e")
+            '\n', '\r' -> Unit
             else -> append(ch)
         }
     }
