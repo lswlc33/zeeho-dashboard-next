@@ -36,6 +36,8 @@ internal fun rememberProfileUpdates(port: ProfileHostPort, identity: AppFeatureI
                         getString(Res.string.profile_update_ci_open) + "\n" + getString(Res.string.ios_error_generic)
                     ProfileUpdateFeedback.SourceSelectionFailed ->
                         getString(Res.string.profile_update_cuu_source) + "\n" + getString(Res.string.ios_error_generic)
+                    is ProfileUpdateFeedback.DownloadFailed ->
+                        feedback.message.ifBlank { getString(Res.string.profile_update_download_failed) }
                 }
                 currentCoroutineContext().ensureActive()
                 if (message != null && current() && currentHost.value === target) target.showSnackbar(message)
@@ -47,13 +49,26 @@ internal fun rememberProfileUpdates(port: ProfileHostPort, identity: AppFeatureI
     var model = runner.model
     // 独立宿主没有根 Snackbar 时，动作失败仍保留可见且符合真实动作的回退。
     if (host == null && runner.actionFailure != null) {
-        val action = if (runner.actionFailure == ProfileUpdateFeedback.OpenReleaseFailed) Res.string.profile_update_ci_open
-            else Res.string.profile_update_cuu_source
-        model = model.copy(error = stringResource(action) + "\n" + stringResource(Res.string.ios_error_generic))
+        val failure = runner.actionFailure
+        val fallbackError = when (failure) {
+            ProfileUpdateFeedback.OpenReleaseFailed ->
+                stringResource(Res.string.profile_update_ci_open) + "\n" + stringResource(Res.string.ios_error_generic)
+            ProfileUpdateFeedback.SourceSelectionFailed ->
+                stringResource(Res.string.profile_update_cuu_source) + "\n" + stringResource(Res.string.ios_error_generic)
+            is ProfileUpdateFeedback.DownloadFailed ->
+                failure.message.ifBlank { stringResource(Res.string.profile_update_download_failed) }
+            else -> ""
+        }
+        if (fallbackError.isNotBlank()) model = model.copy(error = fallbackError)
     }
     return ProfileUpdateBinding(model, ProfileUpdateActions(
         check = runner::check,
         selectSource = if (model.ciChannel) null else runner::selectSource,
-        download = if (model.ciChannel && model.releasePage.isNotBlank()) runner::openRelease else null,
+        download = when {
+            model.ciChannel && model.releasePage.isNotBlank() -> runner::openRelease
+            !model.ciChannel && model.canDownload && port.inAppDownloadSupported -> runner::download
+            else -> null
+        },
+        cancel = if (model.phase == ProfileUpdatePhase.DOWNLOADING) runner::cancelDownload else null,
     ))
 }

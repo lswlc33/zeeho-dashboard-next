@@ -25,11 +25,20 @@ class ProfileUpdateFeedbackTest {
         var check: suspend () -> ProfileUpdateModel = { ProfileUpdateModel(phase = ProfileUpdatePhase.LATEST) }
         var select: suspend (ProfileUpdateSource) -> ProfileUpdateModel = { ProfileUpdateModel(source = it) }
         var open: suspend () -> Boolean = { true }
+        override var inAppDownloadSupported = false
+        var startDownload: suspend () -> Boolean = { false }
+        var progress = -2f
+        var downloadError = ""
+        var cancelled = 0
         var checks = 0
         override suspend fun updateStatus() = status()
         override suspend fun checkUpdate(): ProfileUpdateModel { checks++; return check() }
         override suspend fun selectUpdateSource(source: ProfileUpdateSource) = select(source)
         override suspend fun openUpdateRelease() = open()
+        override suspend fun startUpdateDownload() = startDownload()
+        override fun cancelUpdateDownload() { cancelled++; progress = -2f }
+        override fun updateDownloadProgress() = progress
+        override fun consumeUpdateDownloadError(): String = downloadError.also { downloadError = "" }
     }
 
     private val available = ProfileUpdateModel(
@@ -237,5 +246,38 @@ class ProfileUpdateFeedbackTest {
         runCurrent()
         assertEquals(ProfileUpdatePhase.FAILED, runner.model.phase)
         assertFalse(runner.busy)
+    }
+
+    @Test fun releaseBuildSupportsInAppDownloadAndCancel() = runTest {
+        val releaseAvailable = ProfileUpdateModel(
+            currentVersion = "0.17.0 (57)",
+            phase = ProfileUpdatePhase.AVAILABLE,
+            availableVersion = "0.18.0",
+            releaseNotes = "Notes",
+            ciChannel = false,
+            canDownload = true,
+        )
+        val port = UpdatePort().apply {
+            inAppDownloadSupported = true
+            check = { releaseAvailable }
+            startDownload = { progress = 0.25f; true }
+        }
+        val feedback = mutableListOf<ProfileUpdateFeedback>()
+        val runner = ProfileUpdateRunner(backgroundScope, port, { true }) { feedback += it }
+        runner.check()
+        runCurrent()
+        assertEquals(ProfileUpdatePhase.AVAILABLE, runner.model.phase)
+        assertTrue(runner.model.canDownload)
+
+        runner.download()
+        runCurrent()
+        assertEquals(ProfileUpdatePhase.DOWNLOADING, runner.model.phase)
+        assertEquals(0.25f, runner.model.downloadProgress)
+
+        runner.cancelDownload()
+        assertEquals(1, port.cancelled)
+        assertEquals(ProfileUpdatePhase.AVAILABLE, runner.model.phase)
+        assertNull(runner.model.downloadProgress)
+        runner.cancel()
     }
 }

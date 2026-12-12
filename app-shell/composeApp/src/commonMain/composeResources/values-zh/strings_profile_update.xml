@@ -20,4 +20,7 @@
     <string name="profile_update_cuu_cancel_download">取消下载</string>
     <string name="profile_update_cuu_no_notes">本次未提供更新日志</string>
     <string name="profile_update_unavailable">此平台尚未接入应用更新。</string>
+    <string name="profile_update_home_available">当前有新的更新</string>
+    <string name="profile_update_home_action">更新</string>
+    <string name="profile_update_download_failed">无法启动下载，请重新检查更新</string>
 </resources>

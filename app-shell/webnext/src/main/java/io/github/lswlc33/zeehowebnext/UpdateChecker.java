@@ -482,10 +482,16 @@ public final class UpdateChecker {
                 metadata = Metadata.parse(body, token.line, token.epoch, officialPackage, true);
             }
             token.check();
+            boolean samePackage = officialPackage.equals(activity.getPackageName());
+            if (!isCiChannel() && samePackage) {
+                synchronized (STATE_LOCK) {
+                    profileCardMetadata = metadata;
+                }
+            }
             out.put("ok", true).put("currentCode", currentVersionCode(activity)).put("currentName", versionName(activity))
                 .put("latestCode", metadata.code).put("latestName", metadata.name).put("notes", metadata.notes)
                 .put("hasUpdate", newer(metadata, activity)).put("line", metadata.line).put("epoch", metadata.epoch)
-                .put("packageName", officialPackage).put("samePackage", officialPackage.equals(activity.getPackageName()))
+                .put("packageName", officialPackage).put("samePackage", samePackage)
                 .put("ciChannel", isCiChannel()).put("releasePage", releasePage(metadata));
             profileQueryDiagnostic(ProfileQueryReason.QUERY_OK);
         } catch (Exception failure) {
@@ -509,9 +515,18 @@ public final class UpdateChecker {
         }
     }
 
+    private static volatile Metadata profileCardMetadata;
+
     static Metadata composeLatest(Activity activity) {
         Metadata metadata = latestMetadata;
         return composeUpdateAvailable(activity, metadata) ? metadata : null;
+    }
+
+    static Metadata composeProfileCandidate(Activity activity) {
+        if (isCiChannel() || activity == null || !OFFICIAL_PACKAGE.equals(activity.getPackageName())) return null;
+        Metadata candidate = profileCardMetadata;
+        if (composeUpdateAvailable(activity, candidate)) return candidate;
+        return composeLatest(activity);
     }
 
     static boolean composeUpdateAvailable(Activity activity, Metadata metadata) {

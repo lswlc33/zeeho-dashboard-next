@@ -10,6 +10,7 @@ internal sealed interface ProfileUpdateFeedback {
     data class Checked(val result: ProfileUpdateModel) : ProfileUpdateFeedback
     data object OpenReleaseFailed : ProfileUpdateFeedback
     data object SourceSelectionFailed : ProfileUpdateFeedback
+    data class DownloadFailed(val message: String = "") : ProfileUpdateFeedback
 }
 
 /** 管理当前页面的请求；反馈生命周期独立于请求忙碌状态。 */
@@ -24,10 +25,11 @@ internal class ProfileUpdateRunner(
     var actionFailure by mutableStateOf<ProfileUpdateFeedback?>(null)
         private set
     private var request: Job? = null
+    private var downloadMonitor: Job? = null
     private var beforeRequest: ProfileUpdateModel? = null
     private var generation = 0L
     private val feedbackJobs = mutableSetOf<Job>()
-    val busy: Boolean get() = request?.isActive == true
+    val busy: Boolean get() = request?.isActive == true || model.phase == ProfileUpdatePhase.DOWNLOADING
 
     private fun allowed() = current() && port.updatesAvailable
 
@@ -46,7 +48,10 @@ internal class ProfileUpdateRunner(
         try {
             val next = port.updateStatus()
             currentCoroutineContext().ensureActive()
-            if (captured == generation && allowed() && !busy) model = next
+            if (captured == generation && allowed() && !busy) {
+                model = next
+                if (next.phase == ProfileUpdatePhase.DOWNLOADING) watchDownload(captured)
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { currentCoroutineContext().ensureActive() }
     }
@@ -115,8 +120,94 @@ internal class ProfileUpdateRunner(
         request?.start()
     }
 
+    fun download() {
+        if (!allowed() || busy || model.ciChannel || !model.canDownload || !port.inAppDownloadSupported) return
+        val captured = ++generation
+        val before = model
+        actionFailure = null
+        request = scope.launch(start = CoroutineStart.LAZY) {
+            var started = false
+            var failureMessage = ""
+            try {
+                started = port.startUpdateDownload()
+                ensureActive()
+                failureMessage = port.consumeUpdateDownloadError()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                ensureActive()
+                started = false
+            } finally {
+                if (captured == generation) request = null
+            }
+            if (captured != generation || !allowed()) return@launch
+            if (started) {
+                val p = port.updateDownloadProgress()
+                model = before.copy(
+                    phase = ProfileUpdatePhase.DOWNLOADING,
+                    downloadProgress = if (p >= 0f) p else null,
+                    error = "",
+                )
+                watchDownload(captured)
+            } else {
+                val failure = ProfileUpdateFeedback.DownloadFailed(failureMessage)
+                actionFailure = failure
+                if (failureMessage.isNotBlank()) model = before.copy(error = failureMessage)
+                announce(failure)
+            }
+        }
+        request?.start()
+    }
+
+    private fun watchDownload(captured: Long) {
+        downloadMonitor?.cancel()
+        downloadMonitor = scope.launch {
+            while (isActive && captured == generation && allowed()) {
+                val p = port.updateDownloadProgress()
+                val err = port.consumeUpdateDownloadError()
+                if (err.isNotBlank()) {
+                    val failure = ProfileUpdateFeedback.DownloadFailed(err)
+                    actionFailure = failure
+                    model = model.copy(
+                        phase = if (model.availableVersion.isNotBlank()) ProfileUpdatePhase.AVAILABLE else ProfileUpdatePhase.IDLE,
+                        downloadProgress = null,
+                        error = err,
+                    )
+                    announce(failure)
+                    return@launch
+                }
+                if (p < -1f) {
+                    model = model.copy(
+                        phase = if (model.availableVersion.isNotBlank()) ProfileUpdatePhase.AVAILABLE else ProfileUpdatePhase.IDLE,
+                        downloadProgress = null,
+                    )
+                    return@launch
+                }
+                model = model.copy(
+                    phase = ProfileUpdatePhase.DOWNLOADING,
+                    downloadProgress = if (p >= 0f) p else null,
+                )
+                delay(200)
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        if (!port.inAppDownloadSupported) return
+        downloadMonitor?.cancel()
+        downloadMonitor = null
+        port.cancelUpdateDownload()
+        if (model.phase == ProfileUpdatePhase.DOWNLOADING) {
+            model = model.copy(
+                phase = if (model.availableVersion.isNotBlank()) ProfileUpdatePhase.AVAILABLE else ProfileUpdatePhase.IDLE,
+                downloadProgress = null,
+            )
+        }
+    }
+
     fun cancel() {
         generation++
+        downloadMonitor?.cancel()
+        downloadMonitor = null
         request?.cancel()
         request = null
         feedbackJobs.toList().forEach { it.cancel() }

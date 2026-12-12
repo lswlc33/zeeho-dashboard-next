@@ -55,15 +55,34 @@ private class AndroidProfileHostPort(private val activity: Activity?, override v
     private var checkedReleasePage = ""
     private var checkedReleaseEpoch = -1L
     override val updatesAvailable: Boolean get() = activity?.let { !it.isFinishing && !it.isDestroyed } == true
+    override val inAppDownloadSupported: Boolean get() =
+        updatesAvailable && !UpdateChecker.isCiChannel() && activity?.packageName == "io.github.lswlc33.zeehocoui"
     private fun source(host: Activity): ProfileUpdateSource? = ProfileUpdateSource.entries.firstOrNull {
         it.id == UpdateChecker.preferredApkSource(host) && RemoteSources.apkSourceIndex(it.id) >= 0
     }
     override suspend fun updateStatus(): ProfileUpdateModel = runInterruptible(Dispatchers.IO) {
         val host = activity ?: return@runInterruptible ProfileUpdateModel()
         val status = JSONObject(UpdateChecker.statusJson(host))
-        ProfileUpdateModel(currentVersion = host.getString(R.string.cuu_version,
-            status.optString("currentName", BuildConfig.VERSION_NAME), status.optLong("currentCode", BuildConfig.VERSION_CODE.toLong())),
-            source = source(host), ciChannel = UpdateChecker.isCiChannel())
+        val ci = UpdateChecker.isCiChannel()
+        val currentVersion = host.getString(R.string.cuu_version,
+            status.optString("currentName", BuildConfig.VERSION_NAME), status.optLong("currentCode", BuildConfig.VERSION_CODE.toLong()))
+        val candidate = if (!ci) UpdateChecker.composeProfileCandidate(host) else null
+        val progress = if (!ci) UpdateChecker.composeDownloadProgress(host) else -2f
+        val phase = when {
+            !ci && progress >= -1f -> ProfileUpdatePhase.DOWNLOADING
+            candidate != null -> ProfileUpdatePhase.AVAILABLE
+            else -> ProfileUpdatePhase.IDLE
+        }
+        ProfileUpdateModel(
+            currentVersion = currentVersion,
+            source = source(host),
+            phase = phase,
+            availableVersion = candidate?.name.orEmpty(),
+            releaseNotes = candidate?.notes?.take(16 * 1024),
+            downloadProgress = if (progress >= 0f) progress else null,
+            ciChannel = UpdateChecker.isCiChannel(),
+            canDownload = candidate != null && inAppDownloadSupported,
+        )
     }
     private enum class Diagnostic {
         ADAPTER_START, ADAPTER_STATUS_READY, ADAPTER_HOST_UNAVAILABLE, ADAPTER_STALE_BEFORE,
@@ -109,10 +128,14 @@ private class AndroidProfileHostPort(private val activity: Activity?, override v
                 diagnostic(rejected)
                 return base.copy(phase = ProfileUpdatePhase.FAILED)
             }
-            val result = base.copy(phase = if (answer.optBoolean("hasUpdate")) ProfileUpdatePhase.AVAILABLE else ProfileUpdatePhase.LATEST,
+            val hasUpdate = answer.optBoolean("hasUpdate")
+            val ci = answer.optBoolean("ciChannel")
+            val samePackage = answer.optBoolean("samePackage")
+            val result = base.copy(phase = if (hasUpdate) ProfileUpdatePhase.AVAILABLE else ProfileUpdatePhase.LATEST,
                 availableVersion = answer.optString("latestName"), releaseNotes = answer.optString("notes").take(16 * 1024),
-                error = if (!answer.optBoolean("samePackage")) getString(Res.string.profile_feedback_update_check_only) else "",
-                ciChannel = answer.optBoolean("ciChannel"), releasePage = answer.optString("releasePage"))
+                error = if (!samePackage) getString(Res.string.profile_feedback_update_check_only) else "",
+                ciChannel = ci, releasePage = answer.optString("releasePage"),
+                canDownload = hasUpdate && !ci && samePackage && inAppDownloadSupported)
             checkedReleasePage = result.releasePage
             checkedReleaseEpoch = answer.optLong("epoch", -1)
             diagnostic(Diagnostic.ADAPTER_ACCEPTED)
@@ -141,5 +164,26 @@ private class AndroidProfileHostPort(private val activity: Activity?, override v
             host.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page)))
             true
         } catch (_: android.content.ActivityNotFoundException) { false }
+    }
+    override suspend fun startUpdateDownload(): Boolean = withContext(Dispatchers.Main.immediate) {
+        val host = activity ?: return@withContext false
+        if (!inAppDownloadSupported) return@withContext false
+        val candidate = UpdateChecker.composeProfileCandidate(host) ?: return@withContext false
+        val selectedSource = UpdateChecker.preferredApkSource(host)
+        if (!UpdateChecker.hasUpdateSource(candidate, selectedSource)) return@withContext false
+        val generation = UpdateChecker.composeStartCardDownload(host, candidate, selectedSource)
+        generation != 0 && (UpdateChecker.downloadInProgress() || UpdateChecker.composeDownloadProgress(host) >= -1f)
+    }
+    override fun cancelUpdateDownload() {
+        val host = activity ?: return
+        UpdateChecker.composeCancelDownload(host)
+    }
+    override fun updateDownloadProgress(): Float {
+        val host = activity ?: return -2f
+        return UpdateChecker.composeDownloadProgress(host)
+    }
+    override fun consumeUpdateDownloadError(): String {
+        val host = activity ?: return ""
+        return UpdateChecker.composeDownloadFailure(host)?.error.orEmpty()
     }
 }

@@ -281,6 +281,7 @@ internal fun HomePage(
     var topBarLeftPx by remember { mutableIntStateOf(0) }
     var topBarTopPx by remember { mutableIntStateOf(0) }
     var topBarActionsMeasured by remember { mutableStateOf(false) }
+    val startupUpdate = rememberHomeStartupUpdate(homeWindowFocused)
     HomeSharedPage(
         title = "", modifier = modifier, topBarStyle = CouiTopBarStyle.Small,
         topBarContainer = { topBar -> BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { coordinates ->
@@ -354,6 +355,12 @@ internal fun HomePage(
             }
         },
     ) {
+        item(key = "home_startup_update_banner") {
+            HomeStartupUpdateBanner(
+                state = startupUpdate,
+                onDismiss = { version -> startupUpdate.dismissedVersion = version },
+            )
+        }
         if (!state.accountsLoaded) {
             if (!busy && state.error.isNotBlank()) item(key = "home_loading_error") {
                 EmptyState(title = stringResource(errorResource(state.error)),

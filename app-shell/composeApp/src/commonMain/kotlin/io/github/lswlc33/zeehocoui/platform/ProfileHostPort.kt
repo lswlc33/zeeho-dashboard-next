@@ -9,10 +9,15 @@ import io.github.lswlc33.zeehocoui.profile.ProfileUpdateSource
 interface ProfileHostPort {
     val repository: AppRepository? get() = null
     val updatesAvailable: Boolean get() = false
+    val inAppDownloadSupported: Boolean get() = false
     suspend fun updateStatus(): ProfileUpdateModel = ProfileUpdateModel()
     suspend fun checkUpdate(): ProfileUpdateModel = updateStatus()
     suspend fun selectUpdateSource(source: ProfileUpdateSource): ProfileUpdateModel = updateStatus()
     suspend fun openUpdateRelease(): Boolean = false
+    suspend fun startUpdateDownload(): Boolean = false
+    fun cancelUpdateDownload() {}
+    fun updateDownloadProgress(): Float = -2f
+    fun consumeUpdateDownloadError(): String = ""
 }
 
 object NoProfileHostPort : ProfileHostPort

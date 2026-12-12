@@ -20,4 +20,7 @@
     <string name="profile_update_cuu_cancel_download">Cancel download</string>
     <string name="profile_update_cuu_no_notes">No release notes provided</string>
     <string name="profile_update_unavailable">Application updates are not available on this platform.</string>
+    <string name="profile_update_home_available">Update available</string>
+    <string name="profile_update_home_action">Update</string>
+    <string name="profile_update_download_failed">Could not start download. Check for updates again.</string>
 </resources>
