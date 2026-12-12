@@ -52,7 +52,7 @@ public final class CouiNotifyPublisherContract {
                 check(n.publicVersion.text==null&&n.publicVersion.subText==null&&n.publicVersion.title.equals(c.getString(R.string.app_name)),"publicVersion exposed vehicle/account data");
                 check(n.contentIntent.intent.action.equals(Notify.MONITOR_OPEN)&&routeValid(a,n),"canonical click receipt missing");
                 redraw();Notify.chargeProgress(c,status("untrusted-ui-vin"));canonical(a);check(posts(a)==1&&!c.manager.active.containsKey(NotificationManager.key(null,Notify.ID_CHARGE)),"unchanged redraw duplicated or legacy card revived");
-                PanelStore.dual(c,a.vehicleKey);redraw();Notification changed=card(a);check(posts(a)==2&&changed.text.contains("642 W")&&changed.text.contains("预计 ")&&changed.text.contains("充满"),"setting scale/ETA failed immediate visible redraw");
+                PanelStore.dual(c,a.vehicleKey);redraw();Notification changed=card(a);check(posts(a)==2&&changed.text.equals("642W")&&changed.subText!=null&&changed.subText.contains("预计 ")&&changed.subText.contains("充满"),"setting scale/ETA failed immediate visible redraw");
                 canonical(a);check(posts(a)==2,"poll ignored setting redraw successful signature");flushLogs();
                 check(NotifyLog.rows.stream().anyMatch(row->row.contains("owner-a")&&row.contains(Notify.monitorVehicleTag(MonitorIdentity.physicalVehicleKey(a.vin),"charge_progress"))),"submitted scope/tag log absent");
                 check(((Map<?,?>)field("SUBMITTED_SCOPES")).containsKey(key(a)),"tracking not keyed by complete object");
@@ -61,7 +61,7 @@ public final class CouiNotifyPublisherContract {
                 var a=car("display-owner","display-owner-scope","synthetic-display-vin");
                 var b=car("display-shared","display-shared-scope",a.vin);
                 PanelStore.dual(c,b.vehicleKey);canonical(a);
-                check(card(a).text.contains("321 W"),"selected owner inherited another scope display scale");
+                check(card(a).text.equals("321W"),"selected owner inherited another scope display scale");
                 PanelStore.dual(c,a.vehicleKey);
                 CountDownLatch locked=new CountDownLatch(1),release=new CountDownLatch(1);
                 ExecutorService io=Executors.newFixedThreadPool(2);
@@ -69,11 +69,11 @@ public final class CouiNotifyPublisherContract {
                     Future<?> held=io.submit(()->{synchronized(NativeStore.LOCK){locked.countDown();await(release);}});
                     check(locked.await(5,TimeUnit.SECONDS),"native reader lock not held");
                     Future<?> display=io.submit(CouiNotifyPublisherContract::redraw);display.get(2,TimeUnit.SECONDS);
-                    check(card(a).text.contains("642 W"),"frozen source scale not reflected while native route lock held");
+                    check(card(a).text.equals("642W"),"frozen source scale not reflected while native route lock held");
                     release.countDown();held.get(5,TimeUnit.SECONDS);
                 } finally {release.countDown();io.shutdownNow();}
                 Collections.swap(MonitorIdentity.targets,0,1);canonical(b);
-                check(card(b).text.contains("321 W"),"new source inherited former source display scale");
+                check(card(b).text.equals("321W"),"new source inherited former source display scale");
             });
             scenario("settings first and delayed onStop redraw then canonical submit once",()->{
                 var a=car("owner-b","scope-b","synthetic-vin-b");a.foreground=true;redraw();check(posts(a)==0,"foreground submitted");
@@ -159,6 +159,32 @@ public final class CouiNotifyPublisherContract {
                 redraw();check(posts(a)==2&&card(a)!=null,"cold process did not rebuild authorized progress");
                 Notify.cancelAll(c);check(card(a)!=null&&c.manager.active.containsKey(NotificationManager.key(null,Notify.ID_RIDE))&&c.manager.active.containsKey(NotificationManager.key(null,Notify.ID_SERVICE)),"legacy account clear cancelled monitor/service/ride");
             });
+            scenario("charge notification formats subText/body, hides missing fields and disables ride notification",()->{
+                check(c.manager.getNotificationChannel(Notify.CH_RIDE)==null,"ride channel should not be created");
+                check(!Notify.updateRide(c,new JSONObject(),"11111111-1111-1111-1111-111111111111"),"ride update notification should be disabled");
+                var a=car("owner-fmt","scope-fmt","synthetic-vin-fmt");
+                NativeStore.Status s=NativeStore.states.get(a.vehicleKey);
+                s.power=2007; s.voltage=76.0; s.current=4.1; s.chargedMin=20; s.eta="预计 00:36 充满"; s.fullMin=-1;
+                canonical(a); Notification n=card(a);
+                check("已充 20min · 预计 00:36 充满".equals(n.subText),"unexpected full subText: "+n.subText);
+                check("2007W · 76V · 4.1A".equals(n.text),"unexpected full body: "+n.text);
+                // ETA unknown -> hide ETA, keep charged; current missing -> derive from power/voltage
+                s.eta=""; s.fullMin=-1; s.current=Double.NaN; s.power=760; s.voltage=76.0;
+                redraw(); n=card(a);
+                check("已充 20min".equals(n.subText),"ETA should hide when unavailable: "+n.subText);
+                check("760W · 76V · 10.0A".equals(n.text),"current should derive when power & voltage known: "+n.text);
+                // Power missing -> derive from voltage * current; charged missing -> show ETA only
+                s.chargedMin=-1; s.charged=""; s.eta="预计 01:15 充满"; s.power=-1; s.voltage=76.0; s.current=4.1;
+                redraw(); n=card(a);
+                check("预计 01:15 充满".equals(n.subText),"charged should hide when unavailable: "+n.subText);
+                check("312W · 76V · 4.1A".equals(n.text),"power should derive from voltage * current: "+n.text);
+                // All subText and electrical fields unavailable -> subText null, body fallback
+                s.eta="";
+                s.chargedMin=-1; s.charged=""; s.power=-1; s.voltage=Double.NaN; s.voltageText=""; s.current=Double.NaN;
+                redraw(); n=card(a);
+                check(n.subText==null,"subText should be null when charged & ETA unavailable: "+n.subText);
+                check(c.getString(R.string.notify_charge_unknown).equals(n.text),"body should fallback when all metrics unavailable: "+n.text);
+            });
             scenario("stale, mismatched, widget-only and disabled snapshots never publish",()->{
                 var a=car("owner-i","scope-i","synthetic-vin-i");NativeStore.states.get(a.vehicleKey).updatedAt=System.currentTimeMillis()-31*60_000;NativeStore.states.get(a.vehicleKey).batteryAt=0;redraw();check(posts(a)==0,"stale snapshot published");
                 NativeStore.states.put(a.vehicleKey,status("other-vin"));redraw();check(posts(a)==0,"mismatched snapshot published");
@@ -189,7 +215,7 @@ final class NativeStore {
     static long vehicleAuthFailedAt(Object...v){return 0;}static long authFailedAt(Object...v){return 0;}static boolean vehicleAuthFailed(Object...v){return false;}static boolean authFailed(Object...v){return false;}static void setStopNotified(Object...v){}static void setTaskIds(Object...v){}static String taskIds(Object...v){return "";}static String prizeType(Object...v){return "";}
     static boolean sameAccount(Context c,Session s){return true;}static boolean sameVehicle(Context c,Session s){return true;}static AppLog.Scope withRun(AppLog.Scope s,String run){return s;}
     static final class Session{String token="synthetic-account-secret",vehicleToken="synthetic-owner-secret",name="Synthetic",accountId,vehicleAccountId,uid="synthetic-uid",vehicleUid="synthetic-owner-uid",vin="synthetic-vin";Session(String id){accountId=vehicleAccountId=id;}boolean signinReady(){return true;}boolean vehicleReady(){return true;}}
-    static final class Status{long updatedAt,batteryAt,msgAt,fullMinAt;boolean chargeKnown;int charge,soc=-1,power,fullMin,noRead,online,chargedMin;String vin="",vehicleName="",eta="",msgTitle="",charged="";}
+    static final class Status{long updatedAt,batteryAt,msgAt,fullMinAt;boolean chargeKnown;int charge,soc=-1,power,fullMin,noRead,online,chargedMin;double voltage=Double.NaN,current=Double.NaN;String vin="",vehicleName="",eta="",msgTitle="",charged="",voltageText="";}
 }
 final class MonitorIdentity{
     static final Object GATE=new Object();static final List<VehicleTicket> targets=new ArrayList<>();static Runnable beforeCommit;static ReasonedRevocationListener listener;

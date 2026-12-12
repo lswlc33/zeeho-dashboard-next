@@ -383,20 +383,22 @@ final class Notify {
         String vehicle = t.name.trim().isEmpty() ? c.getString(R.string.monitor_notify_vehicle,
             t.vehicleKey.substring(Math.max(0, t.vehicleKey.length() - 6))) : t.name;
         Notification.Builder b = monitorBuilder(c, channelFor(id), "vehicle", t.vehicleKey, kind, MonitorIdentity.session(t).vehicleToken, title)
-            .setSubText(owner + " · " + vehicle).setContentText(content).setShowWhen(false)
+            .setContentText(content).setShowWhen(false)
             .setAutoCancel(id != ID_CHARGE).setOngoing(id == ID_CHARGE).setOnlyAlertOnce(id == ID_CHARGE);
+        if (id != ID_CHARGE) b.setSubText(owner + " · " + vehicle);
         String signature = null;
         String tag = monitorVehicleTag(MonitorIdentity.physicalVehicleKey(t.vin), kind), key = notificationKey(tag, id);
         if (id == ID_CHARGE) {
-            String power = powerText((long) current.power * PanelStore.batteryDisplayScaleForScope(c, t.vehicleKey));
-            String time = timeText(c, current);
-            content = power.isEmpty() ? time : time.isEmpty() ? power : power + " · " + time;
-            if (content.isEmpty()) content = c.getString(R.string.notify_charge_unknown);
-            b.setContentText(content).setCategory(Notification.CATEGORY_STATUS);
+            int scale = PanelStore.batteryDisplayScaleForScope(c, t.vehicleKey);
+            String sub = chargeSubText(current);
+            content = chargeBodyText(c, current, scale);
+            if (!sub.isEmpty()) b.setSubText(sub);
+            b.setContentText(content)
+                .setCategory(Notification.CATEGORY_STATUS);
             if (soc >= 0) b.setContentTitle(c.getString(R.string.notify_charge_title, soc));
             b.setProgress(100, Math.max(0, soc), soc < 0);
             boolean promoted = LiveUpdate.promote(c, b, current);
-            signature = t.vehicleKey + ":" + t.selectionVersion + " | " + soc + " | " + content + " | " + owner + " | " + vehicle + " | promoted=" + promoted;
+            signature = t.vehicleKey + ":" + t.selectionVersion + " | " + soc + " | " + sub + " | " + content + " | promoted=" + promoted;
             if (Progress.seen(key, signature)) return true;
         } else b.setStyle(new Notification.BigTextStyle().bigText(content));
         boolean submitted = submitMonitor(c, scope, tag, id, b.build(), kind, c.getString(title), MonitorIdentity.session(t).vehicleToken);
@@ -437,8 +439,6 @@ final class Notify {
         if (nm == null) return;
         channel(nm, CH_SERVICE, c.getString(R.string.channel_service),
             c.getString(R.string.channel_service_desc), NotificationManager.IMPORTANCE_MIN, false);
-        channel(nm, CH_RIDE, c.getString(R.string.ride_channel),
-            c.getString(R.string.ride_channel_desc), NotificationManager.IMPORTANCE_LOW, false);
         channel(nm, CH_MSG, c.getString(R.string.channel_messages),
             c.getString(R.string.channel_messages_desc), NotificationManager.IMPORTANCE_DEFAULT, true);
         channel(nm, CH_CHARGE, c.getString(R.string.channel_charging),
@@ -460,6 +460,8 @@ final class Notify {
         delete(nm, "tasks");
         delete(nm, "alerts");
         delete(nm, "capture_done");
+        // 原生仪表录制通知已移除，清理旧渠道。
+        delete(nm, CH_RIDE);
     }
 
     private static void delete(NotificationManager nm, String id) {
@@ -471,7 +473,6 @@ final class Notify {
         NotificationChannel ch = new NotificationChannel(id, name, importance);
         ch.setDescription(desc);
         if (!sound) ch.setSound(null, null);
-        if (CH_RIDE.equals(id)) ch.enableVibration(false);
         ch.setShowBadge(importance >= NotificationManager.IMPORTANCE_DEFAULT);
         if (sound || importance >= NotificationManager.IMPORTANCE_HIGH
             || CH_MSG.equals(id) || CH_CHARGE.equals(id)) {
@@ -553,271 +554,22 @@ final class Notify {
         return true;
     }
 
-    /**
-     * startForeground 必须有通知，即使 POST_NOTIFICATIONS 未授予也不能返回空。
-     * 构建只绑定本轮 UUID，不记“已投递”；可见更新的去重只在系统接受后记账。
-     */
+    /** 原生仪表录制通知已移除；仅保留兼容旧 RideService 前台启动所需的最小静默占位。 */
     static Notification rideNotification(Context c, JSONObject projection, String recordingId) {
-        String id = rideId(recordingId);
-        synchronized (RideProgress.LOCK) {
-            // 构建仍必须返回有效 FGS 通知；迟到的旧构建不能重新绑定已结束 UUID 或抹掉结束闸门。
-            if (!id.isEmpty() && !RideProgress.endedIds.contains(id) && !id.equals(RideProgress.recordingId)) {
-                RideProgress.recordingId = id;
-                RideProgress.signature = null;
-            }
-            ensureRideChannel(c);
-            return buildRide(c, new RideView(c, projection), id);
-        }
+        return service(c);
     }
 
-    /** 只更新可见卡片；权限或渠道关闭、系统提交失败都不停止录制，也不消费签名。 */
     static boolean updateRide(Context c, JSONObject projection, String recordingId) {
-        String id = rideId(recordingId);
-        if (id.isEmpty()) return false;
-        synchronized (RideProgress.LOCK) {
-            // 与撤通知共锁：即使调用方已通过 project 检查，取消后的迟到更新也不能复活卡片。
-            if (RideProgress.endedIds.contains(id)) return false;
-            // 新录制的启动通知已绑定身份后，迟到的旧快照不能覆盖同一个通知 ID。
-            if (RideProgress.recordingId != null && !id.equals(RideProgress.recordingId)) return false;
-            if (projection != null && projection.opt("recordingId") instanceof String
-                && !id.equals(rideId(projection.optString("recordingId")))) return false;
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (RideProgress.signature != null && now - RideProgress.submittedAt < 1_000L) return false;
-            RideView view = new RideView(c, projection);
-            String signature = id + " | " + view.signature;
-            if (signature.equals(RideProgress.signature) && now - RideProgress.submittedAt < 4_000L) return false;
-            ensureRideChannel(c);
-            Notification notification = buildRide(c, view, id);
-            // 只记录白名单状态文案；不要把数值、UUID、投影原文或位置送进通用日志。
-            if (!notifyLogged(c, ID_RIDE, notification, "ride", c.getString(R.string.ride_title),
-                c.getString(view.stateRes), null)) return false;
-            RideProgress.recordingId = id;
-            RideProgress.signature = signature;
-            RideProgress.submittedAt = now;
-            return true;
-        }
+        return false;
     }
 
-    /** 撤掉本轮录制卡并失效备忘，不影响充电、后台同步或其它录制文件。 */
     static void cancelRide(Context c) {
-        synchronized (RideProgress.LOCK) {
-            if (RideProgress.recordingId != null) {
-                RideProgress.endedIds.add(RideProgress.recordingId);
-                // 只留最近八轮，避免进程长期录制累积；新 UUID 的启动不会清掉旧轮 tombstone。
-                while (RideProgress.endedIds.size() > 8)
-                    RideProgress.endedIds.remove(RideProgress.endedIds.iterator().next());
-            }
-            RideProgress.recordingId = null;
-            RideProgress.signature = null;
-            RideProgress.submittedAt = 0;
-            Progress.forget(ID_RIDE);
-            try { cancel(c, ID_RIDE); } catch (RuntimeException ignored) { }
-        }
+        Progress.forget(ID_RIDE);
+        try { cancel(c, ID_RIDE); } catch (RuntimeException ignored) { }
     }
 
-    /** 结束请求可能迟于新录制启动；只撤掉仍由同一个 UUID 持有的卡片与备忘。 */
     static void cancelRideFor(Context c, String recordingId) {
-        String id = rideId(recordingId);
-        if (id.isEmpty()) return;
-        synchronized (RideProgress.LOCK) {
-            if (RideProgress.recordingId == null) {
-                // 冷进程没有内存身份，只认系统现存的无 tag 录制卡上同一个 UUID，不碰未知/新卡。
-                try {
-                    NotificationManager nm = c.getSystemService(NotificationManager.class);
-                    boolean matched = false;
-                    if (nm != null) for (android.service.notification.StatusBarNotification active : nm.getActiveNotifications()) {
-                        Notification notification = active.getNotification();
-                        if (active.getId() == ID_RIDE && active.getTag() == null && notification != null
-                                && notification.extras != null
-                                && id.equals(rideId(notification.extras.getString(EXTRA_RIDE_ID)))) {
-                            matched = true; break;
-                        }
-                    }
-                    if (!matched) return;
-                    RideProgress.recordingId = id;
-                } catch (RuntimeException unavailable) { return; }
-            }
-            if (!id.equals(RideProgress.recordingId)) return;
-            cancelRide(c);
-        }
-    }
-
-    private static final class RideProgress {
-        static final Object LOCK = new Object();
-        static final java.util.LinkedHashSet<String> endedIds = new java.util.LinkedHashSet<>();
-        static String recordingId, signature;
-        static long submittedAt;
-    }
-
-    private static void ensureRideChannel(Context c) {
-        if (Build.VERSION.SDK_INT < 26) return;
-        try {
-            NotificationManager nm = c.getSystemService(NotificationManager.class);
-            if (nm != null && nm.getNotificationChannel(CH_RIDE) == null) {
-                channel(nm, CH_RIDE, c.getString(R.string.ride_channel),
-                    c.getString(R.string.ride_channel_desc), NotificationManager.IMPORTANCE_LOW, false);
-            }
-        } catch (RuntimeException ignored) {
-            // 系统渠道查询失败仍提供有效的前台服务通知，不借此结束录制。
-        }
-    }
-
-    private static Notification buildRide(Context c, RideView view, String id) {
-        Notification.Builder b = rideBuilder(c, view, id);
-        if (Build.VERSION.SDK_INT >= 36) {
-            if (LiveUpdate.promoteRide(c, b, view.criticalText)) {
-                try { return b.build(); } catch (Throwable ignored) { }
-            }
-            // OEM 能力调用可能只完成一半；重新搭普通通知，不能遗留半写入的提升属性。
-            b = rideBuilder(c, view, id);
-        }
-        return b.build();
-    }
-
-    private static Notification.Builder rideBuilder(Context c, RideView view, String id) {
-        PendingIntent open = openRide(c, id);
-        // 只附录制 UUID，供冷进程安全撤卡；不放 session/VIN/位置或其它用户数据。
-        android.os.Bundle extras = new android.os.Bundle();
-        if (!id.isEmpty()) extras.putString(EXTRA_RIDE_ID, id);
-        Notification.Builder b = base(c, CH_RIDE, R.string.ride_title, 0)
-            .addExtras(extras)
-            .setContentText(view.content)
-            .setStyle(new Notification.BigTextStyle().bigText(view.expanded))
-            .setContentIntent(open)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(Notification.PRIORITY_LOW)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setShowWhen(false);
-        b.addAction(new Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_notify),
-            c.getString(R.string.ride_action_open), open).build());
-        if (!id.isEmpty() && !view.terminal) {
-            Intent stop = new Intent(c, RideService.class).setAction(RideService.ACTION_STOP)
-                .setData(android.net.Uri.parse("zeehowebnext://ride/" + id))
-                .putExtra(RideService.EXTRA_RECORDING_ID, id);
-            PendingIntent end = PendingIntent.getService(c, rideRequestCode(id, true), stop,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            b.addAction(new Notification.Action.Builder(Icon.createWithResource(c, R.drawable.ic_notify),
-                c.getString(R.string.ride_action_end), end).build());
-        }
-        return b;
-    }
-
-    private static PendingIntent openRide(Context c, String id) {
-        Intent intent = new Intent(c, CouiMainActivity.class)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .setData(android.net.Uri.parse("zeehowebnext://ride/" + id))
-            .putExtra("from_recovery", true)
-            .putExtra("open_ride_recording", id);
-        return PendingIntent.getActivity(c, rideRequestCode(id, false), intent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    }
-
-    private static int rideRequestCode(String id, boolean stop) {
-        // UUID 放进 data 参与 PendingIntent 身份比较；哈希即使碰撞也不会改写旧卡的 stop UUID。
-        return (stop ? 0x30000000 : 0x20000000) | (id.hashCode() & 0x0fffffff);
-    }
-
-    private static String rideId(String value) {
-        if (value == null) return "";
-        try {
-            String id = value.trim();
-            String canonical = java.util.UUID.fromString(id).toString();
-            return canonical.equalsIgnoreCase(id) ? canonical : "";
-        } catch (RuntimeException ignored) { return ""; }
-    }
-
-    /** 只读服务给出的不可变快照，指标与 GPS 各自过新鲜度闸门，不用接收时刻续命。 */
-    private static final class RideView {
-        final int stateRes;
-        final boolean terminal;
-        final String content, expanded, signature, criticalText;
-
-        RideView(Context c, JSONObject projection) {
-            JSONObject p = projection == null ? new JSONObject() : projection;
-            boolean connected = p.optBoolean("connected", false);
-            String state = p.optString("recordState", p.optString("state", "waiting"));
-            switch (state) {
-                case "recording": stateRes = connected ? R.string.ride_state_recording : R.string.ride_state_gap; break;
-                case "gap": stateRes = R.string.ride_state_gap; break;
-                case "ending": stateRes = R.string.ride_state_ending; break;
-                case "completed": stateRes = R.string.ride_state_saved; break;
-                case "interrupted": stateRes = R.string.ride_state_interrupted; break;
-                case "save_failed": case "error": stateRes = R.string.ride_state_error; break;
-                default: state = "waiting"; stateRes = R.string.ride_state_waiting; break;
-            }
-            // 保存失败/错误仍可能持有活会话，保留匹配 UUID 的结束入口；只有确实结束才省略。
-            terminal = "completed".equals(state) || "interrupted".equals(state);
-            JSONObject telemetry = p.optJSONObject("telemetry");
-            JSONObject times = p.optJSONObject("times");
-            if (times == null) times = p.optJSONObject("telemetryTimes");
-            long now = System.currentTimeMillis();
-            Double carSpeed = connected ? rideMetric(telemetry, times, "speedKph", now, 0, 400) : null;
-            Double soc = connected ? rideMetric(telemetry, times, "socPercent", now, 0, 100) : null;
-            Double mode = connected ? rideMetric(telemetry, times, "modeRaw", now, 0, 0xffffffffL) : null;
-            Double gear = connected ? rideMetric(telemetry, times, "gearCode", now, 0, 3) : null;
-            int gearCode = telemetry != null && telemetry.has("modeRaw") ? CouiGaugePolicy.gearCode(mode)
-                : gear != null && gear == Math.rint(gear) ? gear.intValue() : -1;
-            JSONObject gps = p.optJSONObject("gps");
-            Double gpsSpeed = gps == null ? null : rideNumber(gps.opt("speedKph"), 0, 400);
-            boolean gpsFresh = gps != null && gps.optBoolean("enabled", false)
-                && "fresh".equals(gps.optString("state")) && gpsSpeed != null
-                && rideLong(gps.opt("seq")) > 0 && rideFresh(gps.opt("at"), now);
-            boolean useGps = gpsFresh && (!p.optBoolean("gpsOver50", false)
-                || carSpeed != null && carSpeed > 45);
-            Double speed = useGps ? gpsSpeed : carSpeed;
-            String source = useGps ? "gps" : speed == null ? "unknown" : "car";
-            String unknown = c.getString(R.string.ride_value_unknown);
-            String speedValue = speed == null ? unknown
-                : c.getString(R.string.inductive_key_unit_speed, Long.toString(Math.round(speed)));
-            String socValue = soc == null ? unknown
-                : c.getString(R.string.inductive_key_unit_percent, Long.toString(Math.round(soc)));
-            int gearRes;
-            switch (gearCode) {
-                case 0: gearRes = R.string.ride_gear_assist; break;
-                case 1: gearRes = R.string.ride_gear_eco; break;
-                case 2: gearRes = R.string.ride_gear_street; break;
-                case 3: gearRes = R.string.ride_gear_sport; break;
-                case 4: gearRes = R.string.ride_gear_park; break;
-                case 5: gearRes = R.string.ride_gear_hold; break;
-                default: gearRes = R.string.ride_gear_unknown; break;
-            }
-            long elapsedMs = rideLong(p.opt("elapsedMs"));
-            String elapsed = String.format(Locale.ROOT, "%02d:%02d:%02d", elapsedMs / 3_600_000L,
-                elapsedMs / 60_000L % 60, elapsedMs / 1_000L % 60);
-            content = c.getString(R.string.ride_notification_content,
-                c.getString(useGps ? R.string.ride_gps_speed : R.string.ride_speed, speedValue), c.getString(stateRes));
-            expanded = c.getString(R.string.ride_notification_expanded, content,
-                c.getString(R.string.ride_soc, socValue), c.getString(R.string.ride_gear, c.getString(gearRes)),
-                c.getString(R.string.ride_elapsed, elapsed));
-            signature = state + " | connected=" + connected + " | " + source + " | " + speedValue
-                + " | " + socValue + " | gear=" + gearCode + " | elapsed=" + elapsedMs / 4_000L;
-            criticalText = speed != null ? Math.round(speed) + "km/h" : soc != null ? Math.round(soc) + "%" : "";
-        }
-    }
-
-    private static Double rideMetric(JSONObject telemetry, JSONObject times, String key,
-                                     long now, double min, double max) {
-        if (telemetry == null || times == null || !rideFresh(times.opt(key), now)) return null;
-        return rideNumber(telemetry.opt(key), min, max);
-    }
-
-    private static Double rideNumber(Object value, double min, double max) {
-        if (!(value instanceof Number)) return null;
-        double number = ((Number) value).doubleValue();
-        return Double.isFinite(number) && number >= min && number <= max ? number : null;
-    }
-
-    private static long rideLong(Object value) {
-        if (!(value instanceof Number) || !Double.isFinite(((Number) value).doubleValue())) return 0;
-        long number = ((Number) value).longValue();
-        return number >= 0 ? number : 0;
-    }
-
-    private static boolean rideFresh(Object at, long now) {
-        long time = rideLong(at);
-        return time > 0 && time <= now && now - time < 10_000L;
+        cancelRide(c);
     }
 
     static boolean message(Context c, NativeStore.Status s) {
@@ -1013,22 +765,6 @@ final class Notify {
      * 系统决定（FLAG_PROMOTED_ONGOING 才说明成功），所以调用方不需要拿它做分支。
      */
     private static final class LiveUpdate {
-        static boolean promoteRide(Context c, Notification.Builder b, String criticalText) {
-            if (Build.VERSION.SDK_INT < 36) return false;
-            try {
-                NotificationManager nm = c.getSystemService(NotificationManager.class);
-                if (nm == null || !nm.canPostPromotedNotifications()) return false;
-                b.setRequestPromotedOngoing(true);
-                if (criticalText != null && !criticalText.isEmpty() && criticalText.length() <= 7) {
-                    b.setShortCriticalText(criticalText);
-                }
-                // BigText 是合法实况样式；录制没有终点进度，不伪造 ProgressStyle、ETA 或路线。
-                return true;
-            } catch (Throwable ignored) {
-                return false; // 只放弃提升申请，由外层重新构建普通前台服务通知。
-            }
-        }
-
         static boolean promote(Context c, Notification.Builder b, NativeStore.Status s) {
             if (Build.VERSION.SDK_INT < 36) return false;
             try {
@@ -1601,14 +1337,65 @@ final class Notify {
 
     // ---------------- 文案 ----------------
 
-    private static String powerText(long w) {
-        if (w <= 0) return "";
-        if (w >= 1000) return String.format(Locale.CHINA, "功率 %.1f kW", w / 1000.0);
-        return String.format(Locale.CHINA, "功率 %d W", w);
+    private static String chargeBodyText(Context c, NativeStore.Status s, int scale) {
+        int displayScale = Math.max(1, scale);
+        double v = voltageValue(s);
+        double powerW = Double.NaN;
+        if (s.power > 0) {
+            powerW = (double) s.power * displayScale;
+        } else if (Double.isFinite(v) && v > 0 && Double.isFinite(s.current) && Math.abs(s.current) > 0) {
+            powerW = v * Math.abs(s.current) * displayScale;
+        }
+        double amp = Double.NaN;
+        if (Double.isFinite(s.current) && Math.abs(s.current) > 0) {
+            amp = Math.abs(s.current) * displayScale;
+        } else if (Double.isFinite(powerW) && powerW > 0 && Double.isFinite(v) && v > 0) {
+            amp = powerW / v;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (Double.isFinite(powerW) && Math.round(powerW) > 0) {
+            sb.append(Math.round(powerW)).append('W');
+        }
+        if (Double.isFinite(v) && Math.round(v) > 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(Math.round(v)).append('V');
+        }
+        if (Double.isFinite(amp) && Math.round(amp * 10.0) > 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(String.format(Locale.CHINA, "%.1fA", amp));
+        }
+        return sb.length() > 0 ? sb.toString() : c.getString(R.string.notify_charge_unknown);
+    }
+
+    private static double voltageValue(NativeStore.Status s) {
+        if (Double.isFinite(s.voltage) && s.voltage > 0) return s.voltage;
+        if (s.voltageText == null || s.voltageText.isEmpty()) return Double.NaN;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([0-9]+(?:\\.[0-9]+)?)").matcher(s.voltageText);
+        if (!m.find()) return Double.NaN;
+        try {
+            double v = Double.parseDouble(m.group(1));
+            return Double.isFinite(v) && v > 0 ? v : Double.NaN;
+        } catch (NumberFormatException ignored) {
+            return Double.NaN;
+        }
+    }
+
+    private static String chargeSubText(NativeStore.Status s) {
+        String charged = chargedText(s);
+        String eta = etaText(s);
+        if (charged.isEmpty()) return eta;
+        if (eta.isEmpty()) return charged;
+        return charged + " · " + eta;
     }
 
     private static String timeText(Context c, NativeStore.Status s) {
-        if (s.eta != null && !s.eta.isEmpty()) return s.eta;
+        String eta = etaText(s);
+        if (!eta.isEmpty()) return eta;
+        return chargedText(s);
+    }
+
+    private static String etaText(NativeStore.Status s) {
+        if (s.eta != null && !s.eta.trim().isEmpty()) return s.eta.trim();
         int min = s.fullMin;
         // A VIN-only history lookup can belong to another owner; use only this accepted scope snapshot.
         long sampledAt = s.fullMinAt > 0 ? s.fullMinAt : s.updatedAt;
@@ -1617,13 +1404,23 @@ final class Notify {
                 .format(new Date(sampledAt + min * 60_000L));
             return "预计 " + clock + " 充满";
         }
-        if (s.charged != null && !s.charged.isEmpty()) {
-            return "已充 " + s.charged;
-        }
+        return "";
+    }
+
+    private static String chargedText(NativeStore.Status s) {
         if (s.chargedMin > 0) {
             int h = s.chargedMin / 60;
             int m = s.chargedMin % 60;
-            return "已充 " + (h > 0 ? h + " 小时 " : "") + m + " 分";
+            if (h > 0 && m > 0) return "已充 " + h + "h" + m + "min";
+            if (h > 0) return "已充 " + h + "h";
+            return "已充 " + m + "min";
+        }
+        if (s.charged != null) {
+            String raw = s.charged.trim();
+            if (raw.startsWith("已充")) raw = raw.substring(2).trim();
+            if (!raw.isEmpty() && !raw.matches("0+(?:\\s*(?:min|m|分|分钟|h|小时))?")) {
+                return "已充 " + raw;
+            }
         }
         return "";
     }
@@ -1649,7 +1446,7 @@ final class Notify {
 
     private static String channelFor(int id) {
         if (id == ID_SERVICE) return CH_SERVICE;
-        if (id == ID_RIDE) return CH_RIDE;
+        if (id == ID_RIDE) return CH_SERVICE;
         if (id == ID_MSG || id == ID_AUTH || id == ID_VEHICLE_AUTH) return CH_MSG;
         if (id == ID_CHARGE || id == ID_START) return CH_CHARGE;
         if (id == ID_FULL || id == ID_STOP) return CH_CHARGE_EVENT;
