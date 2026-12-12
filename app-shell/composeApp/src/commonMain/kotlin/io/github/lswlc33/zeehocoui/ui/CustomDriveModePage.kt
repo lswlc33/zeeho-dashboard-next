@@ -75,6 +75,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -88,8 +89,12 @@ private data class CdmSnapshot(
     val modes: List<DrivingModeItem>,
     val modeSpeeds: Map<DrivingModeCode, Int?>,
     val modesReplyOk: Boolean,
+    val infoReplyOk: Boolean,
+    val itemsReplyOk: Boolean,
     val error: String? = null,
-)
+) {
+    val readReady: Boolean get() = modesReplyOk && infoReplyOk && itemsReplyOk && modes.isNotEmpty()
+}
 
 private data class CdmPendingToggle(val item: DrivingModeItem, val targetEnabled: Boolean)
 private data class CdmPendingSpeedEdit(val mode: DrivingModeCode, val range: SpeedRange, val currentSpeed: Int?)
@@ -136,22 +141,27 @@ internal fun CustomDriveModePage(
 
         if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
 
-        val cached = repository.state.value.responses
-        val itemsData = itemsReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_items"]?.data
-        val infoData = (infoReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_info"]?.data) as? JsonObject
+        // A failed current read is failure, never a retained response masquerading as Ready.
+        // callFeature already binds each reply to this identity; live additionally rejects auth,
+        // retained and stale envelopes before they can become capability evidence.
+        val itemsLive = itemsReply?.live == true && itemsReply.data is kotlinx.serialization.json.JsonArray
+        val infoLive = infoReply?.live == true && infoReply.data is JsonObject
+        val modesLive = modesReply?.live == true
+        val itemsData = itemsReply?.takeIf { itemsLive }?.data
+        val infoData = infoReply?.takeIf { infoLive }?.data as? JsonObject
 
         val capabilities = CustomDriveModePolicy.parseCapabilities(itemsData)
-        val parsedModes = if (modesReply?.ok == true) {
-            CustomDriveModePolicy.parseModes(modesReply.data, capabilities.customSpeedRange)
+        val parsedModes = if (modesLive) {
+            CustomDriveModePolicy.parseModes(modesReply!!.data, capabilities.customSpeedRange)
         } else {
             emptyList()
         }
         val modeSpeeds = CustomDriveModePolicy.parseModeSpeeds(infoData)
         val error = when {
-            modesReply != null && !modesReply.ok && capabilities.supportsDrivingModeSetting ->
+            modesReply != null && !modesLive && capabilities.supportsDrivingModeSetting ->
                 modesReply.message.ifBlank { null }
-            infoReply != null && !infoReply.ok && itemsReply != null && !itemsReply.ok ->
-                infoReply.message.ifBlank { itemsReply.message }.ifBlank { null }
+            infoReply != null && !infoLive -> infoReply.message.ifBlank { null }
+            itemsReply != null && !itemsLive -> itemsReply.message.ifBlank { null }
             else -> null
         }
 
@@ -162,8 +172,16 @@ internal fun CustomDriveModePage(
             capabilities = capabilities,
             modes = parsedModes,
             modeSpeeds = modeSpeeds,
-            modesReplyOk = modesReply?.ok == true,
-            error = error,
+            modesReplyOk = modesLive && parsedModes.isNotEmpty(),
+            infoReplyOk = infoLive,
+            itemsReplyOk = itemsLive && capabilities.hasItemsEvidence,
+            error = error ?: when {
+                !modesLive -> modesReply?.message?.ifBlank { "获取驾驶模式失败" }
+                !infoLive -> infoReply?.message?.ifBlank { "车辆设置读取失败" }
+                !itemsLive -> itemsReply?.message?.ifBlank { "车辆能力读取失败" }
+                parsedModes.isEmpty() -> "未读取到驾驶模式"
+                else -> null
+            },
         )
     }
 
@@ -215,7 +233,8 @@ internal fun CustomDriveModePage(
         }
     }
 
-    val readOnly = isPreview || (snapshot?.shared == true)
+    val readOnly = isPreview || (snapshot?.shared == true) || snapshot?.readReady != true
+    val modesReady = isPreview || snapshot?.readReady == true
     val capabilities = snapshot?.capabilities ?: Capabilities(
         hasItemsEvidence = true,
         supportsDrivingModeSetting = true,
@@ -225,10 +244,12 @@ internal fun CustomDriveModePage(
     )
 
     val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview) {
-        if (!isPreview && snapshot?.modes?.isNotEmpty() == true) {
-            snapshot!!.modes
-        } else {
+        if (!isPreview && snapshot?.modesReplyOk == true && snapshot.modes.isNotEmpty()) {
+            snapshot.modes
+        } else if (isPreview) {
             CustomDriveModePolicy.sampleModes()
+        } else {
+            emptyList()
         }
     }
 
@@ -534,7 +555,7 @@ internal fun CustomDriveModePage(
                                     title = title,
                                     summary = desc,
                                     checked = item.enabled,
-                                    enabled = !readOnly && !writing,
+                                    enabled = modesReady && !readOnly && !writing,
                                     onCheckedChange = { targetEnabled ->
                                         if (readOnly) {
                                             scope.launch { snackbar.showSnackbar(getString(Res.string.cdm_readonly_banner)) }
@@ -1181,21 +1202,25 @@ internal fun CustomDriveModeDetailRoutePage(
         val vehicle = repository.state.value.vehicle ?: return@coroutineScope null
         if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
 
-        val cachedBefore = repository.state.value.responses
-        val itemsDeferred = if (cachedBefore["vehicle_set_items"]?.ok == true) null
-        else async { runCatching { repository.callFeature(identity, "vehicle_set_items") }.getOrNull() }
+        // Detail route must obtain every capability input in this read; cached responses are
+        // never promoted to current evidence after a failed or skipped request.
+        val itemsDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_items") }.getOrNull() }
+        val infoDeferred = async { runCatching { repository.callFeature(identity, "vehicle_set_info") }.getOrNull() }
         val modesDeferred = async { runCatching { repository.callFeature(identity, "custom_driving_mode") }.getOrNull() }
 
-        val itemsReply = itemsDeferred?.await()
+        val itemsReply = itemsDeferred.await()
+        val infoReply = infoDeferred.await()
         val modesReply = modesDeferred.await()
         if (!repository.featureIdentityCurrent(identity)) return@coroutineScope null
 
-        val cached = repository.state.value.responses
-        val itemsData = itemsReply?.takeIf { it.ok }?.data ?: cached["vehicle_set_items"]?.data
-        val infoData = cached["vehicle_set_info"]?.data as? JsonObject
+        val itemsLive = itemsReply?.live == true && itemsReply.data is kotlinx.serialization.json.JsonArray
+        val infoLive = infoReply?.live == true && infoReply.data is JsonObject
+        val modesLive = modesReply?.live == true
+        val itemsData = itemsReply?.takeIf { itemsLive }?.data
+        val infoData = infoReply?.takeIf { infoLive }?.data as? JsonObject
         val capabilities = CustomDriveModePolicy.parseCapabilities(itemsData)
-        val parsedModes = if (modesReply?.ok == true) {
-            CustomDriveModePolicy.parseModes(modesReply.data, capabilities.customSpeedRange)
+        val parsedModes = if (modesLive) {
+            CustomDriveModePolicy.parseModes(modesReply!!.data, capabilities.customSpeedRange)
         } else emptyList()
 
         CdmSnapshot(
@@ -1205,7 +1230,16 @@ internal fun CustomDriveModeDetailRoutePage(
             capabilities = capabilities,
             modes = parsedModes,
             modeSpeeds = CustomDriveModePolicy.parseModeSpeeds(infoData),
-            modesReplyOk = modesReply?.ok == true,
+            modesReplyOk = modesLive && parsedModes.isNotEmpty(),
+            infoReplyOk = infoLive,
+            itemsReplyOk = itemsLive && capabilities.hasItemsEvidence,
+            error = when {
+                !modesLive -> modesReply?.message?.ifBlank { "获取驾驶模式失败" }
+                !infoLive -> infoReply?.message?.ifBlank { "车辆设置读取失败" }
+                !itemsLive -> itemsReply?.message?.ifBlank { "车辆能力读取失败" }
+                parsedModes.isEmpty() -> "未读取到驾驶模式"
+                else -> null
+            },
         )
     }
 
@@ -1213,7 +1247,8 @@ internal fun CustomDriveModeDetailRoutePage(
         if (!isPreview) snapshot = loadSnapshot()
     }
 
-    val readOnly = isPreview || (snapshot?.shared == true)
+    val readOnly = isPreview || (snapshot?.shared == true) || snapshot?.readReady != true
+    val modesReady = isPreview || snapshot?.readReady == true
     val capabilities = snapshot?.capabilities ?: Capabilities(
         hasItemsEvidence = true,
         supportsDrivingModeSetting = true,

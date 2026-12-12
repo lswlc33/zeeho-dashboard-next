@@ -127,7 +127,10 @@ internal fun CouiCustomDriveModePage(
         }
     }
 
-    val readOnly = isPreview || (snapshot?.shared == true)
+    val liveReady = snapshot?.modesReplyOk == true && snapshot.infoReplyOk && snapshot.itemsReplyOk && snapshot.modes.isNotEmpty()
+    val readReady = liveReady
+    val readOnly = isPreview || !liveReady || snapshot?.shared == true
+    val modesReady = !isPreview && liveReady
     val capabilities = snapshot?.capabilities ?: if (isPreview) {
         CouiCustomDriveModePolicy.Capabilities(
             hasItemsEvidence = true,
@@ -143,8 +146,8 @@ internal fun CouiCustomDriveModePage(
     val displayModes: List<DrivingModeItem> = remember(snapshot, isPreview, capabilities) {
         when {
             isPreview -> CouiCustomDriveModePolicy.sampleModes()
-            snapshot?.modes?.isNotEmpty() == true -> snapshot!!.modes
-            capabilities.supportsCustomizeMaxSpeed -> listOf(
+            snapshot?.modes?.isNotEmpty() == true && snapshot?.modesReplyOk == true && snapshot.infoReplyOk && snapshot.itemsReplyOk -> snapshot!!.modes
+            snapshot?.modesReplyOk == true && snapshot.infoReplyOk && snapshot.itemsReplyOk && capabilities.supportsCustomizeMaxSpeed -> listOf(
                 DrivingModeItem(null, DrivingModeCode.ECO, true, null),
                 DrivingModeItem(null, DrivingModeCode.STREET, true, null),
                 DrivingModeItem(null, DrivingModeCode.SPORT, true, null),
@@ -196,7 +199,7 @@ internal fun CouiCustomDriveModePage(
     }
 
     val (pullRefreshing, onPullRefresh) = rememberCouiPullRefresh(loading || writing) { refreshToken++ }
-    val showSwitches = isPreview || capabilities.supportsDrivingModeSetting || snapshot?.modesReplyOk == true
+    val showSwitches = isPreview || readReady
 
     CouiPage(
         title = stringResource(R.string.cv_custom_drive_mode),
@@ -425,9 +428,9 @@ internal fun CouiCustomDriveModePage(
                 DrivingModeOverviewCard(
                     item = item,
                     showSwitch = showSwitches,
-                    switchEnabled = !readOnly && !writing && item.mode.toggleable,
+                    switchEnabled = modesReady && !readOnly && !writing && item.mode.toggleable,
                     speedValue = modeSpeed,
-                    canEditSpeed = !item.mode.custom && item.mode.rideModel != null &&
+                    canEditSpeed = modesReady && !item.mode.custom && item.mode.rideModel != null &&
                         (isPreview || capabilities.supportsCustomizeMaxSpeed),
                     onToggle = { targetEnabled ->
                         if (readOnly) {

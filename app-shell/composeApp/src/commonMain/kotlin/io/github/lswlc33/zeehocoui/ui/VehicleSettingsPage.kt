@@ -151,9 +151,9 @@ fun VehicleSettingsRow(
     val summary = settingDescriptor(spec, raw, setting.issue, setting.explanation, text)
     when {
         row.definition.destination != null -> ArrowPreference(title = title, summary = summary,
-            enabled = true, onClick = { row.definition.destination?.let(onOpen) })
+            enabled = row.canOpen, onClick = { if (row.canOpen) row.definition.destination?.let(onOpen) })
         row.definition.kind == VehicleEntryKind.LocalSetting || spec.bodyKind == "tire_band" || spec.bodyKind == "batteryInfo" ->
-            ArrowPreference(title = title, summary = summary, onClick = onBrowse)
+            ArrowPreference(title = title, summary = summary, enabled = row.canOpen, onClick = { if (row.canOpen) onBrowse() })
         spec.noState || spec.bodyKind.startsWith("speed:") || spec.control == VehicleControl.Palette || spec.bodyKind == "button_test" ->
             ArrowPreference(title = title, summary = summary, enabled = true, onClick = { onEdit(spec) })
         spec.noWrite || spec.control == VehicleControl.Value -> BasicComponent(title = title, summary = summary, enabled = setting.supported)

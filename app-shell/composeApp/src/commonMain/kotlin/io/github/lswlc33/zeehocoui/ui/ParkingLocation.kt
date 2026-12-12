@@ -11,6 +11,8 @@ import kotlin.math.*
 import io.github.lswlc33.zeehocoui.resources.*
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jetbrains.compose.resources.stringResource
 
 /** One reported vehicle position for the Home preview and its detail page. */
@@ -62,17 +64,20 @@ internal fun rememberParkingAddress(
     val latitude = position?.latitude; val longitude = position?.longitude; val reportedAddress = position?.address
     var address by remember(identity, displayActive, latitude, longitude, reportedAddress, host) { mutableStateOf("") }
     val current = rememberUpdatedState(state)
-    LaunchedEffect(identity, displayActive, requestActive, latitude, longitude, reportedAddress, host) {
-        if (!requestActive || identity == null || position == null || host == null) return@LaunchedEffect
-        val result = try { host.address(identity, position.latitude, position.longitude) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { null }
-        val latest = current.value
-        val raw = latest.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
-        val latestPosition = parkingPositionForDisplay(latest.mapVisible, raw)
-        if (currentRequest.value && latest.mapVisible && latest.matchesHistory(identity) && latestPosition != null &&
-            latestPosition.latitude == latitude && latestPosition.longitude == longitude && latestPosition.address == reportedAddress) {
-            address = result.orEmpty().take(512)
+    // Focus gates request work, but returning to the foreground retries the same identity/coordinates.
+    LaunchedEffect(identity, displayActive, latitude, longitude, reportedAddress, host) {
+        snapshotFlow { currentRequest.value }.distinctUntilChanged().collectLatest { activeRequest ->
+            if (!activeRequest || identity == null || position == null || host == null) return@collectLatest
+            val result = try { host.address(identity, position.latitude, position.longitude) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            val latest = current.value
+            val raw = latest.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
+            val latestPosition = parkingPositionForDisplay(latest.mapVisible, raw)
+            if (currentRequest.value && latest.mapVisible && latest.matchesHistory(identity) && latestPosition != null &&
+                latestPosition.latitude == latitude && latestPosition.longitude == longitude && latestPosition.address == reportedAddress) {
+                address = result.orEmpty().take(512)
+            }
         }
     }
     return if (displayActive) parkingDisplayAddress(address, position?.address.orEmpty()) else ""
@@ -104,12 +109,15 @@ internal fun rememberParkingPointAddress(
     val currentRequest = rememberUpdatedState(requestActive)
     var address by remember(identity, displayActive, point, host) { mutableStateOf("") }
     val latest = rememberUpdatedState(state)
-    LaunchedEffect(identity, displayActive, requestActive, point, host) {
-        if (!requestActive || identity == null || point == null || host == null) return@LaunchedEffect
-        val result = try { host.address(identity, point.latitude, point.longitude) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { null }
-        if (currentRequest.value && latest.value.mapVisible && latest.value.matchesHistory(identity)) address = result.orEmpty().take(512)
+    // Keep the last accepted point address while focus pauses request work; retry on focus return.
+    LaunchedEffect(identity, displayActive, point, host) {
+        snapshotFlow { currentRequest.value }.distinctUntilChanged().collectLatest { activeRequest ->
+            if (!activeRequest || identity == null || point == null || host == null) return@collectLatest
+            val result = try { host.address(identity, point.latitude, point.longitude) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            if (currentRequest.value && latest.value.mapVisible && latest.value.matchesHistory(identity)) address = result.orEmpty().take(512)
+        }
     }
     return if (displayActive) address else ""
 }

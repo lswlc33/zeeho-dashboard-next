@@ -56,14 +56,16 @@ class CouiMainActivity : ComponentActivity() {
         AndroidKmpStatusFeed(this, runtime.repository).bind(lifecycleScope)
         foregroundRefresh = lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                // Resume is a freshness boundary: refresh once before entering the steady-state interval.
+                // The repository keeps identity/owner/VIN guards and ignores unsuccessful observations.
                 while (isActive) {
-                    delay(30_000)
-                    // Parking owns its focused 30-second position-only loop; avoid a competing whole-home refresh.
                     if (foregroundRoute !in setOf("big_map", "location") && runtime.repository.state.value.accountsLoaded && runtime.repository.state.value.account != null) {
                         try { runtime.repository.refreshForeground() }
                         catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { /* Silent polling keeps existing UI state; explicit refresh exposes retry feedback. */ }
                     }
+                    if (!isActive) break
+                    delay(30_000)
                 }
             }
         }

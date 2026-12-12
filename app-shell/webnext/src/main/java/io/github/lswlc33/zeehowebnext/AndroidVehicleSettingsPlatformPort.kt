@@ -153,7 +153,7 @@ private class AndroidVehicleSettingsSession(
         }
         requireCurrent()
         if (!nativeMatches(frame)) throw AppFailure("STALE_RESULT")
-        mutable.update { it.copy(local = values, localPreferencesSupported = true, seatEditable = true) }
+        mutable.update { it.copy(local = values, localPreferencesSupported = true, localReadFailed = false, seatEditable = true) }
     }
     private fun publishTires(draft: CouiTirePressureService.Draft?) {
         requireCurrent()
@@ -177,7 +177,10 @@ private class AndroidVehicleSettingsSession(
     }
     override suspend fun refresh() = operation {
         try { readLocal() } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (current()) mutable.update { prev -> if (prev.local.isNotEmpty()) prev else prev.copy(local = emptyMap(), localPreferencesSupported = false, seatEditable = false) } }
+        catch (_: Exception) { if (current()) mutable.update { prev ->
+            prev.copy(localReadFailed = true, seatEditable = false,
+                localPreferencesSupported = prev.localPreferencesSupported && prev.local.isNotEmpty())
+        } }
         requireCurrent()
         readTires()
         readMeter()

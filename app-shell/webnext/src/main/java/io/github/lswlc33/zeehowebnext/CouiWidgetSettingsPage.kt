@@ -97,8 +97,10 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
     var loadFailed by remember(identity) { mutableStateOf(false) }
     var confirmReset by remember(identity) { mutableStateOf<CouiWidgetSettings?>(null) }
     var statTarget by remember(identity) { mutableStateOf<CouiWidgetStatTarget?>(null) }
-    var image by remember(identity, selectedId, defaultSize, revision) { mutableStateOf<CouiWidgetImage?>(null) }
-    var previewFailed by remember(identity, selectedId, defaultSize, revision) { mutableStateOf(false) }
+    // Keep the last successful image while a refresh/resume request is in flight.
+    // The identity/target keys still discard it on account, widget, or size changes.
+    var image by remember(identity, selectedId, defaultSize) { mutableStateOf<CouiWidgetImage?>(null) }
+    var previewFailed by remember(identity, selectedId, defaultSize) { mutableStateOf(false) }
     val widget = frame?.widgets?.firstOrNull { it.id == selectedId }
     val size = widget?.let { couiWidgetEditingSize(it, defaultSize) }
     val failed = stringResource(R.string.cws_save_failed)
@@ -166,7 +168,8 @@ internal fun CouiWidgetSettingsPage(repository: CouiRepository, onBack: () -> Un
     }
 
     LaunchedEffect(identity, widget, size, revision, state.updatedAt, resumed) {
-        image = null
+        // Do not blank a valid preview while resuming or waiting for a replacement.
+        // A successful response below atomically replaces the retained image.
         previewFailed = false
         if (!resumed || widget == null || size == null || renderer == null) return@LaunchedEffect
         val captured = generation.get()

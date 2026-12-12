@@ -26,7 +26,11 @@ import org.jetbrains.compose.resources.stringResource
 
 internal fun vehicleSettingsPageSessionActive(
     hasVehicle: Boolean, preview: Boolean, demo: Boolean, focused: Boolean, pageActive: Boolean,
-): Boolean = hasVehicle && !preview && !demo && focused && pageActive
+): Boolean {
+    // Focus is request/hardware lifecycle only; it must never change capability facts or cached data.
+    @Suppress("UNUSED_PARAMETER") val ignoredFocus = focused
+    return hasVehicle && !preview && !demo && pageActive
+}
 
 internal fun vehicleSettingsDisplaySnapshot(
     live: VehicleSettingsPlatformSnapshot,
@@ -39,13 +43,27 @@ internal fun vehicleSettingsDisplaySnapshot(
 internal fun vehicleSettingsReadSnapshot(
     read: VehicleSettingsRead?, identity: VehicleSettingsIdentity,
     previous: VehicleSettingsSnapshot = VehicleSettingsSnapshot(inductiveGeneration = -1),
+    live: Boolean = false,
 ): VehicleSettingsSnapshot {
-    if (read == null || !read.items.ok || read.items.data !is JsonArray || !read.info.ok || read.info.data !is JsonObject) return previous
+    val freshness = if (live) VehicleSettingsFreshness.Live else VehicleSettingsFreshness.Retained
+    if (read == null) return previous
+    val itemsOk = read.items.ok && read.items.data is JsonArray
+    val infoOk = read.info.ok && read.info.data is JsonObject
+    val powersOk = read.powers.ok && read.powers.data != null
     val home = (read.home.data as? JsonObject)?.takeIf { read.home.ok && it.optString("vinNo") == identity.vin }
-    val generation = vehicleSettingsInductiveGeneration(home, read.info.data)
-    return previous.copy(values = read.info.data, capabilities = read.items.data.couiObjects(),
-        powers = CouiVehicleSettingResolver.parseChargePowerOptions(read.powers.data.takeIf { read.powers.ok }),
-        inductiveGeneration = generation.takeIf { it >= 0 } ?: previous.inductiveGeneration, speedReadValid = true)
+    val info = (read.info.data as? JsonObject)?.takeIf { infoOk }
+    val items = (read.items.data as? JsonArray)?.takeIf { itemsOk }
+    val generation = info?.let { vehicleSettingsInductiveGeneration(home, it) } ?: -1
+    return previous.copy(
+        values = info ?: previous.values,
+        capabilities = items?.couiObjects() ?: previous.capabilities,
+        powers = if (powersOk) CouiVehicleSettingResolver.parseChargePowerOptions(read.powers.data) else previous.powers,
+        inductiveGeneration = generation.takeIf { it >= 0 } ?: previous.inductiveGeneration,
+        speedReadValid = if (infoOk) true else previous.speedReadValid,
+        itemsFreshness = if (itemsOk) freshness else VehicleSettingsFreshness.Failed,
+        infoFreshness = if (infoOk) freshness else VehicleSettingsFreshness.Failed,
+        powersFreshness = if (powersOk) freshness else VehicleSettingsFreshness.Failed,
+    )
 }
 
 /** Port-backed host. Android can supply native row/overlay slots to the model overload. */
@@ -73,7 +91,7 @@ fun VehicleSettingsPage(
     val window = LocalWindowInfo.current
     val focused = window.isWindowFocused
     val parentScope = rememberCoroutineScope()
-    val scope = remember(port, identity, model, focused, pageActive) { CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job])) }
+    val scope = remember(port, identity, model, pageActive) { CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job])) }
     DisposableEffect(scope) { onDispose { scope.cancel() } }
     val snackbar = remember { SnackbarHostState() }
     var snapshot by remember(port, identity, model) { mutableStateOf(vehicleSettingsReadSnapshot(port.cachedRead(identity), identity)) }
@@ -130,7 +148,7 @@ fun VehicleSettingsPage(
     val settingsContext = VehicleSettingsContext(model = model, demo = state.demo || preview,
         shared = state.shared, loading = loading || native.tireLoading, writing = writing, hasVehicle = hasVehicle,
         combo = native.local["ck_mode"] == CouiVehicleSettingPolicy.CkMode.Combo.key,
-        seatLoaded = seat != null, seatEditable = native.seatEditable, seatSaving = localSaving,
+        seatLoaded = seat != null, seatEditable = native.seatEditable && !native.localReadFailed, seatSaving = localSaving,
         showUnavailable = showUnavailable)
     // Gate the refresh inside the gesture instead of removing the handler: a null handler swaps
     // the page list to another parent on every focus change, and detaching it mid-measure is what
@@ -166,7 +184,7 @@ fun VehicleSettingsPage(
     LaunchedEffect(status, writingKey) {
         if (status.isNotBlank() && writingKey == null) snackbar.showSnackbar(status)
     }
-    LaunchedEffect(port, identity, model, pageActive, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, focused, reload) {
+    LaunchedEffect(port, identity, model, pageActive, state.accountsLoaded, state.preview, state.noVehicleConfirmed, state.demo, reload) {
         if (!active) return@LaunchedEffect
         loading = port.cachedRead(identity) == null
         try {
@@ -174,9 +192,11 @@ fun VehicleSettingsPage(
             if (port.state.value.identity != identity || port.state.value.preview || port.state.value.demo) return@LaunchedEffect
             val home = (read.home.data as? JsonObject)?.takeIf { read.home.ok && it.optString("vinNo") == identity.vin }
             if (!read.items.ok || read.items.data !is JsonArray || !read.info.ok || read.info.data !is JsonObject) {
+                snapshot = vehicleSettingsReadSnapshot(read, identity, snapshot, live = true)
+                    .copy(itemsFreshness = VehicleSettingsFreshness.Failed, infoFreshness = VehicleSettingsFreshness.Failed)
                 status = latestText(VehicleSettingsText.cv_read_error, emptyList())
             } else {
-                snapshot = vehicleSettingsReadSnapshot(read, identity, snapshot)
+                snapshot = vehicleSettingsReadSnapshot(read, identity, snapshot, live = true)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { if (port.state.value.identity == identity) status = latestText(VehicleSettingsText.cv_read_error, emptyList()) }

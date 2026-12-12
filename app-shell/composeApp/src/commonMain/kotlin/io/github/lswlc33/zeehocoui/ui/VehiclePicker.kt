@@ -37,7 +37,7 @@ internal fun VehiclePickerContent(state: AppState, busy: Boolean, onSelect: (App
                                     stringResource(Res.string.ios_vehicle_id, vehicle.vin),
                                     stringResource(Res.string.ios_owner, accountLabel(state.accounts, vehicle.ownerAccountId))),
                                 checked = vehicle.ownerAccountId == state.selectedVehicleAccountId && vehicle.vin == state.selectedVin,
-                                enabled = !busy,
+                                enabled = !busy && !vehicle.retained && !vehicle.stale,
                                 onClick = { onSelect(vehicle) },
                             )
                         }

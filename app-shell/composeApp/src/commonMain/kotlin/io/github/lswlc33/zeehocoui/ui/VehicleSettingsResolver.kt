@@ -3,7 +3,9 @@ package io.github.lswlc33.zeehocoui.vehicle.settings
 import kotlinx.serialization.json.JsonObject as JSONObject
 import kotlinx.serialization.json.JsonArray
 
-/** 只含设置读取证据；失败不会被补成 false、0 或伪造选项。 */
+/** Read evidence is explicit: retained values remain viewable but never grant write access. */
+enum class VehicleSettingsFreshness { Unknown, Loading, Live, Retained, Failed }
+
 data class VehicleSettingsSnapshot(
     val values: JSONObject? = null,
     val battery: JSONObject? = null,
@@ -13,7 +15,15 @@ data class VehicleSettingsSnapshot(
     val speedReadValid: Boolean = false,
     val tireSettingsLoaded: Boolean = false,
     val meterBatteryConfirmed: Boolean = false,
-)
+    val itemsFreshness: VehicleSettingsFreshness = VehicleSettingsFreshness.Unknown,
+    val infoFreshness: VehicleSettingsFreshness = VehicleSettingsFreshness.Unknown,
+    val powersFreshness: VehicleSettingsFreshness = VehicleSettingsFreshness.Unknown,
+) {
+    val writeReady: Boolean get() = itemsFreshness == VehicleSettingsFreshness.Live &&
+        infoFreshness == VehicleSettingsFreshness.Live
+    val retained: Boolean get() = itemsFreshness == VehicleSettingsFreshness.Retained ||
+        infoFreshness == VehicleSettingsFreshness.Retained || powersFreshness == VehicleSettingsFreshness.Retained
+}
 
 /** 页面会话的展示上下文；凭据和写入授权仍由 Guard/Repository 校验。 */
 data class VehicleSettingsContext(
@@ -227,17 +237,20 @@ object CouiVehicleSettingResolver {
             else -> if (!usable) vehicleNotes(spec, snapshot.values).firstOrNull() else null
         }?.takeIf(String::isNotBlank)
         val available = usable && !context.writing && !context.loading
+        // Retained/failed evidence is viewable but never sufficient for a vehicle write.
+        val writableEvidence = snapshot.writeReady &&
+            (spec.bodyKind != "chargePower" || snapshot.powersFreshness == VehicleSettingsFreshness.Live)
         val canEdit = when {
-            spec.bodyKind == "tire_band" -> available && !context.demo && !context.shared
-            spec.bodyKind == "ck_mode" -> !context.loading && !context.writing
+            spec.bodyKind == "tire_band" -> available && writableEvidence && !context.demo && !context.shared
+            spec.bodyKind == "ck_mode" -> writableEvidence && !context.loading && !context.writing
             spec.bodyKind in setOf("share", "nfc") -> false
             spec.noState || spec.bodyKind == "button_test" || spec.bodyKind.startsWith("speed:") ->
-                available && CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState)
+                available && writableEvidence && CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState)
             spec.noWrite -> false
-            spec.control == VehicleControl.Switch -> available && raw in listOf("0", "1")
+            spec.control == VehicleControl.Switch -> available && writableEvidence && raw in listOf("0", "1")
             spec.control in setOf(VehicleControl.Choice, VehicleControl.Palette) ->
-                available && CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState)
-            spec.control == VehicleControl.Slider -> available && if (spec.bodyKind == "chargePower")
+                available && writableEvidence && CouiVehicleSettingPolicy.canEditValue(raw, spec.bodyKind, spec.noState)
+            spec.control == VehicleControl.Slider -> available && writableEvidence && if (spec.bodyKind == "chargePower")
                 spec.options.any { it.first == raw } else raw.toFloatOrNull()?.let { it in spec.range } == true
             else -> false
         }

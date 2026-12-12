@@ -31,6 +31,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import kotlin.time.Clock
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jetbrains.compose.resources.stringResource
 
 /** Use the selected local range readout only for its captured account, owner, VIN and epochs. */
@@ -81,24 +83,28 @@ internal fun HomePage(
     val historyHost = LocalHistoryHostPort.current
     val parkingIdentity = state.historyIdentity()
     val homeWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val currentHomeWindowFocused = rememberUpdatedState(homeWindowFocused)
     val latestHomeState = rememberUpdatedState(state)
     var heroRangeReadout by remember(parkingIdentity) { mutableStateOf<BatteryRangeReadout?>(null) }
-    LaunchedEffect(repository, historyHost, parkingIdentity, state.updatedAt, homeWindowFocused, primaryMetric, readOnlyPreview) {
-        val capture = parkingIdentity ?: return@LaunchedEffect
-        if (primaryMetric != "range" || readOnlyPreview || !homeWindowFocused || historyHost == null ||
-            !repository.featureIdentityCurrent(capture)) return@LaunchedEffect
-        val updatedAt = state.updatedAt
-        try {
-            val read = historyHost.batteryRange(capture)
-            currentCoroutineContext().ensureActive()
-            val current = repository.state.value
-            if (repository.featureIdentityCurrent(capture) && current.historyIdentity() == capture &&
-                current.updatedAt == updatedAt && latestHomeState.value.historyIdentity() == capture &&
-                latestHomeState.value.updatedAt == updatedAt) {
-                heroRangeReadout = read?.takeIf { it.identity == capture }
-            }
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* Missing or insufficient local range remains unknown. */ }
+    // Window focus gates the read, but does not define the retained range snapshot's identity.
+    LaunchedEffect(repository, historyHost, parkingIdentity, state.updatedAt, primaryMetric, readOnlyPreview) {
+        snapshotFlow { currentHomeWindowFocused.value }.distinctUntilChanged().collectLatest { focused ->
+            val capture = parkingIdentity ?: return@collectLatest
+            if (primaryMetric != "range" || readOnlyPreview || !focused || historyHost == null ||
+                !repository.featureIdentityCurrent(capture)) return@collectLatest
+            val updatedAt = state.updatedAt
+            try {
+                val read = historyHost.batteryRange(capture)
+                currentCoroutineContext().ensureActive()
+                val current = repository.state.value
+                if (repository.featureIdentityCurrent(capture) && current.historyIdentity() == capture &&
+                    current.updatedAt == updatedAt && latestHomeState.value.historyIdentity() == capture &&
+                    latestHomeState.value.updatedAt == updatedAt) {
+                    heroRangeReadout = read?.takeIf { it.identity == capture }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Missing or insufficient local range remains unknown. */ }
+        }
     }
     val parkingSession = parkingSessionPolicy(
         mapVisible = !readOnlyPreview && state.mapVisible,

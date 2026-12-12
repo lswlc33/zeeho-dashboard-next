@@ -21,6 +21,8 @@ import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import org.jetbrains.compose.resources.stringResource
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** The Android root pager and sibling floating navigation, shared by both hosts. */
 @Composable
@@ -55,23 +57,28 @@ internal fun DashboardPage(
         !state.busy && !state.vehicleListRefreshing && !initialTask.busy && !task.busy && pendingControl == null &&
         tab == 0 && !pagerState.isScrollInProgress && settingsState.model.isNotBlank()
     val currentPrefetchReady by rememberUpdatedState(prefetchReady)
-    LaunchedEffect(settingsPort, platformSettings, settingsState.identity, settingsState.model, prefetchReady) {
-        if (!prefetchReady) return@LaunchedEffect
-        kotlinx.coroutines.delay(450)
-        try {
-            settingsPort.read(settingsState.identity)
-            if (currentPrefetchReady && !settingsPort.cachedPlatformReadback(settingsState.identity).localPreferencesSupported) {
-                val identity = settingsState.identity
-                val model = settingsState.model
-                val native = platformSettings?.open(identity, model) { currentPrefetchReady && settingsPort.state.value.identity == identity }
-                try {
-                    native?.refresh()
-                    native?.state?.value?.let(settingsPort::cachePlatformReadback)
-                } finally { native?.close() }
+    // Focus gates work, but is not part of the request identity. A focus bounce therefore
+    // cannot create a second read for the same vehicle/settings frame.
+    LaunchedEffect(settingsPort, platformSettings, settingsState.identity, settingsState.model, tab) {
+        snapshotFlow { currentPrefetchReady }.distinctUntilChanged().collectLatest { ready ->
+            if (!ready) return@collectLatest
+            kotlinx.coroutines.delay(450)
+            if (!currentPrefetchReady) return@collectLatest
+            try {
+                settingsPort.read(settingsState.identity)
+                if (currentPrefetchReady && !settingsPort.cachedPlatformReadback(settingsState.identity).localPreferencesSupported) {
+                    val identity = settingsState.identity
+                    val model = settingsState.model
+                    val native = platformSettings?.open(identity, model) { currentPrefetchReady && settingsPort.state.value.identity == identity }
+                    try {
+                        native?.refresh()
+                        native?.state?.value?.let(settingsPort::cachePlatformReadback)
+                    } finally { native?.close() }
+                }
             }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Page entry can retry; prefetch never changes the current screen. */ }
         }
-        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-        catch (_: Exception) { /* Page entry can retry; prefetch never changes the current screen. */ }
     }
 
     fun open(path: String) = onOpen(parseCouiRoute(path))

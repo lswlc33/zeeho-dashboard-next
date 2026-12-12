@@ -23,6 +23,8 @@ internal class CouiCustomDriveModeService(
         val modes: List<CouiCustomDriveModePolicy.DrivingModeItem>,
         val modeSpeeds: Map<CouiCustomDriveModePolicy.DrivingModeCode, Int?>,
         val modesReplyOk: Boolean,
+        val infoReplyOk: Boolean,
+        val itemsReplyOk: Boolean,
         val error: String? = null,
     )
 
@@ -47,6 +49,13 @@ internal class CouiCustomDriveModeService(
         return now == captured
     }
 
+    /** Only this request's successful, non-auth and non-retained/stale envelope is live evidence. */
+    private fun live(reply: CouiReply): Boolean {
+        if (!reply.ok || reply.auth || reply.code.equals("STALE", true) || reply.code.equals("RETAINED", true)) return false
+        val payload = reply.data as? JSONObject ?: return true
+        return !payload.optBoolean("retained", false) && !payload.optBoolean("stale", false)
+    }
+
     suspend fun load(): Snapshot? = coroutineScope {
         val captured = captureIdentity() ?: return@coroutineScope null
         val state = repository.state.value
@@ -62,20 +71,26 @@ internal class CouiCustomDriveModeService(
 
         if (!sameIdentity(captured)) return@coroutineScope null
 
-        val cached = repository.state.value.responses
-        val itemsData = itemsReply.data.takeIf { itemsReply.ok } ?: cached["vehicle_set_items"]?.data
-        val infoData = (infoReply.data.takeIf { infoReply.ok } ?: cached["vehicle_set_info"]?.data) as? JSONObject
+        // Every capability input must come from this request. Cached responses can be
+        // retained for display elsewhere, but must never make this write-capable page Ready.
+        val itemsLive = live(itemsReply) && itemsReply.data is org.json.JSONArray
+        val infoLive = live(infoReply) && infoReply.data is JSONObject
+        val modesLive = live(modesReply)
+        val itemsData = itemsReply.data.takeIf { itemsLive }
+        val infoData = infoReply.data.takeIf { infoLive } as? JSONObject
 
         val capabilities = CouiCustomDriveModePolicy.parseCapabilities(itemsData)
-        val parsedModes = if (modesReply.ok) {
+        val parsedModes = if (modesLive) {
             CouiCustomDriveModePolicy.parseModes(modesReply.data, capabilities.customSpeedRange)
         } else {
             emptyList()
         }
         val modeSpeeds = CouiCustomDriveModePolicy.parseModeSpeeds(infoData)
         val error = when {
-            !modesReply.ok && capabilities.supportsDrivingModeSetting -> modesReply.message.ifBlank { "获取驾驶模式失败" }
-            !infoReply.ok && !itemsReply.ok -> infoReply.message.ifBlank { itemsReply.message }
+            !modesLive && capabilities.supportsDrivingModeSetting -> modesReply.message.ifBlank { "获取驾驶模式失败" }
+            !infoLive -> infoReply.message.ifBlank { "车辆设置读取失败" }
+            !itemsLive -> itemsReply.message.ifBlank { "车辆能力读取失败" }
+            parsedModes.isEmpty() -> "未读取到驾驶模式"
             else -> null
         }
 
@@ -87,7 +102,9 @@ internal class CouiCustomDriveModeService(
             capabilities = capabilities,
             modes = parsedModes,
             modeSpeeds = modeSpeeds,
-            modesReplyOk = modesReply.ok,
+            modesReplyOk = modesLive && parsedModes.isNotEmpty(),
+            infoReplyOk = infoLive,
+            itemsReplyOk = itemsLive,
             error = error,
         )
     }

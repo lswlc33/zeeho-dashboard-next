@@ -52,6 +52,8 @@ public data class VehicleSettingsPlatformSnapshot(
     val identity: VehicleSettingsIdentity = VehicleSettingsIdentity(),
     val local: Map<String, String> = emptyMap(),
     val localPreferencesSupported: Boolean = false,
+    /** Local read may retain the last value for display, but it is not writable until a fresh read succeeds. */
+    val localReadFailed: Boolean = false,
     val seatEditable: Boolean = false,
     val tires: VehicleSettingsTireDraft? = null,
     val tireLoading: Boolean = false,

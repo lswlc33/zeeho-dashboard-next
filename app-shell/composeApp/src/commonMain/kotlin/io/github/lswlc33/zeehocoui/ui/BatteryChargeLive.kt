@@ -11,6 +11,8 @@ import io.github.lswlc33.zeehocoui.ui.home.HomeChargingModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
 
@@ -33,23 +35,27 @@ internal fun rememberBatteryHealthAnalysis(repository: AppRepository?, state: Ap
     val identity = state.historyIdentity()
     val host = LocalHistoryHostPort.current
     val focused = LocalWindowInfo.current.isWindowFocused
+    val currentFocus = rememberUpdatedState(focused)
     val latestState = rememberUpdatedState(state)
     var snapshot by remember(repository, host, identity) { mutableStateOf<BatteryMeasuredSnapshot?>(null) }
-    LaunchedEffect(repository, host, identity, state.updatedAt, focused) {
-        val capture = identity ?: return@LaunchedEffect
-        val activeRepository = repository ?: return@LaunchedEffect
-        if (!focused || host == null || !activeRepository.featureIdentityCurrent(capture)) return@LaunchedEffect
-        val updatedAt = state.updatedAt
-        val current = {
-            activeRepository.featureIdentityCurrent(capture) && latestState.value.historyIdentity() == capture &&
-                latestState.value.updatedAt == updatedAt
+    // Focus gates request start, while identity/time own the retained analysis snapshot.
+    LaunchedEffect(repository, host, identity, state.updatedAt) {
+        snapshotFlow { currentFocus.value }.distinctUntilChanged().collectLatest { active ->
+            val capture = identity ?: return@collectLatest
+            val activeRepository = repository ?: return@collectLatest
+            if (!active || host == null || !activeRepository.featureIdentityCurrent(capture)) return@collectLatest
+            val updatedAt = state.updatedAt
+            val current = {
+                activeRepository.featureIdentityCurrent(capture) && latestState.value.historyIdentity() == capture &&
+                    latestState.value.updatedAt == updatedAt
+            }
+            try {
+                val read = host.read(HistoryReadRequest(capture, includeAnalysis = true))
+                currentCoroutineContext().ensureActive()
+                if (current()) snapshot = batteryMeasuredSnapshot(snapshot, capture, updatedAt, read)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Preserve the last successful reading for this identity and its original time. */ }
         }
-        try {
-            val read = host.read(HistoryReadRequest(capture, includeAnalysis = true))
-            currentCoroutineContext().ensureActive()
-            if (current()) snapshot = batteryMeasuredSnapshot(snapshot, capture, updatedAt, read)
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* Preserve the last successful reading for this identity and its original time. */ }
     }
     return snapshot?.takeIf { it.identity == identity }?.readout?.analysis ?: BatteryAnalysis()
 }
@@ -60,23 +66,27 @@ internal fun rememberBatteryChargeHomeModel(repository: AppRepository, state: Ap
     val identity = state.historyIdentity()
     val host = LocalHistoryHostPort.current
     val focused = LocalWindowInfo.current.isWindowFocused
+    val currentFocus = rememberUpdatedState(focused)
     val latestState = rememberUpdatedState(state)
     var detail by remember(repository, host, identity) { mutableStateOf<HistoryHostReadout?>(null) }
-    LaunchedEffect(repository, host, identity, state.updatedAt, focused) {
-        val capture = identity ?: return@LaunchedEffect
-        if (!focused || host == null || !repository.featureIdentityCurrent(capture)) return@LaunchedEffect
-        val updatedAt = state.updatedAt
-        val current = {
-            repository.featureIdentityCurrent(capture) && latestState.value.historyIdentity() == capture &&
-                latestState.value.updatedAt == updatedAt
+    // Focus gates request start, while identity/time own the retained charge snapshot.
+    LaunchedEffect(repository, host, identity, state.updatedAt) {
+        snapshotFlow { currentFocus.value }.distinctUntilChanged().collectLatest { active ->
+            val capture = identity ?: return@collectLatest
+            if (!active || host == null || !repository.featureIdentityCurrent(capture)) return@collectLatest
+            val updatedAt = state.updatedAt
+            val current = {
+                repository.featureIdentityCurrent(capture) && latestState.value.historyIdentity() == capture &&
+                    latestState.value.updatedAt == updatedAt
+            }
+            try {
+                // Reuse the local ledger's ETA and the configured battery display scale, never request cloud data here.
+                val read = host.read(HistoryReadRequest(capture, includeAnalysis = true))
+                currentCoroutineContext().ensureActive()
+                if (current() && read != null && read.identity == capture && !read.error) detail = read
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* A temporary read failure must not erase the visible same-identity snapshot. */ }
         }
-        try {
-            // Reuse the local ledger's ETA and the configured battery display scale, never request cloud data here.
-            val read = host.read(HistoryReadRequest(capture, includeAnalysis = true))
-            currentCoroutineContext().ensureActive()
-            if (current() && read != null && read.identity == capture && !read.error) detail = read
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* A temporary read failure must not erase the visible same-identity snapshot. */ }
     }
     val home = state.responses["vehicle_home"]?.takeIf { it.ok }?.obj()
     val battery = state.responses["battery_info"]?.takeIf { it.ok }?.obj()

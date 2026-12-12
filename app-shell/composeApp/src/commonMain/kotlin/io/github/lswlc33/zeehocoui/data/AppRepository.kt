@@ -139,6 +139,7 @@ public class AppRepository(
         val s=state.value
         return s.accountEpoch==f.accountEpoch && (!vehicle || s.vehicleEpoch==f.vehicleEpoch) && s.account==f.account &&
             (!vehicle || (s.vehicle?.vin==f.vehicle?.vin && s.vehicle?.ownerAccountId==f.vehicle?.ownerAccountId &&
+                s.vehicle?.retained==f.vehicle?.retained && s.vehicle?.stale==f.vehicle?.stale &&
                 s.accounts.firstOrNull { it.id==f.owner?.id }==f.owner))
     }
     private fun requireCurrent(f: Frame, vehicle: Boolean = true) { if (!currentLocked(f,vehicle)) fail("STALE_RESULT") }
@@ -224,6 +225,7 @@ public class AppRepository(
         if (f.account == null) fail("NO_ACCOUNT")
         if (endpoint.vehicle) {
             if (f.vehicle == null) fail("NO_VEHICLE")
+            if (f.vehicle.retained || f.vehicle.stale) fail("VEHICLE_VERIFICATION_REQUIRED")
             if (f.owner == null) fail("VEHICLE_OWNER_MISSING")
             if (write && (state.value.vehicleListRefreshing || f.owner.id !in verifiedRoutes)) fail("VEHICLE_VERIFICATION_REQUIRED")
         }
@@ -425,8 +427,11 @@ public class AppRepository(
         vehicleListRefreshing=false,error="",failedAccountIds=emptySet())
     private fun clearAccountWork() { clearFeatureWrites(); verifiedRoutes.clear(); settingsRouteState.value=emptySet(); imports.clear(); controls.clear(); refreshSequence++ }
     private fun choose(s: AppState): AppState {
-        if (s.vehicle != null) return s
-        val next=s.vehicles.firstOrNull { it.ownerAccountId==s.currentAccountId } ?: s.vehicles.firstOrNull()
+        // Selection is always scoped to the active account. A failed/empty account list
+        // must clear the selection instead of borrowing another owner's VIN.
+        val current=s.vehicle
+        if (current != null && current.ownerAccountId == s.currentAccountId && !current.retained && !current.stale) return s
+        val next=s.vehicles.firstOrNull { it.ownerAccountId==s.currentAccountId && !it.retained && !it.stale }
         return s.copy(selectedVin=next?.vin.orEmpty(),selectedVehicleAccountId=next?.ownerAccountId.orEmpty())
     }
 
@@ -436,7 +441,7 @@ public class AppRepository(
             val old=state.value
             if (old.accounts.none { it.id==id }) fail("ACCOUNT_NOT_FOUND")
             if (old.currentAccountId==id) return@withLock
-            val target=old.vehicles.firstOrNull { it.ownerAccountId==id }
+            val target=old.vehicles.firstOrNull { it.ownerAccountId==id && !it.retained && !it.stale }
             val next=advanced(old.copy(currentAccountId=id,selectedVin=target?.vin.orEmpty(),selectedVehicleAccountId=target?.ownerAccountId.orEmpty()))
             commitLocked(next); clearAccountWork()
         }
@@ -446,7 +451,7 @@ public class AppRepository(
         ensureLoaded()
         mutex.withLock {
             val s=state.value
-            if (s.vehicles.none { it.ownerAccountId==ownerId && it.vin==vin }) fail("VEHICLE_NOT_FOUND")
+            if (s.vehicles.none { it.ownerAccountId==ownerId && it.vin==vin && !it.retained && !it.stale }) fail("VEHICLE_NOT_FOUND")
             if (s.selectedVin==vin && s.selectedVehicleAccountId==ownerId) return@withLock
             commitLocked(s.copy(selectedVin=vin,selectedVehicleAccountId=ownerId,vehicleEpoch=s.vehicleEpoch+1,
                 responses=emptyMap(),status=null,control=null,busy=false,error="",vehicleListRefreshing=false))
@@ -590,12 +595,19 @@ public class AppRepository(
                         val failed=mutableSetOf<String>()
                         val verifiedAccountIds=mutableSetOf<String>()
                         for ((account,reply) in replies) {
-                            if (reply.ok && reply.data is JsonArray) {
-                                val parsed=parseVehicles(reply.data,account.id)
+                            if (reply.ok && reply.data is JsonArray && !reply.auth) {
+                                val parsed=parseVehicles(reply.data,account.id).map { it.copy(retained=false, stale=false) }
                                 vehicles=vehicles.filterNot { it.ownerAccountId==account.id }+parsed
                                 verifiedRoutes+=account.id
                                 verifiedAccountIds+=account.id
-                            } else { failed+=account.id; verifiedRoutes-=account.id }
+                            } else {
+                                failed+=account.id; verifiedRoutes-=account.id
+                                // Keep membership for read-only display, but mark it stale so choose
+                                // and every vehicle write path cannot treat it as current.
+                                vehicles=vehicles.map {
+                                    if (it.ownerAccountId==account.id) it.copy(retained=true, stale=true) else it
+                                }
+                            }
                         }
                         val s=state.value
                         var next=choose(s.copy(vehicles=vehicles,failedAccountIds=failed,vehicleListRefreshing=false,
@@ -629,13 +641,16 @@ public class AppRepository(
                             ?: platform.nowMillis()
                         val accepted=details.mapNotNull { (key,reply) ->
                             val usable=reply.ok && !reply.auth && (key!="vehicle_home" || reply.data is JsonObject)
-                            if (usable) key to reply
-                            else key to (s.responses[key]?.takeIf { it.ok && !it.auth } ?: reply)
+                            if (usable) key to reply.copy(retained=false, stale=false)
+                            else {
+                                val previous=s.responses[key]?.takeIf { it.ok && !it.auth }
+                                key to (previous?.copy(retained=true, stale=true) ?: reply.copy(retained=true, stale=true))
+                            }
                         }.toMap()
                         val responses=s.responses+accepted
                         val home=freshHome ?: responses["vehicle_home"]?.takeIf { it.ok && !it.auth }?.obj()
                         val battery=freshBattery ?: responses["battery_info"]?.takeIf { it.ok && !it.auth }?.obj()
-                        val status=if (home==null && battery==null) s.status else status(home,battery,at)
+                        val status=if (home==null && battery==null) s.status?.copy(stale=true) else status(home,battery,at).copy(stale=false)
                         val history=appendHistory(s,nextFrame,freshHome,freshBattery,homeAt,batteryAt)
                         val readFailure=details.values.firstOrNull { !it.ok }
                         val malformedHome=details["vehicle_home"]?.let { it.ok && !it.auth && it.data !is JsonObject } == true
@@ -1315,7 +1330,7 @@ public class AppRepository(
             val row=element as? JsonObject ?: fail("VEHICLE_FIELDS")
             val vin=row.text("vinNo").trim()
             if (!AppSnapshotCodec.validVin(vin)) fail("VEHICLE_FIELDS")
-            if (!seen.add(vin)) null else AppVehicle(vin,row.text("vehicleName"),owner,row)
+            if (!seen.add(vin)) null else AppVehicle(vin,row.text("vehicleName"),owner,row,retained=false,stale=false)
         }
     }
     // Match the production Android dashboard fields; never derive capacity or fill missing readings.

@@ -6,6 +6,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import io.github.lswlc33.zeehocoui.platform.LocalProfileHostPort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import io.github.lswlc33.zeehocoui.data.AppState
 import io.github.lswlc33.zeehocoui.data.profileSocialReplyIsUsable
 import io.github.lswlc33.zeehocoui.resources.*
@@ -71,43 +73,49 @@ public fun SharedProfileHost(
     var socialRequestAuthRequired by remember(repository, identity, socialKind) { mutableStateOf(false) }
     var socialSheetActive by remember(identity, socialKind) { mutableStateOf(true) }
     val currentFocus = rememberUpdatedState(focused)
-    LaunchedEffect(repository, identity, month, focused, profileRefreshGeneration) {
-        if (!focused || preview != null || account == null || repository?.featureIdentityCurrent(identity) != true) return@LaunchedEffect
-        profileRefreshing = true
-        try { repository.refreshProfile(month) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* Individual unavailable readings stay unknown and can be retried. */ }
-        finally { if (currentFocus.value) profileRefreshing = false }
+    // Focus gates request start, while identity/month/generation own retained profile data.
+    LaunchedEffect(repository, identity, month, profileRefreshGeneration) {
+        snapshotFlow { currentFocus.value }.distinctUntilChanged().collectLatest { activeFocus ->
+            if (!activeFocus || preview != null || account == null || repository?.featureIdentityCurrent(identity) != true) return@collectLatest
+            profileRefreshing = true
+            try { repository.refreshProfile(month) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Individual unavailable readings stay unknown and can be retried. */ }
+            finally { profileRefreshing = false }
+        }
     }
-    LaunchedEffect(repository, identity, socialKind, socialRequestGeneration, focused, socialSheetActive) {
-        val kind = socialKind ?: return@LaunchedEffect
-        if (!focused || !socialSheetActive || kind !in setOf("posts", "fans", "follows") || preview != null || account == null) return@LaunchedEffect
-        val activeRepository = repository ?: return@LaunchedEffect
-        if (!profileSocialRequestAllowed(focused, socialSheetActive, activeRepository.featureIdentityCurrent(identity))) return@LaunchedEffect
-        val generation = socialRequestGeneration
-        val request = socialPageRequest
-        socialRequestLoading = true
-        try {
-            val reply = activeRepository.refreshProfileSocial(kind, request.page, request.cursor)
-            if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
-                val succeeded = profileSocialReplyIsUsable(kind, reply, account.userid)
-                socialRequestFailed = !succeeded
-                socialRequestFailedPage = if (succeeded) null else request.page
-                socialRequestFailedCursor = if (succeeded) "" else request.cursor
-                socialRequestAuthRequired = reply.auth
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
-                socialRequestFailed = true
-                socialRequestFailedPage = request.page
-                socialRequestFailedCursor = request.cursor
-                socialRequestAuthRequired = false
-            }
-        } finally {
-            if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity) && currentFocus.value) {
-                socialRequestLoading = false
+    // Focus gates request start, while identity/sheet/generation own social request state.
+    LaunchedEffect(repository, identity, socialKind, socialRequestGeneration, socialSheetActive) {
+        snapshotFlow { currentFocus.value }.distinctUntilChanged().collectLatest { activeFocus ->
+            val kind = socialKind ?: return@collectLatest
+            if (!activeFocus || !socialSheetActive || kind !in setOf("posts", "fans", "follows") || preview != null || account == null) return@collectLatest
+            val activeRepository = repository ?: return@collectLatest
+            if (!profileSocialRequestAllowed(activeFocus, socialSheetActive, activeRepository.featureIdentityCurrent(identity))) return@collectLatest
+            val generation = socialRequestGeneration
+            val request = socialPageRequest
+            socialRequestLoading = true
+            try {
+                val reply = activeRepository.refreshProfileSocial(kind, request.page, request.cursor)
+                if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
+                    val succeeded = profileSocialReplyIsUsable(kind, reply, account.userid)
+                    socialRequestFailed = !succeeded
+                    socialRequestFailedPage = if (succeeded) null else request.page
+                    socialRequestFailedCursor = if (succeeded) "" else request.cursor
+                    socialRequestAuthRequired = reply.auth
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
+                    socialRequestFailed = true
+                    socialRequestFailedPage = request.page
+                    socialRequestFailedCursor = request.cursor
+                    socialRequestAuthRequired = false
+                }
+            } finally {
+                if (generation == socialRequestGeneration && activeRepository.featureIdentityCurrent(identity)) {
+                    socialRequestLoading = false
+                }
             }
         }
     }

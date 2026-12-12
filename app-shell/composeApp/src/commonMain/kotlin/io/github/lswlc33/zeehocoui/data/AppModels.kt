@@ -44,6 +44,9 @@ public data class AppAccount(
 public data class AppVehicle(
     val vin: String, val name: String, val ownerAccountId: String,
     val raw: JsonObject = JsonObject(emptyMap()),
+    /** Membership retained after a failed list read; it is display-only until reverified. */
+    val retained: Boolean = false,
+    val stale: Boolean = false,
 ) {
     val shared: Boolean get() = raw.text("sharedFlag") in setOf("1", "true") || raw.text("shared") == "true"
     override fun toString(): String = "AppVehicle(redacted)"
@@ -53,7 +56,10 @@ public data class AppReply(
     val ok: Boolean = false, val code: String = "", val message: String = "",
     val data: JsonElement? = null, val http: Int = 0, val auth: Boolean = false,
     val requestAt: Long = 0, val receivedAt: Long = 0,
+    /** A retained response is display-only and must never authorize a write. */
+    val retained: Boolean = false, val stale: Boolean = false,
 ) {
+    public val live: Boolean get() = ok && !auth && !retained && !stale
     public fun obj(): JsonObject = data as? JsonObject ?: JsonObject(emptyMap())
     public fun array(): JsonArray = data as? JsonArray ?: JsonArray(emptyList())
     override fun toString(): String = "AppReply(ok=$ok,http=$http,auth=$auth,data=redacted)"
@@ -64,6 +70,8 @@ public data class AppVehicleStatus(
     val observedAt: Long, val soc: Double? = null, val voltage: Double? = null,
     val temperatureC: Double? = null, val mileageKm: Double? = null,
     val raw: JsonObject = JsonObject(emptyMap()),
+    /** True when the reading is retained after a failed detail refresh. */
+    val stale: Boolean = false,
 ) { override fun toString(): String = "AppVehicleStatus(redacted)" }
 
 /** Partitioned by BOTH active account and vehicle membership owner; samples are local observations. */
@@ -103,8 +111,10 @@ public data class AppState(
     public fun obj(id: String): JsonObject = responses[id]?.obj() ?: JsonObject(emptyMap())
     public fun vehiclePickerVehicles(aggregate: Boolean): List<AppVehicle> {
         val candidates = if (aggregate) vehicles else vehicles.filter { it.ownerAccountId == currentAccountId }
-        val ordered = candidates.sortedBy { if (it.shared) 1 else 0 }
-        return if (aggregate) ordered.distinctBy { it.vin } else ordered
+        val ordered = candidates.sortedWith(compareBy<AppVehicle> { if (it.shared) 1 else 0 }
+            .thenBy { it.ownerAccountId }.thenBy { it.vin })
+        // Aggregation hides only duplicate memberships; the owner remains part of identity.
+        return ordered.distinctBy { it.ownerAccountId to it.vin }
     }
     override fun toString(): String = "AppState(busy=$busy,redacted)"
 }

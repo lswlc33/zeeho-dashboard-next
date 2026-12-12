@@ -21,6 +21,7 @@ public object AppSnapshotCodec {
             } }))
             put("vehicleMemberships",JsonArray(state.vehicles.map { v -> buildJsonObject {
                 put("ownerAccountId",v.ownerAccountId)
+                put("retained",v.retained); put("stale",v.stale)
                 put("vehicle",JsonObject(v.raw + mapOf("vinNo" to JsonPrimitive(v.vin),"vehicleName" to JsonPrimitive(v.name))))
             } }))
             put("history",JsonArray(state.history.map { h -> buildJsonObject {
@@ -60,7 +61,9 @@ public object AppSnapshotCodec {
             val raw=row["vehicle"] as? JsonObject ?: fail("SNAPSHOT_FIELDS")
             val vin=raw.string("vinNo")
             if (owner !in ids || !validVin(vin) || !membershipIds.add(owner to vin)) fail("ACCOUNT_VEHICLE")
-            AppVehicle(vin,raw.optionalString("vehicleName"),owner,raw)
+            val retained=row.optionalBoolean("retained")
+            val stale=row.optionalBoolean("stale")
+            AppVehicle(vin,raw.optionalString("vehicleName"),owner,raw,retained,stale)
         }
         val vin=root.optionalString("selectedVin"); val owner=root.optionalString("selectedVehicleAccountId")
         if ((vin.isEmpty() != owner.isEmpty()) || (vin.isNotEmpty() && (owner to vin) !in membershipIds)) fail("ACCOUNT_SELECTION")
@@ -83,6 +86,7 @@ public object AppSnapshotCodec {
 
     private fun JsonObject.optionalString(key: String): String = if (key in this) string(key) else ""
     private fun JsonObject.optionalArray(key: String): JsonArray = if (key in this) this[key] as? JsonArray ?: fail("SNAPSHOT_FIELDS") else JsonArray(emptyList())
+    private fun JsonObject.optionalBoolean(key: String): Boolean = if (key in this) (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: fail("SNAPSHOT_FIELDS") else false
     private fun JsonObject.optionalNumber(key: String): Double? = this[key]?.takeUnless { it is JsonNull }?.let {
         val p=it as? JsonPrimitive ?: fail("HISTORY_FIELDS")
         if (p.isString) fail("HISTORY_FIELDS")

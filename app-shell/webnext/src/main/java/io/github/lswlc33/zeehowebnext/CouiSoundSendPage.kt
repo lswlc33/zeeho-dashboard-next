@@ -204,13 +204,30 @@ fun CouiSoundSendPage(
         }
     }
     DisposableEffect(identity, lifecycle) {
-        val observer = LifecycleEventObserver { _, _ ->
-            val active = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            foreground.set(active); resumed = active
-            if (!active) stop() else environmentRevision++
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    foreground.set(true)
+                    resumed = true
+                    environmentRevision++
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    // Hardware sessions and pending writes must stop while backgrounded,
+                    // but an activity-result/system dialog must not discard prepared audio.
+                    foreground.set(false)
+                    resumed = false
+                    stop(clearPrepared = false)
+                }
+                Lifecycle.Event.ON_DESTROY -> {
+                    foreground.set(false)
+                    resumed = false
+                    stop(clearPrepared = true)
+                }
+                else -> Unit
+            }
         }
         lifecycle.addObserver(observer)
-        onDispose { foreground.set(false); lifecycle.removeObserver(observer); stop() }
+        onDispose { foreground.set(false); lifecycle.removeObserver(observer); stop(clearPrepared = true) }
     }
     LaunchedEffect(identity, resumed) {
         while (resumed) { delay(1000); environmentRevision++ }

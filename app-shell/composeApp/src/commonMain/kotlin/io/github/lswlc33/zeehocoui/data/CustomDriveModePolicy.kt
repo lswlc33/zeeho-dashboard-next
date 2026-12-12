@@ -66,18 +66,22 @@ public object CustomDriveModePolicy {
         public val param: CustomDriveModeParam?,
     )
 
+    public enum class CapabilityState { True, False, Unknown }
+
     public data class Capabilities(
         public val hasItemsEvidence: Boolean = false,
         public val supportsDrivingModeSetting: Boolean = false,
         public val supportsCustomDrivingMode: Boolean = false,
         public val supportsCustomizeMaxSpeed: Boolean = false,
         public val supportedModes: Set<DrivingModeCode> = emptySet(),
-        public val customFeatures: Set<String> = DEFAULT_CUSTOM_FEATURES,
+        public val customFeatures: Set<String> = emptySet(),
         public val customSpeedRange: SpeedRange = DEFAULT_CUSTOM_SPEED_RANGE,
-        public val modeSpeedRanges: Map<DrivingModeCode, SpeedRange> = DEFAULT_MODE_SPEED_RANGES,
+        public val modeSpeedRanges: Map<DrivingModeCode, SpeedRange> = emptyMap(),
+        public val customFeatureEvidence: Boolean = false,
+        public val customSpeedRangeEvidence: Boolean = false,
     ) {
-        public fun supportsCustomFeature(code: String): Boolean =
-            customFeatures.isEmpty() || code in customFeatures
+        public fun supportsCustomFeature(code: String): Boolean = customFeatureEvidence && code in customFeatures
+        public fun hasSpeedRange(mode: DrivingModeCode): Boolean = mode in modeSpeedRanges
     }
 
     public enum class ToggleDecision { ALLOWED, ASSIST_LOCKED, MIN_ONE_REQUIRED, MAX_FIVE_REACHED }
@@ -184,22 +188,39 @@ public object CustomDriveModePolicy {
             else -> null
         } ?: return Capabilities(hasItemsEvidence = false)
 
-        val byCode = LinkedHashMap<String, JsonObject>()
+        val byCode = LinkedHashMap<String, List<JsonObject>>()
         for (el in array) {
             val row = el as? JsonObject ?: continue
-            val code = row.str("functionCode").trim()
-            if (code.isNotEmpty()) byCode[code] = row
+            val code = row.str("functionCode").trim().uppercase()
+            if (code.isNotEmpty()) byCode[code] = byCode[code].orEmpty() + row
         }
 
-        fun supported(code: String): Boolean {
-            val row = byCode[code] ?: return false
-            val sup = row["isSupport"] as? JsonPrimitive
-            val supSet = row["isSupportSetting"]
-            val okSup = sup != null && (sup.content.equals("true", true) || sup.intOrNull == 1)
-            val okSet = supSet == null || supSet is JsonNull ||
-                (supSet is JsonPrimitive && (supSet.content.equals("true", true) || supSet.intOrNull == 1))
-            return okSup && okSet
+        fun state(value: JsonElement?): CapabilityState = when (value) {
+            is JsonPrimitive -> when {
+                value.booleanOrNull != null -> if (value.boolean) CapabilityState.True else CapabilityState.False
+                value.isString -> when (value.content.trim().lowercase()) {
+                    "true", "1" -> CapabilityState.True
+                    "false", "0" -> CapabilityState.False
+                    else -> CapabilityState.Unknown
+                }
+                value.intOrNull == 1 -> CapabilityState.True
+                value.intOrNull == 0 -> CapabilityState.False
+                else -> CapabilityState.Unknown
+            }
+            else -> CapabilityState.Unknown
         }
+        fun merged(rows: List<JsonObject>, key: String): CapabilityState {
+            val states = rows.map { state(it[key]) }
+            return when {
+                CapabilityState.False in states -> CapabilityState.False
+                CapabilityState.True in states -> CapabilityState.True
+                else -> CapabilityState.Unknown
+            }
+        }
+        fun supported(code: String): Boolean = byCode[code]?.let { rows ->
+            merged(rows, "isSupport") == CapabilityState.True &&
+                merged(rows, "isSupportSetting") == CapabilityState.True
+        } == true
 
         val supportsDrivingModeSetting = supported("DRIVING_MODE_SETTING")
         val supportsCustomDrivingMode = supported("CUSTOM_DRIVING_MODE")
@@ -215,9 +236,11 @@ public object CustomDriveModePolicy {
             modes += DrivingModeCode.CUSTOM_M2
         }
 
-        val customFeatures = LinkedHashSet<String>()
         var customSpeedRange = DEFAULT_CUSTOM_SPEED_RANGE
-        (byCode["CUSTOM_DRIVING_MODE"]?.get("functionConfig") as? JsonArray)?.forEach { el ->
+        var customSpeedRangeEvidence = false
+        val customFeatures = LinkedHashSet<String>()
+        val customConfig = byCode["CUSTOM_DRIVING_MODE"]?.firstNotNullOfOrNull { it["functionConfig"] as? JsonArray }
+        customConfig?.forEach { el ->
             val item = el as? JsonObject ?: return@forEach
             val fc = item.str("functionCode").trim()
             if (fc.isNotEmpty()) customFeatures += fc
@@ -227,12 +250,13 @@ public object CustomDriveModePolicy {
                 val max = cfg?.str("maxSpeed")?.toIntOrNull()
                 if (min != null && max != null && min in 5..max && max <= 200) {
                     customSpeedRange = SpeedRange(min, max)
+                    customSpeedRangeEvidence = true
                 }
             }
         }
 
-        val modeSpeedRanges = LinkedHashMap(DEFAULT_MODE_SPEED_RANGES)
-        val speedNode = byCode["CUSTOMIZE_MAX_SPEED"] ?: byCode["CUSTOMIZE_MAXIMUM_SPEED"]
+        val modeSpeedRanges = LinkedHashMap<DrivingModeCode, SpeedRange>()
+        val speedNode = byCode["CUSTOMIZE_MAX_SPEED"]?.firstOrNull() ?: byCode["CUSTOMIZE_MAXIMUM_SPEED"]?.firstOrNull()
         (speedNode?.get("functionConfig") as? JsonArray)?.forEach { el ->
             val item = el as? JsonObject ?: return@forEach
             val dm = DrivingModeCode.fromWire(item.str("driveMode")) ?: return@forEach
@@ -249,9 +273,11 @@ public object CustomDriveModePolicy {
             supportsCustomDrivingMode = supportsCustomDrivingMode,
             supportsCustomizeMaxSpeed = supportsCustomizeMaxSpeed,
             supportedModes = modes,
-            customFeatures = if (customFeatures.isEmpty()) DEFAULT_CUSTOM_FEATURES else customFeatures,
+            customFeatures = customFeatures,
             customSpeedRange = customSpeedRange,
             modeSpeedRanges = modeSpeedRanges,
+            customFeatureEvidence = customConfig != null,
+            customSpeedRangeEvidence = customSpeedRangeEvidence,
         )
     }
 
