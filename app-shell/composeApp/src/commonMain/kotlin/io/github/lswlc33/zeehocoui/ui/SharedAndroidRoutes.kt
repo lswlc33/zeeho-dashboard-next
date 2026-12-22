@@ -44,6 +44,7 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
     AppRoute.Location,
     AppRoute.Mall,
     AppRoute.Cast,
+    AppRoute.ProjectionNavigation,
     AppRoute.CarLife,
     AppRoute.CarPlay,
     AppRoute.VehicleLink,
@@ -142,6 +143,7 @@ internal fun SharedAndroidRoutePage(
                 onOpenSettings = { onOpen("vehicle_link/settings") },
             )
         }
+        root == "projection_navigation" -> ProjectionNavigationPage(repository, state, onBack, onOpen)
         root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository, onBack, onOpen)
         root in setOf("controller", "external_devices", "inductive", "inductive3", "gauge", "gauge_settings",
             "vehicle_share", "vehicle_nfc", "ota", "ota_push", "ota_settings", "tire") ->

@@ -13,6 +13,16 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import org.json.JSONObject
+import org.json.JSONArray
+import io.github.lswlc33.zeehocoui.ui.HistoryMapPoint
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavCity
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavPlace
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavRoute
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavStep
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavTraffic
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavTrafficRoad
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavWeather
+import io.github.lswlc33.zeehocoui.ui.ProjectionNavMode
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -55,6 +65,13 @@ object CouiAmapRegeo {
 
     /** 静态地图（「几何源」「韭菜源」共用）：自带地名、官方渲染，比拼瓦片清晰。 */
     private const val STATIC_ENDPOINT = "https://restapi.amap.com/v3/staticmap"
+    private const val INPUTTIPS_ENDPOINT = "https://restapi.amap.com/v3/assistant/inputtips"
+    private const val AROUND_ENDPOINT = "https://restapi.amap.com/v3/place/around"
+    private const val DRIVING_ENDPOINT = "https://restapi.amap.com/v5/direction/driving"
+    private const val MOTOR_ENDPOINT = "https://restapi.amap.com/v5/direction/motor"
+    private const val BICYCLING_ENDPOINT = "https://restapi.amap.com/v5/direction/bicycling"
+    private const val WEATHER_ENDPOINT = "https://restapi.amap.com/v3/weather/weatherInfo"
+    private const val TRAFFIC_ENDPOINT = "https://restapi.amap.com/v3/traffic/status/rectangle"
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 8_000
     private const val MAX_RESPONSE_BYTES = 512 * 1024
@@ -338,6 +355,166 @@ object CouiAmapRegeo {
      * 返回 null 表示网络/HTTP/业务任一层失败。这里绝不把异常原文（含 URL 里的 key/scode）
      * 抛给上层或写日志，失败就静默——地图页回退坐标即可。
      */
+    internal suspend fun projectionCity(lat: Double, lng: Double, isCurrent: () -> Boolean): ProjectionNavCity? {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return null
+        val who = readIdentity() ?: return null
+        val json = withContext(Dispatchers.IO) { request(buildUrl(lng, lat, who), isCurrent) } ?: return null
+        if (!isCurrent()) return null
+        val component = json.optJSONObject("regeocode")?.optJSONObject("addressComponent") ?: return null
+        val city = component.optString("city").trim().takeIf { it.isNotEmpty() && it != "[]" }
+            ?: component.optString("province").trim().takeIf { it.isNotEmpty() } ?: return null
+        val code = component.optString("citycode").trim().ifBlank { component.optString("adcode").trim() }
+        return ProjectionNavCity(city, code, component.optString("adcode").trim())
+    }
+
+    internal suspend fun searchProjectionPlaces(city: ProjectionNavCity, keyword: String, isCurrent: () -> Boolean): List<ProjectionNavPlace>? {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent() || keyword.isBlank()) return null
+        val who = readIdentity() ?: return null
+        val url = signedUrl(INPUTTIPS_ENDPOINT, listOf(
+            "keywords=" + formEncode(keyword.trim().take(100)), "city=" + formEncode(city.code.ifBlank { city.name }),
+            "citylimit=true", "datatype=poi", "output=json", "key=" + formEncode(who.key),
+        ), who, System.currentTimeMillis())
+        val json = withContext(Dispatchers.IO) { request(url, isCurrent) } ?: return null
+        if (!isCurrent()) return null
+        return projectionPlaces(json.optJSONArray("tips"), "tip")
+    }
+
+    internal suspend fun nearbyProjectionPlaces(lat: Double, lng: Double, isCurrent: () -> Boolean): List<ProjectionNavPlace>? {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return null
+        val who = readIdentity() ?: return null
+        val location = locationText(lng, lat)
+        if (location.isEmpty()) return null
+        val url = signedUrl(AROUND_ENDPOINT, listOf(
+            "location=" + formEncode(location), "radius=3000", "sortrule=distance", "extensions=all",
+            "output=json", "key=" + formEncode(who.key),
+        ), who, System.currentTimeMillis())
+        val json = withContext(Dispatchers.IO) { request(url, isCurrent) } ?: return null
+        if (!isCurrent()) return null
+        return projectionPlaces(json.optJSONArray("pois"), "poi")
+    }
+
+    internal suspend fun planProjectionRoute(origin: HistoryMapPoint, destination: HistoryMapPoint, mode: ProjectionNavMode, isCurrent: () -> Boolean): ProjectionNavRoute? {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return null
+        val who = readIdentity() ?: return null
+        val start = locationText(origin.longitude, origin.latitude)
+        val end = locationText(destination.longitude, destination.latitude)
+        if (start.isEmpty() || end.isEmpty()) return null
+        val endpoint = when (mode) { ProjectionNavMode.Driving -> DRIVING_ENDPOINT; ProjectionNavMode.Motorcycle -> MOTOR_ENDPOINT; ProjectionNavMode.Bicycle -> BICYCLING_ENDPOINT }
+        val route = requestProjectionRoute(endpoint, start, end, mode, who, isCurrent)
+        if (route != null || mode != ProjectionNavMode.Motorcycle || !isCurrent()) return route
+        // 高德摩托路径是收费物流接口；当前 Key 无权限时仍让摩托模式可用，但明确返回真实使用的驾车线路。
+        return requestProjectionRoute(DRIVING_ENDPOINT, start, end, ProjectionNavMode.Driving, who, isCurrent)
+    }
+
+    internal suspend fun projectionWeather(city: ProjectionNavCity, isCurrent: () -> Boolean): ProjectionNavWeather? {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return null
+        val who = readIdentity() ?: return null
+        val area = city.adcode.trim().ifBlank { city.code.trim() }.ifBlank { city.name.trim() }
+        if (area.isEmpty()) return null
+        val url = signedUrl(WEATHER_ENDPOINT, listOf(
+            "city=" + formEncode(area), "extensions=base", "output=json", "key=" + formEncode(who.key),
+        ), who, System.currentTimeMillis())
+        val json = withContext(Dispatchers.IO) { request(url, isCurrent) } ?: return null
+        if (!isCurrent()) return null
+        val live = json.optJSONArray("lives")?.optJSONObject(0) ?: return null
+        val weather = live.optString("weather").trim().take(40)
+        val temperature = live.optString("temperature").trim().take(12)
+        if (weather.isEmpty() || temperature.isEmpty()) return null
+        val wind = listOf(live.optString("winddirection").trim(), live.optString("windpower").trim())
+            .filter { it.isNotEmpty() }.joinToString(" ").take(60)
+        return ProjectionNavWeather(weather, temperature, wind, live.optString("humidity").trim().take(12),
+            live.optString("reporttime").trim().take(32))
+    }
+
+    internal suspend fun projectionTraffic(points: List<HistoryMapPoint>, isCurrent: () -> Boolean): ProjectionNavTraffic? {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent() || points.size < 2) return null
+        val who = readIdentity() ?: return null
+        val valid = points.filter { it.latitude.isFinite() && it.longitude.isFinite() && it.latitude in -85.0..85.0 && it.longitude in -180.0..180.0 }
+        if (valid.size < 2) return null
+        val centerLat = (valid.minOf { it.latitude } + valid.maxOf { it.latitude }) / 2.0
+        val centerLng = (valid.minOf { it.longitude } + valid.maxOf { it.longitude }) / 2.0
+        val halfLat = ((valid.maxOf { it.latitude } - valid.minOf { it.latitude }) / 2.0 + 0.004).coerceAtMost(0.05)
+        val halfLng = ((valid.maxOf { it.longitude } - valid.minOf { it.longitude }) / 2.0 + 0.004).coerceAtMost(0.08)
+        val lower = locationText(centerLng - halfLng, centerLat - halfLat)
+        val upper = locationText(centerLng + halfLng, centerLat + halfLat)
+        if (lower.isEmpty() || upper.isEmpty()) return null
+        val url = signedUrl(TRAFFIC_ENDPOINT, listOf(
+            "rectangle=" + formEncode(lower + ";" + upper), "extensions=all", "output=json", "key=" + formEncode(who.key),
+        ), who, System.currentTimeMillis())
+        val json = withContext(Dispatchers.IO) { request(url, isCurrent) } ?: return null
+        if (!isCurrent()) return null
+        val info = json.optJSONObject("trafficinfo") ?: return null
+        val evaluation = info.optJSONObject("evaluation")
+        val summary = evaluation?.optString("description")?.trim().orEmpty().ifBlank { info.optString("description").trim() }.take(120)
+        val roads = buildList {
+            val rows = info.optJSONArray("roads") ?: return@buildList
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                val status = row.optString("status").toIntOrNull() ?: continue
+                if (status !in 1..4) continue
+                val line = row.optString("polyline").split(";").mapNotNull(::projectionPoint)
+                if (line.size > 1) add(ProjectionNavTrafficRoad(status, line))
+            }
+        }
+        if (roads.isEmpty() && summary.isEmpty()) return null
+        return ProjectionNavTraffic(summary, roads)
+    }
+
+    private suspend fun requestProjectionRoute(endpoint: String, start: String, end: String, mode: ProjectionNavMode, who: Identity, isCurrent: () -> Boolean): ProjectionNavRoute? {
+        val params = mutableListOf("origin=" + formEncode(start), "destination=" + formEncode(end), "show_fields=cost,navi,polyline", "output=json", "key=" + formEncode(who.key))
+        val json = withContext(Dispatchers.IO) { request(signedUrl(endpoint, params, who, System.currentTimeMillis()), isCurrent) } ?: return null
+        if (!isCurrent()) return null
+        val route = json.optJSONObject("route") ?: json.optJSONObject("data") ?: return null
+        val path = route.optJSONArray("paths")?.optJSONObject(0) ?: return null
+        val steps = path.optJSONArray("steps") ?: return null
+        val points = buildList {
+            for (index in 0 until steps.length()) {
+                val step = steps.optJSONObject(index) ?: continue
+                val line = step.optString("polyline").ifBlank { step.optJSONObject("cost")?.optJSONObject("navi")?.optString("polyline").orEmpty() }
+                for (pair in line.split(";")) projectionPoint(pair)?.let(::add)
+            }
+        }.distinct()
+        if (points.size < 2) return null
+        val cost = path.optJSONObject("cost")
+        val distance = path.optString("distance").toLongOrNull() ?: return null
+        val duration = cost?.optString("duration")?.toLongOrNull() ?: path.optString("duration").toLongOrNull() ?: return null
+        val directions = buildList {
+            for (index in 0 until steps.length()) {
+                val step = steps.optJSONObject(index) ?: continue
+                val instruction = step.optString("instruction").trim().take(160)
+                val meters = step.optString("distance").toLongOrNull() ?: step.optString("step_distance").toLongOrNull() ?: 0L
+                if (instruction.isNotBlank()) add(ProjectionNavStep(instruction, meters))
+            }
+        }
+        return ProjectionNavRoute(points, distance, duration, directions, usedMode = mode)
+    }
+
+    private fun projectionPlaces(rows: JSONArray?, prefix: String): List<ProjectionNavPlace> = buildList {
+        if (rows == null) return@buildList
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val name = row.optString("name").trim().take(160)
+            val point = projectionPoint(row.optString("location"))
+            if (name.isBlank() || point == null) continue
+            add(ProjectionNavPlace(row.optString("id").trim().ifBlank { "$prefix-$index" }, name,
+                row.optString("district").trim().ifBlank { row.optString("adname").trim() }.take(160), row.optString("address").trim().take(512), point))
+        }
+    }
+
+    private fun projectionPoint(value: String): HistoryMapPoint? {
+        val pieces = value.split(",")
+        if (pieces.size != 2) return null
+        val longitude = pieces[0].toDoubleOrNull() ?: return null
+        val latitude = pieces[1].toDoubleOrNull() ?: return null
+        if (!longitude.isFinite() || !latitude.isFinite() || longitude !in -180.0..180.0 || latitude !in -85.05112878..85.05112878 || longitude == 0.0 && latitude == 0.0) return null
+        return HistoryMapPoint(latitude, longitude)
+    }
     private fun request(address: String?, isCurrent: () -> Boolean = { true },
         onConnection: (HttpURLConnection) -> Unit = {}): JSONObject? {
         if (address == null || !isCurrent()) return null

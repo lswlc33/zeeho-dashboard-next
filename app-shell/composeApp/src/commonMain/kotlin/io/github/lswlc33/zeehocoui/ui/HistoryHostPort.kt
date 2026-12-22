@@ -52,6 +52,42 @@ internal fun historyBatterySpec(voltage: String, ampHours: String, series: Strin
  * comparisons and camera fitting. iOS retains WGS-84 separately for geocoding/navigation APIs.
  */
 data class HistoryMapPoint(val latitude: Double, val longitude: Double, val gapBefore: Boolean = false, val speedKmh: Double? = null)
+data class ProjectionNavCity(val name: String, val code: String, val adcode: String = code)
+data class ProjectionNavPlace(val id: String, val name: String, val district: String, val address: String, val point: HistoryMapPoint)
+data class ProjectionNavStep(val instruction: String, val distanceMeters: Long)
+data class ProjectionNavRoute(val points: List<HistoryMapPoint>, val distanceMeters: Long, val durationSeconds: Long, val steps: List<ProjectionNavStep> = emptyList(), val usedMode: ProjectionNavMode = ProjectionNavMode.Driving)
+enum class ProjectionNavMode { Driving, Motorcycle, Bicycle }
+enum class ProjectionFullscreenOrientation { Landscape, Portrait, Auto }
+data class ProjectionNavigationPreferences(
+    val orientation: ProjectionFullscreenOrientation = ProjectionFullscreenOrientation.Landscape,
+    val theme: Int = 2,
+    val mode: ProjectionNavMode = ProjectionNavMode.Driving,
+    val width: Int = 1280,
+    val height: Int = 720,
+)
+enum class ProjectionMapCameraAction { None, Follow, Overview }
+data class ProjectionNavWeather(val weather: String, val temperature: String, val wind: String, val humidity: String, val reportTime: String)
+data class ProjectionNavTrafficRoad(val status: Int, val points: List<HistoryMapPoint>)
+data class ProjectionNavTraffic(val summary: String, val roads: List<ProjectionNavTrafficRoad>)
+/** Complete local map state for the projection navigation 3D surface. All coordinates are GCJ-02. */
+data class ProjectionMapRequest(
+    val identity: AppFeatureIdentity,
+    val visible: Boolean,
+    val origin: HistoryMapPoint? = null,
+    val destination: ProjectionNavPlace? = null,
+    val route: List<HistoryMapPoint> = emptyList(),
+    val places: List<ProjectionNavPlace> = emptyList(),
+    val dark: Boolean = false,
+    val interactive: Boolean = false,
+    val zoom: Double = 16.3,
+    val headingDegrees: Double? = null,
+    val resetKey: Int = 0,
+    val traffic: List<ProjectionNavTrafficRoad> = emptyList(),
+    val cameraAction: ProjectionMapCameraAction = ProjectionMapCameraAction.None,
+    val cameraActionId: Int = 0,
+    /** Receives camera gesture results so the shared HUD can show the real map bearing and zoom. */
+    val onCameraIdle: (bearing: Double, zoom: Double) -> Unit = { _, _ -> },
+)
 enum class HistoryMapMode { Vehicle, Me, Both }
 enum class HistoryMapLocationError { Permission, NoService, Timeout, Unsupported, Other }
 data class HistoryMapLocationState(
@@ -73,6 +109,7 @@ data class HistoryMapRequest(
     /** Home previews allow the enclosing card to handle taps; detail maps accept gestures. */
     val interactive: Boolean = true,
     val satellite: Boolean = false,
+    val darkMode: Boolean? = null,
     /** Null keeps the ride-map behaviour; parking explicitly chooses its displayed positions. */
     val mode: HistoryMapMode? = null,
     val zoom: Double = 16.0,
@@ -101,7 +138,24 @@ interface HistoryHostPort {
     suspend fun saveMapProvider(provider: String): Boolean = false
     fun openLocationSettings(): Boolean = false
     suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? = null
+    suspend fun projectionCity(identity: AppFeatureIdentity, point: HistoryMapPoint): ProjectionNavCity? = null
+    suspend fun searchProjectionPlaces(identity: AppFeatureIdentity, city: ProjectionNavCity, keyword: String): List<ProjectionNavPlace>? = null
+    suspend fun nearbyProjectionPlaces(identity: AppFeatureIdentity, point: HistoryMapPoint): List<ProjectionNavPlace>? = null
+    suspend fun planProjectionRoute(identity: AppFeatureIdentity, origin: HistoryMapPoint, destination: HistoryMapPoint, mode: ProjectionNavMode): ProjectionNavRoute? = null
+    suspend fun projectionWeather(identity: AppFeatureIdentity, city: ProjectionNavCity): ProjectionNavWeather? = null
+    suspend fun projectionTraffic(identity: AppFeatureIdentity, points: List<HistoryMapPoint>): ProjectionNavTraffic? = null
+    fun projectionNavigationPreferences(): ProjectionNavigationPreferences = ProjectionNavigationPreferences()
+    fun saveProjectionNavigationPreferences(value: ProjectionNavigationPreferences) {}
+    fun setProjectionFullscreen(enabled: Boolean, orientation: String = "landscape") {}
+    fun logProjectionNavigation(event: String, result: String) {}
     @Composable fun MapSurface(request: HistoryMapRequest, modifier: Modifier = Modifier)
+    /** Interactive projection map with perspective tilt; platforms without a 3D renderer fall back to MapSurface. */
+    @Composable fun ProjectionMap3D(request: ProjectionMapRequest, modifier: Modifier = Modifier) {
+        val origin = request.origin ?: request.destination?.point ?: request.route.firstOrNull() ?: return
+        MapSurface(HistoryMapRequest(identity = request.identity, visible = request.visible, latitude = origin.latitude,
+            longitude = origin.longitude, track = request.route, interactive = request.interactive,
+            rideVisible = request.route.isNotEmpty(), darkMode = request.dark, zoom = request.zoom), modifier)
+    }
 }
 
 val LocalHistoryHostPort = staticCompositionLocalOf<HistoryHostPort?> { null }

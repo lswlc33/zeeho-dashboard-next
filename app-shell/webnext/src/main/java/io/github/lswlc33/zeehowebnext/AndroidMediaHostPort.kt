@@ -683,7 +683,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 if(carLifeOwner?.let(::current)==false) { held.stopLocalScreenCapture();held.pauseOutput();held.stopCarLife();held.disconnect();return@collect }
                 mutable.update { old -> old.copy(carLife=buildJsonObject {
                     put("source",state.source);put("connection",state.connection);put("output",state.output)
-                    put("connected",state.connected);put("connecting",state.connecting);put("carLifeRunning",state.carLifeRunning);put("localScreenRunning",state.localScreenRunning)
+                    put("connected",state.connected);put("connecting",state.connecting);put("carLifeRunning",state.carLifeRunning);put("localScreenRunning",state.localScreenRunning);put("navigationRunning",state.navigationRunning)
                     put("outputRunning",state.outputRunning);put("testPattern",state.testPattern);put("width",state.width);put("height",state.height)
                     put("fps",state.fps);put("highRateSupported",state.highRateSupported)
                     put("displayMode",state.displayMode);put("highQuality",state.highQuality)
@@ -739,14 +739,26 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
             }
             "stop-source" -> held.stopCarLife()
             "local-screen" -> {
+                val requestedWidth = (args["width"] as? JsonPrimitive)?.intOrNull
+                val requestedHeight = (args["height"] as? JsonPrimitive)?.intOrNull
+                val requestedSize = if (requestedWidth == null && requestedHeight == null) null else {
+                    if (requestedWidth == null || requestedWidth !in 320..3840 || requestedHeight == null || requestedHeight !in 240..2160) return false
+                    requestedWidth to requestedHeight
+                }
                 val state = held.state.value
                 if (!state.connected || state.carLifeRunning || state.outputRunning || state.localScreenRunning || CastService.isSessionActive()) return false
                 val manager = context.getSystemService(MediaProjectionManager::class.java) ?: return false
                 val (code, data) = requestActivity(ZeehoCastShell.screenCaptureIntent(manager))
                 if (code != Activity.RESULT_OK || data == null || !current(identity) || CastService.isSessionActive()) return false
-                if (!held.startLocalScreenCapture(code, data)) return false
+                if (!held.startLocalScreenCapture(code, data, requestedSize)) return false
             }
             "stop-local-screen" -> held.stopLocalScreenCapture()
+            "projection-navigation", "navigation-start" -> {
+                val state = held.state.value
+                if (!state.connected || state.localScreenRunning || CastService.isSessionActive()) return false
+                if (!held.startNavigation(args)) return false
+            }
+            "stop-projection-navigation", "navigation-stop" -> held.stopNavigation()
             "output" -> { check(held.state.value.connected && held.state.value.carLifeRunning && !held.state.value.outputRunning);held.startOutput(false) }
             "test" -> { check(held.state.value.connected && !held.state.value.outputRunning);held.startOutput(true) }
             "stop-output" -> held.pauseOutput()
@@ -854,7 +866,7 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 clearCastLink(); CastService.stopSession(app); castOwner = null
                 mutable.update { old -> old.copy(cast = JsonObject(emptyMap())) }
             }
-            if(carLifeOwner?.let(::current)==false) { projection?.let { service -> service.stopLocalScreenCapture();service.pauseOutput();service.stopCarLife();service.disconnect() };carLifeOwner=null }
+            if(carLifeOwner?.let(::current)==false) { projection?.let { service -> service.stopNavigation();service.stopLocalScreenCapture();service.pauseOutput();service.stopCarLife();service.disconnect() };carLifeOwner=null }
         }
     }
     fun pause() {

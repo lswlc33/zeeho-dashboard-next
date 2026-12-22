@@ -36,10 +36,10 @@ import kotlinx.coroutines.ensureActive
 /** Private visible-session cache: no persistence; only changing visible tile keys schedules requests. */
 @Composable
 internal fun CouiRideTrackBasemap(view: RideTrackViewport, size: IntSize, isCurrent: () -> Boolean, modifier: Modifier = Modifier,
-    satellite: Boolean = false, interactive: Boolean = true, requestsActive: Boolean = true) {
+    satellite: Boolean = false, interactive: Boolean = true, requestsActive: Boolean = true, darkOverride: Boolean? = null) {
     val provider = rememberMapProvider()
     // Satellite photographs retain their original colours in both themes.
-    val dark = COUITheme.colorScheme.isDark && !satellite
+    val dark = (darkOverride ?: COUITheme.colorScheme.isDark) && !satellite
     val current = rememberUpdatedState(isCurrent)
     val tiles = remember(view, size, provider, satellite) {
         RideTrackPolicy.tiles(view, size.width, size.height,

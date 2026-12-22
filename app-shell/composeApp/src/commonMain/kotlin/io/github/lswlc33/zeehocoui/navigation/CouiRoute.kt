@@ -35,6 +35,7 @@ public sealed interface CouiRoute : NavKey {
     @Serializable public data object Location : CouiRoute { override val path: String = "location" }
     @Serializable public data object Mall : CouiRoute { override val path: String = "mall" }
     @Serializable public data object Cast : CouiRoute { override val path: String = "cast" }
+    @Serializable public data object ProjectionNavigation : CouiRoute { override val path: String = "projection_navigation" }
     @Serializable public data object CarLife : CouiRoute { override val path: String = "carlife" }
     @Serializable public data object CarPlay : CouiRoute { override val path: String = "carplay" }
     @Serializable public data object VehicleLink : CouiRoute { override val path: String = "vehicle_link" }
@@ -132,7 +133,7 @@ private val couiRoutesByPath: Map<String, CouiRoute> by lazy {
         CouiRoute.Settings, CouiRoute.Appearance, CouiRoute.SystemSurfaces, CouiRoute.Capabilities, CouiRoute.IosDiagnostics,
         CouiRoute.Ride, CouiRoute.Charge, CouiRoute.Tire, CouiRoute.Audio, CouiRoute.AudioMarket,
         CouiRoute.SoundApplyLocal, CouiRoute.Battery, CouiRoute.BatteryHistory, CouiRoute.BatteryTelemetryHistory,
-        CouiRoute.BigMap, CouiRoute.Location, CouiRoute.Mall, CouiRoute.Cast, CouiRoute.CarLife, CouiRoute.CarPlay, CouiRoute.VehicleLink,
+        CouiRoute.BigMap, CouiRoute.Location, CouiRoute.Mall, CouiRoute.Cast, CouiRoute.ProjectionNavigation, CouiRoute.CarLife, CouiRoute.CarPlay, CouiRoute.VehicleLink,
         CouiRoute.VehicleLinkSettings,
         CouiRoute.NotificationHistory, CouiRoute.Background, CouiRoute.Notifications, CouiRoute.Widgets,
         CouiRoute.VehicleShare, CouiRoute.VehicleNfc, CouiRoute.Wallpapers, CouiRoute.WallpaperExperimental,

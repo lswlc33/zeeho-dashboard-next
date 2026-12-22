@@ -29,6 +29,7 @@ import io.github.lswlc33.zeehowebnext.CouiCarLifeActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonObject
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -42,6 +43,7 @@ internal data class ProjectionState(
     val connecting: Boolean = false,
     val carLifeRunning: Boolean = false,
     val localScreenRunning: Boolean = false,
+    val navigationRunning: Boolean = false,
     val width: Int = InstrumentOutput.WIDTH,
     val height: Int = InstrumentOutput.HEIGHT,
     val outputRunning: Boolean = false,
@@ -77,11 +79,13 @@ class ProjectionService : Service() {
     private val mutableState = MutableStateFlow(ProjectionState())
     internal val state = mutableState.asStateFlow()
     private val preview = VideoPreview()
+    private val navigationPreview = VideoPreview()
     private var previewSurface: Surface? = null
     private lateinit var p2p: P2pController
     private var route: P2pController.Route? = null
     private var source: CarLifeSession? = null
     private var localScreenCapture: LocalScreenCapture? = null
+    private var navigationRenderer: ProjectionNavigationRenderer? = null
     private var output: InstrumentOutput? = null
     private var foreground = false
     private var mediaProjectionForeground = false
@@ -140,11 +144,12 @@ class ProjectionService : Service() {
             override fun peers(peers: List<WifiP2pDevice>) = mutableState.update { it.copy(peers = peers) }
             override fun route(next: P2pController.Route?) {
                 if (next != route) {
-                    stopOutput()
+                    if (navigationRenderer != null) stopNavigation("仪表连接已断开") else stopOutput()
                     mutableState.update { it.copy(highRateSupported = false) }
                 }
                 route = next
                 if (next == null && localScreenCapture != null) stopLocalScreenCapture("仪表连接已断开")
+                if (next == null && navigationRenderer != null) stopNavigation("仪表连接已断开")
                 mutableState.update { it.copy(
                     connected = next != null,
                     connecting = false,
@@ -170,6 +175,7 @@ class ProjectionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
+            stopNavigation()
             stopLocalScreenCapture()
             stopOutput()
             stopCarLife()
@@ -338,7 +344,7 @@ class ProjectionService : Service() {
         releaseForegroundIfIdle()
     }
 
-    internal fun startLocalScreenCapture(resultCode: Int, resultData: Intent): Boolean {
+    internal fun startLocalScreenCapture(resultCode: Int, resultData: Intent, requestedSize: Pair<Int, Int>?): Boolean {
         if (route == null || source != null || output != null || localScreenCapture != null) return false
         val manager = getSystemService(MediaProjectionManager::class.java) ?: return false
         keepRunning(mediaProjection = true)
@@ -355,10 +361,11 @@ class ProjectionService : Service() {
             }
             projection = owner
             val metrics = resources.displayMetrics
-            val edge = FramePacing.captureEdge(state.value.model.profile)
-            val scale = minOf(1f, edge.toFloat() / maxOf(metrics.widthPixels, metrics.heightPixels))
-            val width = (metrics.widthPixels * scale).roundToInt()
-            val height = (metrics.heightPixels * scale).roundToInt()
+            val (width, height) = requestedSize ?: run {
+                val edge = FramePacing.captureEdge(state.value.model.profile)
+                val scale = minOf(1f, edge.toFloat() / maxOf(metrics.widthPixels, metrics.heightPixels))
+                (metrics.widthPixels * scale).roundToInt() to (metrics.heightPixels * scale).roundToInt()
+            }
             val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             reader = imageReader
             val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -442,16 +449,53 @@ class ProjectionService : Service() {
         session.bitmap.recycle()
     }
 
+    internal fun startNavigation(args: JsonObject): Boolean {
+        if (route == null || !state.value.connected || localScreenCapture != null || navigationRenderer != null) return false
+        if (output != null) stopOutput("切换到导航帧")
+        keepRunning()
+        val renderer = ProjectionNavigationRenderer(this, main, navigationPreview, args) { message ->
+            record(message)
+            mutableState.update { it.copy(output = message) }
+        }
+        navigationRenderer = renderer
+        mutableState.update { it.copy(navigationRunning = true, source = "导航帧准备中") }
+        if (!renderer.start()) {
+            navigationRenderer = null
+            mutableState.update { it.copy(navigationRunning = false, source = "导航帧启动失败") }
+            releaseForegroundIfIdle()
+            return false
+        }
+        startOutput(false)
+        if (output == null) {
+            stopNavigation("导航帧投放启动失败")
+            return false
+        }
+        record("启动独立导航帧投放")
+        return true
+    }
+
+    internal fun stopNavigation(message: String = "导航帧投放已停止") {
+        val renderer = navigationRenderer ?: return
+        navigationRenderer = null
+        renderer.stop()
+        stopOutput(message)
+        navigationPreview.clear()
+        mutableState.update { it.copy(navigationRunning = false, source = message, output = message) }
+        record(message)
+        releaseForegroundIfIdle()
+    }
+
     internal fun startOutput(testPattern: Boolean) {
         val target = route ?: return
-        if ((!testPattern && source == null && localScreenCapture == null) || (testPattern && localScreenCapture != null) || output != null) return
+        if ((!testPattern && source == null && localScreenCapture == null && navigationRenderer == null) || (testPattern && (localScreenCapture != null || navigationRenderer != null)) || output != null) return
         keepRunning()
         lateinit var session: InstrumentOutput
         val settings = state.value
         var failed: String? = null
+        val framePreview = if (testPattern) null else if (navigationRenderer != null) navigationPreview else preview
         session = InstrumentOutput(
-            this, target, settings.model.profile.withBitrate(if (settings.highQuality) maxOf(settings.model.profile.bitrate(), 6_291_456) else settings.model.profile.bitrate()), settings.displayArea, if (testPattern) null else preview,
-            requestedFps = minOf(settings.fps, source?.fallback?.fps() ?: if (localScreenCapture != null) 30 else settings.fps),
+            this, target, settings.model.profile.withBitrate(if (settings.highQuality) maxOf(settings.model.profile.bitrate(), 6_291_456) else settings.model.profile.bitrate()), settings.displayArea, framePreview,
+            requestedFps = minOf(settings.fps, source?.fallback?.fps() ?: if (localScreenCapture != null || navigationRenderer != null) 30 else settings.fps),
             displayMode = settings.displayMode,
             onKey = { code, type ->
                 val now = SystemClock.uptimeMillis()
@@ -481,7 +525,10 @@ class ProjectionService : Service() {
             },
             onFinished = {
                 main.post {
-                    if (output === session) stopOutput(failed ?: "仪表投屏会话已结束")
+                    if (output === session) {
+                        if (navigationRenderer != null) stopNavigation(failed ?: "导航帧投放会话已结束")
+                        else stopOutput(failed ?: "仪表投屏会话已结束")
+                    }
                 }
             },
         )
@@ -497,6 +544,10 @@ class ProjectionService : Service() {
 
     internal fun pauseOutput() {
         autoOutput = false
+        if (navigationRenderer != null) {
+            stopNavigation()
+            return
+        }
         if (localScreenCapture != null) {
             stopLocalScreenCapture()
             return
@@ -575,7 +626,7 @@ class ProjectionService : Service() {
     }
 
     private fun releaseForegroundIfIdle() {
-        if (source == null && localScreenCapture == null && output == null && foreground) {
+        if (source == null && localScreenCapture == null && navigationRenderer == null && output == null && foreground) {
             foreground = false
             mediaProjectionForeground = false
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -584,6 +635,9 @@ class ProjectionService : Service() {
     }
 
     override fun onDestroy() {
+        navigationRenderer?.stop()
+        navigationRenderer = null
+        navigationPreview.clear()
         output?.stop()
         output = null
         localScreenCapture?.let { capture ->

@@ -1,11 +1,18 @@
 package io.github.lswlc33.zeehowebnext
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.location.LocationManager
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -30,6 +37,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.geometry.Offset
@@ -152,7 +160,10 @@ private fun HistoryTrackRouteLayer(
 
 /** Reads the existing stores/calculator and map renderer. It never creates a CouiRepository or invokes a page. */
 class AndroidHistoryHostPort(context: Context, private val repository: AppRepository) : HistoryHostPort {
+    private val activity = context as? Activity
     private val context = context.applicationContext
+    private var projectionPreviousOrientation: Int? = null
+    private val projectionPreferences: SharedPreferences by lazy { context.getSharedPreferences("coui_projection_navigation", Context.MODE_PRIVATE) }
 
     private fun current(identity: AppFeatureIdentity): Boolean = repository.featureIdentityCurrent(identity)
     private fun JsonObject.historyNumber(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull?.takeIf(Double::isFinite)
@@ -328,6 +339,118 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         }.getOrDefault(false)
     }
 
+    override suspend fun projectionCity(identity: AppFeatureIdentity, point: HistoryMapPoint): ProjectionNavCity? {
+        val caller = currentCoroutineContext()
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        caller.ensureActive()
+        if (!allowed()) return null
+        return CouiAmapRegeo.projectionCity(point.latitude, point.longitude, ::allowed)
+    }
+
+    override suspend fun searchProjectionPlaces(identity: AppFeatureIdentity, city: ProjectionNavCity, keyword: String): List<ProjectionNavPlace>? {
+        val caller = currentCoroutineContext()
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        caller.ensureActive()
+        if (!allowed()) return null
+        return CouiAmapRegeo.searchProjectionPlaces(city, keyword, ::allowed)
+    }
+
+    override suspend fun nearbyProjectionPlaces(identity: AppFeatureIdentity, point: HistoryMapPoint): List<ProjectionNavPlace>? {
+        val caller = currentCoroutineContext()
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        caller.ensureActive()
+        if (!allowed()) return null
+        return CouiAmapRegeo.nearbyProjectionPlaces(point.latitude, point.longitude, ::allowed)
+    }
+
+    override suspend fun planProjectionRoute(identity: AppFeatureIdentity, origin: HistoryMapPoint, destination: HistoryMapPoint, mode: ProjectionNavMode): ProjectionNavRoute? {
+        val caller = currentCoroutineContext()
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        caller.ensureActive()
+        if (!allowed()) return null
+        return CouiAmapRegeo.planProjectionRoute(origin, destination, mode, ::allowed)
+    }
+
+    override suspend fun projectionWeather(identity: AppFeatureIdentity, city: ProjectionNavCity): ProjectionNavWeather? {
+        val caller = currentCoroutineContext()
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        caller.ensureActive()
+        if (!allowed()) return null
+        return CouiAmapRegeo.projectionWeather(city, ::allowed)
+    }
+
+    override suspend fun projectionTraffic(identity: AppFeatureIdentity, points: List<HistoryMapPoint>): ProjectionNavTraffic? {
+        val caller = currentCoroutineContext()
+        fun allowed() = caller[Job]?.isActive != false && current(identity) && repository.state.value.mapVisible
+        caller.ensureActive()
+        if (!allowed()) return null
+        return CouiAmapRegeo.projectionTraffic(points, ::allowed)
+    }
+
+    override fun projectionNavigationPreferences(): ProjectionNavigationPreferences {
+        val defaults = ProjectionNavigationPreferences()
+        return ProjectionNavigationPreferences(
+            orientation = ProjectionFullscreenOrientation.entries.firstOrNull { it.name.equals(projectionPreferences.getString("orientation", null), true) } ?: defaults.orientation,
+            theme = projectionPreferences.getInt("theme", defaults.theme).coerceIn(0, 2),
+            mode = ProjectionNavMode.entries.firstOrNull { it.name.equals(projectionPreferences.getString("mode", null), true) } ?: defaults.mode,
+            width = projectionPreferences.getInt("width", defaults.width).takeIf { it in 320..3840 } ?: defaults.width,
+            height = projectionPreferences.getInt("height", defaults.height).takeIf { it in 240..2160 } ?: defaults.height,
+        )
+    }
+
+    override fun saveProjectionNavigationPreferences(value: ProjectionNavigationPreferences) {
+        projectionPreferences.edit()
+            .putString("orientation", value.orientation.name)
+            .putInt("theme", value.theme.coerceIn(0, 2))
+            .putString("mode", value.mode.name)
+            .putInt("width", value.width.coerceIn(320, 3840))
+            .putInt("height", value.height.coerceIn(240, 2160))
+            .apply()
+    }
+
+    override fun setProjectionFullscreen(enabled: Boolean, orientation: String) {
+        val screen = activity ?: return
+        if (enabled) {
+            if (projectionPreviousOrientation == null) projectionPreviousOrientation = screen.requestedOrientation
+            screen.requestedOrientation = when (orientation) {
+                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                "auto" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            applyProjectionSystemBars(screen, true)
+            return
+        }
+        projectionPreviousOrientation?.let { screen.requestedOrientation = it }
+        projectionPreviousOrientation = null
+        applyProjectionSystemBars(screen, false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyProjectionSystemBars(screen: Activity, immersive: Boolean) {
+        val window = screen.window
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val controller = window.insetsController ?: return
+            if (immersive) {
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsets.Type.systemBars())
+            } else {
+                controller.show(WindowInsets.Type.systemBars())
+            }
+            return
+        }
+        window.decorView.systemUiVisibility = if (immersive) {
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+        } else View.SYSTEM_UI_FLAG_VISIBLE
+    }
+
+    override fun logProjectionNavigation(event: String, result: String) {
+        AppLog.event(context, "action", "投屏导航", event.take(40), "info", "result=${result.take(40)}")
+    }
     private val parkingAddresses = CouiParkingAddressResolver()
 
     override suspend fun address(identity: AppFeatureIdentity, latitude: Double, longitude: Double): String? {
@@ -392,6 +515,19 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     }.getOrDefault(false)
+
+    @Composable
+    override fun ProjectionMap3D(request: ProjectionMapRequest, modifier: Modifier) {
+        val app by repository.state.collectAsState()
+        if (!request.visible || !app.mapVisible || !current(request.identity)) return
+        key(request.identity) {
+            AndroidView(modifier = modifier, factory = { ProjectionMapLibreView(it) }, update = { view ->
+                if (request.visible && repository.state.value.mapVisible && current(request.identity)) {
+                    view.setRequest(request)
+                }
+            })
+        }
+    }
 
     @Composable
     override fun MapSurface(request: HistoryMapRequest, modifier: Modifier) {
@@ -644,7 +780,7 @@ class AndroidHistoryHostPort(context: Context, private val repository: AppReposi
                 val view = camera
                 if (view != null && identityCurrent()) {
                     CouiRideTrackBasemap(view, size, isCurrent, Modifier.matchParentSize(), satellite = request.satellite,
-                        interactive = request.interactive, requestsActive = focusedSession)
+                        interactive = request.interactive, requestsActive = focusedSession, darkOverride = request.darkMode)
                     HistoryTrackRouteLayer(track, view, size, colors.primary, colors.labelSecondary, identityCurrent, Modifier.matchParentSize())
                     // Moving markers never rebuild the route's prepared speed segments or shaders.
                     Canvas(Modifier.matchParentSize()) {

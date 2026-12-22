@@ -143,6 +143,29 @@ public class IosHistoryHostPort(
         return IosLedgerScope(identity.accountId, identity.ownerAccountId, vin)
     }
 
+    override fun projectionNavigationPreferences(): ProjectionNavigationPreferences {
+        val defaults = ProjectionNavigationPreferences()
+        val orientation = NSUserDefaults.standardUserDefaults.stringForKey("zeehocoui.projection_navigation.orientation")
+            ?.let { value -> ProjectionFullscreenOrientation.entries.firstOrNull { it.name.equals(value, true) } } ?: defaults.orientation
+        val themeKey = "zeehocoui.projection_navigation.theme"
+        val theme = if (NSUserDefaults.standardUserDefaults.objectForKey(themeKey) == null) defaults.theme else NSUserDefaults.standardUserDefaults.integerForKey(themeKey).toInt().coerceIn(0, 2)
+        val mode = NSUserDefaults.standardUserDefaults.stringForKey("zeehocoui.projection_navigation.mode")
+            ?.let { value -> ProjectionNavMode.entries.firstOrNull { it.name.equals(value, true) } } ?: defaults.mode
+        val width = NSUserDefaults.standardUserDefaults.integerForKey("zeehocoui.projection_navigation.width").toInt().takeIf { it in 320..3840 } ?: defaults.width
+        val height = NSUserDefaults.standardUserDefaults.integerForKey("zeehocoui.projection_navigation.height").toInt().takeIf { it in 240..2160 } ?: defaults.height
+        return ProjectionNavigationPreferences(orientation, theme, mode, width, height)
+    }
+
+    override fun saveProjectionNavigationPreferences(value: ProjectionNavigationPreferences) {
+        NSUserDefaults.standardUserDefaults.apply {
+            setObject(value.orientation.name, forKey = "zeehocoui.projection_navigation.orientation")
+            setInteger(value.theme.coerceIn(0, 2).toLong(), forKey = "zeehocoui.projection_navigation.theme")
+            setObject(value.mode.name, forKey = "zeehocoui.projection_navigation.mode")
+            setInteger(value.width.coerceIn(320, 3840).toLong(), forKey = "zeehocoui.projection_navigation.width")
+            setInteger(value.height.coerceIn(240, 2160).toLong(), forKey = "zeehocoui.projection_navigation.height")
+        }
+    }
+
     private fun finite(value: Double?): Double? = value?.takeIf { it.isFinite() }
 
     private fun chargingOf(obj: JsonObject?): Int? = iosHistoryChargeState(obj)
@@ -652,7 +675,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
             IosStaticSnapshotMap(request, modifier)
             return
         }
-        val isDark = COUITheme.colorScheme.isDark
+        val isDark = request.darkMode ?: COUITheme.colorScheme.isDark
         val window = LocalWindowInfo.current
         val locationActive = request.locationActive && window.isWindowFocused
         val holder = remember(request.identity) { IosMapHolder() }
@@ -679,7 +702,7 @@ internal fun iosHistoryChargedMinutes(text: String?): Int? {
     }
     @Composable
     private fun IosStaticSnapshotMap(request: HistoryMapRequest, modifier: Modifier) {
-        val isDark = COUITheme.colorScheme.isDark
+        val isDark = request.darkMode ?: COUITheme.colorScheme.isDark
         val density = LocalDensity.current.density.coerceAtLeast(1f)
         var sizePx by remember { mutableStateOf(0 to 0) }
         var bitmap by remember(request.identity, request.track) { mutableStateOf<ImageBitmap?>(null) }

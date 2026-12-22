@@ -77,6 +77,7 @@ bash tools/ci-build-ios.sh
 | [Kotlinx Coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 协程并发 | 1.11.0 | 运行时 / 测试时 |
 | [Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization) | JSON 编解码 | 1.12.0 | 运行时 |
 | [Ktor](https://github.com/ktorio/ktor) | HTTP 客户端（OkHttp / Darwin） | 3.6.1 | 运行时 / 测试时 |
+| [MapLibre Native](https://github.com/maplibre/maplibre-native) | 投屏导航 3D 矢量地图（Android） | 13.8.0 | 运行时（BSD-2-Clause） |
 | [model-viewer](https://github.com/google/model-viewer/tree/v4.0.0) | 首页 3D 车模渲染 | 4.0.0 | 运行时（Web 资源） |
 | [Draco](https://github.com/google/draco/tree/1.5.6) | 3D 几何解码器 | 1.5.6 | 运行时（Web 资源） |
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal/tree/ba1c3e4) | KTX2 纹理转码器 | 2021-04-15-ba1c3e4 | 运行时（Web 资源） |

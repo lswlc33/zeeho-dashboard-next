@@ -1,5 +1,16 @@
 package io.github.lswlc33.zeehocoui.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
+import io.github.suqi8.coui.kmp.effect.COUIMaterialEffect.materialPanel
+import io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -29,6 +40,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** The Android root pager and sibling floating navigation, shared by both hosts. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DashboardPage(
     repository: AppRepository,
@@ -152,9 +164,34 @@ internal fun DashboardPage(
                         val onProfileIconClick = rememberProfileTopBarIconClick()
                         val profileTrailing: @Composable RowScope.() -> Unit = {
                             if (page == 2) {
-                                IconButton(onClick = onProfileIconClick) {
-                                    Icon(ProfileTopBarIcon, contentDescription = null)
-                                }
+                                val interactionSource = remember { MutableInteractionSource() }
+                                val material = LocalCOUIMaterialEffectEnabled.current
+                                val indication = if (material) null else LocalIndication.current
+                                var isCapsule by remember { mutableStateOf(false) }
+                                Box(
+                                    Modifier
+                                        .defaultMinSize(minWidth = IconButtonDefaults.MinWidth, minHeight = IconButtonDefaults.MinHeight)
+                                        .onSizeChanged { isCapsule = it.width != it.height }
+                                        .materialPanel(
+                                            interactionSource = interactionSource,
+                                            cornerRadius = IconButtonDefaults.CornerRadius,
+                                            enabled = material,
+                                            motionEnabled = true,
+                                        )
+                                        .squircleSurface(
+                                            color = Color.Unspecified,
+                                            cornerRadius = IconButtonDefaults.CornerRadius,
+                                            weight = if (isCapsule) COUIRoundCorner.UnspecifiedWeight else COUIRoundCorner.CircularWeight,
+                                        )
+                                        .combinedClickable(
+                                            interactionSource = interactionSource,
+                                            indication = indication,
+                                            role = Role.Button,
+                                            onClick = onProfileIconClick,
+                                            onLongClick = { open("projection_navigation") },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(ProfileTopBarIcon, contentDescription = null) }
                             }
                         }
                         val header: @Composable RowScope.() -> Unit = {
