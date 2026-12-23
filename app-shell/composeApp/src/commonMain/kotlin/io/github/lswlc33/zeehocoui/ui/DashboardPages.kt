@@ -193,7 +193,8 @@ internal fun DashboardPage(
                                             onLongClick = { open("projection_navigation") },
                                         ),
                                     contentAlignment = Alignment.Center,
-                                ) { Icon(ProfileTopBarIcon, contentDescription = null) }`n                            }
+                                ) { Icon(ProfileTopBarIcon, contentDescription = null) }
+                            }
                         }
                         val header: @Composable RowScope.() -> Unit = {
                             if (emptyAccount) {
@@ -238,4 +239,5 @@ internal fun DashboardPage(
         }
     }
 }
+
 
