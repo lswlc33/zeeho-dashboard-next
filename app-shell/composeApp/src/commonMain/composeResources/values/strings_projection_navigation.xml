@@ -5,6 +5,8 @@
     <string name="proj_nav_current_city">Current city</string>
     <string name="proj_nav_city_loading">Resolving current city…</string>
     <string name="proj_nav_need_map_visible">Show map location in Settings to use the current city, nearby places and routes.</string>
+    <string name="proj_nav_open_map_settings">Enable map location</string>
+    <string name="proj_nav_open_map_settings_hint">Enable this to search places, plan routes, and use projection navigation.</string>
     <string name="proj_nav_location_missing">The selected vehicle has no visible location.</string>
     <string name="proj_nav_search_history">Search history</string>
     <string name="proj_nav_clear_history">Clear</string>
@@ -23,7 +25,7 @@
     <string name="proj_nav_day">Day</string>
     <string name="proj_nav_auto">Auto</string>
     <string name="proj_nav_preview">Navigation card</string>
-    <string name="proj_nav_preview_hint">Preview only. Tap to open the interactive landscape view.</string>
+    <string name="proj_nav_preview_hint">Choose a destination and finish route planning to open interactive full-screen navigation.</string>
     <string name="proj_nav_resolution">Projection resolution</string>
     <string name="proj_nav_resolution_hint">Sets the rendered navigation frame size. CarLife adapts it to the configured vehicle display profile.</string>
     <string name="proj_nav_width">Width</string>

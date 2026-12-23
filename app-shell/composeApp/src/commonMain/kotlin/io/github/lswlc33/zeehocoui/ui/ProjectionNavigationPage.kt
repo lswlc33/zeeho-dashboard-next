@@ -60,6 +60,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     val carLifeStatus = mediaSnapshot.carLife
     val carLifeAvailable = MediaCapability.CarLife in media.capabilities && identity != null
     val carConnected = carLifeStatus.text("connected") == "true"
+    val carConnecting = carLifeStatus.text("connecting") == "true"
     val navigationRunning = carLifeStatus.text("navigationRunning") == "true"
     val carLifeBlocked = carLifeStatus.text("carLifeRunning") == "true" ||
         carLifeStatus.text("outputRunning") == "true" || mediaSnapshot.cast.text("sessionActive") == "true"
@@ -162,8 +163,19 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         if (!carLifeAvailable || mediaSession.busy) return
         val currentIdentity = identity ?: return
         if (route == null || origin == null || selectedPlace == null) { logProjection("cast-start", "route-missing"); return }
-        if (!carConnected || carLifeBlocked) { goToCarLife(); return }
         mediaSession.launch {
+            if (carLifeBlocked) {
+                logProjection("cast-start", "blocked")
+                return@launch
+            }
+            if (!carConnected) {
+                logProjection("cast-connect", "requested")
+                if (!host.carLife(currentIdentity, "navigation-connect", JsonObject(emptyMap()))) {
+                    logProjection("cast-connect", "failed")
+                    return@launch
+                }
+                logProjection("cast-connect", "ready")
+            }
             logProjection("cast-start", "requested")
             val started = host.carLife(currentIdentity, "navigation-start", navigationArgs())
             logProjection("cast-start", if (started) "started" else "rejected")
@@ -184,7 +196,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         if (!carLifeAvailable || mediaSession.busy) return
         when {
             navigationRunning -> stopNavigation()
-            !carConnected || carLifeBlocked -> goToCarLife()
             else -> startNavigation()
         }
     }
@@ -192,7 +203,6 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         if (!carLifeAvailable || mediaSession.busy) return
         when {
             navigationRunning -> stopNavigation()
-            !carConnected || carLifeBlocked -> goToCarLife()
             else -> startNavigation()
         }
     }
@@ -234,7 +244,15 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
         logProjection("destination", "selected")
         scope.launch { listState.animateScrollToItem(2) }
     }
-    fun openFullscreen() { if (state.mapVisible) fullscreen = true }
+    fun openFullscreen() {
+        // A full-screen navigation surface is useful only after a destination has a
+        // route. Opening it earlier produced an empty map and hid the search controls.
+        if (state.mapVisible && selectedPlace != null && route != null && !routeLoading) {
+            cameraAction = ProjectionMapCameraAction.Overview
+            cameraActionId++
+            fullscreen = true
+        }
+    }
     fun submitSearch(value: String = query) {
         val text = value.trim().take(100)
         if (text.isBlank()) return
@@ -420,6 +438,7 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
     val castStatus = when {
         !carLifeAvailable -> stringResource(Res.string.proj_nav_cast_unavailable)
         navigationRunning -> stringResource(Res.string.proj_nav_cast_active)
+        carConnecting -> stringResource(Res.string.proj_nav_loading)
         !carConnected -> stringResource(Res.string.proj_nav_cast_connect_hint)
         carLifeBlocked -> stringResource(Res.string.proj_nav_cast_blocked)
         else -> stringResource(Res.string.proj_nav_cast_ready)
@@ -562,6 +581,11 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
             item(key = "projection_preview") {
                 ProjectionNavSection(stringResource(Res.string.proj_nav_preview), modifier = Modifier.clickable { openFullscreen() }) {
                     Text(cityStatus, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                    if (!state.mapVisible) BasicComponent(
+                        title = stringResource(Res.string.proj_nav_open_map_settings),
+                        summary = stringResource(Res.string.proj_nav_open_map_settings_hint),
+                        onClick = { scope.launch { repository.setMapVisible(true) } },
+                    )
                     if (origin == null && !positionLoading && state.mapVisible && identity != null) BasicComponent(title = stringResource(Res.string.proj_nav_location_retry), summary = if (positionFailed) stringResource(Res.string.proj_nav_location_missing) else "", onClick = { positionRefresh++ })
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))) {
                         ProjectionMapCanvas(historyHost, identity, origin, selectedPlace, currentRoute, nearby.orEmpty(), traffic?.roads.orEmpty(), state.mapVisible, dark, 16.3, bearing, false, ProjectionMapCameraAction.None, 0, false, Modifier.fillMaxSize())
@@ -573,7 +597,12 @@ internal fun ProjectionNavigationPage(repository: AppRepository, state: AppState
                     when { routeLoading -> Text(stringResource(Res.string.proj_nav_loading), style = COUITheme.textStyles.bodyXS); routeFailed -> Text(stringResource(Res.string.proj_nav_route_failed), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.error); currentRoute != null -> Text(stringResource(Res.string.proj_nav_route_distance, currentRoute.distanceMeters.toInt(), (currentRoute.durationSeconds / 60).toInt()), style = COUITheme.textStyles.bodyS) }
                     if (state.mapVisible && currentRoute != null) Text(traffic?.summary?.takeIf { it.isNotBlank() }?.let { stringResource(Res.string.proj_nav_traffic) + ": " + it } ?: stringResource(if (trafficLoading) Res.string.proj_nav_loading else Res.string.proj_nav_traffic_unavailable), style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (routeFailed) BasicComponent(title = stringResource(Res.string.proj_nav_retry), onClick = { routeRetry++ })
-                    BasicComponent(title = if (navigationRunning) stringResource(Res.string.proj_nav_cast_stop) else stringResource(Res.string.proj_nav_cast_fullscreen), summary = castStatus, enabled = carLifeAvailable && !mediaSession.busy, onClick = ::beginProjection)
+                    BasicComponent(
+                        title = if (navigationRunning) stringResource(Res.string.proj_nav_cast_stop) else stringResource(Res.string.proj_nav_cast_fullscreen),
+                        summary = castStatus,
+                        enabled = carLifeAvailable && !mediaSession.busy && state.mapVisible && selectedPlace != null && currentRoute != null && !routeLoading,
+                        onClick = ::beginProjection,
+                    )
                 }
             }
             item(key = "projection_nearby") {

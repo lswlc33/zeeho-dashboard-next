@@ -5,6 +5,8 @@
     <string name="proj_nav_current_city">当前城市</string>
     <string name="proj_nav_city_loading">正在获取当前城市…</string>
     <string name="proj_nav_need_map_visible">请在设置中开启地图位置显示，才能使用当前城市、周边地点和路线。</string>
+    <string name="proj_nav_open_map_settings">开启地图位置</string>
+    <string name="proj_nav_open_map_settings_hint">开启后才能搜索地点、规划路线和使用导航投屏。</string>
     <string name="proj_nav_location_missing">当前车辆没有可显示的位置。</string>
     <string name="proj_nav_search_history">搜索历史</string>
     <string name="proj_nav_clear_history">清除</string>
@@ -23,7 +25,7 @@
     <string name="proj_nav_day">白天</string>
     <string name="proj_nav_auto">自适应</string>
     <string name="proj_nav_preview">导航卡片</string>
-    <string name="proj_nav_preview_hint">此处为不可操作预览，点击进入可交互横屏页面。</string>
+    <string name="proj_nav_preview_hint">选择目的地并完成路线规划后，可进入可交互的全屏导航。</string>
     <string name="proj_nav_resolution">投放分辨率</string>
     <string name="proj_nav_resolution_hint">该尺寸控制生成的导航画面；CarLife 会按车机型号适配显示。</string>
     <string name="proj_nav_width">宽度</string>

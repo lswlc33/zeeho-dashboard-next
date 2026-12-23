@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = relative => readFileSync(path.join(root, relative), 'utf8');
+
+const page = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/ui/ProjectionNavigationPage.kt');
+const metadata = read('app-shell/composeApp/src/commonMain/kotlin/io/github/lswlc33/zeehocoui/navigation/CouiRouteMetadata.kt');
+const host = read('app-shell/webnext/src/main/java/io/github/lswlc33/zeehowebnext/AndroidMediaHostPort.kt');
+const service = read('app-shell/webnext/src/main/java/com/example/carwithin/ProjectionService.kt');
+
+assert.match(metadata, /CouiRouteMetadata\("projection_navigation",\s*isAndroidOnly\s*=\s*true\)/);
+assert.match(page, /selectedPlace != null && route != null && !routeLoading/,
+  'full screen and projection actions require a planned route');
+assert.match(page, /cameraAction = ProjectionMapCameraAction\.Overview/,
+  'opening full screen starts with a route overview');
+assert.match(page, /host\.carLife\(currentIdentity, "navigation-connect"/,
+  'navigation uses the one click connection action');
+assert.match(host, /"navigation-connect"/);
+assert.match(host, /withTimeoutOrNull\(45_000\)/,
+  'connection orchestration has a bounded timeout');
+assert.match(service, /ensureNavigationConnection\(canReconnect: Boolean\)/);
+assert.match(service, /startCarLife\(withInstrument = true, canReconnect = canReconnect\)/);
+
+console.log('projection navigation contract: ok');

@@ -200,6 +200,14 @@ class ProjectionService : Service() {
             .onFailure { record("设备缺少完整名称或地址") }
     }
 
+    /** Selects the first peer matching the selected instrument family after a scan. */
+    internal fun connectDiscoveredTarget(): Boolean {
+        if (state.value.connected || state.value.connecting) return state.value.connected
+        val device = state.value.peers.firstOrNull { state.value.model.matches(it.deviceName) } ?: return false
+        connect(device)
+        return true
+    }
+
     internal fun disconnect() {
         stopLocalScreenCapture("仪表连接已断开")
         p2p.disconnect()
@@ -291,6 +299,21 @@ class ProjectionService : Service() {
                 failSource(session, "等待 " + hostLabel + " 首帧超时，请检查车联版本与无线连接界面")
             }
         }, 75_000)
+    }
+
+    /**
+     * Starts the existing CarLife source and restores the last verified instrument target.
+     * Navigation uses this as an orchestration primitive so the user does not have to leave
+     * the navigation page and manually repeat the CarLife setup steps.
+     */
+    internal fun ensureNavigationConnection(canReconnect: Boolean): Boolean {
+        if (route != null) return true
+        if (source == null) {
+            startCarLife(withInstrument = true, canReconnect = canReconnect)
+        } else {
+            prepareInstrument(canReconnect)
+        }
+        return true
     }
 
     private fun prepareInstrument(canReconnect: Boolean) {

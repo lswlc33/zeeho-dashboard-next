@@ -766,6 +766,25 @@ private class AndroidMediaHostPort(private val context: Context, private val rep
                 if (!state.connected || state.localScreenRunning || CastService.isSessionActive()) return false
                 if (!held.startNavigation(args)) return false
             }
+            "navigation-connect" -> {
+                val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES
+                    else Manifest.permission.ACCESS_FINE_LOCATION
+                check(requestPermissions(arrayOf(permission))); check(current(identity))
+                if (!held.ensureNavigationConnection(canReconnect = true)) return false
+                held.scan()
+                // Keep the connection attempt inside this operation so the navigation page can
+                // present one clear connecting/failed state instead of asking the user to switch
+                // to CarLife and guess when it is ready.
+                val ready = withTimeoutOrNull(45_000) {
+                    while (!held.state.value.connected) {
+                        held.connectDiscoveredTarget()
+                        delay(800)
+                    }
+                    true
+                } != null
+                check(current(identity))
+                ready
+            }
             "stop-projection-navigation", "navigation-stop" -> held.stopNavigation()
             "output" -> { check(held.state.value.connected && held.state.value.carLifeRunning && !held.state.value.outputRunning);held.startOutput(false) }
             "test" -> { check(held.state.value.connected && !held.state.value.outputRunning);held.startOutput(true) }
